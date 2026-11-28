@@ -80,10 +80,12 @@ class TTLCache:
 
 
 class PublicService:
-    def __init__(self, repo: PublicRepository, cache: TTLCache | None = None, witness=None) -> None:
+    def __init__(self, repo: PublicRepository, cache: TTLCache | None = None, witness=None,
+                 production: bool = False) -> None:
         self.repo = repo
         self.cache = cache or TTLCache()
         self.witness = witness  # app.kyc.witness.KycWitness (always set by app.main; None only in unit tests)
+        self.production = production
 
     async def _streamer(self, slug: str) -> dict:
         slug = (slug or "").strip().lower()
@@ -113,6 +115,10 @@ class PublicService:
                 security_event("kyc_enforcement_witness_mismatch", level=50, reason=problem,
                                streamer_slug=s["streamer_slug"])
                 raise donations_unavailable()
+        # cutover gate (docs/operations/legacy-cutover.md step 3a): production takes no donation before KYC is live
+        if self.production and await self.repo.enforcement_state() == "draft":
+            security_event("production_checkout_before_kyc_active", level=40, streamer_slug=s["streamer_slug"])
+            raise donations_unavailable()
         return s
 
     async def creators(self, limit: int, cursor: str | None, q: str | None) -> PublicCreatorPage:

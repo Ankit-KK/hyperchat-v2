@@ -70,6 +70,9 @@ class PublicRepository:
                                (anchor_generation,)))[0]
         return row["state"], row["generation"], row["anchor_chain"]
 
+    async def enforcement_state(self) -> str:
+        return (await self._all("SELECT state FROM public.kyc_enforcement"))[0]["state"]
+
     async def voice_tiers(self, streamer_id: str) -> tuple[list[tuple], list[tuple]]:
         own = await self._all("SELECT min_amount_inr, max_duration_seconds FROM public.streamer_voice_tiers "
                               "WHERE streamer_id = %s AND is_active ORDER BY min_amount_inr", (streamer_id,))

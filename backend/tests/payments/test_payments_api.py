@@ -56,10 +56,14 @@ class FakePublicRepo:
             "pending-c": dict(base, id="id-p", streamer_slug="pending-c", status="pending"),
         }
         self.blocks: dict[str, str] = {}
+        self.kyc_state = "draft"
         self.tiers = {"id-a": [(150, 10), (300, 20)]}
 
     async def donation_block(self, streamer_id):
         return self.blocks.get(streamer_id)  # the real rule: public.creator_donation_block (migration 0020)
+
+    async def enforcement_state(self):
+        return self.kyc_state
 
     async def active_streamer(self, slug):
         row = self.rows.get(slug)
@@ -274,6 +278,20 @@ def test_a_creator_that_cannot_accept_donations_gets_no_order(client, world):
     r = checkout(client)
     assert (r.status_code, r.json()) == (503, {"error": "Donations are temporarily unavailable"})
     assert world.razorpay.calls == [] and world.repo.donations == []
+
+
+@pytest.mark.parametrize("production, state, opens", [
+    (True, "draft", False), (True, "active", True), (False, "draft", True)])
+def test_production_takes_no_donation_while_kyc_enforcement_is_draft(client, world, production, state, opens):
+    """Cutover gate (legacy-cutover.md step 3a): a production API serving before KYC is live refuses, generic 503."""
+    client.app.state.payments.public.production = production
+    world.public_repo.kyc_state = state
+    r = checkout(client)
+    if opens:
+        assert r.status_code == 201, r.text
+    else:
+        assert (r.status_code, r.json()) == (503, {"error": "Donations are temporarily unavailable"})
+        assert world.razorpay.calls == [] and world.repo.donations == []
 
 
 def test_ineligible_at_insert_time_writes_no_donation(client, world):
