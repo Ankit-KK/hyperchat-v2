@@ -403,7 +403,9 @@ class PaymentRepository:
                            d.provider_payment_id, d.voice_message_url IS NOT NULL AS has_voice,
                            d.hypersound_url IS NOT NULL AS has_hypersound, d.media_url IS NOT NULL AS has_media,
                            s.text_approval_required, s.voice_approval_required, s.media_approval_required,
-                           s.streamer_slug, d.message
+                           s.streamer_slug, d.message,
+                           EXISTS (SELECT 1 FROM public.banned_donors b WHERE b.streamer_id = d.streamer_id
+                                   AND b.is_active = true AND b.donor_name_lower = lower(d.donor_name)) AS donor_banned
                     FROM public.donations d JOIN public.streamers s ON s.id = d.streamer_id
                     WHERE d.id = %s FOR UPDATE OF d
                 """, (donation_id,))
@@ -430,14 +432,18 @@ class PaymentRepository:
             await cur.execute("UPDATE public.donations SET payment_status = 'failed', moderation_status = 'rejected' "
                               "WHERE id = %s", (donation_id,))
             return Applied("failed", "failed")
-        vaani = rules.is_vaani_celebration(
+        # Owner decision 2026-11-29 (security audit run-5 NV5-7, "Hold for approval"): a donation from a name this
+        # creator banned is never auto-approved, in any mode (HyperSound and the !vaani celebration included). It waits
+        # for a moderator, flagged is_donor_banned in the queue, and plays nothing until approved.
+        banned = bool(row.get("donor_banned"))
+        vaani = not banned and rules.is_vaani_celebration(
             slug=row["streamer_slug"], message=row["message"], has_voice=row["has_voice"],
             has_hypersound=row["has_hypersound"], has_media=row["has_media"], creators=self.vaani_creators)
         if vaani:
             applied = await self._vaani(cur, donation_id, row, payment_id)
             await self._settle_accounting(cur, donation_id)  # evidence may have arrived before the capture
             return applied
-        auto = rules.auto_approves(
+        auto = not banned and rules.auto_approves(
             has_hypersound=row["has_hypersound"], has_voice=row["has_voice"],
             has_media=row["has_media"], text_approval_required=row["text_approval_required"],
             voice_approval_required=row["voice_approval_required"],
