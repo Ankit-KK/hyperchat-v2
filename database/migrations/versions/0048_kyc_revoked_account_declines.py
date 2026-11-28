@@ -14,7 +14,8 @@ Approvals of revoked accounts were never counted by kyc_effective, and this does
 Any account's secret may leak, a live one's as well as a revoked one's. A body's created_at is the provider time that
 orders every status: a far-future Declined would veto every later approval of that user for years
 (kyc_sessions.adverse_at), and a far-future Approved would outrank every later decline. So on every account, a
-created_at later than now is recorded as now (Didit never dates a decision in the future; clock skew only rounds to now).
+created_at more than 5 minutes ahead of now (the skew the signed timestamps already allow) is recorded as now. Within
+those 5 minutes nothing changes, so near-now events from a provider clock slightly ahead of ours keep their order.
 
 kyc_receive_webhook is re-created from 0045's text with three asserted swaps (one replaces 0045's refusal): bodies otherwise identical, same
 owner, grants and search_path. No table data is read or written. Downgrade restores 0045's body; adverse receipts
@@ -32,6 +33,7 @@ branch_labels = None
 depends_on = None
 
 ADVERSE = "('Declined', 'Kyc Expired')"
+SKEW = "5 minutes"  # the clock skew the signed timestamps already accept (300 s); within it, order is kept
 
 
 def _swap(sql: str, old: str, new: str) -> str:
@@ -65,7 +67,7 @@ def function() -> str:
                  "                    RETURN 'account_revoked';\n"
                  "                END IF;\n"
                  "            END IF;\n"
-                 "            IF v_at > clock_timestamp() THEN  -- 0048: no account's secret plants a future-dated status\n"
+                 f"            IF v_at > clock_timestamp() + interval '{SKEW}' THEN  -- 0048: no far-future status\n"
                  "                v_at := clock_timestamp();\n"
                  "            END IF;\n"
                  "            IF v_type NOT IN ('status.updated', 'data.updated') THEN\n")
