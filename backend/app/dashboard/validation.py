@@ -31,11 +31,13 @@ WRITABLE_SETTINGS = (
     "alert_overlay_id", "leaderboard_overlay_id", "overlay_adjust_mode", "leaderboard_bg_enabled",
     "goal_overlay_id", "brand_color", "leaderboard_widget_enabled", "el_voice_id",
     # PAY-14 (D-M3b, approved 2026-11-25): the creator's own minimums and tiers; voice_tiers is its own table
-    "message_min_amount", "voice_min_amount", "media_min_amount", "message_char_tiers", "voice_tiers",
+    "message_min_amount", "voice_min_amount", "media_min_amount", "message_char_tiers",
     # migration 0047 (owner 2026-11-29): the HyperSound option's three choices, the AI kinds' own minimums (never
     # below the floors) and the length the creator picks
     "hypersound_enabled", "ai_sfx_enabled", "ai_music_enabled", "ai_sfx_min_amount", "ai_music_min_amount",
     "ai_sfx_seconds", "ai_music_seconds",
+    # last: its own table, written after the streamers columns (DashboardRepository.update_settings reports it last)
+    "voice_tiers",
 )
 # HyperEmotes are discontinued (owner decision 2026-11-13): their streamer columns stay in the schema until a later
 # forward-only migration drops them, but no API reads or writes them. Sending one is an unknown field (422).
