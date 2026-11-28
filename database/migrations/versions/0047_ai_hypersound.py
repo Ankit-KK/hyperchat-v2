@@ -57,7 +57,9 @@ def upgrade() -> None:
     op.execute(f"""
         ALTER TABLE public.donations ADD CONSTRAINT {CHECK} CHECK (
             (ai_kind IS NULL AND ai_prompt IS NULL AND ai_seconds IS NULL)
-            OR (char_length(ai_prompt) BETWEEN 1 AND 500
+            -- every column NOT NULL first: a CHECK passes when its expression is NULL, so a partial row would slip by
+            OR (ai_kind IS NOT NULL AND ai_prompt IS NOT NULL AND ai_seconds IS NOT NULL
+                AND char_length(ai_prompt) BETWEEN 1 AND 500
                 AND ((ai_kind = 'sfx' AND ai_seconds BETWEEN 3 AND 10)
                      OR (ai_kind = 'music' AND ai_seconds BETWEEN 5 AND 30))
                 AND (message IS NULL OR message = '')

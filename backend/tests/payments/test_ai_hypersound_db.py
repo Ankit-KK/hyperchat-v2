@@ -95,6 +95,8 @@ def _insert(sid: str, **cols) -> None:
     {"ai_kind": "music", "ai_prompt": "beat", "ai_seconds": 31},
     {"ai_kind": "sfx", "ai_seconds": 5},                                                   # all set or all NULL
     {"ai_prompt": "boom"},
+    {"ai_kind": "sfx", "ai_prompt": "boom"},
+    {"ai_seconds": 5},
     {"ai_kind": "sfx", "ai_prompt": "", "ai_seconds": 5},
     {"ai_kind": "sfx", "ai_prompt": "x" * 501, "ai_seconds": 5},
     {"ai_kind": "speech", "ai_prompt": "boom", "ai_seconds": 5},

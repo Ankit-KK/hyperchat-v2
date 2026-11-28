@@ -2702,7 +2702,7 @@ def test_0047_round_trip_adds_the_ai_hypersound_columns_and_refuses_to_drop_a_pa
                                 "WHERE id = %s", (sid,)).fetchone() == (True, True, True, None, None, 5, 10)
             conn.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr, "
                          "payment_status, moderation_status, ai_kind, ai_prompt, ai_seconds) VALUES (%s, "
-                         "'migtest47-ai', 'D', 60, 'INR', 60, 'success', 'auto_approved', 'sfx', 'rain', 5)", (sid,))
+                         "'migtest47-ai', 'D', 60, 'INR', 60, 'pending', 'pending', 'sfx', 'rain', 5)", (sid,))
         with pytest.raises(Exception, match="downgrade of 0047 stopped"):
             command.downgrade(cfg, "0046")
         assert _version() == "0047"

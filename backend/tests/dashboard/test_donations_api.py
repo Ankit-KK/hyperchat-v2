@@ -13,7 +13,8 @@ S = "/api/v1/dashboard/streamers"
 ITEM_FIELDS = {"donation_id", "donor_name", "amount", "currency", "amount_inr", "message", "message_visible",
                "voice_message_url", "tts_audio_url", "hypersound_url", "media_url", "media_type",
                "moderation_status", "created_at",
-               "reversed_inr", "net_inr", "reversal_flag"}  # PAY-15 stage 5 (additive)
+               "reversed_inr", "net_inr", "reversal_flag",  # PAY-15 stage 5 (additive)
+               "ai_kind", "ai_prompt", "ai_blocked"}  # migration 0047 (additive)
 
 
 def _utc(*args) -> datetime:
@@ -51,7 +52,8 @@ def test_list_shows_paid_approved_donations_newest_first(app):
                       "voice_message_url": None, "tts_audio_url": None, "hypersound_url": None,
                       "media_url": "https://cdn.example.test/m.gif", "media_type": "gif",
                       "moderation_status": "auto_approved", "created_at": second["created_at"],
-                      "reversed_inr": 0.0, "net_inr": 100.0, "reversal_flag": None}  # no reversal state
+                      "reversed_inr": 0.0, "net_inr": 100.0, "reversal_flag": None,  # no reversal state
+                      "ai_kind": None, "ai_prompt": None, "ai_blocked": False}
     assert datetime.fromisoformat(second["created_at"]) == t
     assert "authtest-rzp" not in r.text and "authtest-h" not in r.text and "order" not in r.text
     assert "hyperemote" not in r.text.lower()  # the imported row's flag is history only (discontinued 2026-11-13)
