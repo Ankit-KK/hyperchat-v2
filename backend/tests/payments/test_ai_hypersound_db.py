@@ -117,3 +117,28 @@ def test_the_creators_ai_settings_hold_their_limits_in_the_database(client, colu
     with pytest.raises(psycopg.errors.CheckViolation):
         update_streamer(sid, **{column: value})
     update_streamer(sid, ai_sfx_min_amount_inr=50, ai_music_min_amount_inr=150, ai_sfx_seconds=3, ai_music_seconds=30)
+
+
+@pytest.mark.parametrize("kind, amount", [("sfx", 60), ("music", 200)])
+def test_a_banned_names_ai_sound_is_held_until_a_moderator_approves_it(client, kind, amount):  # noqa: F811
+    """Owner 2026-11-29 (#203, audit run-5 NV5-7) with 0047: AI sounds are always auto-approved, except for a name this
+    creator banned. The donation stays pending, uncredited and with no audio job (nothing is generated or played);
+    a moderator's approval then queues its audio."""
+    from tests.payments.test_payments_db import _ban, _jobs
+    slug = f"authtest-ai-ban-{kind}"
+    sid = make_streamer(slug)
+    _ban(sid, "RAVI")  # bans compare lower(name): the checkout name is "Ravi"
+    out = checkout(client, slug, amount=amount, ai_kind=kind, ai_prompt=SECRET)
+    payment = client.fake.captured(out["razorpay_order_id"], amount * 100)
+    assert webhook(client, "payment.captured", out, payment.id, amount * 100,
+                   event_id="authtest-ai-ban-" + secrets.token_hex(4)).json() == {"status": "completed"}
+    with db() as conn:
+        did, status, approved = conn.execute("SELECT id::text, moderation_status, approved_at IS NOT NULL FROM "
+                                             "public.donations WHERE order_id = %s", (out["order_id"],)).fetchone()
+        credited = conn.execute("SELECT count(*) FROM public.streamer_donator_totals WHERE streamer_id = %s",
+                                (sid,)).fetchone()[0]
+    assert (status, approved, credited) == ("pending", False, 0)
+    assert "donation_audio" not in _jobs(out["order_id"])
+    step = asyncio.run(DashboardRepository(factory()).moderate(sid, did, "approve", actor_user_id=None,
+                                                               actor_label="Dashboard", notes=None))
+    assert step is not None and "donation_audio" in _jobs(out["order_id"])
