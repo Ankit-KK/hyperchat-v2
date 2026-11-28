@@ -388,31 +388,35 @@ def test_probe_limit_from_the_database(clean):
                             (clean_did,)).fetchone() == ("probe_limit",)
 
 
-def test_sfx_limit_counts_recent_paid_commands_in_the_database(clean):
+def test_ai_sfx_limit_counts_recent_paid_requests_in_the_database(clean):
+    """Migration 0047: the audio job's backstop counts this donor's paid AI requests of the kind (donations.ai_kind) to
+    this creator in the hour; a text message starting with the retired "!sfx" counts for nothing."""
     class Commands:
         def __init__(self):
             self.calls = []
 
-        async def sound_effect(self, prompt):
-            self.calls.append(prompt)
+        async def sound_effect(self, prompt, seconds):
+            self.calls.append((prompt, seconds))
             return MP3
 
-        async def music(self, prompt):
-            self.calls.append(prompt)
+        async def music(self, prompt, seconds):
+            self.calls.append((prompt, seconds))
             return MP3
     sid = make_streamer("authtest-p8-sfx")
+    ai = {"message": None, "moderation": "auto_approved", "ai_kind": "sfx", "ai_prompt": "boom", "ai_seconds": 7}
     for _ in range(10):
-        paid_donation(sid, moderation="auto_approved", message="!sfx boom", name="Loud", tts_audio_url="https://x/a.mp3")
-    did = paid_donation(sid, moderation="auto_approved", message="!sfx boom", name="Loud")
+        paid_donation(sid, name="Loud", tts_audio_url="https://x/a.mp3", **ai)
+    paid_donation(sid, moderation="auto_approved", message="!sfx boom", name="Loud", tts_audio_url="https://x/b.mp3")
+    did = paid_donation(sid, name="Loud", **ai)
     run(JobQueue(factory()).enqueue("donation_audio", did, {"donation_id": did}))
     commands = Commands()
     handler, _ = audio_handler(InMemoryObjectStore(), commands=commands)
     work(handler, did)
     assert commands.calls == [] and donation_audio(did).endswith("/system/silence.mp3")
-    other = paid_donation(sid, moderation="auto_approved", message="!sfx boom", name="Someone Else")
+    other = paid_donation(sid, name="Someone Else", **ai)
     run(JobQueue(factory()).enqueue("donation_audio", other, {"donation_id": other}))
     work(handler, other)
-    assert commands.calls == ["boom"] and donation_audio(other).endswith("/" + audio_key(sid, other, MOD_KEY))
+    assert commands.calls == [("boom", 7)] and donation_audio(other).endswith("/" + audio_key(sid, other, MOD_KEY))
 
 
 def test_worker_logs_contain_no_donor_content_or_keys(clean, caplog):

@@ -74,7 +74,17 @@ unchanged.
   (`etl.mapping.MODERATION_FROM_LEGACY`).
 - **New creators** start with text `false` and voice and media `true` (owner 2026-11-28, "Keep manual approval";
   `app.admin.repository.NEW_CREATOR_MODERATION`, the one place).
-- **Later modes** (e.g. sound effects, music) get their own switch the same way.
+- **Later modes** get their own switch the same way.
+
+**The HyperSound option (migration 0047, owner 2026-11-29).** A HyperSound donation picks a library sound, an AI sound
+effect or AI music (ElevenLabs), all always auto-approved. The creator's settings:
+- `hypersound_enabled`, `ai_sfx_enabled`, `ai_music_enabled`: each choice on or off (all on for new and imported
+  creators). `hypersound_enabled` is the creator's own switch for library sounds; the admin-set Custom Soundboard
+  eligibility (`soundboard_enabled`, step-up guarded) is a different feature and is unchanged.
+- `ai_sfx_min_amount`, `ai_music_min_amount`: the creator's own minimum, `null` = the platform floor (₹50 / ₹150);
+  never below the floor, at most 10,000 (400 naming the field).
+- `ai_sfx_seconds` (3-10, default 5) and `ai_music_seconds` (5-30, default 10): the length of every generated sound
+  (422 outside the range).
 `status` is shown, `rejection_reason` never is.
 
 **`goal_activated_at` is server-owned (D-G, 2026-10-29).**
@@ -145,7 +155,10 @@ patch writes nothing (`updated_at` is untouched). Changes are logged as
 - **D-R2 list:** paid (`payment_status = 'success'`) and approved or auto-approved donations, newest
   first. Fields: `donation_id, donor_name, amount, currency, amount_inr, message, message_visible,
   voice_message_url, tts_audio_url, hypersound_url, media_url, media_type,
-  moderation_status, created_at`. Hidden messages are included (the creator moderates them).
+  moderation_status, created_at, ai_kind, ai_prompt, ai_blocked`. Hidden messages are included (the creator moderates
+  them). `ai_kind` (`sfx` / `music`) and the donor's `ai_prompt` (migration 0047) are shown here and in the admin list,
+  never on stream; `ai_blocked` is true when moderation blocked the prompt (the alert played silence) and then
+  `ai_prompt` is `null`.
   Keyset pagination on `(created_at DESC, id DESC)`: `limit` 1–100 (default 20); `next_cursor` is
   opaque and only valid as returned (a tampered cursor is `400 {"error": "Invalid cursor"}`).
 - **Donation list (D-R2) and moderation queue (D-R5) rows, and the moderation result:**

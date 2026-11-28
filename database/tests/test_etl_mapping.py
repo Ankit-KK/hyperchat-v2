@@ -255,3 +255,30 @@ def test_legacy_creators_keep_their_moderation_in_the_per_mode_columns():
     loader.tgt = SimpleNamespace(cursor=lambda: contextlib.nullcontext(SimpleNamespace(execute=lambda *a: None)))
     loader.load_users_and_streamers()
     assert queries[-2] == 'SELECT "id", ' + ", ".join(MODERATION_FROM_LEGACY.values()) + " FROM public.streamers"
+
+
+def test_legacy_creators_get_the_new_creator_defaults_for_the_hypersound_option():
+    """Migration 0047 (owner 2026-11-29): legacy has none of the HyperSound-option settings, so every imported creator
+    gets exactly the migration's column defaults (the switches on, the default lengths, no own minimum = the floors)."""
+    import importlib.util
+    import re as _re
+
+    from etl.mapping import AI_SOUND_FROM_LEGACY
+    from etl.rehearsal import Loader
+
+    path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "0047_ai_hypersound.py"
+    spec = importlib.util.spec_from_file_location("_m0047_for_etl", path)
+    m0047 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m0047)
+    defaults = {c: (_re.search(r"DEFAULT (\S+)", spec_).group(1) if "DEFAULT" in spec_ else "NULL")
+                for c, (spec_, _) in m0047.STREAMER_COLUMNS.items()}
+    assert AI_SOUND_FROM_LEGACY == defaults
+
+    queries: list[str] = []
+    loader = Loader(None, None)
+    loader.fetch = lambda query, params=None: queries.append(query) or [(0,)] * query.startswith("SELECT count")
+    loader.columns = lambda conn, table: ["id", *AI_SOUND_FROM_LEGACY]
+    loader.copy = lambda table, columns, rows: 0
+    loader.tgt = SimpleNamespace(cursor=lambda: contextlib.nullcontext(SimpleNamespace(execute=lambda *a: None)))
+    loader.load_users_and_streamers()
+    assert queries[-2] == 'SELECT "id", ' + ", ".join(AI_SOUND_FROM_LEGACY.values()) + " FROM public.streamers"

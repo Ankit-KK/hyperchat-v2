@@ -40,6 +40,13 @@ _HELD = f"({_MANUAL} OR coalesce(media_moderation_enabled, true))"
 MODERATION_FROM_LEGACY = {"text_approval_required": _MANUAL, "voice_approval_required": _HELD,
                           "media_approval_required": _HELD}
 
+# Migration 0047's HyperSound-option settings (legacy has none): every legacy creator gets the new-creator defaults
+# (owner 2026-11-29): the three switches on, the default lengths, and no own minimum (NULL = the platform floors).
+# test_etl_mapping pins them equal to migration 0047's column defaults.
+AI_SOUND_FROM_LEGACY = {"hypersound_enabled": "true", "ai_sfx_enabled": "true", "ai_music_enabled": "true",
+                        "ai_sfx_min_amount_inr": "NULL", "ai_music_min_amount_inr": "NULL", "ai_sfx_seconds": "5",
+                        "ai_music_seconds": "10"}
+
 # Columns the V2 schema added to straight-copied tables that legacy never had: left to their defaults (or, in
 # LEGACY_VALUES, set to the value the migration gave the rows that existed then). Explicit: any OTHER target column
 # missing in the source still fails the load. A new migration that adds a column to one of these tables must add it

@@ -98,8 +98,10 @@ class PaymentService:
             raise rules.bad_request("Unsupported currency", "unsupported_currency") from None
         name = rules.donor_name(body.name)
         amount, amount_inr = rules.checked_amount(body.amount, currency)
+        if body.ai_prompt is not None and body.ai_kind is None:
+            raise rules.bad_request("An AI prompt needs ai_kind (sfx or music)", "ai_kind_required")
         attached = [k for k, v in (("voice", body.voice_message_url), ("hypersound", body.hypersound_url),
-                                   ("media", body.media_url)) if v]
+                                   ("media", body.media_url), (f"ai_{body.ai_kind}", body.ai_kind)) if v]
         if len(attached) > 1:
             raise rules.bad_request("Only one attachment per donation", "too_many_attachments")
         kind = attached[0] if attached else "text"
@@ -111,7 +113,7 @@ class PaymentService:
         if limit is not None and message and len(message) > limit:
             raise rules.bad_request(f"Message exceeds {limit} character limit for this donation amount",
                                     "message_too_long")
-        attachment = await self._attachment(creator, kind, body, amount_inr)
+        attachment = await self._attachment(creator, kind, body, amount_inr, name)
 
         settings = await self.repo.payment_settings(creator["id"])
         account = await self._checkout_account(creator, settings)
@@ -136,7 +138,9 @@ class PaymentService:
                 "payment_account": account.name, "donor_name": name, "amount": amount, "currency": currency,
                 "amount_inr": amount_inr, "message": message, "voice_message_url": attachment.get("voice_message_url"),
                 "hypersound_url": attachment.get("hypersound_url"), "media_url": attachment.get("media_url"),
-                "media_type": attachment.get("media_type"), "status_token_hash": token_hash})
+                "media_type": attachment.get("media_type"), "ai_kind": attachment.get("ai_kind"),
+                "ai_prompt": attachment.get("ai_prompt"), "ai_seconds": attachment.get("ai_seconds"),
+                "status_token_hash": token_hash})
         except psycopg.Error as exc:
             if exc.sqlstate != INELIGIBLE:
                 raise
@@ -147,10 +151,15 @@ class PaymentService:
                 "amount": float(amount), "amount_subunits": order.amount, "currency": currency,
                 "status_token": token}
 
-    async def _attachment(self, creator: dict, kind: str, body: CheckoutRequest, amount_inr: Decimal) -> dict:
+    async def _attachment(self, creator: dict, kind: str, body: CheckoutRequest, amount_inr: Decimal,
+                          donor: str) -> dict:
         if kind == "text":
             return {}
+        if kind.startswith("ai_"):
+            return await self._ai_request(creator, kind.removeprefix("ai_"), body.ai_prompt, donor)
         if kind == "hypersound":
+            if not creator["hypersound_enabled"]:
+                raise ApiError(403, "HyperSounds are not enabled for this creator", "hypersound_disabled")
             sounds = (await self.library.sounds()).sounds
             if body.hypersound_url not in {s.audio_url for s in sounds}:
                 raise rules.bad_request(rules.ATTACHMENT_ERRORS["hypersound"], "hypersound_url_invalid")
@@ -179,6 +188,24 @@ class PaymentService:
             raise rules.bad_request(f"Voice message is too long for this amount. Maximum is {max_seconds:g} seconds.",
                                     "voice_too_long")
         return {"voice_message_url": url}
+
+    async def _ai_request(self, creator: dict, ai: str, raw_prompt: str | None, donor: str) -> dict:
+        """Migration 0047: the AI sound effect / music request. The creator's switch, the prompt (sanitised like a
+        message, 1-500 characters) and, before any order exists, the per-donor hourly limit and one in flight (the
+        audio job checks them again, as the race backstop). The length is the creator's, snapshotted on the row."""
+        if not creator[f"ai_{ai}_enabled"]:
+            raise ApiError(403, rules.AI_DISABLED[ai], f"ai_{ai}_disabled")
+        prompt = rules.sanitize(raw_prompt, limit=5000)
+        if prompt is None:
+            raise rules.bad_request("An AI sound needs a prompt", "ai_prompt_required")
+        if len(prompt) > rules.AI_PROMPT_MAX:
+            raise rules.bad_request(f"The prompt is limited to {rules.AI_PROMPT_MAX} characters", "ai_prompt_too_long")
+        count, in_flight = await self.repo.recent_ai(creator["id"], donor, ai)
+        if count >= rules.AI_HOURLY_LIMITS[ai]:
+            raise ApiError(409, "Too many AI sounds from you for this creator in the last hour", "ai_rate_limited")
+        if in_flight:
+            raise ApiError(409, "Your previous AI sound is still being made", "ai_in_flight")
+        return {"ai_kind": ai, "ai_prompt": prompt, "ai_seconds": creator[f"ai_{ai}_seconds"]}
 
     async def _checkout_account(self, creator: dict, settings: dict) -> RazorpayAccount:
         """The creator's account if its credentials work (cached per account), else ON_HOLD (missing or refused

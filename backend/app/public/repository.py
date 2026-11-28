@@ -22,7 +22,8 @@ _PUBLIC_STREAMER_COLS = f"""id::text AS id, streamer_slug, streamer_name, brand_
     {terms.usable_sql("streamers")} AS soundboard_enabled,
     goal_overlay_id, goal_name, goal_target_amount, goal_activated_at, COALESCE(goal_is_active, false) AS goal_is_active,
     min_text_amount_inr, min_tts_amount_inr, min_voice_amount_inr, min_hypersound_amount_inr, media_min_amount,
-    message_char_tiers"""
+    message_char_tiers, hypersound_enabled, ai_sfx_enabled, ai_music_enabled, ai_sfx_min_amount_inr,
+    ai_music_min_amount_inr, ai_sfx_seconds, ai_music_seconds"""
 
 APPROVED = ("approved", "auto_approved")
 VISIBLE = "status = 'active'"  # D3: the one rule for which creators are public (single lookup and the list)

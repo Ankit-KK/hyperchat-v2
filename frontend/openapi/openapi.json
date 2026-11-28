@@ -36,6 +36,36 @@
       "AdminDonationItem": {
         "additionalProperties": false,
         "properties": {
+          "ai_blocked": {
+            "title": "Ai Blocked",
+            "type": "boolean"
+          },
+          "ai_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sfx",
+                  "music"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Kind"
+          },
+          "ai_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Prompt"
+          },
           "amount": {
             "title": "Amount",
             "type": "number"
@@ -179,6 +209,9 @@
           "media_type",
           "moderation_status",
           "created_at",
+          "ai_kind",
+          "ai_prompt",
+          "ai_blocked",
           "reversed_inr",
           "net_inr",
           "reversal_flag",
@@ -640,6 +673,33 @@
       "CheckoutRequest": {
         "additionalProperties": false,
         "properties": {
+          "ai_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sfx",
+                  "music"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Kind"
+          },
+          "ai_prompt": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Prompt"
+          },
           "amount": {
             "anyOf": [
               {
@@ -854,6 +914,44 @@
       "DashboardSettings": {
         "additionalProperties": false,
         "properties": {
+          "ai_music_enabled": {
+            "title": "Ai Music Enabled",
+            "type": "boolean"
+          },
+          "ai_music_min_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Music Min Amount"
+          },
+          "ai_music_seconds": {
+            "title": "Ai Music Seconds",
+            "type": "integer"
+          },
+          "ai_sfx_enabled": {
+            "title": "Ai Sfx Enabled",
+            "type": "boolean"
+          },
+          "ai_sfx_min_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Sfx Min Amount"
+          },
+          "ai_sfx_seconds": {
+            "title": "Ai Sfx Seconds",
+            "type": "integer"
+          },
           "alert_box_scale": {
             "anyOf": [
               {
@@ -936,6 +1034,10 @@
               }
             ],
             "title": "Goal Target Amount"
+          },
+          "hypersound_enabled": {
+            "title": "Hypersound Enabled",
+            "type": "boolean"
           },
           "leaderboard_bg_enabled": {
             "title": "Leaderboard Bg Enabled",
@@ -1074,7 +1176,14 @@
           "goal_name",
           "goal_target_amount",
           "goal_is_active",
-          "goal_activated_at"
+          "goal_activated_at",
+          "hypersound_enabled",
+          "ai_sfx_enabled",
+          "ai_music_enabled",
+          "ai_sfx_min_amount",
+          "ai_music_min_amount",
+          "ai_sfx_seconds",
+          "ai_music_seconds"
         ],
         "title": "DashboardSettings",
         "type": "object"
@@ -1082,6 +1191,36 @@
       "DonationItem": {
         "additionalProperties": false,
         "properties": {
+          "ai_blocked": {
+            "title": "Ai Blocked",
+            "type": "boolean"
+          },
+          "ai_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sfx",
+                  "music"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Kind"
+          },
+          "ai_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Prompt"
+          },
           "amount": {
             "title": "Amount",
             "type": "number"
@@ -1221,6 +1360,9 @@
           "media_type",
           "moderation_status",
           "created_at",
+          "ai_kind",
+          "ai_prompt",
+          "ai_blocked",
           "reversed_inr",
           "net_inr",
           "reversal_flag"
@@ -2035,6 +2177,14 @@
       "Pricing": {
         "additionalProperties": false,
         "properties": {
+          "ai_music_seconds": {
+            "title": "Ai Music Seconds",
+            "type": "integer"
+          },
+          "ai_sfx_seconds": {
+            "title": "Ai Sfx Seconds",
+            "type": "integer"
+          },
           "currency": {
             "title": "Currency",
             "type": "string"
@@ -2052,6 +2202,14 @@
               }
             ],
             "title": "Message Char Tiers"
+          },
+          "min_ai_music": {
+            "title": "Min Ai Music",
+            "type": "number"
+          },
+          "min_ai_sfx": {
+            "title": "Min Ai Sfx",
+            "type": "number"
           },
           "min_hypersound": {
             "title": "Min Hypersound",
@@ -2092,6 +2250,10 @@
           "min_voice",
           "min_hypersound",
           "min_media",
+          "min_ai_sfx",
+          "min_ai_music",
+          "ai_sfx_seconds",
+          "ai_music_seconds",
           "tts_enabled",
           "message_char_tiers",
           "voice_duration_tiers"
@@ -2257,6 +2419,14 @@
       "PublicStreamer": {
         "additionalProperties": false,
         "properties": {
+          "ai_music_enabled": {
+            "title": "Ai Music Enabled",
+            "type": "boolean"
+          },
+          "ai_sfx_enabled": {
+            "title": "Ai Sfx Enabled",
+            "type": "boolean"
+          },
           "background_url": {
             "anyOf": [
               {
@@ -2289,6 +2459,10 @@
               }
             ],
             "title": "Brand Logo Url"
+          },
+          "hypersound_enabled": {
+            "title": "Hypersound Enabled",
+            "type": "boolean"
           },
           "media_max_file_size_mb": {
             "anyOf": [
@@ -2331,7 +2505,10 @@
           "tts_enabled",
           "media_upload_enabled",
           "media_max_file_size_mb",
-          "soundboard_enabled"
+          "soundboard_enabled",
+          "hypersound_enabled",
+          "ai_sfx_enabled",
+          "ai_music_enabled"
         ],
         "title": "PublicStreamer",
         "type": "object"
@@ -2387,6 +2564,36 @@
       "QueueItem": {
         "additionalProperties": false,
         "properties": {
+          "ai_blocked": {
+            "title": "Ai Blocked",
+            "type": "boolean"
+          },
+          "ai_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sfx",
+                  "music"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Kind"
+          },
+          "ai_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Prompt"
+          },
           "amount": {
             "title": "Amount",
             "type": "number"
@@ -2553,6 +2760,9 @@
           "media_type",
           "moderation_status",
           "created_at",
+          "ai_kind",
+          "ai_prompt",
+          "ai_blocked",
           "reversed_inr",
           "net_inr",
           "reversal_flag",
@@ -2667,6 +2877,76 @@
         "additionalProperties": false,
         "description": "Any subset of the writable settings; an absent field is left unchanged. JSON null is only\naccepted for the nullable setting el_voice_id. goal_activated_at is server-owned (D-G): not a field here.",
         "properties": {
+          "ai_music_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Music Enabled"
+          },
+          "ai_music_min_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Music Min Amount"
+          },
+          "ai_music_seconds": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Music Seconds"
+          },
+          "ai_sfx_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Sfx Enabled"
+          },
+          "ai_sfx_min_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Sfx Min Amount"
+          },
+          "ai_sfx_seconds": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 3.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Sfx Seconds"
+          },
           "alert_box_scale": {
             "anyOf": [
               {
@@ -2771,6 +3051,17 @@
               }
             ],
             "title": "Goal Target Amount"
+          },
+          "hypersound_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hypersound Enabled"
           },
           "leaderboard_bg_enabled": {
             "anyOf": [

@@ -46,6 +46,8 @@ LEAKS = re.compile(r"Traceback|File \"|site-packages|psycopg|SELECT |INSERT |/op
 class FakePublicRepo:
     def __init__(self) -> None:
         base = dict(status="active", media_upload_enabled=True, media_max_file_size_mb=Decimal("10"),
+                    hypersound_enabled=True, ai_sfx_enabled=True, ai_music_enabled=True,  # migration 0047
+                    ai_sfx_min_amount_inr=None, ai_music_min_amount_inr=None, ai_sfx_seconds=5, ai_music_seconds=10,
                     min_text_amount_inr=None, min_tts_amount_inr=None, min_voice_amount_inr=Decimal("150"),
                     min_hypersound_amount_inr=None, media_min_amount=Decimal("100"),
                     message_char_tiers=[{"min_amount": 0, "max_chars": 50}, {"min_amount": 100, "max_chars": 120}])
@@ -84,9 +86,13 @@ class FakePaymentRepo:
         self.applied: list[tuple] = []
         self.events: list[tuple] = []
         self.paid_with: dict[str, str] = {}  # donation id -> the payment already stored (apply answers already_paid)
+        self.ai_recent: dict[tuple, tuple] = {}
 
     async def payment_settings(self, sid):
         return dict(self.settings[sid])
+
+    async def recent_ai(self, sid, donor, kind):  # migration 0047: (count in the hour, one in flight)
+        return self.ai_recent.get((sid, donor, kind), (0, False))
 
     async def record_health(self, sid, status):
         self.health.append((sid, status))
@@ -360,6 +366,90 @@ def test_hypersound_from_the_library(client, world):
                 url.replace("https", "http")):
         r = checkout(client, amount=30, hypersound_url=bad)
         assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
+
+
+# ── checkout: AI sound effects and music inside the HyperSound option (migration 0047) ──
+
+@pytest.mark.parametrize("kind, amount, seconds", [("sfx", 50, 5), ("music", 150, 10)])
+def test_an_ai_request_stores_its_prompt_and_the_creators_length(client, world, kind, amount, seconds):
+    r = checkout(client, amount=amount, ai_kind=kind, ai_prompt="  rain on a <b>tin</b> roof  ")
+    assert r.status_code == 201, r.text
+    row = world.repo.donations[-1]
+    assert (row["ai_kind"], row["ai_prompt"], row["ai_seconds"]) == (kind, "rain on a tin roof", seconds)
+    assert row["message"] is None and row["hypersound_url"] is None  # the prompt is never a message
+    world.public_repo.rows["creator-a"][f"ai_{kind}_seconds"] = 3 if kind == "sfx" else 30
+    assert checkout(client, amount=amount, ai_kind=kind, ai_prompt="x").status_code == 201
+    assert world.repo.donations[-1]["ai_seconds"] == (3 if kind == "sfx" else 30)  # snapshotted at checkout
+
+
+@pytest.mark.parametrize("kind, floor, label", [("sfx", 50, "AI sound effects require"),
+                                                ("music", 150, "AI music requires")])
+def test_ai_minimums_are_the_floor_or_the_creators_own(client, world, kind, floor, label):
+    r = checkout(client, amount=floor - 1, ai_kind=kind, ai_prompt="x")
+    assert (r.status_code, r.json()) == (400, {"error": f"{label} minimum INR {floor}"})
+    world.public_repo.rows["creator-a"][f"ai_{kind}_min_amount_inr"] = Decimal("300")
+    assert checkout(client, amount=299, ai_kind=kind, ai_prompt="x").json() == {"error": f"{label} minimum INR 300"}
+    assert checkout(client, amount=300, ai_kind=kind, ai_prompt="x").status_code == 201
+    world.public_repo.rows["creator-a"][f"ai_{kind}_min_amount_inr"] = Decimal("10")  # never below the floor
+    assert checkout(client, amount=floor - 1, ai_kind=kind, ai_prompt="x").status_code == 400
+
+
+@pytest.mark.parametrize("extra, error", [
+    ({"message": "hello"}, "Only a text donation carries a message"),
+    ({"hypersound_url": f"{BASE}/hypersounds/Air%20Horn.mp3"}, "Only one attachment per donation"),
+    ({"media_url": f"{BASE}/{MEDIA}"}, "Only one attachment per donation"),
+    ({"voice_message_url": f"{BASE}/{VOICE}"}, "Only one attachment per donation"),
+])
+def test_an_ai_request_carries_no_message_and_no_other_attachment(client, world, extra, error):
+    r = checkout(client, amount=500, ai_kind="sfx", ai_prompt="boom", **extra)
+    assert (r.status_code, r.json()) == (400, {"error": error}) and world.razorpay.calls == []
+
+
+@pytest.mark.parametrize("body, error", [
+    ({"ai_kind": "sfx"}, "An AI sound needs a prompt"),
+    ({"ai_kind": "sfx", "ai_prompt": "   "}, "An AI sound needs a prompt"),
+    ({"ai_kind": "music", "ai_prompt": "<i></i>"}, "An AI sound needs a prompt"),
+    ({"ai_kind": "sfx", "ai_prompt": "x" * 501}, "The prompt is limited to 500 characters"),
+    ({"ai_prompt": "boom"}, "An AI prompt needs ai_kind (sfx or music)"),
+])
+def test_ai_prompt_rules(client, world, body, error):
+    r = checkout(client, amount=500, **body)
+    assert (r.status_code, r.json()) == (400, {"error": error}) and world.razorpay.calls == []
+
+
+def test_an_unknown_ai_kind_is_refused(client):
+    assert checkout(client, amount=500, ai_kind="speech", ai_prompt="x").status_code == 422
+
+
+@pytest.mark.parametrize("switch, body, error", [
+    ("hypersound_enabled", {"amount": 30, "hypersound_url": f"{BASE}/hypersounds/Air%20Horn.mp3"},
+     "HyperSounds are not enabled for this creator"),
+    ("ai_sfx_enabled", {"amount": 500, "ai_kind": "sfx", "ai_prompt": "x"},
+     "AI sound effects are not enabled for this creator"),
+    ("ai_music_enabled", {"amount": 500, "ai_kind": "music", "ai_prompt": "x"}, "AI music is not enabled for this creator"),
+])
+def test_each_hypersound_choice_has_the_creators_switch(client, world, switch, body, error):
+    assert checkout(client, **body).status_code == 201
+    world.public_repo.rows["creator-a"][switch] = False
+    r = checkout(client, **body)
+    assert (r.status_code, r.json()) == (403, {"error": error})
+    others = {"hypersound_enabled", "ai_sfx_enabled", "ai_music_enabled"} - {switch}
+    assert all(world.public_repo.rows["creator-a"][o] for o in others)  # the other two stay on
+
+
+@pytest.mark.parametrize("kind, limit", [("sfx", 10), ("music", 5)])
+def test_ai_limits_are_checked_before_payment(client, world, kind, limit):
+    """Owner 2026-11-29: 10 sound effects / 5 music per donor per creator per hour, one in flight: a 409 before any
+    order exists (the audio job checks again)."""
+    world.repo.ai_recent[("id-a", "Ravi", kind)] = (limit, False)
+    r = checkout(client, amount=500, ai_kind=kind, ai_prompt="x")
+    assert (r.status_code, r.json()["error"]) == (409, "Too many AI sounds from you for this creator in the last hour")
+    world.repo.ai_recent[("id-a", "Ravi", kind)] = (0, True)
+    r = checkout(client, amount=500, ai_kind=kind, ai_prompt="x")
+    assert (r.status_code, r.json()["error"]) == (409, "Your previous AI sound is still being made")
+    assert world.razorpay.calls == []
+    world.repo.ai_recent[("id-a", "Ravi", kind)] = (limit - 1, False)
+    assert checkout(client, amount=500, ai_kind=kind, ai_prompt="x").status_code == 201
 
 
 def test_hypersound_minimum(client):

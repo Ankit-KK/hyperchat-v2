@@ -27,7 +27,8 @@ pytestmark = requires_db
 P = "/api/v1/public/streamers"
 NOT_FOUND = {"error": "Streamer not found"}
 E1_FIELDS = {"slug", "name", "brand_color", "brand_logo_url", "background_url", "tts_enabled",
-             "media_upload_enabled", "media_max_file_size_mb", "soundboard_enabled"}
+             "media_upload_enabled", "media_max_file_size_mb", "soundboard_enabled",
+             "hypersound_enabled", "ai_sfx_enabled", "ai_music_enabled"}  # 0047: the switches only
 GOAL_FIELDS = {"active", "name", "target_amount_inr", "progress_inr", "brand_color", "goal_overlay_id"}
 INACTIVE_GOAL = {"active": False, "name": None, "target_amount_inr": None, "progress_inr": None, "brand_color": None, "goal_overlay_id": None}
 # OBS-token or dashboard-session data: never in any anonymous response (key or value).
@@ -78,7 +79,8 @@ def test_profile_exact_fields_values_and_cache(app):
     assert body == {"slug": "authtest-prof", "name": "Prof Creator", "brand_color": "#112233", "brand_logo_url": None,
                     "background_url": "https://cdn.example.test/bg.png", "tts_enabled": True,
                     "media_upload_enabled": False, "media_max_file_size_mb": 25.0,
-                    "soundboard_enabled": True}
+                    "soundboard_enabled": True, "hypersound_enabled": True, "ai_sfx_enabled": True,
+                    "ai_music_enabled": True}
     assert app.get(f"{P}/AUTHTEST-PROF").json()["slug"] == "authtest-prof"  # slugs are case-insensitive
 
 
@@ -115,6 +117,7 @@ def test_pricing_inr_default_creator_tiers_and_char_tiers(app):
     assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=60"
     assert r.json() == {"currency": "INR", "min_text": 40.0, "min_tts": 80.0, "min_voice": 150.0,
                         "min_hypersound": 30.0, "min_media": 100.0, "tts_enabled": True,
+                        "min_ai_sfx": 50.0, "min_ai_music": 150.0, "ai_sfx_seconds": 5, "ai_music_seconds": 10,
                         "message_char_tiers": [{"min_amount": 50.0, "max_chars": 100},
                                                {"min_amount": 160.0, "max_chars": 200}],
                         "voice_duration_tiers": [{"min_amount": 0.0, "max_duration_seconds": 10},

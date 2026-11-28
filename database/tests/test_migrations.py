@@ -2644,3 +2644,75 @@ def test_0046_round_trip_maps_each_creator_to_per_mode_approval_and_adds_the_mes
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE 'migtest46-%%'")
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+AI_STREAMER_COLUMNS_0047 = ("ai_music_enabled", "ai_music_min_amount_inr", "ai_music_seconds", "ai_sfx_enabled",
+                            "ai_sfx_min_amount_inr", "ai_sfx_seconds", "hypersound_enabled")
+
+
+def _objects_0047() -> dict:
+    with _owner() as conn:
+        return {
+            "streamer_columns": conn.execute(
+                "SELECT attname FROM pg_attribute WHERE attrelid = 'public.streamers'::regclass AND attnum > 0 "
+                "AND NOT attisdropped AND attname = ANY(%s) ORDER BY 1", (list(AI_STREAMER_COLUMNS_0047),)).fetchall(),
+            "donation_columns": conn.execute(
+                "SELECT attname FROM pg_attribute WHERE attrelid = 'public.donations'::regclass AND attnum > 0 "
+                "AND NOT attisdropped AND attname LIKE 'ai\\_%%' ORDER BY 1").fetchall(),
+            "check": conn.execute("SELECT count(*) FROM pg_constraint WHERE conname = 'donations_ai_request'"
+                                  ).fetchone()[0],
+            "index": conn.execute("SELECT to_regclass('public.tts_moderation_audit_blocked_donation_idx') IS NOT NULL"
+                                  ).fetchone()[0],
+            "payment": conn.execute("SELECT p.proname, md5(p.prosrc) FROM pg_proc p WHERE p.proname = ANY(%s) "
+                                    "ORDER BY 1", (list(PAYMENT_DEFINER_FUNCTIONS),)).fetchall(),
+            "triggers": conn.execute("SELECT tgrelid::regclass::text, tgname, tgenabled FROM pg_trigger "
+                                     "WHERE NOT tgisinternal ORDER BY 1, 2").fetchall(),
+            "soundboard": conn.execute("SELECT md5(prosrc) FROM pg_proc WHERE proname IN ('stepup_guard_soundboard', "
+                                       "'stepup_guard_streamer_insert_columns') ORDER BY proname").fetchall(),
+            "streamers": conn.execute("SELECT id, updated_at, soundboard_enabled FROM public.streamers ORDER BY id"
+                                      ).fetchall(),
+        }
+
+
+def test_0047_round_trip_adds_the_ai_hypersound_columns_and_refuses_to_drop_a_paid_ai_request(monkeypatch):
+    """0047 (AI sound effects and music in the HyperSound option): the streamers settings with their defaults and
+    CHECKs, the donations request columns and their CHECK, no trigger, no PAY-15 function and no step-up guard change
+    (soundboard_enabled untouched); the downgrade refuses while a donation carries an AI request, then restores 0046."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0046")
+    sid = None
+    try:
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, status) VALUES "
+                               "('migtest47', 'M47', 'active') RETURNING id::text").fetchone()[0]
+        before = _objects_0047()
+        assert before["streamer_columns"] == [] and before["donation_columns"] == [] and before["check"] == 0
+        command.upgrade(cfg, "0047")
+        after = _objects_0047()
+        assert after["payment"] == before["payment"] and after["triggers"] == before["triggers"]
+        assert after["soundboard"] == before["soundboard"] and after["streamers"] == before["streamers"]
+        assert after["streamer_columns"] == [(c,) for c in AI_STREAMER_COLUMNS_0047]
+        assert after["donation_columns"] == [("ai_kind",), ("ai_prompt",), ("ai_seconds",)]
+        assert after["check"] == 1 and after["index"] is True
+        with _owner() as conn:
+            assert conn.execute("SELECT hypersound_enabled, ai_sfx_enabled, ai_music_enabled, ai_sfx_min_amount_inr, "
+                                "ai_music_min_amount_inr, ai_sfx_seconds, ai_music_seconds FROM public.streamers "
+                                "WHERE id = %s", (sid,)).fetchone() == (True, True, True, None, None, 5, 10)
+            conn.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr, "
+                         "payment_status, moderation_status, ai_kind, ai_prompt, ai_seconds) VALUES (%s, "
+                         "'migtest47-ai', 'D', 60, 'INR', 60, 'pending', 'pending', 'sfx', 'rain', 5)", (sid,))
+        with pytest.raises(Exception, match="downgrade of 0047 stopped"):
+            command.downgrade(cfg, "0046")
+        assert _version() == "0047"
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.donations WHERE order_id = 'migtest47-ai'")
+        command.downgrade(cfg, "0046")
+        assert _version() == "0046" and _objects_0047() == before
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.donations WHERE order_id = 'migtest47-ai'")
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest47'")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD

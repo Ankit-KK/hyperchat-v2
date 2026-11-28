@@ -61,6 +61,14 @@ class DashboardSettings(_Model):  # D-R1
     goal_target_amount: float | None
     goal_is_active: bool
     goal_activated_at: datetime | None
+    # migration 0047: the HyperSound option (library sound, AI sound effect, AI music)
+    hypersound_enabled: bool
+    ai_sfx_enabled: bool
+    ai_music_enabled: bool
+    ai_sfx_min_amount: float | None    # null = the platform floor (Rs 50)
+    ai_music_min_amount: float | None  # null = the platform floor (Rs 150)
+    ai_sfx_seconds: int
+    ai_music_seconds: int
 
 
 def _overlay(maximum: int):
@@ -113,6 +121,13 @@ class SettingsPatch(_Model):  # D-M1 body
     media_min_amount: _Amount | None = None
     message_char_tiers: list[CharTier] | None = None  # [] clears the tiers (no character limit)
     voice_tiers: list[VoiceTier] | None = None        # [] clears the tiers (the platform tiers apply)
+    hypersound_enabled: StrictBool | None = None
+    ai_sfx_enabled: StrictBool | None = None
+    ai_music_enabled: StrictBool | None = None
+    ai_sfx_min_amount: _Amount | None = None
+    ai_music_min_amount: _Amount | None = None
+    ai_sfx_seconds: Annotated[StrictInt, Field(ge=v.AI_SFX_SECONDS[0], le=v.AI_SFX_SECONDS[1])] | None = None
+    ai_music_seconds: Annotated[StrictInt, Field(ge=v.AI_MUSIC_SECONDS[0], le=v.AI_MUSIC_SECONDS[1])] | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -152,6 +167,11 @@ class DonationItem(_Model):  # D-R2 row (hidden messages included: the creator m
     media_type: str | None
     moderation_status: str
     created_at: datetime
+    # migration 0047: an AI sound effect / music request. The prompt is the donor's text: shown here (and to admins),
+    # never on stream; null when moderation blocked it (ai_blocked: the alert played silence)
+    ai_kind: Literal["sfx", "music"] | None
+    ai_prompt: str | None
+    ai_blocked: bool
     # PAY-15 stage 5 (S5-D1): the donation's own reversal figures and a coarse flag; never hold codes, F-BOTH,
     # provider references or reasons (operators see those in payment-integrity-report)
     reversed_inr: float

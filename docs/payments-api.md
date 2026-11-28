@@ -22,15 +22,16 @@ cookies) and answer `Cache-Control: no-store`.
 Request (unknown fields are refused, e.g. `media_type`, `is_hyperemote`, `upload_token`):
 ```json
 {"name": "Ravi", "amount": 100, "currency": "INR", "message": "optional",
- "voice_message_url": null, "hypersound_url": null, "media_url": null}
+ "voice_message_url": null, "hypersound_url": null, "media_url": null,
+ "ai_kind": null, "ai_prompt": null}
 ```
 Checks, in order:
 1. **Creator**: active creator (404 as the public API).
 2. **Currency**: one of INR, USD, EUR, GBP, AED, AUD, CAD, PHP.
 3. **Name**: required, no emoji (Unicode `Extended_Pictographic`). Sanitised as legacy did (HTML stripped, `javascript:`/`vbscript:`/`data:` removed, `& < > " '` entity-encoded) and cut to 100 characters.
 4. **Amount**: positive, at most 2 decimals, at most ₹5,00,000 in INR at the fixed rates.
-5. **Attachments**: at most one of voice / hypersound / media (D8).
-6. **Minimum**: the one the pricing page shows (`GET …/{slug}/pricing`) for the donation's kind (text, voice, hypersound, media), in the donor's currency. The text floor is ₹40 (D3).
+5. **Attachments**: at most one of voice / hypersound / media / an AI request (D8; `ai_kind` `sfx` or `music`, migration 0047). `ai_prompt` without `ai_kind` is 400 `ai_kind_required`.
+6. **Minimum**: the one the pricing page shows (`GET …/{slug}/pricing`) for the donation's kind (text, voice, hypersound, media, AI sound effect, AI music), in the donor's currency. The text floor is ₹40 (D3); the AI floors are ₹50 (sound effect) and ₹150 (music), raised by the creator's own minimum.
 7. **Message**: sanitised like the name, cut to 500 characters. Its length must fit the creator's `message_char_tiers` tier for the amount in INR. **Only a text donation carries one** (owner 2026-11-28, migration 0046): with a voice message, media or a HyperSound a message is 400 `Only a text donation carries a message`; one that sanitises to nothing is no message (stored NULL). The database's `donations_attachment_without_message` CHECK refuses such a row too.
 8. **Attachment URLs**:
    - **Voice and media**: exactly a URL issued by `docs/uploads-api.md` for **this creator** in this environment's bucket (`<public base>/voice-messages/<slug>_…webm`, `<public base>/donation-media/<slug>_….<ext>`).
@@ -38,7 +39,14 @@ Checks, in order:
      - The object must exist (an R2 HEAD, metadata only).
      - **Voice** duration (stored at upload) must fit the voice tier for the amount.
      - **Media** needs `media_upload_enabled`; `media_type` is derived by the server from the key.
-   - **Hypersound**: must be one of the current platform library sounds.
+   - **Hypersound**: must be one of the current platform library sounds, and the creator's `hypersound_enabled` must be on (403 `HyperSounds are not enabled for this creator`).
+   - **AI sound effect / AI music** (migration 0047, inside the HyperSound option):
+     - the creator's `ai_sfx_enabled` / `ai_music_enabled` must be on (403);
+     - `ai_prompt` is sanitised like a message and must be 1-500 characters (400 `ai_prompt_required` / `ai_prompt_too_long`); it is stored in its own column, never as the message;
+     - at most 10 sound effects / 5 music per donor per creator per hour and none still in flight (409 `ai_rate_limited` / `ai_in_flight`, before any order exists);
+     - the creator's length (`ai_sfx_seconds` / `ai_music_seconds`) is stored on the donation, so a later change never alters a paid order;
+     - the database's `donations_ai_request` CHECK refuses a message, a second attachment or a length outside its kind's range.
+     - The prompt is shown on the creator's dashboard and in admin, never on stream (the realtime and OBS payloads carry only `ai_kind`, the overlay's label).
 9. **Payment account**:
    - The creator's account (`streamers.razorpay_account`) must be configured.
    - Its credentials must be healthy: checked with Razorpay, cached 2 minutes per account. Network errors are not cached.
@@ -134,7 +142,7 @@ When a donation is paid:
   authorisations automatically, and refusing one would hold the donor's money with no donation. Tests:
   `test_checkout_uploads_and_inserts_follow_one_rule_and_existing_orders_finalize` (restriction) and
   `test_a_late_capture_for_a_creator_suspended_after_checkout_completes_and_credits` (suspension).
-- **Auto-approve rule (migration 0046, owner 2026-11-28)**: HyperSounds are always auto-approved. Every other donation follows its own mode's require-approval switch (`docs/dashboard-api.md` G1): a voice message `voice_approval_required`, media `media_approval_required`, a text message or a plain donation `text_approval_required`; `false` approves, `true` waits for a moderator. HyperEmotes are discontinued (owner decision D16, 2026-11-13): no donation is auto-approved for being one, an imported `is_hyperemote` row included.
+- **Auto-approve rule (migration 0046, owner 2026-11-28)**: HyperSounds, AI sound effects and AI music included (migration 0047), are always auto-approved. Every other donation follows its own mode's require-approval switch (`docs/dashboard-api.md` G1): a voice message `voice_approval_required`, media `media_approval_required`, a text message or a plain donation `text_approval_required`; `false` approves, `true` waits for a moderator. HyperEmotes are discontinued (owner decision D16, 2026-11-13): no donation is auto-approved for being one, an imported `is_hyperemote` row included.
 - **If auto-approved**:
   - `moderation_status = auto_approved`, `approved_by_label = system`;
   - `audio_scheduled_at = now + 10 s`;

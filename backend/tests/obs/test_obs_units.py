@@ -144,14 +144,14 @@ def test_vaani_creators_setting():
 def donation(**kw):
     d = dict(id=DID, name="Ravi", amount=Decimal("100"), currency="INR", message="secret words", message_visible=True,
              moderation_status="approved", payment_status="success", voice_message_url=None,
-             tts_audio_url=TTS, hypersound_url=None, media_url=None, media_type=None,
+             tts_audio_url=TTS, hypersound_url=None, media_url=None, media_type=None, ai_kind=None,
              created_at=datetime(2026, 1, 1, tzinfo=UTC))
     d.update(kw)
     return d
 
 
 DISPLAY_KEYS = {"id", "name", "amount", "currency", "message", "kind", "audio_url",
-                "voice_message_url", "hypersound_url", "media_url", "media_type", "created_at"}
+                "voice_message_url", "hypersound_url", "media_url", "media_type", "ai_kind", "created_at"}
 
 
 def test_now_playing_display():
@@ -275,3 +275,11 @@ def test_player_page_headers_and_assets(client):
 
 def test_obs_endpoints_need_the_database(client):
     assert client.post("/api/v1/obs/audio/claim", headers={"x-obs-token": "obs_" + "0" * 64}).status_code == 503
+
+
+def test_the_obs_queue_never_reads_an_ai_prompt():
+    """Migration 0047: the OBS overlay shows an AI sound's kind (its label), never the donor's prompt."""
+    from app.obs import queue
+    assert "d.ai_kind" in queue._DONATION and "ai_prompt" not in queue._DONATION
+    shown = now_playing(donation(ai_kind="music"), "tts", TTS)
+    assert shown["ai_kind"] == "music" and "ai_prompt" not in shown

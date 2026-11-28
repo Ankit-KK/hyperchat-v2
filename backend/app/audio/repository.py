@@ -16,12 +16,22 @@ import unicodedata
 from psycopg.rows import dict_row
 
 from app.audio.moderation import MODERATION_VERSION, NORMALIZATION_VERSION, Decision
+from app.payments.rules import AI_WINDOW_MINUTES
 from app.realtime.outbox import emit_audio_ready
 
 APPROVED = ("approved", "auto_approved")
 PROBE_LIMIT = 3            # blocked messages per supporter per hour before every further one is blocked
 PROBE_WINDOW_MINUTES = 60
-COMMAND_WINDOW_MINUTES = 60
+# Migration 0047: one donor's paid AI requests of one kind to one creator within the window, and whether one is still
+# waiting for its audio job. Shared by the checkout pre-check (did NULL) and the audio job (its own donation excluded).
+AI_RECENT_SQL = """
+    SELECT count(*) AS n, COALESCE(bool_or(EXISTS (SELECT 1 FROM public.jobs j WHERE j.kind = 'donation_audio'
+               AND j.dedupe_key = d.id::text AND j.status IN ('queued', 'running'))), false) AS in_flight
+    FROM public.donations d
+    WHERE d.streamer_id = %(sid)s AND d.donor_name = %(name)s AND d.id IS DISTINCT FROM %(did)s::uuid
+      AND d.payment_status = 'success' AND d.ai_kind = %(kind)s
+      AND d.created_at >= now() - make_interval(mins => %(mins)s)
+"""
 
 
 def supporter_hash(key: str, streamer_id: str, supporter_name: str) -> str:
@@ -46,23 +56,17 @@ class AudioRepository:
             SELECT d.id::text AS id, d.streamer_id::text AS streamer_id, d.donor_name, d.amount,
                    d.currency::text AS currency, d.amount_inr, d.message, d.payment_status, d.moderation_status,
                    d.tts_audio_url, d.voice_message_url, d.hypersound_url, d.media_url, d.media_type,
-                   s.streamer_slug, s.streamer_name, s.tts_enabled, s.min_tts_amount_inr, s.tts_voice_id,
+                   d.ai_kind, d.ai_prompt, d.ai_seconds, s.streamer_slug, s.streamer_name, s.tts_enabled, s.min_tts_amount_inr, s.tts_voice_id,
                    s.el_voice_id, s.tts_language_boost,
                    EXISTS (SELECT 1 FROM public.donation_transcripts t WHERE t.donation_id = d.id) AS transcribed
             FROM public.donations d JOIN public.streamers s ON s.id = d.streamer_id WHERE d.id = %s
         """, (donation_id,))
 
-    async def recent_commands(self, streamer_id: str, donor_name: str, prefix: str, donation_id: str) -> tuple[int, bool]:
-        """(paid donations by this donor to this creator starting with `prefix` in the last hour, excluding this
-        one; whether one of them is still waiting for its audio job). Legacy per-donor command limits."""
-        row = await self._one("""
-            SELECT count(*) AS n, COALESCE(bool_or(EXISTS (SELECT 1 FROM public.jobs j WHERE j.kind = 'donation_audio'
-                       AND j.dedupe_key = d.id::text AND j.status IN ('queued', 'running'))), false) AS in_flight
-            FROM public.donations d
-            WHERE d.streamer_id = %s AND d.donor_name = %s AND d.id <> %s AND d.payment_status = 'success'
-              AND d.message ILIKE %s AND d.created_at >= now() - make_interval(mins => %s)
-        """, (streamer_id, donor_name, donation_id, prefix.replace("%", r"\%").replace("_", r"\_") + "%",
-              COMMAND_WINDOW_MINUTES))
+    async def recent_ai(self, streamer_id: str, donor_name: str, kind: str, donation_id: str) -> tuple[int, bool]:
+        """(this donor's other paid AI requests of `kind` to this creator in the window; whether one of them is still
+        waiting for its audio job). Migration 0047: counted by donations.ai_kind (the legacy limits)."""
+        row = await self._one(AI_RECENT_SQL, {"sid": streamer_id, "name": donor_name, "kind": kind, "did": donation_id,
+                                              "mins": AI_WINDOW_MINUTES})
         return row["n"], row["in_flight"]
 
     async def blocked_recently(self, identity_hash: str) -> int:

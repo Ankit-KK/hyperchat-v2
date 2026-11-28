@@ -85,6 +85,13 @@ MATRIX = [
      "voice_tiers tiers must have strictly increasing min_amount and max_duration_seconds"),
     ({"voice_tiers": _voice((150, 20), (300, 10))},
      "voice_tiers tiers must have strictly increasing min_amount and max_duration_seconds"),
+    # migration 0047: the AI kinds' own minimums, never below their floors (Rs 50 / Rs 150)
+    ({"ai_sfx_min_amount": 50}, None), ({"ai_sfx_min_amount": 10_000}, None),
+    ({"ai_sfx_min_amount": 49.99}, "ai_sfx_min_amount must be 50-10000"),
+    ({"ai_sfx_min_amount": 10_001}, "ai_sfx_min_amount must be 50-10000"),
+    ({"ai_music_min_amount": 150}, None),
+    ({"ai_music_min_amount": 149}, "ai_music_min_amount must be 150-10000"),
+    ({"ai_music_min_amount": 10_001}, "ai_music_min_amount must be 150-10000"),
     # several fields: the first broken rule (fixed field order) is reported
     ({"media_min_amount": 50, "message_min_amount": 10}, "message_min_amount must be 40-10000"),
     ({"voice_min_amount": 200, "media_min_amount": 50}, "media_min_amount must be 100-10000"),

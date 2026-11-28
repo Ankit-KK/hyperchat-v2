@@ -1,6 +1,7 @@
 """Request bodies. Unknown fields are refused (422), e.g. a client-chosen media_type."""
 
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,6 +15,9 @@ class CheckoutRequest(BaseModel):
     voice_message_url: str | None = Field(default=None, max_length=1000)
     hypersound_url: str | None = Field(default=None, max_length=1000)
     media_url: str | None = Field(default=None, max_length=1000)
+    # migration 0047: an AI sound effect or AI music inside the HyperSound option, with the donor's prompt
+    ai_kind: Literal["sfx", "music"] | None = None
+    ai_prompt: str | None = Field(default=None, max_length=5000)  # sanitised; at most 500 characters after that
 
 
 class ConfirmRequest(BaseModel):

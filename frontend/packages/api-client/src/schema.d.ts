@@ -2299,6 +2299,12 @@ export interface components {
         };
         /** AdminDonationItem */
         AdminDonationItem: {
+            /** Ai Blocked */
+            ai_blocked: boolean;
+            /** Ai Kind */
+            ai_kind: ("sfx" | "music") | null;
+            /** Ai Prompt */
+            ai_prompt: string | null;
             /** Amount */
             amount: number;
             /** Amount Inr */
@@ -2489,6 +2495,10 @@ export interface components {
         };
         /** CheckoutRequest */
         CheckoutRequest: {
+            /** Ai Kind */
+            ai_kind?: ("sfx" | "music") | null;
+            /** Ai Prompt */
+            ai_prompt?: string | null;
             /** Amount */
             amount: number | string;
             /**
@@ -2556,6 +2566,18 @@ export interface components {
         };
         /** DashboardSettings */
         DashboardSettings: {
+            /** Ai Music Enabled */
+            ai_music_enabled: boolean;
+            /** Ai Music Min Amount */
+            ai_music_min_amount: number | null;
+            /** Ai Music Seconds */
+            ai_music_seconds: number;
+            /** Ai Sfx Enabled */
+            ai_sfx_enabled: boolean;
+            /** Ai Sfx Min Amount */
+            ai_sfx_min_amount: number | null;
+            /** Ai Sfx Seconds */
+            ai_sfx_seconds: number;
             /** Alert Box Scale */
             alert_box_scale: number | null;
             /** Alert Overlay Id */
@@ -2576,6 +2598,8 @@ export interface components {
             goal_overlay_id: number;
             /** Goal Target Amount */
             goal_target_amount: number | null;
+            /** Hypersound Enabled */
+            hypersound_enabled: boolean;
             /** Leaderboard Bg Enabled */
             leaderboard_bg_enabled: boolean;
             /** Leaderboard Overlay Id */
@@ -2619,6 +2643,12 @@ export interface components {
         };
         /** DonationItem */
         DonationItem: {
+            /** Ai Blocked */
+            ai_blocked: boolean;
+            /** Ai Kind */
+            ai_kind: ("sfx" | "music") | null;
+            /** Ai Prompt */
+            ai_prompt: string | null;
             /** Amount */
             amount: number;
             /** Amount Inr */
@@ -2917,10 +2947,18 @@ export interface components {
         };
         /** Pricing */
         Pricing: {
+            /** Ai Music Seconds */
+            ai_music_seconds: number;
+            /** Ai Sfx Seconds */
+            ai_sfx_seconds: number;
             /** Currency */
             currency: string;
             /** Message Char Tiers */
             message_char_tiers: components["schemas"]["AmountTier"][] | null;
+            /** Min Ai Music */
+            min_ai_music: number;
+            /** Min Ai Sfx */
+            min_ai_sfx: number;
             /** Min Hypersound */
             min_hypersound: number;
             /** Min Media */
@@ -2975,12 +3013,18 @@ export interface components {
         };
         /** PublicStreamer */
         PublicStreamer: {
+            /** Ai Music Enabled */
+            ai_music_enabled: boolean;
+            /** Ai Sfx Enabled */
+            ai_sfx_enabled: boolean;
             /** Background Url */
             background_url: string | null;
             /** Brand Color */
             brand_color: string | null;
             /** Brand Logo Url */
             brand_logo_url: string | null;
+            /** Hypersound Enabled */
+            hypersound_enabled: boolean;
             /** Media Max File Size Mb */
             media_max_file_size_mb: number | null;
             /** Media Upload Enabled */
@@ -3012,6 +3056,12 @@ export interface components {
         };
         /** QueueItem */
         QueueItem: {
+            /** Ai Blocked */
+            ai_blocked: boolean;
+            /** Ai Kind */
+            ai_kind: ("sfx" | "music") | null;
+            /** Ai Prompt */
+            ai_prompt: string | null;
             /** Amount */
             amount: number;
             /** Amount Inr */
@@ -3092,6 +3142,18 @@ export interface components {
          *     accepted for the nullable setting el_voice_id. goal_activated_at is server-owned (D-G): not a field here.
          */
         SettingsPatch: {
+            /** Ai Music Enabled */
+            ai_music_enabled?: boolean | null;
+            /** Ai Music Min Amount */
+            ai_music_min_amount?: number | null;
+            /** Ai Music Seconds */
+            ai_music_seconds?: number | null;
+            /** Ai Sfx Enabled */
+            ai_sfx_enabled?: boolean | null;
+            /** Ai Sfx Min Amount */
+            ai_sfx_min_amount?: number | null;
+            /** Ai Sfx Seconds */
+            ai_sfx_seconds?: number | null;
             /** Alert Box Scale */
             alert_box_scale?: number | null;
             /** Alert Overlay Id */
@@ -3110,6 +3172,8 @@ export interface components {
             goal_overlay_id?: number | null;
             /** Goal Target Amount */
             goal_target_amount?: number | null;
+            /** Hypersound Enabled */
+            hypersound_enabled?: boolean | null;
             /** Leaderboard Bg Enabled */
             leaderboard_bg_enabled?: boolean | null;
             /** Leaderboard Overlay Id */

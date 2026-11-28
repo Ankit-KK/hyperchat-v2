@@ -6,8 +6,12 @@ Otherwise, in legacy order:
   1. hypersound            nothing to generate (the library sound plays)
   2. voice message         nothing to generate; the URL must be this creator's Phase 6 upload in this
                            environment's bucket and the object must exist
-  3. "!sfx <prompt>"       ElevenLabs sound effect   (max 10 per donor per hour, one in flight)
-  4. "!testmusic <prompt>" ElevenLabs music          (max 5 per donor per hour, one in flight)
+  3. AI sound effect       ElevenLabs sound effect of the creator's length (migration 0047: the donation's ai_kind
+                           'sfx', ai_prompt and ai_seconds; max 10 per donor per hour, one in flight)
+  4. AI music              ElevenLabs music of the creator's length ('music'; max 5 per donor per hour, one in flight)
+     Both are inside the HyperSound option and always auto-approved; the prompt is moderated before the paid call,
+     and a blocked prompt plays silence (the donation stays paid). The typed "!sfx" / "!testmusic" commands are
+     retired: a text message is only ever spoken text.
   5. media                 TTS announcement ("... And they sent a GIF.") when the creator's TTS is on
   6. text                  TTS when TTS is on and amount_inr >= max(Rs 40, the creator's TTS minimum)
   7. anything else         the silent fallback
@@ -45,20 +49,7 @@ from app.uploads.media import VOICE_MAX_BYTES
 log = logging.getLogger("hyperchat.audio")
 
 PLATFORM_TTS_FLOOR_INR = Decimal("40")
-COMMAND_MAX_PROMPT_CHARS = 500
-COMMANDS = {"sfx": ("!sfx", 10), "music": ("!testmusic", 5)}  # kind -> (command, max per donor per hour)
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-
-
-def parse_command(message: str | None, command: str) -> str | None:
-    """'' when the message is the command without a usable prompt, the prompt when it is, None otherwise."""
-    if not isinstance(message, str):
-        return None
-    trimmed = tts_text.decode_html_entities(message).strip()
-    if not re.match(rf"^{re.escape(command)}(\s|$)", trimmed, re.IGNORECASE):
-        return None
-    prompt = trimmed[len(command):].strip()
-    return prompt if prompt and len(prompt) <= COMMAND_MAX_PROMPT_CHARS else ""
 
 
 def route_speech(tts_voice_id: str | None, el_voice_id: str | None, emoji_spam: bool,
@@ -77,15 +68,16 @@ def route_speech(tts_voice_id: str | None, el_voice_id: str | None, emoji_spam: 
 class Plan:
     kind: str                  # sfx | music | speech | silent
     reason: str = ""           # why silent
-    prompt: str | None = None  # sfx/music
+    prompt: str | None = None  # sfx/music: the donor's prompt (decoded)
     is_media: bool = False
+    seconds: int | None = None  # sfx/music: the creator's length, as snapshotted at checkout
 
 
 def plan_audio(d: dict) -> Plan:
-    for kind in ("sfx", "music"):  # legacy order: !sfx, then !testmusic, then TTS
-        prompt = parse_command(d["message"], COMMANDS[kind][0])
-        if prompt is not None:
-            return Plan(kind, prompt=prompt) if prompt else Plan("silent", reason="invalid_command")
+    if d.get("ai_kind") in payment_rules.AI_KINDS:  # migration 0047: the prompt is its own column, never a message
+        prompt = tts_text.decode_html_entities(d["ai_prompt"] or "").strip()
+        return Plan(d["ai_kind"], prompt=prompt, seconds=d["ai_seconds"]) if prompt \
+            else Plan("silent", reason="invalid_prompt")
     if d["tts_enabled"] is False:
         return Plan("silent", reason="tts_disabled")
     if d["media_url"]:
@@ -177,12 +169,13 @@ class DonationAudioHandler:
         provider, call, words = self._provider(d, plan)
         if provider is None:
             return await self._silence(did, call)  # call holds the reason here
-        if plan.kind in COMMANDS:
-            limited = await self._command_limit(d, plan.kind)
+        if plan.kind in payment_rules.AI_KINDS:
+            limited = await self._ai_limit(d, plan.kind)
             if limited:
                 return await self._silence(did, limited)
         content = plan.prompt if plan.prompt is not None else self._spoken_message(d, plan)
-        blocked = await self._moderate(d, plan.kind if plan.kind in COMMANDS else "tts", content, plan, words)
+        blocked = await self._moderate(d, plan.kind if plan.kind in payment_rules.AI_KINDS else "tts", content, plan,
+                                       words)
         if blocked:
             return await self._silence(did, blocked)
         audio = await call()
@@ -219,10 +212,10 @@ class DonationAudioHandler:
         if not self.providers_enabled:
             return None, "providers_disabled", None
         if plan.kind == "sfx":
-            return ("elevenlabs", lambda: self.sound_effects.sound_effect(plan.prompt), None) if self.sound_effects \
-                else (None, "provider_not_configured", None)
+            return ("elevenlabs", lambda: self.sound_effects.sound_effect(plan.prompt, plan.seconds), None) \
+                if self.sound_effects else (None, "provider_not_configured", None)
         if plan.kind == "music":
-            return ("elevenlabs", lambda: self.music.music(plan.prompt), None) if self.music \
+            return ("elevenlabs", lambda: self.music.music(plan.prompt, plan.seconds), None) if self.music \
                 else (None, "provider_not_configured", None)
         spam = not plan.is_media and tts_text.is_emoji_spam(tts_text.decode_html_entities(d["message"] or ""))
         name, voice = route_speech(d["tts_voice_id"], d["el_voice_id"], spam, self.default_voice)
@@ -235,12 +228,12 @@ class DonationAudioHandler:
             language_boost=d["tts_language_boost"], rng=self.rng)
         return name, lambda: provider.speech(words, voice, d["tts_language_boost"]), words
 
-    async def _command_limit(self, d: dict, kind: str) -> str | None:
-        command, limit = COMMANDS[kind]
-        count, in_flight = await self.repo.recent_commands(d["streamer_id"], d["donor_name"], command, d["id"])
-        if count >= limit:
-            return "command_rate_limited"
-        return "command_in_flight" if in_flight else None
+    async def _ai_limit(self, d: dict, kind: str) -> str | None:
+        """The backstop of the checkout pre-check (two orders paid in a race): the same limits, the same query."""
+        count, in_flight = await self.repo.recent_ai(d["streamer_id"], d["donor_name"], kind, d["id"])
+        if count >= payment_rules.AI_HOURLY_LIMITS[kind]:
+            return "ai_rate_limited"
+        return "ai_in_flight" if in_flight else None
 
     async def _moderate(self, d: dict, source: str, content: str | None, plan: Plan | None = None,
                         words: str | None = None) -> str | None:

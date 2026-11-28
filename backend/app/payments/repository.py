@@ -18,6 +18,7 @@ from datetime import datetime
 
 from psycopg.rows import dict_row
 
+from app.audio.repository import AI_RECENT_SQL
 from app.jobs.queue import enqueue
 from app.payments import accounting, rules
 from app.realtime import outbox
@@ -77,6 +78,13 @@ class PaymentRepository:
             return await cur.fetchone()
 
     # ── checkout ────────────────────────────────────────────────────────────
+    async def recent_ai(self, streamer_id: str, donor_name: str, kind: str) -> tuple[int, bool]:
+        """Migration 0047: (this donor's paid AI requests of `kind` to this creator in the last hour, whether one is
+        still waiting for its audio job): the checkout pre-check, the same query the audio job runs."""
+        row = await self._one(AI_RECENT_SQL, {"sid": streamer_id, "name": donor_name, "kind": kind, "did": None,
+                                              "mins": rules.AI_WINDOW_MINUTES})
+        return row["n"], row["in_flight"]
+
     async def payment_settings(self, streamer_id: str) -> dict:
         return await self._one("""
             SELECT s.order_prefix, s.razorpay_account, h.status AS health_status, h.on_hold AS health_on_hold,
@@ -101,11 +109,11 @@ class PaymentRepository:
                 INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id,
                     payment_account, donor_name, amount, currency, amount_inr, message, payment_status,
                     moderation_status, voice_message_url, hypersound_url, media_url, media_type,
-                    status_token_hash)
+                    ai_kind, ai_prompt, ai_seconds, status_token_hash)
                 VALUES (%(streamer_id)s, %(order_id)s, 'razorpay', %(provider_order_id)s, %(payment_account)s,
                     %(donor_name)s, %(amount)s, %(currency)s, %(amount_inr)s, %(message)s, 'pending', 'pending',
                     %(voice_message_url)s, %(hypersound_url)s, %(media_url)s, %(media_type)s,
-                    %(status_token_hash)s)
+                    %(ai_kind)s, %(ai_prompt)s, %(ai_seconds)s, %(status_token_hash)s)
                 RETURNING id::text AS id
             """, row)
             donation_id = (await cur.fetchone())["id"]
@@ -401,7 +409,9 @@ class PaymentRepository:
                 await cur.execute("""
                     SELECT d.streamer_id::text AS streamer_id, d.donor_name, d.amount_inr, d.payment_status,
                            d.provider_payment_id, d.voice_message_url IS NOT NULL AS has_voice,
-                           d.hypersound_url IS NOT NULL AS has_hypersound, d.media_url IS NOT NULL AS has_media,
+                           -- 0047: an AI sound is inside the HyperSound option (always auto-approved)
+                           (d.hypersound_url IS NOT NULL OR d.ai_kind IS NOT NULL) AS has_hypersound,
+                           d.media_url IS NOT NULL AS has_media,
                            s.text_approval_required, s.voice_approval_required, s.media_approval_required,
                            s.streamer_slug, d.message,
                            EXISTS (SELECT 1 FROM public.banned_donors b WHERE b.streamer_id = d.streamer_id

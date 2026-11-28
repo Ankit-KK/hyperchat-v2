@@ -1,8 +1,8 @@
 """Paid audio providers over httpx (server-side only; keys never logged, returned or put in an exception).
 
   SpeechProvider        MiniMax t2a_v2 (speech-2.8-hd), ElevenLabs TTS (eleven_v4 -> eleven_multilingual_v2)
-  SoundEffectProvider   ElevenLabs sound-generation (10 s)
-  MusicProvider         ElevenLabs music (music_v2_5, 10 s)
+  SoundEffectProvider   ElevenLabs sound-generation (eleven_text_to_sound_v3, the creator's 3-10 s)
+  MusicProvider         ElevenLabs music (music_v2_5, the creator's 5-30 s)
   TranscriptionProvider Sarvam speech-to-text-translate (saaras:v3, mode transcribe)
 
 Failures raise the job errors with a fixed reason code (never a provider body):
@@ -36,11 +36,11 @@ class SpeechProvider(Protocol):
 
 
 class SoundEffectProvider(Protocol):
-    async def sound_effect(self, prompt: str) -> bytes: ...
+    async def sound_effect(self, prompt: str, seconds: int) -> bytes: ...
 
 
 class MusicProvider(Protocol):
-    async def music(self, prompt: str) -> bytes: ...
+    async def music(self, prompt: str, seconds: int) -> bytes: ...
 
 
 class TranscriptionProvider(Protocol):
@@ -151,8 +151,12 @@ class MiniMaxProvider(_Http):
 class ElevenLabsProvider(_Http):
     name = "elevenlabs"
     TTS_MODEL, TTS_FALLBACK = "eleven_v4", "eleven_multilingual_v2"  # tags first; the fallback speaks them stripped
-    MUSIC_MODEL, MUSIC_LENGTH_MS = "music_v2_5", 10_000
-    SFX_SECONDS, SFX_PROMPT_INFLUENCE = 10, 0.3
+    # The donation's length is the creator's (migration 0047: sound effect 3-10 s, music 5-30 s). ElevenLabs:
+    # duration_seconds "at least 0.5 and at most 30" (api-reference/text-to-sound-effects/convert); music_length_ms
+    # "between 3000ms and 600000ms" (api-reference/music/compose). eleven_text_to_sound_v2, the sound-generation
+    # default, "will be removed March 1, 2027" (overview/capabilities/sound-effects): v3 is pinned.
+    MUSIC_MODEL = "music_v2_5"
+    SFX_MODEL, SFX_PROMPT_INFLUENCE = "eleven_text_to_sound_v3", 0.3
 
     def __init__(self, api_key: str, *, transport=None, base_url: str = "https://api.elevenlabs.io",
                  timeout: float = 45.0, music_timeout: float = 90.0, sfx_timeout: float = 60.0) -> None:
@@ -182,21 +186,22 @@ class ElevenLabsProvider(_Http):
         except (Retryable, Permanent):
             return await self._tts(strip_audio_tags(text), voice_id, self.TTS_FALLBACK)
 
-    async def sound_effect(self, prompt: str) -> bytes:
+    async def sound_effect(self, prompt: str, seconds: int) -> bytes:
         try:
             response = await self._post("/v1/sound-generation", headers=self._headers(),
                                         params={"output_format": "mp3_44100_128"}, timeout=self._sfx_timeout,
-                                        json={"text": prompt, "duration_seconds": self.SFX_SECONDS,
-                                              "prompt_influence": self.SFX_PROMPT_INFLUENCE, "loop": False})
+                                        json={"text": prompt, "duration_seconds": seconds,
+                                              "prompt_influence": self.SFX_PROMPT_INFLUENCE, "loop": False,
+                                              "model_id": self.SFX_MODEL})
         except Permanent as exc:
             raise Permanent("bad_prompt" if exc.reason == "provider_rejected" else exc.reason) from None
         return response.content
 
-    async def music(self, prompt: str) -> bytes:
+    async def music(self, prompt: str, seconds: int) -> bytes:
         try:
             response = await self._post("/v1/music", headers=self._headers(), timeout=self._music_timeout,
                                         params={"output_format": "mp3_44100_128"},
-                                        json={"prompt": prompt, "music_length_ms": self.MUSIC_LENGTH_MS,
+                                        json={"prompt": prompt, "music_length_ms": seconds * 1000,
                                               "model_id": self.MUSIC_MODEL})
         except Permanent as exc:
             raise Permanent("bad_prompt" if exc.reason == "provider_rejected" else exc.reason) from None

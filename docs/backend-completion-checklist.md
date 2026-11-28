@@ -194,7 +194,7 @@ service (Razorpay test mode, the DEV Pusher app, the DEV Telegram/Discord bots, 
 | ID | Capability | Status | Required change → acceptance | Tests | DEV / external | Blockers | Evidence |
 |---|---|---|---|---|---|---|---|
 | AUD-1 | TTS (MiniMax / ElevenLabs) | IMPLEMENTED_UNVERIFIED | Live generation on DEV for a synthetic donation | existing | providers | D8 | A; providers disabled on DEV |
-| AUD-2 | `!sfx`, `!testmusic` | IMPLEMENTED_UNVERIFIED | Live generation on DEV | existing | ElevenLabs | D8 | A |
+| AUD-2 | AI sound effects and AI music (were `!sfx`, `!testmusic`) | IMPLEMENTED_UNVERIFIED | **2026-11-29 (owner): production features inside the HyperSound option, migration 0047.** The donor picks the kind and gives a prompt (its own column, never a message); per-creator switches, own minimums (floors ₹50 / ₹150) and lengths (3-10 s / 5-30 s, sent as `duration_seconds` / `music_length_ms`); always auto-approved after prompt moderation (a blocked prompt plays silence and shows on the dashboard as blocked); 10 / 5 per donor per hour, one in flight, refused at checkout (409) and checked again by the job; typed commands retired; `eleven_text_to_sound_v3` pinned. Live generation on DEV still needs an ElevenLabs key | `payments/test_ai_hypersound_db.py`, `payments/test_payments_api.py`, `audio/test_handlers.py`, `audio/test_providers.py`, `test_migrations.py::test_0047` | ElevenLabs | D8 | A |
 | AUD-3 | TTS text moderation | TESTED | – | audio tests | – | – | A |
 | AUD-4 | Silence fallback, retries | VERIFIED | – | jobs tests | DEV | – | A+D |
 | OBS-1 | OBS audio queue (302), player | VERIFIED | – | obs tests | Phase 10 live smoke 40/40 | – | A+X |

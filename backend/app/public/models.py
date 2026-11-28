@@ -31,6 +31,10 @@ class PublicStreamer(_Model):  # E1
     media_upload_enabled: bool
     media_max_file_size_mb: float | None
     soundboard_enabled: bool
+    # migration 0047: the HyperSound option's three choices, as the creator switched them
+    hypersound_enabled: bool
+    ai_sfx_enabled: bool
+    ai_music_enabled: bool
 
 
 class PublicCreator(_Model):  # E10 list item (G5): the creator-card fields only
@@ -64,6 +68,10 @@ class Pricing(_Model):  # E2
     min_voice: float
     min_hypersound: float
     min_media: float
+    min_ai_sfx: float     # migration 0047: AI sound effect / AI music, max(platform floor, the creator's own)
+    min_ai_music: float
+    ai_sfx_seconds: int   # the length the creator picked
+    ai_music_seconds: int
     tts_enabled: bool
     message_char_tiers: list[AmountTier] | None
     voice_duration_tiers: list[VoiceTier]
