@@ -830,6 +830,77 @@ def test_auto_approve_rule_on_completion(client, cols, attach, status, credited)
         assert row["media_type"] == "image"
 
 
+# ── owner decision 2026-11-29 (audit run-5 NV5-7): a banned name's later donations are held for approval ──
+
+def _ban(streamer_id: str, name: str, *, active: bool = True) -> None:
+    with db() as conn:
+        conn.execute("INSERT INTO public.banned_donors (streamer_id, donor_name, banned_by_name, reason, is_active) "
+                     "VALUES (%s, %s, 'Dashboard', 'authtest', %s)", (streamer_id, name, active))
+
+
+def _completed(client, slug: str, event_id: str, **kw) -> dict:
+    out = checkout(client, slug, **kw)
+    payment = client.fake.captured(out["razorpay_order_id"], kw.get("amount", 100) * 100)
+    assert webhook(client, "payment.captured", out, payment.id, kw.get("amount", 100) * 100,
+                   event_id=event_id).json() == {"status": "completed"}
+    return out
+
+
+def _jobs(order_id: str) -> list[str]:
+    with db() as conn:
+        return [r[0] for r in conn.execute(
+            "SELECT j.kind FROM public.jobs j JOIN public.donations d ON d.id::text = j.dedupe_key "
+            "WHERE d.order_id = %s ORDER BY j.kind", (order_id,)).fetchall()]
+
+
+@pytest.mark.parametrize("cols, attach, status, credited", list(_cases()))
+def test_a_banned_name_is_never_auto_approved_in_any_mode(client, cols, attach, status, credited):
+    slug = "authtest-pay-ban"
+    sid = make_streamer(slug)
+    update_streamer(sid, media_upload_enabled=True, **{c: False for c in cols})  # every mode set to auto-approve
+    _ban(sid, "RAVI")  # bans compare lower(name): the checkout name is "Ravi"
+    kw = {"amount": 200}
+    if attach in ("voice", "media"):
+        kw[f"{attach}_message_url" if attach == "voice" else "media_url"] = upload(client, slug, attach)
+    elif attach == "hypersound":
+        client.store.seed_library("hypersounds/Horn.mp3")
+        kw["hypersound_url"] = client.store.public_url("hypersounds/Horn.mp3")
+    out = _completed(client, slug, "authtest-ban-1", **kw)
+    row = donation(out["order_id"])
+    assert (row["payment_status"], row["moderation_status"]) == ("success", "pending")
+    assert (row["approved"], row["audio_delay"]) == (False, None)
+    assert totals(sid) == []  # not credited until approved
+    assert "donation_audio" not in _jobs(out["order_id"])
+
+
+def test_a_banned_names_hypersound_does_not_play_until_a_moderator_approves_it(client):
+    from app.obs.queue import AudioQueue
+    from tests.jobs.test_jobs_db import factory, run
+    slug = "authtest-pay-ban-hs"
+    sid = make_streamer(slug)
+    _ban(sid, "Ravi")
+    client.store.seed_library("hypersounds/Horn.mp3")
+    out = _completed(client, slug, "authtest-ban-hs", amount=200,
+                     hypersound_url=client.store.public_url("hypersounds/Horn.mp3"))
+    base = client.store.public_url("").rstrip("/")
+    assert run(AudioQueue(factory()).claim(sid, slug, base)).item is None  # nothing to play
+    with db() as conn:  # a moderator approves it (dashboard D-M2 'approve': approved, audio due now)
+        conn.execute("UPDATE public.donations d SET moderation_status = 'approved', approved_at = now(), "
+                     "approved_by_label = 'Dashboard', audio_scheduled_at = now() - interval '1 second' "
+                     "WHERE d.order_id = %s", (out["order_id"],))
+    assert run(AudioQueue(factory()).claim(sid, slug, base)).item is not None
+
+
+def test_a_lifted_ban_or_another_creators_ban_does_not_hold(client):
+    slug, other = "authtest-pay-ban-off", "authtest-pay-ban-elsewhere"
+    sid, oid = make_streamer(slug), make_streamer(other)
+    update_streamer(sid, text_approval_required=False)
+    _ban(sid, "Ravi", active=False)  # unbanned
+    _ban(oid, "Ravi")                # banned by another creator only
+    out = _completed(client, slug, "authtest-ban-off")
+    assert donation(out["order_id"])["moderation_status"] == "auto_approved"
+
+
 # ── migration 0046: only a text donation carries a message (the donations CHECK) ──
 
 ATTACHMENTS = {"voice_message_url": "https://media.example.test/voice-messages/x.webm",

@@ -178,6 +178,15 @@ patch writes nothing (`updated_at` is untouched). Changes are logged as
   | more than 366 days | `The date range is limited to 366 days` |
 
 ## G3 moderation
+**What a ban does** (owner decision 2026-11-29, "Hold for approval"; security audit run-5 NV5-7). A ban is per
+creator and per name (`banned_donors`, compared with `lower()`). It acts on the donation it was given (ban +
+reject + hide, table below) and on **every later donation from that name to that creator**: when the payment
+completes it is never auto-approved, in any mode (text, voice, media, HyperSound and the `!vaani` celebration
+included), whatever the creator's approval switches say. It stays `pending`, flagged `is_donor_banned` in the
+queue, is not credited, and plays nothing on the overlay until a moderator approves it. It is not refused at
+checkout: the donor pays, and the creator decides. Unbanning (A3) lifts the hold for donations completed after it.
+The name is chosen by the donor, so a ban holds that exact name only.
+
 **D-R5 queue:** paid donations by `status` = `pending` (default), `approved` (approved +
 auto_approved), `rejected` or `all`; newest first, keyset cursor, `limit` 1–100 (default 50).
 Rows are D-R2's fields plus `approved_at`, `approved_by_label` and `is_donor_banned` (an active ban
