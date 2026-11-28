@@ -1,5 +1,6 @@
 """Admin use-cases. Every rule lives here; the router stays thin."""
 
+import logging
 import re
 import uuid
 
@@ -8,6 +9,8 @@ from app.auth.repository import User
 from app.auth.service import AuthError
 from app.security.audit import security_event
 from app.stepup.grants import Grant
+
+log = logging.getLogger("hyperchat.admin")
 
 ROLES = ("streamer", "admin", "user")
 
@@ -57,6 +60,17 @@ class AdminService:
         self.payment_accounts = payment_accounts  # Razorpay account names that can take payments here
         self.pusher_groups = pusher_groups        # configured Pusher groups
         self.enforcement = None  # app.kyc.enforcement.EnforcementService (set by app.main): records grace revocations
+        self.alerts = None  # app.alerts.Alerts (set by app.main): the off-host record of authority changes
+
+    async def _authority_alert(self, code: str, **ids) -> None:
+        """Best effort: an authority_changed alert (ids and codes only) reaches Discord, so the change can be re-applied
+        after a restore even when the server and its journal are lost (docs/backup-recovery.md). Never fails the call."""
+        if self.alerts is None:
+            return
+        try:
+            await self.alerts.record(kind="authority_changed", source="admin", code=code, **ids)
+        except Exception:  # noqa: BLE001 - the change is already committed; the alert is only a record of it
+            log.exception("authority_changed alert not recorded", extra={"code": code})
 
     # ── creators ───────────────────────────────────────────────────────────
     async def create_creator(self, admin: User, body: dict, grant: Grant | None = None) -> dict:
@@ -238,6 +252,8 @@ class AdminService:
         if changed:
             security_event("user_updated", level=20, user_id=admin.id, target_user_id=user_id,
                            reason=",".join(changed), count=revoked)
+            await self._authority_alert("user_updated", target_user_id=user_id, changed="+".join(changed),
+                                        **{k: str(row[k]) for k in ("role", "is_active", "streamer_id") if k in changed})
         return {"user": public_admin_user(row), "changed": changed, "sessions_revoked": revoked}
 
     async def change_email(self, admin: User, user_id: str, email: str, ip: str | None, grant: Grant | None = None) -> dict:
@@ -262,6 +278,7 @@ class AdminService:
         if changed:  # ids and counts only, never either address (audit.py)
             security_event("user_email_changed", level=20, user_id=admin.id, target_user_id=user_id,
                            count=counts["sessions_revoked"], client_ip=ip)
+            await self._authority_alert("email_recovered", target_user_id=user_id)  # never either address
         return {"user": public_admin_user(row), "changed": changed, "sessions_revoked": 0, "reset_tokens_burned": 0,
                 "identities_removed": 0, **counts}
 

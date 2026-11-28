@@ -110,6 +110,7 @@ async def lifespan(app: FastAPI):
         app.state.admin = AdminService(AdminRepository(app.state.db.connection, lifecycle, auth_db),
                                        payment_accounts=frozenset(payment_accounts.summary()["payments"]),
                                        pusher_groups=tuple(settings.pusher_groups_configured))
+        app.state.admin.alerts = Alerts(app.state.db.connection)  # authority_changed: off-host restore record
         app.state.kyc = KycService.from_settings(KycRepository(app.state.db.connection), settings,
                                                  limiter=app.state.auth.repo,  # 503 until Didit is configured
                                                  alerts=Alerts(app.state.db.connection))
