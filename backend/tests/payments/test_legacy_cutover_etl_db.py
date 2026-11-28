@@ -283,6 +283,8 @@ def test_fresh_start_cutover_load_reconciles_and_verifies(verify_db, legacy_db):
                  "rows: user_signups  -- source=1 loaded=1", "rows: telegram_callback_mapping  -- source=2 loaded=1",
                  "rows: api_keys  -- source=1 loaded=0", "rows: partner_api_keys  -- source=1 loaded=0",
                  "loaded pending for no owner=1", "KYC at launch (enforcement active, no grace)",
+                 "KYC live state (read now)", "live_state=draft",  # run-5 NV5-1: the live state is reported
+                 "run step 3a (activate) and the kyc_launch_gate before any API start",
                  "rows: order_lookup  -- source=3 loaded=1 skipped={'unpaid_legacy_order': 2}",
                  "admins=1 admin_emails accounts=1 demoted=1",
                  "kyc_required=2 ",
