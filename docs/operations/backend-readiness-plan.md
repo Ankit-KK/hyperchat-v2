@@ -66,8 +66,11 @@ production still has no off-site copy (interim C3). Details per row in
 **Script (security audit run-4):** `deploy/postgres/narrow_database_acl.sh 5433 hyperchat_restore_test` runs R0
 read-only; `--apply-r2` and `--apply-r4` are the two approved steps, each printing its undo.
 - **R2:** one transaction, committed only if no runtime role can still connect.
-- **Isolation audit:** `deploy/check_isolation.sh` now fails while any runtime role can CONNECT to a database other
-  than its environment's own. On DEV it fails until R2 is applied.
+- **Isolation audit:** `deploy/check_isolation.sh` fails while any non-superuser login role (the HyperChat roles and
+  legacy roles such as `hyperchat`, which the service OS user reaches through the generic peer rule) can CONNECT to a
+  database other than its environment's own; only `hyperchat_migrator` is exempt. On DEV it fails until both R2 and
+  R4 are applied (security audit run-5, finding 4.2: before this change it reported OK with the `hyperchat` path open,
+  so R3's "isolation audit OK" did not cover that path). There is no exception for the ETL source: see "R4 vs the ETL".
 - **R2 vs the ETL:** R2 keeps role `hyperchat`'s explicit CONNECT, so it never breaks an ETL source that uses that
   role or `postgres`.
 - **R4 vs the ETL:** R4 does break an ETL source that logs in as `hyperchat`. Before R4, the source DSN must use
