@@ -616,8 +616,23 @@ def test_the_isolation_audit_checks_each_environments_database_acl_against_its_o
         "5433", "hyperchat_dev")
     assert (api["api.env.production.example"]["HYPERCHAT_DB_PORT"],
             api["api.env.production.example"]["HYPERCHAT_DB_NAME"]) == ("5432", "hyperchat")
-    assert 'check "no HyperChat runtime role can connect to another database' in script
+    assert 'check "no non-superuser login role (HyperChat or legacy) can connect to another database' in script
     assert "has_database_privilege(r.rolname, d.datname, 'CONNECT')" in script
+
+
+def test_the_foreign_database_audit_covers_every_login_role_not_a_fixed_list():
+    # Security audit run-5 (4.2): the generic "local all all peer" rule lets a service OS user log in as a role of its
+    # own name (the legacy role "hyperchat" on DEV, CONNECT on hyperchat_restore_test). The audit must select every
+    # non-superuser LOGIN role from pg_roles; only the root-mapped migrator is exempt, and nothing else is whitelisted.
+    script = (DEPLOY / "check_isolation.sh").read_text()
+    body = script.split("foreign_db_reach() {", 1)[1].split("\n}", 1)[0]
+    assert "r.rolcanlogin AND NOT r.rolsuper" in body and "r.rolname <> 'hyperchat_migrator'" in body
+    assert "LOGIN_ROLES" not in body and "rolname IN" not in body  # no fixed role list
+    assert body.count("<>") == 1  # no other role is exempt (no ETL-source whitelist)
+    acl = read("postgres/narrow_database_acl.sh")
+    gate = acl.split("reach() {", 1)[1].split("\n}", 1)[0]
+    assert "roles_sql" in gate  # the R2 commit gate stays on the runtime roles (R2 keeps hyperchat's CONNECT)
+    assert "login_reach" in acl and "rolcanlogin AND NOT rolsuper" in acl  # R0 reports every login role
 
 
 @needs_bash

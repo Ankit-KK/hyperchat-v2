@@ -218,17 +218,23 @@ fi
 # The rule matches database "all", so the database ACLs decide which databases the runtime roles reach (security
 # audit run-4): no runtime role may CONNECT to any database but this environment's (postgres and the templates hold
 # no data). Fix with deploy/postgres/narrow_database_acl.sh. Live cluster only: the test fake root has none.
+# Every non-superuser LOGIN role counts, not only those of roles.sql (security audit run-5, 4.2): the cluster's
+# generic "local all all peer" rule below the HyperChat rule lets the service OS user log in as any role of the same
+# name, such as the legacy role "hyperchat" on DEV, which keeps CONNECT on hyperchat_restore_test after R2. There is
+# no exception for the ETL source: it reads hyperchat_restore_test as postgres (read-only) or a reader role no
+# service user can reach (backend-readiness-plan.md R4), so this check stays FAIL until R4 (ALTER ROLE hyperchat
+# NOLOGIN) is applied. hyperchat_migrator is the only exception: root alone maps to it, and it creates databases.
 foreign_db_reach() {
-  local roles; roles="$(printf "'%s'," $LOGIN_ROLES | sed 's/,$//')"
   (cd / && sudo -u postgres psql -X -q -At -h /var/run/postgresql -p "$PGPORT" -d postgres -c "
     SELECT d.datname || ': ' || string_agg(r.rolname, ' ' ORDER BY r.rolname)
     FROM pg_database d CROSS JOIN pg_roles r
-    WHERE d.datname NOT IN ('$OWN_DB', 'postgres', 'template0', 'template1') AND r.rolname IN ($roles)
-      AND r.rolname <> 'hyperchat_migrator' AND has_database_privilege(r.rolname, d.datname, 'CONNECT')
+    WHERE d.datname NOT IN ('$OWN_DB', 'postgres', 'template0', 'template1')
+      AND r.rolcanlogin AND NOT r.rolsuper AND r.rolname <> 'hyperchat_migrator'
+      AND has_database_privilege(r.rolname, d.datname, 'CONNECT')
     GROUP BY d.datname ORDER BY 1")
 }
 if [ -z "$P" ]; then
-  check "no HyperChat runtime role can connect to another database on :$PGPORT" foreign_db_reach
+  check "no non-superuser login role (HyperChat or legacy) can connect to another database on :$PGPORT" foreign_db_reach
 fi
 
 # 6. The step-up verifier (S1): its own OS user, release tree, environment and socket. Its code is audited like the

@@ -27,14 +27,19 @@ q() { (cd / && "${PSQL[@]}" -d postgres -c "$1"); }
 roles_sql() { printf "'%s'," $RUNTIME | sed 's/,$//'; }
 
 [ "$(q "SELECT count(*) FROM pg_database WHERE datname = '$DB'")" = 1 ] || { echo "STOP: no database $DB on :$PORT" >&2; exit 2; }
-reach() {  # runtime roles that may still CONNECT to $DB
+reach() {  # runtime roles that may still CONNECT to $DB (the R2 commit gate: R2 deliberately keeps hyperchat's CONNECT)
   q "SELECT string_agg(rolname, ' ' ORDER BY rolname) FROM pg_roles WHERE rolname IN ($(roles_sql))
        AND has_database_privilege(rolname, '$DB', 'CONNECT')"
+}
+login_reach() {  # report only: every non-superuser login role that may CONNECT, legacy ones included (audit run-5 4.2)
+  q "SELECT coalesce(string_agg(rolname, ' ' ORDER BY rolname), '') FROM pg_roles WHERE rolcanlogin AND NOT rolsuper
+       AND rolname <> 'hyperchat_migrator' AND has_database_privilege(rolname, '$DB', 'CONNECT')"
 }
 
 echo "== R0 $DB on :$PORT ($(date -u +%FT%TZ))"
 echo "acl: $(q "SELECT coalesce(datacl::text, '(default: CONNECT and TEMPORARY to PUBLIC)') FROM pg_database WHERE datname = '$DB'")"
 echo "runtime roles that may connect: $(reach)"
+echo "any login role that may connect (check_isolation.sh fails while this is not empty): $(login_reach)"
 echo "sessions on it now: $(q "SELECT count(*) FROM pg_stat_activity WHERE datname = '$DB' AND pid <> pg_backend_pid()")"
 echo "role hyperchat: $(q "SELECT CASE WHEN rolcanlogin THEN 'LOGIN' ELSE 'NOLOGIN' END FROM pg_roles WHERE rolname = 'hyperchat'" || true)"
 
