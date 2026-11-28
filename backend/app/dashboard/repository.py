@@ -40,7 +40,9 @@ _SETTINGS_COLS = """streamer_slug AS slug, streamer_name AS name, status,
     brand_color, alert_box_scale, alert_overlay_id, leaderboard_overlay_id, goal_overlay_id,
     overlay_adjust_mode, leaderboard_bg_enabled,
     COALESCE(leaderboard_widget_enabled, true) AS leaderboard_widget_enabled,
-    goal_name, goal_target_amount, COALESCE(goal_is_active, false) AS goal_is_active, goal_activated_at"""
+    goal_name, goal_target_amount, COALESCE(goal_is_active, false) AS goal_is_active, goal_activated_at,
+    hypersound_enabled, ai_sfx_enabled, ai_music_enabled, ai_sfx_min_amount_inr AS ai_sfx_min_amount,
+    ai_music_min_amount_inr AS ai_music_min_amount, ai_sfx_seconds, ai_music_seconds"""
 
 # Column types of the writable settings: parameters are cast so that IS DISTINCT FROM compares values
 # exactly as stored (e.g. numeric 1.00 equals 1.0).
@@ -55,17 +57,26 @@ SETTINGS_SQL_TYPES = {
     "brand_color": "text", "leaderboard_widget_enabled": "boolean", "el_voice_id": "text",
     "message_min_amount": "numeric", "voice_min_amount": "numeric", "media_min_amount": "numeric",
     "message_char_tiers": "jsonb",
+    "hypersound_enabled": "boolean", "ai_sfx_enabled": "boolean", "ai_music_enabled": "boolean",
+    "ai_sfx_min_amount": "numeric", "ai_music_min_amount": "numeric", "ai_sfx_seconds": "smallint",
+    "ai_music_seconds": "smallint",
 }
 # PAY-14 fields stored under their existing legacy column names (the ones checkout and public pricing read).
-SETTINGS_COLUMNS = {"message_min_amount": "min_text_amount_inr", "voice_min_amount": "min_voice_amount_inr"}
+SETTINGS_COLUMNS = {"message_min_amount": "min_text_amount_inr", "voice_min_amount": "min_voice_amount_inr",
+                    "ai_sfx_min_amount": "ai_sfx_min_amount_inr", "ai_music_min_amount": "ai_music_min_amount_inr"}
 VOICE_TIERS = "voice_tiers"  # not a streamers column: the creator's rows in streamer_voice_tiers
 
 
+# Migration 0047: the audio job recorded a moderation block for this AI request (the alert played silence)
+_AI_BLOCKED = ("(d.ai_kind IS NOT NULL AND EXISTS (SELECT 1 FROM public.tts_moderation_audit a "
+               "WHERE a.donation_id = d.id AND a.blocked))")
 # PAY-15 stage 5 (S5-D1): reversed_inr / net_inr (stage 4 figures) and the coarse reversal_flag, from the donation's
 # accounting state; every query selecting these columns joins it (figures.REVERSAL_JOIN) inside its creator scope.
 _DONATION_COLS = f"""d.id::text AS donation_id, d.donor_name, d.amount, d.currency, d.amount_inr, d.message,
     d.message_visible, d.voice_message_url, d.tts_audio_url, d.hypersound_url, d.media_url,
-    d.media_type, d.moderation_status, d.created_at, {figures.REVERSED_INR} AS reversed_inr,
+    d.media_type, d.moderation_status, d.created_at, d.ai_kind,
+    CASE WHEN {_AI_BLOCKED} THEN NULL ELSE d.ai_prompt END AS ai_prompt, {_AI_BLOCKED} AS ai_blocked,
+    {figures.REVERSED_INR} AS reversed_inr,
     {figures.NET_INR} AS net_inr, {figures.REVERSAL_FLAG} AS reversal_flag"""
 _QUEUE_COLS = _DONATION_COLS + """, d.approved_at, d.approved_by_label,
     EXISTS (SELECT 1 FROM public.banned_donors b WHERE b.streamer_id = d.streamer_id AND b.is_active = true

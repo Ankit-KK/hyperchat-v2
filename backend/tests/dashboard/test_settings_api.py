@@ -40,6 +40,9 @@ DEFAULTS = {  # a new creator row, as served (nullable booleans get their column
     "goal_overlay_id": 0, "overlay_adjust_mode": False, "leaderboard_bg_enabled": True,
     "leaderboard_widget_enabled": True, "goal_name": None, "goal_target_amount": None, "goal_is_active": False,
     "goal_activated_at": None,
+    # 0047's column defaults: the three HyperSound choices on, no own AI minimum (the floors), lengths 5 s / 10 s
+    "hypersound_enabled": True, "ai_sfx_enabled": True, "ai_music_enabled": True, "ai_sfx_min_amount": None,
+    "ai_music_min_amount": None, "ai_sfx_seconds": 5, "ai_music_seconds": 10,
 }
 EVERYTHING = {
     "text_approval_required": True, "voice_approval_required": False, "media_approval_required": False,
@@ -52,6 +55,8 @@ EVERYTHING = {
     "message_min_amount": 75.5, "voice_min_amount": 200, "media_min_amount": 250,
     "message_char_tiers": [{"min_amount": 40, "max_chars": 100}, {"min_amount": 200, "max_chars": 300}],
     "voice_tiers": [{"min_amount": 0, "max_duration_seconds": 10}, {"min_amount": 300, "max_duration_seconds": 30}],
+    "hypersound_enabled": False, "ai_sfx_enabled": False, "ai_music_enabled": False, "ai_sfx_min_amount": 75,
+    "ai_music_min_amount": 400.5, "ai_sfx_seconds": 10, "ai_music_seconds": 30,
 }
 
 

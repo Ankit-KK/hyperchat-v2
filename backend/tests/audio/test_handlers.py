@@ -14,7 +14,6 @@ from app.audio.handlers import (
     DonationAudioHandler,
     VoiceTranscriptionHandler,
     audio_key,
-    parse_command,
     plan_audio,
     route_speech,
 )
@@ -36,7 +35,8 @@ def donation(**kw) -> dict:
     row = dict(id=DID, streamer_id=SID, donor_name="Ravi", amount=Decimal("100.00"), currency="INR",
                amount_inr=Decimal("100.00"), message=SECRET_MESSAGE, payment_status="success",
                moderation_status="auto_approved", tts_audio_url=None, voice_message_url=None, hypersound_url=None,
-               media_url=None, media_type=None, streamer_slug="creator-a",
+               media_url=None, media_type=None, ai_kind=None, ai_prompt=None, ai_seconds=None,
+               streamer_slug="creator-a",
                streamer_name="Creator A", tts_enabled=True, min_tts_amount_inr=None,
                tts_voice_id="moss_audio_creator", el_voice_id=None, tts_language_boost="Hindi", transcribed=False)
     row.update(kw)
@@ -46,14 +46,14 @@ def donation(**kw) -> dict:
 class FakeRepo:
     def __init__(self, row: dict | None) -> None:
         self.row, self.commands, self.blocked, self.fail_probe = row, (0, False), 0, False
-        self.blocks, self.hashes, self.urls, self.transcripts, self.command_queries = [], [], {}, {}, []
+        self.blocks, self.hashes, self.urls, self.transcripts, self.ai_queries = [], [], {}, {}, []
         self.ready = []  # Phase 9: audio-ready outbox events written by the completion effects
 
     async def donation_context(self, did):
         return dict(self.row) if self.row and self.row["id"] == did else None
 
-    async def recent_commands(self, streamer_id, donor_name, prefix, donation_id):
-        self.command_queries.append(prefix)
+    async def recent_ai(self, streamer_id, donor_name, kind, donation_id):
+        self.ai_queries.append(kind)
         return self.commands
 
     async def blocked_recently(self, identity):
@@ -91,14 +91,14 @@ class FakeCommands:
     def __init__(self, result=MP3):
         self.result, self.sfx, self.music_calls = result, [], []
 
-    async def sound_effect(self, prompt):
-        self.sfx.append(prompt)
+    async def sound_effect(self, prompt, seconds):
+        self.sfx.append((prompt, seconds))
         if isinstance(self.result, Exception):
             raise self.result
         return self.result
 
-    async def music(self, prompt):
-        self.music_calls.append(prompt)
+    async def music(self, prompt, seconds):
+        self.music_calls.append((prompt, seconds))
         return self.result
 
 
@@ -208,7 +208,6 @@ def test_speech_routing(tts_voice, el_voice, message, provider, voice):
     ({"amount_inr": Decimal("39"), "min_tts_amount_inr": Decimal("10")}, "below_tts_minimum"),  # Rs 40 floor wins
     ({"tts_enabled": False}, "tts_disabled"),
     ({"tts_enabled": False, "media_url": f"{BASE}/donation-media/x.png"}, "tts_disabled"),
-    ({"message": "!sfx"}, "invalid_command"), ({"message": "!testmusic " + "x" * 501}, "invalid_command"),
 ])
 def test_silent_cases(cols, reason):
     w = World(donation(**cols))
@@ -231,37 +230,47 @@ def test_media_announcement():
     assert done.result["outcome"] == "speech" and text.endswith("And they sent a GIF.") and SECRET_MESSAGE not in text
 
 
-@pytest.mark.parametrize("message, kind, prompt", [("!sfx door creak", "sfx", "door creak"),
-                                                   ("  !SFX   thunder ", "sfx", "thunder"),
-                                                   ("!testmusic lofi &amp; rain", "music", "lofi & rain")])
-def test_commands(message, kind, prompt):
-    w = World(donation(message=message))
+def ai(kind="sfx", prompt="door creak", seconds=None, **kw):
+    """An AI sound request as checkout stores it (migration 0047): the prompt in its own column, no message."""
+    return donation(message=None, ai_kind=kind, ai_prompt=prompt,
+                    ai_seconds=seconds if seconds is not None else {"sfx": 5, "music": 10}[kind], **kw)
+
+
+@pytest.mark.parametrize("kind, prompt, seconds, sent", [("sfx", "door creak", 3, "door creak"),
+                                                        ("sfx", "  thunder ", 10, "thunder"),
+                                                        ("music", "lofi &amp; rain", 30, "lofi & rain")])
+def test_ai_requests_use_the_prompt_and_the_creators_length(kind, prompt, seconds, sent):
+    w = World(ai(kind, prompt, seconds))
     done = w.run()
     assert done.result["outcome"] == kind and w.repo.urls == {DID: GEN_URL}
-    assert (w.commands.sfx if kind == "sfx" else w.commands.music_calls) == [prompt]
-    assert w.minimax.calls == []
+    assert (w.commands.sfx if kind == "sfx" else w.commands.music_calls) == [(sent, seconds)]
+    assert w.minimax.calls == [] and w.eleven.calls == []
 
 
-def test_command_parsing():
-    assert parse_command("!sfx", "!sfx") == "" and parse_command("!sfxy boom", "!sfx") is None
-    assert parse_command("hello !sfx boom", "!sfx") is None and parse_command(None, "!sfx") is None
+def test_ai_requests_play_even_with_tts_off():  # the AI kinds are HyperSounds, not speech
+    w = World(ai("music", tts_enabled=False))
+    assert w.run().result["outcome"] == "music"
 
 
-@pytest.mark.parametrize("commands, reason", [((10, False), "command_rate_limited"), ((0, True), "command_in_flight")])
-def test_sfx_limits(commands, reason):
-    w = World(donation(message="!sfx boom"))
-    w.repo.commands = commands
-    assert w.run().result == {"outcome": "silent", "reason": reason} and w.commands.sfx == []
-    assert w.repo.command_queries == ["!sfx"]
+@pytest.mark.parametrize("message", ["!sfx door creak", "  !SFX thunder", "!testmusic lofi beat"])
+def test_the_retired_commands_are_only_spoken_text(message):
+    """Owner 2026-11-29: a text donation's message is only spoken text. The typed commands generate nothing."""
+    w = World(donation(message=message))
+    done = w.run()
+    assert done.result["outcome"] == "speech" and w.commands.sfx == [] and w.commands.music_calls == []
+    assert w.repo.ai_queries == [] and len(w.minimax.calls) == 1
 
 
-def test_music_limit_is_five():
-    w = World(donation(message="!testmusic beat"))
-    w.repo.commands = (5, False)
-    assert w.run().result["reason"] == "command_rate_limited"
-    w = World(donation(message="!testmusic beat"))
-    w.repo.commands = (4, False)
-    assert w.run().result["outcome"] == "music" and w.repo.command_queries == ["!testmusic"]
+@pytest.mark.parametrize("kind, limit", [("sfx", 10), ("music", 5)])
+def test_ai_limits_per_donor_per_hour_and_one_in_flight(kind, limit):
+    for recent, outcome in (((limit, False), "ai_rate_limited"), ((0, True), "ai_in_flight")):
+        w = World(ai(kind))
+        w.repo.commands = recent
+        assert w.run().result == {"outcome": "silent", "reason": outcome} and w.provider_calls() == 0
+        assert w.repo.ai_queries == [kind]
+    w = World(ai(kind))
+    w.repo.commands = (limit - 1, False)
+    assert w.run().result["outcome"] == kind
 
 
 def test_providers_disabled_means_silence_and_no_call():
@@ -273,7 +282,7 @@ def test_routed_provider_not_configured():
     w = World(donation(tts_voice_id="other", el_voice_id="elv"))
     del w.handler.speech["elevenlabs"]
     assert w.run().result == {"outcome": "silent", "reason": "provider_not_configured"}
-    w = World(donation(message="!sfx boom"))
+    w = World(ai("sfx"))
     w.handler.sound_effects = None
     assert w.run().result["reason"] == "provider_not_configured"
 
@@ -387,10 +396,14 @@ def test_probe_limit_blocks_clean_text_too():
     assert w.run().result["reason"] == "moderation_blocked" and w.repo.blocks[0]["decision"].rule_id == "probe_limit"
 
 
-def test_commands_are_moderated_with_their_source():
-    w = World(donation(message="!sfx kill you"))
-    assert w.run().result["reason"] == "moderation_blocked" and w.repo.blocks[0]["source"] == "sfx"
-    assert w.commands.sfx == []
+@pytest.mark.parametrize("kind", ["sfx", "music"])
+def test_a_blocked_prompt_plays_silence_with_an_audit_row(kind):
+    """Today's blocked-command behaviour: the donation stays paid and approved, the alert plays silence and the block is
+    recorded (the dashboard shows it as blocked by moderation, the prompt hidden)."""
+    w = World(ai(kind, "kill you"))
+    done = w.run()
+    assert done.result == {"outcome": "silent", "reason": "moderation_blocked"} and w.repo.urls == {DID: SILENCE_URL}
+    assert w.repo.blocks[0]["source"] == kind and w.provider_calls() == 0
 
 
 @pytest.mark.parametrize("setup", ["no_key", "probe_error"])

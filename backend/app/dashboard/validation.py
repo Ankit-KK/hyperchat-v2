@@ -32,6 +32,10 @@ WRITABLE_SETTINGS = (
     "goal_overlay_id", "brand_color", "leaderboard_widget_enabled", "el_voice_id",
     # PAY-14 (D-M3b, approved 2026-11-25): the creator's own minimums and tiers; voice_tiers is its own table
     "message_min_amount", "voice_min_amount", "media_min_amount", "message_char_tiers", "voice_tiers",
+    # migration 0047 (owner 2026-11-29): the HyperSound option's three choices, the AI kinds' own minimums (never
+    # below the floors) and the length the creator picks
+    "hypersound_enabled", "ai_sfx_enabled", "ai_music_enabled", "ai_sfx_min_amount", "ai_music_min_amount",
+    "ai_sfx_seconds", "ai_music_seconds",
 )
 # HyperEmotes are discontinued (owner decision 2026-11-13): their streamer columns stay in the schema until a later
 # forward-only migration drops them, but no API reads or writes them. Sending one is an unknown field (422).
@@ -101,7 +105,9 @@ VOICE_TIER_SECONDS = (5, 30)
 # Owner decision 2026-11-25: voice / media floors for a PATCH are the new-creator defaults (Rs 150 / Rs 100; voice notes
 # incur paid transcription). They bind PATCH values only: checkout keeps PLATFORM_FLOORS_INR, so a legacy creator
 # already below them is untouched until it sets a new value.
-MINIMUM_FLOORS = {"message_min_amount": PLATFORM_FLOORS_INR["text"], "voice_min_amount": 150, "media_min_amount": 100}
+MINIMUM_FLOORS = {"message_min_amount": PLATFORM_FLOORS_INR["text"], "voice_min_amount": 150, "media_min_amount": 100,
+                  "ai_sfx_min_amount": PLATFORM_FLOORS_INR["ai_sfx"], "ai_music_min_amount": PLATFORM_FLOORS_INR["ai_music"]}
+AI_SFX_SECONDS, AI_MUSIC_SECONDS = (3, 10), (5, 30)  # owner 2026-11-29 (the streamers CHECKs of migration 0047)
 
 
 def _bad(field: str, rule: str) -> ApiError:

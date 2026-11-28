@@ -769,9 +769,11 @@ try:
             check(S, f"anonymous {p} is gone (no overlay settings, no donor data)",
                   r.status_code == 404 and "alert" not in r.text and "top_donor" not in r.text, str(r.status_code))
         profile = httpx.get(f"{API}/api/v1/public/streamers/{slug_a}", timeout=15).json()
-        check(S, "profile: donor-page fields only (no leaderboard_widget_enabled)", set(profile) == {
-            "slug", "name", "brand_color", "brand_logo_url", "background_url", "tts_enabled",
-            "media_upload_enabled", "media_max_file_size_mb", "soundboard_enabled"}, str(sorted(profile)))
+        e1 = {"slug", "name", "brand_color", "brand_logo_url", "background_url", "tts_enabled",
+              "media_upload_enabled", "media_max_file_size_mb", "soundboard_enabled"}
+        check(S, "profile: donor-page fields only (no leaderboard_widget_enabled)",  # 0047 adds the 3 switches only
+              set(profile) in (e1, e1 | {"hypersound_enabled", "ai_sfx_enabled", "ai_music_enabled"}),
+              str(sorted(profile)))
         g = httpx.get(f"{API}/api/v1/public/streamers/{slug_a}/goal", timeout=15).json()
         check(S, "goal: the public goal overlay's fields only (no goal_activated_at)", set(g) == {
             "active", "name", "target_amount_inr", "progress_inr", "brand_color", "goal_overlay_id"}, str(sorted(g)))
@@ -1345,7 +1347,7 @@ if EMAIL_MODE == "guarded":
 for name, why in (
         ("email delivery (reset, invites)", "this suite never sends email; real delivery is owner-run (C1, C2 on DEV)"),
         ("Google OAuth sign-in", "the interactive Google sign-in is owner-run (C3 on DEV); smoke_auth checks /start"),
-        ("TTS generation (MiniMax / ElevenLabs), !sfx, !testmusic", "provider keys and budget not configured (D8)"),
+        ("TTS generation (MiniMax / ElevenLabs), AI sound effects and music", "provider keys and budget not configured (D8)"),
         ("voice transcription (Sarvam)", "Sarvam key not configured (D8)"),
         ("Razorpay checkout / order creation", "creates Razorpay test-mode orders: needs owner approval"),
         ("payment status poll / confirm with a real test payment (PAY-7)", "owner-run test-mode checkout"),

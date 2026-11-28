@@ -12,7 +12,9 @@ showed 20 here but charged 40 at checkout; every creator's own minimum was alrea
 import math
 from decimal import Decimal
 
-PLATFORM_FLOORS_INR = {"text": 40, "tts": 40, "voice": 0, "hypersound": 30, "media": 0}
+# ai_sfx / ai_music: the AI kinds inside HyperSound (migration 0047, owner 2026-11-29); the creator's own minimum
+# is never below them (the streamers CHECKs too)
+PLATFORM_FLOORS_INR = {"text": 40, "tts": 40, "voice": 0, "hypersound": 30, "media": 0, "ai_sfx": 50, "ai_music": 150}
 EXCHANGE_RATES_TO_INR: dict[str, float] = {
     "INR": 1, "USD": 89, "EUR": 94, "GBP": 113, "AED": 24, "AUD": 57, "CAD": 64, "PHP": 1.5,
 }
@@ -55,6 +57,8 @@ def minimums(streamer: dict, currency: str) -> dict[str, float]:
         "voice": max(PLATFORM_FLOORS_INR["voice"], _num(streamer["min_voice_amount_inr"])),
         "hypersound": max(PLATFORM_FLOORS_INR["hypersound"], _num(streamer["min_hypersound_amount_inr"])),
         "media": max(PLATFORM_FLOORS_INR["media"], _num(streamer["media_min_amount"])),
+        "ai_sfx": max(PLATFORM_FLOORS_INR["ai_sfx"], _num(streamer.get("ai_sfx_min_amount_inr"))),
+        "ai_music": max(PLATFORM_FLOORS_INR["ai_music"], _num(streamer.get("ai_music_min_amount_inr"))),
     }
     return {f"min_{k}": convert(v, currency) for k, v in effective.items()}
 

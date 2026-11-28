@@ -132,6 +132,8 @@ MINIMUM_ERRORS = {
     "voice": ("min_voice", "Voice messages require minimum {currency} {minimum}"),
     "media": ("min_media", "Media messages require minimum {currency} {minimum}"),
     "text": ("min_text", "Text messages require minimum {currency} {minimum}"),
+    "ai_sfx": ("min_ai_sfx", "AI sound effects require minimum {currency} {minimum}"),
+    "ai_music": ("min_ai_music", "AI music requires minimum {currency} {minimum}"),
 }
 
 
@@ -250,6 +252,15 @@ def payment_mismatch(payment, *, provider_order_id: str | None, amount: Decimal,
 # has none: it is always auto-approved. Room for later modes (e.g. sound effects, music): add the column and the mode.
 MODERATED_MODES = ("text", "voice", "media")
 MESSAGE_MODES = frozenset({"text"})  # owner 2026-11-28: every other mode carries only the donor's name
+# Migration 0047 (owner 2026-11-29): the AI kinds inside the HyperSound option. The donor gives a prompt (its own column,
+# never a message); always auto-approved like a HyperSound (the prompt is moderated before generation). Limits per
+# donor per creator per hour, one in flight (legacy !sfx / !testmusic): checked at checkout and again by the audio job.
+AI_KINDS = ("sfx", "music")
+AI_PROMPT_MAX = 500
+AI_HOURLY_LIMITS = {"sfx": 10, "music": 5}
+AI_WINDOW_MINUTES = 60
+AI_DISABLED = {"sfx": "AI sound effects are not enabled for this creator",
+               "music": "AI music is not enabled for this creator"}
 
 
 def auto_approves(*, has_hypersound: bool, has_voice: bool, has_media: bool, text_approval_required: bool,

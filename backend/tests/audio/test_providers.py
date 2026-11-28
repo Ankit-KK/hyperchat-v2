@@ -162,15 +162,17 @@ def test_elevenlabs_both_models_failing_reports_the_fallback_error():
     assert len(rec.requests) == 2
 
 
-def test_sound_effect_and_music_requests():
+@pytest.mark.parametrize("sfx_seconds, music_seconds", [(3, 5), (5, 10), (10, 30)])  # 0047: the creator's length
+def test_sound_effect_and_music_requests(sfx_seconds, music_seconds):
     e, rec = eleven(lambda r: httpx.Response(200, content=MP3))
-    run(e.sound_effect("door creak"))
-    run(e.music("lofi beat"))
+    run(e.sound_effect("door creak", sfx_seconds))
+    run(e.music("lofi beat", music_seconds))
     sfx, music = rec.requests
     assert sfx.url.path == "/v1/sound-generation" and json.loads(sfx.content) == {
-        "text": "door creak", "duration_seconds": 10, "prompt_influence": 0.3, "loop": False}
+        "text": "door creak", "duration_seconds": sfx_seconds, "prompt_influence": 0.3, "loop": False,
+        "model_id": "eleven_text_to_sound_v3"}  # v2, the API default, is removed 2027-03-01
     assert music.url.path == "/v1/music" and json.loads(music.content) == {
-        "prompt": "lofi beat", "music_length_ms": 10000, "model_id": "music_v2_5"}
+        "prompt": "lofi beat", "music_length_ms": music_seconds * 1000, "model_id": "music_v2_5"}
 
 
 @pytest.mark.parametrize("status, expected", [(400, ("Permanent", "bad_prompt")), (422, ("Permanent", "bad_prompt")),
@@ -178,8 +180,8 @@ def test_sound_effect_and_music_requests():
                                               (429, ("Retryable", "provider_rate_limited"))])
 def test_command_errors(status, expected):
     e, _ = eleven(lambda r: httpx.Response(status))
-    assert error_of(e.sound_effect("x")) == expected
-    assert error_of(e.music("x")) == expected
+    assert error_of(e.sound_effect("x", 5)) == expected
+    assert error_of(e.music("x", 10)) == expected
 
 
 # ── Sarvam ──────────────────────────────────────────────────────────────────

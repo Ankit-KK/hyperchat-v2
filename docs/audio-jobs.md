@@ -40,11 +40,16 @@ The donation is re-read when the job runs. If it is gone, unpaid, no longer appr
 
 1. **hypersound**: nothing to generate.
 2. **voice message**: nothing to generate. The URL must be this creator's Phase 6 upload key in this environment's bucket, and the object must exist.
-3. **`!sfx <prompt>`**: ElevenLabs sound effect (10 s). At most 10 per donor per hour, and none while another of theirs is still queued.
-4. **`!testmusic <prompt>`**: ElevenLabs music (10 s). At most 5 per donor per hour, one in flight.
+3. **AI sound effect** (migration 0047; `ai_kind = 'sfx'`): ElevenLabs sound-generation of the donor's `ai_prompt`, `duration_seconds` = the creator's length snapshotted at checkout (`ai_seconds`, 3-10 s), `model_id` `eleven_text_to_sound_v3`, `prompt_influence` 0.3.
+4. **AI music** (`ai_kind = 'music'`): ElevenLabs music, `model_id` `music_v2_5`, `music_length_ms` = `ai_seconds` × 1000 (5-30 s).
+   - **Inside the HyperSound option:** always auto-approved, played even with the creator's TTS off. The prompt is moderated before the paid call (`moderate_for_tts` on the donor name and the prompt, the per-donor probe limit, fail closed).
+   - **A blocked prompt plays silence**: the donation stays paid, approved and credited, a `tts_moderation_audit` row is written, and the creator's dashboard shows the donation as blocked by moderation (`ai_blocked`, the prompt hidden). The donor is never told.
+   - **Limits:** at most 10 sound effects and 5 music per donor per creator per hour, none while another of theirs is still queued. Checkout refuses past them with 409 before any order exists; this job checks again (two orders paid in a race) and plays silence (`ai_rate_limited` / `ai_in_flight`).
+   - **ElevenLabs parameters:** `duration_seconds` "at least 0.5 and at most 30" (https://elevenlabs.io/docs/api-reference/text-to-sound-effects/convert); `music_length_ms` "between 3000ms and 600000ms" (https://elevenlabs.io/docs/api-reference/music/compose). `eleven_text_to_sound_v2`, the sound-generation default, is removed on 1 March 2027 (https://elevenlabs.io/docs/overview/capabilities/sound-effects), so v3 is pinned.
+   - **The typed `!sfx <prompt>` / `!testmusic <prompt>` commands are retired** (owner 2026-11-29): a text donation's message is only spoken text.
 5. **media**: TTS announcement "… And they sent a GIF / an image / a video." when the creator's TTS is on.
 6. **text**: TTS when TTS is on and `amount_inr` ≥ max(₹40, the creator's TTS minimum).
-7. **anything else** (TTS off, below the minimum, an empty or over-long command): the silent fallback.
+7. **anything else** (TTS off, below the minimum): the silent fallback.
 
 - **Storage:** generated audio goes to `tts-audio/<creator uuid>/<donation uuid>-<tag>.mp3`. The tag is the first 32 hex of
   HMAC-SHA256("tts-audio-key:" + TTS_MODERATION_HASH_KEY, "<creator uuid>:<donation uuid>"): deterministic, but an OBS

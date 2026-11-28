@@ -130,7 +130,7 @@ def donation_row(**kw):
     row = dict(id=DID, name=DONOR, amount=Decimal("100.00"), currency="INR", message=MESSAGE, message_visible=True,
                moderation_status="approved", payment_status="success",
                voice_message_url=None, tts_audio_url="https://cdn.example/tts.mp3", hypersound_url=None,
-               media_url=None, media_type=None, created_at=datetime(2026, 1, 2, tzinfo=UTC))
+               media_url=None, media_type=None, ai_kind=None, created_at=datetime(2026, 1, 2, tzinfo=UTC))
     row.update(kw)
     return row
 
@@ -183,7 +183,7 @@ def test_dashboard_donation_payload_contract():
     assert set(r.data) == {"event_id", "v", "action", "previous_status", "donation"}
     assert set(r.data["donation"]) == {"id", "name", "amount", "currency", "message", "message_visible",
                                        "moderation_status", "voice_message_url", "tts_audio_url",
-                                       "hypersound_url", "media_url", "media_type", "created_at"}
+                                       "hypersound_url", "media_url", "media_type", "ai_kind", "created_at"}
     assert r.data["donation"]["amount"] == 100.0 and r.data["donation"]["message"] == MESSAGE and r.data["v"] == 1
     json.dumps(r.data)  # serialisable as is
 
@@ -199,6 +199,17 @@ def test_a_historical_hyperemote_row_is_broadcast_without_any_hyperemote_field()
 def test_hidden_message_is_never_broadcast():
     r = render(make_event("new-donation"), donation=donation_row(message_visible=False))
     assert r.data["donation"]["message"] is None and MESSAGE not in json.dumps(r.data)
+
+
+@pytest.mark.parametrize("event, facts", [("new-donation", None), ("donation-updated", {"action": "approve"}),
+                                         ("audio-now-playing", {"kind": "tts"})])
+def test_an_ai_prompt_is_never_broadcast_only_its_kind(event, facts):
+    """Migration 0047: the donor's AI prompt is shown on the creator's dashboard, never on stream (the realtime payloads
+    feed the dashboard and the OBS overlays alike). Even a repository row that carried it stays out."""
+    secret = "my private ai prompt words"
+    r = render(make_event(event, facts=facts), donation=donation_row(message=None, ai_kind="sfx", ai_prompt=secret))
+    assert secret not in json.dumps(r.data) and "ai_prompt" not in keys(r.data)
+    assert r.data["donation"]["ai_kind"] == "sfx"  # the overlay's label
 
 
 @pytest.mark.parametrize("event", list(outbox.EVENT_CHANNELS))

@@ -6,7 +6,7 @@ ids, emails, secrets, provider responses, moderator identities.
 
   new-donation / donation-updated (private dashboard)
       {event_id, v, action?, previous_status?, donation{id, name, amount, currency, message, message_visible,
-       moderation_status, voice_message_url, tts_audio_url, hypersound_url, media_url, media_type,
+       moderation_status, voice_message_url, tts_audio_url, hypersound_url, media_url, media_type, ai_kind,
        created_at}}       message is null while hidden (message_visible = false)
   goal-progress (PUBLIC {slug}-goal)  {event_id, v, active, name, target_amount_inr, progress_inr, brand_color,
                                        goal_overlay_id}: exactly GET /api/v1/public/streamers/{slug}/goal (all
@@ -35,8 +35,11 @@ from app.realtime.outbox import OVERLAY_SETTINGS, Event
 VERSION = 1
 SIZE_LIMIT = 9_000
 APPROVED = ("approved", "auto_approved")
+# ai_kind (migration 0047: 'sfx' | 'music', the overlay's label) but never ai_prompt: the donor's prompt is shown on the
+# creator's dashboard only, never on stream (the realtime and OBS payloads are the stream's)
 _DONATION_FIELDS = ("id", "name", "amount", "currency", "message", "message_visible", "moderation_status",
-                    "voice_message_url", "tts_audio_url", "hypersound_url", "media_url", "media_type", "created_at")
+                    "voice_message_url", "tts_audio_url", "hypersound_url", "media_url", "media_type", "ai_kind",
+                    "created_at")
 
 
 @dataclass(frozen=True)
@@ -77,7 +80,7 @@ def now_playing(d: dict, kind: str, audio_url: str | None) -> dict:
             "message": d["message"] if d["message_visible"] else None,
             "kind": kind, "audio_url": audio_url, "voice_message_url": d["voice_message_url"],
             "hypersound_url": d["hypersound_url"], "media_url": d["media_url"], "media_type": d["media_type"],
-            "created_at": _time(d["created_at"])}
+            "ai_kind": d["ai_kind"], "created_at": _time(d["created_at"])}
 
 
 class RealtimeRepository:
@@ -144,7 +147,7 @@ class RealtimeRepository:
         return await self._one("""
             SELECT id::text AS id, donor_name AS name, amount, currency::text AS currency, message, message_visible,
                    moderation_status, payment_status, voice_message_url, tts_audio_url, hypersound_url,
-                   media_url, media_type, created_at
+                   media_url, media_type, ai_kind, created_at
             FROM public.donations WHERE id = %s AND streamer_id = %s
         """, (donation_id, streamer_id))
 

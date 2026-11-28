@@ -83,7 +83,8 @@ creator id (`tts-audio/<creator id>/…`, Phase 8 key layout); they are sent on 
   - shows an alert on `audio-now-playing` and drops duplicates by `event_id` and `donation.id`
   - legacy durations by type: hypersound 10 s, voice/TTS 15 s, text 10 s (HyperEmotes are discontinued (owner decision D16, 2026-11-13))
   - shows no message when it is null
-  - shows the `!sfx` / `!testmusic` labels
+  - shows the AI sound effect / AI music label from `donation.ai_kind` (`sfx` / `music`, migration 0047); the donor's
+    prompt is never in an overlay payload
   - plays the celebration on `vaani-celebration`
   - does not replay missed alerts after a reconnect
 - **Settings, leaderboard and goal:** as in Phase 9 (`settings-updated`, `leaderboard-updated`, public `goal-progress`), with initial

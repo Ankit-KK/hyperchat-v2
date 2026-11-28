@@ -28,6 +28,9 @@ const creator: Creator = {
   media_upload_enabled: false,
   media_max_file_size_mb: null,
   soundboard_enabled: true,
+  hypersound_enabled: true,
+  ai_sfx_enabled: true,
+  ai_music_enabled: true,
 };
 const pricing: Pricing = {
   currency: "INR",
@@ -36,6 +39,10 @@ const pricing: Pricing = {
   min_voice: 150,
   min_hypersound: 100,
   min_media: 200,
+  min_ai_sfx: 50,
+  min_ai_music: 150,
+  ai_sfx_seconds: 5,
+  ai_music_seconds: 10,
   tts_enabled: true,
   message_char_tiers: null,
   voice_duration_tiers: [],

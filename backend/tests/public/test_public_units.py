@@ -39,6 +39,18 @@ def test_legacy_table_is_unchanged():
                                              "CAD": 64, "PHP": 1.5}
 
 
+@pytest.mark.parametrize("own, expected", [
+    ({}, (50.0, 150.0)),                                                        # unset: the floors
+    ({"ai_sfx_min_amount_inr": None, "ai_music_min_amount_inr": None}, (50.0, 150.0)),
+    ({"ai_sfx_min_amount_inr": Decimal("75"), "ai_music_min_amount_inr": Decimal("400")}, (80.0, 400.0)),
+    ({"ai_sfx_min_amount_inr": Decimal("10"), "ai_music_min_amount_inr": Decimal("100")}, (50.0, 150.0)),  # floor wins
+])
+def test_ai_minimums_are_the_floor_or_the_creators_own(own, expected):  # migration 0047
+    m = pricing.minimums({**STREAMER, **own}, "INR")
+    assert (m["min_ai_sfx"], m["min_ai_music"]) == expected
+    assert pricing.PLATFORM_FLOORS_INR["ai_sfx"] == 50 and pricing.PLATFORM_FLOORS_INR["ai_music"] == 150
+
+
 def test_minimums_floors_and_inr_rounding():
     assert pricing.minimums(STREAMER, "INR") == {
         "min_text": 40.0,        # floor 40 (Phase 7 D3), creator unset
@@ -46,6 +58,8 @@ def test_minimums_floors_and_inr_rounding():
         "min_voice": 150.0,      # floor 0, creator 150
         "min_hypersound": 30.0,  # floor 30 beats creator 10
         "min_media": 100.0,
+        "min_ai_sfx": 50.0,      # migration 0047 floors, creator unset
+        "min_ai_music": 150.0,
     }
 
 
@@ -110,8 +124,9 @@ def test_soundboard_merge_rules():
 EXPECTED_FIELDS = {
     models.PublicStreamer: {"slug", "name", "brand_color", "brand_logo_url", "background_url", "tts_enabled",
                             "media_upload_enabled", "media_max_file_size_mb",
-                            "soundboard_enabled"},
+                            "soundboard_enabled", "hypersound_enabled", "ai_sfx_enabled", "ai_music_enabled"},
     models.Pricing: {"currency", "min_text", "min_tts", "min_voice", "min_hypersound", "min_media", "tts_enabled",
+                     "min_ai_sfx", "min_ai_music", "ai_sfx_seconds", "ai_music_seconds",
                      "message_char_tiers", "voice_duration_tiers"},
     models.Sound: {"id", "display_name", "audio_url", "thumb_url"},
     models.Soundboard: {"sounds"},

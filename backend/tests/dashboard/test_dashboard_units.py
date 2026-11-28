@@ -80,8 +80,12 @@ def test_writable_settings_are_the_legacy_allowlist_plus_the_pay14_pricing_field
     # migration 0046 (owner 2026-11-28): one require-approval switch per donation mode replaces the two legacy ones
     replaced = {"moderation_mode", "media_moderation_enabled"}
     per_mode = {"text_approval_required", "voice_approval_required", "media_approval_required"}
-    assert len(legacy) == 23 and len(v.WRITABLE_SETTINGS) == 25
-    assert set(v.WRITABLE_SETTINGS) == legacy - set(v.SERVER_OWNED_SETTINGS) - retired - replaced | pay14 | per_mode
+    # migration 0047 (owner 2026-11-29): the HyperSound option's switches, the AI kinds' minimums and lengths
+    ai_sound = {"hypersound_enabled", "ai_sfx_enabled", "ai_music_enabled", "ai_sfx_min_amount", "ai_music_min_amount",
+                "ai_sfx_seconds", "ai_music_seconds"}
+    assert len(legacy) == 23 and len(v.WRITABLE_SETTINGS) == 32
+    assert set(v.WRITABLE_SETTINGS) == (legacy - set(v.SERVER_OWNED_SETTINGS) - retired - replaced | pay14 | per_mode
+                                        | ai_sound)
     assert not replaced & (set(v.WRITABLE_SETTINGS) | set(models.DashboardSettings.model_fields))
     assert not retired & (set(v.WRITABLE_SETTINGS) | set(models.DashboardSettings.model_fields))
     assert set(models.SettingsPatch.model_fields) == set(v.WRITABLE_SETTINGS)
@@ -102,6 +106,10 @@ def _patch(body: dict) -> dict:
 VALID = [
     *[({f"{mode}_approval_required": value}, value) for mode in ("text", "voice", "media") for value in (True, False)],
     ({"tts_enabled": False}, False),
+    # migration 0047: the HyperSound option's switches and the lengths the creator picks (3-10 s, 5-30 s)
+    *[({switch: False}, False) for switch in ("hypersound_enabled", "ai_sfx_enabled", "ai_music_enabled")],
+    ({"ai_sfx_seconds": 3}, 3), ({"ai_sfx_seconds": 10}, 10), ({"ai_music_seconds": 5}, 5),
+    ({"ai_music_seconds": 30}, 30),
     ({"leaderboard_widget_enabled": True}, True),
     ({"alert_box_scale": 0.75}, 0.75),
     ({"alert_box_scale": 1}, 1.0),
@@ -156,6 +164,10 @@ INVALID = [
     {"brand_color": "#3b82f6ff"}, {"brand_color": None},
     {"el_voice_id": "short"}, {"el_voice_id": "has space 123"}, {"el_voice_id": "a" * 65},
     {"el_voice_id": "abc-def-ghi-jk"}, {"el_voice_id": 1234567890},
+    # migration 0047: lengths outside the ranges, wrong types, nulls (422)
+    {"ai_sfx_seconds": 2}, {"ai_sfx_seconds": 11}, {"ai_music_seconds": 4}, {"ai_music_seconds": 31},
+    {"ai_sfx_seconds": 5.0}, {"ai_music_seconds": "10"}, {"ai_sfx_seconds": None}, {"hypersound_enabled": "true"},
+    {"ai_sfx_enabled": None}, {"ai_music_enabled": 1}, {"ai_sfx_min_amount": None}, {"ai_music_min_amount": "150"},
     # PAY-14 types and shapes (422; the D-M3b bounds are 400s: test_pricing_rules)
     {"media_min_amount": "100"}, {"media_min_amount": True}, {"media_min_amount": None},
     {"media_min_amount": float("nan")}, {"message_min_amount": None}, {"voice_min_amount": "5"},

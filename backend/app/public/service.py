@@ -131,7 +131,9 @@ class PublicService:
             slug=s["streamer_slug"], name=s["streamer_name"], brand_color=s["brand_color"],
             brand_logo_url=s["brand_logo_url"], background_url=s["background_url"], tts_enabled=s["tts_enabled"],
             media_upload_enabled=s["media_upload_enabled"],
-            media_max_file_size_mb=s["media_max_file_size_mb"], soundboard_enabled=s["soundboard_enabled"])
+            media_max_file_size_mb=s["media_max_file_size_mb"], soundboard_enabled=s["soundboard_enabled"],
+            hypersound_enabled=s["hypersound_enabled"], ai_sfx_enabled=s["ai_sfx_enabled"],
+            ai_music_enabled=s["ai_music_enabled"])
 
     async def pricing(self, slug: str, currency: str | None) -> Pricing:
         try:
@@ -140,7 +142,8 @@ class PublicService:
             raise ApiError(400, "Unsupported currency", "unsupported_currency") from None
         s = await self._streamer(slug)
         own, platform = await self.repo.voice_tiers(s["id"])
-        return Pricing(currency=cur, **pricing.minimums(s, cur), tts_enabled=s["tts_enabled"],
+        return Pricing(currency=cur, **pricing.minimums(s, cur), ai_sfx_seconds=s["ai_sfx_seconds"],
+                       ai_music_seconds=s["ai_music_seconds"], tts_enabled=s["tts_enabled"],
                        message_char_tiers=pricing.message_char_tiers(s["message_char_tiers"], cur),
                        voice_duration_tiers=pricing.voice_tiers(own, platform, cur))
 

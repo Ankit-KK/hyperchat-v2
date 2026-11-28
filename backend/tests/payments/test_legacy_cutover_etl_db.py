@@ -31,7 +31,7 @@ from tests.integration import PG_HOST, requires_db, target
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "database"))
 from etl import auth_hash_import as imp  # noqa: E402
 from etl import rehearsal  # noqa: E402
-from etl.mapping import MODERATION_FROM_LEGACY, V2_ONLY_COLUMNS  # noqa: E402
+from etl.mapping import AI_SOUND_FROM_LEGACY, MODERATION_FROM_LEGACY, V2_ONLY_COLUMNS  # noqa: E402
 from etl.reconcile import verifier_result  # noqa: E402
 
 pytestmark = [requires_db, pytest.mark.skipif(not os.environ.get("HYPERCHAT_TEST_VERIFY_ADMIN"),
@@ -140,7 +140,8 @@ def build_legacy(src: psycopg.Connection, tgt: psycopg.Connection) -> None:
                 "timestamptz, updated_at timestamptz, streamer_id uuid, password_hash text)")
     src.execute("CREATE TABLE public.admin_emails (email text)")
     _mirror(src, tgt, "streamers", drop=("razorpay_key_ref", "razorpay_secret_ref", "razorpay_account", "kyc_track",
-                                         "kyc_baseline_owner_id", *MODERATION_FROM_LEGACY),  # 0046: V2-only
+                                         "kyc_baseline_owner_id", *MODERATION_FROM_LEGACY,
+                                         *AI_SOUND_FROM_LEGACY),  # 0046 / 0047: V2-only
             add='"razorpay-keyid" text, "razorpay-keysecret" text, donation_table_id integer')
     src.execute("CREATE TABLE public.obs_tokens (id uuid, streamer_id uuid, token text, is_active boolean)")
     for table in (*rehearsal.STRAIGHT_COPIES, "api_keys", "partner_api_keys"):  # keys: read only to count them
@@ -316,6 +317,10 @@ def test_fresh_start_cutover_load_reconciles_and_verifies(verify_db, legacy_db):
                                                             "/assets/streamers/alpha/bg.png"),
                                                            (None, f"{MEDIA_BASE}/creator/beta-bg.png")]
         assert c.execute("SELECT review_status FROM public.user_signups").fetchall() == [("legacy_unreviewed",)]
+        # 0047: every legacy creator gets the HyperSound-option defaults (switches on, 5 s / 10 s, the floors)
+        assert set(c.execute("SELECT hypersound_enabled, ai_sfx_enabled, ai_music_enabled, ai_sfx_min_amount_inr, "
+                             "ai_music_min_amount_inr, ai_sfx_seconds, ai_music_seconds FROM public.streamers"
+                             ).fetchall()) == {(True, True, True, None, None, 5, 10)}
         # 0046: each legacy creator keeps the approval behaviour it had (never the new-creator defaults)
         assert {s: m for s, *m in c.execute("SELECT streamer_slug, text_approval_required, voice_approval_required, "
                                             "media_approval_required FROM public.streamers").fetchall()} == {

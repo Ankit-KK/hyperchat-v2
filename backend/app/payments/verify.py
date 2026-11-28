@@ -1263,6 +1263,9 @@ HEAD_DELTAS = {
     "0046": no_payment_delta("per-mode moderation: streamers columns, and a CHECK constraint (no trigger) on donations "
                              "that refuses a message with an attachment; TRIGGER_PINS, ACLs and pinned functions "
                              "unchanged"),
+    "0047": no_payment_delta("AI sound effects and music in the HyperSound option: streamers and donations columns, a "
+                             "CHECK constraint (no trigger) on donations, an index on tts_moderation_audit; TRIGGER_PINS, "
+                             "ACLs and pinned functions unchanged"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
