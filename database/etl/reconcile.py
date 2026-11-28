@@ -277,6 +277,18 @@ def reconcile(src: psycopg.Connection, tgt: psycopg.Connection, stats: dict, tar
     check("KYC at launch (enforcement active, no grace): no migrated creator takes donations before KYC",
           launch["eligible"] == 0 and grants == 0,
           f"kyc_required={launch['kyc_required']} {dict(sorted(launch.items()))} grace_grants={grants}")
+    # Security audit run-5 NV5-1: the check above is what 'active' WOULD answer. The live state is reported next to it:
+    # right after the load it is 'draft', and under 'draft' the migrated creators DO take donations (deactivated
+    # owners' creators included), so the production API stays stopped until step 3a has switched the state to
+    # 'active' and `python -B -m etl.kyc_launch_gate` passes. The load cannot require 'active' itself: activation is
+    # the operator tool's step, after the load.
+    live_state = one(tgt, "SELECT state FROM public.kyc_enforcement")[0]
+    live = Counter(dict(_all(tgt, "SELECT COALESCE(public.kyc_donation_decision(id, %s), 'eligible'), "
+                                  "count(*) FROM public.streamers GROUP BY 1", (live_state,))))
+    check("KYC live state (read now): the production API stays stopped until it is 'active' (step 3a gate)",
+          live_state in ("draft", "active") and (live_state == "draft" or live["eligible"] == 0),
+          f"live_state={live_state} eligible_now={live['eligible']} {dict(sorted(live.items()))}"
+          + (" -> run step 3a (activate) and the kyc_launch_gate before any API start" if live_state == "draft" else ""))
     disabled = one(tgt, "SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid "
                         "WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal AND t.tgenabled <> 'O'")[0]
     check("target: all user triggers re-enabled", disabled == 0, f"disabled={disabled}")

@@ -70,6 +70,19 @@ that finding, and nothing more once the baseline is confirmed.
 Run Python only on script files, with `-B` (`python -B -m etl.…`), from a release that contains `backend/` and
 `database/`.
 
+**The production API stays stopped from step 3 until the step 3a gate passes.** Under `draft` KYC enforcement the
+migrated creators take donations (deactivated owners' creators included), so nothing may serve production requests
+(no sign-in test, no health-checked restart, no nginx reload that starts it) before enforcement is `active`
+(security audit run-5, NV5-1). `api.hyperchat.space` resolves straight to the VPS (DNS-only on Cloudflare,
+2026-11-28), so a started API is public at once.
+
+**Before the window (checklist).**
+- **F12-R re-evaluation** (security audit 2026-10-11, owner-accepted): imported bcrypt hashes make a wrong-password
+  sign-in timing-distinguishable from an unknown email, revealing a migrated account not yet signed in since import.
+  The decision said to re-evaluate before the production cutover with the D1 import. Record the owner's choice
+  (keep, add a timing equalizer, or expire dormant bcrypt hashes) before step 4 runs.
+- The open item under step 3 (drop and re-create vs the production KYC witness and backup sets) is decided.
+
 1. **Freeze the legacy writes.**
    - Announce the window.
    - Stop donations, dashboard edits and signups on legacy.
@@ -108,7 +121,24 @@ Run Python only on script files, with `-B` (`python -B -m etl.…`), from a rele
      ```
    - Add `--media-base-from <legacy r2 base> … --media-base-to <production media base>` if creator images sit on a
      legacy R2 host.
-   - Stop unless it exits 0. The report holds counts and sums only.
+   - Stop unless it exits 0. The report holds counts and sums only. Its "KYC live state" line shows `draft` here,
+     with how many creators would take donations now: that is why step 3a comes next.
+3a. **Switch KYC enforcement to `active`, with NO grace grants, before anything serves the production API** (owner
+   decision 2026-11-27: "KYC required at launch"; moved here from after the sign-in test by security audit run-5,
+   NV5-1). Needs the owner's approval reference for this window:
+   ```
+   python -B -m app.kyc.operator report
+   python -B -m app.kyc.operator activate --confirm-database hyperchat --operator <name> --authorization <approval ref>
+   ```
+   (migration role, with `HYPERCHAT_KYC_WITNESS_PATH` set to the production witness; `docs/kyc-rollout.md`). Never run
+   `grant`. Then the gate, which reads the live state:
+   ```
+   python -B -m etl.kyc_launch_gate --dsn "<hyperchat as hyperchat_readonly>" --confirm-database hyperchat
+   ```
+   **Do not start the production API until it prints PASS**: enforcement `active`, no grace grant, and no creator
+   eligible under the live state. From here every migrated creator needs its owner's approved Didit KYC before new
+   donations resume. Creators without an owner were loaded `pending` and stay out until an admin links an owner and
+   KYC follows.
 4. **Import the password hashes.** Follow `database/README.md` (D1): the read-only report, the dry run against the final
    Supabase state, owner review of every count, then `--apply` with the reviewed fingerprint. Administrator accounts
    are excluded (`target_admin_account`): migration 0024 refuses the apply role (`hyperchat_app`) every write to an
@@ -157,24 +187,14 @@ Run Python only on script files, with `-B` (`python -B -m etl.…`), from a rele
      category. **The DNS switch (step 7) waits until every one of them is 0.**
    - Run `python -B -m app.payments.operator verify` as `hyperchat_readonly`. It must report clean, or only I10
      `baseline_unverified` before Phase 2B.
-   - Sign in with a migrated account.
-5a. **Switch KYC enforcement to `active`, with NO grace grants** (owner decision 2026-11-27: "KYC required at
-   launch"). Needs the owner's approval reference for this window:
-   ```
-   python -B -m app.kyc.operator report
-   python -B -m app.kyc.operator activate --confirm-database hyperchat --operator <name> --authorization <approval ref>
-   ```
-   (migration role, with `HYPERCHAT_KYC_WITNESS_PATH` set to the production witness; `docs/kyc-rollout.md`). Never run
-   `grant`. Afterwards every migrated creator needs its owner's approved Didit KYC before new donations resume: the
-   load report line "KYC at launch" lists how many will be `kyc_required` (all active creators) and requires that
-   none is eligible and no grace grant exists. Creators without an owner were loaded `pending` and stay out until an
-   admin links an owner and KYC follows.
+   - Re-run `python -B -m etl.kyc_launch_gate` (step 3a): it must still PASS.
+   - Only now start the production API, and sign in with a migrated account.
 6. **Copy the profile and background images** (`legacy-asset-migration-plan.md` section 8, option A).
    - Until this step, `brand_logo_url` / `background_url` still hold their legacy values, e.g. `/assets/streamers/…`
      paths.
    - Copy the objects to the production bucket, apply the reviewed per-creator mapping, and check that no
      `legacy_frontend_path` cell remains for a migrated creator.
-7. **Switch DNS and the frontend** only after steps 3–6 (and 5a) pass. Keep legacy read-only for rollback; any write to V2 after
+7. **Switch DNS and the frontend** only after steps 3–6 (and 3a) pass. Keep legacy read-only for rollback; any write to V2 after
    the switch makes a rollback a separately approved plan.
 8. **Streamers create new OBS tokens** in the V2 dashboard and re-add their browser sources (alert, leaderboard, goal).
    No legacy overlay URL works.
@@ -228,7 +248,7 @@ id, order id, amount and account, once per payment.
 ## Owner decisions (2026-11-27)
 
 1. **KYC of migrated creators: "KYC required at launch".** The ETL keeps every creator on `kyc_track = 'legacy'`
-   with its owner as baseline. At cutover KYC enforcement is switched to `active` with no grace grants (step 5a), so
+   with its owner as baseline. At cutover KYC enforcement is switched to `active` with no grace grants (step 3a, before the API serves anything), so
    under `public.kyc_donation_decision` every migrated creator answers `kyc_required` until its owner's Didit KYC is
    approved. The reconciliation reports the count and fails if any creator would be eligible or a grace grant exists.
    Phase B (0040 PAN evidence, 0041 automatic activation, the payout hold) may change these rules; revisit then.
