@@ -209,6 +209,8 @@ def invariants(conn: psycopg.Connection, bset: BackupSet, head: str | None) -> d
         out["kyc_enforcement"] = {"state": state, "generation": generation}
         recorded = (bset.manifest.get("kyc_enforcement") or {}).get("generation", 0)
         out["kyc_generation_not_behind_manifest"] = generation >= recorded  # the dump's snapshot is not older
+    if q("SELECT to_regclass('public.onboarding_settings') IS NOT NULL"):  # 0042: the operator's auto-activation switch
+        out["auto_activation"] = bool(q("SELECT auto_activation FROM public.onboarding_settings"))
     out["row_counts"] = {t: q(f"SELECT count(*) FROM public.{t}")
                          for t in ("users", "streamers", "donations") if q("SELECT to_regclass(%s)", f"public.{t}")}
     out["ok"] = (out["alembic_matches_manifest"] and out["alembic_matches_expected_head"]
@@ -304,16 +306,21 @@ def run(args: argparse.Namespace) -> dict:
     return result
 
 
-def authority_blockers(restored_stepup: str | None, expected_stepup: str | None) -> list[str]:
+def authority_blockers(restored_stepup: str | None, expected_stepup: str | None,
+                       auto_activation: bool | None = None) -> list[str]:
     """What a restore of an older set may have undone outside the KYC witness (docs/backup-recovery.md, "Re-apply
-    authority changes"): always the mandatory re-apply step, and the step-up state unless the operator confirmed it
-    against the newest record (--expect-stepup, e.g. the newest manifest of any set or the owner's record)."""
+    authority changes"): always the mandatory re-apply step; the step-up state unless the operator confirmed it
+    against the newest record (--expect-stepup, e.g. the newest manifest of any set or the owner's record); and the
+    0042 auto-activation switch when the restored set has it on (it may have been turned off after the set: it stays
+    a blocker until the operator turns it off, and is turned on again only on owner approval)."""
     blockers = ["authority_reapply_required"]
     if restored_stepup is not None:
         if expected_stepup is None:
             blockers.append("stepup_state_unconfirmed")
         elif expected_stepup == "active" and restored_stepup == "draft":
             blockers.append("stepup_enforcement_behind")  # a set from before activation: admin writes lose step-up
+    if auto_activation:
+        blockers.append("auto_activation_on_after_restore")
     return blockers
 
 
@@ -352,7 +359,8 @@ def main(argv: list[str] | None = None) -> int:
         ([] if structural else ["not_structurally_valid"])
         + ([] if verdict in ("consistent", "not_applicable") else [f"kyc_witness_{verdict}"])
         + ["sessions_revoke_required"]
-        + authority_blockers(result.get("invariants", {}).get("stepup_enforcement"), args.expect_stepup)
+        + authority_blockers(result.get("invariants", {}).get("stepup_enforcement"), args.expect_stepup,
+                             result.get("invariants", {}).get("auto_activation"))
         + ["external_reconciliation_required", "owner_approval_required"])
     text = json.dumps(result, default=str, sort_keys=True)
     if args.output:

@@ -39,7 +39,10 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          # app.payments.service webhook: Razorpay captured (or authorized) money for an order V2 has no donation for
          # (an unknown order, or an imported legacy order, which is never applied): it must be refunded by hand
          "captured_without_donation",
-         "captured_without_donation_resolved")  # an admin marked one resolved (append-only audit row)
+         "captured_without_donation_resolved",  # an admin marked one resolved (append-only audit row)
+         # app.admin.service: an admin removed or changed authority (D11 email recovery, role, deactivation, link).
+         # The Discord copy is the off-host record docs/backup-recovery.md re-applies from after a restore.
+         "authority_changed")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
 # One captured_without_donation alert per payment id, and one resolution: both writes serialize on this key.

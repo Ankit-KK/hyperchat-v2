@@ -305,9 +305,10 @@ Production's off-site unit runs from `/opt/hyperchat-backup-tools/current`, not 
   - Pusher, Telegram or Discord messages already delivered;
   - sent emails;
   - credentials in `api.env` / `stepup.env`;
-  - authority changes made after the set (sessions, admin roles, passwords, passkeys, OBS tokens, partner keys,
-    invites, moderators, owners, suspensions, Didit revocations, the step-up state): every runbook below ends the
-    sessions and re-applies or rotates the rest ("After every whole-database restore").
+  - authority changes made after the set (sessions, roles, deactivations and linked-account changes of any user,
+    D11 email recoveries and the Google identities they removed, passwords, passkeys, OBS tokens, partner keys,
+    invites, moderators, owners, suspensions, Didit revocations, the step-up state, the auto-activation switch): every
+    runbook below ends the sessions and re-applies or rotates the rest ("After every whole-database restore").
 - **Backups contain personal data** (users, donations, KYC metadata) and the stored hashes of secrets. Access to sets, off-site objects and the GPG private key is as sensitive as the database.
 
 ## Runbooks
@@ -324,15 +325,21 @@ to the loss, re-apply each change or rotate the whole class. `restore_check` kee
 Where the changes are recorded:
 - the API's JSON security events (`journalctl -u hyperchat[-prod]-api`);
 - the readable remains of the damaged database (corruption case);
-- Discord alerts;
-- the owner's notes.
+- Discord alerts, including `authority_changed` (ids and codes only), which the API raises for every role,
+  deactivation and linked-account change and every D11 email recovery: they are kept off the server, so they survive
+  a VPS loss;
+- the owner's notes and support records.
 
-On a VPS loss the journal is gone too: use the "no complete record" column.
+On a VPS loss the journal is gone too: re-apply from the Discord alerts and the owner's records, and use the "no
+complete record" column for anything they do not cover (for example changes made before `authority_changed`
+existed, or an alert that was never delivered: `GET /api/v1/admin/alerts?delivered=false` on the damaged database).
 
 | Undone by the restore | Re-apply from | With no complete record |
 |---|---|---|
 | Sessions | (the sessions step: every restored session is ended) | same |
-| Admin role or deactivation changes | `user_updated` events | review every `role = 'admin'` row against the owner's list; deactivate any not on it |
+| Role, deactivation and linked-account (`streamer_id`) changes, for **any** user, not only admins | `authority_changed` alerts (code `user_updated`: the user id, which fields changed and their new values); `user_updated` events (field names only) | review every `role = 'admin'` row against the owner's list, and every active creator owner and every account with `streamer_id` set against the owner's records; deactivate or unlink any the owner does not confirm (a deactivated owner's creator takes no donations once KYC enforcement is active) |
+| D11 email recoveries (the old address and the old Google identities are back) | `authority_changed` alerts (code `email_recovered`: the user id only; no address is logged anywhere) and the owner's support record of the new address: run the recovery again (`PUT /api/v1/admin/users/{id}/email`), which again burns reset links and removes identities | for each such account the owner cannot confirm: `is_active = false` until its holder proves the account through support; the sessions step alone does not stop the old address holder from signing in again |
+| The auto-activation switch (migration 0042) | `onboarding_settings_events` in the damaged database's remains; the owner's record | `restore_check` lists `auto_activation_on_after_restore` when the restored set has it on: turn it off before any service starts, and on again only on owner approval |
 | Passwords changed after the set (the old hash is back) | resets: `password_reset_completed`; a successful change logs no event | every admin: `password_hash = NULL` (they reset by email); tell users to change theirs again |
 | Passkey revocations and recoveries | the operator's records | `python -m app.stepup.operator recover` for every admin |
 | OBS-token revocations | none (no event is logged) | revoke every active OBS token; creators issue new overlay URLs |

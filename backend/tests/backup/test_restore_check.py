@@ -344,11 +344,32 @@ def test_authority_blockers_name_the_reapply_step_and_an_unconfirmed_or_behind_s
     assert restore_check.authority_blockers("draft", "draft") == ["authority_reapply_required"]
 
 
+def test_a_restored_set_with_auto_activation_on_is_blocked_until_the_operator_turns_it_off():
+    # Security audit run-5 (4.1): the 0042 switch may have been turned off after the set; a restore turns it back on.
+    assert restore_check.authority_blockers("draft", "draft", True) == ["authority_reapply_required",
+                                                                       "auto_activation_on_after_restore"]
+    assert restore_check.authority_blockers("draft", "draft", False) == ["authority_reapply_required"]
+    assert restore_check.authority_blockers("draft", "draft", None) == ["authority_reapply_required"]  # before 0042
+
+
+def test_the_reapply_table_covers_every_authority_class_a_restore_undoes():
+    # Security audit run-5 (4.1): D11 email recoveries, every user's role/deactivation/link change and the
+    # auto-activation switch each need a row, and the off-server record (authority_changed alerts) is named.
+    doc = (REPO / "docs/backup-recovery.md").read_text(encoding="utf-8")
+    table = doc.split("### After every whole-database restore", 1)[1].split("**Step-up state.**", 1)[0]
+    for needle in ("D11 email recoveries", "for **any** user", "`streamer_id`", "auto-activation switch",
+                   "auto_activation_on_after_restore", "`authority_changed`", "email_recovered"):
+        assert needle in table, needle
+
+
 def test_every_restore_runbook_runs_the_mandatory_authority_step():
     text = (Path(__file__).resolve().parents[3] / "docs" / "backup-recovery.md").read_text(encoding="utf-8")
     assert "### After every whole-database restore: re-apply authority changes (mandatory)" in text
     assert text.count("**Authority [APPROVAL]:** the mandatory re-apply step") == 2  # corruption, VPS
     assert "the sessions step, the authority step and reconciliation" in text  # the failed-migration restore
     for row in ("OBS-token revocations", "Partner-key revocations", "Invite revocations", "Creator suspensions",
-                "Didit account revocations", "Step-up enforcement state", "Admin role or deactivation changes"):
+                "Didit account revocations", "Step-up enforcement state",
+                "Role, deactivation and linked-account (`streamer_id`) changes, for **any** user, not only admins",
+                "D11 email recoveries (the old address and the old Google identities are back)",
+                "The auto-activation switch (migration 0042)"):
         assert f"| {row} |" in text, row
