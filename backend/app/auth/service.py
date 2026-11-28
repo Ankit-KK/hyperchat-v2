@@ -18,7 +18,7 @@ from app.auth.repository import (
     Session,
     User,
 )
-from app.auth.tokens import csrf_token_for, new_hex_token, new_token, sha256_hex
+from app.auth.tokens import csrf_token_for, email_throttle_key, new_hex_token, new_token, sha256_hex
 from app.core.config import Settings
 from app.security.audit import security_event
 from app.stepup.grants import Grant
@@ -157,7 +157,7 @@ class AuthService:
     async def login(self, email: str, password: str, ip: str | None, user_agent: str | None
                     ) -> tuple[User, IssuedSession]:
         email = (email or "").strip()
-        keys = {"ip": f"ip:{ip}", "account_ip": f"acct:{sha256_hex(email.lower())}:ip:{ip}"}
+        keys = {"ip": f"ip:{ip}", "account_ip": f"acct:{sha256_hex(email_throttle_key(email))}:ip:{ip}"}
 
         async def over(kind: str) -> list[str]:  # every bucket of this kind is counted, none skipped
             return [bucket for k, bucket, limit, window in LOGIN_LIMITS if k == kind
@@ -205,7 +205,7 @@ class AuthService:
         email = (email or "").strip()
         if not await self.repo.hit_rate_limit(f"ip:{ip}", "auth:reset", 10, 3600):
             raise AuthError(429, TOO_MANY, "ip_rate_limited")
-        if not email or not await self.repo.hit_rate_limit(f"email:{sha256_hex(email.lower())}",
+        if not email or not await self.repo.hit_rate_limit(f"email:{sha256_hex(email_throttle_key(email))}",
                                                            "auth:reset", 3, 3600):
             return
         defer(self.send_reset_link, email, ip)

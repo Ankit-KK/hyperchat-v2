@@ -6,6 +6,7 @@ import hmac
 import json
 import secrets
 import time
+import unicodedata
 
 
 def new_token(num_bytes: int = 32) -> str:
@@ -20,6 +21,20 @@ def new_hex_token(num_bytes: int = 32) -> str:
 
 def sha256_hex(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def email_throttle_key(email: str) -> str:
+    """The locale-independent form of an email for per-account throttle keys (security audit run-5, finding 4.3).
+
+    The account is found by citext equality, which lowercases under the database's ctype (on DEV libc C.UTF-8 maps
+    U+0130 to plain 'i'), while str.lower() / str.casefold() map U+0130 to 'i' + U+0307. The key therefore folds
+    harder than any collation: NFKC (compatibility forms such as fullwidth letters and the Kelvin sign), casefold,
+    then NFKD with every combining mark dropped, then NFKC again. Every spelling the database can match to one row
+    lands on one key; folding more spellings together than the database does only shares a bucket, which is safe.
+    ASCII addresses keep the key they had with str.lower()."""
+    folded = unicodedata.normalize("NFKC", email.strip()).casefold()
+    bare = "".join(c for c in unicodedata.normalize("NFKD", folded) if not unicodedata.combining(c))
+    return unicodedata.normalize("NFKC", bare)
 
 
 def csrf_token_for(secret: str, session_id: str) -> str:
