@@ -185,8 +185,9 @@ echo, or one line of stdin with `--secret-stdin`, never from argv.
    one.
 5. **Move a user** (sensitive: only when an account is retired): `... move-user --user <uuid> --to <id> --reason
    "<why>"`. The user's declines keep vetoing older approvals.
-6. **Revoke** (final): `... revoke --account <id> --reason "<why>"`. Its approvals stop counting at once, and its
-   webhooks are refused (403, nothing recorded: migration 0045). Move its users to another account and tell them to
+6. **Revoke** (final): `... revoke --account <id> --reason "<why>"`. Its approvals stop counting at once. Its webhooks
+   can never approve: a `Declined` or `Kyc Expired` is still recorded and vetoes (migration 0048), every other status
+   is refused (403, nothing recorded). Move its users to another account and tell them to
    re-verify. Run the enforcement preview first: with enforcement `active`, their donations stop. Then record it in
    the witness: `python -m app.kyc.operator witness-sync --operator <name> --confirm-database <db>` (the daily
    cleanup also does).

@@ -282,15 +282,19 @@ def test_disabling_keeps_approvals_and_revoking_retires_them_for_good(multi):
     assert r.status_code == 503 and alerts() == ["account_revoked"]
 
 
-def test_a_revoked_accounts_webhooks_are_refused_and_record_nothing(multi):
-    # Migration 0045 (audit run-4 hardening): a revoked account's (possibly leaked) secret records no status, so a
-    # decline cannot veto and nothing waits to count again after a restore.
+def test_a_revoked_account_never_approves_but_its_declines_still_veto(multi):
+    # Migration 0048 (audit run-5, owner "Declines still count"): after the signature check a revoked account's
+    # receipt is recorded only as Declined / Kyc Expired; any other status is a 403 that records nothing.
     set_primary(enabled=False)
     h, uid = owner(multi, "kyc-acc-revhook")
     sid = start(multi, h)["session_id"]
+    now = int(time.time())
+    assert b_hook(multi, session_id=sid, vendor=uid, status="Approved", created_at=now - 600,
+                  decision=approved_decision(sid)).json()["status"] == "applied"
     with fixture_db() as conn:
         assert conn.execute("SELECT public.kyc_account_revoke(%s, 'ops', 'secret exposed')",
                             (B,)).fetchone()[0] == "revoked"
+    assert not approved(uid)
 
     def receipts(account: str) -> int:
         with db() as conn:
@@ -301,17 +305,38 @@ def test_a_revoked_accounts_webhooks_are_refused_and_record_nothing(multi):
             return conn.execute("SELECT provider_status, provider_updated_at FROM public.kyc_sessions WHERE "
                                 "session_id = %s", (sid,)).fetchone()
     before, session_before = receipts(B), status()
-    r = b_hook(multi, session_id=sid, vendor=uid, status="Declined", created_at=int(time.time()))
-    assert r.status_code == 403 and receipts(B) == before and status() == session_before
-    with fixture_db() as conn:  # the primary the same way
-        assert conn.execute("SELECT public.kyc_account_revoke('primary', 'ops', 'secret exposed')").fetchone()[0] == \
-            "revoked"
+    for refused in ("Approved", "In Progress"):  # never an approval, nor any other status
+        r = b_hook(multi, session_id=sid, vendor=uid, status=refused, created_at=now,
+                   decision=approved_decision(sid))
+        assert r.status_code == 403 and receipts(B) == before and status() == session_before
+
+    r = b_hook(multi, session_id=sid, vendor=uid, status="Declined", created_at=now + 10**8)  # years ahead
+    assert r.json()["status"] == "applied" and receipts(B) == before + 1 and status()[0] == "Declined"
+    with db() as conn:  # recorded as now: a leaked secret plants no far-future veto
+        assert conn.execute("SELECT adverse_at <= clock_timestamp() FROM public.kyc_sessions WHERE session_id = %s",
+                            (sid,)).fetchone()[0]
+
+    set_primary(enabled=True)  # the decline vetoes an older approval on another account; a newer one wins
+    with fixture_db() as conn:
+        assert conn.execute("SELECT public.kyc_account_move_user(%s, 'primary', 'ops', 'acct-b revoked')",
+                            (uid,)).fetchone()[0] == "moved"
+    a = start(multi, h)["session_id"]
+    assert account_of(a) == "primary"
+    assert hook(multi, session_id=a, vendor=uid, status="Approved", created_at=now - 300,
+                decision=approved_decision(a)).json()["status"] == "applied"
+    assert not approved(uid)
+    assert hook(multi, session_id=a, vendor=uid, status="Approved", created_at=int(time.time()) + 60,
+                decision=approved_decision(a)).json()["status"] == "applied"
+    assert approved(uid)
+
+    with fixture_db() as conn:  # a revoked primary the same way
+        assert conn.execute("SELECT public.kyc_account_revoke('primary', 'ops', 'secret exposed')").fetchone()[0] ==             "revoked"
     before = receipts("primary")
-    assert hook(multi, session_id=str(uuid.uuid4()), vendor=uid, status="Approved",
-                created_at=int(time.time())).status_code == 403
+    assert hook(multi, session_id=a, vendor=uid, status="Approved", created_at=int(time.time()) + 120,
+                decision=approved_decision(a)).status_code == 403
     assert receipts("primary") == before
     r = hook(multi, secret="whsec_not_this_accounts_secret", application_id=B_APP, workflow_id=B_WF, session_id=sid,
-             vendor=uid, status="Approved", created_at=int(time.time()))
+             vendor=uid, status="Declined", created_at=int(time.time()))
     assert r.status_code == 401  # a bad signature still learns nothing about the account
 
 

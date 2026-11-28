@@ -2714,5 +2714,22 @@ def test_0047_round_trip_adds_the_ai_hypersound_columns_and_refuses_to_drop_a_pa
         with _owner() as conn:
             conn.execute("DELETE FROM public.donations WHERE order_id = 'migtest47-ai'")
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest47'")
+
+
+# ── 0048: a revoked Didit account's declines still veto, its approvals are refused (audit run-5) ──
+def test_0048_round_trip_swaps_only_the_revoked_account_branch_of_the_webhook(monkeypatch):
+    """0048 re-creates kyc_receive_webhook from 0045's text; the downgrade restores 0045's blanket refusal."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        assert "0048: a revoked account never approves" in _body("kyc_receive_webhook")
+        command.downgrade(cfg, "0047")
+        assert _version() == "0047"
+        hook = _body("kyc_receive_webhook")
+        assert "0045: a revoked account's receipts are never recorded" in hook and "0048" not in hook
+        command.upgrade(cfg, "0048")
+        assert "0048: a revoked account never approves" in _body("kyc_receive_webhook")
+    finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
