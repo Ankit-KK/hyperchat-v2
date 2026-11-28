@@ -340,6 +340,30 @@ def test_a_revoked_account_never_approves_but_its_declines_still_veto(multi):
     assert r.status_code == 401  # a bad signature still learns nothing about the account
 
 
+@pytest.mark.parametrize("account", ["primary", B])
+def test_no_live_account_dates_a_status_in_the_future(multi, account):
+    # Migration 0048 (audit run-5): a live account's leaked secret can't plant a far-future decline either; it is
+    # recorded as now, so a later genuine approval still wins. The revoked case is in the test above.
+    if account == B:
+        set_primary(enabled=False)
+    else:
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.kyc_provider_accounts SET enabled = false WHERE account_id = %s", (B,))
+    send = hook if account == "primary" else b_hook
+    h, uid = owner(multi, f"kyc-acc-future-{'p' if account == 'primary' else 'b'}")
+    sid = start(multi, h)["session_id"]
+    assert account_of(sid) == account
+    assert send(multi, session_id=sid, vendor=uid, status="Declined",
+                created_at=int(time.time()) + 10**8).json()["status"] == "applied"  # years ahead
+    with db() as conn:
+        assert conn.execute("SELECT provider_updated_at <= clock_timestamp() AND adverse_at <= clock_timestamp() "
+                            "FROM public.kyc_sessions WHERE session_id = %s", (sid,)).fetchone()[0]
+    time.sleep(1.1)
+    assert send(multi, session_id=sid, vendor=uid, status="Approved", created_at=int(time.time()) + 1,
+                decision=approved_decision(sid)).json()["status"] == "applied"
+    assert approved(uid)  # the planted decline did not lock the user out
+
+
 def test_a_pin_moves_only_through_the_audited_operator_function(multi):
     h, uid = owner(multi, "kyc-acc-move")
     start(multi, h)

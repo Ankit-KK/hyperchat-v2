@@ -11,11 +11,12 @@ Now, after the signature check, a revoked account's receipt goes on only when it
 adverse receipt then takes the normal path (receipt row, its own account's session only, kyc_record_provider_status).
 Approvals of revoked accounts were never counted by kyc_effective, and this does not change that.
 
-A revoked account's secret may have leaked. A body's created_at is the provider time that becomes the veto time
-(kyc_sessions.adverse_at), and a far-future value would veto every later approval of that user for years. So for a
-revoked account, a created_at later than now is recorded as now.
+Any account's secret may leak, a live one's as well as a revoked one's. A body's created_at is the provider time that
+orders every status: a far-future Declined would veto every later approval of that user for years
+(kyc_sessions.adverse_at), and a far-future Approved would outrank every later decline. So on every account, a
+created_at later than now is recorded as now (Didit never dates a decision in the future; clock skew only rounds to now).
 
-kyc_receive_webhook is re-created from 0045's text with three asserted insertions: bodies otherwise identical, same
+kyc_receive_webhook is re-created from 0045's text with three asserted swaps (one replaces 0045's refusal): bodies otherwise identical, same
 owner, grants and search_path. No table data is read or written. Downgrade restores 0045's body; adverse receipts
 recorded meanwhile stay recorded (the audit is append-only, and they veto as they would have).
 """
@@ -63,9 +64,9 @@ def function() -> str:
                  f"                IF v_status IS NULL OR v_status NOT IN {ADVERSE} THEN\n"
                  "                    RETURN 'account_revoked';\n"
                  "                END IF;\n"
-                 "                IF v_at > clock_timestamp() THEN  -- a leaked secret plants no far-future veto\n"
-                 "                    v_at := clock_timestamp();\n"
-                 "                END IF;\n"
+                 "            END IF;\n"
+                 "            IF v_at > clock_timestamp() THEN  -- 0048: no account's secret plants a future-dated status\n"
+                 "                v_at := clock_timestamp();\n"
                  "            END IF;\n"
                  "            IF v_type NOT IN ('status.updated', 'data.updated') THEN\n")
 

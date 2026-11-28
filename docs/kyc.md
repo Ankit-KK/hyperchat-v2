@@ -237,8 +237,9 @@ failover). Using several accounts for quota is the owner's decision of 2026-11-2
 - **Revoking** an account (`kyc_account_revoke`, final, audited) retires its approvals: its users need a new
   approval, after an operator move.
   Its webhooks can never approve again: only a `Declined` or `Kyc Expired` is still recorded, so it keeps vetoing
-  (migration 0048). Every other status is refused (403, nothing recorded). A `created_at` later than now counts as
-  now, so a leaked secret cannot plant a far-future veto.
+  (migration 0048). Every other status is refused (403, nothing recorded).
+- **No future dates (migration 0048):** on every account, a webhook's `created_at` later than now is recorded as now,
+  so a leaked secret, live or revoked, cannot plant a far-future veto or an approval that outranks later declines.
 - `kyc_owner_decided` already counts every session of the environment, so grace never returns after a decision on
   any account.
 

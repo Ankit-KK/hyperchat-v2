@@ -22,5 +22,7 @@ def test_a_revoked_account_reaches_the_recording_path_only_with_an_adverse_statu
     assert hook.index("RETURN 'bad_signature'") < hook.index("v_status := CASE") < hook.index(
         "RETURN 'account_revoked'") < hook.index("INSERT INTO public.kyc_webhook_events")
     assert "v_status IS NULL OR v_status NOT IN ('Declined', 'Kyc Expired')" in hook
-    assert hook.index("v_at := clock_timestamp()") < hook.index("INSERT INTO public.kyc_webhook_events")
+    clamp = hook.index("            IF v_at > clock_timestamp() THEN")  # top level: every account, not only revoked
+    assert hook.index("RETURN 'account_revoked'") < clamp < hook.index("INSERT INTO public.kyc_webhook_events")
+    assert "                IF v_at > clock_timestamp()" not in hook  # not nested in the revoked branch
     assert m.revision == "0048" and m.down_revision == "0047"
