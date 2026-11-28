@@ -119,7 +119,8 @@ async def lifespan(app: FastAPI):
         witness = KycWitness(settings.kyc_witness_path)  # KYC PR4: restore detection outside PostgreSQL
         app.state.kyc_enforcement = EnforcementService(EnforcementRepository(conn), witness)
         app.state.admin.enforcement = app.state.kyc_enforcement
-        app.state.public = PublicService(PublicRepository(conn), witness=witness)
+        app.state.public = PublicService(PublicRepository(conn), witness=witness,
+                                         production=settings.app_env == "production")
         app.state.signups = SignupRepository(conn)
         app.state.partners = PartnerRepository(conn)
         app.state.dashboard = DashboardService(DashboardRepository(conn))
