@@ -1223,8 +1223,15 @@ def _privilege_targets(statements) -> tuple[set, set, list]:
     (roles and their edges belong to deploy/postgres/roles.sql)."""
     import re
     rels, fns, refused = set(), set(), []
-    def code(s):  # outside $$ bodies and '...' literals ('revoke' as a CHECK value is data)
-        return re.sub(r"'(?:[^']|'')*'", "''", re.sub(r"\$\$.*?\$\$", " ", s, flags=re.S)).upper()
+    def code(s):  # outside $$ bodies, comments and '...' literals ('revoke' as a CHECK value is data)
+        s = re.sub(r"--[^\n]*|/\*.*?\*/", " ", re.sub(r"\$\$.*?\$\$", " ", s, flags=re.S), flags=re.S)
+        return re.sub(r"'(?:[^']|'')*'", "''", s).upper()
+    plain = re.compile(r"(?:\w+\.)?\w+")  # a target the check can name; anything else fails closed
+
+    def names(target):  # quoted identifiers unquoted; argument lists dropped; one name per list item
+        items = [t.strip() for t in re.sub(r"\([^)]*\)", "", target.replace('"', "")).split(",")]
+        return [t.split(".")[-1].lower() for t in items if plain.fullmatch(t)], [t for t in items
+                                                                                 if not plain.fullmatch(t)]
     for s in (*statements, *map(code, statements)):
         for m in re.finditer(r"\b(?:CREATE|ALTER)\s+(?:ROLE|USER|GROUP)\b|\bALTER\s+DEFAULT\s+PRIVILEGES\b", s):
             refused.append(" ".join(m.group(0).split()))
@@ -1239,9 +1246,13 @@ def _privilege_targets(statements) -> tuple[set, set, list]:
             if word == "ALL":
                 refused.append(clause)  # ALL TABLES / FUNCTIONS / ... IN SCHEMA: every scoped object at once
             elif word in ("FUNCTION", "PROCEDURE", "ROUTINE"):
-                fns |= {n.lower() for n in re.findall(r"(?:\w+\.)?(\w+)\s*\(", target)}
+                got, odd = names(target.split(None, 1)[1] if len(target.split()) > 1 else "")
+                fns |= set(got)
+                refused += [clause] if odd or not got else []  # e.g. format('... %I ...'): unknowable, refused
             elif word not in _NON_TABLE_OBJECTS:
-                rels |= {t.strip().split(".")[-1].lower() for t in re.sub(r"^TABLE\s+", "", target, flags=re.I).split(",")}
+                got, odd = names(re.sub(r"^TABLE\s+", "", target, flags=re.I))
+                rels |= set(got)
+                refused += [clause] if odd or not got else []
     return rels, fns, sorted(set(refused))
 
 
@@ -1320,10 +1331,12 @@ def test_each_head_registers_exactly_the_verified_objects_its_migration_text_cre
 
 
 def test_no_migration_creates_or_alters_a_role():
-    """Roles belong to deploy/postgres/roles.sql (cluster-wide, outside Alembic): no migration may CREATE ROLE."""
+    """Roles belong to deploy/postgres/roles.sql (cluster-wide, outside Alembic): no migration may CREATE or ALTER
+    a role."""
     import re
     for p in sorted(VERSIONS_DIR.glob("[0-9]*_*.py")):
-        assert not [s for s in _migration_statements(p) if re.search(r"\bCREATE\s+(?:ROLE|USER|GROUP)\b", s, re.I)], p
+        assert not [s for s in _migration_statements(p)
+                    if re.search(r"\b(?:CREATE|ALTER)\s+(?:ROLE|USER|GROUP)\b", s, re.I)], p
 
 
 def test_head_expectations_are_cumulative(monkeypatch):

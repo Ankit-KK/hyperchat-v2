@@ -417,6 +417,14 @@ def _registry(head, extra=(), delta=None, roles_sql=None):
      "refused:GRANT SELECT ON ALL TABLES IN SCHEMA PUBLIC TO HYPERCHAT_AUTH"),
     ("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT INSERT ON TABLES TO hyperchat_app",
      "refused:ALTER DEFAULT PRIVILEGES"),
+    ("REVOKE ALL ON FUNCTION public.donation_accounting_apply FROM hyperchat_app",  # no argument list
+     "fn_acl_unregistered:donation_accounting_apply"),
+    ('REVOKE INSERT ON public."payment_webhook_events" FROM hyperchat_app',  # a quoted identifier
+     "table_acl_unregistered:payment_webhook_events"),
+    ("DO $$ BEGIN EXECUTE format('REVOKE INSERT ON public.%I FROM hyperchat_app', 'payment_webhook_events'); "
+     "END $$", "refused:REVOKE INSERT ON public.%I FROM hyperchat_app', 'payment_webhook_events');"),
+    ("-- the owner's note\nrevoke insert on public.payment_integrity_events from hyperchat_app -- it's gone",
+     "table_acl_unregistered:payment_integrity_events"),  # an apostrophe in a comment hides nothing
 ])
 def test_an_unregistered_privilege_or_role_change_fails_the_registry(sql, problem):
     assert _registry("0050") == []
@@ -465,3 +473,6 @@ def test_registered_roles_must_be_in_roles_sql_and_adopted_pins_must_match_their
     good = _delta("fixture", adopted={real: {"expect": HMAC_EXPECT, "pin": md5, "acl": frozenset()}})
     bad = _delta("fixture", adopted={real: {"expect": HMAC_EXPECT, "pin": "0" * 32, "acl": frozenset()}})
     assert _registry("0050", delta=good) == [] and _registry("0050", delta=bad) == [f"adopted_pin:{real}"]
+    # an adopted function is never created in its adopting migration (that is a functions + pins entry)
+    created = "CREATE OR REPLACE FUNCTION public.kyc_hmac_sha256(bytea, bytea) RETURNS bytea LANGUAGE sql AS $$ x $$"
+    assert f"adopted_created_here:{real}" in _registry("0050", [created], delta=good)
