@@ -5,6 +5,7 @@ the blocker-aware gates (G1-G8, truth table rows 2-10), the I12-H precedence lad
 outcomes (G10-G12, P9d/P9e), I16 attribution and I17 snapshot classification (unit analogs of the A*/S* DB rows, and
 the T* chronology rows), the I18 event chain (E1-E6), and F7 / F8 (R1-R5). DB rows are deferred to Phase 2."""
 
+import dataclasses
 import itertools
 import json
 from datetime import UTC, datetime, timedelta
@@ -1091,7 +1092,7 @@ def test_c0_unit_the_migration_derived_pristine_catalog_has_no_problem_but_the_b
 def pristine_0035(version=170000):
     """The migration-derived pristine catalog at head 0035 (OD-35-V): 0034's, plus 0035's functions, pins and trigger."""
     cat = pristine(version)
-    fn_expect, fn_pins, trigger_pins = verify.head_expectations("0035")
+    fn_pins = verify.head_expectations("0035").pins
     for row in cat["functions"]:
         row["src"] = fn_pins.get(row["name"], row["src"])
     for n, e in verify.HEAD_DELTAS["0035"]["functions"].items():
@@ -1128,7 +1129,7 @@ def pristine_0043(version=170000):
     """The pristine catalog at head 0043: 0035's (0036-0042 change no payment object), with pg_temp last in the 11
     SECURITY DEFINER search paths."""
     cat = pristine_0035(version)
-    fn_expect, _, _ = verify.head_expectations("0043")
+    fn_expect = verify.head_expectations("0043").functions
     for row in cat["functions"]:
         if row["name"] in verify.HEAD_DELTAS["0043"]["configs"]:
             row["proconfig"] = list(fn_expect[row["name"]]["proconfig"])
@@ -1178,24 +1179,121 @@ class _RecordingOp:
         return lambda *a, **k: None
 
 
-def _migration_objects(path) -> tuple[dict, set]:
-    """({function name: md5 of its rendered prosrc}, {(relation, trigger)}) that a migration's upgrade() creates."""
-    import hashlib
+def _migration_statements(path) -> list[str]:
+    """The SQL a migration's upgrade() executes, rendered (module-level names resolved)."""
     import importlib.util
-    import re
     spec = importlib.util.spec_from_file_location("_m" + path.name[:4], path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.op = op = _RecordingOp()
     module.upgrade()
-    bodies, triggers = {}, set()
-    for s in op.statements:
+    return op.statements
+
+
+def _statement_objects(statements) -> tuple[dict, set, set]:
+    """({function: md5 of its rendered prosrc}, {(relation, trigger)}, {SECURITY DEFINER function}) created."""
+    import hashlib
+    import re
+    bodies, triggers, definers = {}, set(), set()
+    for s in statements:
         m, b = re.search(r"CREATE (?:OR REPLACE )?FUNCTION public\.(\w+)\(", s), re.search(r"\$\$(.*)\$\$", s, re.S)
         if m and b:
             bodies[m.group(1)] = hashlib.md5(b.group(1).encode()).hexdigest()
+            if re.search(r"\bSECURITY\s+DEFINER\b", s[:b.start()] + s[b.end():], re.I):  # the header, not the body
+                definers.add(m.group(1))
         made = re.findall(r"CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER (\w+)\b.*?\bON (?:public\.)?(\w+)", s, re.S)
         triggers |= {(rel, name) for name, rel in made}
+    return bodies, triggers, definers
+
+
+def _migration_objects(path) -> tuple[dict, set]:
+    """({function name: md5 of its rendered prosrc}, {(relation, trigger)}) that a migration's upgrade() creates."""
+    bodies, triggers, _ = _statement_objects(_migration_statements(path))
     return bodies, triggers
+
+
+_NON_TABLE_OBJECTS = ("SEQUENCE", "SCHEMA", "DATABASE", "TYPE", "DOMAIN", "LANGUAGE", "LARGE", "FOREIGN",
+                      "TABLESPACE", "PARAMETER")
+
+
+def _privilege_targets(statements) -> tuple[set, set, list]:
+    """({relation}, {function}, [refused clause]) named by every GRANT / REVOKE: in any case outside $$ bodies, and
+    in upper case inside them too (dynamic SQL; lower-case prose in a body such as 'revoke it instead' is not SQL).
+    Refused: a role membership GRANT / REVOKE, ALL ... IN SCHEMA, ALTER DEFAULT PRIVILEGES, CREATE / ALTER ROLE
+    (roles and their edges belong to deploy/postgres/roles.sql)."""
+    import re
+    rels, fns, refused = set(), set(), []
+    def code(s):  # outside $$ bodies and '...' literals ('revoke' as a CHECK value is data)
+        return re.sub(r"'(?:[^']|'')*'", "''", re.sub(r"\$\$.*?\$\$", " ", s, flags=re.S)).upper()
+    for s in (*statements, *map(code, statements)):
+        for m in re.finditer(r"\b(?:CREATE|ALTER)\s+(?:ROLE|USER|GROUP)\b|\bALTER\s+DEFAULT\s+PRIVILEGES\b", s):
+            refused.append(" ".join(m.group(0).split()))
+        for m in re.finditer(r"\b(?:GRANT|REVOKE)\b(.*?)(?:;|$)", s, re.S):
+            clause = " ".join(m.group(0).split())
+            on = re.search(r"\bON\s+(.*?)\s+(?:TO|FROM)\b", clause, re.I)
+            if on is None:
+                refused.append(clause)  # GRANT role TO role / REVOKE role FROM role: a membership edge
+                continue
+            target = on.group(1)
+            word = target.split()[0].upper()
+            if word == "ALL":
+                refused.append(clause)  # ALL TABLES / FUNCTIONS / ... IN SCHEMA: every scoped object at once
+            elif word in ("FUNCTION", "PROCEDURE", "ROUTINE"):
+                fns |= {n.lower() for n in re.findall(r"(?:\w+\.)?(\w+)\s*\(", target)}
+            elif word not in _NON_TABLE_OBJECTS:
+                rels |= {t.strip().split(".")[-1].lower() for t in re.sub(r"^TABLE\s+", "", target, flags=re.I).split(",")}
+    return rels, fns, sorted(set(refused))
+
+
+ROLES_SQL = Path(__file__).resolve().parents[3] / "deploy" / "postgres" / "roles.sql"
+
+
+def _defining_md5(name, before_head) -> str | None:
+    """md5 of the body the newest migration before `before_head` gives `name` (an adopted function's source)."""
+    for p in sorted(VERSIONS_DIR.glob("[0-9]*_*.py"), reverse=True):
+        if p.name[:4] < before_head:
+            md5 = _migration_objects(p)[0].get(name)
+            if md5 is not None:
+                return md5
+    return None
+
+
+def registry_problems(head, statements, text, delta, roles_sql: str) -> list[str]:
+    """Why a head's migration text and its HEAD_DELTAS entry disagree ([] = consistent). Pure over its inputs, so
+    the mutation fixtures below feed it synthetic SQL."""
+    x = verify.head_expectations(head)
+    later_adopted = verify.all_heads().adopted - x.adopted  # existing functions, unpinned until their head
+    pinned = set(verify.FN_NAMES_ALL) - later_adopted
+    bodies, triggers, definers = _statement_objects(statements)
+    rels, fns, refused = _privilege_targets(statements)
+    out = [f"refused:{c}" for c in refused]
+    if {n: md5 for n, md5 in bodies.items() if n in pinned} != delta["pins"]:
+        out.append("pins")
+    if not (set(delta["functions"]) <= set(bodies) and set(delta["functions"]) <= set(delta["pins"])):
+        out.append("functions")
+    if {t for t in triggers if t[0] in x.trigger_relations} != set(delta["triggers"]):
+        out.append("triggers")
+    if not all(f"'{n}'" in text or f'"{n}"' in text for n in delta["configs"]):  # a config-only change names each
+        out.append("configs")
+    if "ALTER FUNCTION" in text and "SET search_path" in text and not delta["configs"]:  # and cannot hide
+        out.append("configs:unregistered")
+    out += [f"table_acl_unregistered:{r}" for r in sorted(rels & set(x.rights_relations) - set(delta["table_acls"]))]
+    out += [f"fn_acl_unregistered:{n}" for n in sorted(fns & set(x.functions) - set(delta["fn_acls"])
+                                                        - set(delta["adopted"]))]
+    out += [f"definer:{n}" for n in sorted(n for n in bodies if n in x.functions and (n in definers) != (
+        n in x.definers))]
+    for name, a in delta["adopted"].items():  # not created here, and pinned to the body its defining migration gave
+        if name in bodies:
+            out.append(f"adopted_created_here:{name}")
+        elif _defining_md5(name, head) != a["pin"]:
+            out.append(f"adopted_pin:{name}")
+    out += [f"role_not_in_roles_sql:{n}" for n in sorted(delta["roles"]) if f"'{n}'" not in roles_sql]
+    return out
+
+
+def _head_inputs(head):
+    (path,) = VERSIONS_DIR.glob(f"{head}_*.py")
+    return _migration_statements(path), path.read_text(encoding="utf-8")
 
 
 def test_every_migration_from_0034_is_a_registered_head_in_order():
@@ -1204,7 +1302,7 @@ def test_every_migration_from_0034_is_a_registered_head_in_order():
     files = sorted(p.name[:4] for p in VERSIONS_DIR.glob("[0-9]*_*.py"))
     assert list(verify.EXPECTED_HEADS) == [v for v in files if v >= verify.EXPECTED_HEAD]
     for head, delta in verify.HEAD_DELTAS.items():
-        empty = not (delta["functions"] or delta["pins"] or delta["triggers"] or delta["configs"])
+        empty = not any(delta[k] for k in verify.DELTA_KEYS)  # P1: the new keys count too
         assert delta["why"] and (head == verify.EXPECTED_HEAD or empty == delta["why"].startswith(
             "no payment-object delta: ")), head
 
@@ -1212,29 +1310,33 @@ def test_every_migration_from_0034_is_a_registered_head_in_order():
 @pytest.mark.parametrize("head", [h for h in verify.EXPECTED_HEADS if h > verify.EXPECTED_HEAD])
 def test_each_head_registers_exactly_the_verified_objects_its_migration_text_creates(head):
     """Every pinned function a later migration creates or replaces carries its md5 pin, every new function it
-    registers exists in its text, and every trigger it creates on a TRIGGER_RELS relation is registered: so a
-    no_payment_delta marker cannot hide a payment-object change. Objects outside I10's scope are ignored."""
-    (path,) = VERSIONS_DIR.glob(f"{head}_*.py")
-    bodies, triggers = _migration_objects(path)
-    delta = verify.HEAD_DELTAS[head]
-    pinned = set(verify.FN_NAMES_ALL)
-    assert {n: md5 for n, md5 in bodies.items() if n in pinned} == delta["pins"], head
-    assert set(delta["functions"]) <= set(bodies) and set(delta["functions"]) <= set(delta["pins"]), head
-    assert {t for t in triggers if t[0] in verify.TRIGGER_RELS} == set(delta["triggers"]), head
-    text = path.read_text(encoding="utf-8")  # a config-only change (ALTER FUNCTION ... SET) names each function
-    assert all(f"'{n}'" in text or f'"{n}"' in text for n in delta["configs"]), head
-    if "ALTER FUNCTION" in text and "SET search_path" in text:  # and such a change cannot hide behind a marker
-        assert delta["configs"], head
+    registers exists in its text, every trigger it creates on a scoped relation is registered, every GRANT / REVOKE
+    on a scoped table or pinned function has its table_acls / fn_acls entry, every pinned function's SECURITY DEFINER
+    matches the definer set, and no role or membership is created: so a no_payment_delta marker cannot hide a
+    payment-object change (N2). Objects outside I10's scope are ignored."""
+    statements, text = _head_inputs(head)
+    assert registry_problems(head, statements, text, verify.HEAD_DELTAS[head],
+                             ROLES_SQL.read_text(encoding="utf-8")) == [], head
+
+
+def test_no_migration_creates_or_alters_a_role():
+    """Roles belong to deploy/postgres/roles.sql (cluster-wide, outside Alembic): no migration may CREATE ROLE."""
+    import re
+    for p in sorted(VERSIONS_DIR.glob("[0-9]*_*.py")):
+        assert not [s for s in _migration_statements(p) if re.search(r"\bCREATE\s+(?:ROLE|USER|GROUP)\b", s, re.I)], p
 
 
 def test_head_expectations_are_cumulative(monkeypatch):
     """A later head keeps every earlier head's objects (a registry entry adds to them, never replaces them)."""
     newest = verify.EXPECTED_HEADS[-1]
     monkeypatch.setitem(verify.HEAD_DELTAS, "9999", verify.no_payment_delta("test-only head"))
-    assert verify.head_expectations("9999") == verify.head_expectations(newest)
-    assert verify.head_expectations("0042") == verify.head_expectations("0035") != verify.head_expectations("0034")
-    fns_42, pins_42, trig_42 = verify.head_expectations("0042")  # 0043: proconfig only, on the 11 definers
-    fns_43, pins_43, trig_43 = verify.head_expectations("0043")
+    def at(h):  # the folded fields, without the head label
+        return dataclasses.replace(verify.head_expectations(h), head="")
+    assert at("9999") == at(newest)
+    assert at("0042") == at("0035") != at("0034")
+    x42, x43 = verify.head_expectations("0042"), verify.head_expectations("0043")  # 0043: proconfig, 11 definers
+    fns_42, pins_42, trig_42 = x42.functions, x42.pins, x42.triggers
+    fns_43, pins_43, trig_43 = x43.functions, x43.pins, x43.triggers
     assert (pins_43, trig_43) == (pins_42, trig_42) and set(fns_43) == set(fns_42)
     assert {n for n in fns_42 if fns_42[n] != fns_43[n]} == set(verify.DEFINER_FUNCTIONS)
     assert all({**fns_43[n], "proconfig": None} == {**fns_42[n], "proconfig": None} for n in fns_42)

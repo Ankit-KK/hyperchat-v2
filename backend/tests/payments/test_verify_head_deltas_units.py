@@ -1,0 +1,434 @@
+"""P1 of the payment-authenticity plan (verifier 6a-2.10): the head-aware HEAD_DELTAS keys (design P0 §3, tests §8
+items 1-8). No head and no migration: the snapshot proves every existing head's expectations, derived baselines and
+I10 verdicts are unchanged, and fixture-only heads (9997-9999, never registered) exercise each new key."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from app.payments import verify
+from app.payments.verify import OWNER, OWNER_ONLY, _delta, _fn, head_expectations, i10_problems
+from tests.payments import verify_head_snapshot as snapshot
+from tests.payments.test_verify_rev7_units import (
+    ROLES_SQL, FakeConn, FakeCursor, _head_inputs, _privilege_targets, registry_problems, run,
+)
+
+FIXTURE = json.loads((Path(__file__).with_name("verify_head_snapshot_0034_0050.json")).read_text(encoding="utf-8"))
+PRE_P1_HEADS = [f"{i:04d}" for i in range(34, 51)]
+HMAC = "fixture_hmac"  # an existing (unpinned) function, adopted from a fixture head: never kyc_hmac_sha256 in P1
+HMAC_EXPECT = _fn("p_key bytea, p_msg bytea", "bytea", "sql", ("search_path=pg_catalog",), volatile="i", strict=True)
+SECRETS, PAYREC = "fixture_secrets", "fixture_payrecovery"
+
+
+def after_fields(head: str) -> dict:
+    """P1's head_expectations(head), as the snapshot's fields (verify_head_snapshot.before_fields' shape)."""
+    x = head_expectations(head)
+    return {"functions": x.functions, "pins": x.pins, "triggers": x.triggers, "definers": x.definers,
+            "fn_acls": x.fn_acls, "table_acl": {m: x.table_acl(m) for m in verify.TABLE_PRIVILEGES},
+            "read_relations": x.read_relations, "owned_relations": x.owned_relations,
+            "rights_relations": x.rights_relations, "trigger_relations": x.trigger_relations,
+            "no_data_relations": x.no_data, "runtime_rights": x.runtime_rights, "roles": x.roles}
+
+
+def at(head: str, version: int = 170000) -> dict:
+    """The pristine catalog of any head (fixture heads included), as captured rows."""
+    return snapshot.pristine(snapshot.canonical(after_fields(head)), version)
+
+
+def found(cat, head, version=170000, admins=frozenset()) -> list:
+    return sorted(p for _, _, p, _ in i10_problems(cat, version, admins, head=head)[0])
+
+
+# ── item 1: the snapshot ──────────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_snapshot_was_generated_before_p1_and_covers_every_pre_p1_head():
+    assert FIXTURE["verifier_version"] == "6a-2.9" and verify.VERIFIER_VERSION == "6a-2.10"
+    assert list(FIXTURE["heads"]) == PRE_P1_HEADS == list(FIXTURE["behaviour_heads"])
+    assert set(FIXTURE["heads"]) <= set(verify.EXPECTED_HEADS)  # a later head (0051, #210) is simply not covered
+
+
+@pytest.mark.parametrize("head", PRE_P1_HEADS)
+def test_p1_changes_no_existing_head_expectation_baseline_or_verdict(head):
+    """head_expectations(h) and every derived baseline are identical to the pre-P1 code's, and so are the I10
+    verdicts on the pristine catalog and on 131 probes (every runtime grant on every scoped table, column, ACL and
+    function; each role's login / inherit / presence; each function's SECURITY DEFINER and STRICT; each owner)."""
+    snap = snapshot.canonical(after_fields(head))
+    assert snap == FIXTURE["snapshots"][FIXTURE["heads"][head]]
+    assert snapshot.digest(snap) == FIXTURE["heads"][head]
+    assert snapshot.behaviour(i10_problems, snap, head) == FIXTURE["behaviours"][FIXTURE["behaviour_heads"][head]]
+
+
+# ── fixture heads ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def heads(monkeypatch):
+    """9997: nothing. 9998: one of each new key. 9999: replaces 9998's values (the per-name / per-relation rule)."""
+    hmac_pin = "0" * 32
+    d97 = _delta("fixture head before the change")
+    d98 = _delta(
+        "fixture head: every new key",
+        definers=frozenset({"payment_accounting_ack_guard"}),
+        fn_acls={"donation_accounting_apply": frozenset({"hyperchat_worker"})},
+        relations={SECRETS: {"data": False}},
+        adopted={HMAC: {"expect": HMAC_EXPECT, "pin": hmac_pin, "acl": frozenset()}},
+        table_acls={SECRETS: OWNER_ONLY,
+                    "payment_webhook_events": {"hyperchat_app": ("SELECT",), "hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"payment_webhook_events": frozenset(), SECRETS: frozenset()},
+        roles={PAYREC: {"login": True, "inherit": False}},
+    )
+    d99 = _delta(
+        "fixture head: replacements",
+        fn_acls={"donation_accounting_apply": frozenset({"hyperchat_app", "hyperchat_readonly"})},
+        table_acls={"payment_webhook_events": OWNER_ONLY,
+                    SECRETS: {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={SECRETS: frozenset({("hyperchat_app", "INSERT")})},
+    )
+    for h, d in (("9997", d97), ("9998", d98), ("9999", d99)):
+        monkeypatch.setitem(verify.HEAD_DELTAS, h, d)
+    verify._check_registry(verify.HEAD_DELTAS)  # the fixture heads are well formed
+    return hmac_pin
+
+
+def with_secrets(cat, version=170000):
+    """The catalog with SECRETS created, owner only (an earlier head's pristine catalog has no such relation)."""
+    if any(r["rel"] == SECRETS for r in cat["relations"]):
+        return cat
+    cat["relations"].append({"rel": SECRETS, "kind": "r", "owner": OWNER, "rls": False, "force_rls": False,
+                             "policy": False})
+    cat["table_acl"] += [{"rel": SECRETS, "grantee": OWNER, "privilege": p, "grantable": False}
+                         for p in verify.TABLE_PRIVILEGES[version // 10000]]
+    return cat
+
+
+def with_payrec(cat, **attrs):
+    cat["roles"].append({"oid": 16500, "name": PAYREC, "super": False, "inherit": False, "login": True,
+                         "createrole": False, "createdb": False, "replication": False, "bypassrls": False, **attrs})
+    return cat
+
+
+# ── item 2: cumulative folding, replace semantics ────────────────────────────────────────────────────────────────
+
+def test_each_new_key_folds_cumulatively_and_replaces_per_name_or_relation(heads):
+    x97, x98, x99 = (head_expectations(h) for h in ("9997", "9998", "9999"))
+    base = head_expectations("0050")
+    assert snapshot.canonical(after_fields("9997")) == snapshot.canonical(after_fields("0050"))
+    # definers: added from 9998 on, kept at 9999
+    assert "payment_accounting_ack_guard" not in x97.definers
+    assert x98.definers == x99.definers == base.definers | {"payment_accounting_ack_guard"}
+    # fn_acls: replaced (not merged) per name, the others kept
+    assert x97.fn_acls["donation_accounting_apply"] == {"hyperchat_app"}
+    assert x98.fn_acls["donation_accounting_apply"] == {"hyperchat_worker"}
+    assert x99.fn_acls["donation_accounting_apply"] == {"hyperchat_app", "hyperchat_readonly"}
+    assert x99.fn_acls["payment_accounting_lock_state"] == base.fn_acls["payment_accounting_lock_state"]
+    # relations: every catalog scope from 9998 on; data False = catalog only
+    for x in (x98, x99):
+        assert SECRETS in x.read_relations and SECRETS in x.owned_relations and SECRETS in x.rights_relations
+        assert SECRETS in x.trigger_relations and x.no_data == {SECRETS}
+    assert SECRETS not in x97.read_relations + x97.rights_relations + x97.trigger_relations and not x97.no_data
+    # adopted: expect, pin and ACL from 9998 on
+    assert HMAC not in x97.functions and HMAC not in x97.pins and HMAC not in x97.fn_acls
+    assert (x98.functions[HMAC], x98.pins[HMAC], x98.fn_acls[HMAC]) == (HMAC_EXPECT, heads, frozenset())
+    assert x98.adopted == x99.adopted == {HMAC} and verify.all_heads().adopted == {HMAC}
+    # table_acls: the relation's entry replaced; OWNER_ONLY = the owner's privileges and nothing else
+    owner17 = {(OWNER, p) for p in verify.TABLE_PRIVILEGES[17]}
+    rows = lambda x, rel: {(g, p) for r, g, p in x.table_acl(17) if r == rel}  # noqa: E731
+    assert rows(x97, "payment_webhook_events") == owner17 | {("hyperchat_app", "SELECT"), ("hyperchat_app", "INSERT"),
+                                                             ("hyperchat_readonly", "SELECT")}
+    assert rows(x98, "payment_webhook_events") == owner17 | {("hyperchat_app", "SELECT"),
+                                                             ("hyperchat_readonly", "SELECT")}
+    assert rows(x99, "payment_webhook_events") == owner17
+    assert rows(x98, SECRETS) == owner17 and rows(x99, SECRETS) == owner17 | {("hyperchat_readonly", "SELECT")}
+    assert rows(x99, "payment_integrity_events") == rows(base, "payment_integrity_events")  # untouched
+    assert {(OWNER, p) for p in verify.TABLE_PRIVILEGES[15]} == {(g, p) for r, g, p in x98.table_acl(15)
+                                                                 if r == SECRETS}  # no MAINTAIN on PG15
+    assert x98.table_acl(16) is None  # an unpinned major stays unpinned
+    # runtime_rights: replaced per relation
+    assert x97.runtime_rights["payment_webhook_events"] == {("hyperchat_app", "INSERT")}
+    assert x98.runtime_rights["payment_webhook_events"] == frozenset() == x98.runtime_rights[SECRETS]
+    assert x99.runtime_rights[SECRETS] == {("hyperchat_app", "INSERT")}
+    assert x99.runtime_rights["payment_integrity_events"] == {("hyperchat_app", "INSERT")}
+    # roles: from 9998 on, with both attributes pinned
+    assert PAYREC not in x97.roles and x98.roles[PAYREC] == x99.roles[PAYREC] == {"login": True, "inherit": False}
+
+
+@pytest.mark.parametrize("bad", [
+    {"table_acls": {"payment_webhook_events": {}}},                      # a bare {}: use OWNER_ONLY
+    {"table_acls": {"payment_webhook_events": {OWNER: ("SELECT",)}}},   # the owner is implied, never listed
+    {"table_acls": {"streamers": OWNER_ONLY}},                           # not a scoped relation
+    {"table_acls": {"payment_webhook_events": {"hyperchat_app": ("SELEKT",)}}},
+    {"runtime_rights": {"donations": frozenset()}},                      # donations keeps its writer rule
+    {"runtime_rights": {"payment_webhook_events": {("hyperchat_app", "INSERT")}}},  # a set, not a frozenset
+    {"relations": {"donations": {"data": True}}},                        # already scoped
+    {"relations": {"x": {"data": "no"}}},
+    {"adopted": {"donation_accounting_apply": {"expect": HMAC_EXPECT, "pin": "0" * 32, "acl": frozenset()}}},
+    {"adopted": {HMAC: {"expect": HMAC_EXPECT, "pin": "0" * 32}}},
+    {"definers": frozenset({"not_a_pinned_function"})},
+    {"fn_acls": {"donation_accounting_apply": {"hyperchat_app"}}},
+    {"roles": {"hyperchat_app": {"login": True, "inherit": True}}},     # an existing role
+    {"roles": {PAYREC: {"login": True}}},
+])
+def test_a_malformed_entry_is_refused(monkeypatch, bad):
+    monkeypatch.setitem(verify.HEAD_DELTAS, "9999", _delta("fixture", **bad))
+    with pytest.raises(AssertionError):
+        verify._check_registry(verify.HEAD_DELTAS)
+    with pytest.raises(AssertionError):
+        _delta("fixture", unknown_key={})
+    monkeypatch.setitem(verify.HEAD_DELTAS, "9999", {**_delta("fixture"), "extra": {}})  # an unknown key
+    with pytest.raises(AssertionError):
+        verify._check_registry(verify.HEAD_DELTAS)
+
+
+# ── item 3: the owner-only sentinel is compared ───────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("version", [150000, 170000])
+def test_an_owner_only_relation_is_compared_and_an_injected_runtime_select_is_drift(heads, version):
+    cat = with_secrets(at("9998", version), version)
+    assert found(cat, "9998", version) == []
+    _, unverified = i10_problems(cat, version, head="9998")
+    assert not [u for u in unverified if SECRETS in u]  # compared, never "baseline missing"
+    cat["table_acl"].append({"rel": SECRETS, "grantee": "hyperchat_app", "privilege": "SELECT", "grantable": False})
+    assert found(cat, "9998", version) == [f"table_acl:{SECRETS}:hyperchat_app:SELECT"]
+    empty = with_secrets(at("9998", version), version)
+    empty["table_acl"] = [r for r in empty["table_acl"] if r["rel"] != SECRETS]  # even an EMPTY catalog ACL
+    assert f"table_acl_missing:{SECRETS}:{OWNER}:SELECT" in found(empty, "9998", version)
+
+
+def test_a_relation_without_any_table_acl_stays_missing_and_unverified(monkeypatch):
+    monkeypatch.setitem(verify.HEAD_DELTAS, "9999", _delta("fixture", relations={SECRETS: {"data": False}}))
+    cat = with_secrets(at("9999"))
+    found_, unverified = i10_problems(cat, 170000, head="9999")
+    assert f"table ACL baseline missing for {SECRETS}" in unverified
+    assert not [p for _, _, p, _ in found_ if p.startswith("table_acl")]
+
+
+# ── item 5: data False relations are never read ──────────────────────────────────────────────────────────────────
+
+def test_no_approved_statement_names_a_catalog_only_relation(heads):
+    assert verify.all_heads().no_data == {SECRETS}
+    assert verify.data_queries_naming(verify.all_heads().no_data) == []
+    # the check sees a data read: these relations are read by approved data statements
+    assert verify.data_queries_naming({"payment_integrity_events", "donations", SECRETS}) == [
+        "donations", "payment_integrity_events"]
+    assert verify.data_queries_naming({"payment_integrity"}) == []  # whole names only
+
+
+# ── item 6: adopted and per-function strict ───────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("version", [150000, 170000])
+def test_an_adopted_function_is_pinned_from_its_head_and_body_or_strict_drift_is_flagged(heads, version):
+    cat = at("9998", version)
+    (row,) = [r for r in cat["functions"] if r["name"] == HMAC]
+    assert row["proisstrict"] is True and row["src"] == heads
+    assert found(with_secrets(cat, version), "9998", version) == []
+    drift = with_secrets(at("9998", version), version)
+    for r in drift["functions"]:
+        if r["name"] == HMAC:
+            r["src"] = "f" * 32
+    assert found(drift, "9998", version) == ["body_drift"]
+    lax = with_secrets(at("9998", version), version)
+    for r in lax["functions"]:
+        if r["name"] == HMAC:
+            r["proisstrict"] = False
+    assert found(lax, "9998", version) == ["function_attr:proisstrict"]
+    granted = with_secrets(at("9998", version), version)
+    granted["function_acl"].append({"name": HMAC, "args": HMAC_EXPECT["args"], "grantee": "hyperchat_app",
+                                    "privilege": "EXECUTE", "grantable": False})
+    granted["function_rights"].append({"role": "hyperchat_app", "name": HMAC, "args": HMAC_EXPECT["args"]})
+    assert found(granted, "9998", version) == [
+        f"function_acl:{HMAC}({HMAC_EXPECT['args']}):hyperchat_app:EXECUTE"]  # rights and ACL: one problem
+    # before its head the existing function is out of scope: present, drifted and granted, nothing is flagged
+    early = at("9997", version)
+    early["functions"] += [r for r in granted["functions"] if r["name"] == HMAC]
+    early["function_acl"] += [r for r in granted["function_acl"] if r["name"] == HMAC]
+    early["function_rights"] += [r for r in granted["function_rights"] if r["name"] == HMAC]
+    assert found(early, "9997", version) == []
+
+
+def test_strict_is_per_function_and_defaults_to_false():
+    assert "strict" not in _fn("", "trigger", "plpgsql", None) and _fn("", "x", "sql", None, strict=True)["strict"]
+    assert not any(e.get("strict") for e in head_expectations(verify.EXPECTED_HEADS[-1]).functions.values())
+    cat = at("0050")
+    for r in cat["functions"]:
+        if r["name"] == "set_updated_at":
+            r["proisstrict"] = True
+    assert found(cat, "0050") == ["function_attr:proisstrict"]
+
+
+def test_definers_from_a_head_flag_a_non_definer(heads):
+    cat = with_secrets(at("9998"))
+    for r in cat["functions"]:
+        if r["name"] == "payment_accounting_ack_guard":
+            r["prosecdef"] = False
+    assert found(cat, "9998") == ["security"]
+    assert found(at("0050"), "0050") == []  # ack_guard is not a definer at 0050 (pristine)
+
+
+# ── item 7: head-aware relations and roles ───────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("version", [150000, 170000])
+def test_a_later_heads_relation_is_expected_absent_earlier_and_missing_from_its_head(heads, version):
+    assert found(at("9997", version), "9997", version) == []
+    absent = at("9998", version)
+    absent["relations"] = [r for r in absent["relations"] if r["rel"] != SECRETS]
+    absent["table_acl"] = [r for r in absent["table_acl"] if r["rel"] != SECRETS]
+    assert f"ownership:{SECRETS}" in found(absent, "9998", version)
+    # present early (as 0054's existing jobs / realtime_outbox will be): its rows are out of the earlier head's scope
+    early = with_secrets(at("9997", version), version)
+    early["table_rights"].append({"role": "hyperchat_app", "rel": SECRETS, "priv": "INSERT"})
+    early["triggers"].append({**at("9997", version)["triggers"][0], "rel": SECRETS, "name": "x"})
+    [r.update(owner="postgres") for r in early["relations"] if r["rel"] == SECRETS]
+    assert found(early, "9997", version) == []
+    # from its head on the same rows are judged: rights, ownership, an unexpected trigger
+    late = with_secrets(at("9998", version), version)
+    late["table_rights"].append({"role": "hyperchat_app", "rel": SECRETS, "priv": "INSERT"})
+    late["triggers"].append({**at("9998", version)["triggers"][0], "rel": SECRETS, "name": "x"})
+    [r.update(owner="postgres") for r in late["relations"] if r["rel"] == SECRETS]
+    assert found(late, "9998", version) == [f"ownership:{SECRETS}", "table_insert_granted:hyperchat_app",
+                                            "unexpected_trigger"]
+
+
+@pytest.mark.parametrize("head, refused", [("9997", False), ("9998", True)])
+def test_load_reads_the_union_and_row_security_refuses_only_within_the_database_heads_scope(
+        heads, monkeypatch, head, refused):
+    """The catalog read names every head's relations and functions; a later head's relation with a policy (it may
+    exist already) refuses nothing before its head, and refuses the whole report from it on (§5.6)."""
+    monkeypatch.setattr(verify, "EXPECTED_HEADS", tuple(verify.HEAD_DELTAS))
+    conn = FakeConn()
+    conn.answers[verify.FIRST][0]["head"] = head
+    conn.answers[verify.CAT_RELATIONS] = [*conn.answers[verify.CAT_RELATIONS], {
+        "rel": SECRETS, "kind": "r", "owner": OWNER, "rls": True, "force_rls": False, "policy": False}]
+    params, execute = {}, FakeCursor.execute
+
+    def recording(self, stmt, p=None):
+        if stmt.startswith("DECLARE"):
+            params[stmt.split(" FOR ", 1)[1]] = p
+        return execute(self, stmt, p)
+    monkeypatch.setattr(FakeCursor, "execute", recording)
+    r = run(conn)
+    assert (r["status"] == "refused" and r["reason"] == f"row_security: {SECRETS}") is refused, r.get("reason")
+    if not refused:
+        assert r["status"] != "refused", r.get("reason")
+        union = verify.all_heads()
+        assert params[verify.CAT_TABLE_ACL]["rels"] == list(union.rights_relations) and SECRETS in union.rights_relations
+        assert params[verify.CAT_TRIGGERS]["rels"] == list(union.trigger_relations)
+        assert params[verify.CAT_FUNCTIONS]["names"] == sorted(union.functions) and HMAC in union.functions
+    assert SECRETS in params[verify.CAT_RELATIONS]["rels"]
+
+
+def test_runtime_rights_replace_the_evidence_rule_from_their_head(heads):
+    """9998 takes app INSERT off payment_webhook_events (0053's shape): the 0034 grant is then drift, both as an
+    effective right and as an explicit ACL entry; payment_integrity_events keeps the 0034 rule."""
+    cat = with_secrets(at("0050"))
+    assert [p for p in found(cat, "9998") if "payment_webhook_events" in p or "granted" in p] == [
+        "table_acl:payment_webhook_events:hyperchat_app:INSERT", "table_insert_granted:hyperchat_app"]
+    cat["column_rights"].append({"role": "hyperchat_app", "rel": "payment_webhook_events", "col": "c",
+                                 "priv": "INSERT"})
+    assert "column_insert_granted:c:hyperchat_app" in found(cat, "9998")
+    assert "column_insert_granted:c:hyperchat_app" not in found(cat, "9997")
+
+
+@pytest.mark.parametrize("version", [150000, 170000])
+def test_an_early_role_is_tolerated_but_checked_and_its_absence_is_flagged_from_its_head(heads, version):
+    assert found(with_payrec(at("9997", version)), "9997", version) == []  # present early, holding nothing
+    assert found(at("9997", version), "9997", version) == []                 # absent early: expected absent
+    assert found(at("9998", version), "9998", version) == []  # from its head: expected, present, clean
+    gone = at("9998", version)
+    gone["roles"] = [r for r in gone["roles"] if r["name"] != PAYREC]
+    assert found(gone, "9998", version) == ["role_attribute:missing"]
+    assert found(with_payrec(at("9997", version), super=True), "9997", version) == ["role_attribute:rolsuper"]
+    assert found(with_payrec(at("9997", version), login=False), "9997", version) == ["role_attribute:rolcanlogin"]
+    assert found(with_payrec(at("9997", version), inherit=True), "9997", version) == ["role_attribute:rolinherit"]
+    edge = with_payrec(at("9997", version))
+    app_oid = next(r["oid"] for r in edge["roles"] if r["name"] == "hyperchat_app")
+    edge["members"].append({"member": 16500, "role": app_oid, "admin_option": False, "inherit_option": False,
+                            "set_option": True})
+    assert "role_edge:fixture_payrecovery->hyperchat_app" in found(edge, "9997", version)
+    granted = with_payrec(at("9997", version))
+    granted["table_rights"].append({"role": PAYREC, "rel": "donations", "priv": "UPDATE"})
+    assert found(granted, "9997", version) == [f"donations_write:UPDATE:{PAYREC}"]
+    # an admin allow-list never makes a registered role trusted, even before its head (C36)
+    assert found(granted, "9997", version, admins=frozenset({PAYREC})) == [f"donations_write:UPDATE:{PAYREC}"]
+
+
+# ── item 8: N11 ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_n11_the_dead_expected_triggers_constant_is_gone():
+    assert not hasattr(verify, "EXPECTED_TRIGGERS")
+
+
+# ── item 4: the text registry refuses unregistered ACL, definer and role changes (mutation fixtures) ──────────────
+
+def _registry(head, extra=(), delta=None, roles_sql=None):
+    statements, text = _head_inputs(head)
+    statements = [*statements, *extra]
+    return registry_problems(head, statements, text + "\n".join(extra), delta or verify.HEAD_DELTAS[head],
+                             roles_sql if roles_sql is not None else ROLES_SQL.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("sql, problem", [
+    ("REVOKE INSERT ON public.payment_webhook_events FROM hyperchat_app", "table_acl_unregistered:payment_webhook_events"),
+    ("GRANT SELECT ON TABLE public.donation_reversals, public.streamers TO hyperchat_auth",
+     "table_acl_unregistered:donation_reversals"),
+    ("grant update on donations to hyperchat_readonly", "table_acl_unregistered:donations"),
+    ("DO $$ BEGIN EXECUTE 'GRANT DELETE ON public.payment_integrity_events TO hyperchat_worker'; END $$",
+     "table_acl_unregistered:payment_integrity_events"),
+    ("GRANT EXECUTE ON FUNCTION public.exchange_rates_record(date), public.donation_accounting_apply(uuid) "
+     "TO hyperchat_worker", "fn_acl_unregistered:donation_accounting_apply"),
+    ("REVOKE ALL ON FUNCTION public.payment_accounting_lock_state() FROM hyperchat_app",
+     "fn_acl_unregistered:payment_accounting_lock_state"),
+    ("CREATE ROLE hyperchat_payrecovery LOGIN", "refused:CREATE ROLE"),
+    ("ALTER ROLE hyperchat_app SUPERUSER", "refused:ALTER ROLE"),
+    ("GRANT hyperchat_owner TO hyperchat_app", "refused:GRANT HYPERCHAT_OWNER TO HYPERCHAT_APP"),
+    ("GRANT SELECT ON ALL TABLES IN SCHEMA public TO hyperchat_auth",
+     "refused:GRANT SELECT ON ALL TABLES IN SCHEMA PUBLIC TO HYPERCHAT_AUTH"),
+    ("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT INSERT ON TABLES TO hyperchat_app",
+     "refused:ALTER DEFAULT PRIVILEGES"),
+])
+def test_an_unregistered_privilege_or_role_change_fails_the_registry(sql, problem):
+    assert _registry("0050") == []
+    assert problem in _registry("0050", [sql]), _registry("0050", [sql])
+
+
+def test_out_of_scope_grants_and_prose_do_not_fail_the_registry():
+    for sql in ("GRANT SELECT ON public.exchange_rates TO hyperchat_app",
+                "GRANT USAGE ON SEQUENCE public.exchange_rates_id_seq TO hyperchat_app",
+                "CREATE FUNCTION public.f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN RAISE 'revoke it instead'; "
+                "END $$",
+                "ALTER TABLE public.streamers ADD CONSTRAINT c CHECK (action IN ('grant', 'revoke'))"):
+        assert _registry("0050", [sql]) == [], sql
+    rels, fns, refused = _privilege_targets(["GRANT SELECT ON public.a, b TO x; REVOKE ALL ON FUNCTION public.f(int),"
+                                             " g() FROM y"])
+    assert (rels, fns, refused) == ({"a", "b"}, {"f", "g"}, [])
+
+
+def test_the_0035_revokes_need_their_fn_acls_entries():
+    delta = {**verify.HEAD_DELTAS["0035"], "fn_acls": {}}
+    assert _registry("0035", delta=delta) == ["fn_acl_unregistered:payment_accounting_ack_guard",
+                                              "fn_acl_unregistered:payment_accounting_scope_covers"]
+
+
+def test_a_security_definer_must_match_the_definer_set():
+    definer = ("CREATE OR REPLACE FUNCTION public.payment_accounting_ack_guard() RETURNS trigger LANGUAGE plpgsql "
+               "SECURITY DEFINER SET search_path = pg_catalog, public AS $$ BEGIN RETURN NEW; END $$")
+    delta = verify.HEAD_DELTAS["0035"]
+    stmts, text = _head_inputs("0035")
+    stmts = [s for s in stmts if "FUNCTION public.payment_accounting_ack_guard()" not in s or "$$" not in s]
+    got = registry_problems("0035", [*stmts, definer], text, delta, ROLES_SQL.read_text(encoding="utf-8"))
+    assert "definer:payment_accounting_ack_guard" in got
+    # a re-created 0034 definer without SECURITY DEFINER is flagged too
+    lost = [s.replace("SECURITY DEFINER", "") if "FUNCTION public.payment_accounting_keep(" in s else s
+            for s in _head_inputs("0035")[0]]
+    assert "definer:payment_accounting_keep" in registry_problems("0035", lost, text, delta, "")
+
+
+def test_registered_roles_must_be_in_roles_sql_and_adopted_pins_must_match_their_defining_migration(monkeypatch):
+    delta = _delta("fixture", roles={PAYREC: {"login": True, "inherit": False}})
+    assert "role_not_in_roles_sql:" + PAYREC in _registry("0050", delta=delta)
+    assert _registry("0050", delta=delta, roles_sql=f"('{PAYREC}', true)") == []
+    real = "kyc_hmac_sha256"  # only to read its 0022 md5 through the test helper; P1 registers no adoption
+    md5 = __import__("tests.payments.test_verify_rev7_units", fromlist=["_"])._defining_md5(real, "0050")
+    assert md5 is not None and real not in verify.FN_NAMES_ALL
+    good = _delta("fixture", adopted={real: {"expect": HMAC_EXPECT, "pin": md5, "acl": frozenset()}})
+    bad = _delta("fixture", adopted={real: {"expect": HMAC_EXPECT, "pin": "0" * 32, "acl": frozenset()}})
+    assert _registry("0050", delta=good) == [] and _registry("0050", delta=bad) == [f"adopted_pin:{real}"]
