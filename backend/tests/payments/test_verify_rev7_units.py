@@ -1059,6 +1059,7 @@ def pristine(version=170000):
                       "tgtype": tgtype(timing, level, events), "enabled": "O", "tgnargs": 0, "tgargs": "",
                       "deferrable": False, "initdeferred": False, "is_constraint": False, "no_qual": True,
                       "update_cols": []} for (rel, name), (fn, timing, level, events) in TRIGGER_PINS.items()],
+        "rules": [],
         "functions": [{"schema": "public", "name": n, "args": e["args"], "returns": e["returns"],
                        "lanname": e["lanname"], "prokind": "f", "provolatile": e["provolatile"], "proparallel": "u",
                        "proisstrict": False, "proleakproof": False, "prosecdef": n in verify.DEFINER_FUNCTIONS,
@@ -1214,6 +1215,24 @@ def _migration_objects(path) -> tuple[dict, set]:
 
 _NON_TABLE_OBJECTS = ("SEQUENCE", "SCHEMA", "DATABASE", "TYPE", "DOMAIN", "LANGUAGE", "LARGE", "FOREIGN",
                       "TABLESPACE", "PARAMETER")
+_HIDDEN = r"\$\$.*?\$\$|--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'"  # $$ bodies, comments, literals (in this order)
+
+
+def _sql_code(s):
+    """Outside $$ bodies, comments and '...' literals ('revoke' as a CHECK value is data), upper case."""
+    import re
+    s = re.sub(r"--[^\n]*|/\*.*?\*/", " ", re.sub(r"\$\$.*?\$\$", " ", s, flags=re.S), flags=re.S)
+    return re.sub(r"'(?:[^']|'')*'", "''", s).upper()
+
+
+def _target_names(target):
+    """([name], [item it cannot name]) of a GRANT / REVOKE target list: quoted identifiers unquoted, argument lists
+    dropped, one name per list item; anything but a plain (schema.)name fails closed."""
+    import re
+    plain = re.compile(r"(?:\w+\.)?\w+")
+    items = [t.strip() for t in re.sub(r"\([^)]*\)", "", target.replace('"', "")).split(",")]
+    return [t.split(".")[-1].lower() for t in items if plain.fullmatch(t)], [t for t in items
+                                                                             if not plain.fullmatch(t)]
 
 
 def _privilege_targets(statements) -> tuple[set, set, list]:
@@ -1223,15 +1242,7 @@ def _privilege_targets(statements) -> tuple[set, set, list]:
     (roles and their edges belong to deploy/postgres/roles.sql)."""
     import re
     rels, fns, refused = set(), set(), []
-    def code(s):  # outside $$ bodies, comments and '...' literals ('revoke' as a CHECK value is data)
-        s = re.sub(r"--[^\n]*|/\*.*?\*/", " ", re.sub(r"\$\$.*?\$\$", " ", s, flags=re.S), flags=re.S)
-        return re.sub(r"'(?:[^']|'')*'", "''", s).upper()
-    plain = re.compile(r"(?:\w+\.)?\w+")  # a target the check can name; anything else fails closed
-
-    def names(target):  # quoted identifiers unquoted; argument lists dropped; one name per list item
-        items = [t.strip() for t in re.sub(r"\([^)]*\)", "", target.replace('"', "")).split(",")]
-        return [t.split(".")[-1].lower() for t in items if plain.fullmatch(t)], [t for t in items
-                                                                                 if not plain.fullmatch(t)]
+    code, names = _sql_code, _target_names
     for s in (*statements, *map(code, statements)):
         for m in re.finditer(r"\b(?:CREATE|ALTER)\s+(?:ROLE|USER|GROUP)\b|\bALTER\s+DEFAULT\s+PRIVILEGES\b", s):
             refused.append(" ".join(m.group(0).split()))
@@ -1269,6 +1280,100 @@ def _defining_md5(name, before_head) -> str | None:
     return None
 
 
+_NOT_A_GRANTEE = ("CURRENT_USER", "SESSION_USER", "CURRENT_ROLE")
+
+
+def acl_value_problems(head, statements, delta) -> list[str]:
+    """6a-2.11 (run-7): every scoped table's and pinned function's registry value equals what this migration's GRANT /
+    REVOKE statements make of the previous head's value, applied in statement order. The value claimed: the delta's
+    table_acls / fn_acls (or adopted acl) entry, else the previous value (unchanged); a function with neither is owner
+    only, a relation with neither stays unverified (no claim). An object with no previous value (new at this head,
+    adopted, or DROPped here) starts both empty and with every grant it could get without its text (PUBLIC's default
+    EXECUTE and the default privileges, which name runtime roles only): the text must then decide its ACL. Fail
+    closed: a scoped target named in a $$ body, comment or literal (dynamic SQL: order and effect unknowable), and a
+    clause the registry cannot express (column privileges, grant options, GRANTED BY, GRANT ALL on a table, an
+    unknown privilege, the owner or CURRENT_USER / SESSION_USER / CURRENT_ROLE as grantee)."""
+    import re
+    x, order = verify.head_expectations(head), list(verify.HEAD_DELTAS)
+    prev = verify.head_expectations(order[order.index(head) - 1]) if order.index(head) else None
+    grantees = sorted({*verify.all_heads().roles, *x.roles} - {verify.OWNER, verify.MIGRATOR}) + ["PUBLIC"]
+    full = {"table": frozenset((g, p) for g in grantees for p in verify._ALL_TABLE_PRIVILEGES),
+            "function": frozenset((g, "EXECUTE") for g in grantees)}
+    text = "\n".join(statements)
+
+    def dropped(kind, name):
+        return re.search(rf'\bDROP\s+{kind}\s+(?:IF\s+EXISTS\s+)?(?:"?public"?\.)?"?{name}\b', text, re.I)
+    before, known, claim = {}, {}, {}  # (kind, name) -> previous value / start (absent: unknown) / registry claim
+    for rel in x.rights_relations:
+        g = prev.table_grants.get(rel, verify._TABLE_GRANTS.get(rel)) if prev and rel in prev.rights_relations \
+            else None
+        if g is not None:
+            before["table", rel] = frozenset((a, p) for a, ps in g.items() for p in ps)
+            if not dropped("TABLE", rel):
+                known["table", rel] = before["table", rel]
+        entry = delta["table_acls"].get(rel)
+        if entry is not None:
+            claim["table", rel] = frozenset() if entry is verify.OWNER_ONLY else frozenset(
+                (a, p) for a, ps in entry.items() for p in ps)
+        elif ("table", rel) in before:
+            claim["table", rel] = before["table", rel]
+    for n in x.functions:
+        if prev and n in prev.functions:
+            before["function", n] = frozenset((g, "EXECUTE") for g in prev.fn_acls.get(n, ()))
+            if not dropped("FUNCTION", n):
+                known["function", n] = before["function", n]
+        entry = delta["fn_acls"].get(n, delta["adopted"].get(n, {}).get("acl"))
+        claim["function", n] = frozenset((g, "EXECUTE") for g in entry) if entry is not None else before.get(
+            ("function", n), frozenset())
+    out, clauses = [], []
+    for s in statements:
+        hidden_rels, hidden_fns, _ = _privilege_targets(re.findall(_HIDDEN, s, re.S))
+        out += [f"acl_dynamic:table:{r}" for r in sorted(hidden_rels & set(x.rights_relations))]
+        out += [f"acl_dynamic:function:{n}" for n in sorted(hidden_fns & set(x.functions))]
+        clauses += [" ".join(m.group(0).rstrip(";").split()) for m in re.finditer(
+            r"\b(?:GRANT|REVOKE)\b(.*?)(?:;|$)", _sql_code(s), re.S)]
+    values = {k: {known[k]} if k in known else {frozenset(), full[k[0]]} for k in claim}
+    for clause in clauses:
+        m = re.fullmatch(r"(GRANT|REVOKE)\s+(GRANT OPTION FOR\s+)?(.*?)\s+ON\s+(.*?)\s+(?:TO|FROM)\s+(.*?)"
+                         r"(?:\s+(CASCADE|RESTRICT))?", clause)
+        if m is None:
+            continue  # a membership edge: refused by _privilege_targets
+        verb, option, privs, target, tail = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
+        word = target.split()[0]
+        if word in ("FUNCTION", "PROCEDURE", "ROUTINE"):
+            kind, objs = "function", _target_names(target.split(None, 1)[1] if len(target.split()) > 1 else "")[0]
+        elif word == "ALL" or word in _NON_TABLE_OBJECTS:
+            continue  # refused by _privilege_targets, or not a scoped object
+        else:
+            kind, objs = "table", _target_names(re.sub(r"^TABLE\s+", "", target))[0]
+        objs = [o for o in objs if (kind, o) in values]
+        if not objs:
+            continue
+        items = [re.sub(r"^GROUP\s+", "", g.strip()) for g in tail.split(",")]
+        names = [g if g == "PUBLIC" else g.lower() for g in items]
+        wanted = [p.strip() for p in privs.split(",")]
+        if kind == "function":
+            given = {"EXECUTE"} if all(p in ("EXECUTE", "ALL", "ALL PRIVILEGES") for p in wanted) else None
+        elif wanted in (["ALL"], ["ALL PRIVILEGES"]):
+            given = set(verify._ALL_TABLE_PRIVILEGES) if verb == "REVOKE" else None  # GRANT ALL: version-dependent
+        else:
+            given = set(wanted) if set(wanted) <= verify._ALL_TABLE_PRIVILEGES else None
+        # a column list, WITH GRANT OPTION or GRANTED BY leaves a privilege or grantee that is not a plain name
+        if given is None or option or any(
+                not re.fullmatch(r"\w+", g) or g in _NOT_A_GRANTEE or g.lower() == verify.OWNER for g in items):
+            out += [f"acl_unmodelled:{kind}:{o}" for o in objs]
+            continue
+        change = frozenset((g, p) for g in names for p in given)
+        for o in objs:
+            values[kind, o] = {v | change if verb == "GRANT" else v - change for v in values[kind, o]}
+    for (kind, name), got in sorted(values.items()):
+        if len(got) > 1:
+            out.append(f"{kind}_acl_underived:{name}")
+        elif got != {claim[kind, name]}:
+            out.append(f"{kind}_acl_value:{name}")
+    return out
+
+
 def registry_problems(head, statements, text, delta, roles_sql: str) -> list[str]:
     """Why a head's migration text and its HEAD_DELTAS entry disagree ([] = consistent). Pure over its inputs, so
     the mutation fixtures below feed it synthetic SQL."""
@@ -1299,7 +1404,7 @@ def registry_problems(head, statements, text, delta, roles_sql: str) -> list[str
         elif _defining_md5(name, head) != a["pin"]:
             out.append(f"adopted_pin:{name}")
     out += [f"role_not_in_roles_sql:{n}" for n in sorted(delta["roles"]) if f"'{n}'" not in roles_sql]
-    return out
+    return out + acl_value_problems(head, statements, delta)
 
 
 def _head_inputs(head):
@@ -1708,7 +1813,7 @@ class FakeConn:
             verify.CAT_FUNCTION_RIGHTS: cat["function_rights"], verify.CAT_SCHEMA_CREATE: cat["schema_create"],
             verify.CAT_FUNCTION_ACL: cat["function_acl"], verify.CAT_SCHEMA_ACL: cat["schema_acl"],
             verify.CAT_TABLE_ACL: cat["table_acl"], verify.CAT_TRIGGERS: cat["triggers"],
-            verify.CAT_FUNCTIONS: cat["functions"], **(answers or {})}
+            verify.CAT_RULES: cat["rules"], verify.CAT_FUNCTIONS: cat["functions"], **(answers or {})}
 
     def cursor(self, **kw):
         return FakeCursor(self)
@@ -1731,8 +1836,8 @@ def test_r15_unit_a_full_run_issues_only_the_approved_protocol_and_fails_closed_
     assert r["status"] == "violation" and r["gates"] == FALSE_GATES  # baseline_unverified: I10 fails closed
     assert [f["detail"]["problem"] for f in r["findings"] if f["invariant"] == "I10"] == ["baseline_unverified"]
     log = conn.log
-    assert log[:3] == ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "SET LOCAL lock_timeout = '5s'",
-                       "SET LOCAL row_security = off"] and log[-1] == "ROLLBACK"
+    assert log[:4] == ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "SET LOCAL search_path = pg_catalog, pg_temp",
+                       "SET LOCAL lock_timeout = '5s'", "SET LOCAL row_security = off"] and log[-1] == "ROLLBACK"
     assert all(statement_allowed(x) for x in log)
     assert not [x for x in log if x in verify._APPROVED_SQL]  # no data statement is ever issued bare
     data = [i for i, x in enumerate(log) if x.startswith(("DECLARE", "FETCH"))]

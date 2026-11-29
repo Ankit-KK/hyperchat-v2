@@ -11,11 +11,11 @@ from app.payments import verify
 from app.payments.verify import OWNER, OWNER_ONLY, _delta, _fn, head_expectations, i10_problems
 from tests.payments import verify_head_snapshot as snapshot
 from tests.payments.test_verify_rev7_units import (
-    ROLES_SQL, FakeConn, FakeCursor, _head_inputs, _privilege_targets, registry_problems, run,
+    ROLES_SQL, FakeConn, FakeCursor, _head_inputs, _privilege_targets, acl_value_problems, registry_problems, run,
 )
 
-FIXTURE = json.loads((Path(__file__).with_name("verify_head_snapshot_0034_0050.json")).read_text(encoding="utf-8"))
-PRE_P1_HEADS = [f"{i:04d}" for i in range(34, 51)]
+FIXTURE = json.loads((Path(__file__).with_name("verify_head_snapshot_0034_0051.json")).read_text(encoding="utf-8"))
+SNAPSHOT_HEADS = [f"{i:04d}" for i in range(34, 52)]  # generated from 6a-2.10 (c1e49a9); 0034-0050 = the 6a-2.9 digests
 HMAC = "fixture_hmac"  # an existing (unpinned) function, adopted from a fixture head: never kyc_hmac_sha256 in P1
 HMAC_EXPECT = _fn("p_key bytea, p_msg bytea", "bytea", "sql", ("search_path=pg_catalog",), volatile="i", strict=True)
 SECRETS, PAYREC = "fixture_secrets", "fixture_payrecovery"
@@ -23,12 +23,7 @@ SECRETS, PAYREC = "fixture_secrets", "fixture_payrecovery"
 
 def after_fields(head: str) -> dict:
     """P1's head_expectations(head), as the snapshot's fields (verify_head_snapshot.before_fields' shape)."""
-    x = head_expectations(head)
-    return {"functions": x.functions, "pins": x.pins, "triggers": x.triggers, "definers": x.definers,
-            "fn_acls": x.fn_acls, "table_acl": {m: x.table_acl(m) for m in verify.TABLE_PRIVILEGES},
-            "read_relations": x.read_relations, "owned_relations": x.owned_relations,
-            "rights_relations": x.rights_relations, "trigger_relations": x.trigger_relations,
-            "no_data_relations": x.no_data, "runtime_rights": x.runtime_rights, "roles": x.roles}
+    return snapshot.before_fields(verify, head)  # the generator's own Expectations reader
 
 
 def at(head: str, version: int = 170000) -> dict:
@@ -42,15 +37,16 @@ def found(cat, head, version=170000, admins=frozenset()) -> list:
 
 # ── item 1: the snapshot ──────────────────────────────────────────────────────────────────────────────────────────
 
-def test_the_snapshot_was_generated_before_p1_and_covers_every_pre_p1_head():
-    assert FIXTURE["verifier_version"] == "6a-2.9" and verify.VERIFIER_VERSION == "6a-2.10"
-    assert list(FIXTURE["heads"]) == PRE_P1_HEADS == list(FIXTURE["behaviour_heads"])
-    assert set(FIXTURE["heads"]) <= set(verify.EXPECTED_HEADS)  # a later head (0051, #210) is simply not covered
+def test_the_snapshot_was_generated_before_6a_2_11_and_covers_heads_0034_to_0051():
+    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-2.11"
+    assert list(FIXTURE["heads"]) == SNAPSHOT_HEADS == list(FIXTURE["behaviour_heads"])
+    assert set(FIXTURE["heads"]) <= set(verify.EXPECTED_HEADS)  # a later head is simply not covered
 
 
-@pytest.mark.parametrize("head", PRE_P1_HEADS)
+@pytest.mark.parametrize("head", SNAPSHOT_HEADS)
 def test_p1_changes_no_existing_head_expectation_baseline_or_verdict(head):
-    """head_expectations(h) and every derived baseline are identical to the pre-P1 code's, and so are the I10
+    """head_expectations(h) and every derived baseline are identical to the pre-6a-2.11 code's (and, for 0034-0050,
+    to the pre-P1 code's), and so are the I10
     verdicts on the pristine catalog and on 131 probes (every runtime grant on every scoped table, column, ACL and
     function; each role's login / inherit / presence; each function's SECURITY DEFINER and STRICT; each owner)."""
     snap = snapshot.canonical(after_fields(head))
@@ -113,6 +109,7 @@ def test_each_new_key_folds_cumulatively_and_replaces_per_name_or_relation(heads
     x97, x98, x99 = (head_expectations(h) for h in ("9997", "9998", "9999"))
     base = head_expectations("0050")
     assert snapshot.canonical(after_fields("9997")) == snapshot.canonical(after_fields("0050"))
+    assert snapshot.canonical(after_fields("9998"))["no_data_relations"] == [SECRETS]  # the generator reads it
     # definers: added from 9998 on, kept at 9999
     assert "payment_accounting_ack_guard" not in x97.definers
     assert x98.definers == x99.definers == base.definers | {"payment_accounting_ack_guard"}
@@ -313,6 +310,7 @@ def test_load_reads_the_union_and_row_security_refuses_only_within_the_database_
         union = verify.all_heads()
         assert params[verify.CAT_TABLE_ACL]["rels"] == list(union.rights_relations) and SECRETS in union.rights_relations
         assert params[verify.CAT_TRIGGERS]["rels"] == list(union.trigger_relations)
+        assert params[verify.CAT_RULES]["rels"] == list(union.read_relations)  # 6a-2.11: the widest scope
         assert params[verify.CAT_FUNCTIONS]["names"] == sorted(union.functions) and HMAC in union.functions
     assert SECRETS in params[verify.CAT_RELATIONS]["rels"]
 
@@ -479,3 +477,237 @@ def test_registered_roles_must_be_in_roles_sql_and_adopted_pins_must_match_their
     # an adopted function is never created in its adopting migration (that is a functions + pins entry)
     created = "CREATE OR REPLACE FUNCTION public.kyc_hmac_sha256(bytea, bytea) RETURNS bytea LANGUAGE sql AS $$ x $$"
     assert f"adopted_created_here:{real}" in _registry("0050", [created], delta=good)
+
+
+# ── 6a-2.11: rewrite rules (run-7) and the pinned search_path (run-6 NV6-4) ─────────────────────────────────────
+
+def _rule(rel, name, event="3", kind="r"):
+    return {"rel": rel, "kind": kind, "name": name, "event": event}  # CAT_RULES' row (ev_type '1' = SELECT)
+
+
+@pytest.mark.parametrize("version", [150000, 170000])
+@pytest.mark.parametrize("row, problem", [
+    (_rule("donations", "redirect"), "unexpected_rule:donations:redirect"),  # an INSERT rule on donations
+    (_rule("payment_integrity_events", "drop_it", "2"), "unexpected_rule:payment_integrity_events:drop_it"),
+    (_rule("payment_accounting_state", "_RETURN", "1"), "unexpected_rule:payment_accounting_state:_RETURN"),  # a table
+    (_rule("payment_integrity_current", "_RETURN", "3", "v"), "unexpected_rule:payment_integrity_current:_RETURN"),
+    (_rule("payment_integrity_current", "shadow", "1", "v"), "unexpected_rule:payment_integrity_current:shadow"),
+    (_rule("streamers", "_return", "1", "v"), "unexpected_rule:streamers:_return"),  # the name is exact
+])
+def test_every_rule_on_a_scoped_relation_is_unexpected_but_a_views_own_select_rule(row, problem, version):
+    cat = at("0051", version)
+    assert found(cat, "0051", version) == []
+    cat["rules"] += [_rule("payment_integrity_current", "_RETURN", "1", "v"), _rule("x_mv", "_RETURN", "1", "m"), row]
+    assert found(cat, "0051", version) == [problem]
+    (got,) = [f for f in i10_problems(cat, version, head="0051")[0] if f[2] == problem]
+    assert got[:2] == ("rule", f"{row['rel']}.{row['name']}")
+
+
+def test_a_rule_is_a_catalog_row_every_catalog_must_carry():
+    cat = at("0051")
+    del cat["rules"]
+    with pytest.raises(KeyError):  # fail closed: a catalog without the rules read is never judged clean
+        i10_problems(cat, 170000, head="0051")
+
+
+def test_a_rule_on_a_later_heads_relation_is_out_of_scope_until_its_head(heads):
+    early = with_secrets(at("9997"))
+    early["rules"].append(_rule(SECRETS, "r1"))
+    assert found(early, "9997") == []
+    late = with_secrets(at("9998"))
+    late["rules"].append(_rule(SECRETS, "r1"))
+    assert found(late, "9998") == [f"unexpected_rule:{SECRETS}:r1"]
+
+
+def test_a_scripted_run_reports_a_rule_as_structural_i10():
+    conn = FakeConn(answers={verify.CAT_RULES: [_rule("donation_reversals", "reroute")]})
+    r = run(conn)
+    hits = [f for f in r["findings"] if f["invariant"] == "I10" and f["class"] == "structural"
+            and f["detail"].get("problem") == "unexpected_rule:donation_reversals:reroute"]
+    assert len(hits) == 1 and hits[0]["entity_kind"] == "rule", r["findings"]
+    assert verify.CAT_RULES in verify._APPROVED_SQL and "pg_catalog.pg_rewrite" in verify.CAT_RULES
+
+
+def test_the_search_path_is_pinned_first_in_the_transaction():
+    """NV6-4: the first statement after BEGIN pins search_path to pg_catalog, pg_temp, before any SET or data read,
+    so an inherited path (a role or connection setting, public first) never resolves a verifier function or
+    operator."""
+    conn = FakeConn()
+    run(conn)
+    assert conn.log[:2] == ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+                            "SET LOCAL search_path = pg_catalog, pg_temp"]
+    assert conn.log.count("SET LOCAL search_path = pg_catalog, pg_temp") == 1
+    assert not [x for x in conn.log if "search_path" in x and x != conn.log[1]]
+    for other in ("SET LOCAL search_path = public, pg_catalog", "SET LOCAL search_path = pg_catalog",
+                  "SET search_path = pg_catalog, pg_temp", "SET LOCAL search_path = pg_catalog, pg_temp; RESET ALL"):
+        assert not verify.statement_allowed(other), other
+
+
+def test_every_approved_statement_names_its_relations_schema_qualified():
+    """Under search_path = pg_catalog, pg_temp a bare public name would not resolve (a refused run) and a bare
+    catalog name could only be pg_catalog's: every FROM / JOIN target is public.x or pg_catalog.x, a CTE of the same
+    statement, or a set-returning function; no statement casts to regclass or calls a public function."""
+    import re
+    for sql in verify._APPROVED_SQL:
+        ctes = set(re.findall(r"(?:\bWITH|,)\s+(\w+)\s+AS\s+\(", sql))
+        for m in re.finditer(r"\b(?:FROM|JOIN)\s+(?!LATERAL\b)([\w.]+)(\s*\()?", sql):
+            name, call = m.group(1), m.group(2)
+            if call:  # unnest(...), aclexplode(...), jsonb_to_recordset(...): pg_catalog functions
+                assert "." not in name or name.startswith("pg_catalog."), (name, sql)
+                continue
+            assert name.startswith(("public.", "pg_catalog.")) or name in ctes, (name, sql)
+        assert "regclass" not in sql and not re.search(r"\bpublic\.\w+\s*\(", sql), sql
+
+
+# ── 6a-2.11: a registry ACL value must be what the migration's GRANT / REVOKE text makes of the previous value ────
+
+PWE, APPLY = "payment_webhook_events", "donation_accounting_apply"
+PWE_0034 = {"hyperchat_app": ("SELECT", "INSERT"), "hyperchat_readonly": ("SELECT",)}  # _TABLE_GRANTS
+EVERY_RUNTIME = ", ".join((*verify.RUNTIME_ROLES, "PUBLIC"))
+
+
+def _with(**keys):
+    return _delta("fixture", **keys)
+
+
+@pytest.mark.parametrize("sql, entry, problem", [
+    # an entry wider than the GRANT
+    (f"GRANT SELECT ON public.{PWE} TO hyperchat_auth",
+     {**PWE_0034, "hyperchat_auth": ("SELECT", "INSERT")}, f"table_acl_value:{PWE}"),
+    # an entry missing a privilege the GRANT gives
+    (f"GRANT SELECT, UPDATE ON TABLE public.{PWE} TO hyperchat_auth",
+     {**PWE_0034, "hyperchat_auth": ("SELECT",)}, f"table_acl_value:{PWE}"),
+    # a REVOKE not reflected in the entry
+    (f"REVOKE INSERT ON public.{PWE} FROM hyperchat_app", PWE_0034, f"table_acl_value:{PWE}"),
+    (f"revoke all privileges on {PWE} from hyperchat_readonly", PWE_0034, f"table_acl_value:{PWE}"),
+])
+def test_a_table_acls_value_that_differs_from_the_grant_text_fails_the_registry(sql, entry, problem):
+    assert _registry("0050", [sql], delta=_with(table_acls={PWE: entry})) == [problem]
+
+
+@pytest.mark.parametrize("sql, entry", [
+    (f"GRANT SELECT ON public.{PWE} TO hyperchat_auth", {**PWE_0034, "hyperchat_auth": ("SELECT",)}),
+    (f"GRANT SELECT, UPDATE ON TABLE public.{PWE} TO hyperchat_auth",
+     {**PWE_0034, "hyperchat_auth": ("SELECT", "UPDATE")}),
+    (f"REVOKE INSERT ON public.{PWE} FROM hyperchat_app", {**PWE_0034, "hyperchat_app": ("SELECT",)}),
+    (f"REVOKE ALL ON public.{PWE} FROM hyperchat_app, hyperchat_readonly CASCADE", verify.OWNER_ONLY),
+    (f"GRANT DELETE ON public.{PWE} TO hyperchat_worker; REVOKE DELETE ON public.{PWE} FROM hyperchat_worker",
+     PWE_0034),  # statement order: the later REVOKE wins
+    (f"REVOKE INSERT ON public.{PWE} FROM hyperchat_app; GRANT INSERT ON public.{PWE} TO GROUP hyperchat_app",
+     PWE_0034),  # and the later GRANT
+    (f"GRANT SELECT ON public.{PWE} TO hyperchat_readonly", PWE_0034),  # already held: unchanged
+])
+def test_a_table_acls_value_equal_to_the_grant_text_passes(sql, entry):
+    assert _registry("0050", [sql], delta=_with(table_acls={PWE: entry})) == []
+
+
+def test_a_value_changed_without_any_statement_fails_and_one_kept_needs_no_statement():
+    assert _registry("0050", delta=_with(table_acls={PWE: {"hyperchat_app": ("SELECT",)}})) == [
+        f"table_acl_value:{PWE}"]
+    assert _registry("0050", delta=_with(table_acls={PWE: PWE_0034})) == []  # an entry that keeps the value
+    assert _registry("0050", delta=_with(fn_acls={APPLY: frozenset({"hyperchat_worker"})})) == [
+        f"function_acl_value:{APPLY}"]
+
+
+@pytest.mark.parametrize("sql, entry, problem", [
+    (f"GRANT EXECUTE ON FUNCTION public.{APPLY}(uuid) TO hyperchat_worker", {"hyperchat_app"},
+     f"function_acl_value:{APPLY}"),  # missing the grant
+    (f"GRANT EXECUTE ON FUNCTION public.{APPLY}(uuid) TO hyperchat_worker",
+     {"hyperchat_app", "hyperchat_worker", "PUBLIC"}, f"function_acl_value:{APPLY}"),  # wider
+    (f"REVOKE ALL ON FUNCTION public.{APPLY}(uuid) FROM hyperchat_app", {"hyperchat_app"},
+     f"function_acl_value:{APPLY}"),  # the REVOKE not reflected
+    (f"GRANT EXECUTE ON FUNCTION public.{APPLY}(uuid) TO hyperchat_worker", {"hyperchat_app", "hyperchat_worker"},
+     None),
+    (f"REVOKE EXECUTE ON FUNCTION public.{APPLY}(uuid) FROM hyperchat_app; GRANT ALL PRIVILEGES ON FUNCTION "
+     f"public.{APPLY}(uuid) TO public", {"PUBLIC"}, None),
+])
+def test_a_fn_acls_value_must_follow_the_grant_text(sql, entry, problem):
+    got = _registry("0050", [sql], delta=_with(fn_acls={APPLY: frozenset(entry)}))
+    assert got == ([] if problem is None else [problem])
+
+
+def test_the_0035_revokes_must_produce_its_owner_only_values():
+    """0035 creates two functions (no previous value: they start empty AND with PUBLIC / every runtime role) and
+    REVOKEs ALL from all of them: owner only either way, so only frozenset() matches."""
+    assert _registry("0035") == []
+    delta = {**verify.HEAD_DELTAS["0035"], "fn_acls": {**verify.HEAD_DELTAS["0035"]["fn_acls"],
+                                                        "payment_accounting_ack_guard": frozenset({"PUBLIC"})}}
+    assert _registry("0035", delta=delta) == ["function_acl_value:payment_accounting_ack_guard"]
+    stmts, _ = _head_inputs("0035")
+    kept = [s for s in stmts if "REVOKE ALL ON FUNCTION public.payment_accounting_ack_guard" not in s]
+    assert len(kept) == len(stmts) - 1
+    assert acl_value_problems("0035", kept, verify.HEAD_DELTAS["0035"]) == [
+        "function_acl_underived:payment_accounting_ack_guard"]  # its default is unknowable from the text
+
+
+@pytest.mark.parametrize("sql", [
+    f"GRANT UPDATE (status) ON public.{PWE} TO hyperchat_worker",  # column privileges
+    f"GRANT SELECT ON public.{PWE} TO hyperchat_auth WITH GRANT OPTION",
+    f"REVOKE GRANT OPTION FOR SELECT ON public.{PWE} FROM hyperchat_readonly",
+    f"GRANT SELECT ON public.{PWE} TO hyperchat_auth GRANTED BY hyperchat_owner",
+    f"GRANT ALL ON public.{PWE} TO hyperchat_auth",  # PG15 and PG17 differ (MAINTAIN)
+    f"GRANT SELECT ON public.{PWE} TO CURRENT_USER",
+    f"REVOKE SELECT ON public.{PWE} FROM hyperchat_owner",
+    f'GRANT SELECT ON public.{PWE} TO "hyperchat-x"',
+    f"GRANT SELEC ON public.{PWE} TO hyperchat_auth",
+    f"GRANT USAGE ON FUNCTION public.{APPLY}(uuid) TO hyperchat_auth",
+])
+def test_a_clause_the_registry_cannot_express_fails_closed(sql):
+    kind, name = ("function", APPLY) if "FUNCTION" in sql else ("table", PWE)
+    key = "fn_acls" if kind == "function" else "table_acls"
+    value = frozenset({"hyperchat_app"}) if kind == "function" else PWE_0034
+    assert f"acl_unmodelled:{kind}:{name}" in _registry("0050", [sql], delta=_with(**{key: {name: value}}))
+
+
+def test_a_scoped_grant_in_dynamic_sql_fails_closed_even_with_an_entry():
+    sql = f"DO $$ BEGIN EXECUTE 'GRANT DELETE ON public.{PWE} TO hyperchat_worker'; END $$"
+    entry = {**PWE_0034, "hyperchat_worker": ("DELETE",)}
+    assert f"acl_dynamic:table:{PWE}" in _registry("0050", [sql], delta=_with(table_acls={PWE: entry}))
+    fn = f"DO $$ BEGIN EXECUTE 'REVOKE ALL ON FUNCTION public.{APPLY}(uuid) FROM hyperchat_app'; END $$"
+    assert f"acl_dynamic:function:{APPLY}" in _registry("0050", [fn], delta=_with(fn_acls={APPLY: frozenset()}))
+    prose = "CREATE FUNCTION public.f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN RAISE 'revoke it'; END $$"
+    assert _registry("0050", [prose]) == []  # lower-case prose in a body is not SQL
+
+
+def test_a_dropped_object_starts_unknown_and_its_text_must_decide_its_acl():
+    drop = f"DROP TABLE IF EXISTS public.{PWE}"
+    assert _registry("0050", [drop], delta=_with(table_acls={PWE: PWE_0034})) == [f"table_acl_underived:{PWE}"]
+    assert _registry("0050", [drop]) == [f"table_acl_underived:{PWE}"]  # no entry: the claim is the old value
+    rebuilt = [drop, f"REVOKE ALL ON public.{PWE} FROM {EVERY_RUNTIME}",
+               f"GRANT SELECT ON public.{PWE} TO hyperchat_readonly"]
+    assert _registry("0050", rebuilt, delta=_with(table_acls={PWE: {"hyperchat_readonly": ("SELECT",)}})) == []
+    partly = [drop, f"REVOKE ALL ON public.{PWE} FROM PUBLIC", f"GRANT SELECT ON public.{PWE} TO hyperchat_readonly"]
+    assert _registry("0050", partly, delta=_with(table_acls={PWE: {"hyperchat_readonly": ("SELECT",)}})) == [
+        f"table_acl_underived:{PWE}"]  # a default grant to a runtime role may survive: the text does not decide
+    redo = [f"DROP FUNCTION public.{APPLY}(uuid)"]
+    assert _registry("0050", redo) == [f"function_acl_underived:{APPLY}"]
+    redo.append(f"REVOKE ALL ON FUNCTION public.{APPLY}(uuid) FROM {EVERY_RUNTIME}")
+    redo.append(f"GRANT EXECUTE ON FUNCTION public.{APPLY}(uuid) TO hyperchat_app")
+    assert _registry("0050", redo, delta=_with(fn_acls={APPLY: frozenset({"hyperchat_app"})})) == []
+    assert _registry("0050", redo, delta=_with(fn_acls={APPLY: frozenset()})) == [f"function_acl_value:{APPLY}"]
+
+
+def test_the_previous_value_is_the_previous_heads_not_the_0034_one(heads):
+    """9998 narrows payment_webhook_events to app SELECT + readonly SELECT; at 9999 a REVOKE from readonly leaves app
+    SELECT only (from 0034's value it would leave app SELECT, INSERT)."""
+    sql = [f"REVOKE SELECT ON public.{PWE} FROM hyperchat_readonly"]
+    assert acl_value_problems("9999", sql, _with(table_acls={PWE: {"hyperchat_app": ("SELECT",)}})) == []
+    assert acl_value_problems("9999", sql, _with(table_acls={PWE: {"hyperchat_app": ("SELECT", "INSERT")}})) == [
+        f"table_acl_value:{PWE}"]
+    # a relation new at 9998 (SECRETS) and a function adopted there (HMAC) have no previous value: an entry needs
+    # text that decides it (an adopted function's ACL comes from older migrations, so its adopting text must set it)
+    everyone = f"{EVERY_RUNTIME}, {PAYREC}"  # a role registered at the head counts as a possible holder too
+    hmac = [f"REVOKE ALL ON FUNCTION public.{HMAC}(bytea, bytea) FROM {everyone}"]
+    assert acl_value_problems("9998", hmac, _with(table_acls={SECRETS: verify.OWNER_ONLY})) == [
+        f"table_acl_underived:{SECRETS}"]
+    assert acl_value_problems("9998", [f"REVOKE ALL ON FUNCTION public.{HMAC}(bytea, bytea) FROM {EVERY_RUNTIME}"],
+                              _with()) == [f"function_acl_underived:{HMAC}"]
+    assert acl_value_problems("9998", [*hmac, f"REVOKE ALL ON public.{SECRETS} FROM {everyone}"],
+                              _with(table_acls={SECRETS: verify.OWNER_ONLY})) == []
+    assert acl_value_problems("9998", hmac, _with()) == []  # no table entry: no claim (I10 reports it unverified)
+    assert acl_value_problems("9998", [], _with()) == [f"function_acl_underived:{HMAC}"]
+    # an adopted entry's acl is the claim when no fn_acls entry replaces it
+    adopted = {HMAC: {"expect": HMAC_EXPECT, "pin": heads, "acl": frozenset({"hyperchat_app"})}}
+    grant = [*hmac, f"GRANT EXECUTE ON FUNCTION public.{HMAC}(bytea, bytea) TO hyperchat_app"]
+    assert acl_value_problems("9998", grant, _with(adopted=adopted)) == []
+    assert acl_value_problems("9998", hmac, _with(adopted=adopted)) == [f"function_acl_value:{HMAC}"]
