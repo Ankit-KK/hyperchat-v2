@@ -44,6 +44,7 @@ EXPECTED_TABLES = {
     "kyc_document_policy", "kyc_payout_holds", "kyc_pan_acknowledgements",  # 0041
     "onboarding_settings", "onboarding_settings_events", "onboarding_activations",  # 0042
     "exchange_rates",  # 0050
+    "user_email_tokens", "signup_confirm_tokens",  # 0051
 }
 
 
@@ -746,7 +747,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "onboarding_activation_block(uuid)", "onboarding_pan_covered(uuid)",
                 "onboarding_auto_activate(uuid,text)",
                 # 0050 (exchange rates): hyperchat_app's SELECT and its record function; test_0050 pins them
-                "exchange_rates", "exchange_rates_record(date,numeric,numeric,numeric,numeric,numeric,numeric,numeric)")
+                "exchange_rates", "exchange_rates_record(date,numeric,numeric,numeric,numeric,numeric,numeric,numeric)",
+                # 0051 (email verification): its two token tables' grants; test_0051 pins them exactly
+                "user_email_tokens", "signup_confirm_tokens")
     with_guards = {p for p in _api_role_privileges() if p[1] not in evidence}
     at_head = _api_role_privileges()  # each exclusion names a real head privilege (not a typo that hides nothing)
     assert ("hyperchat_lifecycle", "onboarding_issue_invite(uuid,text,integer,uuid,boolean)", "EXECUTE") in at_head
@@ -763,6 +766,8 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     assert ("hyperchat_app", "exchange_rates", "SELECT") in at_head
     record_sig = "exchange_rates_record(date,numeric,numeric,numeric,numeric,numeric,numeric,numeric)"
     assert ("hyperchat_app", record_sig, "EXECUTE") in at_head, (_version(), _record_acl_0050())
+    assert ("hyperchat_auth", "user_email_tokens", "INSERT") in at_head
+    assert ("hyperchat_app", "signup_confirm_tokens", "INSERT") in at_head
     command.downgrade(cfg, "0026")
     try:
         assert _stepup_guards() == (0, 0)
@@ -2934,6 +2939,13 @@ def test_0051_round_trip_backfills_confirmed_applications_and_refuses_a_downgrad
             conn.execute("INSERT INTO public.user_signups (name, email, mobile_number, created_at) VALUES "
                          "('M51', 'migtest51-old@authtest.invalid', '12345678', now() - interval '3 days')")
         command.upgrade(cfg, "0051")
+        runtime = {(r, t, p) for r in ("hyperchat_app", "hyperchat_worker")
+                   for t in ("user_email_tokens", "signup_confirm_tokens") for p in ("SELECT", "INSERT", "UPDATE", "DELETE")}
+        assert {p for p in _api_role_privileges() if p[1] in ("user_email_tokens", "signup_confirm_tokens")} == runtime | {
+            ("hyperchat_auth", "user_email_tokens", "SELECT"), ("hyperchat_auth", "user_email_tokens", "INSERT"),
+            ("hyperchat_auth", "user_email_tokens", "UPDATE"), ("hyperchat_readonly", "user_email_tokens", "SELECT"),
+            ("hyperchat_readonly", "signup_confirm_tokens", "SELECT")}  # the runtime roles' writes are guarded (0051)
+        assert not any("auth_guard_user_email_tokens" in name for _, name, _ in _api_role_privileges())
         with _owner() as conn:
             assert conn.execute("SELECT email_confirmed_at = created_at FROM public.user_signups "
                                 "WHERE email = 'migtest51-old@authtest.invalid'").fetchone()[0] is True
