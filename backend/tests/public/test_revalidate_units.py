@@ -51,6 +51,12 @@ def test_a_changed_creator_is_posted_once_with_the_bearer_secret_and_its_slug():
     assert asyncio.run(loop.run_once()) == {"tsukii": "revalidated"} and len(loop.requests) == 2
 
 
+def test_a_slug_the_creator_page_does_not_serve_is_never_posted():
+    loop = Loop(ok)
+    loop.rows = [("Ankit Testing", NOW), ("-x", NOW), ("a" * 65, NOW), ("ok-1", NOW)]
+    assert asyncio.run(loop.run_once()) == {"ok-1": "revalidated"} and len(loop.requests) == 1
+
+
 def test_a_failure_is_retried_on_the_next_passes_then_dropped_after_five_attempts():
     loop = Loop(lambda r: httpx.Response(503))
     loop.rows = [("sensei", NOW - timedelta(seconds=3))]

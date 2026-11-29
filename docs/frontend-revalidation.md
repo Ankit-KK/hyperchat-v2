@@ -38,11 +38,18 @@ Content-Type: application/json
   `HYPERCHAT_REVALIDATE_SECRET`. Never use a `NEXT_PUBLIC_` variable. Compare it in constant time
   (`crypto.timingSafeEqual` over equal-length buffers).
   - On a mismatch, or a missing header, answer `401` with no detail.
-- **Slug:** accept only `^[a-z0-9][a-z0-9_-]{0,63}$`. Anything else, or a body that isn't that JSON, gets `400`.
-- **Action:**
-  1. `revalidateTag("creator:" + slug)`. The creator page's fetches of `/public/streamers/{slug}`, `/pricing` and
-     `/goal`, and the Open Graph image, carry `next: { revalidate: 60, tags: ["creator:" + slug] }`.
-  2. Also `revalidatePath("/" + slug)`.
+- **Slug:** accept only `^[a-z0-9][a-z0-9_-]{0,63}$`, the creator page's own rule (`[slug]/creator.ts`). The
+  backend never posts another slug. Anything else, or a body that isn't that JSON, gets `400`.
+- **Action (a suggestion; verify against the installed Next.js 16 docs in `node_modules/next/dist/docs/`, as
+  `apps/web/AGENTS.md` asks):** expire the cached data of `/{slug}`, meaning the fetches of
+  `/public/streamers/{slug}`, `/pricing` and `/goal`, and the Open Graph image.
+  - Use `revalidatePath("/" + slug)`, and/or tag those fetches (`next: { revalidate: 60, tags: ["creator:" + slug] }`)
+    and expire the tag.
+  - Next.js 16 changed `revalidateTag` (it takes a cache-life profile), so check which call expires a
+    `next: { revalidate: 60 }` fetch at once under the root layout's `force-dynamic`. Test it the way the 60 s
+    caching was checked (frontend/README.md): `next start` against a stub API that counts calls.
+- **Path:** `/api/revalidate` reaches the Next.js app on the apex. `api` is a reserved creator slug
+  (`RESERVED_SLUGS`), it is not in the marketing rewrites, and the public zone serves the app's own routes.
 - **Answer:** `200 {"revalidated": true}`, for unknown slugs too. Revalidating a path that doesn't exist is harmless,
   and this way the answer doesn't reveal which slugs exist.
 - **Methods:** POST only. The answer is never cached. Send no redirect: the backend doesn't follow redirects and

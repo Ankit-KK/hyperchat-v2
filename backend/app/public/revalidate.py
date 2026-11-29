@@ -15,6 +15,7 @@ never logged; logs carry the slug and the status code only. Redirects are never 
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta
 
 import httpx
@@ -23,6 +24,8 @@ import psycopg
 log = logging.getLogger("hyperchat.revalidate")
 
 LOOKBACK = timedelta(minutes=10)
+# the slugs the creator page serves (frontend/apps/web/app/(public)/[slug]/creator.ts SLUG); another has no page
+PAGE_SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 MAX_ATTEMPTS = 5
 CHANGED = """
     SELECT s.streamer_slug AS slug, greatest(s.updated_at, max(t.updated_at)) AS changed_at, now() AS now
@@ -64,7 +67,7 @@ class Revalidator:
         changed, now = await self._changed()
         out = {}
         for slug, at in sorted(changed, key=lambda c: c[1]):
-            if self.posted.get(slug) is not None and at <= self.posted[slug]:
+            if (self.posted.get(slug) is not None and at <= self.posted[slug]) or not PAGE_SLUG.fullmatch(slug):
                 continue
             status = await self._post(slug)
             if status is not None and 200 <= status < 300:
