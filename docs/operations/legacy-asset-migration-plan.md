@@ -66,7 +66,7 @@ creator-assets/<streamer uuid>/<logo|background>/<sha256 hex of the bytes>.<jpg|
 - **Consistent with `WRITABLE_KEY`**: the store refuses writes outside its patterns today, so the copy step cannot
   use `R2Store` until a later PR adds `CREATOR_ASSET_KEY =
   ^creator-assets/<uuid>/(logo|background)/[0-9a-f]{64}\.(jpg|png|webp|gif)$` to `WRITABLE_KEY` (and a matching
-  `head_` check). That PR comes with O-4, not before, and not before 2026-12-01 (migration freeze, section 3). The daily cleanup lists only `voice-messages/` and
+  `head_` check). That PR comes with O-4, not before. The daily cleanup lists only `voice-messages/` and
   `donation-media/`, so it never sees these objects.
 - Extension from the legacy file name, lower-cased (`.jpeg` becomes `.jpg`); the content type written to R2 is the
   **sniffed** type (`backend/app/uploads/media.py`, `sniff_image`), and a mismatch between extension and bytes stops
@@ -101,10 +101,9 @@ public.streamer_asset_migrations (
 Grants: SELECT to `hyperchat_readonly`; INSERT/UPDATE only to the role of O-7; the API roles get nothing (the API
 never reads it). `ON DELETE RESTRICT`: a creator with a migration record is not deleted by accident. The migration
 file (`database/migrations/versions/00xx_streamer_asset_migrations.py`) is written in the O-4 PR.
-**Migration freeze:** no migration, this audit table included, can merge or apply before 2026-12-01.
-`backend/app/payments/verify.py` pins `EXPECTED_HEADS` to `0034` / `0035` and is frozen during the PAY-15 soak. The O-4 PR
-therefore lands after the soak and after a separate PR that widens the verifier pins. Once applied, the previous release
-ignores the table.
+`backend/app/payments/verify.py` accepts every head registered in its `HEAD_DELTAS` (0034-0051 today; `EXPECTED_HEADS`
+is derived from it), so no separate verifier PR is needed: the O-4 PR registers its own head there (a `no_payment_delta`
+entry) in the same PR. Once applied, the previous release ignores the table.
 
 ## 4. Copy procedure (per creator, DEV first, then production; every window approved)
 

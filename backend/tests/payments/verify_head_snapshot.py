@@ -114,8 +114,9 @@ def pristine(snap: dict, version: int) -> dict:
     runtime = RUNTIME_ROLES  # schema USAGE: 0007 RUNTIME and later runtime roles (SCHEMA_ACL_BASELINE)
     return {
         "roles": roles, "members": members, "database_owner": OWNER,
-        "relations": [{"rel": r, "kind": "r", "owner": OWNER, "rls": False, "force_rls": False, "policy": False}
-                      for r in snap["read_relations"]],
+        # 0029 creates payment_integrity_current as a view (a pre-6a-2.12 verifier ignores the kind)
+        "relations": [{"rel": r, "kind": "v" if r == "payment_integrity_current" else "r", "owner": OWNER,
+                       "rls": False, "force_rls": False, "policy": False} for r in snap["read_relations"]],
         "schema_owner": "pg_database_owner",
         "table_rights": rights, "column_rights": [], "function_rights": fn_rights,
         "schema_create": [{"role": OWNER}, {"role": "postgres"}, {"role": "pg_database_owner"}],

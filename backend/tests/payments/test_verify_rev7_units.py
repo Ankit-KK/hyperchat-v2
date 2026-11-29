@@ -1043,8 +1043,8 @@ def pristine(version=170000):
             for n, gs in FN_ACL_BASELINE.items() for g in gs]
     return {
         "roles": roles, "members": members, "database_owner": OWNER,
-        "relations": [{"rel": r, "kind": "r", "owner": OWNER, "rls": False, "force_rls": False, "policy": False}
-                      for r in verify.READ_RELATIONS],
+        "relations": [{"rel": r, "kind": "v" if r == "payment_integrity_current" else "r", "owner": OWNER,
+                       "rls": False, "force_rls": False, "policy": False} for r in verify.READ_RELATIONS],
         "schema_owner": "pg_database_owner",
         "table_rights": rights, "column_rights": [], "function_rights": fn_rights,
         "schema_create": [{"role": OWNER}, {"role": "postgres"}, {"role": "pg_database_owner"}],

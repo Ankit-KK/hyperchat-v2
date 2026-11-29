@@ -863,6 +863,26 @@ def test_i10_a_rewrite_rule_on_a_scoped_table_is_structural(vdb, rel, rule, ddl)
     assert len(hits) == 1 and hits[0]["entity_kind"] == "rule" and hits[0]["entity_id"] == f"{rel}.{rule}", hits
 
 
+def test_i10_a_same_named_view_in_place_of_a_scoped_table_is_structural(vdb):
+    """6a-2.12 (run-7): the owner renames a scoped table and puts a same-named view, owned by the same role, in its
+    place. Ownership and the rules check pass (the view's only rule is its own "_RETURN"); its kind does not."""
+    rel = "payment_webhook_events"
+    before = vdb.verify()
+    assert not [f for f in found(before, "I10") if f["detail"]["problem"].startswith("relation_kind:")]
+    with vdb.owner() as c:
+        c.execute(f"ALTER TABLE public.{rel} RENAME TO {rel}_vfy_old")
+        c.execute(f"CREATE VIEW public.{rel} AS SELECT * FROM public.{rel}_vfy_old")
+        c.execute(f"GRANT SELECT ON public.{rel} TO hyperchat_readonly")
+    assert vdb.one(f"SELECT relkind::text FROM pg_class WHERE oid = 'public.{rel}'::regclass") == "v"
+    report = vdb.verify()
+    assert report["status"] != "refused", report.get("reason")
+    hits = found(report, "I10", "structural", f"relation_kind:{rel}")
+    assert len(hits) == 1 and hits[0]["entity_kind"] == "relation" and hits[0]["entity_id"] == rel, hits
+    assert hits[0]["detail"]["relkind"] == "v", hits
+    assert not found(report, "I10", problem=f"ownership:{rel}")
+    assert not [f for f in found(report, "I10") if f["detail"]["problem"].startswith(f"unexpected_rule:{rel}:")]
+
+
 def test_nv6_4_public_shadows_of_catalog_functions_and_operators_change_no_verdict(vdb):
     """NV6-4: objects in public that would win name resolution under the inherited search_path (an exact-match
     oid = integer operator, visible on the default path; a has_table_privilege(text, oid, text) that wins on a
