@@ -146,6 +146,9 @@ alone decides which creators exist: it answers 404 for unknown and non-active on
 if either call fails the page renders without that section. Images load only from absolute https URLs. A legacy
 `/assets/...` path (now the website's bundle folder) or a missing image gets a placeholder.
 
+On-demand revalidation (G7, PDP v2.0 §5.6): the backend worker posts a changed creator's slug to a revalidate route
+so the page does not wait out the 60 s. The route is not built yet; its contract is `docs/frontend-revalidation.md`.
+
 The creator's colour (`brand_color`) is decoration only (rings, the goal bar, the Open Graph image border), never
 text, and it must stay on the warm palette: `accentColor` in `[slug]/creator.ts` keeps near-greys (chroma under
 15%) and colours within 45° of hue of copper (hue 28°, so 343° to 73°: crimson and reds, oranges, ambers, browns,

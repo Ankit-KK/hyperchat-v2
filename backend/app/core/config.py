@@ -348,6 +348,38 @@ class Settings(BaseSettings):
     alert_discord_channel_id: str | None = None
     alert_poll_seconds: float = Field(30.0, ge=5, le=3600)  # the worker's alert loop interval (and retry backoff base)
 
+    # G7 (PDP v2.0 section 5.6): the worker asks the Next.js app to revalidate a creator's page when its data changes
+    # (app.public.revalidate, docs/frontend-revalidation.md). Off unless both are set. The URL is the frontend's
+    # revalidate route (https, or http on localhost for development); the secret (32+ characters) is shared with the
+    # frontend only and never logged.
+    frontend_revalidate_url: str = ""
+    frontend_revalidate_secret: SecretStr | None = None
+    frontend_revalidate_poll_seconds: float = Field(10.0, ge=1, le=300)
+
+    @field_validator("frontend_revalidate_url")
+    @classmethod
+    def _revalidate_url(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            return ""
+        parts = urlsplit(value)
+        local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
+        if not (parts.scheme == "https" or local) or not parts.hostname or parts.username or parts.password                 or parts.query or parts.fragment:
+            raise ValueError("HYPERCHAT_FRONTEND_REVALIDATE_URL must be an https URL (http only on localhost), "
+                             "without credentials, query or fragment")
+        return value
+
+    @field_validator("frontend_revalidate_secret")
+    @classmethod
+    def _revalidate_secret(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and value.get_secret_value().strip() and len(value.get_secret_value().strip()) < 32:
+            raise ValueError("HYPERCHAT_FRONTEND_REVALIDATE_SECRET must be at least 32 characters")
+        return value
+
+    @property
+    def frontend_revalidate_configured(self) -> bool:
+        return bool(self.frontend_revalidate_url and _secret_value(self.frontend_revalidate_secret))
+
     @field_validator("alert_discord_channel_id")
     @classmethod
     def _alert_channel(cls, value: str | None) -> str | None:

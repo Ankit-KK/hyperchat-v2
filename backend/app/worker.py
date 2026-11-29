@@ -9,7 +9,9 @@ With HYPERCHAT_AUTO_INVITE_ENABLED=true and the `onboarding` email category acti
 approved creator applicants (app.onboarding.auto_invite, docs/onboarding.md). With the lifecycle role configured, a
 fifth loop activates creators that meet every onboarding condition, only while the database's operator switch is on
 (app.onboarding.auto_activate, migration 0042). With HYPERCHAT_EXCHANGE_RATES_ENABLED=true a sixth loop fetches the
-ECB's daily exchange rates (app.public.exchange_rates, migration 0050).
+ECB's daily exchange rates (app.public.exchange_rates, migration 0050). With HYPERCHAT_FRONTEND_REVALIDATE_URL and
+_SECRET set, a seventh loop asks the Next.js app to revalidate the pages of creators that changed (G7,
+app.public.revalidate).
 Paid providers are only constructed when HYPERCHAT_AUDIO_PROVIDERS_ENABLED=true and their key is set (D7);
 otherwise donation audio resolves to the silent fallback and transcription jobs fail as unavailable.
 SIGTERM/SIGINT stop it gracefully (see app.jobs.runner). Logs carry names and reason codes only.
@@ -40,6 +42,7 @@ from app.onboarding.auto_activate import AutoActivator
 from app.onboarding.auto_invite import AutoInviter
 from app.payments.accounts import PaymentAccounts
 from app.public.exchange_rates import RatesUpdater
+from app.public.revalidate import Revalidator
 from app.realtime.outbox import OutboxQueue
 from app.realtime.payloads import Renderer, RealtimeRepository
 from app.realtime.publisher import OutboxPublisher
@@ -133,6 +136,16 @@ def build_rates_updater(settings: Settings, connection_factory) -> RatesUpdater 
                         poll_seconds=settings.exchange_rates_poll_seconds)
 
 
+def build_revalidator(settings: Settings, connection_factory) -> Revalidator | None:
+    """The frontend revalidation loop (G7), or None while it is not configured."""
+    if not settings.frontend_revalidate_configured:
+        return None
+    client = httpx.AsyncClient(timeout=5.0, headers={"User-Agent": "HyperChat-revalidate/1.0"})
+    return Revalidator(connection_factory, client, url=settings.frontend_revalidate_url,
+                       secret=settings.frontend_revalidate_secret.get_secret_value().strip(),
+                       poll_seconds=settings.frontend_revalidate_poll_seconds)
+
+
 def build_publisher(settings: Settings, connection_factory) -> OutboxPublisher:
     silence_url = f"{settings.r2_public_base}/{SILENCE_KEY}" if settings.r2_public_base else None  # Phase 10
     return OutboxPublisher(OutboxQueue(connection_factory),
@@ -180,18 +193,21 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
                                                     "auto_activation_loop": activator is not None})
         rates = build_rates_updater(settings, db.connection)
         log.info("exchange rates configuration", extra={"exchange_rates_enabled": rates is not None})
+        revalidator = build_revalidator(settings, db.connection)
+        log.info("frontend revalidation configuration", extra={"revalidation_enabled": revalidator is not None})
         try:
             await asyncio.gather(
                 Worker(JobQueue(db.connection), handlers, concurrency=settings.worker_concurrency,
                        on_failure=Alerts(db.connection).job_failed).run(stop),
                 publisher.run(stop), build_notifier(settings, db.connection).run(stop),
                 *([inviter.run(stop)] if inviter else []), *([activator.run(stop)] if activator else []),
-                *([rates.run(stop)] if rates else []))
+                *([rates.run(stop)] if rates else []), *([revalidator.run(stop)] if revalidator else []))
         finally:
             if inviter is not None:
                 await inviter.sender.aclose()
-            if rates is not None:
-                await rates.client.aclose()
+            for loop_client in (rates, revalidator):
+                if loop_client is not None:
+                    await loop_client.client.aclose()
     finally:
         await db.close()
     return 0
