@@ -15,6 +15,7 @@ import pytest
 
 from app.dashboard.repository import DashboardRepository
 from app.payments import accounting, figures, rules
+from app.public.exchange_rates import BUILT_IN
 from app.public.pricing import EXCHANGE_RATES_TO_INR
 from app.public.repository import PublicRepository
 from app.realtime.outbox import Event
@@ -22,6 +23,8 @@ from app.realtime.payloads import RealtimeRepository, Renderer
 from tests.integration import db, fixture_db, make_donation, requires_db, update_streamer
 from tests.jobs.test_jobs_db import factory, run
 from tests.payments.test_accounting_db import _apply, _creator, _evidence, _ref, _settle, _total
+
+R = BUILT_IN.to_inr  # the built-in rates (migration 0050: the first-boot value before any fetch)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]  # 0034 state active
 WINDOW = (datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC))
@@ -32,7 +35,7 @@ WINDOW = (datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC))
 def _v2(sid: str, amount="100", *, currency="INR", moderation="approved", at=None, name="Fan") -> tuple[str, str]:
     """A V2 checkout donation (provenance as checkout writes it), paid as the payment path does."""
     amount = Decimal(amount)
-    did = make_donation(sid, rules.to_inr(amount, currency), payment="pending", moderation="pending", name=name,
+    did = make_donation(sid, rules.to_inr(amount, R[currency]), payment="pending", moderation="pending", name=name,
                         currency=currency, amount=amount, at=at)
     with fixture_db() as conn:
         conn.execute("UPDATE public.donations SET payment_account = 'primary', provider_order_id = %s WHERE id = %s",
@@ -89,7 +92,7 @@ def test_the_sql_reversal_equals_the_python_reference_in_every_currency(currency
                                                                                            rounding="ROUND_DOWN")
     with db() as conn:
         for amount in (*(Decimal(a) for a in AMOUNTS), cap):
-            inr = rules.to_inr(amount, currency)
+            inr = rules.to_inr(amount, R[currency])
             captured = rules.subunits(amount)
             for applied in sorted({0, 1, captured // 3, captured // 2, captured - 1, captured, 7, 33333} - {-1}):
                 applied = min(applied, captured)
@@ -133,7 +136,7 @@ def test_a_refund_reduces_goal_revenue_and_csv_by_the_same_rounded_amount(curren
     sid = _creator()
     _goal_active(sid)
     did, pid = _v2(sid, amount, currency=currency)
-    gross = rules.to_inr(Decimal(amount), currency)
+    gross = rules.to_inr(Decimal(amount), R[currency])
     before = (_goal(sid), _stats(sid)["total_donations"])
     assert _refund(did, pid, refund, currency=currency) == "evaluation"
     rev = Decimal(reversed_inr)

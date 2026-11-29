@@ -8,7 +8,8 @@ delivers operator alerts to Discord (app.alerts, docs/alerting.md); failed jobs 
 With HYPERCHAT_AUTO_INVITE_ENABLED=true and the `onboarding` email category active, a fourth loop invites
 approved creator applicants (app.onboarding.auto_invite, docs/onboarding.md). With the lifecycle role configured, a
 fifth loop activates creators that meet every onboarding condition, only while the database's operator switch is on
-(app.onboarding.auto_activate, migration 0042).
+(app.onboarding.auto_activate, migration 0042). With HYPERCHAT_EXCHANGE_RATES_ENABLED=true a sixth loop fetches the
+ECB's daily exchange rates (app.public.exchange_rates, migration 0050).
 Paid providers are only constructed when HYPERCHAT_AUDIO_PROVIDERS_ENABLED=true and their key is set (D7);
 otherwise donation audio resolves to the silent fallback and transcription jobs fail as unavailable.
 SIGTERM/SIGINT stop it gracefully (see app.jobs.runner). Logs carry names and reason codes only.
@@ -17,6 +18,8 @@ SIGTERM/SIGINT stop it gracefully (see app.jobs.runner). Logs carry names and re
 import asyncio
 import logging
 import signal
+
+import httpx
 
 from app.admin.applications import ApplicationRepository
 from app.alerts import AlertNotifier, Alerts
@@ -36,6 +39,7 @@ from app.jobs.runner import Worker
 from app.onboarding.auto_activate import AutoActivator
 from app.onboarding.auto_invite import AutoInviter
 from app.payments.accounts import PaymentAccounts
+from app.public.exchange_rates import RatesUpdater
 from app.realtime.outbox import OutboxQueue
 from app.realtime.payloads import Renderer, RealtimeRepository
 from app.realtime.publisher import OutboxPublisher
@@ -120,6 +124,15 @@ def build_notifier(settings: Settings, connection_factory) -> AlertNotifier:
                          interval=settings.alert_poll_seconds)
 
 
+def build_rates_updater(settings: Settings, connection_factory) -> RatesUpdater | None:
+    """The daily exchange-rate loop (migration 0050), or None while it is off."""
+    if not settings.exchange_rates_enabled:
+        return None
+    client = httpx.AsyncClient(timeout=15.0, headers={"User-Agent": "HyperChat-exchange-rates/1.0"})
+    return RatesUpdater(connection_factory, Alerts(connection_factory), client,
+                        poll_seconds=settings.exchange_rates_poll_seconds)
+
+
 def build_publisher(settings: Settings, connection_factory) -> OutboxPublisher:
     silence_url = f"{settings.r2_public_base}/{SILENCE_KEY}" if settings.r2_public_base else None  # Phase 10
     return OutboxPublisher(OutboxQueue(connection_factory),
@@ -165,15 +178,20 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
         activator = build_auto_activator(settings, db.connection)
         log.info("onboarding configuration", extra={"auto_invite_enabled": inviter is not None,
                                                     "auto_activation_loop": activator is not None})
+        rates = build_rates_updater(settings, db.connection)
+        log.info("exchange rates configuration", extra={"exchange_rates_enabled": rates is not None})
         try:
             await asyncio.gather(
                 Worker(JobQueue(db.connection), handlers, concurrency=settings.worker_concurrency,
                        on_failure=Alerts(db.connection).job_failed).run(stop),
                 publisher.run(stop), build_notifier(settings, db.connection).run(stop),
-                *([inviter.run(stop)] if inviter else []), *([activator.run(stop)] if activator else []))
+                *([inviter.run(stop)] if inviter else []), *([activator.run(stop)] if activator else []),
+                *([rates.run(stop)] if rates else []))
         finally:
             if inviter is not None:
                 await inviter.sender.aclose()
+            if rates is not None:
+                await rates.client.aclose()
     finally:
         await db.close()
     return 0

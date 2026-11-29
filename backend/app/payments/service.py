@@ -97,7 +97,10 @@ class PaymentService:
         except pricing.UnsupportedCurrency:
             raise rules.bad_request("Unsupported currency", "unsupported_currency") from None
         name = rules.donor_name(body.name)
-        amount, amount_inr = rules.checked_amount(body.amount, currency)
+        # migration 0050: one read of the newest rates prices this whole checkout, and the donation keeps that rate
+        rates = await self.public.repo.exchange_rates()
+        rate = rates.to_inr[currency]
+        amount, amount_inr = rules.checked_amount(body.amount, rate)
         if body.ai_prompt is not None and body.ai_kind is None:
             raise rules.bad_request("An AI prompt needs ai_kind (sfx or music)", "ai_kind_required")
         attached = [k for k, v in (("voice", body.voice_message_url), ("hypersound", body.hypersound_url),
@@ -105,7 +108,7 @@ class PaymentService:
         if len(attached) > 1:
             raise rules.bad_request("Only one attachment per donation", "too_many_attachments")
         kind = attached[0] if attached else "text"
-        rules.check_minimum(creator, kind, amount, currency)
+        rules.check_minimum(creator, kind, amount, currency, rates.to_inr)
         message = rules.sanitize(body.message)  # None for an empty one: stored NULL, never ''
         if message is not None and kind not in rules.MESSAGE_MODES:  # owner 2026-11-28 (and the 0046 CHECK)
             raise rules.bad_request("Only a text donation carries a message", "message_not_allowed")
@@ -143,7 +146,7 @@ class PaymentService:
                 "hypersound_url": attachment.get("hypersound_url"), "media_url": attachment.get("media_url"),
                 "media_type": attachment.get("media_type"), "ai_kind": attachment.get("ai_kind"),
                 "ai_prompt": attachment.get("ai_prompt"), "ai_seconds": attachment.get("ai_seconds"),
-                "status_token_hash": token_hash})
+                "status_token_hash": token_hash, "exchange_rate_inr": rate, "exchange_rate_id": rates.id})
         except psycopg.Error as exc:
             if exc.sqlstate != INELIGIBLE:
                 raise

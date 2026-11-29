@@ -109,11 +109,12 @@ class PaymentRepository:
                 INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id,
                     payment_account, donor_name, amount, currency, amount_inr, message, payment_status,
                     moderation_status, voice_message_url, hypersound_url, media_url, media_type,
-                    ai_kind, ai_prompt, ai_seconds, status_token_hash)
+                    ai_kind, ai_prompt, ai_seconds, status_token_hash, exchange_rate_inr, exchange_rate_id)
                 VALUES (%(streamer_id)s, %(order_id)s, 'razorpay', %(provider_order_id)s, %(payment_account)s,
                     %(donor_name)s, %(amount)s, %(currency)s, %(amount_inr)s, %(message)s, 'pending', 'pending',
                     %(voice_message_url)s, %(hypersound_url)s, %(media_url)s, %(media_type)s,
-                    %(ai_kind)s, %(ai_prompt)s, %(ai_seconds)s, %(status_token_hash)s)
+                    %(ai_kind)s, %(ai_prompt)s, %(ai_seconds)s, %(status_token_hash)s, %(exchange_rate_inr)s,
+                    %(exchange_rate_id)s)
                 RETURNING id::text AS id
             """, row)
             donation_id = (await cur.fetchone())["id"]

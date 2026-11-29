@@ -8,7 +8,10 @@ from pathlib import Path
 import pytest
 
 from app.public import models, pricing, soundboard
+from app.public.exchange_rates import BUILT_IN
 from app.public.service import TTLCache
+
+R = BUILT_IN.to_inr  # the built-in rates (migration 0050: the first-boot value before any fetch)
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -46,13 +49,13 @@ def test_legacy_table_is_unchanged():
     ({"ai_sfx_min_amount_inr": Decimal("10"), "ai_music_min_amount_inr": Decimal("100")}, (50.0, 150.0)),  # floor wins
 ])
 def test_ai_minimums_are_the_floor_or_the_creators_own(own, expected):  # migration 0047
-    m = pricing.minimums({**STREAMER, **own}, "INR")
+    m = pricing.minimums({**STREAMER, **own}, "INR", R)
     assert (m["min_ai_sfx"], m["min_ai_music"]) == expected
     assert pricing.PLATFORM_FLOORS_INR["ai_sfx"] == 50 and pricing.PLATFORM_FLOORS_INR["ai_music"] == 150
 
 
 def test_minimums_floors_and_inr_rounding():
-    assert pricing.minimums(STREAMER, "INR") == {
+    assert pricing.minimums(STREAMER, "INR", R) == {
         "min_text": 40.0,        # floor 40 (Phase 7 D3), creator unset
         "min_tts": 80.0,         # max(40, 75) = 75 -> next 10
         "min_voice": 150.0,      # floor 0, creator 150
@@ -70,24 +73,24 @@ def test_minimums_floors_and_inr_rounding():
     ("PHP", 27.0, 50.0), # 40/1.5=26.67 -> 27.0 ; 75/1.5=50 -> 50.0
 ])
 def test_conversion_rounding_matches_legacy(currency, expected_text, expected_tts):
-    m = pricing.minimums(STREAMER, currency)
+    m = pricing.minimums(STREAMER, currency, R)
     assert (m["min_text"], m["min_tts"]) == (expected_text, expected_tts)
 
 
 def test_message_char_tiers_conversion_and_malformed_entries():
     raw = [{"min_amount": 50, "max_chars": 100}, {"min_amount": 151, "max_chars": 200},
            {"min_amount": "x", "max_chars": 5}, {"min_amount": True, "max_chars": 5}, "junk", {"max_chars": 9}]
-    assert pricing.message_char_tiers(raw, "INR") == [{"min_amount": 50.0, "max_chars": 100},
+    assert pricing.message_char_tiers(raw, "INR", R) == [{"min_amount": 50.0, "max_chars": 100},
                                                      {"min_amount": 160.0, "max_chars": 200}]
-    assert pricing.message_char_tiers(None, "INR") is None
-    assert pricing.message_char_tiers({"not": "a list"}, "INR") is None
+    assert pricing.message_char_tiers(None, "INR", R) is None
+    assert pricing.message_char_tiers({"not": "a list"}, "INR", R) is None
 
 
 def test_voice_tier_fallback_order():
     own, platform = [(0, 10), (200, 20)], [(0, 8), (150, 12)]
-    assert pricing.voice_tiers(own, platform, "INR")[1] == {"min_amount": 200.0, "max_duration_seconds": 20}
-    assert pricing.voice_tiers([], platform, "INR")[1] == {"min_amount": 150.0, "max_duration_seconds": 12}
-    assert pricing.voice_tiers([], [], "INR") == [{"min_amount": 0.0, "max_duration_seconds": 8},
+    assert pricing.voice_tiers(own, platform, "INR", R)[1] == {"min_amount": 200.0, "max_duration_seconds": 20}
+    assert pricing.voice_tiers([], platform, "INR", R)[1] == {"min_amount": 150.0, "max_duration_seconds": 12}
+    assert pricing.voice_tiers([], [], "INR", R) == [{"min_amount": 0.0, "max_duration_seconds": 8},
                                                 {"min_amount": 150.0, "max_duration_seconds": 12},
                                                 {"min_amount": 300.0, "max_duration_seconds": 15}]
 

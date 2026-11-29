@@ -29,7 +29,12 @@ Checks, in order:
 1. **Creator**: active creator (404 as the public API).
 2. **Currency**: one of INR, USD, EUR, GBP, AED, AUD, CAD, PHP.
 3. **Name**: required, no emoji (Unicode `Extended_Pictographic`). Sanitised as legacy did (HTML stripped, `javascript:`/`vbscript:`/`data:` removed, `& < > " '` entity-encoded) and cut to 100 characters.
-4. **Amount**: positive, at most 2 decimals, at most ₹5,00,000 in INR at the fixed rates.
+4. **Amount**: positive, at most 2 decimals, at most ₹5,00,000 in INR at the current exchange rates (one read of
+   the newest stored rates prices the whole checkout; see "Exchange rates" below). The donation keeps that rate:
+   `exchange_rate_inr` (INR per unit, 1 for INR) and `exchange_rate_id` (the `exchange_rates` row; NULL = the built-in
+   table, before the first fetch); `amount_inr = round(amount × exchange_rate_inr, 2)`, half up (the database CHECK
+   `donations_exchange_rate_snapshot`). Razorpay charges the donor's own currency; every total, goal, leaderboard and
+   PAY-15 credit reads `amount_inr`.
 5. **Attachments**: at most one of voice / hypersound / media / an AI request (D8; `ai_kind` `sfx` or `music`, migration 0047). `ai_prompt` without `ai_kind` is 400 `ai_kind_required`.
 6. **Minimum**: the one the pricing page shows (`GET …/{slug}/pricing`) for the donation's kind (text, voice, hypersound, media, AI sound effect, AI music), in the donor's currency. The text floor is ₹40 (D3); the AI floors are ₹50 (sound effect) and ₹150 (music), raised by the creator's own minimum.
 7. **Message**: sanitised like the name, cut to 500 characters. Its length must fit the creator's `message_char_tiers` tier for the amount in INR. **Only a text donation carries one** (owner 2026-11-28, migration 0046): with a voice message, media or a HyperSound a message is 400 `Only a text donation carries a message`; one that sanitises to nothing is no message (stored NULL). The database's `donations_attachment_without_message` CHECK refuses such a row too.
@@ -505,6 +510,33 @@ applied reversal through `app/payments/figures.py`: per donation `reversed_inr` 
 `amount_inr`, rounded down to the paisa (exact integer division), and `net_inr = amount_inr − reversed_inr`; sums are
 of per-donation values. The leaderboard reads donor totals, which the credit writer already reduces. With no
 reversal (the switch off), every figure equals the gross figure exactly.
+
+## Exchange rates (migration 0050, owner 2026-11-29)
+
+- **Source:** the European Central Bank's daily reference rates through Frankfurter, fetched by the worker
+  (`app.public.exchange_rates`) with `GET https://api.frankfurter.dev/v2/rates?base=EUR&quotes=INR,USD,GBP,AUD,CAD,PHP&providers=ecb`
+  (docs: https://frankfurter.dev/docs/; `providers=ecb` because v2 blends many providers by default; the old
+  `api.frankfurter.app` host redirects to the deprecated v1 API, so redirects are never followed). INR per unit of a
+  currency = EUR→INR / EUR→currency, 6 decimals. **AED** is not an ECB currency: USD's rate / 3.6725 (the fixed peg).
+- **When:** with `HYPERCHAT_EXCHANGE_RATES_ENABLED=true` the worker checks every `HYPERCHAT_EXCHANGE_RATES_POLL_SECONDS`
+  (3600) and fetches when the newest row was fetched 24 h ago or more (so a failure retries the next hour). Every
+  successful fetch adds a row, even on a weekend when the ECB date is unchanged.
+- **Refused fetches** (alert `exchange_rates_rejected`, once until the next good fetch): not exactly the six quotes
+  with base EUR and one date, a missing / non-positive / non-numeric rate, or a move of **25 % or more** in any
+  currency against the newest row (before the first fetch: against the built-in table). The database function
+  `exchange_rates_record` refuses the same move; it is the runtime roles' only write (the table is append-only for
+  them).
+- **Source down:** the last good rates stay in use and donations go on. Once the newest row was **fetched** more than
+  3 days ago (fetch time, not the ECB date) the worker records `exchange_rates_stale`, once until a fetch succeeds.
+- **Before the first fetch** (an empty table) the built-in table `app.public.pricing.EXCHANGE_RATES_TO_INR` prices.
+- **A real move of 25 % or more** (the fetch keeps being refused): the owner enters the new rates after checking them
+  against https://www.ecb.europa.eu, as `hyperchat_owner` (the migration role with `SET ROLE hyperchat_owner`):
+  ```sql
+  INSERT INTO public.exchange_rates (rate_date, source, usd, eur, gbp, aed, aud, cad, php)
+  VALUES ('<ECB date>', 'owner_override', <INR per USD>, <EUR>, <GBP>, <USD / 3.6725>, <AUD>, <CAD>, <PHP>);
+  ```
+  The next daily fetch is then compared with this row.
+- **Read the current rates:** `SELECT * FROM public.exchange_rates ORDER BY id DESC LIMIT 1` (as `hyperchat_readonly`).
 
 ## Configuration (`/etc/hyperchat/api.env`, names only; see `deploy/api.env.example`)
 `HYPERCHAT_RAZORPAY_PRIMARY_{KEY_ID,KEY_SECRET,WEBHOOK_SECRET}`. `HYPERCHAT_PAYMENT_ACCOUNTING_ENABLED` stays unset

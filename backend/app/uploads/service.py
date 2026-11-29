@@ -89,7 +89,7 @@ class PublicCreators:
     async def max_voice_seconds(self, creator: Creator) -> float:
         """Longest voice message any price tier allows (the amount is only known at payment, Phase 7)."""
         own, platform = await self.public.repo.voice_tiers(creator.id)
-        return float(max(t["max_duration_seconds"] for t in pricing.voice_tiers(own, platform, "INR")))
+        return float(max(t["max_duration_seconds"] for t in pricing.voice_tiers(own, platform, "INR", pricing.INR_ONLY)))
 
 
 @dataclass(frozen=True)

@@ -13,6 +13,8 @@ from datetime import datetime
 from psycopg.rows import dict_row
 
 from app.payments import figures
+from app.public import exchange_rates
+from app.public.exchange_rates import Rates
 from app.soundboard import terms
 
 # soundboard_enabled means the Custom Soundboard is USABLE (eligible AND current terms accepted, D3), not the raw flag.
@@ -73,6 +75,11 @@ class PublicRepository:
 
     async def enforcement_state(self) -> str:
         return (await self._all("SELECT state FROM public.kyc_enforcement"))[0]["state"]
+
+    async def exchange_rates(self) -> Rates:
+        """The newest stored exchange rates (migration 0050), or the built-in table before the first fetch."""
+        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+            return await exchange_rates.latest(cur)
 
     async def voice_tiers(self, streamer_id: str) -> tuple[list[tuple], list[tuple]]:
         own = await self._all("SELECT min_amount_inr, max_duration_seconds FROM public.streamer_voice_tiers "
