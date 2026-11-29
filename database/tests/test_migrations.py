@@ -700,10 +700,11 @@ def _stepup_guards() -> tuple[int, int]:
 
 
 def _api_role_privileges() -> set:
-    """Every table and function privilege the runtime roles hold in public (0027 must grant none)."""
+    """Every table and function privilege the runtime roles hold in public (0027 must grant none). The UNION's column
+    is text: relname is `name` (63 bytes), which would truncate a long function signature such as 0050's."""
     with _owner() as conn:
         return set(conn.execute("""
-            SELECT r.rolname, c.relname, p.priv FROM pg_class c CROSS JOIN pg_roles r
+            SELECT r.rolname::text, c.relname::text, p.priv FROM pg_class c CROSS JOIN pg_roles r
             CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) AS p(priv)
             WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND r.rolname LIKE 'hyperchat\\_%%'
               AND r.rolname NOT IN ('hyperchat_owner', 'hyperchat_migrator') AND has_table_privilege(r.oid, c.oid, p.priv)
