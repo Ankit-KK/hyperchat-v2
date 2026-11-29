@@ -2304,7 +2304,8 @@ export interface paths {
          *     Security audit F5: the public answer is only the status and the database reachability. Release, environment
          *     and database label are for the deploy checks on the server itself (curl --unix-socket /run/<unit>.sock
          *     http://localhost/health). Only nginx and root can open that socket (app.core.proxy): a request nginx forwards
-         *     carries the address nginx appended, so a forged header cannot make it look local.
+         *     carries the address nginx appended, so a forged header cannot make it look local, and it is never local at all,
+         *     even when that address is 127.0.0.1 (a client on this machine connecting to nginx, run-6 NV6-1).
          */
         get: operations["health_health_get"];
         put?: never;
