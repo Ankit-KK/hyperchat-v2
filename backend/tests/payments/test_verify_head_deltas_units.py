@@ -351,6 +351,39 @@ def test_an_early_role_is_tolerated_but_checked_and_its_absence_is_flagged_from_
     assert found(granted, "9997", version, admins=frozenset({PAYREC})) == [f"donations_write:UPDATE:{PAYREC}"]
 
 
+def test_a_registered_roles_login_and_inherit_are_its_own(monkeypatch):
+    """A role registered NOLOGIN / INHERIT is judged by its entry, not by the owner-only NOLOGIN rule."""
+    monkeypatch.setitem(verify.HEAD_DELTAS, "9999", _delta("fixture", roles={PAYREC: {"login": False,
+                                                                                         "inherit": True}}))
+    cat = at("9999")
+    assert [r for r in cat["roles"] if r["name"] == PAYREC][0]["login"] is False and found(cat, "9999") == []
+    for attr, code in (("login", "role_attribute:rolcanlogin"), ("inherit", "role_attribute:rolinherit")):
+        flipped = at("9999")
+        [r.update({attr: not r[attr]}) for r in flipped["roles"] if r["name"] == PAYREC]
+        assert found(flipped, "9999") == [code]
+
+
+def test_a_column_acl_on_a_newly_scoped_relation_is_compared_from_its_head(heads):
+    cat = with_secrets(at("9998"))
+    cat["column_acl"].append({"rel": SECRETS, "col": "secret", "grantee": "hyperchat_app", "privilege": "SELECT",
+                              "grantable": False})
+    assert found(cat, "9998") == [f"column_acl:{SECRETS}.secret:hyperchat_app:SELECT"]
+    early = with_secrets(at("9997"))
+    early["column_acl"] = cat["column_acl"]
+    assert found(early, "9997") == []  # before its head the relation is out of scope
+
+
+def test_a_marker_cannot_hide_a_new_key(monkeypatch):
+    """The registry's "empty" rule counts the new keys: a no_payment_delta marker with any of them fails."""
+    from tests.payments import test_verify_rev7_units as rev7
+    rev7.test_every_migration_from_0034_is_a_registered_head_in_order()
+    for key, value in (("roles", {PAYREC: {"login": True, "inherit": False}}), ("definers", frozenset({HMAC})),
+                       ("runtime_rights", {"payment_webhook_events": frozenset()})):
+        monkeypatch.setitem(verify.HEAD_DELTAS, "9999", {**verify.no_payment_delta("fixture"), key: value})
+        with pytest.raises(AssertionError):
+            rev7.test_every_migration_from_0034_is_a_registered_head_in_order()
+
+
 # ── item 8: N11 ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 def test_n11_the_dead_expected_triggers_constant_is_gone():
