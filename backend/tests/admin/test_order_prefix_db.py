@@ -47,12 +47,14 @@ def test_a_creator_without_a_prefix_gets_its_slugs_and_variants_stay_unique(app)
 
 
 def legacy(slug: str, prefix: str | None) -> str:
-    """A creator row as imported before 0049 (the guard off for this one row): any shape, or none."""
+    """A creator row as the cutover ETL loads one (every user trigger off for this one row, as
+    etl.rehearsal.prepare_target): any shape, or none. Only the guard off would leave 0027's deferred step-up insert
+    trigger pending, and ALTER TABLE refuses to run with pending trigger events."""
     with fixture_db() as conn, conn.transaction():
-        conn.execute("ALTER TABLE public.streamers DISABLE TRIGGER streamers_order_prefix_guard")
+        conn.execute("ALTER TABLE public.streamers DISABLE TRIGGER USER")
         sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, order_prefix) VALUES "
                            "(%s, 'Old', %s) RETURNING id::text", (slug, prefix)).fetchone()[0]
-        conn.execute("ALTER TABLE public.streamers ENABLE TRIGGER streamers_order_prefix_guard")
+        conn.execute("ALTER TABLE public.streamers ENABLE TRIGGER USER")
     return sid
 
 
