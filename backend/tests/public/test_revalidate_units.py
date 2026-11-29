@@ -116,3 +116,23 @@ def test_the_loop_needs_both_the_url_and_a_32_character_secret():
     with pytest.raises(ValidationError, match="at least 32"):
         Settings(frontend_revalidate_url=URL, frontend_revalidate_secret="short")
     assert SECRET not in repr(Settings(frontend_revalidate_url=URL, frontend_revalidate_secret=SECRET))
+
+
+def test_a_trickling_or_huge_answer_never_holds_the_loop(monkeypatch):
+    """Run-6 hardening: only the status is read (never the body), within one overall deadline."""
+    monkeypatch.setattr(rv, "DEADLINE_SECONDS", 0.2)
+
+    async def trickle():
+        while True:
+            await asyncio.sleep(0.05)
+            yield b" "
+
+    async def slow_headers(request):
+        await asyncio.sleep(5)
+        return httpx.Response(200)
+    loop = Loop(lambda r: httpx.Response(200, content=trickle()))
+    loop.rows = [("ankit", NOW)]
+    assert asyncio.run(loop.run_once()) == {"ankit": "revalidated"}  # 2xx is done; the body is never read
+    loop = Loop(slow_headers)
+    loop.rows = [("ankit", NOW)]
+    assert asyncio.run(loop.run_once()) == {"ankit": "retry"}

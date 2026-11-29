@@ -229,3 +229,27 @@ def test_v3_no_reset_link_goes_to_the_old_address_after_a_correction(app, monkey
     assert [m.to for m in sent[before:]] == [] and _open_links(uid, "password_reset_tokens") == 0
     assert state(uid) == (False, None)
     assert asyncio.run(auth.repo.create_reset_token(uid, new, "f" * 64, 30)) is True  # the current address still works
+
+
+@requires_db
+def test_an_imported_google_identity_with_another_address_proves_nothing_and_gets_a_link_not_a_session(app):
+    """Run-7 NV7-1: the 0051 gate on the Google path, under the lock. An imported, unproven account found by an
+    imported identity whose Google address differs is not proven by that sign-in: no session, a link to its own
+    address. The same address would prove it (test_google_with_the_same_address_verifies_the_imported_account)."""
+    from app.auth.service import AuthError
+    email = "ev-g-imported" + DOMAIN
+    uid = legacy_user(email)
+    with fixture_db() as conn:  # identities imported from Supabase Auth at cutover
+        conn.execute("INSERT INTO public.user_identities (user_id, provider, provider_subject, email) "
+                     "VALUES (%s, 'google', 'ev-g-imported-sub', %s)", (uid, "elsewhere" + DOMAIN))
+    auth = app.app_state.auth
+    auth.google.identity = GoogleIdentity("ev-g-imported-sub", "elsewhere" + DOMAIN, True)
+    sent, before = auth.sender.sent, len(auth.sender.sent)
+    with pytest.raises(AuthError) as refused:
+        app.portal.call(auth.google_login, "code", "verifier", "nonce", "203.0.113.9", None)
+    assert refused.value.reason == "email_verification_sent"
+    assert [m.to for m in sent[before:]] == [email] and state(uid) == (False, None)
+    with db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.sessions WHERE user_id = %s", (uid,)).fetchone()[0] == 0
+        assert conn.execute("SELECT last_login_at FROM public.user_identities WHERE user_id = %s",
+                            (uid,)).fetchone()[0] is None  # nothing written by the refused sign-in

@@ -544,6 +544,7 @@ D1 tooling) was re-checked with the audit's method. Nothing is deployed: DEV sti
 | Database | Runtime roles connect over local peer auth only; DML grants, no DDL; migrations run as a separate role | `deploy/postgres/pg_hba.conf`, migration 0007 |
 | Processes | API runs as an unprivileged user with `NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=strict` | `deploy/systemd/` |
 | Transport | TLS 1.2/1.3, HSTS, `nosniff`, `Referrer-Policy: no-referrer`, 12 MB body cap | `deploy/nginx/` |
+| Request bodies | 128 KiB per request, counted as streamed (chunked too) and refused with 413 before any route reads or parses it (run-6 NV6-3); the largest legitimate JSON body, the soundboard PATCH, is about 61 KiB at every limit. Donor and creator uploads keep their per-request limits; the Didit (512 KiB) and Telegram (256 KiB) webhooks have their own caps | `core/body_limit.py`; `tests/test_body_limit.py` |
 | Secrets in Git | No credential in the history (scan for Razorpay live / test keys, private keys, AWS / Resend / Slack keys, JWTs, 64-hex values; the hits were placeholders and published test vectors) | `git log --all -p -G …` |
 
 ## Not verified

@@ -104,6 +104,52 @@ def test_a_failed_listing_changes_nothing():
     assert s.deleted == [] and OLD in s.objects
 
 
+class TruncatedS3:
+    """A bucket client whose tts-audio/ listing never ends: every page says IsTruncated (run-6 NV6-5)."""
+
+    def __init__(self) -> None:
+        self.pages = 0
+
+    def list_objects_v2(self, **kwargs):
+        from datetime import UTC, datetime
+        self.pages += 1
+        return {"Contents": [{"Key": KEYED, "LastModified": datetime(2026, 11, 1, tzinfo=UTC), "Size": 10}],
+                "IsTruncated": True, "NextContinuationToken": f"t{self.pages}"}
+
+
+class OneRowDatabase:
+    """The single reference count legacy_tts_audio reads (0): no scratch database needed."""
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def cursor(self):
+        return self
+
+    async def execute(self, sql, params=None):
+        assert sql.startswith("SELECT count(*) FROM public.donations")
+
+    async def fetchone(self):
+        return (0,)
+
+
+def test_a_capped_listing_is_never_reported_clean(monkeypatch, capsys):
+    from app.storage.r2 import R2Config, R2Store
+    from tests.uploads.test_storage import FULL
+    monkeypatch.setattr("app.storage.r2.MAX_LISTED_UPLOADS", 3)
+    monkeypatch.setattr("app.maintenance.MAX_LISTED_UPLOADS", 3)
+    monkeypatch.setattr("app.cli.connection_factory", lambda settings: (lambda: OneRowDatabase()))
+    s3 = TruncatedS3()
+    bucket = R2Store(R2Config.from_settings(Settings(**FULL)), client=s3)
+    assert asyncio.run(legacy_tts(Settings(), False, None, store=bucket)) == 1  # partial: never exit 0
+    out, err = capsys.readouterr()
+    assert '"complete": false' in out and '"legacy": 0' in out and '"listing_capped": 1' in out
+    assert "PARTIAL" in err and "not a clean result" in err and s3.pages == 3
+
+
 def test_the_cli_documents_the_command():
     import app.cli
     assert "legacy-tts-audio [--delete --confirm-database DB]" in app.cli.__doc__

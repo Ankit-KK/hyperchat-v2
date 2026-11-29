@@ -325,16 +325,16 @@ fi
 if [ -z "$P" ]; then
   old_port_open() { ss -Hltn "sport = :$OLD_PORT" 2>&1; return 0; }
   check "nothing listens on TCP port $OLD_PORT (the old API port)" old_port_open
-  www_data_members() {  # only nginx may connect: no HyperChat OS user in group www-data, by any group list
-    local u g
-    for u in hyperchat hyperchat-prod hyperchat-stepup hyperchat-prod-stepup; do
-      getent passwd "$u" >/dev/null || continue
-      g="$(id -nG "$u")" || return 1
-      printf '%s\n' $g | grep -qx www-data && echo "$u is in group www-data"
-    done
+  www_data_members() {  # only nginx may connect: nobody else in group www-data (whole group, run-6), no other process
+    local gid
+    gid="$(getent group www-data | cut -d: -f3)" || { echo "group www-data missing"; return 0; }
+    { getent group www-data | cut -d: -f4 | tr ',' '\n'
+      getent passwd | awk -F: -v g="$gid" '$4 == g { print $1 }'
+    } | grep -v -x -e '' -e www-data | sed 's/^/user in group www-data: /' || true
+    ps -o comm= -u www-data 2>/dev/null | grep -vx nginx | sort -u | sed 's/^/process running as www-data: /' || true
     return 0
   }
-  check "no HyperChat OS user is in group www-data (only nginx reaches the API sockets)" www_data_members
+  check "nobody but nginx is in group www-data or runs as www-data (only nginx reaches the API sockets)" www_data_members
 fi
 
 exit "$FAILED"

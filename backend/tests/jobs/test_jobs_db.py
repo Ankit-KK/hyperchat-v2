@@ -178,6 +178,25 @@ def test_retry_backoff_and_release(clean):
     assert jobs(k)[0][:2] == ("queued", 1)  # the released attempt is not counted
 
 
+def test_a_deferred_job_waits_without_using_an_attempt(clean):
+    """retry.Waiting (run-6): an AI sound waiting for the donor's earlier one never runs out of attempts."""
+    k = key()
+    q = JobQueue(factory())
+
+    async def scenario():
+        await q.enqueue("donation_audio", k, {"donation_id": str(uuid.uuid4())})
+        job = await q.claim("w1", ["donation_audio"])
+        assert job.attempts == 1 and await q.defer(job, 30, "ai_in_flight")
+        assert await q.claim("w1", ["donation_audio"]) is None  # not available for another 30 s
+        async with factory()() as conn:
+            row = await (await conn.execute("SELECT status, attempts, available_at - now() > interval '25 seconds', "
+                                            "last_error, locked_by FROM public.jobs WHERE id = %s",
+                                            (job.id,))).fetchone()
+        assert row == ("queued", 0, True, "ai_in_flight", None)
+        assert not await q.defer(job, 1, "ai_in_flight")  # fenced: no longer this worker's running job
+    run(scenario())
+
+
 def test_restarted_worker_recovers_a_crashed_job(clean):
     """A worker dies mid-job (lease left running). After the lease expires a new worker completes it."""
     k, did = key(), str(uuid.uuid4())

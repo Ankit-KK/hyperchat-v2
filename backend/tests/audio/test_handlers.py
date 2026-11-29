@@ -19,7 +19,7 @@ from app.audio.handlers import (
 )
 from app.audio.silence import silent_mp3
 from app.jobs.queue import Job
-from app.jobs.retry import Permanent, Retryable
+from app.jobs.retry import Permanent, Retryable, Waiting
 from app.storage.memory import InMemoryObjectStore, StoredObject
 from app.storage.r2 import SILENCE_KEY
 
@@ -263,11 +263,15 @@ def test_the_retired_commands_are_only_spoken_text(message):
 
 @pytest.mark.parametrize("kind, limit", [("sfx", 10), ("music", 5)])
 def test_ai_limits_per_donor_per_hour_and_one_in_flight(kind, limit):
-    for recent, outcome in (((limit, False), "ai_rate_limited"), ((0, True), "ai_in_flight")):
-        w = World(ai(kind))
-        w.repo.commands = recent
-        assert w.run().result == {"outcome": "silent", "reason": outcome} and w.provider_calls() == 0
-        assert w.repo.ai_queries == [kind]
+    w = World(ai(kind))
+    w.repo.commands = (limit, False)
+    assert w.run().result == {"outcome": "silent", "reason": "ai_rate_limited"} and w.provider_calls() == 0
+    assert w.repo.ai_queries == [kind]
+    w = World(ai(kind))  # an EARLIER request still waits for its audio: this one waits too, never silenced (run-6)
+    w.repo.commands = (0, True)
+    with pytest.raises(Waiting, match="ai_in_flight"):
+        w.run()
+    assert w.provider_calls() == 0 and w.repo.ai_queries == [kind]
     w = World(ai(kind))
     w.repo.commands = (limit - 1, False)
     assert w.run().result["outcome"] == kind

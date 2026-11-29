@@ -32,9 +32,10 @@ bash /root/nv52/deploy/check_isolation.sh dev                     # section 7 mu
 ```
 
 **What the precheck refuses:**
-- a release without the middleware;
+- a release without the middleware, or one that still treats a forwarded 127.0.0.1 as local (run-6 NV6-1);
 - nginx not running as www-data;
-- a HyperChat OS user in group www-data;
+- any user in group www-data (listed member or primary group) but www-data itself, or any process running as
+  www-data that is not nginx;
 - a remaining caller of the old port;
 - an installed unit or vhost that differs from the reviewed one in anything but the listener lines;
 - an API that is not healthy now.
@@ -45,7 +46,9 @@ bash /root/nv52/deploy/check_isolation.sh dev                     # section 7 mu
 3. Restarts the API on the socket. The API is down for a few seconds here.
 4. Checks the socket mode, the local health (release, environment) and that the old TCP port is closed.
 5. Installs the vhost, runs `nginx -t` and reloads nginx.
-6. Checks the public health through nginx (resolved to 127.0.0.1).
+6. Checks the public health through nginx (resolved to 127.0.0.1): exactly status and database status. Nginx
+   appends 127.0.0.1 for this connection; a request nginx forwarded is never treated as local, so no release details
+   (run-6 NV6-1: before that fix this step always failed and rolled the switch back).
 
 Any failure restores the backup by itself and exits 1.
 

@@ -15,13 +15,19 @@ within 20 hours. Refused or failed fetches keep the last good rates and
 donations go on; once the newest rates were fetched more than 3 days ago (by fetch time, not the ECB date, so a long
 holiday weekend with a healthy source is not stale) `exchange_rates_stale` is alerted once, until a fetch succeeds.
 A real move of 25 % or more is entered by the owner (docs/payments-api.md, "Exchange rates").
+
+Hardening (security audit run-6): the answer is read streamed, at most MAX_RESPONSE_BYTES within DEADLINE_SECONDS (the
+real one is six short records); NaN and Infinity are refused in the JSON and again right before the database call; and
+because the band is per fetch, accepted moves that together reach it against the rates stored a week earlier
+(ANCHOR_AGE, or the oldest row) raise `exchange_rates_moved` for the owner to check. Nothing is refused for that.
 """
 
 import asyncio
+import json
 import logging
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, DecimalException
 
 import httpx
 import psycopg
@@ -41,6 +47,9 @@ STALE_AFTER = timedelta(days=3)
 FETCH_EVERY = timedelta(hours=24)
 STORED = ("USD", "EUR", "GBP", "AED", "AUD", "CAD", "PHP")  # the exchange_rates columns; INR is 1
 _PLACES = Decimal("0.000001")
+MAX_RESPONSE_BYTES = 64 * 1024
+DEADLINE_SECONDS = 30.0  # the whole fetch, however the answer trickles (httpx timeouts are per phase)
+ANCHOR_AGE = timedelta(days=7)
 assert set(STORED) | {"INR"} == set(EXCHANGE_RATES_TO_INR)
 
 
@@ -90,9 +99,17 @@ def parse(payload) -> tuple[date, dict[str, Decimal]]:
         inr = eur["INR"]
         to_inr = {"EUR": inr, **{q: inr / eur[q] for q in QUOTES - {"INR"}}}
         to_inr["AED"] = to_inr["USD"] / AED_PER_USD
-        return day, {k: v.quantize(_PLACES, ROUND_HALF_UP) for k, v in to_inr.items()}
-    except (InvalidOperation, ZeroDivisionError):
+        rates = {k: v.quantize(_PLACES, ROUND_HALF_UP) for k, v in to_inr.items()}
+    except (DecimalException, ZeroDivisionError):  # Overflow too, not only InvalidOperation (run-6)
         raise Rejected("bad_rate") from None
+    finite(rates)
+    return day, rates
+
+
+def finite(rates: dict[str, Decimal]) -> None:
+    """Every rate a finite, positive number (no NaN, no Infinity): checked again right before the database call."""
+    if not all(isinstance(v, Decimal) and v.is_finite() and v > 0 for v in rates.values()):
+        raise Rejected("bad_rate")
 
 
 def check_move(new: dict[str, Decimal], previous: Rates) -> None:
@@ -105,22 +122,44 @@ def check_move(new: dict[str, Decimal], previous: Rates) -> None:
 _LATEST = f"SELECT id, rate_date, fetched_at, {', '.join(STORED)} FROM public.exchange_rates ORDER BY id DESC LIMIT 1"
 
 
-async def latest(cur) -> Rates:
-    """The newest stored rates, or the built-in table while there are none (a dict_row cursor)."""
-    await cur.execute(_LATEST)
-    row = await cur.fetchone()
-    if row is None:
-        return BUILT_IN
+# the newest row fetched at least ANCHOR_AGE ago, else the oldest row
+_ANCHOR = f"""
+    SELECT id, rate_date, fetched_at, {', '.join(STORED)} FROM (
+        (SELECT 0 AS rank, * FROM public.exchange_rates WHERE fetched_at <= %s ORDER BY id DESC LIMIT 1)
+        UNION ALL (SELECT 1 AS rank, * FROM public.exchange_rates ORDER BY id LIMIT 1)) r
+    ORDER BY rank LIMIT 1"""
+
+
+def _rates(row) -> Rates:
     return Rates({"INR": Decimal(1), **{c: row[c.lower()] for c in STORED}}, id=row["id"], rate_date=row["rate_date"],
                  fetched_at=row["fetched_at"])
 
 
+async def latest(cur) -> Rates:
+    """The newest stored rates, or the built-in table while there are none (a dict_row cursor)."""
+    await cur.execute(_LATEST)
+    row = await cur.fetchone()
+    return BUILT_IN if row is None else _rates(row)
+
+
+def _no_constant(name: str):
+    raise ValueError(name)  # NaN, Infinity, -Infinity: never a rate
+
+
 async def fetch(client: httpx.AsyncClient) -> list:
-    response = await client.get(URL, params=PARAMS, follow_redirects=False)
-    if response.status_code != 200:
-        raise Rejected(f"http_{response.status_code}")
+    async def read() -> bytes:
+        async with client.stream("GET", URL, params=PARAMS, follow_redirects=False) as response:
+            if response.status_code != 200:
+                raise Rejected(f"http_{response.status_code}")
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                body += chunk
+                if len(body) > MAX_RESPONSE_BYTES:
+                    raise Rejected("too_large")
+            return bytes(body)
+    raw = await asyncio.wait_for(read(), DEADLINE_SECONDS)
     try:
-        return response.json(parse_float=Decimal)
+        return json.loads(raw, parse_float=Decimal, parse_constant=_no_constant)
     except ValueError:
         raise Rejected("bad_json") from None
 
@@ -137,6 +176,13 @@ class RatesUpdater:
     async def _newest(self) -> Rates:
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
             return await latest(cur)
+
+    async def _anchor(self) -> Rates | None:
+        """The stored rates the accepted walk is measured against (None while there are none)."""
+        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(_ANCHOR, (self.clock() - ANCHOR_AGE,))
+            row = await cur.fetchone()
+            return None if row is None else _rates(row)
 
     async def _alerted_since(self, kind: str, since: datetime | None) -> bool:
         async with self._conn() as conn, conn.cursor() as cur:
@@ -167,8 +213,9 @@ class RatesUpdater:
             day, rates = parse(await fetch(self.client))
             if day > now.date() or now.date() - day > MAX_AGE:  # answering, but not today's publication
                 raise Rejected("old_date")
+            finite(rates)  # never a NaN or Infinity to the database (exchange_rates_record does not refuse NaN yet)
             check_move(rates, newest)
-        except (Rejected, httpx.HTTPError) as exc:
+        except (Rejected, httpx.HTTPError, asyncio.TimeoutError) as exc:
             code = str(exc) if isinstance(exc, Rejected) else "unavailable"
             log.warning("exchange rates not updated", extra={"reason": code})
             if isinstance(exc, Rejected) and not code.startswith("http_"):  # the answer itself is wrong
@@ -183,6 +230,12 @@ class RatesUpdater:
             await self._alert_once("exchange_rates_rejected", "refused_by_database", newest)
             return "refused_by_database"
         log.info("exchange rates recorded", extra={"rate_id": rate_id, "rate_date": day.isoformat()})
+        anchor = await self._anchor()
+        moved = [c for c in STORED if anchor is not None and abs(rates[c] / anchor.to_inr[c] - 1) >= MAX_MOVE]
+        if moved:  # within the band per fetch, past it in total: the owner checks it (run-6 hardening)
+            await self.alerts.record(kind="exchange_rates_moved", source="worker", code=f"moved_{moved[0].lower()}",
+                                     rate_id=str(rate_id), anchor_id=str(anchor.id),
+                                     anchor_date=anchor.rate_date.isoformat() if anchor.rate_date else "none")
         return "recorded"
 
     async def run(self, stop: asyncio.Event) -> None:

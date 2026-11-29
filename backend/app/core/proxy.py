@@ -12,6 +12,8 @@ such a peer, so this middleware is where the address is decided:
     used; the address then stays unknown (every such request shares one rate-limit bucket).
   * a Unix-socket peer without the header is a direct local call by root or nginx's group (the deploy checks:
     curl --unix-socket ... /health), recorded as 127.0.0.1, so /health shows them the release details as before.
+    A request nginx forwarded is marked (forwarded()), so it is never such a local call, even when nginx's hop is
+    127.0.0.1 because the client connected to nginx from this machine (run-6 NV6-1).
   * a TCP peer (a development server, the test client) keeps its own address; its headers are never read.
 X-Forwarded-Proto is taken only from the same trusted peer.
 """
@@ -20,6 +22,12 @@ import ipaddress
 
 LOCAL = ("127.0.0.1", 0)
 _SCHEMES = {"http", "https"}
+FORWARDED = "hyperchat.forwarded"  # scope key: the address came from nginx's X-Forwarded-For
+
+
+def forwarded(scope) -> bool:
+    """True for a request nginx forwarded (whatever address it appended): never a local deploy check."""
+    return bool(scope.get(FORWARDED))
 
 
 def _header(scope, name: bytes) -> list[str]:
@@ -45,6 +53,7 @@ class UnixSocketProxyHeaders:
     async def __call__(self, scope, receive, send):
         if scope["type"] in ("http", "websocket") and not scope.get("client"):
             scope["client"] = forwarded_client(scope)
+            scope[FORWARDED] = scope["client"] is not LOCAL
             proto = (_header(scope, b"x-forwarded-proto") or [""])[-1].strip().lower()
             if scope["client"] is not LOCAL and proto in _SCHEMES:
                 scope["scheme"] = proto if scope["type"] == "http" else proto.replace("http", "ws")

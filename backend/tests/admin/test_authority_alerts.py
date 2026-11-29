@@ -33,6 +33,9 @@ class FakeRepo:
     async def change_email(self, user_id, email, grant):
         return "ok", self.row, {"sessions_revoked": 1, "reset_tokens_burned": 1, "identities_removed": 1}
 
+    async def set_soundboard_eligibility(self, streamer_id, enabled, grant):
+        return self.row.get("soundboard_enabled", True)  # the previous value
+
 
 class FakeAlerts:
     def __init__(self, fail: bool = False) -> None:
@@ -105,6 +108,21 @@ def test_a_failed_alert_never_fails_the_change():
 def test_without_an_alerts_object_nothing_is_recorded():
     svc = AdminService(FakeRepo(_row(is_active=False), ["is_active"]))
     assert asyncio.run(svc.update_user(ADMIN, TARGET, {"is_active": False}))["changed"] == ["is_active"]
+
+
+def test_a_soundboard_revocation_raises_an_alert_and_a_grant_or_no_change_does_not():
+    # Security audit run-6 5.2: a restore puts a revoked eligibility back; the alert is the off-host record.
+    alerts = FakeAlerts()
+    asyncio.run(_service(_row(soundboard_enabled=True), [], alerts).set_soundboard_eligibility(ADMIN, CREATOR, False))
+    assert alerts.calls == [{"kind": "authority_changed", "source": "admin", "code": "soundboard_revoked",
+                             "streamer_id": CREATOR}]
+    alerts = FakeAlerts()
+    asyncio.run(_service(_row(soundboard_enabled=False), [], alerts).set_soundboard_eligibility(ADMIN, CREATOR, True))
+    asyncio.run(_service(_row(soundboard_enabled=False), [], alerts).set_soundboard_eligibility(ADMIN, CREATOR, False))
+    assert alerts.calls == []
+    out = asyncio.run(_service(_row(soundboard_enabled=True), [], FakeAlerts(fail=True))
+                      .set_soundboard_eligibility(ADMIN, CREATOR, False))
+    assert out["changed"] is True  # a failed alert never fails the revocation
 
 
 # ── creator_created (migration 0049, owner 2026-11-29 "Yes, alert me") ──────────────────────────────────────────

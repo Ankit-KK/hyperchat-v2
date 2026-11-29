@@ -142,3 +142,36 @@ def test_a_banned_names_ai_sound_is_held_until_a_moderator_approves_it(client, k
     step = asyncio.run(DashboardRepository(factory()).moderate(sid, did, "approve", actor_user_id=None,
                                                                actor_label="Dashboard", notes=None))
     assert step is not None and "donation_audio" in _jobs(out["order_id"])
+
+
+def test_of_two_racing_ai_orders_the_one_made_first_plays_and_the_later_one_waits_for_it(client):  # noqa: F811
+    """Security audit run-6 (rejected as security, a real bug): both checkouts pass the pre-check before either is
+    paid, then both are paid and both audio jobs are queued. The job backstop counts only the requests made before its
+    own: the first request plays (it was silenced before), the later one retries while the first is in flight and
+    plays once it is done."""
+    from types import SimpleNamespace
+
+    from app.audio.handlers import DonationAudioHandler
+    from app.audio.repository import AudioRepository
+    from app.jobs.retry import Waiting
+
+    slug = "authtest-ai-race"
+    make_streamer(slug)
+    first, second = (checkout(client, slug, amount=60, ai_kind="sfx", ai_prompt=SECRET) for _ in range(2))
+    for out in (first, second):
+        payment = client.fake.captured(out["razorpay_order_id"], 6000)
+        assert webhook(client, "payment.captured", out, payment.id, 6000,
+                       event_id="authtest-ai-race-" + secrets.token_hex(4)).json() == {"status": "completed"}
+    repo = AudioRepository(factory())
+    handler = SimpleNamespace(repo=repo)  # _ai_limit reads only self.repo
+    with db() as conn:
+        ids = [conn.execute("SELECT id::text FROM public.donations WHERE order_id = %s", (o["order_id"],)).fetchone()[0]
+               for o in (first, second)]
+    rows = [asyncio.run(repo.donation_context(i)) for i in ids]
+    assert asyncio.run(DonationAudioHandler._ai_limit(handler, rows[0], "sfx")) is None  # plays, never silenced
+    with pytest.raises(Waiting, match="ai_in_flight"):  # the first one's job is still queued
+        asyncio.run(DonationAudioHandler._ai_limit(handler, rows[1], "sfx"))
+    with fixture_db() as conn:  # the first one's audio job finishes
+        conn.execute("UPDATE public.jobs SET status = 'succeeded', completed_at = now() WHERE kind = 'donation_audio' AND dedupe_key = %s",
+                     (ids[0],))
+    assert asyncio.run(DonationAudioHandler._ai_limit(handler, rows[1], "sfx")) is None

@@ -63,18 +63,19 @@ def state(user_id: str) -> tuple[int, int, object]:
     return live, links, last
 
 
-def pause_after_lookup(auth):
-    """Pause a Google sign-in right after it found the account by email (its early is_active check is next, on the
-    row as fetched) until `go` is set; `paused` is set when it gets there."""
+def pause_after_lookup(auth, lookup: str = "user_by_email"):
+    """Pause a Google sign-in right after it found the account by email (or, with lookup="user_by_identity", by its
+    linked identity; its early is_active check is next, on the row as fetched) until `go` is set; `paused` is set
+    when it gets there."""
     paused, go = asyncio.Event(), asyncio.Event()
-    real = auth.repo.user_by_email
+    real = getattr(auth.repo, lookup)
 
     async def gated(*args):
         user = await real(*args)
         paused.set()
         await go.wait()
         return user
-    auth.repo.user_by_email = gated
+    setattr(auth.repo, lookup, gated)
     return paused, go
 
 
@@ -261,6 +262,50 @@ def test_a_google_sign_in_waits_for_an_open_deactivation_then_is_refused_without
     refused = asyncio.run(scenario())
     assert (refused.status, refused.reason) == (403, "account_disabled")
     assert state(user_id) == (0, 0, None)
+
+
+# ── run-7 NV7-1: an admin D11 email correction between the unlocked read and the lock ────────────────────────────
+
+
+def d11(user_id: str, new_email: str) -> None:
+    """AdminRepository.change_email, the real D11 path: new address, proof cleared, identities and sessions gone."""
+    from app.admin.repository import AdminRepository
+    from app.cli import connection_factory
+    from app.core.config import Settings
+
+    repo = AdminRepository(connection_factory(Settings()), auth_factory=connection_factory(Settings(), "auth"))
+    return repo.change_email(user_id, new_email)
+
+
+@pytest.mark.parametrize("lookup", ["user_by_email", "user_by_identity"])
+def test_a_d11_correction_during_a_google_sign_in_relinks_nothing_and_issues_no_session(auth, lookup):
+    """The sign-in found the account (by the old Google address, or by the identity linked to it), then a D11
+    correction commits: the old holder's Google account must not be linked again and must get no session."""
+    from app.auth.service import AuthError
+
+    email = f"g-race-h-{lookup[8:]}" + DOMAIN
+    user_id = make_user(email)
+    subject = f"g-sub-h-{lookup[8:]}"
+    google_as(auth, email, subject)
+
+    async def scenario():
+        if lookup == "user_by_identity":
+            await sign_in(auth)  # links the subject, so the next sign-in finds the account by identity
+        paused, go = pause_after_lookup(auth, lookup)
+        google = asyncio.create_task(sign_in(auth))
+        await asyncio.wait_for(paused.wait(), WAIT)
+        assert (await d11(user_id, "g-race-h-new-" + lookup[8:] + DOMAIN))[0] == "ok"  # committed
+        go.set()
+        with pytest.raises(AuthError) as refused:
+            await google
+        return refused.value
+    refused = asyncio.run(scenario())
+    assert (refused.status, refused.reason) == (403, "no_account")
+    live, links, _ = state(user_id)
+    assert (live, links) == (0, 0)
+    with db() as conn:  # and the old subject is linked to no account at all
+        assert conn.execute("SELECT count(*) FROM public.user_identities WHERE provider = 'google' "
+                            "AND provider_subject = %s", (subject,)).fetchone()[0] == 0
 
 
 # ── error path ──────────────────────────────────────────────────────────────

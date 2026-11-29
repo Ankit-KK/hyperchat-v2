@@ -226,6 +226,8 @@ class AdminService:
         if changed:
             security_event("soundboard_eligibility_changed", level=20, user_id=admin.id, streamer_id=streamer_id,
                            reason="granted" if enabled else "revoked")
+            if not enabled:  # run-6 5.2: a restore puts the eligibility back; this is the off-host record of it
+                await self._authority_alert("soundboard_revoked", streamer_id=streamer_id)
         return {"creator_id": streamer_id, "soundboard_enabled": enabled, "changed": changed}
 
     async def list_users(self, *, query: str | None, role: str | None, active: bool | None,

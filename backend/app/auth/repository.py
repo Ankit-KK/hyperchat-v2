@@ -49,6 +49,7 @@ _USER_COLS = ("id::text, email::text, username, role, streamer_id::text, is_acti
 
 
 NEEDS_EMAIL_PROOF = "needs_email_proof"  # password_sign_in: the 0051 imported-account gate holds under the lock
+ACCOUNT_CHANGED = "account_changed"  # google_sign_in: the identity or address that found the account is gone (NV7-1)
 
 
 def mark_verified(via: str) -> str:
@@ -141,23 +142,41 @@ class AuthRepository:
         row = await self._one(f"SELECT {_USER_COLS} FROM public.users WHERE id = %s", (user_id,))
         return User(**row) if row else None
 
-    async def google_sign_in(self, user_id: str, subject: str, email: str | None, session: tuple) -> Session | None:
+    async def google_sign_in(self, user_id: str, subject: str, email: str | None, session: tuple,
+                             by_identity: bool = False) -> Session | str | None:
         """Finish a Google sign-in in ONE transaction under the user-row lock (security audit F10 follow-up): require
         that the account is still active, link the Google identity, record the sign-in and insert the session.
-        Serialized with every reset, password change and deactivation, which take the same row lock first: one that
-        commits before this is seen here (a deactivated account gets None: no session, no link, nothing recorded; a
-        reset or change doesn't affect a Google sign-in, so this session is simply issued after it); one that commits
-        after this revokes the session in its own transaction. Nothing is written unless the session is."""
+        Serialized with every reset, password change, deactivation and D11 email correction, which take the same row
+        lock first: one that commits before this is seen here (a deactivated account gets None: no session, no link,
+        nothing recorded; a reset or change doesn't affect a Google sign-in, so this session is simply issued after
+        it); one that commits after this revokes the session in its own transaction. Nothing is written unless the
+        session is. The reason the caller picked this account is re-checked under the lock (run-7 NV7-1): an account
+        found by its linked identity must still have it, one found by the Google address must still have that
+        address; a D11 correction in between gets ACCOUNT_CHANGED and nothing is written."""
         async with self._auth() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute("SELECT is_active AS active, role FROM public.users WHERE id = %s FOR UPDATE", (user_id,))
+            await cur.execute("SELECT is_active AS active, role, lower(email::text) = lower(%s) AS same_email, "
+                              "legacy_supabase_user_id IS NOT NULL AND email_verified_at IS NULL "
+                              "AND role <> 'admin' AS needs_proof FROM public.users WHERE id = %s FOR UPDATE",
+                              (email, user_id))
             row = await cur.fetchone()
             if row is None or not row["active"]:
                 return None
-            if row["role"] == "admin":  # S2: an administrator signs in with Google only through an identity already
-                await cur.execute("SELECT 1 FROM public.user_identities WHERE provider = 'google' "  # linked to them
+            if by_identity or row["role"] == "admin":
+                await cur.execute("SELECT 1 FROM public.user_identities WHERE provider = 'google' "
                                   "AND provider_subject = %s AND user_id = %s", (subject, user_id))
-                if await cur.fetchone() is None:  # never by a matching email (migration 0026 refuses it as well)
+                linked = await cur.fetchone() is not None
+                # S2: an administrator signs in with Google only through an identity already linked to them, never
+                # by a matching email (migration 0026 refuses it as well)
+                if row["role"] == "admin" and not linked:
                     raise GoogleLinkRefused()
+                if not linked:
+                    return ACCOUNT_CHANGED
+            elif not row["same_email"]:
+                return ACCOUNT_CHANGED
+            if row["needs_proof"] and not row["same_email"]:
+                # The 0051 gate (run-7 NV7-1): an imported, unproven account found by an (imported) identity whose
+                # Google address is not the account's proves nothing by this sign-in; the same address would.
+                return NEEDS_EMAIL_PROOF
             await cur.execute("""
                 INSERT INTO public.user_identities (user_id, provider, provider_subject, email, last_login_at)
                 VALUES (%s, 'google', %s, %s, now())

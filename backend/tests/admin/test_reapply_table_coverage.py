@@ -1,0 +1,68 @@
+"""Security audit run-5 (4.1) / run-6 (5.2): every admin action that removes an authority or an eligibility has a row
+in the mandatory post-restore re-apply table (docs/backup-recovery.md), because a whole-database restore puts it back
+silently. Every mutating /api/v1/admin route must be classified here: a new route fails CI until someone decides
+whether it removes something and, if it does, adds its row to the table."""
+
+from pathlib import Path
+
+import pytest
+
+DOC = Path(__file__).resolve().parents[3] / "docs" / "backup-recovery.md"
+
+# (method, path) -> the table text that re-applies it, or None with the reason it removes nothing a restore undoes.
+REMOVES = {
+    ("PATCH", "/api/v1/admin/users/{user_id}"): "for **any** user",
+    ("PUT", "/api/v1/admin/users/{user_id}/email"): "D11 email recoveries",
+    ("POST", "/api/v1/admin/users/{user_id}/sessions/revoke"): "| Sessions |",
+    ("POST", "/api/v1/admin/creators/{streamer_id}/owner/transfer"): "Owner transfers",
+    ("POST", "/api/v1/admin/creators/{streamer_id}/suspend"): "Creator suspensions",
+    ("PUT", "/api/v1/admin/creators/{streamer_id}/soundboard"): "Custom Soundboard eligibility revocations",
+    ("POST", "/api/v1/admin/invites/{invite_id}/revoke"): "Invite revocations",
+    ("POST", "/api/v1/admin/partner-keys/{key_id}/revoke"): "Partner-key revocations",
+    ("POST", "/api/v1/admin/creators/{streamer_id}/kyc/restrictions"): "The KYC witness catches only restrictions",
+    ("POST", "/api/v1/admin/creators/{streamer_id}/kyc/grace/revoke"): "The KYC witness catches only restrictions, grace",
+}
+GRANTS_OR_NEUTRAL = {
+    ("POST", "/api/v1/admin/creators"): "creates a creator",
+    ("POST", "/api/v1/admin/creators/{streamer_id}/owner"): "assigns an owner to an unclaimed creator",
+    ("POST", "/api/v1/admin/creators/{streamer_id}/activate"): "grants",
+    ("POST", "/api/v1/admin/creators/{streamer_id}/reactivate"): "grants",
+    ("POST", "/api/v1/admin/applications/{signup_id}/approve"): "creates a creator",
+    ("POST", "/api/v1/admin/applications/{signup_id}/reject"): "an application holds no authority",
+    ("POST", "/api/v1/admin/applications/{signup_id}/reopen"): "an application holds no authority",
+    ("POST", "/api/v1/admin/applications/{signup_id}/notes"): "notes only",
+    ("POST", "/api/v1/admin/applications/{signup_id}/invite"): "grants (an invite)",
+    ("POST", "/api/v1/admin/payments/captured-without-donation/{payment_id}/resolve"): "payment reconciliation",
+    ("POST", "/api/v1/admin/partner-keys"): "grants (a key)",
+    ("POST", "/api/v1/admin/users/{user_id}/kyc/payout-hold/clear"): "lifts a hold",
+    ("POST", "/api/v1/admin/users/{user_id}/kyc/refresh"): "reconciles with Didit; the KYC witness covers its result",
+}
+
+
+@pytest.fixture
+def admin_routes(monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_DB_ENABLED", "false")
+    monkeypatch.setenv("HYPERCHAT_APP_ENV", "test")
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+    from app.main import create_app
+
+    paths = create_app().openapi()["paths"]  # every route the app serves (none of the admin ones is hidden)
+    routes = {(m.upper(), path) for path, ops in paths.items() if path.startswith("/api/v1/admin")
+              for m in ops if m.upper() in {"POST", "PUT", "PATCH", "DELETE"}}
+    get_settings.cache_clear()
+    return routes
+
+
+def test_every_mutating_admin_route_is_classified(admin_routes):
+    unclassified = admin_routes - REMOVES.keys() - GRANTS_OR_NEUTRAL.keys()
+    assert not unclassified, f"classify these in REMOVES (with a re-apply table row) or GRANTS_OR_NEUTRAL: {unclassified}"
+    assert not (REMOVES.keys() | GRANTS_OR_NEUTRAL.keys()) - admin_routes  # no stale entries either
+
+
+def test_every_removing_admin_action_has_a_reapply_row():
+    section = DOC.read_text(encoding="utf-8").split("### After every whole-database restore", 1)[1]
+    section = section.split("**Step-up state.**", 1)[0]
+    for route, needle in REMOVES.items():
+        assert needle in section, (route, needle)

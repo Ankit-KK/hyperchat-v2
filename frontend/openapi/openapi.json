@@ -10163,7 +10163,7 @@
     },
     "/health": {
       "get": {
-        "description": "Liveness: always 200 while the process is up; reports database reachability separately.\n\nSecurity audit F5: the public answer is only the status and the database reachability. Release, environment\nand database label are for the deploy checks on the server itself (curl --unix-socket /run/<unit>.sock\nhttp://localhost/health). Only nginx and root can open that socket (app.core.proxy): a request nginx forwards\ncarries the address nginx appended, so a forged header cannot make it look local.",
+        "description": "Liveness: always 200 while the process is up; reports database reachability separately.\n\nSecurity audit F5: the public answer is only the status and the database reachability. Release, environment\nand database label are for the deploy checks on the server itself (curl --unix-socket /run/<unit>.sock\nhttp://localhost/health). Only nginx and root can open that socket (app.core.proxy): a request nginx forwards\ncarries the address nginx appended, so a forged header cannot make it look local, and it is never local at all,\neven when that address is 127.0.0.1 (a client on this machine connecting to nginx, run-6 NV6-1).",
         "operationId": "health_health_get",
         "responses": {
           "200": {

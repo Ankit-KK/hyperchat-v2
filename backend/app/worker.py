@@ -131,7 +131,9 @@ def build_rates_updater(settings: Settings, connection_factory) -> RatesUpdater 
     """The daily exchange-rate loop (migration 0050), or None while it is off."""
     if not settings.exchange_rates_enabled:
         return None
-    client = httpx.AsyncClient(timeout=15.0, headers={"User-Agent": "HyperChat-exchange-rates/1.0"})
+    # run-6: no proxy or CA settings from the environment, a bound for each phase (exchange_rates caps the body)
+    client = httpx.AsyncClient(timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0), trust_env=False,
+                               headers={"User-Agent": "HyperChat-exchange-rates/1.0"})
     return RatesUpdater(connection_factory, Alerts(connection_factory), client,
                         poll_seconds=settings.exchange_rates_poll_seconds)
 
@@ -140,7 +142,8 @@ def build_revalidator(settings: Settings, connection_factory) -> Revalidator | N
     """The frontend revalidation loop (G7), or None while it is not configured."""
     if not settings.frontend_revalidate_configured:
         return None
-    client = httpx.AsyncClient(timeout=5.0, headers={"User-Agent": "HyperChat-revalidate/1.0"})
+    client = httpx.AsyncClient(timeout=httpx.Timeout(connect=3.0, read=5.0, write=3.0, pool=3.0), trust_env=False,
+                               headers={"User-Agent": "HyperChat-revalidate/1.0"})  # run-6: never a proxy (Bearer)
     return Revalidator(connection_factory, client, url=settings.frontend_revalidate_url,
                        secret=settings.frontend_revalidate_secret.get_secret_value().strip(),
                        poll_seconds=settings.frontend_revalidate_poll_seconds)
