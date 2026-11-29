@@ -164,6 +164,7 @@ class DashboardRepository:
             sets = [f"{col[c]} = %({c})s::{SETTINGS_SQL_TYPES[c]}" for c in changed]
             if VOICE_TIERS in changes and await self._replace_voice_tiers(cur, streamer_id, changes[VOICE_TIERS]):
                 changed.append(VOICE_TIERS)
+                sets.append("updated_at = now()")  # G7: the creator's page changed (app.public.revalidate reads it)
             if changes.get("goal_is_active") is True and ("goal_is_active" in changed or diff["unstamped"]):
                 sets.append("goal_activated_at = now()")
                 changed.append("goal_activated_at")
