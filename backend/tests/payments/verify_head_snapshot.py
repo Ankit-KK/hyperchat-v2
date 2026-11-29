@@ -1,14 +1,16 @@
 """P1 snapshot proof: every registered head's I10 expectations and derived baselines, as canonical JSON.
 
-The committed fixture (verify_head_snapshot_0034_0050.json) was generated from the verifier BEFORE P1 (origin/main
-988aa9f, VERIFIER_VERSION 6a-2.9) with:
+The committed fixture (verify_head_snapshot_0034_0051.json) was generated from the verifier BEFORE 6a-2.11 (origin/main
+c1e49a9, VERIFIER_VERSION 6a-2.10) with:
 
-    git show 988aa9f:backend/app/payments/verify.py > <scratch>/verify_before.py
+    git show c1e49a9:backend/app/payments/verify.py > <scratch>/verify_before.py
     python -B tests/payments/verify_head_snapshot.py <scratch>/verify_before.py tests/payments/<fixture>.json
 
-(run from backend/). The pre-P1 code has no Expectations object: `before_fields` reads its 3-tuple and the module
-constants it applied to every head. test_verify_rev7_units builds the same fields from P1's head_expectations() and
-compares them head by head."""
+(run from backend/). Its heads 0034-0050 have the same digests as the earlier 0034_0050 fixture, which was generated
+from the verifier before P1 (988aa9f, 6a-2.9): P1 changed nothing there, and 0051 extends the proof. `before_fields`
+reads either shape (pre-P1: a 3-tuple plus module constants; P1 on: an Expectations object).
+test_verify_head_deltas_units builds the same fields from the current head_expectations() and compares them head by
+head."""
 
 import hashlib
 import importlib.util
@@ -46,8 +48,16 @@ def digest(snap: dict) -> str:
 
 
 def before_fields(mod, head: str) -> dict:
-    """The pre-P1 verifier: head_expectations' 3-tuple, plus the constants i10_problems applied at every head."""
-    fns, pins, triggers = mod.head_expectations(head)
+    """A verifier's fields at one head. P1 and later (an Expectations object): its folded fields. Pre-P1:
+    head_expectations' 3-tuple, plus the constants i10_problems applied at every head."""
+    x = mod.head_expectations(head)
+    if not isinstance(x, tuple):
+        return {"functions": x.functions, "pins": x.pins, "triggers": x.triggers, "definers": x.definers,
+                "fn_acls": x.fn_acls, "table_acl": {m: x.table_acl(m) for m in mod.TABLE_PRIVILEGES},
+                "read_relations": x.read_relations, "owned_relations": x.owned_relations,
+                "rights_relations": x.rights_relations, "trigger_relations": x.trigger_relations,
+                "no_data_relations": x.no_data, "runtime_rights": x.runtime_rights, "roles": x.roles}
+    fns, pins, triggers = x
     roles = {n: {"login": n != mod.OWNER, "inherit": False if n == mod.MIGRATOR else None} for n in mod.APP_ROLES}
     return {
         "functions": fns, "pins": pins, "triggers": triggers, "definers": mod.DEFINER_FUNCTIONS,
@@ -120,6 +130,7 @@ def pristine(snap: dict, version: int) -> dict:
                       "fn_args": "", "tgtype": _tg(timing, level, events), "enabled": "O", "tgnargs": 0, "tgargs": "",
                       "deferrable": False, "initdeferred": False, "is_constraint": False, "no_qual": True,
                       "update_cols": []} for key, (fn, timing, level, events) in snap["triggers"].items()],
+        "rules": [],  # 6a-2.11: no rewrite rule is expected at any head (a pre-6a-2.11 verifier ignores the key)
         "functions": [{"schema": "public", "name": n, "args": e["args"], "returns": e["returns"],
                        "lanname": e["lanname"], "prokind": "f", "provolatile": e["provolatile"], "proparallel": "u",
                        "proisstrict": e["strict"], "proleakproof": False, "prosecdef": n in snap["definers"],

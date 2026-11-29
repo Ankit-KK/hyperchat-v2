@@ -33,7 +33,7 @@ from psycopg.rows import dict_row
 from app.payments import accounting, figures
 from app.public.pricing import EXCHANGE_RATES_TO_INR
 
-VERIFIER_VERSION = "6a-2.10"
+VERIFIER_VERSION = "6a-2.11"
 EXPECTED_HEAD = "0034"  # the base the I10 pins below describe; EXPECTED_HEADS is derived from HEAD_DELTAS
 MIN_SERVER = 150000
 READONLY_ROLE = "hyperchat_readonly"
@@ -412,6 +412,13 @@ CAT_TRIGGERS = """SELECT c.relname::text AS rel, t.tgname::text AS name, fn.nspn
     JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid
     JOIN pg_catalog.pg_namespace fn ON fn.oid = p.pronamespace
     WHERE n.nspname = 'public' AND NOT t.tgisinternal AND c.relname = ANY(%(rels)s)"""
+# 6a-2.11 (run-7): every rewrite rule on a scoped relation; only a view's own ON SELECT "_RETURN" is expected
+CAT_RULES = """SELECT c.relname::text AS rel, c.relkind::text AS kind, r.rulename::text AS name,
+    r.ev_type::text AS event
+    FROM pg_catalog.pg_rewrite r
+    JOIN pg_catalog.pg_class c ON c.oid = r.ev_class
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relname = ANY(%(rels)s)"""
 CAT_FUNCTIONS = """SELECT n.nspname::text AS schema, p.proname::text AS name,
     pg_catalog.pg_get_function_identity_arguments(p.oid)::text AS args,
     format_type(p.prorettype, NULL)::text AS returns, l.lanname::text AS lanname, p.prokind::text AS prokind,
@@ -446,6 +453,7 @@ MAX_WORK = 200_000_000       # CPU work units (enumeration steps, donations clas
 CHECKPOINT_EVERY = 1_024     # work units between deadline checks
 PROTOCOL = tuple(re.compile(x) for x in (
     r"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+    r"SET LOCAL search_path = pg_catalog, pg_temp",
     r"SET LOCAL statement_timeout = '[1-9][0-9]{0,8}ms'",
     r"SET LOCAL lock_timeout = '5s'",
     r"SET LOCAL row_security = off",
@@ -1490,7 +1498,8 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
     ahead_rels = set(union.read_relations) - set(hx.read_relations)
     ahead_fns = union.adopted - hx.adopted
     if ahead_rels or ahead_fns:
-        by_rel, by_fn = ("relations", "table_rights", "column_rights", "table_acl", "column_acl", "triggers"), (
+        by_rel, by_fn = ("relations", "table_rights", "column_rights", "table_acl", "column_acl", "triggers",
+                         "rules"), (
             "function_rights", "function_acl", "functions")
         cat = {**cat, **{k: [r for r in each(cat[k]) if r["rel"] not in ahead_rels] for k in by_rel},
                **{k: [r for r in each(cat[k]) if r["name"] not in ahead_fns] for k in by_fn}}
@@ -1748,6 +1757,11 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
                 flag("trigger", entity, f"trigger_binding:{field_}")
     for key in each(sort([k for k in each(live) if k not in trigger_pins])):
         flag("trigger", ".".join(key), "unexpected_trigger")
+    # 6a-2.11 rewrite rules: none is expected at any head, so any rule but a view's ON SELECT "_RETURN" (its
+    # definition, never a redirect) is flagged: an INSTEAD / ALSO rule could reroute writes past every trigger
+    for rel, name in each(sort([(r["rel"], r["name"]) for r in each(cat["rules"])
+                                if not (r["name"] == "_RETURN" and r["event"] == "1" and r["kind"] in ("v", "m"))])):
+        flag("rule", f"{rel}.{name}", f"unexpected_rule:{rel}:{name}")
 
     # §5.5 functions: exactly one row per name, every column pinned
     for name in fn_names:
@@ -1866,6 +1880,7 @@ class Verifier:
             "function_acl": q(CAT_FUNCTION_ACL, names), "schema_acl": q(CAT_SCHEMA_ACL),
             "table_acl": q(CAT_TABLE_ACL, rels), "column_acl": q(CAT_COLUMN_ACL, rels),
             "triggers": q(CAT_TRIGGERS, {"rels": list(union.trigger_relations)}),
+            "rules": q(CAT_RULES, {"rels": list(union.read_relations)}),
             "functions": q(CAT_FUNCTIONS, names),
         }
 
@@ -2989,6 +3004,8 @@ def verify(conn: psycopg.Connection, *, creator: str | None = None, donation: st
     session = Session(conn.cursor(row_factory=dict_row), budget)
     try:
         session.protocol("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        # NV6-4: no inherited search_path; public objects resolve only as public.x (no shadowed built-in or operator)
+        session.protocol("SET LOCAL search_path = pg_catalog, pg_temp")
         session.protocol("SET LOCAL lock_timeout = '5s'")
         session.protocol("SET LOCAL row_security = off")  # §5.6: a filtered read errors instead
         first = _select(session, FIRST)[0]  # the transaction's snapshot is taken here
@@ -3015,7 +3032,8 @@ _APPROVED_SQL = frozenset({
     FIRST, DONATIONS, STREAMERS, TOTALS, HISTORY, REVERSALS, CURRENT, EVIDENCE, ALL_EVENTS, EVALUATIONS, STATE, EVENTS,
     RUNS, CUT_ROWS, REF_EVENTS, FP_SETS, EVIDENCE_CUTS, FP_CUT, FP_NOW, CAT_ROLES, CAT_MEMBERS_16, CAT_MEMBERS_15,
     CAT_DATABASE, CAT_RELATIONS, CAT_SCHEMA, CAT_TABLE_RIGHTS, CAT_TABLE_RIGHTS_17, CAT_COLUMN_RIGHTS, CAT_FUNCTION_RIGHTS,
-    CAT_SCHEMA_CREATE, CAT_FUNCTION_ACL, CAT_SCHEMA_ACL, CAT_TABLE_ACL, CAT_COLUMN_ACL, CAT_TRIGGERS, CAT_FUNCTIONS,
+    CAT_SCHEMA_CREATE, CAT_FUNCTION_ACL, CAT_SCHEMA_ACL, CAT_TABLE_ACL, CAT_COLUMN_ACL, CAT_TRIGGERS, CAT_RULES,
+    CAT_FUNCTIONS,
 })
 
 

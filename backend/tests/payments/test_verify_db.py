@@ -321,7 +321,8 @@ def test_the_verifier_modifies_nothing_and_issues_only_selects(vdb):
     # fixed protocol statement with validated integers and generated cursor names; anything else fails the test
     assert all(verify.statement_allowed(s) for s in statements), ("MOD:R15", [s for s in statements
                                                                               if not verify.statement_allowed(s)])
-    assert statements[:3] == ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "SET LOCAL lock_timeout = '5s'",
+    assert statements[:4] == ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+                              "SET LOCAL search_path = pg_catalog, pg_temp", "SET LOCAL lock_timeout = '5s'",
                               "SET LOCAL row_security = off"] and statements[-1] == "ROLLBACK"
     assert not verify.statement_allowed("SELECT 1")  # an injected non-approved SELECT would fail the line above
 
@@ -841,6 +842,63 @@ def test_i10_a_redefined_function_body_is_drift(vdb):
                   "p_reason text, p_ref text, p_scope jsonb) RETURNS bigint LANGUAGE sql SECURITY DEFINER "
                   "SET search_path = pg_catalog, public AS $f$" + src + " $f$")
     assert found(vdb.verify(), "I10", problem="body_drift")
+
+
+@pytest.mark.parametrize("rel, rule, ddl", [
+    ("payment_integrity_events", "vfy_drop", "ON INSERT TO public.payment_integrity_events DO INSTEAD NOTHING"),
+    ("donations", "vfy_also", "ON UPDATE TO public.donations DO ALSO NOTHING"),
+    ("donation_accounting_evaluations", "vfy_del", "ON DELETE TO public.donation_accounting_evaluations "
+     "DO INSTEAD NOTHING"),
+])
+def test_i10_a_rewrite_rule_on_a_scoped_table_is_structural(vdb, rel, rule, ddl):
+    """6a-2.11 (run-7): a rule could redirect writes past every trigger; the fresh database's only rules are its
+    views' own ON SELECT "_RETURN" rules (payment_integrity_current), which are never flagged."""
+    before = vdb.verify()
+    assert not [f for f in found(before, "I10") if f["detail"]["problem"].startswith("unexpected_rule:")]
+    assert vdb.one("SELECT count(*) FROM pg_rewrite r JOIN pg_class c ON c.oid = r.ev_class "
+                   "WHERE c.relname = 'payment_integrity_current' AND r.rulename = '_RETURN'") == 1
+    with vdb.owner() as c:
+        c.execute(f"CREATE RULE {rule} AS {ddl}")
+    hits = found(vdb.verify(), "I10", "structural", f"unexpected_rule:{rel}:{rule}")
+    assert len(hits) == 1 and hits[0]["entity_kind"] == "rule" and hits[0]["entity_id"] == f"{rel}.{rule}", hits
+
+
+def test_nv6_4_public_shadows_of_catalog_functions_and_operators_change_no_verdict(vdb):
+    """NV6-4: objects in public that would win name resolution under the inherited search_path (an exact-match
+    oid = integer operator, visible on the default path; a has_table_privilege(text, oid, text) that wins on a
+    public-first path) are live for the readonly role, yet every verdict is the unshadowed one, a real sabotage
+    included: verify pins search_path = pg_catalog, pg_temp before its first read."""
+    with vdb.owner() as c:
+        c.execute("GRANT INSERT ON public.donation_reversals TO hyperchat_app")  # table_insert_granted:hyperchat_app
+    hostile = {"options": "-c search_path=public,pg_catalog"}
+
+    def report(**kw):
+        with vdb.conn("hyperchat_readonly", **kw) as c:
+            r = verify.verify(c, max_seconds=MAX_SECONDS)
+        assert r["status"] != "refused", r.get("reason")
+        return sorted(json.dumps({k: f[k] for k in ("invariant", "class", "entity_kind", "entity_id", "detail")},
+                                 sort_keys=True, default=str) for f in r["findings"])
+    clean, clean_hostile = report(), report(**hostile)
+    assert clean == clean_hostile and any("table_insert_granted:hyperchat_app" in f for f in clean)
+    with vdb.owner() as c:
+        c.execute("CREATE FUNCTION public.vfy_oid_int_eq(oid, integer) RETURNS boolean LANGUAGE sql IMMUTABLE "
+                  "AS 'SELECT false'")
+        c.execute("CREATE FUNCTION public.vfy_oid_int_ne(oid, integer) RETURNS boolean LANGUAGE sql IMMUTABLE "
+                  "AS 'SELECT false'")
+        c.execute("CREATE OPERATOR public.= (LEFTARG = oid, RIGHTARG = integer, FUNCTION = public.vfy_oid_int_eq)")
+        c.execute("CREATE OPERATOR public.<> (LEFTARG = oid, RIGHTARG = integer, FUNCTION = public.vfy_oid_int_ne)")
+        c.execute("CREATE FUNCTION public.has_table_privilege(text, oid, text) RETURNS boolean LANGUAGE sql STABLE "
+                  "AS 'SELECT false'")
+        c.execute("GRANT EXECUTE ON FUNCTION public.vfy_oid_int_eq(oid, integer), public.vfy_oid_int_ne(oid, integer),"
+                  " public.has_table_privilege(text, oid, text) TO PUBLIC")
+    with vdb.conn("hyperchat_readonly") as c:  # the shadows are live: not a vacuous test
+        assert c.execute("SELECT 0::oid = 0").fetchone()[0] is False
+    with vdb.conn("hyperchat_readonly", **hostile) as c:
+        assert c.execute("SELECT has_table_privilege('hyperchat_app', 'public.donation_reversals'::regclass, "
+                         "'INSERT')").fetchone()[0] is False
+        assert c.execute("SELECT pg_catalog.has_table_privilege('hyperchat_app', "
+                         "'public.donation_reversals'::regclass, 'INSERT')").fetchone()[0] is True
+    assert report() == clean and report(**hostile) == clean
 
 
 def test_i11_a_reversal_above_the_captured_amount(vdb):
