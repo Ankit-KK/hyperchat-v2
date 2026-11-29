@@ -9,6 +9,7 @@ from app.auth.email import EmailSender, render, sender_from_settings
 from app.auth.google import GoogleAuthError, GoogleOAuth
 from app.auth.passwords import hash_password, needs_rehash, validate_new_password, verify_password
 from app.auth.repository import (
+    NEEDS_EMAIL_PROOF,
     AuthRepository,
     GoogleLinkRefused,
     InviteAccountDisabled,
@@ -203,6 +204,9 @@ class AuthService:
         new_hash = await _hash(password) if needs_rehash(user.password_hash) else None  # Argon2 before the lock
         token, csrf, row = self._new_session(user.id, ip, user_agent)
         session = await self.repo.password_sign_in(user.id, user.password_hash, new_hash, row)
+        if session == NEEDS_EMAIL_PROOF:  # proof cleared (a D11 correction) after the read above: the gate, again
+            await self._send_verification(user, ip)  # create_email_token refuses if the address changed
+            raise AuthError(403, CHECK_EMAIL, "email_verification_sent", code="email_verification_sent")
         if session is None:
             # The password was reset or changed (or the account deactivated) after it was verified: no session.
             security_event("login_rejected", reason="password_changed_meanwhile", user_id=user.id, client_ip=ip)
@@ -249,8 +253,9 @@ class AuthService:
                     if not user or not user.is_active:
                         return
                     token = new_hex_token(32)
-                    await self.repo.create_reset_token(user.id, sha256_hex(token),
-                                                       self.settings.reset_token_ttl_minutes)
+                    if not await self.repo.create_reset_token(user.id, user.email, sha256_hex(token),
+                                                              self.settings.reset_token_ttl_minutes):
+                        return  # deactivated, deleted or its address corrected (D11) since the read: no link
                     url = f"{self.settings.auth_link_url}/reset-password?token={token}"
                     await self.sender.send(render("reset-password", user.email, url))
                 security_event("password_reset_requested", level=20, user_id=user.id, client_ip=ip)
@@ -269,8 +274,9 @@ class AuthService:
         try:
             async with asyncio.timeout(RESET_EMAIL_DEADLINE_SECONDS):
                 token = new_hex_token(32)
-                if not await self.repo.create_email_token(user.id, sha256_hex(token), EMAIL_TOKEN_TTL_MINUTES):
-                    return False  # verified, deactivated or deleted meanwhile
+                if not await self.repo.create_email_token(user.id, user.email, sha256_hex(token),
+                                                          EMAIL_TOKEN_TTL_MINUTES):
+                    return False  # verified, deactivated, deleted or its address corrected (D11) meanwhile
                 await self.sender.send(render("verify-email", user.email,
                                               f"{self.settings.auth_link_url}/verify-email?token={token}"))
         except Exception as exc:  # noqa: BLE001 - the answer never depends on the mail provider

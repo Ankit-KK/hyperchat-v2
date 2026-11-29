@@ -72,7 +72,7 @@ def approved(repo):
 
     def make(local: str) -> tuple[str, str, str]:
         email = local + DOMAIN
-        with db() as conn:
+        with fixture_db() as conn:
             sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
                                "('Auto', %s, '+91 90000 00000') RETURNING id::text", (email,)).fetchone()[0]
         slug = f"authtest-{local}"

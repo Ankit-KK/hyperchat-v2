@@ -48,6 +48,9 @@ _USER_COLS = ("id::text, email::text, username, role, streamer_id::text, is_acti
               "failed_login_attempts, locked_until, email_verified_at, legacy_supabase_user_id IS NOT NULL AS legacy")
 
 
+NEEDS_EMAIL_PROOF = "needs_email_proof"  # password_sign_in: the 0051 imported-account gate holds under the lock
+
+
 def mark_verified(via: str) -> str:
     """SET items that prove the address once: an earlier proof (time and how) is kept. Read OLD values only."""
     assert via in ("link", "google", "invite", "password_reset", "bootstrap")
@@ -173,7 +176,7 @@ class AuthRepository:
             return Session(**await cur.fetchone())
 
     async def password_sign_in(self, user_id: str, verified_hash: str, new_hash: str | None,
-                               session: tuple) -> Session | None:
+                               session: tuple) -> Session | str | None:
         """Finish a password sign-in in ONE transaction (security audit F10): lock the user row, require that the
         account is still active and its stored hash is still the one the password was verified against, record the
         sign-in (with the optional rehash) and insert the session. A reset or change that commits first makes this
@@ -181,10 +184,16 @@ class AuthRepository:
         authenticated against an old password can never outlive a completed reset or change. `session` holds
         _INSERT_SESSION's parameters; Argon2 runs before the call."""
         async with self._auth() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute("SELECT password_hash, is_active FROM public.users WHERE id = %s FOR UPDATE", (user_id,))
+            await cur.execute("SELECT password_hash, is_active, legacy_supabase_user_id IS NOT NULL "
+                              "AND email_verified_at IS NULL AND role <> 'admin' AS needs_proof "
+                              "FROM public.users WHERE id = %s FOR UPDATE", (user_id,))
             row = await cur.fetchone()
             if row is None or not row["is_active"] or row["password_hash"] != verified_hash:
                 return None
+            if row["needs_proof"]:
+                # The 0051 gate re-applied under the lock (run-6 NV6-2): a D11 correction that cleared the proof after
+                # the caller's unlocked read must not yield a session.
+                return NEEDS_EMAIL_PROOF
             await cur.execute("""
                 UPDATE public.users SET failed_login_attempts = 0, locked_until = NULL, last_login_at = now(),
                        password_hash = COALESCE(%s, password_hash)
@@ -259,19 +268,27 @@ class AuthRepository:
         """, (user_id, except_session_id, except_session_id))
 
     # ── password reset ─────────────────────────────────────────────────────
-    async def create_reset_token(self, user_id: str, token_hash: str, ttl_minutes: int) -> None:
-        await self._auth_one("""
-            INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at)
-            VALUES (%s, %s, now() + make_interval(mins => %s))
-            RETURNING id
-        """, (user_id, token_hash, ttl_minutes))
+    async def create_reset_token(self, user_id: str, email: str, token_hash: str, ttl_minutes: int) -> bool:
+        """A reset link for an active account that still has the address it will be mailed to, checked under the
+        user-row lock (run-6 NV6-2): a D11 email correction committed after the caller read the row means no link, so
+        none reaches the old address (redeeming one also proves the address since 0051). False when refused."""
+        async with self._auth() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("SELECT 1 FROM public.users WHERE id = %s AND is_active "
+                              "AND lower(email::text) = lower(%s) FOR UPDATE", (user_id, email))
+            if await cur.fetchone() is None:
+                return False
+            await cur.execute("INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at) "
+                              "VALUES (%s, %s, now() + make_interval(mins => %s))", (user_id, token_hash, ttl_minutes))
+            return True
 
-    async def create_email_token(self, user_id: str, token_hash: str, ttl_minutes: int) -> bool:
-        """A new email-verification link for an active, still unverified account; every older open link is burned
-        (only the newest one works). False (nothing written) when the account is verified, inactive or gone."""
+    async def create_email_token(self, user_id: str, email: str, token_hash: str, ttl_minutes: int) -> bool:
+        """A new email-verification link for an active, still unverified account that still has the address it will be
+        mailed to (checked under the user-row lock, run-6 NV6-2: a D11 correction committed after the caller read the
+        row means no link to the old address); every older open link is burned (only the newest one works). False
+        (nothing written) when the account is verified, inactive, gone or now has another address."""
         async with self._auth() as conn, conn.transaction(), conn.cursor() as cur:
             await cur.execute("SELECT 1 FROM public.users WHERE id = %s AND is_active AND email_verified_at IS NULL "
-                              "FOR UPDATE", (user_id,))
+                              "AND lower(email::text) = lower(%s) FOR UPDATE", (user_id, email))
             if await cur.fetchone() is None:
                 return False
             await burn_email_tokens(cur, user_id)

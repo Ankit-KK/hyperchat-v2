@@ -3,7 +3,10 @@
 Applications (POST /api/v1/public/signups stays anonymous):
 * user_signups.email_confirmed_at: NULL until the applicant opens the single-use link (1 hour) the form sends. Rows
   that exist now (the old flow, and legacy imports) are backfilled with their created_at. The column defaults to
-  now(): only the public form (the one unauthenticated writer) inserts NULL, explicitly.
+  now() for operators, fixtures and the legacy import. A BEFORE INSERT trigger stores NULL whenever the session
+  belongs to a runtime role (hyperchat_app, hyperchat_worker), whatever the inserting code sends, so an older
+  release's public form (which omits the column) cannot store a confirmed application during the migrate-then-switch
+  window or after a code rollback (security audit run-6, finding 0051-user-signups-confirmed-default-old-release-form).
 * CHECK user_signups_reviewed_only_when_confirmed: an application leaves 'submitted' only once confirmed, so an
   unconfirmed one can never be approved, rejected or invited, by an admin, by the auto-invite loop (Stage 2A) or by
   onboarding_issue_invite (0038), whatever the caller. The admin queue and the auto-invite pick also hide them.
@@ -16,10 +19,12 @@ Accounts:
 * user_email_tokens: sha256 of the link token, single use, 1 hour, burned by a newer one and by an email change.
   Written by hyperchat_auth. As for password_reset_tokens (0024), a guard refuses the runtime roles
   (hyperchat_app, hyperchat_worker) everything but burning (used_at NULL -> now) and deleting, so their credentials
-  alone cannot mint a link that verifies an address.
+  alone cannot mint a link that verifies an address. Both guards key on session_user, as the step-up guards (0027)
+  do: the login role, which a SECURITY DEFINER function or SET ROLE cannot change.
 
 No PAY-15 function, trigger or ACL changes. Downgrade refuses while an unconfirmed application exists (without the
-column it would look like a confirmed one and reach the admin queue); otherwise it drops what this adds.
+column it would look like a confirmed one and reach the admin queue), checked under an ACCESS EXCLUSIVE lock so
+no unconfirmed row can arrive between the check and the drop; otherwise it drops what this adds.
 """
 
 from alembic import op
@@ -55,7 +60,7 @@ def upgrade() -> None:
         CREATE FUNCTION public.auth_guard_user_email_tokens() RETURNS trigger LANGUAGE plpgsql
         SET search_path = pg_catalog, public AS $$
         BEGIN
-            IF current_user NOT IN {RUNTIME} THEN
+            IF session_user NOT IN {RUNTIME} THEN
                 RETURN NEW;
             END IF;
             IF TG_OP = 'INSERT' OR OLD.used_at IS NOT NULL OR NEW.used_at IS NULL
@@ -73,9 +78,23 @@ def upgrade() -> None:
 
     op.execute("ALTER TABLE public.user_signups ADD COLUMN email_confirmed_at timestamptz")
     op.execute("UPDATE public.user_signups SET email_confirmed_at = created_at WHERE email_confirmed_at IS NULL")
-    # Any other writer (an operator, fixtures, the legacy import) inserts a confirmed row; the public form, the only
-    # unauthenticated writer, stores NULL explicitly (app.public.signups.SignupRepository.add).
+    # Operators, fixtures and the legacy import insert a confirmed row; any runtime-role insert (the public form, of
+    # this release or an older one) is stored unconfirmed by user_signups_runtime_unconfirmed below.
     op.execute("ALTER TABLE public.user_signups ALTER COLUMN email_confirmed_at SET DEFAULT now()")
+    op.execute(f"""
+        CREATE FUNCTION public.user_signups_runtime_unconfirmed() RETURNS trigger LANGUAGE plpgsql
+        SET search_path = pg_catalog, public AS $$
+        BEGIN
+            IF session_user IN {RUNTIME} THEN
+                NEW.email_confirmed_at := NULL;  -- only the emailed link (an UPDATE) confirms an application
+            END IF;
+            RETURN NEW;
+        END $$
+    """)
+    op.execute("REVOKE ALL ON FUNCTION public.user_signups_runtime_unconfirmed() FROM PUBLIC")
+    # Named to fire after 0027's aac_stepup_guard_user_signups (BEFORE triggers run in name order).
+    op.execute("CREATE TRIGGER user_signups_runtime_unconfirmed BEFORE INSERT ON public.user_signups "
+               "FOR EACH ROW EXECUTE FUNCTION public.user_signups_runtime_unconfirmed()")
     op.execute("""
         ALTER TABLE public.user_signups ADD CONSTRAINT user_signups_reviewed_only_when_confirmed
             CHECK (review_status = 'submitted' OR email_confirmed_at IS NOT NULL)
@@ -96,6 +115,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("LOCK TABLE public.user_signups IN ACCESS EXCLUSIVE MODE")  # no insert between the check and the drop
     op.execute("""
         DO $$
         BEGIN
@@ -104,6 +124,8 @@ def downgrade() -> None:
             END IF;
         END $$
     """)
+    op.execute("DROP TRIGGER user_signups_runtime_unconfirmed ON public.user_signups")
+    op.execute("DROP FUNCTION public.user_signups_runtime_unconfirmed()")
     op.execute("DROP TABLE public.signup_confirm_tokens")
     op.execute("ALTER TABLE public.user_signups DROP CONSTRAINT user_signups_reviewed_only_when_confirmed")
     op.execute("DROP INDEX public.user_signups_unconfirmed_idx")

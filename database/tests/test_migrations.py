@@ -2953,6 +2953,20 @@ def test_0051_round_trip_backfills_confirmed_applications_and_refuses_a_downgrad
                          "('M51', 'migtest51-direct@authtest.invalid', '12345678')")
             assert conn.execute("SELECT email_confirmed_at IS NOT NULL FROM public.user_signups "
                                 "WHERE email = 'migtest51-direct@authtest.invalid'").fetchone()[0] is True
+        # Security audit run-6: a runtime-role insert is unconfirmed whatever it sends (an older release's form omits
+        # the column; nothing it sends can pre-confirm), while the owner keeps the confirmed default above.
+        with _as("hyperchat_app") as conn:
+            conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
+                         "('M51', 'migtest51-oldform@authtest.invalid', '12345678')")
+            conn.execute("INSERT INTO public.user_signups (name, email, mobile_number, email_confirmed_at) VALUES "
+                         "('M51', 'migtest51-preconfirmed@authtest.invalid', '12345678', now())")
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*) FROM public.user_signups WHERE email IN ("
+                                "'migtest51-oldform@authtest.invalid', 'migtest51-preconfirmed@authtest.invalid') "
+                                "AND email_confirmed_at IS NULL").fetchone()[0] == 2
+            conn.execute("DELETE FROM public.user_signups WHERE email IN ('migtest51-oldform@authtest.invalid', "
+                         "'migtest51-preconfirmed@authtest.invalid')")
+        with _owner() as conn:
             conn.execute("INSERT INTO public.user_signups (name, email, mobile_number, email_confirmed_at) VALUES "
                          "('M51', 'migtest51-form@authtest.invalid', '12345678', NULL)")
             with pytest.raises(psycopg.errors.CheckViolation):
@@ -2972,6 +2986,8 @@ def test_0051_round_trip_backfills_confirmed_applications_and_refuses_a_downgrad
                                 "'public.signup_confirm_tokens')").fetchone() == (None, None)
             assert conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND "
                                 "column_name IN ('email_confirmed_at', 'email_verified_via')").fetchone()[0] == 0
+            assert conn.execute("SELECT count(*) FROM pg_proc WHERE proname IN ('user_signups_runtime_unconfirmed', "
+                                "'auth_guard_user_email_tokens')").fetchone()[0] == 0
     finally:
         with _owner() as conn:
             conn.execute("DELETE FROM public.user_signups WHERE email LIKE 'migtest51-%'")

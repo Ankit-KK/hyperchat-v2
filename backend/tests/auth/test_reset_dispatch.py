@@ -25,8 +25,9 @@ class MemoryRepo:
         return User(id=f"id-{email.split('@')[0]}", email=email, username=None, role="streamer", streamer_id=None,
                     is_active=True, password_hash=None, failed_login_attempts=0, locked_until=None)
 
-    async def create_reset_token(self, user_id: str, token_hash: str, ttl: int) -> None:
+    async def create_reset_token(self, user_id: str, email: str, token_hash: str, ttl: int) -> bool:
         self.tokens.append(user_id)
+        return True
 
 
 class GatedSender:

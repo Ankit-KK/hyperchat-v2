@@ -73,7 +73,7 @@ def browser(api, email: str):
 
 
 def rejected_application(local: str) -> str:
-    with db() as conn:
+    with fixture_db() as conn:
         return conn.execute("INSERT INTO public.user_signups (name, email, mobile_number, review_status, "
                             "rejection_reason) VALUES ('R', %s, '+91 90000 00009', 'rejected', 'test') "
                             "RETURNING id::text", (local + DOMAIN,)).fetchone()[0]

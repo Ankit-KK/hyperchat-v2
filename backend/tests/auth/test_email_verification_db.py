@@ -148,3 +148,84 @@ def test_a_verified_via_needs_a_verified_time():
     with pytest.raises(psycopg.errors.CheckViolation), fixture_db() as conn:
         conn.execute("UPDATE public.users SET email_verified_at = NULL, email_verified_via = 'link' WHERE id = %s",
                      (uid,))
+
+
+# ── security audit run-6 NV6-2: an admin email correction (D11) between the unlocked read and the locked write ──────
+# Each test reads the account as the request would, commits a D11 correction, then lets the request continue with
+# its stale row. No link may reach the old address and no session may be issued.
+
+def _d11(uid: str, new_email: str) -> None:
+    import asyncio
+
+    from app.admin.repository import AdminRepository
+    from app.cli import connection_factory
+    from app.core.config import Settings
+    repo = AdminRepository(connection_factory(Settings()), auth_factory=connection_factory(Settings(), "auth"))
+    assert asyncio.run(repo.change_email(uid, new_email))[0] == "ok"
+
+
+def _stale(app, email: str):
+    import asyncio
+    return asyncio.run(app.app_state.auth.repo.user_by_email(email))
+
+
+def _open_links(uid: str, table: str) -> int:
+    with fixture_db() as conn:
+        return conn.execute(f"SELECT count(*) FROM public.{table} WHERE user_id = %s AND used_at IS NULL",
+                            (uid,)).fetchone()[0]
+
+
+@requires_db
+def test_v1_no_verification_link_goes_to_the_old_address_after_a_correction(app):
+    import asyncio
+    old, new = "ev-v1-old" + DOMAIN, "ev-v1-new" + DOMAIN
+    uid = legacy_user(old)
+    stale = _stale(app, old)  # the sign-in / resend read
+    _d11(uid, new)
+    sent = app.app_state.auth.sender.sent
+    before = len(sent)
+    assert asyncio.run(app.app_state.auth._send_verification(stale, "203.0.113.9")) is False
+    assert [m.to for m in sent[before:]] == [] and _open_links(uid, "user_email_tokens") == 0
+    assert state(uid) == (False, None)
+
+
+@requires_db
+def test_v2_a_sign_in_read_before_a_correction_gets_no_session(app, monkeypatch):
+    old, new = "ev-v2-old" + DOMAIN, "ev-v2-new" + DOMAIN
+    uid = legacy_user(old)
+    with fixture_db() as conn:  # verified when the sign-in reads it
+        conn.execute("UPDATE public.users SET email_verified_at = now(), email_verified_via = 'link' WHERE id = %s",
+                     (uid,))
+    stale = _stale(app, old)
+    _d11(uid, new)  # clears the proof and revokes every session
+    auth = app.app_state.auth
+
+    async def stale_read(email):
+        return stale
+    monkeypatch.setattr(auth.repo, "user_by_email", stale_read)
+    sent, before = auth.sender.sent, len(auth.sender.sent)
+    r = login(app, old)
+    assert (r.status_code, r.json()["code"]) == (403, "email_verification_sent") and "set-cookie" not in r.headers
+    assert [m.to for m in sent[before:]] == []  # the gate's link is refused too: the address changed
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.sessions WHERE user_id = %s AND revoked_at IS NULL",
+                            (uid,)).fetchone()[0] == 0
+
+
+@requires_db
+def test_v3_no_reset_link_goes_to_the_old_address_after_a_correction(app, monkeypatch):
+    import asyncio
+    old, new = "ev-v3-old" + DOMAIN, "ev-v3-new" + DOMAIN
+    uid = legacy_user(old)
+    stale = _stale(app, old)
+    _d11(uid, new)
+    auth = app.app_state.auth
+
+    async def stale_read(email):
+        return stale
+    monkeypatch.setattr(auth.repo, "user_by_email", stale_read)
+    sent, before = auth.sender.sent, len(auth.sender.sent)
+    asyncio.run(auth.send_reset_link(old, "203.0.113.9"))
+    assert [m.to for m in sent[before:]] == [] and _open_links(uid, "password_reset_tokens") == 0
+    assert state(uid) == (False, None)
+    assert asyncio.run(auth.repo.create_reset_token(uid, new, "f" * 64, 30)) is True  # the current address still works

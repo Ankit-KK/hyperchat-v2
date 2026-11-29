@@ -1286,7 +1286,8 @@ HEAD_DELTAS = {
                              "columns (the rate checkout used) and two CHECK constraints (no trigger) on donations; "
                              "TRIGGER_PINS, ACLs of the pinned tables and pinned functions unchanged"),
     "0051": no_payment_delta("email verification: users and user_signups columns and CHECKs, two token tables, an auth "
-                             "guard trigger on one of them (not TRIGGER_RELS); no pinned function"),
+                             "guard trigger on one of them and an insert trigger on user_signups (neither TRIGGER_RELS); "
+                             "no pinned function"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

@@ -10,7 +10,7 @@ import re
 
 from app.auth.tokens import email_throttle_key, sha256_hex
 from app.routers.signups import BAD_LINK
-from tests.integration import DOMAIN, FRONT, ORIGIN, db, requires_db
+from tests.integration import DOMAIN, FRONT, ORIGIN, db, fixture_db, requires_db
 from tests.uploads.test_uploads_api import FakeLimiter
 
 S = "/api/v1/public/signups"
@@ -212,7 +212,7 @@ def test_signup_is_stored(app):
 
 @requires_db
 def test_duplicates_get_the_same_answer_and_store_nothing(app):
-    with db() as conn:  # a legacy row with mixed case
+    with fixture_db() as conn:  # a legacy row with mixed case
         conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('Old', %s, '12345678')",
                      ("Old.Signup" + DOMAIN,))
     legacy_dup = app.post(S, json={**VALID, "email": "old.signup" + DOMAIN}, headers=ORIGIN)

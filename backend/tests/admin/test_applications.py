@@ -229,7 +229,7 @@ def test_concurrent_approvals_create_exactly_one_creator(env):
     async def scenario():
         apps = ApplicationRepository(connection_factory(Settings()))
         admin = make_user("apps-race-boss" + DOMAIN, role="admin")
-        with db() as conn:
+        with fixture_db() as conn:
             sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
                                "('R', %s, '+91 90000 00009') RETURNING id::text", ("apps-race" + DOMAIN,)).fetchone()[0]
         sid_holder["sid"] = sid
@@ -249,7 +249,7 @@ def test_concurrent_approve_and_reject_serialize(env):
     async def scenario():
         apps = ApplicationRepository(connection_factory(Settings()))
         admin = make_user("apps-ar-boss" + DOMAIN, role="admin")
-        with db() as conn:
+        with fixture_db() as conn:
             sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
                                "('R', %s, '+91 90000 00008') RETURNING id::text", ("apps-ar" + DOMAIN,)).fetchone()[0]
         fields = {"streamer_slug": "authtest-apps-ar", "streamer_name": "R", "razorpay_account": "primary",
@@ -384,7 +384,7 @@ def test_a_plain_admin_invite_never_claims_a_creator(app):
 
 def test_existing_applications_are_legacy_unreviewed_by_status_filter(app):
     _admin(app)
-    with db() as conn:  # a row as the migration left it (a signup collected before manual approval)
+    with fixture_db() as conn:  # a row as the migration left it (a signup collected before manual approval)
         sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number, review_status) VALUES "
                            "('L', %s, '+91 90000 00007', 'legacy_unreviewed') RETURNING id::text",
                            ("apps-legacy" + DOMAIN,)).fetchone()[0]

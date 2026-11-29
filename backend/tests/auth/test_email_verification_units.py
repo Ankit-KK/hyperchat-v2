@@ -42,7 +42,7 @@ class Repo:
     async def user_by_email(self, email):
         return self.users.get(email.strip().lower())
 
-    async def create_email_token(self, user_id, token_hash, ttl):
+    async def create_email_token(self, user_id, email, token_hash, ttl):
         self.tokens.append((user_id, token_hash, ttl))
         return True
 
