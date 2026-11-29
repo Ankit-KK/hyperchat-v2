@@ -170,6 +170,11 @@ class Settings(BaseSettings):
     # Stage 5 Phase B (migration 0042): how often the worker checks for creators to activate. Whether it activates
     # at all is the database's operator switch (onboarding_settings.auto_activation, off by default), not a setting.
     auto_activation_poll_seconds: int = Field(default=60, ge=10, le=3600)
+    # Migration 0050 (owner 2026-11-29): the worker fetches the ECB's daily rates (app.public.exchange_rates). Off by
+    # default (tests and development never reach the network); until the first fetch the built-in table prices.
+    # The loop checks every poll whether a fetch is due (24 h after the newest one), so a failure retries next poll.
+    exchange_rates_enabled: bool = False
+    exchange_rates_poll_seconds: int = Field(default=3600, ge=60, le=86400)
 
     email_backend: Literal["disabled", "resend"] = "disabled"
     # Used only by the opt-in delivery check (tests/e2e/smoke_integrations.py); the API sends per category (below).

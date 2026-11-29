@@ -45,7 +45,10 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          "authority_changed",
          # app.admin.service (owner 2026-11-29, "Yes, alert me"): a creator was created (admin create or application
          # approval); the alert carries its name, slug and order prefix so the owner registers it in the payout system
-         "creator_created")
+         "creator_created",
+         # app.public.exchange_rates (migration 0050): a fetched answer was refused (shape, or a move of 25 % or
+         # more), or the newest stored rates are more than 3 days old; donations go on at the last good rates
+         "exchange_rates_rejected", "exchange_rates_stale")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
 # One captured_without_donation alert per payment id, and one resolution: both writes serialize on this key.

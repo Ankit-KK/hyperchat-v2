@@ -1270,6 +1270,9 @@ HEAD_DELTAS = {
                              "declines and expiries are recorded, never an approval); no pinned function"),
     "0049": no_payment_delta("order prefixes: a streamers trigger (not TRIGGER_RELS) assigns, keeps unique and prefix-free "
                              "and freezes them; an index and owner-only functions; no pinned function"),
+    "0050": no_payment_delta("live exchange rates: an exchange_rates table and its record function, two donations "
+                             "columns (the rate checkout used) and two CHECK constraints (no trigger) on donations; "
+                             "TRIGGER_PINS, ACLs of the pinned tables and pinned functions unchanged"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

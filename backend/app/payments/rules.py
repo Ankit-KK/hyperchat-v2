@@ -9,7 +9,7 @@ import hashlib
 import hmac
 import re
 import secrets
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app.core.errors import ApiError
 from app.public import pricing
@@ -96,8 +96,9 @@ def donor_name(raw: str) -> str:
 
 # ── amounts ─────────────────────────────────────────────────────────────────
 
-def to_inr(amount: Decimal, currency: str) -> Decimal:
-    return (amount * Decimal(str(pricing.EXCHANGE_RATES_TO_INR[currency]))).quantize(_CENT)
+def to_inr(amount: Decimal, rate: Decimal) -> Decimal:
+    """amount x the INR rate snapshotted on the donation, rounded half up: the 0050 CHECK's round(amount x rate, 2)."""
+    return (amount * rate).quantize(_CENT, ROUND_HALF_UP)
 
 
 def subunits(amount: Decimal) -> int:
@@ -105,8 +106,9 @@ def subunits(amount: Decimal) -> int:
     return int((amount * 100).to_integral_exact())
 
 
-def checked_amount(value: Decimal, currency: str) -> tuple[Decimal, Decimal]:
-    """(amount with 2 decimals, amount in INR). Positive, at most 2 decimal places, below the cap."""
+def checked_amount(value: Decimal, rate: Decimal) -> tuple[Decimal, Decimal]:
+    """(amount with 2 decimals, amount in INR at `rate`, the INR per unit checkout snapshots). Positive, at most 2
+    decimal places, below the cap."""
     if not isinstance(value, Decimal) or not value.is_finite() or value <= 0:
         raise bad_request("Valid amount is required", "amount_invalid")
     if value > AMOUNT_CAP_INR * 1000:
@@ -117,7 +119,7 @@ def checked_amount(value: Decimal, currency: str) -> tuple[Decimal, Decimal]:
         raise bad_request("Valid amount is required", "amount_invalid") from None
     if amount != value:
         raise bad_request("Amount can have at most 2 decimal places", "amount_precision")
-    inr = to_inr(amount, currency)
+    inr = to_inr(amount, rate)
     if inr > AMOUNT_CAP_INR:
         raise bad_request("Amount is too large", "amount_too_large")
     return amount, inr
@@ -137,10 +139,11 @@ MINIMUM_ERRORS = {
 }
 
 
-def check_minimum(creator: dict, kind: str, amount: Decimal, currency: str) -> None:
-    """The minimum the donation page shows (Phase 4 pricing, in the donor's currency) for this kind."""
+def check_minimum(creator: dict, kind: str, amount: Decimal, currency: str, rates) -> None:
+    """The minimum the donation page shows (Phase 4 pricing, in the donor's currency, at the same rates) for this
+    kind."""
     key, message = MINIMUM_ERRORS[kind]
-    minimum = pricing.minimums(creator, currency)[key]
+    minimum = pricing.minimums(creator, currency, rates)[key]
     if amount < Decimal(str(minimum)):
         raise bad_request(message.format(currency=currency, minimum=_display(minimum)), "below_minimum")
 

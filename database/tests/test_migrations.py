@@ -43,6 +43,7 @@ EXPECTED_TABLES = {
     "kyc_provider_accounts", "kyc_account_pins", "kyc_account_reservations", "kyc_account_events",  # 0040
     "kyc_document_policy", "kyc_payout_holds", "kyc_pan_acknowledgements",  # 0041
     "onboarding_settings", "onboarding_settings_events", "onboarding_activations",  # 0042
+    "exchange_rates",  # 0050
 }
 
 
@@ -699,10 +700,11 @@ def _stepup_guards() -> tuple[int, int]:
 
 
 def _api_role_privileges() -> set:
-    """Every table and function privilege the runtime roles hold in public (0027 must grant none)."""
+    """Every table and function privilege the runtime roles hold in public (0027 must grant none). The UNION's column
+    is text: relname is `name` (63 bytes), which would truncate a long function signature such as 0050's."""
     with _owner() as conn:
         return set(conn.execute("""
-            SELECT r.rolname, c.relname, p.priv FROM pg_class c CROSS JOIN pg_roles r
+            SELECT r.rolname::text, c.relname::text, p.priv FROM pg_class c CROSS JOIN pg_roles r
             CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) AS p(priv)
             WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND r.rolname LIKE 'hyperchat\\_%%'
               AND r.rolname NOT IN ('hyperchat_owner', 'hyperchat_migrator') AND has_table_privilege(r.oid, c.oid, p.priv)
@@ -742,7 +744,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # functions (hyperchat_app) and the transition (hyperchat_lifecycle); test_0042 pins them
                 "onboarding_settings", "onboarding_settings_events", "onboarding_activations",
                 "onboarding_activation_block(uuid)", "onboarding_pan_covered(uuid)",
-                "onboarding_auto_activate(uuid,text)")
+                "onboarding_auto_activate(uuid,text)",
+                # 0050 (exchange rates): hyperchat_app's SELECT and its record function; test_0050 pins them
+                "exchange_rates", "exchange_rates_record(date,numeric,numeric,numeric,numeric,numeric,numeric,numeric)")
     with_guards = {p for p in _api_role_privileges() if p[1] not in evidence}
     at_head = _api_role_privileges()  # each exclusion names a real head privilege (not a typo that hides nothing)
     assert ("hyperchat_lifecycle", "onboarding_issue_invite(uuid,text,integer,uuid,boolean)", "EXECUTE") in at_head
@@ -756,6 +760,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     assert ("hyperchat_app", "onboarding_activation_block(uuid)", "EXECUTE") in at_head
     assert ("hyperchat_app", "onboarding_pan_covered(uuid)", "EXECUTE") in at_head
     assert ("hyperchat_lifecycle", "onboarding_auto_activate(uuid,text)", "EXECUTE") in at_head
+    assert ("hyperchat_app", "exchange_rates", "SELECT") in at_head
+    record_sig = "exchange_rates_record(date,numeric,numeric,numeric,numeric,numeric,numeric,numeric)"
+    assert ("hyperchat_app", record_sig, "EXECUTE") in at_head, (_version(), _record_acl_0050())
     command.downgrade(cfg, "0026")
     try:
         assert _stepup_guards() == (0, 0)
@@ -2824,4 +2831,91 @@ def test_0049_stops_before_any_change_when_two_prefixes_overlap(monkeypatch):
         with _owner() as conn:
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE 'migtest49%%'")
         command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def _record_acl_0050() -> list:
+    """The record function as the catalog has it (signature text and ACL), for an assertion message."""
+    with _owner() as conn:
+        return conn.execute("SELECT p.oid::regprocedure::text, p.proacl::text FROM pg_proc p "
+                            "WHERE p.proname = 'exchange_rates_record'").fetchall()
+
+
+def test_0050_round_trip_exchange_rates_their_grants_and_the_donation_snapshot(monkeypatch):
+    """0050 (live exchange rates): the table is append-only for the runtime roles (hyperchat_app reads it and writes
+    through exchange_rates_record, which refuses a move of 25 % or more; readonly reads); donations gain the snapshot
+    columns and their CHECKs, existing rows untouched; no PAY-15 function changes; the downgrade drops it all."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0049")
+    sig = "exchange_rates_record(date,numeric,numeric,numeric,numeric,numeric,numeric,numeric)"
+
+    def state():
+        with _owner() as conn:
+            return {
+                "table": conn.execute("SELECT to_regclass('public.exchange_rates') IS NOT NULL").fetchone()[0],
+                "columns": [r[0] for r in conn.execute(
+                    "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND "
+                    "table_name = 'donations' AND column_name LIKE 'exchange_rate%%' ORDER BY 1").fetchall()],
+                "checks": [r[0] for r in conn.execute(
+                    "SELECT conname FROM pg_constraint WHERE conrelid = 'public.donations'::regclass AND "
+                    "conname LIKE 'donations_exchange_rate%%' ORDER BY 1").fetchall()],
+                "payment": conn.execute("SELECT p.proname, md5(p.prosrc) FROM pg_proc p WHERE p.proname = ANY(%s) "
+                                        "ORDER BY 1", (list(PAYMENT_DEFINER_FUNCTIONS),)).fetchall(),
+            }
+    try:
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES "
+                               "('migtest50', 'M50') RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, "
+                         "amount_inr, payment_status, moderation_status) VALUES (%s, 'migtest50-old', 'D', 10, "
+                         "'USD', 890, 'pending', 'pending')", (sid,))
+        before = state()
+        assert before["table"] is False and before["columns"] == [] and before["checks"] == []
+        command.upgrade(cfg, "0050")
+        after = state()
+        assert after["payment"] == before["payment"] and after["table"] is True
+        assert after["columns"] == ["exchange_rate_id", "exchange_rate_inr"]
+        assert after["checks"] == ["donations_exchange_rate_id_fkey", "donations_exchange_rate_reference",
+                                   "donations_exchange_rate_snapshot"]  # the FK to the rate row and the two CHECKs
+        privileges = {p for p in _api_role_privileges() if p[1] in ("exchange_rates", sig)}
+        assert ("hyperchat_app", sig, "EXECUTE") in privileges, (privileges, _record_acl_0050())
+        assert privileges == {("hyperchat_app", "exchange_rates", "SELECT"), ("hyperchat_app", sig, "EXECUTE"),
+                              ("hyperchat_readonly", "exchange_rates", "SELECT")}
+        with _owner() as conn:
+            assert conn.execute("SELECT exchange_rate_inr, exchange_rate_id FROM public.donations WHERE order_id = "
+                                "'migtest50-old'").fetchone() == (None, None)  # older rows: no snapshot
+        with _as("hyperchat_app") as conn:  # the API / worker role writes only through the function
+            args = ("2001-01-02", *map(Decimal, ("93", "102", "122", "25.3", "62", "65", "1.46")))  # numeric args
+            rid = conn.execute("SELECT public.exchange_rates_record(%s, %s, %s, %s, %s, %s, %s, %s)", args).fetchone()[0]
+            with pytest.raises(psycopg.errors.CheckViolation, match="20 hours"):
+                conn.execute("SELECT public.exchange_rates_record(%s, %s, %s, %s, %s, %s, %s, %s)", args)
+        with _owner() as conn:  # as if fetched a day ago
+            conn.execute("UPDATE public.exchange_rates SET fetched_at = now() - interval '1 day' WHERE id = %s", (rid,))
+        with _as("hyperchat_app") as conn:
+            with pytest.raises(psycopg.errors.CheckViolation, match="25"):
+                conn.execute("SELECT public.exchange_rates_record(%s, %s, %s, %s, %s, %s, %s, %s)",
+                             ("2001-01-03", Decimal("93") * Decimal("1.3"), *args[2:]))
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr, "
+                         "exchange_rate_inr, exchange_rate_id, payment_status, moderation_status) VALUES (%s, "
+                         "'migtest50-new', 'D', 10, 'USD', 930, 93, %s, 'pending', 'pending')", (sid, rid))
+            with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():  # amount_inr != round(10 x 93, 2)
+                conn.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, "
+                             "amount_inr, exchange_rate_inr, payment_status, moderation_status) VALUES (%s, "
+                             "'migtest50-bad', 'D', 10, 'USD', 931, 93, 'pending', 'pending')", (sid,))
+        command.downgrade(cfg, "0049")
+        gone = state()
+        assert gone["table"] is False and gone["columns"] == [] and gone["checks"] == []
+        with _owner() as conn:  # amount_inr stays
+            assert conn.execute("SELECT amount_inr FROM public.donations WHERE order_id = 'migtest50-new'"
+                                ).fetchone()[0] == 930
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.donations WHERE order_id LIKE 'migtest50%%'")  # unpaid: no credit
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest50'")
+        command.upgrade(cfg, "head")
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.exchange_rates WHERE rate_date < '2002-01-01'")
     assert _version() == HEAD

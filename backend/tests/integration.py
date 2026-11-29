@@ -238,6 +238,9 @@ def cleanup_synthetic_rows() -> None:
             owner.execute("DELETE FROM public.donations WHERE streamer_id IN "
                           "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (SLUG_PREFIX + "%",))
             owner.execute("ALTER TABLE public.donations ENABLE TRIGGER donations_credit_delete_guard")
+            # 0050: synthetic rate rows carry ECB dates before 2002 (no real one is that old); append-only for the
+            # runtime roles, and referenced only by the synthetic donations deleted above
+            owner.execute("DELETE FROM public.exchange_rates WHERE rate_date < '2002-01-01'")
         with fixture_db() as owner:  # creator audits are RESTRICT / append-only for the runtime roles (0020, 0023)
             synthetic_creators = "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)"
             # 0042: automatic activations (RESTRICT on the creator and its status event), and the test operator's

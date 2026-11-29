@@ -16,8 +16,11 @@ from app.core.errors import ApiError
 from app.payments import rules
 from app.payments.accounts import HEALTH_TTL_SECONDS, AccountHealth, PaymentAccounts
 from app.payments.razorpay import Payment, RazorpayAccount, checkout_signature_matches, signature_matches
+from app.public.exchange_rates import BUILT_IN
 from app.storage.memory import InMemoryObjectStore
 from app.storage.r2 import check_upload_key
+
+R = BUILT_IN.to_inr  # the built-in rates (migration 0050: the first-boot value before any fetch)
 
 SECRET = "TEST-ONLY-webhook-secret"
 BODY = b'{"event":"payment.captured","payload":{}}'
@@ -118,7 +121,7 @@ def test_sanitize_cuts_after_encoding():
     (Decimal("100.000"), "INR", Decimal("100.00"), Decimal("100.00")),  # trailing zeros are still 2 decimals
 ])
 def test_amounts_accepted(value, currency, amount, inr):
-    assert rules.checked_amount(value, currency) == (amount, inr)
+    assert rules.checked_amount(value, R[currency]) == (amount, inr)
 
 
 @pytest.mark.parametrize("value, error", [
@@ -130,14 +133,14 @@ def test_amounts_accepted(value, currency, amount, inr):
 ])
 def test_amounts_rejected(value, error):
     with pytest.raises(ApiError) as exc:
-        rules.checked_amount(value, "INR")
+        rules.checked_amount(value, R["INR"])
     assert (exc.value.status, exc.value.error) == (400, error)
 
 
 def test_cap_applies_in_inr():
-    rules.checked_amount(Decimal("5617.97"), "USD")  # 499,999.33 INR
+    rules.checked_amount(Decimal("5617.97"), R["USD"])  # 499,999.33 INR
     with pytest.raises(ApiError):
-        rules.checked_amount(Decimal("5618"), "USD")  # 500,002 INR
+        rules.checked_amount(Decimal("5618"), R["USD"])  # 500,002 INR
 
 
 @pytest.mark.parametrize("amount, expected", [(Decimal("40.00"), 4000), (Decimal("0.01"), 1), (Decimal("1.10"), 110),
@@ -159,16 +162,16 @@ CREATOR = {"min_text_amount_inr": None, "min_tts_amount_inr": None, "min_voice_a
     ("media", "100", "99.5", "Media messages require minimum INR 100"),
 ])
 def test_minimum_by_kind(kind, ok, too_low, message):
-    rules.check_minimum(CREATOR, kind, Decimal(ok), "INR")
+    rules.check_minimum(CREATOR, kind, Decimal(ok), "INR", R)
     with pytest.raises(ApiError) as exc:
-        rules.check_minimum(CREATOR, kind, Decimal(too_low), "INR")
+        rules.check_minimum(CREATOR, kind, Decimal(too_low), "INR", R)
     assert (exc.value.status, exc.value.error) == (400, message)
 
 
 def test_minimum_in_donor_currency_matches_the_pricing_page():
-    rules.check_minimum(CREATOR, "text", Decimal("0.5"), "USD")  # 40/89 rounds up to 0.5 on the page
+    rules.check_minimum(CREATOR, "text", Decimal("0.5"), "USD", R)  # 40/89 rounds up to 0.5 on the page
     with pytest.raises(ApiError) as exc:
-        rules.check_minimum(CREATOR, "text", Decimal("0.49"), "USD")
+        rules.check_minimum(CREATOR, "text", Decimal("0.49"), "USD", R)
     assert exc.value.error == "Text messages require minimum USD 0.5"
 
 
