@@ -73,6 +73,63 @@ def test_the_api_listens_only_on_its_systemd_socket(unit):
         path, "root", "www-data", "0660", "no")  # only nginx's group and root can connect
 
 
+XFF = "proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;"
+
+
+def location_blocks(text: str) -> list[tuple[str, str]]:
+    """(header, body) of every `location ... {` block, nested ones included, by brace matching (comments dropped)."""
+    text = re.sub(r"#[^\n]*", "", text)
+    out = []
+    for m in re.finditer(r"\blocation\b([^{;]*)\{", text):
+        depth, i = 1, m.end()
+        while depth and i < len(text):
+            depth += {"{": 1, "}": -1}.get(text[i], 0)
+            i += 1
+        out.append((m.group(1).strip(), text[m.end():i - 1]))
+    return out
+
+
+def unsafe_socket_locations(text: str) -> list[str]:
+    """Locations that proxy to a Unix socket but would forward a request without nginx's X-Forwarded-For.
+
+    app.core.proxy treats a socket peer without the header as a local deploy check (LOCAL, /health details), so every
+    such location must set it itself: nginx inherits proxy_set_header from an outer level only when the location sets
+    none, so an inherited header is one later edit away from silently disappearing. Exactly one, never overridden."""
+    bad = []
+    for header, body in location_blocks(text):
+        own = body  # this block's own directives: every nested location removed, wherever it sits
+        for _, nested in location_blocks(body):
+            own = own.replace(nested, "")
+        if "proxy_pass http://unix:" not in own:
+            continue
+        lines = [line.strip() for line in own.splitlines()]
+        xff = [line for line in lines if re.match(r"proxy_set_header\s+X-Forwarded-For\b", line, re.I)]
+        if xff != [XFF] or any(re.match(r"proxy_pass_request_headers\s+off", line) for line in lines):
+            bad.append(header)
+    return bad
+
+
+@pytest.mark.parametrize("conf", sorted((ROOT / "deploy/nginx").rglob("*.conf")), ids=lambda p: p.name)
+def test_every_location_that_proxies_to_the_socket_sets_x_forwarded_for_itself(conf):
+    """A location proxying to the socket without the header would make every public request LOCAL (NV5-2 review)."""
+    text = conf.read_text(encoding="utf-8")
+    assert unsafe_socket_locations(text) == []
+    if conf.parent.name == "snippets":  # an include can neither proxy nor replace the location's headers
+        assert "proxy_pass" not in text and "proxy_set_header" not in text
+
+
+def test_the_location_check_catches_a_missing_or_overridden_header():
+    site = PROD_SITE.read_text(encoding="utf-8")
+    proxied = [h for h, body in location_blocks(site) if "proxy_pass http://unix:" in body]
+    assert len(proxied) == 3  # public|metrics, obs|realtime, / : every proxied location is checked
+    assert unsafe_socket_locations(site.replace(XFF, "", 1)) == [proxied[0]]
+    assert unsafe_socket_locations(site.replace(XFF, XFF + "\n        proxy_set_header X-Forwarded-For 127.0.0.1;", 1))
+    assert unsafe_socket_locations(site.replace(XFF, "# " + XFF, 1)) == [proxied[0]]  # a comment is not a directive
+    nested = "server {\n    location /a/ {\n        proxy_pass http://unix:/run/x.sock:;\n" \
+             "        location /a/b/ { proxy_pass http://unix:/run/x.sock:; }\n        " + XFF + "\n    }\n}\n"
+    assert unsafe_socket_locations(nested) == ["/a/b/"]  # a nested location does not inherit a header it overrides
+
+
 @pytest.mark.parametrize("site", SITES, ids=lambda p: p.name)
 def test_nginx_proxies_to_the_socket_and_appends_the_real_client_address(site):
     text = site.read_text(encoding="utf-8")
