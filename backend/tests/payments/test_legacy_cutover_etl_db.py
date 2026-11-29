@@ -185,6 +185,7 @@ def build_legacy(src: psycopg.Connection, tgt: psycopg.Connection) -> None:
             (S_GAMMA, "gamma", None, "pending", None, None), (S_SAPPHIRE, "sapphire", None, "active", None, None)):
         _insert(src, "streamers", id=sid, user_id=owner, streamer_slug=slug, streamer_name=f"ETL {slug}",
                 status=status, brand_logo_url=logo, background_url=bg, **LEGACY_MODERATION[slug],
+                order_prefix="alpha_" if slug == "alpha" else None,  # 0049: a legacy prefix in its own shape
                 **{"razorpay-keyid": "razorpay-keyid", "razorpay-keysecret": "razorpay-keysecret"})
     _insert(src, "obs_tokens", id=_u(31), streamer_id=S_ALPHA, token="obs_" + "a" * 32, is_active=True)
 
@@ -317,6 +318,9 @@ def test_fresh_start_cutover_load_reconciles_and_verifies(verify_db, legacy_db):
                                                             "/assets/streamers/alpha/bg.png"),
                                                            (None, f"{MEDIA_BASE}/creator/beta-bg.png")]
         assert c.execute("SELECT review_status FROM public.user_signups").fetchall() == [("legacy_unreviewed",)]
+        # 0049: a legacy prefix is copied as it is; a creator without one gets V2's (unique, prefix-free)
+        assert dict(c.execute("SELECT streamer_slug, order_prefix FROM public.streamers").fetchall()) == {
+            "alpha": "alpha_", "beta": "beta_rp_", "gamma": "gamma_rp_", "sapphire": "sapphire_rp_"}
         # 0047: every legacy creator gets the HyperSound-option defaults (switches on, 5 s / 10 s, the floors)
         assert set(c.execute("SELECT hypersound_enabled, ai_sfx_enabled, ai_music_enabled, ai_sfx_min_amount_inr, "
                              "ai_music_min_amount_inr, ai_sfx_seconds, ai_music_seconds FROM public.streamers"

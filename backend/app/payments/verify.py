@@ -1268,6 +1268,8 @@ HEAD_DELTAS = {
                              "ACLs and pinned functions unchanged"),
     "0048": no_payment_delta("security audit run-5: kyc_receive_webhook re-created (a revoked Didit account's "
                              "declines and expiries are recorded, never an approval); no pinned function"),
+    "0049": no_payment_delta("order prefixes: a streamers trigger (not TRIGGER_RELS) assigns, keeps unique and prefix-free "
+                             "and freezes them; an index and owner-only functions; no pinned function"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

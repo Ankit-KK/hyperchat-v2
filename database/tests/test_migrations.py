@@ -2733,3 +2733,69 @@ def test_0048_round_trip_swaps_only_the_revoked_account_branch_of_the_webhook(mo
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+def _objects_0049() -> dict:
+    with _owner() as conn:
+        return {
+            "functions": conn.execute("SELECT p.oid::regprocedure::text, coalesce(p.proacl, '{}')::text[] FROM pg_proc p "
+                                      "WHERE p.pronamespace = 'public'::regnamespace AND (p.proname LIKE "
+                                      "'streamer_%%order_prefix%%' OR p.proname = 'streamers_order_prefix_guard') "
+                                      "ORDER BY 1").fetchall(),
+            "trigger": conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname = 'streamers_order_prefix_guard'"
+                                    ).fetchone()[0],
+            "index": conn.execute("SELECT to_regclass('public.streamers_order_prefix_lower_key') IS NOT NULL"
+                                  ).fetchone()[0],
+            "payment": conn.execute("SELECT p.proname, md5(p.prosrc) FROM pg_proc p WHERE p.proname = ANY(%s) "
+                                    "ORDER BY 1", (list(PAYMENT_DEFINER_FUNCTIONS),)).fetchall(),
+        }
+
+
+def test_0049_round_trip_backfills_every_missing_order_prefix_and_keeps_the_rest(monkeypatch):
+    """0049 (order prefixes): the backfill gives every creator without a prefix its assigned one (unique and
+    prefix-free, in the admin format) and keeps every existing one, without moving updated_at; the functions are
+    owner-only; no PAY-15 function changes; the downgrade drops the trigger, index and functions and keeps the
+    prefixes (the payout system's keys)."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0048")
+    try:
+        with _owner() as conn:
+            for slug, prefix in (("migtest49-a", None), ("migtest49-b", None), ("migtest49-c", "mt49keep_rp_"),
+                                 ("migtest49-old", "migtest49")):  # a legacy prefix in its own shape
+                conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, order_prefix) VALUES "
+                             "(%s, 'M49', %s)", (slug, prefix))
+            stamps = dict(conn.execute("SELECT streamer_slug, updated_at FROM public.streamers "
+                                       "WHERE streamer_slug LIKE 'migtest49%%'").fetchall())
+        before = _objects_0049()
+        assert before["functions"] == [] and before["trigger"] == 0 and before["index"] is False
+        command.upgrade(cfg, "0049")
+        after = _objects_0049()
+        assert after["payment"] == before["payment"] and after["trigger"] == 1 and after["index"] is True
+        assert {name: {e.split("=", 1)[0] for e in acl} for name, acl in after["functions"]} == {
+            name: {"hyperchat_owner"} for name in ("streamer_assign_order_prefixes()",
+                                                   "streamer_new_order_prefix(text,uuid)",
+                                                   "streamer_order_prefix_free(text,uuid)",
+                                                   "streamers_order_prefix_guard()")}
+        with _owner() as conn:
+            got = dict(conn.execute("SELECT streamer_slug, order_prefix FROM public.streamers "
+                                    "WHERE streamer_slug LIKE 'migtest49%%'").fetchall())
+            # prefix-free: "migtest49a_rp_" and every one-digit variant ("migtest492_rp_" ...) start with the legacy
+            # "migtest49", so the first free ones are the two-digit variants (the first 8 letters plus 10, 11)
+            assert got == {"migtest49-a": "migtest410_rp_", "migtest49-b": "migtest411_rp_",
+                           "migtest49-c": "mt49keep_rp_", "migtest49-old": "migtest49"}
+            assert dict(conn.execute("SELECT streamer_slug, updated_at FROM public.streamers "
+                                     "WHERE streamer_slug LIKE 'migtest49%%'").fetchall()) == stamps
+            assert conn.execute("SELECT count(*) FROM public.streamers WHERE order_prefix IS NULL").fetchone()[0] == 0
+        command.downgrade(cfg, "0048")
+        gone = _objects_0049()
+        assert gone["functions"] == [] and gone["trigger"] == 0 and gone["index"] is False
+        with _owner() as conn:  # the prefixes stay
+            assert conn.execute("SELECT order_prefix FROM public.streamers WHERE streamer_slug = 'migtest49-a'"
+                                ).fetchone()[0] == "migtest410_rp_"
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE 'migtest49%%'")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD

@@ -42,7 +42,10 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          "captured_without_donation_resolved",  # an admin marked one resolved (append-only audit row)
          # app.admin.service: an admin removed or changed authority (D11 email recovery, role, deactivation, link).
          # The Discord copy is the off-host record docs/backup-recovery.md re-applies from after a restore.
-         "authority_changed")
+         "authority_changed",
+         # app.admin.service (owner 2026-11-29, "Yes, alert me"): a creator was created (admin create or application
+         # approval); the alert carries its name, slug and order prefix so the owner registers it in the payout system
+         "creator_created")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
 # One captured_without_donation alert per payment id, and one resolution: both writes serialize on this key.

@@ -244,7 +244,9 @@ def test_pusher_group_is_the_least_loaded_configured_group(app):
     expected = min((2, 3), key=lambda g: (counts[g], g))
     created = app.post(C, json={"slug": "authtest-grp", "name": "G", "razorpay_account": "primary"},
                        headers=headers).json()["creator"]
-    assert created["pusher_group"] == expected and created["order_prefix"] is None
+    # migration 0049: without an explicit one, the database assigns the slug's prefix ("authtest-grp" -> 10 letters)
+    assert created["pusher_group"] == expected and created["order_prefix"].startswith("authtest")
+    assert created["order_prefix"].endswith("_rp_") and len(created["order_prefix"]) <= 14
 
 
 @pytest.mark.parametrize("body, code, reason", [

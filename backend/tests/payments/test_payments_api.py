@@ -452,6 +452,18 @@ def test_ai_limits_are_checked_before_payment(client, world, kind, limit):
     assert checkout(client, amount=500, ai_kind=kind, ai_prompt="x").status_code == 201
 
 
+def test_a_creator_without_an_order_prefix_is_on_hold_never_the_slug_fallback(client, world):
+    """Migration 0049 gives every creator a prefix; one without is refused (503, logged) before any Razorpay order: the
+    payout system attributes payments by the prefix, so "<slug>_" could never be matched."""
+    world.repo.settings["id-a"]["order_prefix"] = None
+    r = checkout(client, amount=100)
+    assert (r.status_code, r.json()) == (503, {"error": "Payments for this creator are on hold"})
+    assert world.razorpay.orders == []
+    world.repo.settings["id-a"]["order_prefix"] = "id-a_rp_"
+    r = checkout(client, amount=100)
+    assert r.status_code == 201 and world.repo.donations[-1]["order_id"].startswith("id-a_rp_")
+
+
 def test_hypersound_minimum(client):
     r = checkout(client, amount=29, hypersound_url=f"{BASE}/hypersounds/Air%20Horn.mp3")
     assert r.json() == {"error": "HyperSounds require minimum INR 30"}

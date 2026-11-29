@@ -341,7 +341,7 @@ def test_no_private_data_in_any_public_response(strict_scratch_db, app):
                    goal_activated_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC), goal_name="G", goal_target_amount=1,
                    alert_overlay_id=2, leaderboard_overlay_id=6, alert_box_scale=1.37, overlay_adjust_mode=True,
                    leaderboard_bg_enabled=False,
-                   order_prefix="authtestPRIVPFX", custom_page_path="/authtest-secret-page",
+                   custom_page_path="/authtest-secret-page",
                    discord_moderation_channel_id="authtest-discord-777", razorpay_key_ref="authtest-rzp-ref",
                    el_voice_id="authtest-voice-id", rejection_reason="authtest-reason")
     with db() as conn:
@@ -362,7 +362,9 @@ def test_no_private_data_in_any_public_response(strict_scratch_db, app):
         leaked = json_keys(r.json()) & NOT_PUBLIC_KEYS
         assert not leaked, (url, leaked)
     blob = "\n".join(texts)
-    for secret in (owner, sid, DOMAIN, "authtestPRIVPFX", "authtest-secret-page", "authtest-discord-777",
+    with db() as conn:  # migration 0049 assigned it at creation, and it never changes
+        prefix = conn.execute("SELECT order_prefix FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0]
+    for secret in (owner, sid, DOMAIN, prefix, "authtest-secret-page", "authtest-discord-777",
                    "authtest-rzp-ref", "authtest-voice-id", "authtest-reason", "authtest-obs-hash-xyz",
                    "authtest private message", "Secret Donor", "777.77", "authtest-", "razorpay", "email",
                    "password", "token", "order_", "Public Name", "2026-01-02", "1.37"):
