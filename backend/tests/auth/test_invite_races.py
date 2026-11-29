@@ -20,7 +20,7 @@ import pytest
 
 from app.auth.passwords import verify_password
 from app.auth.tokens import new_hex_token, sha256_hex
-from tests.integration import DOMAIN, db, make_user, requires_db
+from tests.integration import DOMAIN, db, fixture_db, make_user, requires_db
 
 pytestmark = requires_db
 IP = "203.0.113.140"
@@ -53,7 +53,9 @@ async def accept(auth, token: str, password: str = NEW):
 
 async def reset_link(auth, user_id: str) -> str:
     token = new_hex_token(32)
-    await auth.repo.create_reset_token(user_id, sha256_hex(token), 60)
+    with fixture_db() as conn:  # an open link, also for a deactivated account (the API never issues one: run-6)
+        conn.execute("INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at) "
+                     "VALUES (%s, %s, now() + interval '60 minutes')", (user_id, sha256_hex(token)))
     return token
 
 

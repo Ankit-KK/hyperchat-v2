@@ -35,10 +35,16 @@ def _admin(app, name: str = "apps-boss") -> dict:
 
 
 def _apply(app, local: str, **extra) -> str:
-    """Submit the public signup form (unchanged contract) and return the application id."""
+    """Submit the public signup form (unchanged contract), open the confirmation link it emailed (migration 0051:
+    only a confirmed application reaches the admin queue) and return the application id."""
     body = {"name": "Asha Rao", "email": local + DOMAIN, "mobile_number": "+91 90000 00000", **extra}
     r = app.post("/api/v1/public/signups", json=body, headers=ORIGIN)
     assert (r.status_code, r.json()) == (201, {"status": "received"}), r.text
+    mail = app.app_state.auth.sender.sent[-1]
+    assert (mail.template, mail.to) == ("confirm-application", local + DOMAIN)
+    confirmed = app.post("/api/v1/public/signups/confirm", json={"token": app.app_state.auth.sender.last_token()},
+                         headers=ORIGIN)
+    assert (confirmed.status_code, confirmed.json()) == (200, {"status": "confirmed"}), confirmed.text
     with db() as conn:
         return conn.execute("SELECT id::text FROM public.user_signups WHERE email = %s",
                             (local + DOMAIN,)).fetchone()[0]
@@ -223,7 +229,7 @@ def test_concurrent_approvals_create_exactly_one_creator(env):
     async def scenario():
         apps = ApplicationRepository(connection_factory(Settings()))
         admin = make_user("apps-race-boss" + DOMAIN, role="admin")
-        with db() as conn:
+        with fixture_db() as conn:
             sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
                                "('R', %s, '+91 90000 00009') RETURNING id::text", ("apps-race" + DOMAIN,)).fetchone()[0]
         sid_holder["sid"] = sid
@@ -243,7 +249,7 @@ def test_concurrent_approve_and_reject_serialize(env):
     async def scenario():
         apps = ApplicationRepository(connection_factory(Settings()))
         admin = make_user("apps-ar-boss" + DOMAIN, role="admin")
-        with db() as conn:
+        with fixture_db() as conn:
             sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
                                "('R', %s, '+91 90000 00008') RETURNING id::text", ("apps-ar" + DOMAIN,)).fetchone()[0]
         fields = {"streamer_slug": "authtest-apps-ar", "streamer_name": "R", "razorpay_account": "primary",
@@ -378,7 +384,7 @@ def test_a_plain_admin_invite_never_claims_a_creator(app):
 
 def test_existing_applications_are_legacy_unreviewed_by_status_filter(app):
     _admin(app)
-    with db() as conn:  # a row as the migration left it (a signup collected before manual approval)
+    with fixture_db() as conn:  # a row as the migration left it (a signup collected before manual approval)
         sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number, review_status) VALUES "
                            "('L', %s, '+91 90000 00007', 'legacy_unreviewed') RETURNING id::text",
                            ("apps-legacy" + DOMAIN,)).fetchone()[0]

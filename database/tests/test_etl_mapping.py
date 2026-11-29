@@ -168,12 +168,16 @@ def _upgrade_added_columns(table: str) -> set[str]:
 
 
 def test_v2_only_columns_are_exactly_what_the_migrations_added_to_straight_copies():
-    from etl.mapping import LEGACY_VALUES, V2_ONLY_COLUMNS
+    from etl.mapping import LEGACY_FROM_COLUMNS, LEGACY_VALUES, V2_ONLY_COLUMNS
     from etl.rehearsal import STRAIGHT_COPIES
 
     added = {t: _upgrade_added_columns(t) for t in STRAIGHT_COPIES}
     assert {t: set(c) for t, c in V2_ONLY_COLUMNS.items()} == {t: c for t, c in added.items() if c}
     assert LEGACY_VALUES == {"user_signups": {"review_status": "legacy_unreviewed"}}
+    # 0051: imported applications are confirmed as of their legacy submission (the derived column is V2-only and
+    # its source is a column the row is copied with)
+    assert LEGACY_FROM_COLUMNS == {"user_signups": {"email_confirmed_at": "created_at"}}
+    assert set(LEGACY_FROM_COLUMNS["user_signups"]) <= set(V2_ONLY_COLUMNS["user_signups"])
 
 
 @pytest.mark.parametrize("source, ro, target, production, ok", [

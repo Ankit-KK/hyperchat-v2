@@ -369,7 +369,7 @@ def test_with_the_database_enforcing_every_route_works_with_the_grant_it_asks_fo
     u, v =make_user("mfa-s3-e2e-u" + DOMAIN, role="user"), make_user("mfa-s3-e2e-v" + DOMAIN, role="user")
     suspended = make_streamer("authtest-mfa-s3-susp", make_user("mfa-s3-e2e-o" + DOMAIN))
     update_streamer(suspended, status="suspended")
-    with db() as conn:
+    with fixture_db() as conn:
         app = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('A', %s, "
                            "'+91 90000 00008') RETURNING id::text", ("mfa-s3-e2e-app" + DOMAIN,)).fetchone()[0]
     creator = {"slug": " AuthTest-MFA-S3-New ", "name": "  S3   Creator ", "razorpay_account": "primary"}

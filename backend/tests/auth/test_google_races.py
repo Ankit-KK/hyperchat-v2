@@ -48,7 +48,8 @@ async def sign_in(auth):
 
 async def reset_link(auth, user_id: str) -> str:
     token = new_hex_token(32)
-    await auth.repo.create_reset_token(user_id, sha256_hex(token), 60)
+    assert await auth.repo.create_reset_token(user_id, (await auth.repo.user_by_id(user_id)).email,
+                                             sha256_hex(token), 60)
     return token
 
 

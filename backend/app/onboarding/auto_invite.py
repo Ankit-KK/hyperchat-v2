@@ -54,7 +54,8 @@ _OUTCOME = "e.signup_id = a.id AND e.action = 'note' AND e.actor_user_id IS NULL
 PICK = f"""
 SELECT a.id::text, (SELECT count(*) FROM public.application_events e WHERE {_AUTO}) AS attempts
 FROM public.user_signups a JOIN public.streamers s ON s.id = a.streamer_id
-WHERE a.review_status = 'approved' AND (%(id)s::uuid IS NULL OR a.id = %(id)s::uuid)
+WHERE a.review_status = 'approved' AND a.email_confirmed_at IS NOT NULL  -- 0051 (approval already implies it)
+  AND (%(id)s::uuid IS NULL OR a.id = %(id)s::uuid)
   AND a.reviewed_at >= %(since)s AND a.reviewed_at >= now() - make_interval(days => %(window_days)s)
   AND s.user_id IS NULL
   AND NOT EXISTS (SELECT 1 FROM public.user_invites i WHERE i.signup_id = a.id

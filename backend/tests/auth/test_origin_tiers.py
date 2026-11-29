@@ -316,7 +316,7 @@ class LinkRepo:
         return _user("r", "streamer") if email.startswith("known") else None
 
     async def create_reset_token(self, *args):
-        pass
+        return True
 
     async def create_invite(self, *args):
         return {"id": "i1", "expires_at": datetime.now(UTC)}

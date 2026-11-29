@@ -85,7 +85,7 @@ def refused_tx(role: str):
 
 
 def signup(name: str) -> str:
-    with db() as conn:
+    with fixture_db() as conn:
         return conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('S', %s, "
                             "'+91 90000 00009') RETURNING id::text", (name + DOMAIN,)).fetchone()[0]
 

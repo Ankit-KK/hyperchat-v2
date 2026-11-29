@@ -887,6 +887,15 @@ try:
         with db() as c:
             app_id = c.execute("SELECT id::text FROM public.user_signups WHERE email = %s",
                                (email("signup"),)).fetchone()[0]
+        if head_at_least(head, "0051"):  # email confirmation: the form's application waits until its link is opened
+            with db() as c:
+                waiting = c.execute("SELECT email_confirmed_at IS NULL FROM public.user_signups WHERE id = %s",
+                                    (app_id,)).fetchone()[0]
+            check(S3, "the signup form's application waits unconfirmed and hidden from admins (0051)",
+                  waiting and admin.get(f"/api/v1/admin/applications/{app_id}").status_code == 404, str(waiting))
+            with db() as c:  # stands in for the applicant opening the link (only its hash is stored); synthetic row
+                c.execute("UPDATE public.user_signups SET email_confirmed_at = now() WHERE id = %s AND email = %s",
+                          (app_id, email("signup")))
         check(S3, "the signup form created a submitted application (no account)",
               admin.get(f"/api/v1/admin/applications/{app_id}").json()["application"]["review_status"] == "submitted")
         check(S3, "anonymous / non-admin cannot read applications",

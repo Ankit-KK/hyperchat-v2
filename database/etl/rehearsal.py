@@ -45,6 +45,7 @@ from psycopg.types.json import Jsonb
 from etl.mapping import (
     AI_SOUND_FROM_LEGACY,
     DONATION_CLEARED_COLUMNS,
+    LEGACY_FROM_COLUMNS,
     LEGACY_VALUES,
     MEDIA_URL_COLUMNS,
     MODERATION_FROM_LEGACY,
@@ -280,7 +281,11 @@ class Loader:
                 sql.SQL(", ").join(map(sql.Identifier, cols)), sql.Identifier("public", table)).as_string(self.src)))
             if fixed:
                 rows = [(*r, *fixed.values()) for r in rows]
-            self.note(table, len(rows), self.copy(table, [*cols, *fixed], rows))
+            derived = LEGACY_FROM_COLUMNS.get(table, {})
+            if derived:
+                at = [cols.index(source) for source in derived.values()]
+                rows = [(*r, *(r[i] for i in at)) for r in rows]
+            self.note(table, len(rows), self.copy(table, [*cols, *fixed, *derived], rows))
 
     def load_donations(self) -> None:
         tables = [r[0] for r in self.fetch(

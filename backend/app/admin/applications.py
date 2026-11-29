@@ -62,6 +62,9 @@ def public_application(row: dict) -> dict:
 
 # Migration 0038: an approved application's invitation without a step-up grant (Q3 resend, automatic invitations),
 # executable by hyperchat_lifecycle only. The address and creator come from the locked application row.
+# Migration 0051: until its email is confirmed an application is invisible to admins (a 404, as if it did not exist);
+# the database refuses any review of it as well (user_signups_reviewed_only_when_confirmed).
+CONFIRMED = "a.email_confirmed_at IS NOT NULL"
 ISSUE_WITHOUT_GRANT = "SELECT * FROM public.onboarding_issue_invite(%s, %s, %s, %s, %s)"
 
 
@@ -72,6 +75,7 @@ class ApplicationRepository:
 
     async def search(self, status: str | None, limit: int, offset: int) -> tuple[list[dict], int]:
         cond, params = ("a.review_status = %s", [status]) if status else ("true", [])
+        cond = f"{CONFIRMED} AND {cond}"  # migration 0051: an unconfirmed application is not in the queue
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(f"SELECT count(*) AS n FROM public.user_signups a WHERE {cond}", params)
             total = (await cur.fetchone())["n"]
@@ -81,7 +85,8 @@ class ApplicationRepository:
 
     async def get(self, signup_id: str) -> tuple[dict | None, list[dict], dict | None]:
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(f"SELECT {_COLS} FROM public.user_signups a WHERE a.id = %s", (signup_id,))
+            await cur.execute(f"SELECT {_COLS} FROM public.user_signups a WHERE a.id = %s AND {CONFIRMED}",
+                              (signup_id,))
             row = await cur.fetchone()
             if row is None:
                 return None, [], None
@@ -98,7 +103,8 @@ class ApplicationRepository:
             return row, events, invite
 
     async def _locked(self, cur, signup_id: str) -> dict:
-        await cur.execute(f"SELECT {_COLS} FROM public.user_signups a WHERE a.id = %s FOR UPDATE", (signup_id,))
+        await cur.execute(f"SELECT {_COLS} FROM public.user_signups a WHERE a.id = %s AND {CONFIRMED} FOR UPDATE",
+                          (signup_id,))
         row = await cur.fetchone()
         if row is None:
             raise _Stop("not_found")

@@ -2,7 +2,9 @@
 
 Field rules are the legacy table policy (Supabase migration 20260120004900): name 1-100, email 5-255 and the
 same pattern, mobile 8-20 of digits / + - ( ) / spaces, YouTube <= 500, Instagram <= 100. Values are trimmed;
-the email is lowercased. Nothing is sent to anyone: rows are read by admins from the database.
+the email is lowercased. Migration 0051: a new application stays unconfirmed (hidden from admins and the auto-invite
+loop) until its email is confirmed through the single-use, 1-hour link the form sends; unconfirmed ones are purged
+after 7 days (app.maintenance).
 """
 
 import re
@@ -40,14 +42,71 @@ class SignupRepository:
     def __init__(self, connection_factory) -> None:
         self._conn = connection_factory
 
-    async def add(self, signup: SignupRequest) -> bool:
-        """True when stored; False when the email is already registered (in any letter case)."""
+    async def add(self, signup: SignupRequest) -> str | None:
+        """Store an application as UNCONFIRMED (migration 0051) and return its id, which still needs its email
+        confirmed; a repeat of an unconfirmed one returns the same id (a new link; the first submission's fields are
+        kept, as before). None when the email already has a confirmed application (in any letter case): nothing
+        changes, and the caller answers the same."""
         # shortcut: lower(email) scans the table (232 rows on DEV); add an index on lower(email) if it grows large
-        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("""
-                INSERT INTO public.user_signups (name, email, mobile_number, youtube_channel, instagram_handle)
-                SELECT %(name)s, %(email)s, %(mobile_number)s, %(youtube_channel)s, %(instagram_handle)s
+                INSERT INTO public.user_signups (name, email, mobile_number, youtube_channel, instagram_handle,
+                                                 email_confirmed_at)
+                SELECT %(name)s, %(email)s, %(mobile_number)s, %(youtube_channel)s, %(instagram_handle)s, NULL
                 WHERE NOT EXISTS (SELECT 1 FROM public.user_signups WHERE lower(email) = %(email)s)
                 ON CONFLICT (email) DO NOTHING
+                RETURNING id::text
             """, signup.model_dump())
-            return cur.rowcount == 1
+            if row := await cur.fetchone():
+                return row["id"]
+            await cur.execute("SELECT id::text FROM public.user_signups WHERE lower(email) = %(email)s "
+                              "AND email_confirmed_at IS NULL", signup.model_dump())
+            row = await cur.fetchone()
+            return row["id"] if row else None
+
+    async def unconfirmed_id(self, email: str) -> str | None:
+        async with self._conn() as conn, conn.cursor() as cur:
+            await cur.execute("SELECT id::text FROM public.user_signups WHERE lower(email) = lower(%s) "
+                              "AND email_confirmed_at IS NULL", (email,))
+            row = await cur.fetchone()
+            return row[0] if row else None
+
+    async def create_confirm_token(self, signup_id: str, token_hash: str, ttl_minutes: int) -> str | None:
+        """A new confirmation link for a still unconfirmed application, burning every older open one; returns the
+        application's email, or None (nothing written) when it is confirmed or gone."""
+        async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("SELECT email FROM public.user_signups WHERE id = %s AND email_confirmed_at IS NULL "
+                              "FOR UPDATE", (signup_id,))
+            row = await cur.fetchone()
+            if row is None:
+                return None
+            await cur.execute("UPDATE public.signup_confirm_tokens SET used_at = now() WHERE signup_id = %s "
+                              "AND used_at IS NULL", (signup_id,))
+            await cur.execute("INSERT INTO public.signup_confirm_tokens (signup_id, token_hash, expires_at) "
+                              "VALUES (%s, %s, now() + make_interval(mins => %s))", (signup_id, token_hash, ttl_minutes))
+            return row[0]
+
+    async def confirm(self, token_hash: str) -> tuple[str, str | None]:
+        """('confirmed', id), ('expired', id) for a link that ran out, or ('invalid', None). Under the application's
+        row lock: single use, and confirming burns every other open link."""
+        async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("SELECT signup_id::text FROM public.signup_confirm_tokens WHERE token_hash = %s",
+                              (token_hash,))
+            found = await cur.fetchone()
+            if found is None:
+                return "invalid", None
+            signup_id = found[0]
+            await cur.execute("SELECT email_confirmed_at IS NULL FROM public.user_signups WHERE id = %s FOR UPDATE",
+                              (signup_id,))
+            pending = await cur.fetchone()
+            await cur.execute("SELECT used_at IS NULL, expires_at > now() FROM public.signup_confirm_tokens "
+                              "WHERE token_hash = %s FOR UPDATE", (token_hash,))
+            unused, fresh = await cur.fetchone()
+            if pending is None or not pending[0] or not unused:
+                return "invalid", None
+            if not fresh:
+                return "expired", signup_id
+            await cur.execute("UPDATE public.user_signups SET email_confirmed_at = now() WHERE id = %s", (signup_id,))
+            await cur.execute("UPDATE public.signup_confirm_tokens SET used_at = now() WHERE signup_id = %s "
+                              "AND used_at IS NULL", (signup_id,))
+            return "confirmed", signup_id
