@@ -366,7 +366,18 @@ def test_fresh_start_cutover_load_reconciles_and_verifies(verify_db, legacy_db):
             c.execute("UPDATE public.streamers SET min_voice_amount_inr = 20 WHERE id = %s", (S_ALPHA,))
             c.execute("UPDATE public.streamer_voice_tiers SET max_duration_seconds = 60 WHERE streamer_id = %s",
                       (S_ALPHA,))
+        # 0049: the ETL copied alpha's legacy-shaped "alpha_" past the guard (every user trigger of a loaded table is
+        # off during the load, rehearsal.prepare_target); the guard is back on and the copied value is now as
+        # immutable as any other, the owner included
+        assert c.execute("SELECT tgenabled FROM pg_trigger WHERE tgname = 'streamers_order_prefix_guard'"
+                         ).fetchone()[0] == "O"
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), c.transaction():
+            c.execute("UPDATE public.streamers SET order_prefix = 'alpha_rp_' WHERE id = %s", (S_ALPHA,))
     with psycopg.connect(_dsn(verify_db, "hyperchat_app"), autocommit=True) as c:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):  # 0049: and for the API role
+            c.execute("UPDATE public.streamers SET order_prefix = 'alpha_rp_' WHERE id = %s", (S_ALPHA,))
+        kept = c.execute("SELECT order_prefix FROM public.streamers WHERE id = %s", (S_ALPHA,)).fetchone()[0]
+        assert kept == "alpha_"
         with pytest.raises(psycopg.errors.CheckViolation):
             c.execute("UPDATE public.streamers SET min_voice_amount_inr = 20 WHERE id = %s", (S_ALPHA,))
         with pytest.raises(psycopg.errors.CheckViolation):
