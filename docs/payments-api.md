@@ -322,7 +322,7 @@ malformed id, or a missing, non-finite or non-positive budget, is refused (exit 
   user), a head registered in `HEAD_DELTAS` (`verify.py`; `0034`-`0051` today, each head's I10 expectations being
   0034's plus every registered delta up to it), PostgreSQL ≥ 15, one `REPEATABLE READ READ ONLY` transaction (its snapshot is the first data
   statement's). The connection issues **only**: `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`; `SET LOCAL
-  lock_timeout = '5s'`, `SET LOCAL row_security = off`, `SET LOCAL statement_timeout = '<ms>ms'`; `DECLARE vfy_<n>
+  search_path = pg_catalog, pg_temp` (6a-2.11: before any other statement), `SET LOCAL lock_timeout = '5s'`, `SET LOCAL row_security = off`, `SET LOCAL statement_timeout = '<ms>ms'`; `DECLARE vfy_<n>
   NO SCROLL CURSOR WITHOUT HOLD FOR <constant>` (with its parameters) / `FETCH FORWARD <n> FROM vfy_<n>` / `CLOSE`
   for **every** data query, whose text must be an exact approved module constant (`SELECT` / `WITH`), so no result,
   catalog queries included, is ever fetched whole; and `ROLLBACK`, always. Anything else is refused before it is
