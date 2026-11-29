@@ -195,10 +195,15 @@ async def legacy_tts(settings: Settings, delete: bool, confirm_database: str | N
     except (StorageError, psycopg.Error) as exc:  # the failure class only: never connection details
         print(f"legacy-tts-audio failed: {type(exc).__name__}", file=sys.stderr)
         return 1
-    security_event("maintenance_legacy_tts_audio", level=20, reason="delete" if delete else "report",
-                   count=counts["legacy"])
-    print(json.dumps({"report": "legacy-tts-audio", "delete": delete, **counts}, sort_keys=True))
-    return 1 if counts["delete_failed"] else 0
+    capped = bool(counts["listing_capped"])  # run-6 NV6-5: objects past the listing's cap were never checked
+    security_event("maintenance_legacy_tts_audio", level=30 if capped else 20,
+                   reason=("delete" if delete else "report") + ("_partial" if capped else ""), count=counts["legacy"])
+    print(json.dumps({"report": "legacy-tts-audio", "delete": delete, "complete": not capped, **counts},
+                     sort_keys=True))
+    if capped:
+        print(f"PARTIAL: the tts-audio/ listing stopped at {counts['scanned']} objects; legacy objects past it were "
+              "not checked, so this is not a clean result.", file=sys.stderr)
+    return 1 if counts["delete_failed"] or capped else 0
 
 
 async def seed_platform_soundboard(settings: Settings, dry_run: bool, store=None) -> int:

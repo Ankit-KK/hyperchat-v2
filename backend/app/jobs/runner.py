@@ -3,6 +3,7 @@
 Per job: run the kind's handler.
   Done                 -> finish 'succeeded' (+ the handler's effects, same transaction)
   Retryable            -> back to 'queued' after Backoff.delay(attempt) while attempts < max_attempts
+  Waiting (Retryable)  -> back to 'queued' after Backoff.delay(1), the attempt not counted (it waits on another job)
   Permanent / exhausted-> finish 'failed' (+ the handler's fallback effects, e.g. the silent audio URL)
   lost lease           -> nothing is written (another worker owns the job now)
   database unavailable -> nothing is written; the lease expires and the job is claimed again
@@ -25,7 +26,7 @@ from typing import Protocol
 import psycopg
 
 from app.jobs.queue import Job, JobQueue
-from app.jobs.retry import Backoff, Done, Effects, Permanent, Retryable, reason_code
+from app.jobs.retry import Backoff, Done, Effects, Permanent, Retryable, Waiting, reason_code
 
 log = logging.getLogger("hyperchat.worker")
 
@@ -72,6 +73,11 @@ class Worker:
         except asyncio.CancelledError:
             await asyncio.shield(self._release(job))
             raise
+        except Waiting as exc:
+            delay = handler.backoff.delay(1, exc.retry_after, self.rng)
+            ok = await self._safe(self.queue.defer(job, delay, exc.reason), job)
+            self._log("job deferred", job, started, reason=exc.reason, delay_s=delay, fenced=not ok)
+            return
         except Retryable as exc:
             if job.attempts < job.max_attempts:
                 delay = handler.backoff.delay(job.attempts, exc.retry_after, self.rng)

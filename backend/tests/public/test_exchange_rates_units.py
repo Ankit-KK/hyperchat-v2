@@ -108,10 +108,13 @@ class Updater(fx.RatesUpdater):
             return handler(request)
         super().__init__(None, FakeAlerts(), httpx.AsyncClient(transport=httpx.MockTransport(transport)),
                          poll_seconds=60, clock=lambda: now)
-        self.newest, self.recorded, self.kinds_alerted = newest, [], set()
+        self.newest, self.recorded, self.kinds_alerted, self.anchor = newest, [], set(), None
 
     async def _newest(self):
         return self.newest
+
+    async def _anchor(self):
+        return self.anchor
 
     async def _alerted_since(self, kind, since):
         return kind in self.kinds_alerted
@@ -191,3 +194,81 @@ def test_a_network_failure_is_unavailable_and_never_raises():
     assert asyncio.run(u.run_once()) == "unavailable"
     assert [c["kind"] for c in u.alerts.calls] == ["exchange_rates_stale"]  # never fetched at all
     assert u.alerts.calls[0]["rate_id"] == "built_in"
+
+
+# ── run-6 hardening: capped, deadline-bound reads; no NaN / Infinity / Overflow; an alert on an accepted walk ─────
+
+def test_an_answer_past_the_size_cap_is_refused_without_reading_it_all():
+    sent = []
+
+    async def endless():
+        for _ in range(1000):  # 1000 x 1 KiB, far past the 64 KiB cap
+            sent.append(1)
+            yield b" " * 1024
+    u = Updater(lambda r: httpx.Response(200, content=endless()), stored(timedelta(days=1, hours=1)))
+    assert asyncio.run(u.run_once()) == "too_large" and u.recorded == []
+    assert len(sent) <= fx.MAX_RESPONSE_BYTES // 1024 + 2  # stopped at the cap
+    assert [c["code"] for c in u.alerts.calls] == ["too_large"]
+
+
+def test_a_trickling_answer_ends_at_the_overall_deadline(monkeypatch):
+    monkeypatch.setattr(fx, "DEADLINE_SECONDS", 0.2)
+
+    async def trickle():
+        while True:  # every byte inside any per-phase timeout, the whole answer never
+            await asyncio.sleep(0.05)
+            yield b" "
+    u = Updater(lambda r: httpx.Response(200, content=trickle()), stored(timedelta(days=1, hours=1)))
+    assert asyncio.run(u.run_once()) == "unavailable" and u.recorded == []
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_nan_and_infinity_in_the_answer_are_refused(constant):
+    body = json.dumps(LIVE).replace("101.904", constant)
+    u = Updater(lambda r: httpx.Response(200, content=body.encode()), stored(timedelta(days=1, hours=1)))
+    assert asyncio.run(u.run_once()) == "bad_json" and u.recorded == []
+
+
+def test_a_decimal_overflow_is_a_refused_rate_not_an_unalerted_crash():
+    payload = [dict(r, rate=Decimal("1E+999999") if r["quote"] == "INR" else
+                    Decimal("1E-999999") if r["quote"] == "USD" else Decimal(str(r["rate"]))) for r in LIVE]
+    with pytest.raises(Rejected, match="bad_rate"):
+        fx.parse(payload)
+
+
+def test_no_nan_or_infinity_ever_reaches_the_database(monkeypatch):
+    day, rates = fx.parse(decoded())
+    monkeypatch.setattr(fx, "parse", lambda payload: (day, {**rates, "GBP": Decimal("NaN")}))
+    monkeypatch.setattr(fx, "check_move", lambda new, previous: None)
+    u = Updater(ok, stored(timedelta(days=1, hours=1)))
+    assert asyncio.run(u.run_once()) == "bad_rate" and u.recorded == []
+
+
+def test_accepted_moves_that_walk_past_the_band_in_a_week_alert_the_owner():
+    u = Updater(ok, stored(timedelta(days=1, hours=1)))
+    _, live = fx.parse(decoded())
+    u.anchor = Rates({"INR": Decimal(1), **{c: v / Decimal("1.3") for c, v in live.items()}}, id=3,
+                     rate_date=date(2026, 11, 20))  # a week ago every rate was 30 % lower
+    assert asyncio.run(u.run_once()) == "recorded" and len(u.recorded) == 1  # still recorded: an alert only
+    assert [(c["kind"], c["code"], c["anchor_id"], c["rate_id"]) for c in u.alerts.calls] == [
+        ("exchange_rates_moved", "moved_usd", "3", "42")]
+    assert "exchange_rates_moved" in KINDS
+
+
+def test_a_small_walk_raises_no_alert():
+    u = Updater(ok, stored(timedelta(days=1, hours=1)))
+    u.anchor = stored(timedelta(days=8))
+    assert asyncio.run(u.run_once()) == "recorded" and u.alerts.calls == []
+
+
+def test_the_worker_clients_ignore_proxy_settings_and_bound_every_phase(monkeypatch):
+    from app.core.config import Settings
+    from app.worker import build_rates_updater, build_revalidator
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+    settings = Settings(exchange_rates_enabled=True, frontend_revalidate_url="https://hyperchat.space/api/revalidate",
+                        frontend_revalidate_secret="s" * 40)
+    for loop in (build_rates_updater(settings, None), build_revalidator(settings, None)):
+        client = loop.client
+        assert client.trust_env is False
+        t = client.timeout
+        assert None not in (t.connect, t.read, t.write, t.pool)

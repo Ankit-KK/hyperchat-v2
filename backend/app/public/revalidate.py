@@ -24,6 +24,7 @@ import psycopg
 log = logging.getLogger("hyperchat.revalidate")
 
 LOOKBACK = timedelta(minutes=10)
+DEADLINE_SECONDS = 10.0  # one POST in total, however the answer trickles; its body is never read (run-6)
 # the slugs the creator page serves (frontend/apps/web/app/(public)/[slug]/creator.ts SLUG); another has no page
 PAGE_SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 MAX_ATTEMPTS = 5
@@ -54,13 +55,15 @@ class Revalidator:
 
     async def _post(self, slug: str) -> int | None:
         """The status code, or None when the frontend could not be reached."""
+        async def status() -> int:
+            async with self.client.stream("POST", self.url, json={"slug": slug}, follow_redirects=False,
+                                          headers={"Authorization": f"Bearer {self._secret}"}) as response:
+                return response.status_code
         try:
-            response = await self.client.post(self.url, json={"slug": slug}, follow_redirects=False,
-                                              headers={"Authorization": f"Bearer {self._secret}"})
-        except httpx.HTTPError as exc:
+            return await asyncio.wait_for(status(), DEADLINE_SECONDS)
+        except (httpx.HTTPError, asyncio.TimeoutError) as exc:
             log.warning("revalidation not sent", extra={"slug": slug, "reason": type(exc).__name__})
             return None
-        return response.status_code
 
     async def run_once(self) -> dict[str, str]:
         """One pass: {slug: 'revalidated' | 'retry' | 'dropped'} for every change not posted yet."""

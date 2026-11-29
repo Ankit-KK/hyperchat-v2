@@ -41,7 +41,7 @@ from app.audio.repository import PROBE_LIMIT, AudioRepository, supporter_hash
 from app.audio.silence import ensure_silence
 from app.core.errors import ApiError
 from app.jobs.queue import Job
-from app.jobs.retry import Backoff, Done, Effects, Permanent, Retryable
+from app.jobs.retry import Backoff, Done, Effects, Permanent, Retryable, Waiting
 from app.payments import rules as payment_rules
 from app.storage.r2 import SILENCE_KEY, ObjectStore, StorageError
 from app.uploads.media import VOICE_MAX_BYTES
@@ -229,11 +229,16 @@ class DonationAudioHandler:
         return name, lambda: provider.speech(words, voice, d["tts_language_boost"]), words
 
     async def _ai_limit(self, d: dict, kind: str) -> str | None:
-        """The backstop of the checkout pre-check (two orders paid in a race): the same limits, the same query."""
+        """The backstop of the checkout pre-check (two orders paid in a race): the same limits, counted over the
+        donor's requests made BEFORE this one only, so the request made first always plays. While an earlier one is
+        still waiting for its audio this job waits too (Waiting: its attempts are not used up) instead of being
+        silenced."""
         count, in_flight = await self.repo.recent_ai(d["streamer_id"], d["donor_name"], kind, d["id"])
         if count >= payment_rules.AI_HOURLY_LIMITS[kind]:
             return "ai_rate_limited"
-        return "ai_in_flight" if in_flight else None
+        if in_flight:
+            raise Waiting("ai_in_flight")
+        return None
 
     async def _moderate(self, d: dict, source: str, content: str | None, plan: Plan | None = None,
                         words: str | None = None) -> str | None:

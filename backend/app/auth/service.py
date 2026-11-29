@@ -9,6 +9,7 @@ from app.auth.email import EmailSender, render, sender_from_settings
 from app.auth.google import GoogleAuthError, GoogleOAuth
 from app.auth.passwords import hash_password, needs_rehash, validate_new_password, verify_password
 from app.auth.repository import (
+    ACCOUNT_CHANGED,
     NEEDS_EMAIL_PROOF,
     AuthRepository,
     GoogleLinkRefused,
@@ -441,6 +442,7 @@ class AuthService:
             security_event("google_login_rejected", reason=exc.reason, client_ip=ip)
             raise AuthError(400, "Google sign-in failed", exc.reason) from None
         user = await self.repo.user_by_identity("google", identity.subject)
+        by_identity = user is not None
         if user is None:
             user = await self.repo.user_by_email(identity.email)
             if user is None:
@@ -452,9 +454,16 @@ class AuthService:
             raise AuthError(403, "This account is disabled", "account_disabled")
         token, csrf, row = self._new_session(user.id, ip, user_agent)
         try:
-            session = await self.repo.google_sign_in(user.id, identity.subject, identity.email, row)
+            session = await self.repo.google_sign_in(user.id, identity.subject, identity.email, row,
+                                                     by_identity=by_identity)
         except GoogleLinkRefused:  # became an admin, or the identity was never linked: re-checked under the row lock
             await self._admin_google_not_linked(user, ip)
+        if session == ACCOUNT_CHANGED:  # run-7 NV7-1: a D11 correction removed the identity or address meanwhile
+            security_event("google_login_rejected", reason="account_changed_meanwhile", user_id=user.id, client_ip=ip)
+            raise AuthError(403, "No HyperChat account uses this Google address", "no_account")
+        if session == NEEDS_EMAIL_PROOF:  # the 0051 gate, under the lock: a link to the account's own address
+            await self._send_verification(user, ip)  # create_email_token refuses if the address changed
+            raise AuthError(403, CHECK_EMAIL, "email_verification_sent", code="email_verification_sent")
         if session is None:  # deactivated after the check above: same answer, nothing written
             security_event("google_login_rejected", reason="account_disabled_meanwhile", user_id=user.id, client_ip=ip)
             raise AuthError(403, "This account is disabled", "account_disabled")

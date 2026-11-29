@@ -53,6 +53,7 @@ class FakeQueue:
     def __init__(self, *jobs):
         self.jobs, self.finished, self.retried, self.released, self.effects_ran = list(jobs), [], [], [], []
         self.finish_result = True
+        self.deferred = []
 
     async def claim(self, worker, kinds):
         return self.jobs.pop(0) if self.jobs else None
@@ -71,6 +72,10 @@ class FakeQueue:
 
     async def release(self, job):
         self.released.append(job.id)
+        return True
+
+    async def defer(self, job, delay, reason):
+        self.deferred.append((job.id, delay, reason))
         return True
 
 
@@ -115,6 +120,16 @@ def test_success_finishes_with_effects_in_the_same_call():
     j = job()
     q = run_one(FakeHandler(Done({"outcome": "speech"}, fx)), j)
     assert q.finished == [(j.id, "succeeded", {"outcome": "speech"}, None)] and ran == ["cursor"]
+
+
+def test_waiting_on_another_job_is_deferred_without_using_an_attempt_even_on_the_last_one():
+    from app.jobs.retry import Waiting
+    for attempts in (1, 4):
+        handler = FakeHandler(Waiting("ai_in_flight"))
+        j = job(attempts=attempts)
+        q = run_one(handler, j)
+        assert [(i, r) for i, _, r in q.deferred] == [(j.id, "ai_in_flight")] and 4 <= q.deferred[0][1] <= 6
+        assert q.retried == [] and q.finished == [] and handler.fallbacks == []  # never silenced by waiting
 
 
 def test_retryable_error_is_rescheduled_with_backoff():

@@ -12,6 +12,7 @@ from app.admin.service import AdminService
 from app.auth.repository import AuthRepository
 from app.auth.service import AuthError, AuthService
 from app.authz.repository import AuthzRepository
+from app.core.body_limit import BodyLimit
 from app.core.config import get_settings
 from app.core.errors import install_api_error_handler
 from app.core.logging import configure_logging
@@ -292,6 +293,8 @@ def create_app() -> FastAPI:
     app.include_router(kyc.webhook_router)
     app.include_router(kyc.admin_router)
     app.include_router(kyc.enforcement_router)
+    # Before any route reads or parses a body (run-6 NV6-3); inside CORS, so a 413 still carries its headers.
+    app.add_middleware(BodyLimit)
     # Outermost: preflights are answered before routing, every response gets CORS headers.
     app.add_middleware(CorsMiddleware, allowed_origins=settings.session_tier | settings.admin_tier,
                        admin_origins=settings.admin_tier, public_origins=settings.donor_tier | settings.overlay_tier)

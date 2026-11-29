@@ -123,6 +123,16 @@ class JobQueue:
             """, (delay_seconds, reason, job.id, job.locked_by))
             return cur.rowcount == 1
 
+    async def defer(self, job: Job, delay_seconds: float, reason: str) -> bool:
+        """Back to 'queued' after the delay without counting this attempt (retry.Waiting)."""
+        async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("""
+                UPDATE public.jobs SET status = 'queued', available_at = now() + make_interval(secs => %s),
+                    locked_by = NULL, locked_until = NULL, last_error = %s, attempts = GREATEST(attempts - 1, 0)
+                WHERE id = %s AND status = 'running' AND locked_by = %s
+            """, (delay_seconds, reason, job.id, job.locked_by))
+            return cur.rowcount == 1
+
     async def release(self, job: Job) -> bool:
         """Graceful shutdown: hand an unfinished job back without counting the interrupted attempt."""
         async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:

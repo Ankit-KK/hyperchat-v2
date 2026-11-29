@@ -45,6 +45,11 @@ class Retryable(JobError):
         self.retry_after = retry_after
 
 
+class Waiting(Retryable):
+    """The job waits for another job that is bounded by its own attempts: requeued after the backoff WITHOUT counting
+    this attempt, so waiting never runs a job out of attempts (run-6: an AI sound waiting for the donor's earlier one)."""
+
+
 class Permanent(JobError):
     pass
 

@@ -527,6 +527,10 @@ reversal (the switch off), every figure equals the gross figure exactly.
   newest row (before the first fetch: against the built-in table). The database function `exchange_rates_record`
   refuses the same move and a second row within 20 hours (so repeated calls cannot walk the rates in 25 % steps); it
   is the runtime roles' only write (the table is append-only for them).
+- **A walk inside the band** (security audit run-6): every recorded row is also compared with the rates stored a week
+  earlier (or the oldest row); 25 % or more in total raises `exchange_rates_moved` for the owner to check. The rates
+  are still used. The answer is read at most 64 KiB within 30 s, NaN and Infinity are refused, and the worker's HTTP
+  clients ignore proxy settings from the environment.
 - **Source down:** the last good rates stay in use and donations go on. Once the newest row was **fetched** more than
   3 days ago (fetch time, not the ECB date) the worker records `exchange_rates_stale`, once until a fetch succeeds.
 - **Before the first fetch** (an empty table) the built-in table `app.public.pricing.EXCHANGE_RATES_TO_INR` prices.

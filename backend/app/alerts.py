@@ -48,7 +48,9 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          "creator_created",
          # app.public.exchange_rates (migration 0050): a fetched answer was refused (shape, or a move of 25 % or
          # more), or the newest stored rates are more than 3 days old; donations go on at the last good rates
-         "exchange_rates_rejected", "exchange_rates_stale")
+         "exchange_rates_rejected", "exchange_rates_stale",
+         # accepted rates that moved 25 % or more in total against the rates stored a week earlier (run-6 hardening)
+         "exchange_rates_moved")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
 # One captured_without_donation alert per payment id, and one resolution: both writes serialize on this key.

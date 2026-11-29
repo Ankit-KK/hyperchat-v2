@@ -23,7 +23,9 @@ APPROVED = ("approved", "auto_approved")
 PROBE_LIMIT = 3            # blocked messages per supporter per hour before every further one is blocked
 PROBE_WINDOW_MINUTES = 60
 # Migration 0047: one donor's paid AI requests of one kind to one creator within the window, and whether one is still
-# waiting for its audio job. Shared by the checkout pre-check (did NULL) and the audio job (its own donation excluded).
+# waiting for its audio job. Shared by the checkout pre-check (did NULL: every such row) and the audio job, which
+# counts only the rows created before its own donation (run-6: a later or concurrent sibling must never silence the
+# request made first; ties broken by id, so of two rows exactly one is "earlier").
 AI_RECENT_SQL = """
     SELECT count(*) AS n, COALESCE(bool_or(EXISTS (SELECT 1 FROM public.jobs j WHERE j.kind = 'donation_audio'
                AND j.dedupe_key = d.id::text AND j.status IN ('queued', 'running'))), false) AS in_flight
@@ -31,6 +33,8 @@ AI_RECENT_SQL = """
     WHERE d.streamer_id = %(sid)s AND d.donor_name = %(name)s AND d.id IS DISTINCT FROM %(did)s::uuid
       AND d.payment_status = 'success' AND d.ai_kind = %(kind)s
       AND d.created_at >= now() - make_interval(mins => %(mins)s)
+      AND (%(did)s::uuid IS NULL
+           OR (d.created_at, d.id) < (SELECT o.created_at, o.id FROM public.donations o WHERE o.id = %(did)s::uuid))
 """
 
 
@@ -63,8 +67,9 @@ class AudioRepository:
         """, (donation_id,))
 
     async def recent_ai(self, streamer_id: str, donor_name: str, kind: str, donation_id: str) -> tuple[int, bool]:
-        """(this donor's other paid AI requests of `kind` to this creator in the window; whether one of them is still
-        waiting for its audio job). Migration 0047: counted by donations.ai_kind (the legacy limits)."""
+        """(this donor's paid AI requests of `kind` to this creator in the window made before `donation_id`; whether
+        one of them is still waiting for its audio job). Migration 0047: counted by donations.ai_kind (the legacy
+        limits)."""
         row = await self._one(AI_RECENT_SQL, {"sid": streamer_id, "name": donor_name, "kind": kind, "did": donation_id,
                                               "mins": AI_WINDOW_MINUTES})
         return row["n"], row["in_flight"]
