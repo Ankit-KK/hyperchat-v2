@@ -56,7 +56,7 @@ Delivery is at-least-once: if a message was sent but its `notified_at` write was
 `no-store`. It lists alerts newest first, with their delivery state. Alerts that are not delivered, including ones
 that were given up, show `notified_at: null` and their `delivery_error`.
 
-## Follow-up (after the PAY-15 soak)
+## Follow-up
 
-- **A durable delivery job:** a job kind such as `alert_notify` needs a migration that widens `jobs_kind_check` (0037 or later). The PAY-15 verifier accepts only the heads 0034 and 0035, so that migration and the verifier's pin widening wait until after the soak.
+- **A durable delivery job:** a job kind such as `alert_notify` needs a migration that widens `jobs_kind_check` (not on `main` yet). The PAY-15 verifier no longer blocks it: it accepts every head registered in `HEAD_DELTAS` (`backend/app/payments/verify.py`; 0034-0051 today), so that migration only registers its own head there in the same PR (a `no_payment_delta` entry, since `jobs` is not a verifier object).
 - **A direct hold hook:** a hook in the payments health path could replace the scan of the health rows.

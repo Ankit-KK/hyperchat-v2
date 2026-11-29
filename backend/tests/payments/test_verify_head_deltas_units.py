@@ -38,7 +38,7 @@ def found(cat, head, version=170000, admins=frozenset()) -> list:
 # ── item 1: the snapshot ──────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_snapshot_was_generated_before_6a_2_11_and_covers_heads_0034_to_0051():
-    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-2.11"
+    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-2.12"
     assert list(FIXTURE["heads"]) == SNAPSHOT_HEADS == list(FIXTURE["behaviour_heads"])
     assert set(FIXTURE["heads"]) <= set(verify.EXPECTED_HEADS)  # a later head is simply not covered
 
@@ -501,6 +501,36 @@ def test_every_rule_on_a_scoped_relation_is_unexpected_but_a_views_own_select_ru
     assert found(cat, "0051", version) == [problem]
     (got,) = [f for f in i10_problems(cat, version, head="0051")[0] if f[2] == problem]
     assert got[:2] == ("rule", f"{row['rel']}.{row['name']}")
+
+
+# ── 6a-2.12: each watched relation's kind (run-7) ─────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("version", [150000, 170000])
+@pytest.mark.parametrize("rel", ["donations", "alembic_version", "payment_integrity_current"])
+@pytest.mark.parametrize("kind", ["v", "m", "p", "f", "r"])
+def test_a_watched_relation_of_another_kind_is_structural(rel, kind, version):
+    """A same-named view, matview, partitioned or foreign table owned by the owner passes ownership and the rules
+    check; only its kind differs. Every watched relation is a plain table but the 0029 view."""
+    cat = at("0051", version)
+    assert found(cat, "0051", version) == []
+    expected = "v" if rel == "payment_integrity_current" else "r"
+    (row,) = [r for r in cat["relations"] if r["rel"] == rel]
+    assert row["kind"] == expected and verify.RELATION_KINDS.get(rel, "r") == expected
+    row["kind"] = kind
+    got = [f for f in i10_problems(cat, version, head="0051")[0]]
+    if kind == expected:
+        assert got == []
+        return
+    assert [p for _, _, p, _ in got] == [f"relation_kind:{rel}"]
+    assert got[0][:2] == ("relation", rel) and got[0][3]["relkind"] == kind
+
+
+def test_a_relation_kind_is_checked_at_every_registered_head():
+    for head in verify.EXPECTED_HEADS:
+        cat = at(head)
+        for r in cat["relations"]:
+            r["kind"] = "v" if r["kind"] == "r" else "r"
+        assert found(cat, head) == sorted(f"relation_kind:{r}" for r in head_expectations(head).read_relations), head
 
 
 def test_a_rule_is_a_catalog_row_every_catalog_must_carry():

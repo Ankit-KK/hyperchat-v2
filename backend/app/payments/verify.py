@@ -33,7 +33,7 @@ from psycopg.rows import dict_row
 from app.payments import accounting, figures
 from app.public.pricing import EXCHANGE_RATES_TO_INR
 
-VERIFIER_VERSION = "6a-2.11"
+VERIFIER_VERSION = "6a-2.12"
 EXPECTED_HEAD = "0034"  # the base the I10 pins below describe; EXPECTED_HEADS is derived from HEAD_DELTAS
 MIN_SERVER = 150000
 READONLY_ROLE = "hyperchat_readonly"
@@ -1097,6 +1097,10 @@ READ_RELATIONS = ("alembic_version", "donations", "streamers", "streamer_donator
                   "payment_integrity_current", "payment_accounting_state", "payment_accounting_events",
                   "payment_accounting_runs", "payment_webhook_events")
 OWNED_RELATIONS = tuple(r for r in READ_RELATIONS if r != "alembic_version")  # alembic_version: unverified
+# 6a-2.12 (run-7): the pg_class.relkind a watched relation must have; every other one is a plain table ("r"). A
+# same-named view (or matview, partitioned or foreign table) owned by the owner passes ownership and the rules check
+# (a view's own "_RETURN" is allowed). 0029 creates payment_integrity_current as a view.
+RELATION_KINDS = {"payment_integrity_current": "v"}
 SCHEMA_OWNER_CANDIDATES = frozenset({"pg_database_owner", OWNER})  # the exact one is derived in Phase 2B
 TRIGGER_RELS = (*PROTECTED_TABLES, *APPEND_ONLY_EVIDENCE, "donations")
 # (relation, trigger) -> (function, timing, level, events), from the 0004-0034 DDL; no WHEN, no args, no UPDATE OF
@@ -1588,6 +1592,8 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
         r = rels.get(rel)
         if r is None or r["owner"] != OWNER:
             flag("relation", rel, f"ownership:{rel}", owner=r and r["owner"])
+        if r is not None and r["kind"] != RELATION_KINDS.get(rel, "r"):
+            flag("relation", rel, f"relation_kind:{rel}", relkind=r["kind"])
     if "I1" in active:
         if cat["schema_owner"] != SCHEMA_OWNER_PIN:  # the exact pinned owner replaces the candidate set
             flag("schema", "public", "ownership:schema_public", owner=cat["schema_owner"])
