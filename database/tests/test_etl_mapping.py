@@ -292,19 +292,27 @@ def test_creators_without_an_order_prefix_get_v2s_after_the_load():
     from etl import rehearsal
     from etl.rehearsal import Loader
 
-    executed: list[str] = []
+    def load(overlapping: int) -> tuple[Loader, list[str]]:
+        executed: list[str] = []
 
-    class Cur:
-        def execute(self, query, params=None):
-            executed.append(query)
+        class Cur:
+            def execute(self, query, params=None):
+                executed.append(query)
 
-        def fetchone(self):
-            return (2,)
-    loader = Loader(None, None)
-    loader.stats = {"streamers": {}}
-    loader.tgt = SimpleNamespace(cursor=lambda: contextlib.nullcontext(Cur()))
+            def fetchone(self):  # the assigned count, then the overlapping pairs
+                return (2,) if len(executed) == 1 else (overlapping,)
+        loader = Loader(None, None)
+        loader.stats = {"streamers": {}}
+        loader.tgt = SimpleNamespace(cursor=lambda: contextlib.nullcontext(Cur()))
+        return loader, executed
+
+    loader, executed = load(0)
     loader.assign_order_prefixes()
-    assert executed == ["SELECT public.streamer_assign_order_prefixes()"]
+    assert executed[0] == "SELECT public.streamer_assign_order_prefixes()" and len(executed) == 2
+    assert "starts_with(lower(a.order_prefix), lower(b.order_prefix))" in executed[1]  # the 0049 overlap check
     assert loader.stats["streamers"]["order_prefix_assigned"] == 2
+    loader, _ = load(1)  # a copied legacy prefix that overlaps another: the load fails (one transaction, nothing kept)
+    with pytest.raises(RuntimeError, match="1 pair"):
+        loader.assign_order_prefixes()
     src = inspect.getsource(rehearsal.run)
     assert src.index("load_users_and_streamers()") < src.index("assign_order_prefixes()") < src.index("finish_target()")

@@ -21,7 +21,7 @@ passes.
 | Target | Source | Disposition |
 |---|---|---|
 | `users` | `auth_users` (+ `admin_emails` → `role = 'admin'`) | copied; `password_hash` NULL (step 4). **`admin` only from `admin_emails`** (NV3-2): a legacy `role = 'admin'` outside that list loads as `user`; the reconciliation counts the demotions and requires the V2 admins to equal the `admin_emails` accounts. Supabase-deleted / banned accounts are deactivated in step 4 (NV3-3) |
-| `streamers` | `streamers` | copied; `razorpay_account` from the key-name pair; `kyc_track = 'legacy'`, `kyc_baseline_owner_id = user_id` (0020); an **active creator without an owner loads `pending`** (owner 2026-11-27); logo / background URLs kept, or rewritten with `--media-base-*` |
+| `streamers` | `streamers` | copied; `razorpay_account` from the key-name pair; `kyc_track = 'legacy'`, `kyc_baseline_owner_id = user_id` (0020); an **active creator without an owner loads `pending`** (owner 2026-11-27); logo / background URLs kept, or rewritten with `--media-base-*`; **`order_prefix` copied as it is** (the payout system's key), and a creator without one gets the prefix V2 assigns at creation (migration 0049, `public.streamer_assign_order_prefixes()`, same transaction; the report counts them as `order_prefix_assigned`). The load fails if two prefixes are equal ignoring case or one starts the other (an order id would match both creators). These creators raise no `creator_created` alert: list them for the payout system from the report query in step 5 |
 | `streamers_moderators`, `streamer_payment_health`, `payout_accounts`, `platform_voice_tiers`, `streamer_voice_tiers`, `soundboard_tnc_acceptances`, `terms_acceptances`, `partner_signups`, `tts_moderation_audit`, `rate_limits`, `system_alerts`, `visits`, `reviews`, `user_queries` | same names | copied column for column |
 | `banned_donors` | same | copied; 0016's `unbanned_*` columns defaulted (NULL) |
 | `user_signups` | same | copied; 0021's review columns defaulted, `review_status = 'legacy_unreviewed'` (what 0021 gave existing rows; the default is now `submitted`) |
@@ -121,7 +121,8 @@ migrated creators take donations (deactivated owners' creators included), so not
      ```
    - Add `--media-base-from <legacy r2 base> … --media-base-to <production media base>` if creator images sit on a
      legacy R2 host.
-   - Stop unless it exits 0. The report holds counts and sums only. Its "KYC live state" line shows `draft` here,
+   - Stop unless it exits 0 (an overlapping legacy order prefix stops it: resolve it with the owner, then rerun).
+     The report holds counts and sums only. Its "KYC live state" line shows `draft` here,
      with how many creators would take donations now: that is why step 3a comes next.
 3a. **Switch KYC enforcement to `active`, with NO grace grants, before anything serves the production API** (owner
    decision 2026-11-27: "KYC required at launch"; moved here from after the sign-in test by security audit run-5,
@@ -188,6 +189,9 @@ migrated creators take donations (deactivated owners' creators included), so not
    - Run `python -B -m app.payments.operator verify` as `hyperchat_readonly`. It must report clean, or only I10
      `baseline_unverified` before Phase 2B.
    - Re-run `python -B -m etl.kyc_launch_gate` (step 3a): it must still PASS.
+   - Hand the payout system every creator's order prefix (migrated creators raise no `creator_created` alert), as
+     `hyperchat_readonly`: `SELECT streamer_slug, streamer_name, order_prefix FROM public.streamers ORDER BY 1`.
+     Every row has one (migration 0049); the report's `order_prefix_assigned` says how many the ETL assigned.
    - Only now start the production API, and sign in with a migrated account.
 6. **Copy the profile and background images** (`legacy-asset-migration-plan.md` section 8, option A).
    - Until this step, `brand_logo_url` / `background_url` still hold their legacy values, e.g. `/assets/streamers/…`

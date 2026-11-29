@@ -257,6 +257,14 @@ class Loader:
         with self.tgt.cursor() as cur:
             cur.execute("SELECT public.streamer_assign_order_prefixes()")
             self.stats["streamers"]["order_prefix_assigned"] = cur.fetchone()[0]
+            # the copied legacy prefixes bypass the guard (user triggers are off): an order id must match one creator
+            cur.execute("SELECT count(*) FROM public.streamers a JOIN public.streamers b ON a.id < b.id "
+                        "WHERE a.order_prefix IS NOT NULL AND b.order_prefix IS NOT NULL "
+                        "AND (starts_with(lower(a.order_prefix), lower(b.order_prefix)) "
+                        "OR starts_with(lower(b.order_prefix), lower(a.order_prefix)))")
+            if pairs := cur.fetchone()[0]:
+                raise RuntimeError(f"streamers: {pairs} pair(s) of order prefixes are equal ignoring case or one "
+                                   "starts the other (an order id would match both creators)")
 
     def load_straight(self) -> None:
         for table in STRAIGHT_COPIES:

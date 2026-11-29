@@ -253,6 +253,9 @@ def cleanup_synthetic_rows() -> None:
                 owner.execute(f"DELETE FROM public.{table} WHERE streamer_id IN {synthetic_creators}",
                               (SLUG_PREFIX + "%",))
         conn.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE %s", (SLUG_PREFIX + "%",))
+        with fixture_db() as owner:  # 0049: every synthetic creation's creator_created alert (no FK to the creator)
+            owner.execute("DELETE FROM public.system_alerts WHERE context->>'kind' = 'creator_created' "
+                          "AND context->>'slug' LIKE %s", (SLUG_PREFIX + "%",))
         conn.execute("DELETE FROM public.platform_soundboard_slots WHERE audio_key LIKE %s OR audio_key LIKE %s",
                      (SLUG_PREFIX + "%", "hypersounds/" + SLUG_PREFIX + "%"))
         with fixture_db() as owner:  # KYC history is RESTRICT / append-only for the runtime roles (migration 0022)

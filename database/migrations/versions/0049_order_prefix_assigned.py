@@ -11,7 +11,10 @@ one used to get "<slug>_" at checkout, which the payout system cannot match; che
 * public.streamer_new_order_prefix(slug, id): the deterministic prefix for a slug, in the admin format
   (app.admin.service.ORDER_PREFIX: 1-10 of a-z/0-9, then "_rp_"). The body is the slug's a-z/0-9 characters, cut to 10
   ("c" when none); when that prefix is taken (or overlaps one, below) the first letters plus 2, 3, ... ("ankit2_rp_"),
-  still at most 10 characters.
+  still at most 10 characters. After 999 numbered variants (a short legacy prefix such as "a" overlaps all of them) the
+  body is 10 hex characters of md5(body:n), and after 1000 of those the creation is refused (unique_violation).
+* The upgrade stops before any change if two existing prefixes are equal ignoring case or one starts the other: an order
+  id would then match two creators, which only the owner can resolve.
 * "Free" means no other creator's prefix equals it ignoring case, and none is a prefix of it or has it as a prefix
   (public.streamer_order_prefix_free). The payout system's rule is "the order id starts with the prefix": in a
   prefix-free set at most one prefix starts any order id, so a payment is attributed to exactly one creator. Two
@@ -45,15 +48,27 @@ FUNCTIONS = ("public.streamer_order_prefix_free(text, uuid)", "public.streamer_n
              "public.streamer_assign_order_prefixes()", "public.streamers_order_prefix_guard()")
 FORMAT = "^[a-z0-9]{1,10}_rp_$"  # app.admin.service.ORDER_PREFIX
 LOCK = "hashtext('public.streamers.order_prefix')"
+# pairs of creators whose prefixes an order id could both start with (equal ignoring case, or one starts the other);
+# the cutover ETL (etl.rehearsal) runs the same query after loading the legacy prefixes
+OVERLAPS = ("SELECT count(*) FROM public.streamers a JOIN public.streamers b ON a.id < b.id "
+            "WHERE a.order_prefix IS NOT NULL AND b.order_prefix IS NOT NULL "
+            "AND (starts_with(lower(a.order_prefix), lower(b.order_prefix)) "
+            "OR starts_with(lower(b.order_prefix), lower(a.order_prefix)))")
+
+
+STOP = ("upgrade to 0049 stopped: % pair(s) of creators have order prefixes that are equal ignoring case or where one "
+        "starts the other (an order id would match both); resolve them first")
+VARIANTS = 999 # numbered variants ("first letters" + 2..999) before the hashed bodies
+HASHED = 1000  # hashed bodies tried after them before a creation is refused
 
 
 def upgrade() -> None:
     op.execute(f"""
         DO $$
+        DECLARE pairs bigint := ({OVERLAPS});
         BEGIN
-            IF EXISTS (SELECT lower(order_prefix) FROM public.streamers WHERE order_prefix IS NOT NULL
-                       GROUP BY 1 HAVING count(*) > 1) THEN
-                RAISE EXCEPTION 'upgrade to 0049 stopped: two creators share an order prefix ignoring case';
+            IF pairs > 0 THEN
+                RAISE EXCEPTION '{STOP}', pairs;
             END IF;
         END $$
     """)
@@ -77,8 +92,17 @@ def upgrade() -> None:
                 body := 'c';
             END IF;
             candidate := body || '_rp_';
+            -- numbered variants keep the slug's first letters; a short legacy prefix (say "a") overlaps every one of
+            -- them, so after {VARIANTS} the body is hashed (any first letter), and after {HASHED} more it stops
             WHILE NOT public.streamer_order_prefix_free(candidate, p_id) LOOP
-                candidate := left(body, 10 - length(n::text)) || n || '_rp_';
+                IF n > {VARIANTS + HASHED} THEN
+                    RAISE EXCEPTION 'no free order prefix for creator slug %', p_slug
+                        USING ERRCODE = 'unique_violation', CONSTRAINT = 'streamers_order_prefix_free';
+                ELSIF n > {VARIANTS} THEN
+                    candidate := left(md5(body || ':' || n), 10) || '_rp_';
+                ELSE
+                    candidate := left(body, 10 - length(n::text)) || n || '_rp_';
+                END IF;
                 n := n + 1;
             END LOOP;
             RETURN candidate;

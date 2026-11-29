@@ -405,6 +405,9 @@ def cleanup(app, owner, domain: str, started: datetime, keys: dict | None = None
         (owner, "DELETE FROM public.creator_status_events WHERE streamer_id IN "
                 "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (c,)),
         (app, "DELETE FROM public.streamers WHERE streamer_slug LIKE %s", (c,)),  # cascades its rows
+        # 0049: this run's admin creates and approvals each record a creator_created alert (no FK to the creator)
+        (owner, "DELETE FROM public.system_alerts WHERE context->>'kind' = 'creator_created' "
+                "AND context->>'slug' LIKE %s", (c,)),
         # users through the owner: since 0024 the runtime roles may not delete an administrator (cascades sessions,
         # tokens, identities and step-up rows)
         (owner, "DELETE FROM public.users WHERE email::text LIKE %s", (u,)),

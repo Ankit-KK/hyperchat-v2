@@ -2,6 +2,8 @@
 case-insensitive, prefix-free order prefix at creation, by every path, and it never changes; each creation records a
 creator_created alert with the name, slug and prefix. Synthetic rows only (the env fixture's cleanup removes them)."""
 
+import re
+
 import psycopg
 import pytest
 
@@ -44,23 +46,35 @@ def test_a_creator_without_a_prefix_gets_its_slugs_and_variants_stay_unique(app)
     assert all(len(p) <= 14 for p in map(prefix_of, (first, second, third)))
 
 
+def legacy(slug: str, prefix: str | None) -> str:
+    """A creator row as imported before 0049 (the guard off for this one row): any shape, or none."""
+    with fixture_db() as conn, conn.transaction():
+        conn.execute("ALTER TABLE public.streamers DISABLE TRIGGER streamers_order_prefix_guard")
+        sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, order_prefix) VALUES "
+                           "(%s, 'Old', %s) RETURNING id::text", (slug, prefix)).fetchone()[0]
+        conn.execute("ALTER TABLE public.streamers ENABLE TRIGGER streamers_order_prefix_guard")
+    return sid
+
+
 def test_an_explicit_prefix_wins_but_never_equals_or_overlaps_another(app):
-    insert("authtest-op-exp", "zq1_rp_")
-    for clash in ("ZQ1_rp_", "zq1_rp_"):  # case-insensitive equality
-        with pytest.raises(psycopg.errors.UniqueViolation):
-            insert("authtest-op-clash", clash)
-    with pytest.raises(psycopg.errors.CheckViolation):  # a new value must be in the admin format
-        insert("authtest-op-bad", "Bad Prefix")
+    assert prefix_of(insert("authtest-op-exp", "zq1_rp_")) == "zq1_rp_"  # an explicit value wins over the slug's
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        insert("authtest-op-clash", "zq1_rp_")
+    legacy("authtest-op-upper", "ZQ9_rp_")  # a legacy upper-case value: equal ignoring case still clashes
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        insert("authtest-op-lower", "zq9_rp_")
+    legacy("authtest-op-short", "zq7")  # a legacy value that a new one would start with: an order id matches both
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        insert("authtest-op-long", "zq7_rp_")
+    for bad in ("Bad Prefix", "ZQ2_rp_", "zq2_"):  # a new value must be in the admin format (lower case, _rp_)
+        with pytest.raises(psycopg.errors.CheckViolation):
+            insert("authtest-op-bad", bad)
 
 
 def test_assignment_steers_clear_of_a_prefix_related_legacy_value(app):
     """Prefix-free: a candidate that a legacy prefix starts (or that starts one) is skipped for the next variant, so
     "the order id starts with the prefix" matches exactly one creator."""
-    with fixture_db() as conn, conn.transaction():
-        conn.execute("ALTER TABLE public.streamers DISABLE TRIGGER streamers_order_prefix_guard")  # a legacy row
-        conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, order_prefix) VALUES "
-                     "('authtest-op-old', 'Old', 'authtestol')")  # starts "authtestol_rp_"
-        conn.execute("ALTER TABLE public.streamers ENABLE TRIGGER streamers_order_prefix_guard")
+    legacy("authtest-op-old", "authtestol")  # starts "authtestol_rp_"
     sid = insert("authtest-ol")  # its first candidate "authtestol_rp_" overlaps the legacy prefix
     assert prefix_of(sid) == "authtesto2_rp_"
 
@@ -80,11 +94,7 @@ def test_a_prefix_never_changes_once_set(app, role):
 
 
 def test_the_backfill_gives_a_creator_without_one_its_prefix(app):
-    with fixture_db() as conn, conn.transaction():  # as a creator imported before 0049 (the guard off for the row)
-        conn.execute("ALTER TABLE public.streamers DISABLE TRIGGER streamers_order_prefix_guard")
-        sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES "
-                           "('authtest-op-nopfx', 'N') RETURNING id::text").fetchone()[0]
-        conn.execute("ALTER TABLE public.streamers ENABLE TRIGGER streamers_order_prefix_guard")
+    sid = legacy("authtest-op-nopfx", None)
     assert prefix_of(sid) is None
     with fixture_db() as conn:
         assert conn.execute("SELECT public.streamer_assign_order_prefixes()").fetchone()[0] >= 1
@@ -119,3 +129,11 @@ def test_application_approval_assigns_a_prefix_and_alerts(app):
     assert creator["order_prefix"] == prefix_of(creator["id"]) and creator["order_prefix"].endswith("_rp_")
     [alert] = alerts("authtest-op-appr")
     assert (alert["name"], alert["order_prefix"]) == ("Approved One", creator["order_prefix"])
+
+
+def test_a_short_legacy_prefix_that_blocks_every_variant_falls_back_to_a_hashed_body(app):
+    """A legacy "a" overlaps "authtestop_rp_" and every numbered variant ("authtesto2_rp_" ... "authtes999_rp_"): the
+    creation still gets a prefix, a hashed body in the same format, instead of looping."""
+    legacy("authtest-op-a", "a")
+    got = prefix_of(insert("authtest-op-hash"))
+    assert re.fullmatch(r"[0-9a-f]{10}_rp_", got) and not got.startswith("a"), got

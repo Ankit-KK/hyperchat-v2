@@ -2799,3 +2799,29 @@ def test_0049_round_trip_backfills_every_missing_order_prefix_and_keeps_the_rest
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE 'migtest49%%'")
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+def test_0049_stops_before_any_change_when_two_prefixes_overlap(monkeypatch):
+    """0049: two existing prefixes that one order id could both start with (here one starts the other) stop the
+    upgrade before any change; once the owner resolves them it applies."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0048")
+    try:
+        with _owner() as conn:
+            for slug, prefix in (("migtest49-ov1", "mt49ov"), ("migtest49-ov2", "mt49ov_rp_")):
+                conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, order_prefix) VALUES "
+                             "(%s, 'M49', %s)", (slug, prefix))
+        with pytest.raises(Exception, match="1 pair"):
+            command.upgrade(cfg, "0049")
+        assert _version() == "0048" and _objects_0049()["trigger"] == 0
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest49-ov2'")
+        command.upgrade(cfg, "0049")
+        assert _version() == "0049"
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE 'migtest49%%'")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
