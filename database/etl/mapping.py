@@ -54,12 +54,20 @@ AI_SOUND_FROM_LEGACY = {"hypersound_enabled": "true", "ai_sfx_enabled": "true", 
 V2_ONLY_COLUMNS = {
     "banned_donors": ("unbanned_at", "unbanned_by_label", "unbanned_by_user_id"),  # 0016
     "user_signups": ("review_status", "reviewed_by", "reviewed_at", "rejection_reason", "streamer_id",
-                     "invite_id"),  # 0021
+                     "invite_id",  # 0021
+                     "email_confirmed_at"),  # 0051
 }
 # 0021 gave the signups that existed then 'legacy_unreviewed' and then changed the column default to 'submitted':
 # imported rows keep the legacy meaning (never offered for approval as if new).
 LEGACY_VALUES = {
     "user_signups": {"review_status": "legacy_unreviewed"},
+}
+# V2-only columns filled from another column of the same legacy row. 0051: a legacy applicant already went through the
+# old flow, so an imported application counts as confirmed, at the time it was submitted (as 0051 backfilled the rows
+# that existed then). Imported ACCOUNTS stay unverified: users.email_verified_at is loaded NULL (load_users), and the
+# first password sign-in after cutover sends the verification link (owner "Verify on first sign-in").
+LEGACY_FROM_COLUMNS = {
+    "user_signups": {"email_confirmed_at": "created_at"},
 }
 
 

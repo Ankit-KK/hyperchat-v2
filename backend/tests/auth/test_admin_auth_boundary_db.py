@@ -377,6 +377,7 @@ def test_role_grants_are_exactly_the_boundary(app):
                           "streamers": "SELECT", "user_identities": "DELETE,INSERT,SELECT,UPDATE",
                           "user_invites": "INSERT,SELECT,UPDATE", "user_signups": "SELECT",
                           "users": "INSERT,SELECT,UPDATE",
+                          "user_email_tokens": "INSERT,SELECT,UPDATE",  # 0051: email verification links
                           "stepup_enforcement": "SELECT"}  # 0025: reads the MFA enforcement state, nothing else
     assert exposed == 0 and guards == 0
 

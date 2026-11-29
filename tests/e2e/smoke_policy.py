@@ -16,7 +16,8 @@ from datetime import datetime
 # Every Alembic revision a DEV database may legitimately be at; anything else FAILs.
 KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025", "0026", "0027", "0028",
                "0029", "0030", "0031", "0032", "0033", "0034", "0035", "0036", "0037",
-               "0038", "0039", "0040", "0041", "0042", "0043", "0044", "0045", "0046", "0047", "0048", "0049", "0050")
+               "0038", "0039", "0040", "0041", "0042", "0043", "0044", "0045", "0046", "0047", "0048", "0049", "0050",
+               "0051")
 # 0018 D6, 0019 D13, 0020-0023 KYC PR1-PR4, 0024 admin auth boundary, 0025-0028 admin step-up (S1-S3, A5),
 # 0029 payment integrity evidence (C1), 0030 donation history guard (D16), 0036 creator pricing limits (PAY-14),
 # 0037 SEC-A step-up anchors + NV-3 applicant address, 0038 onboarding invite guard exception (PDP v1.1),
@@ -28,7 +29,8 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
 # 0047 AI sound effects and AI music inside the HyperSound option,
 # 0048 a revoked Didit account's declines still veto, its approvals are refused,
 # 0049 every creator has a unique, prefix-free, immutable order prefix (assigned when none is given),
-# 0050 live ECB exchange rates (a rates table) and the rate each donation used
+# 0050 live ECB exchange rates (a rates table) and the rate each donation used,
+# 0051 email verification: confirmed creator applications, verified accounts
 PRODUCTION_DATABASES = ("hyperchat", "hyperchat_restore_test")
 PRODUCTION_HOSTS = ("api.hyperchat.space", "hyperchat.space")
 PRODUCTION_SOCKETS = ("/run/hyperchat-prod-api.sock",)  # the production API's only listener (NV5-2)

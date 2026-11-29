@@ -46,6 +46,12 @@ RULES: dict[str, tuple[str, str]] = {
     "password_reset_tokens": ("public.password_reset_tokens", "expires_at < now() - interval '1 day'"),
     "request_nonces": ("public.request_nonces", "expires_at < now()"),
     "rate_limits": ("public.rate_limits", "window_start < now() - interval '1 day'"),
+    # Migration 0051: verification links a day after they expired; applications whose email was never confirmed
+    # 7 days after they were submitted (their links go with them; an unconfirmed one has no events or invite).
+    "user_email_tokens": ("public.user_email_tokens", "expires_at < now() - interval '1 day'"),
+    "signup_confirm_tokens": ("public.signup_confirm_tokens", "expires_at < now() - interval '1 day'"),
+    "unconfirmed_signups": ("public.user_signups",
+                            "email_confirmed_at IS NULL AND created_at < now() - interval '7 days'"),
     "user_invites": ("public.user_invites",
                      "accepted_at IS NULL AND (revoked_at < now() - interval '30 days' "
                      "OR expires_at < now() - interval '30 days')"),

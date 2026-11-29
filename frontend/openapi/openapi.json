@@ -1488,6 +1488,20 @@
         "title": "EmailIn",
         "type": "object"
       },
+      "EmailVerifyIn": {
+        "properties": {
+          "token": {
+            "maxLength": 256,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "EmailVerifyIn",
+        "type": "object"
+      },
       "Goal": {
         "additionalProperties": false,
         "properties": {
@@ -3314,6 +3328,20 @@
         "title": "SignedIn",
         "type": "object"
       },
+      "SignupEmailIn": {
+        "properties": {
+          "email": {
+            "maxLength": 255,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "SignupEmailIn",
+        "type": "object"
+      },
       "SignupRequest": {
         "additionalProperties": false,
         "properties": {
@@ -3368,6 +3396,20 @@
           "mobile_number"
         ],
         "title": "SignupRequest",
+        "type": "object"
+      },
+      "SignupTokenIn": {
+        "properties": {
+          "token": {
+            "maxLength": 256,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "SignupTokenIn",
         "type": "object"
       },
       "Slot": {
@@ -6359,6 +6401,94 @@
         ]
       }
     },
+    "/api/v1/auth/email/resend": {
+      "post": {
+        "description": "Migration 0051: a new link for an unverified account. Always 202 with the same body (no enumeration).",
+        "operationId": "resend_verification_api_v1_auth_email_resend_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Resend Verification Api V1 Auth Email Resend Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resend Verification",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/email/verify": {
+      "post": {
+        "description": "Migration 0051: redeem the link sent by a sign-in or a resend (single use, 1 hour). 400 with code\nemail_not_verified when the link is unknown, used, replaced by a newer one or expired.",
+        "operationId": "verify_email_api_v1_auth_email_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailVerifyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Verify Email Api V1 Auth Email Verify Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Email",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/auth/google/callback": {
       "get": {
         "operationId": "google_callback_api_v1_auth_google_callback_get",
@@ -9138,6 +9268,86 @@
           }
         },
         "summary": "Create Signup",
+        "tags": [
+          "public"
+        ]
+      }
+    },
+    "/api/v1/public/signups/confirm": {
+      "post": {
+        "description": "Redeem a confirmation link (single use, 1 hour). 400 with code email_not_verified when it is unknown, used,\nreplaced by a newer one or expired.",
+        "operationId": "confirm_signup_api_v1_public_signups_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupTokenIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Signup",
+        "tags": [
+          "public"
+        ]
+      }
+    },
+    "/api/v1/public/signups/resend": {
+      "post": {
+        "description": "A new confirmation link for an unconfirmed application. Always 202 with the same body (no enumeration).",
+        "operationId": "resend_confirmation_api_v1_public_signups_resend_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupEmailIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resend Confirmation",
         "tags": [
           "public"
         ]

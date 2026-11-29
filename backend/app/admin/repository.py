@@ -7,7 +7,7 @@ from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from app.auth.repository import burn_reset_tokens
+from app.auth.repository import burn_email_tokens, burn_reset_tokens
 from app.dashboard.repository import _DONATION_COLS
 from app.payments import figures
 from app.stepup.grants import Grant, consume
@@ -406,9 +406,10 @@ class AdminRepository:
             await cur.execute(_SIGN_IN_ADMINS)
             if not [r for r in await cur.fetchall() if r["id"] != user_id]:
                 raise LastAdminError()
-        await cur.execute("UPDATE public.users SET email = %s, email_verified_at = NULL WHERE id = %s",
-                          (email, user_id))
+        await cur.execute("UPDATE public.users SET email = %s, email_verified_at = NULL, email_verified_via = NULL "
+                          "WHERE id = %s", (email, user_id))
         burned = await burn_reset_tokens(cur, user_id)
+        await burn_email_tokens(cur, user_id)  # 0051: a link sent to the old address must not verify the new one
         await cur.execute("DELETE FROM public.user_identities WHERE user_id = %s", (user_id,))
         revoked = await self._revoke_sessions(cur, user_id)
         return "ok", await self._fetch_user(cur, user_id), {
@@ -459,8 +460,9 @@ class AdminRepository:
             if await cur.fetchall():
                 raise BootstrapRefused("admin_exists")
             await cur.execute("""
-                INSERT INTO public.users (email, password_hash, role, is_active, email_verified_at, password_changed_at)
-                VALUES (%s, %s, 'admin', true, now(), now())
+                INSERT INTO public.users (email, password_hash, role, is_active, email_verified_at, email_verified_via,
+                                          password_changed_at)
+                VALUES (%s, %s, 'admin', true, now(), 'bootstrap', now())
                 ON CONFLICT (email) DO NOTHING
                 RETURNING id::text
             """, (email, password_hash))

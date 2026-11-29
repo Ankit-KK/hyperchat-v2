@@ -318,6 +318,11 @@ def test_fresh_start_cutover_load_reconciles_and_verifies(verify_db, legacy_db):
                                                             "/assets/streamers/alpha/bg.png"),
                                                            (None, f"{MEDIA_BASE}/creator/beta-bg.png")]
         assert c.execute("SELECT review_status FROM public.user_signups").fetchall() == [("legacy_unreviewed",)]
+        # 0051: an imported application went through the old flow: confirmed as of its legacy submission
+        assert c.execute("SELECT email_confirmed_at = created_at FROM public.user_signups").fetchall() == [(True,)]
+        # 0051, owner "Verify on first sign-in": every imported account, admins included, starts unverified
+        assert c.execute("SELECT count(*) FROM public.users WHERE email_verified_at IS NOT NULL "
+                         "OR email_verified_via IS NOT NULL").fetchone()[0] == 0
         # 0049: a legacy prefix is copied as it is; a creator without one gets V2's (unique, prefix-free)
         assert dict(c.execute("SELECT streamer_slug, order_prefix FROM public.streamers").fetchall()) == {
             "alpha": "alpha_", "beta": "beta_rp_", "gamma": "gamma_rp_", "sapphire": "sapphire_rp_"}

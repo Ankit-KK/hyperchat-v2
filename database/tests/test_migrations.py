@@ -2918,4 +2918,50 @@ def test_0050_round_trip_exchange_rates_their_grants_and_the_donation_snapshot(m
         command.upgrade(cfg, "head")
         with _owner() as conn:
             conn.execute("DELETE FROM public.exchange_rates WHERE rate_date < '2002-01-01'")
+
+
+# ── 0051: email verification (confirmed applications, verified accounts) ──
+def test_0051_round_trip_backfills_confirmed_applications_and_refuses_a_downgrade_that_would_leak_one(monkeypatch):
+    """0051 confirms every application that existed (as of its created_at), defaults later direct inserts to
+    confirmed, refuses any review of an unconfirmed one, and adds the two token tables; the downgrade refuses while an
+    unconfirmed application exists (it would reach the admin queue), then drops everything 0051 added."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0050")
+    try:
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.user_signups (name, email, mobile_number, created_at) VALUES "
+                         "('M51', 'migtest51-old@authtest.invalid', '12345678', now() - interval '3 days')")
+        command.upgrade(cfg, "0051")
+        with _owner() as conn:
+            assert conn.execute("SELECT email_confirmed_at = created_at FROM public.user_signups "
+                                "WHERE email = 'migtest51-old@authtest.invalid'").fetchone()[0] is True
+            conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
+                         "('M51', 'migtest51-direct@authtest.invalid', '12345678')")
+            assert conn.execute("SELECT email_confirmed_at IS NOT NULL FROM public.user_signups "
+                                "WHERE email = 'migtest51-direct@authtest.invalid'").fetchone()[0] is True
+            conn.execute("INSERT INTO public.user_signups (name, email, mobile_number, email_confirmed_at) VALUES "
+                         "('M51', 'migtest51-form@authtest.invalid', '12345678', NULL)")
+            with pytest.raises(psycopg.errors.CheckViolation):
+                conn.execute("UPDATE public.user_signups SET review_status = 'rejected', rejection_reason = 'x' "
+                             "WHERE email = 'migtest51-form@authtest.invalid'")
+            assert {r[0] for r in conn.execute("SELECT to_regclass(t)::text FROM unnest(ARRAY["
+                    "'public.user_email_tokens', 'public.signup_confirm_tokens']) t").fetchall()} == {
+                "user_email_tokens", "signup_confirm_tokens"}
+        with pytest.raises(Exception, match="0051 downgrade refused"):
+            command.downgrade(cfg, "0050")
+        assert _version() == "0051"
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.user_signups WHERE email = 'migtest51-form@authtest.invalid'")
+        command.downgrade(cfg, "0050")
+        with _owner() as conn:
+            assert conn.execute("SELECT to_regclass('public.user_email_tokens'), to_regclass("
+                                "'public.signup_confirm_tokens')").fetchone() == (None, None)
+            assert conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND "
+                                "column_name IN ('email_confirmed_at', 'email_verified_via')").fetchone()[0] == 0
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.user_signups WHERE email LIKE 'migtest51-%'")
+        command.upgrade(cfg, "head")
     assert _version() == HEAD

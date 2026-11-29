@@ -182,6 +182,18 @@ migrated creators take donations (deactivated owners' creators included), so not
    - **Grants:** none new. The Supabase read role already holds `SELECT (id, email, encrypted_password,
      email_confirmed_at, deleted_at, banned_until) ON auth.users` (D1, `database/README.md`), which covers both flags.
      The target role is the existing `hyperchat_migrator`.
+   - **Email verification on first sign-in (migration 0051, owner "Verify on first sign-in").** The load leaves
+     every imported account unverified (`users.email_verified_at` NULL) and every imported application confirmed (as
+     of its legacy `created_at`); the ETL test pins both. What an imported user sees, in order:
+     1. They sign in with their email and their legacy password. With the right password they get no session and a
+        "Check your email" message (`403`, code `email_verification_sent`); a link valid for 1 hour is emailed. A wrong
+        password gets the usual generic error and no email.
+     2. They open the link (frontend `/verify-email`, `POST /api/v1/auth/email/verify`): "Your email is confirmed".
+     3. They sign in again: it works, as it did before cutover. A Google sign-in with the same address at any point
+        also verifies the account; so does completing a password reset.
+     An expired or replaced link answers `email_not_verified`; signing in again (or `POST /api/v1/auth/email/resend`)
+     sends a new one, at most 3 per account per hour. Administrators are excluded from D1 and from this rule: their
+     sign-in is unchanged. See `docs/email-verification.md`.
 5. **Reconcile and verify.**
    - Keep the step 3 report; it reconciles the load against the snapshot.
    - After step 4, re-run the importer's dry run: it must show 0 eligible and the applied rows as

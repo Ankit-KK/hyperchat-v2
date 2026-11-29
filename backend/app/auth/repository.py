@@ -32,6 +32,8 @@ class User:
     password_hash: str | None
     failed_login_attempts: int
     locked_until: datetime | None
+    email_verified_at: datetime | None = None  # 0051: NULL = the address is not proven
+    legacy: bool = False  # imported from the legacy platform (legacy_supabase_user_id set)
 
 
 @dataclass(frozen=True)
@@ -43,12 +45,26 @@ class Session:
 
 
 _USER_COLS = ("id::text, email::text, username, role, streamer_id::text, is_active, password_hash, "
-              "failed_login_attempts, locked_until")
+              "failed_login_attempts, locked_until, email_verified_at, legacy_supabase_user_id IS NOT NULL AS legacy")
+
+
+def mark_verified(via: str) -> str:
+    """SET items that prove the address once: an earlier proof (time and how) is kept. Read OLD values only."""
+    assert via in ("link", "google", "invite", "password_reset", "bootstrap")
+    return (f"email_verified_via = CASE WHEN email_verified_at IS NULL THEN '{via}' ELSE email_verified_via END, "
+            "email_verified_at = COALESCE(email_verified_at, now())")
 
 
 async def burn_reset_tokens(cur, user_id: str) -> int:
     """Invalidate every open password-reset link of the user (inside the caller's transaction); returns how many."""
     await cur.execute("UPDATE public.password_reset_tokens SET used_at = now() WHERE user_id = %s AND used_at IS NULL",
+                      (user_id,))
+    return cur.rowcount
+
+
+async def burn_email_tokens(cur, user_id: str) -> int:
+    """Invalidate every open email-verification link of the user (inside the caller's transaction)."""
+    await cur.execute("UPDATE public.user_email_tokens SET used_at = now() WHERE user_id = %s AND used_at IS NULL",
                       (user_id,))
     return cur.rowcount
 
@@ -77,8 +93,9 @@ _INSERT_SESSION = """
 """
 
 _ACCEPT_INSERT = """
-    INSERT INTO public.users (email, password_hash, username, role, streamer_id, email_verified_at, password_changed_at)
-    VALUES (%(email)s, %(hash)s, %(username)s, %(role)s, %(streamer_id)s, now(), now())
+    INSERT INTO public.users (email, password_hash, username, role, streamer_id, email_verified_at, email_verified_via,
+                              password_changed_at)
+    VALUES (%(email)s, %(hash)s, %(username)s, %(role)s, %(streamer_id)s, now(), 'invite', now())
 """
 _ACCEPT_INSERT_NEW = _ACCEPT_INSERT + f"ON CONFLICT (email) DO NOTHING RETURNING {_USER_COLS}"
 # Ordinary and creator-staff invites may give a password to an existing password-less, active, non-admin account.
@@ -88,6 +105,8 @@ _ACCEPT_UPSERT = _ACCEPT_INSERT + f"""
         username = COALESCE(public.users.username, EXCLUDED.username),
         streamer_id = COALESCE(EXCLUDED.streamer_id, public.users.streamer_id),
         role = EXCLUDED.role,
+        email_verified_via = CASE WHEN public.users.email_verified_at IS NULL THEN 'invite'
+                                  ELSE public.users.email_verified_via END,
         email_verified_at = COALESCE(public.users.email_verified_at, now()),
         password_changed_at = now(), failed_login_attempts = 0, locked_until = NULL
     WHERE public.users.password_hash IS NULL AND public.users.is_active AND public.users.role <> 'admin'
@@ -145,6 +164,11 @@ class AuthRepository:
                 UPDATE public.users SET failed_login_attempts = 0, locked_until = NULL, last_login_at = now()
                 WHERE id = %s
             """, (user_id,))
+            if email:  # 0051: Google said email_verified for this address; it proves the account only if it matches
+                await cur.execute(f"UPDATE public.users SET {mark_verified('google')} WHERE id = %s "
+                                  "AND email_verified_at IS NULL AND lower(email::text) = lower(%s)", (user_id, email))
+                if cur.rowcount:
+                    await burn_email_tokens(cur, user_id)
             await cur.execute(_INSERT_SESSION, session)
             return Session(**await cur.fetchone())
 
@@ -242,6 +266,42 @@ class AuthRepository:
             RETURNING id
         """, (user_id, token_hash, ttl_minutes))
 
+    async def create_email_token(self, user_id: str, token_hash: str, ttl_minutes: int) -> bool:
+        """A new email-verification link for an active, still unverified account; every older open link is burned
+        (only the newest one works). False (nothing written) when the account is verified, inactive or gone."""
+        async with self._auth() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("SELECT 1 FROM public.users WHERE id = %s AND is_active AND email_verified_at IS NULL "
+                              "FOR UPDATE", (user_id,))
+            if await cur.fetchone() is None:
+                return False
+            await burn_email_tokens(cur, user_id)
+            await cur.execute("INSERT INTO public.user_email_tokens (user_id, token_hash, expires_at) "
+                              "VALUES (%s, %s, now() + make_interval(mins => %s))", (user_id, token_hash, ttl_minutes))
+            return True
+
+    async def verify_email(self, token_hash: str) -> tuple[str, str | None]:
+        """Redeem a verification link in ONE transaction under the user-row lock: ('verified', user id), ('expired',
+        user id) for a link that was valid but ran out, or ('invalid', None) for an unknown, used, burned or
+        inactive one. Verifying burns every other open link of the account."""
+        async with self._auth() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("SELECT user_id::text FROM public.user_email_tokens WHERE token_hash = %s", (token_hash,))
+            found = await cur.fetchone()
+            if found is None:
+                return "invalid", None
+            user_id = found[0]
+            await cur.execute("SELECT is_active FROM public.users WHERE id = %s FOR UPDATE", (user_id,))  # users first
+            user = await cur.fetchone()
+            await cur.execute("SELECT used_at IS NULL, expires_at > now() FROM public.user_email_tokens "
+                              "WHERE token_hash = %s FOR UPDATE", (token_hash,))
+            unused, fresh = await cur.fetchone()
+            if user is None or not user[0] or not unused:
+                return "invalid", None
+            if not fresh:
+                return "expired", user_id
+            await cur.execute(f"UPDATE public.users SET {mark_verified('link')} WHERE id = %s", (user_id,))
+            await burn_email_tokens(cur, user_id)
+            return "verified", user_id
+
     async def reset_password(self, token_hash: str, new_hash: str) -> str | None:
         """Redeem a reset link and set the password in ONE transaction (security audit F10): lock the user row,
         require an active account and a valid (unused, unexpired) link, set the password, burn every open link.
@@ -265,12 +325,13 @@ class AuthRepository:
             """, (token_hash, user_id))
             if cur.rowcount != 1:
                 return None  # used, burned by a password change, or expired (re-checked under the user lock)
-            await cur.execute("""
+            await cur.execute(f"""
                 UPDATE public.users SET password_hash = %s, password_changed_at = now(),
-                       failed_login_attempts = 0, locked_until = NULL
+                       failed_login_attempts = 0, locked_until = NULL, {mark_verified('password_reset')}
                 WHERE id = %s
-            """, (new_hash, user_id))
+            """, (new_hash, user_id))  # 0051: the reset link reached this inbox, so the address is proven
             await burn_reset_tokens(cur, user_id)
+            await burn_email_tokens(cur, user_id)
             return user_id, await revoke_sessions(cur, user_id)
 
     # ── invites ────────────────────────────────────────────────────────────
@@ -365,6 +426,7 @@ class AuthRepository:
                 if cur.rowcount != 1:
                     raise InviteCreatorClaimed()
             await burn_reset_tokens(cur, user["id"])  # F10: the account now has a password
+            await burn_email_tokens(cur, user["id"])  # 0051: the invite proved the address
             await cur.execute(_INSERT_SESSION, (session[0], user["id"], *session[2:]))
             return User(**user), Session(**await cur.fetchone())
 

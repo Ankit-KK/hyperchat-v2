@@ -258,7 +258,7 @@ def create_app() -> FastAPI:
     async def _auth_error(request: Request, exc: AuthError) -> JSONResponse:
         if exc.status >= 500:
             security_event("auth_unavailable", reason=exc.reason, status=exc.status, path=request.url.path)
-        return JSONResponse({"error": exc.error}, status_code=exc.status)
+        return JSONResponse(exc.body(), status_code=exc.status)
 
     app.include_router(health.router)
     app.include_router(auth.router)

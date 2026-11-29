@@ -13,6 +13,7 @@ _ALLOWED_FIELDS = frozenset({
     "streamer_id", "streamer_slug", "partner_slug", "mechanism", "target_user_id", "invite_id", "count",
     "order_id", "account",  # payments: our order id and the Razorpay account NAME (never a key)
     "previous_user_id",  # D13: the creator's owner before a transfer (an id)
+    "signup_id",  # 0051: the application a confirmation link belongs to (an id, never the address)
 })
 
 

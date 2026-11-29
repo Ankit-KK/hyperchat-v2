@@ -122,6 +122,25 @@ async def reset(body: ResetIn, request: Request) -> dict:
     return {"message": "Password has been reset. You can now sign in with your new password."}
 
 
+class EmailVerifyIn(BaseModel):
+    token: str = Field(max_length=256)
+
+
+@router.post("/email/verify")
+async def verify_email(body: EmailVerifyIn, request: Request) -> dict:
+    """Migration 0051: redeem the link sent by a sign-in or a resend (single use, 1 hour). 400 with code
+    email_not_verified when the link is unknown, used, replaced by a newer one or expired."""
+    await auth_service(request).verify_email(body.token, client_ip(request))
+    return {"status": "verified", "message": "Your email is confirmed. You can now sign in."}
+
+
+@router.post("/email/resend", status_code=202)
+async def resend_verification(body: EmailIn, request: Request, background: BackgroundTasks) -> dict:
+    """Migration 0051: a new link for an unverified account. Always 202 with the same body (no enumeration)."""
+    await auth_service(request).resend_verification(body.email, client_ip(request), background.add_task)
+    return {"message": "If this email needs confirming, a new link has been sent."}
+
+
 @router.post("/password/change")
 async def change(body: ChangeIn, request: Request, current: CurrentUser = Depends(require_user)) -> dict:
     await auth_service(request).change_password(current.user, current.session, body.current_password,

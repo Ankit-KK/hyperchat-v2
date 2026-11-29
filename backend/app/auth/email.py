@@ -24,9 +24,13 @@ from app.core.config import EMAIL_ADDRESS, EMAIL_DEV_DOMAINS, Settings
 
 log = logging.getLogger("hyperchat.email")
 TEMPLATES = Path(__file__).parent / "templates"
-SUBJECTS = {"reset-password": "Reset your HyperChat password", "invite": "You're invited to HyperChat"}
-# Every invitation, an admin's included, is onboarding; a password reset is authentication (owner decision).
-TEMPLATE_CATEGORY = {"reset-password": "authentication", "invite": "onboarding"}
+SUBJECTS = {"reset-password": "Reset your HyperChat password", "invite": "You're invited to HyperChat",
+            "verify-email": "Confirm your HyperChat email",
+            "confirm-application": "Confirm your HyperChat creator application"}
+# Every invitation, an admin's included, is onboarding; a password reset is authentication (owner decision). An
+# account's address check is authentication; an application's is onboarding (migration 0051).
+TEMPLATE_CATEGORY = {"reset-password": "authentication", "invite": "onboarding", "verify-email": "authentication",
+                     "confirm-application": "onboarding"}
 assert TEMPLATE_CATEGORY.keys() == SUBJECTS.keys() and set(TEMPLATE_CATEGORY.values()) <= EMAIL_DEV_DOMAINS.keys()
 _MESSAGE_ID = re.compile(r"^[A-Za-z0-9._-]{1,100}$")  # Resend ids are UUIDs; anything else is not logged
 
@@ -49,6 +53,12 @@ TEXTS = {
     "reset-password": ("Open this link to choose a new password:",
                        "The link expires in 1 hour. If you didn't request a password reset, ignore this email: "
                        "your password won't change."),
+    "verify-email": ("Open this link to confirm your email address:",
+                     "The link works once and expires in 1 hour. If you didn't sign in to HyperChat, ignore this "
+                     "email: nothing changes unless the link is used."),
+    "confirm-application": ("Open this link to confirm your creator application:",
+                            "The link works once and expires in 1 hour. Unconfirmed applications are deleted after "
+                            "7 days. If you didn't apply, ignore this email."),
 }
 
 

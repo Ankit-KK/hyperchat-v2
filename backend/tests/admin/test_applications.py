@@ -35,10 +35,16 @@ def _admin(app, name: str = "apps-boss") -> dict:
 
 
 def _apply(app, local: str, **extra) -> str:
-    """Submit the public signup form (unchanged contract) and return the application id."""
+    """Submit the public signup form (unchanged contract), open the confirmation link it emailed (migration 0051:
+    only a confirmed application reaches the admin queue) and return the application id."""
     body = {"name": "Asha Rao", "email": local + DOMAIN, "mobile_number": "+91 90000 00000", **extra}
     r = app.post("/api/v1/public/signups", json=body, headers=ORIGIN)
     assert (r.status_code, r.json()) == (201, {"status": "received"}), r.text
+    mail = app.app_state.auth.sender.sent[-1]
+    assert (mail.template, mail.to) == ("confirm-application", local + DOMAIN)
+    confirmed = app.post("/api/v1/public/signups/confirm", json={"token": app.app_state.auth.sender.last_token()},
+                         headers=ORIGIN)
+    assert (confirmed.status_code, confirmed.json()) == (200, {"status": "confirmed"}), confirmed.text
     with db() as conn:
         return conn.execute("SELECT id::text FROM public.user_signups WHERE email = %s",
                             (local + DOMAIN,)).fetchone()[0]

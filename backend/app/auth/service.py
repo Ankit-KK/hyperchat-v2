@@ -50,13 +50,24 @@ PASSWORD_CHANGE_LIMIT = (5, 3600)  # current-password verifications per user per
 # it). Each one ends within RESET_EMAIL_DEADLINE_SECONDS (lookup, token, send), inside the units' TimeoutStopSec=20,
 # so a restart lets in-flight sends finish or time out instead of killing them midway.
 RESET_EMAIL_SLOTS = 4
+# Email verification (migration 0051, owner 2026-11-29): links work once and expire in 1 hour, like reset links.
+EMAIL_TOKEN_TTL_MINUTES = 60
+VERIFY_IP_LIMIT = ("auth:verify-email", 10, 3600)  # resend / sign-in-triggered sends per client address per hour
+VERIFY_ACCOUNT_LIMIT = ("auth:verify-email", 3, 3600)  # per account (the #200 email fold) per hour
+VERIFY_CONFIRM_LIMIT = ("auth:verify-confirm", 20, 3600)  # link redemptions per client address per hour
+CHECK_EMAIL = "Check your email: we sent you a link to confirm your address. Open it, then sign in again."
+BAD_VERIFY_LINK = "This confirmation link is invalid or has expired. Sign in again to get a new one."
 RESET_EMAIL_DEADLINE_SECONDS = 15.0
 
 
 class AuthError(Exception):
-    def __init__(self, status: int, error: str, reason: str) -> None:
+    def __init__(self, status: int, error: str, reason: str, code: str | None = None) -> None:
         super().__init__(reason)
         self.status, self.error, self.reason = status, error, reason
+        self.code = code  # a machine-readable code for the frontend (email verification only); None = no code field
+
+    def body(self) -> dict:
+        return {"error": self.error} if self.code is None else {"error": self.error, "code": self.code}
 
 
 class AdminGoogleNotLinked(AuthError):
@@ -184,6 +195,11 @@ class AuthService:
             security_event("login_rejected", reason="bad_credentials" if user else "unknown_account",
                            user_id=user.id if user else None, client_ip=ip)
             raise AuthError(401, GENERIC_LOGIN_ERROR, "bad_credentials")
+        if user.legacy and user.email_verified_at is None and user.role != "admin":
+            # 0051, owner "Verify on first sign-in": an imported account proves its address before its first session.
+            # Only after the right password, so it tells nothing to someone who does not have it.
+            await self._send_verification(user, ip)
+            raise AuthError(403, CHECK_EMAIL, "email_verification_sent", code="email_verification_sent")
         new_hash = await _hash(password) if needs_rehash(user.password_hash) else None  # Argon2 before the lock
         token, csrf, row = self._new_session(user.id, ip, user_agent)
         session = await self.repo.password_sign_in(user.id, user.password_hash, new_hash, row)
@@ -241,6 +257,56 @@ class AuthService:
             except Exception as exc:  # noqa: BLE001 - background work: log and stop, never propagate
                 security_event("password_reset_email_failed", level=40, reason=type(exc).__name__,
                                user_id=user.id if user else None, client_ip=ip)
+
+    # ── email verification (migration 0051) ────────────────────────────────
+    async def _send_verification(self, user: User, ip: str | None) -> bool:
+        """A new verification link to an unverified account, within the per-account hourly limit. Never raises: a
+        refusal or failure is an audit event (no address, token or link) and the caller answers the same way."""
+        key = f"email:{sha256_hex(email_throttle_key(user.email))}"
+        if not await self.repo.hit_rate_limit(key, *VERIFY_ACCOUNT_LIMIT):
+            security_event("email_verification_not_sent", reason="account_rate_limited", user_id=user.id, client_ip=ip)
+            return False
+        try:
+            async with asyncio.timeout(RESET_EMAIL_DEADLINE_SECONDS):
+                token = new_hex_token(32)
+                if not await self.repo.create_email_token(user.id, sha256_hex(token), EMAIL_TOKEN_TTL_MINUTES):
+                    return False  # verified, deactivated or deleted meanwhile
+                await self.sender.send(render("verify-email", user.email,
+                                              f"{self.settings.auth_link_url}/verify-email?token={token}"))
+        except Exception as exc:  # noqa: BLE001 - the answer never depends on the mail provider
+            security_event("email_verification_failed", level=40, reason=type(exc).__name__, user_id=user.id,
+                           client_ip=ip)
+            return False
+        security_event("email_verification_sent", level=20, user_id=user.id, client_ip=ip)
+        return True
+
+    async def resend_verification(self, email: str, ip: str | None, defer) -> None:
+        """POST /auth/email/resend: always the same answer (no enumeration). The per-address limit is applied on the
+        response path, the lookup and the send after it (`defer`), as for password resets."""
+        if not await self.repo.hit_rate_limit(f"ip:{ip}", *VERIFY_IP_LIMIT):
+            raise AuthError(429, TOO_MANY, "ip_rate_limited")
+        if (email or "").strip():
+            defer(self._resend_after_response, email.strip(), ip)
+
+    async def _resend_after_response(self, email: str, ip: str | None) -> None:
+        try:
+            user = await self.repo.user_by_email(email)
+            if user and user.is_active and user.email_verified_at is None:
+                await self._send_verification(user, ip)
+        except Exception as exc:  # noqa: BLE001 - background work: log and stop
+            security_event("email_verification_failed", level=40, reason=type(exc).__name__, client_ip=ip)
+
+    async def verify_email(self, token: str, ip: str | None) -> None:
+        """POST /auth/email/verify: redeem a link (single use, 1 hour). The next sign-in then proceeds."""
+        if not await self.repo.hit_rate_limit(f"ip:{ip}", *VERIFY_CONFIRM_LIMIT):
+            raise AuthError(429, TOO_MANY, "ip_rate_limited")
+        outcome, user_id = await self.repo.verify_email(sha256_hex(token or ""))
+        if outcome == "verified":
+            security_event("email_verified", level=20, reason="link", user_id=user_id, client_ip=ip)
+            return
+        if outcome == "expired":
+            security_event("email_verification_expired", level=20, user_id=user_id, client_ip=ip)
+        raise AuthError(400, BAD_VERIFY_LINK, "bad_verification_token", code="email_not_verified")
 
     async def reset_password(self, token: str, new_password: str, ip: str | None) -> None:
         self._check_new_password(new_password)
@@ -386,5 +452,7 @@ class AuthService:
         if session is None:  # deactivated after the check above: same answer, nothing written
             security_event("google_login_rejected", reason="account_disabled_meanwhile", user_id=user.id, client_ip=ip)
             raise AuthError(403, "This account is disabled", "account_disabled")
+        if user.email_verified_at is None and identity.email.lower() == user.email.lower():
+            security_event("email_verified", level=20, reason="google", user_id=user.id, client_ip=ip)  # 0051
         security_event("login_succeeded", level=20, reason="google", user_id=user.id, client_ip=ip)
         return user, IssuedSession(token=token, csrf_token=csrf, session=session)
