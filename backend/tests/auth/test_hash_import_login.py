@@ -1,6 +1,7 @@
 """D1 phase 2 end to end: a bcrypt hash imported by database/etl/auth_hash_import.py (synthetic, GoTrue-style $2a$)
-signs in through the real API on the migrated schema and is upgraded to Argon2id. No Supabase involved: the source
-side is an in-memory synthetic account."""
+signs in through the real API on the migrated schema and is upgraded to Argon2id. Migration 0051 (owner "Verify on
+first sign-in"): the imported account's first right-password sign-in sends a verification link instead of a session;
+after the link, the next sign-in proceeds. No Supabase involved: the source side is an in-memory synthetic account."""
 
 import hashlib
 import sys
@@ -46,12 +47,22 @@ def test_imported_supabase_hash_signs_in_and_is_upgraded(app):
         run_id = str(uuid.uuid4())
         assert imp.apply(conn, p, run_id=run_id) == 1  # as hyperchat_app on the migrated schema (0017)
 
-    assert _login(_new_client(app), email, "wrong-password").status_code == 401
+    wrong = _login(_new_client(app), email, "wrong-password")
+    assert wrong.status_code == 401 and "code" not in wrong.json()  # nothing is sent without the right password
+    first = _login(_new_client(app), email)  # 0051: an imported, unverified account proves its address first
+    assert (first.status_code, first.json()["code"]) == (403, "email_verification_sent")
+    assert "set-cookie" not in first.headers  # no session
+    with _db() as conn:  # no session, so no rehash yet: the imported hash is untouched
+        assert conn.execute("SELECT password_hash FROM public.users WHERE id = %s", (uid,)).fetchone()[0] == gotrue_hash
+    mail = app.app_state.auth.sender.sent[-1]
+    assert (mail.template, mail.to) == ("verify-email", email)
+    verified_link = app.post("/api/v1/auth/email/verify", json={"token": app.app_state.auth.sender.last_token()})
+    assert verified_link.status_code == 200
     assert _login(_new_client(app), email).status_code == 200
     with _db() as conn:
-        stored, verified = conn.execute("SELECT password_hash, email_verified_at FROM public.users WHERE id = %s",
-                                        (uid,)).fetchone()
-    assert stored.startswith("$argon2id$") and verified is None  # upgraded on sign-in; verification untouched
+        stored, verified, via = conn.execute("SELECT password_hash, email_verified_at, email_verified_via "
+                                             "FROM public.users WHERE id = %s", (uid,)).fetchone()
+    assert stored.startswith("$argon2id$") and verified is not None and via == "link"  # upgraded on sign-in
     with _db() as conn:  # the ledger still tells this run's hash from the upgraded one: a rollback leaves it alone
         recorded, now = conn.execute(
             "SELECT l.hash_sha256, encode(sha256(convert_to(u.password_hash, 'UTF8')), 'hex') FROM "

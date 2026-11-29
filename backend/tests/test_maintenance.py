@@ -103,6 +103,24 @@ def _seed() -> dict[str, list[str]]:
         for event_id, days in (("authtest-kyc-old", 91), ("authtest-kyc-new", 89)):
             conn.execute("INSERT INTO public.kyc_webhook_events (event_id, webhook_type, outcome, received_at) "
                          "VALUES (%s, 'status.updated', 'applied', now() - make_interval(days => %s))", (event_id, days))
+    # Migration 0051: verification links a day after they expired; unconfirmed applications 7 days after submission
+    # (a confirmed one of any age stays). The owner writes the account link (the runtime roles cannot mint one).
+    uid = make_user("cleanup-ev" + DOMAIN)
+    with fixture_db() as conn:
+        for marker, expired in (("a" * 64, "2 days"), ("b" * 64, "1 hour")):
+            conn.execute("INSERT INTO public.user_email_tokens (user_id, token_hash, expires_at, created_at) "
+                         "VALUES (%s, %s, now() - %s::interval, now() - %s::interval - interval '1 hour')",
+                         (uid, marker, expired, expired))
+        signups = {}
+        for name, age, confirmed in (("cleanup-signup-old", "8 days", False), ("cleanup-signup-new", "2 days", False),
+                                     ("cleanup-signup-done", "30 days", True)):
+            signups[name] = conn.execute(
+                "INSERT INTO public.user_signups (name, email, mobile_number, created_at, email_confirmed_at) "
+                "VALUES ('C', %s, '12345678', now() - %s::interval, CASE WHEN %s THEN now() END) RETURNING id",
+                (name + DOMAIN, age, confirmed)).fetchone()[0]
+        for marker, expires in (("c" * 64, "- interval '2 days'"), ("d" * 64, "+ interval '30 minutes'")):
+            conn.execute(f"INSERT INTO public.signup_confirm_tokens (signup_id, token_hash, expires_at) "
+                         f"VALUES (%s, %s, now() {expires})", (signups["cleanup-signup-new"], marker))
     return {"sessions": sessions, "resets": resets, "nonces": nonces, "limits": limits, "invites": invites}
 
 
@@ -124,6 +142,12 @@ def _left() -> dict[str, set[str]]:
             "notifications": q("SELECT target_id FROM public.moderator_notifications WHERE target_id LIKE 'authtest-%'"),
             "lookups": q("SELECT razorpay_order_id FROM public.order_lookup WHERE razorpay_order_id LIKE 'order_authtest%'"),
             "kyc": q("SELECT event_id FROM public.kyc_webhook_events WHERE event_id LIKE 'authtest-kyc-%'"),
+            "email_tokens": q("SELECT left(t.token_hash, 1) FROM public.user_email_tokens t JOIN public.users u "
+                              "ON u.id = t.user_id WHERE u.email = 'cleanup-ev" + DOMAIN + "'"),
+            "signup_tokens": q("SELECT left(t.token_hash, 1) FROM public.signup_confirm_tokens t "
+                               "JOIN public.user_signups a ON a.id = t.signup_id WHERE a.email LIKE 'cleanup-signup-%'"),
+            "signups": q("SELECT name || ':' || split_part(email, '@', 1) FROM public.user_signups "
+                         "WHERE email LIKE 'cleanup-signup-%'"),
         }
 
 
@@ -135,7 +159,8 @@ def test_cleanup_dry_run_then_delete_only_expired(strict_scratch_db, env):
     assert counts == {"sessions": 2, "password_reset_tokens": 1, "request_nonces": 1, "rate_limits": 1,
                       "user_invites": 2, "jobs": 2, "tts_moderation_audit": 1, "telegram_callback_mapping": 1,
                       "discord_callback_mapping": 1, "moderator_notifications": 1, "realtime_outbox": 2,
-                      "order_lookup": 1, "kyc_webhook_events": 1, "kyc_grace_expiries": 0}
+                      "order_lookup": 1, "kyc_webhook_events": 1, "kyc_grace_expiries": 0,
+                      "user_email_tokens": 1, "signup_confirm_tokens": 1, "unconfirmed_signups": 1}  # 0051
     assert len(_left()["sessions"]) == 4  # dry run deleted nothing
     assert asyncio.run(cleanup(factory, dry_run=False)) == counts
     assert _left() == {
@@ -145,6 +170,8 @@ def test_cleanup_dry_run_then_delete_only_expired(strict_scratch_db, env):
         "outbox": {"authtest-o-failed", "authtest-o-pending"},
         "callbacks": {"authtest-cb-new"}, "notifications": {"authtest-n-new"},
         "lookups": {"order_authtestNew"}, "kyc": {"authtest-kyc-new"},
+        "email_tokens": {"b"}, "signup_tokens": {"d"},  # 0051: only the link that expired under a day ago stays
+        "signups": {"C:cleanup-signup-new", "C:cleanup-signup-done"},  # the 8-day unconfirmed one is purged
     }
     assert set(asyncio.run(cleanup(factory, dry_run=True)).values()) == {0}
 
