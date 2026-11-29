@@ -117,7 +117,10 @@ class PaymentService:
 
         settings = await self.repo.payment_settings(creator["id"])
         account = await self._checkout_account(creator, settings)
-        order_id = rules.new_order_id(settings["order_prefix"], creator["streamer_slug"], self._now_ms())
+        if not settings["order_prefix"]:  # never expected since migration 0049; the payout system could not match it
+            security_event("payment_on_hold", reason="order_prefix_missing", streamer_slug=creator["streamer_slug"])
+            raise ApiError(503, ON_HOLD, "payments_on_hold")
+        order_id = rules.new_order_id(settings["order_prefix"], self._now_ms())
         try:
             order = await self.client.create_order(account, amount=rules.subunits(amount), currency=currency,
                                                    receipt=rules.receipt(order_id))

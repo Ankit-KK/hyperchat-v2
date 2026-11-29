@@ -203,10 +203,13 @@ def media_type(key: str) -> str:
 
 # ── order ids and status tokens ─────────────────────────────────────────────
 
-def new_order_id(prefix: str | None, slug: str, now_ms: int) -> str:
-    """Legacy format <creator order prefix><epoch ms>_<8 random [a-z0-9]>."""
+def new_order_id(prefix: str, now_ms: int) -> str:
+    """Legacy format <creator order prefix><epoch ms>_<8 random [a-z0-9]>. The prefix is how the payout system attributes
+    the payment to its creator (migration 0049 gives every creator one): there is no "<slug>_" fallback any more."""
+    if not prefix:
+        raise ValueError("order_prefix_missing")
     suffix = "".join(secrets.choice(_ORDER_SUFFIX) for _ in range(8))
-    return f"{prefix or slug + '_'}{now_ms}_{suffix}"
+    return f"{prefix}{now_ms}_{suffix}"
 
 
 def receipt(order_id: str) -> str:

@@ -187,7 +187,9 @@ def _keys(value) -> set:
 def test_no_private_data_in_any_read(app):
     owner = make_user("owner-private" + DOMAIN)
     sid = make_streamer("authtest-private", user_id=owner)
-    update_streamer(sid, order_prefix="authtestPRIVPFX", custom_page_path="/authtest-secret-page",
+    with db() as conn:  # migration 0049 assigned it at creation, and it never changes
+        prefix = conn.execute("SELECT order_prefix FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0]
+    update_streamer(sid, custom_page_path="/authtest-secret-page",
                     discord_moderation_channel_id="authtest-discord-777", razorpay_key_ref="authtest-rzp-ref",
                     razorpay_secret_ref="authtest-rzp-secret", rejection_reason="authtest-reason", pusher_group=7)
     with db() as conn:
@@ -206,7 +208,7 @@ def test_no_private_data_in_any_read(app):
     blob = "\n".join(texts)
     with db() as conn:
         order_id = conn.execute("SELECT order_id FROM public.donations WHERE id = %s", (ids["donation"],)).fetchone()[0]
-    for secret in (owner, sid, DOMAIN, order_id, *PLANTED, "authtestPRIVPFX", "authtest-secret-page",
+    for secret in (owner, sid, DOMAIN, order_id, *PLANTED, prefix, "authtest-secret-page",
                    "authtest-discord-777", "authtest-rzp-ref", "authtest-rzp-secret", "authtest-reason",
                    "authtest-obs-hash", "pusher_group", "password", "csrf"):
         assert secret not in blob, secret

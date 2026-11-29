@@ -317,6 +317,7 @@ class ApplicationService:
             raise creator_conflict(exc) from None
         self._check(result)
         self._audit(admin, "approve", ip, streamer_id=creator["id"])
+        await self.admin.creator_created_alert(creator, "application_approve")
         return {"creator": {**creator, "created_at": _iso(creator["created_at"])}, **await self.get(signup_id)}
 
     async def reject(self, admin: User, signup_id: str, reason: str | None, ip: str | None) -> dict:

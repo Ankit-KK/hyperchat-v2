@@ -72,6 +72,18 @@ class AdminService:
         except Exception:  # noqa: BLE001 - the change is already committed; the alert is only a record of it
             log.exception("authority_changed alert not recorded", extra={"code": code})
 
+    async def creator_created_alert(self, row: dict, source: str) -> None:
+        """Best effort (owner 2026-11-29, "Yes, alert me"): a creator_created alert reaches Discord with the creator's
+        name, slug and order prefix (no personal data), so the owner registers it in the payout system, which attributes
+        payments by that prefix. Never fails the creation, which is already committed."""
+        if self.alerts is None:
+            return
+        try:
+            await self.alerts.record(kind="creator_created", source="admin", code=source, streamer_id=row["id"],
+                                     slug=row["slug"], name=row["name"], order_prefix=row["order_prefix"])
+        except Exception:  # noqa: BLE001 - the creator exists; the alert is only the payout-registration reminder
+            log.exception("creator_created alert not recorded", extra={"streamer_id": row["id"]})
+
     # ── creators ───────────────────────────────────────────────────────────
     async def create_creator(self, admin: User, body: dict, grant: Grant | None = None) -> dict:
         """Onboard a creator (legacy: a manual SQL insert, docs/ADD_NEW_STREAMER.md step 3). The new creator is
@@ -84,6 +96,7 @@ class AdminService:
             raise creator_conflict(exc) from None
         security_event("creator_created", level=20, user_id=admin.id, streamer_id=row["id"],
                        streamer_slug=row["slug"], account=row["razorpay_account"])
+        await self.creator_created_alert(row, "admin_create")
         return {"creator": {**row, "created_at": iso(row["created_at"])}}
 
     def creator_fields(self, body: dict) -> dict:
@@ -106,7 +119,7 @@ class AdminService:
             if not re.fullmatch(r"#[0-9a-fA-F]{6}", body["brand_color"]):
                 raise AuthError(400, "brand_color must be #RRGGBB", "bad_brand_color")
             fields["brand_color"] = body["brand_color"].lower()
-        if body.get("order_prefix") is not None:
+        if body.get("order_prefix") is not None:  # an explicit value wins; without one the database assigns it (0049)
             if not ORDER_PREFIX.fullmatch(body["order_prefix"]):
                 raise AuthError(400, "order_prefix must look like 'abc_rp_' (1-10 of a-z/0-9, then _rp_)",
                                 "bad_order_prefix")

@@ -282,3 +282,37 @@ def test_legacy_creators_get_the_new_creator_defaults_for_the_hypersound_option(
     loader.tgt = SimpleNamespace(cursor=lambda: contextlib.nullcontext(SimpleNamespace(execute=lambda *a: None)))
     loader.load_users_and_streamers()
     assert queries[-2] == 'SELECT "id", ' + ", ".join(AI_SOUND_FROM_LEGACY.values()) + " FROM public.streamers"
+
+
+def test_creators_without_an_order_prefix_get_v2s_after_the_load():
+    """Migration 0049: legacy prefixes are copied as they are (a straight column); the loader then has the database
+    assign one, by the same rule as every creation, to each creator still without one, and records how many."""
+    import inspect
+
+    from etl import rehearsal
+    from etl.rehearsal import Loader
+
+    def load(overlapping: int) -> tuple[Loader, list[str]]:
+        executed: list[str] = []
+
+        class Cur:
+            def execute(self, query, params=None):
+                executed.append(query)
+
+            def fetchone(self):  # the assigned count, then the overlapping pairs
+                return (2,) if len(executed) == 1 else (overlapping,)
+        loader = Loader(None, None)
+        loader.stats = {"streamers": {}}
+        loader.tgt = SimpleNamespace(cursor=lambda: contextlib.nullcontext(Cur()))
+        return loader, executed
+
+    loader, executed = load(0)
+    loader.assign_order_prefixes()
+    assert executed[0] == "SELECT public.streamer_assign_order_prefixes()" and len(executed) == 2
+    assert "starts_with(lower(a.order_prefix), lower(b.order_prefix))" in executed[1]  # the 0049 overlap check
+    assert loader.stats["streamers"]["order_prefix_assigned"] == 2
+    loader, _ = load(1)  # a copied legacy prefix that overlaps another: the load fails (one transaction, nothing kept)
+    with pytest.raises(RuntimeError, match="1 pair"):
+        loader.assign_order_prefixes()
+    src = inspect.getsource(rehearsal.run)
+    assert src.index("load_users_and_streamers()") < src.index("assign_order_prefixes()") < src.index("finish_target()")

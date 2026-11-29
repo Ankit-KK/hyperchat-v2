@@ -130,7 +130,9 @@ answer carries the exact `{action, target, params}` to approve.
   - defensive actions: suspend, restrict, revoke grace, revoke sessions, revoke a partner key
   - reads
   - ordinary invitations (no admin role, no creator link)
-- **Not bound (cosmetic, set at creation):** a new creator's `brand_color` and `order_prefix`. A grant never
+- **Not bound (cosmetic, set at creation):** a new creator's `brand_color` and `order_prefix` (an explicit value, or
+  the one the database assigns from the slug when none is given; migration 0049 makes it immutable for every role, so
+  there is no change path to anchor). A grant never
   authorizes "this action in general": its parameter hash binds the values above.
 
 ### Transaction boundaries

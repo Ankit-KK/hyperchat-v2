@@ -240,11 +240,16 @@ def test_slug_is_matched_literally():
 # ── order ids and status tokens ─────────────────────────────────────────────
 
 def test_order_ids_follow_legacy_format():
-    oid = rules.new_order_id("ankit_rp_", "ankit", 1_800_000_000_000)
+    oid = rules.new_order_id("ankit_rp_", 1_800_000_000_000)
     assert oid.startswith("ankit_rp_1800000000000_") and len(oid.rsplit("_", 1)[1]) == 8
     assert rules.ORDER_REF.match(oid)
-    assert rules.new_order_id(None, "creator-a", 1).startswith("creator-a_1_")
-    assert len({rules.new_order_id("p_", "s", 1) for _ in range(200)}) == 200
+    assert len({rules.new_order_id("p_rp_", 1) for _ in range(200)}) == 200
+
+
+@pytest.mark.parametrize("prefix", [None, ""])
+def test_an_order_id_never_falls_back_to_the_slug(prefix):  # migration 0049: the payout system matches the prefix
+    with pytest.raises(ValueError, match="order_prefix_missing"):
+        rules.new_order_id(prefix, 1)
     assert len(rules.receipt("x" * 80)) == 40
 
 

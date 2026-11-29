@@ -53,7 +53,13 @@ Checks, in order:
      Missing or refused keys answer 503 `Payments for this creator are on hold`; an unreachable Razorpay answers
      502 `Payment provider unavailable. Please try again.` (transient, D7), as a failed order creation does.
    - The result is written to `streamer_payment_health` when it changes, at most once per 2 minutes.
-10. **Razorpay order**:
+10. **Order id**: `<order_prefix><epoch ms>_<8 random a-z0-9>` (legacy format). The creator's order prefix is how the
+    payout system (a separate project reading Razorpay) attributes the payment to its creator: it matches the order
+    id / receipt that **starts with** the prefix. Every creator has one since migration 0049 (assigned at creation when
+    none is given, unique ignoring case, prefix-free, never changed). A creator without one is refused with 503
+    `Payments for this creator are on hold` (a `payment_on_hold` security event, reason `order_prefix_missing`) before
+    any Razorpay order: there is no `<slug>_` fallback, which the payout system could not match.
+11. **Razorpay order**:
     - A Razorpay order is created for `amount × 100` subunits, receipt = our order id. It is never retried.
     - Then, in **one transaction**, the pending donation (payment/moderation `pending`, `payment_account`, SHA-256 of the status token) and its `order_lookup` row are written. A Razorpay failure writes nothing.
 

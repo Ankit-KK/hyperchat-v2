@@ -141,7 +141,9 @@ def test_checkout_writes_donation_order_lookup_token_hash_and_health(client):
     assert row["upload_token_hash"] is None and row["provider_payment_id"] is None  # D5: no order-bound token
     assert (str(row["amount"]), str(row["amount_inr"]), row["currency"]) == ("100.50", "100.50", "INR")
     assert (row["donor_name"], row["message"], row["provider_order_id"]) == ("Ravi", "Hi", out["razorpay_order_id"])
-    assert row["lookups"] == 1 and out["order_id"].startswith("authtest-pay-co_")
+    with db() as conn:  # migration 0049: the prefix the database assigned at creation, never the slug
+        prefix = conn.execute("SELECT order_prefix FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0]
+    assert row["lookups"] == 1 and prefix.endswith("_rp_") and out["order_id"].startswith(prefix)
     with db() as conn:
         health = conn.execute("SELECT status, on_hold, error_message FROM public.streamer_payment_health "
                               "WHERE streamer_id = %s", (sid,)).fetchone()

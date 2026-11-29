@@ -251,6 +251,21 @@ class Loader:
             for uid, sid in ((u[0], u[10]) for u in users if u[10] is not None):
                 cur.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (sid, uid))
 
+    def assign_order_prefixes(self) -> None:
+        """Migration 0049: legacy creators keep their own order prefix (copied as it is); one without gets the prefix
+        V2 assigns at creation (public.streamer_assign_order_prefixes: the same rule, unique and prefix-free)."""
+        with self.tgt.cursor() as cur:
+            cur.execute("SELECT public.streamer_assign_order_prefixes()")
+            self.stats["streamers"]["order_prefix_assigned"] = cur.fetchone()[0]
+            # the copied legacy prefixes bypass the guard (user triggers are off): an order id must match one creator
+            cur.execute("SELECT count(*) FROM public.streamers a JOIN public.streamers b ON a.id < b.id "
+                        "WHERE a.order_prefix IS NOT NULL AND b.order_prefix IS NOT NULL "
+                        "AND (starts_with(lower(a.order_prefix), lower(b.order_prefix)) "
+                        "OR starts_with(lower(b.order_prefix), lower(a.order_prefix)))")
+            if pairs := cur.fetchone()[0]:
+                raise RuntimeError(f"streamers: {pairs} pair(s) of order prefixes are equal ignoring case or one "
+                                   "starts the other (an order id would match both creators)")
+
     def load_straight(self) -> None:
         for table in STRAIGHT_COPIES:
             v2_only = V2_ONLY_COLUMNS.get(table, ())
@@ -375,6 +390,7 @@ def run(src: psycopg.Connection, tgt: psycopg.Connection, verify_dsn: str, targe
     loader = Loader(src, tgt, media_from=media_from, media_to=media_to)
     loader.prepare_target()
     loader.load_users_and_streamers()
+    loader.assign_order_prefixes()
     loader.load_straight()
     loader.load_donations()
     loader.load_donation_references()

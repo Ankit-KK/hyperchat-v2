@@ -105,3 +105,26 @@ def test_a_failed_alert_never_fails_the_change():
 def test_without_an_alerts_object_nothing_is_recorded():
     svc = AdminService(FakeRepo(_row(is_active=False), ["is_active"]))
     assert asyncio.run(svc.update_user(ADMIN, TARGET, {"is_active": False}))["changed"] == ["is_active"]
+
+
+# ── creator_created (migration 0049, owner 2026-11-29 "Yes, alert me") ──────────────────────────────────────────
+
+CREATED = {"id": CREATOR, "slug": "ankit", "name": "Ankit Plays", "order_prefix": "ankit_rp_"}
+
+
+def test_a_creation_alert_carries_name_slug_and_prefix_and_reaches_the_discord_text():
+    assert "creator_created" in KINDS
+    alerts = FakeAlerts()
+    asyncio.run(_service(_row(), [], alerts).creator_created_alert(CREATED, "application_approve"))
+    assert alerts.calls == [{"kind": "creator_created", "source": "admin", "code": "application_approve",
+                             "streamer_id": CREATOR, "slug": "ankit", "name": "Ankit Plays",
+                             "order_prefix": "ankit_rp_"}]
+    ctx = {k: v for k, v in alerts.calls[0].items() if k not in ("kind", "source", "code")}
+    alert = {"id": "a2", "kind": "creator_created", "source": "admin", "severity": "error",
+             "code": "application_approve", "context": ctx, "created_at": NOW}
+    text = discord_message(alert, "production")["content"]
+    assert all(s in text for s in ("creator_created", "slug=ankit", "name=Ankit Plays", "order_prefix=ankit_rp_"))
+
+
+def test_a_failed_creation_alert_never_fails_the_creation():
+    asyncio.run(_service(_row(), [], FakeAlerts(fail=True)).creator_created_alert(CREATED, "admin_create"))
