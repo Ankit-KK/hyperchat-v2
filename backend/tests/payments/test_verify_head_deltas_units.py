@@ -109,6 +109,7 @@ def test_each_new_key_folds_cumulatively_and_replaces_per_name_or_relation(heads
     x97, x98, x99 = (head_expectations(h) for h in ("9997", "9998", "9999"))
     base = head_expectations("0050")
     assert snapshot.canonical(after_fields("9997")) == snapshot.canonical(after_fields("0050"))
+    assert snapshot.canonical(after_fields("9998"))["no_data_relations"] == [SECRETS]  # the generator reads it
     # definers: added from 9998 on, kept at 9999
     assert "payment_accounting_ack_guard" not in x97.definers
     assert x98.definers == x99.definers == base.definers | {"payment_accounting_ack_guard"}
