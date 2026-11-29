@@ -1118,14 +1118,15 @@ def test_n16_a_commit_during_verify_is_invisible_to_its_snapshot(vdb):
 
     class CommitMidway(psycopg.Cursor):
         def execute(self, query, params=None, **kw):
-            seen.append(str(query))
-            if len(seen) == 6:  # after the snapshot-taking first statement and the first data reads
+            # once, right after FIRST's FETCH (the snapshot is taken), wherever the protocol SETs put it
+            if seen and seen[-1].startswith("FETCH") and sum(s.startswith("FETCH") for s in seen) == 1:
                 vdb.evidence(did, pid, "refund", "rfnd_" + secrets.token_hex(4), "processed", 1000)
+            seen.append(str(query))
             return super().execute(query, params, **kw)
 
     with vdb.conn("hyperchat_readonly", cursor_factory=CommitMidway) as c:
         during = verify.verify(c, max_seconds=MAX_SECONDS)
-    assert len(seen) > 6 and pre_a5c(during)["counts"] == {"processed": 1}, during["findings"]  # new evidence: unseen
+    assert len(seen) > 7 and pre_a5c(during)["counts"] == {"processed": 1}, during["findings"]  # new evidence: unseen
     after = vdb.verify()
     assert "processed" not in pre_a5c(after)["counts"]  # the next snapshot sees it
 

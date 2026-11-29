@@ -1358,7 +1358,8 @@ def acl_value_problems(head, statements, delta) -> list[str]:
             given = set(verify._ALL_TABLE_PRIVILEGES) if verb == "REVOKE" else None  # GRANT ALL: version-dependent
         else:
             given = set(wanted) if set(wanted) <= verify._ALL_TABLE_PRIVILEGES else None
-        if given is None or option or "(" in privs or "GRANT OPTION" in tail or "GRANTED BY" in tail or any(
+        # a column list, WITH GRANT OPTION or GRANTED BY leaves a privilege or grantee that is not a plain name
+        if given is None or option or any(
                 not re.fullmatch(r"\w+", g) or g in _NOT_A_GRANTEE or g.lower() == verify.OWNER for g in items):
             out += [f"acl_unmodelled:{kind}:{o}" for o in objs]
             continue

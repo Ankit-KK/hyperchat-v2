@@ -23,12 +23,7 @@ SECRETS, PAYREC = "fixture_secrets", "fixture_payrecovery"
 
 def after_fields(head: str) -> dict:
     """P1's head_expectations(head), as the snapshot's fields (verify_head_snapshot.before_fields' shape)."""
-    x = head_expectations(head)
-    return {"functions": x.functions, "pins": x.pins, "triggers": x.triggers, "definers": x.definers,
-            "fn_acls": x.fn_acls, "table_acl": {m: x.table_acl(m) for m in verify.TABLE_PRIVILEGES},
-            "read_relations": x.read_relations, "owned_relations": x.owned_relations,
-            "rights_relations": x.rights_relations, "trigger_relations": x.trigger_relations,
-            "no_data_relations": x.no_data, "runtime_rights": x.runtime_rights, "roles": x.roles}
+    return snapshot.before_fields(verify, head)  # the generator's own Expectations reader
 
 
 def at(head: str, version: int = 170000) -> dict:
@@ -680,6 +675,9 @@ def test_a_dropped_object_starts_unknown_and_its_text_must_decide_its_acl():
     rebuilt = [drop, f"REVOKE ALL ON public.{PWE} FROM {EVERY_RUNTIME}",
                f"GRANT SELECT ON public.{PWE} TO hyperchat_readonly"]
     assert _registry("0050", rebuilt, delta=_with(table_acls={PWE: {"hyperchat_readonly": ("SELECT",)}})) == []
+    partly = [drop, f"REVOKE ALL ON public.{PWE} FROM PUBLIC", f"GRANT SELECT ON public.{PWE} TO hyperchat_readonly"]
+    assert _registry("0050", partly, delta=_with(table_acls={PWE: {"hyperchat_readonly": ("SELECT",)}})) == [
+        f"table_acl_underived:{PWE}"]  # a default grant to a runtime role may survive: the text does not decide
     redo = [f"DROP FUNCTION public.{APPLY}(uuid)"]
     assert _registry("0050", redo) == [f"function_acl_underived:{APPLY}"]
     redo.append(f"REVOKE ALL ON FUNCTION public.{APPLY}(uuid) FROM {EVERY_RUNTIME}")
@@ -707,3 +705,8 @@ def test_the_previous_value_is_the_previous_heads_not_the_0034_one(heads):
                               _with(table_acls={SECRETS: verify.OWNER_ONLY})) == []
     assert acl_value_problems("9998", hmac, _with()) == []  # no table entry: no claim (I10 reports it unverified)
     assert acl_value_problems("9998", [], _with()) == [f"function_acl_underived:{HMAC}"]
+    # an adopted entry's acl is the claim when no fn_acls entry replaces it
+    adopted = {HMAC: {"expect": HMAC_EXPECT, "pin": heads, "acl": frozenset({"hyperchat_app"})}}
+    grant = [*hmac, f"GRANT EXECUTE ON FUNCTION public.{HMAC}(bytea, bytea) TO hyperchat_app"]
+    assert acl_value_problems("9998", grant, _with(adopted=adopted)) == []
+    assert acl_value_problems("9998", hmac, _with(adopted=adopted)) == [f"function_acl_value:{HMAC}"]
