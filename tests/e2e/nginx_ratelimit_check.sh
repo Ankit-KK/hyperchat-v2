@@ -147,8 +147,13 @@ P80=$((PORT + 2)); P443=$((PORT + 3)); STUB=$((PORT + 4))
 SECRET="obs_logcanary$$$RANDOM"; CONTROL="visiblecontrol$$$RANDOM"
 logsite() { site "$1" | sed -e "s#listen 80;#listen 127.0.0.1:$P80;#" -e "s#listen 443 ssl;#listen 127.0.0.1:$P443 ssl;#" \
     -e "s#/var/log/nginx/access.log#$T/logs/site-access.log#g" -e "s#/var/log/nginx/error.log#$T/logs/site-error.log#g" \
-    -e "s#root /var/www/acme;#root $T/www;#" -e "s#proxy_pass http://127.0.0.1:800[01];#proxy_pass http://127.0.0.1:${UPSTREAM:-$STUB};#"; }
-{ logsite api.quicktestspace.site.conf; logsite api.hyperchat.space.conf; } > "$T/logtest-sites.conf"
+    -e "s#root /var/www/acme;#root $T/www;#" \
+    -e "s#proxy_pass http://unix:/run/hyperchat-\(prod-\)\{0,1\}api\.sock:;#proxy_pass http://127.0.0.1:${UPSTREAM:-$STUB};#"
+}  # the API sockets (NV5-2) become the sandbox's TCP stub; the check below proves every proxy_pass was rewritten
+logsite_checked() { local out; out="$(logsite "$1")"
+  if printf '%s\n' "$out" | grep -q "proxy_pass http://unix:"; then echo "FAIL $1: a proxy_pass was not rewritten" >&2; return 1; fi
+  printf '%s\n' "$out"; }
+{ logsite_checked api.quicktestspace.site.conf && logsite_checked api.hyperchat.space.conf; } > "$T/logtest-sites.conf" || exit 1
 cat > "$T/logtest.conf" <<EOF
 pid $T/logtest.pid;
 error_log $T/logs/logtest-error.log warn;
@@ -196,7 +201,7 @@ grep -q "$CONTROL" "$T/logs/site-access.log" || { echo "FAIL control: the DEV qu
 # see a query string there), and the access log still records each failure with its upstream status.
 DOWN=$((PORT + 5))  # nothing listens here: connection refused
 rm -f "$T"/logs/site-*.log
-{ UPSTREAM=$DOWN logsite api.quicktestspace.site.conf; UPSTREAM=$DOWN logsite api.hyperchat.space.conf; } > "$T/logtest-sites.conf"
+{ UPSTREAM=$DOWN logsite_checked api.quicktestspace.site.conf && UPSTREAM=$DOWN logsite_checked api.hyperchat.space.conf; } > "$T/logtest-sites.conf" || exit 1
 sed -i "s#error_log $T/logs/logtest-error.log warn;#error_log $T/logs/site-error.log warn;#" "$T/logtest.conf"
 ngx -t -q -c "$T/logtest.conf" && ngx -c "$T/logtest.conf"
 CONTROL2="errorcontrol$$$RANDOM"
