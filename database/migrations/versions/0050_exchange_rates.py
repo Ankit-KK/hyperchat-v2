@@ -88,7 +88,8 @@ def upgrade() -> None:
     op.execute(f"GRANT EXECUTE ON FUNCTION {RECORD} TO hyperchat_app")
 
     op.execute("ALTER TABLE public.donations ADD COLUMN exchange_rate_inr numeric(14, 6), "
-               "ADD COLUMN exchange_rate_id bigint REFERENCES public.exchange_rates (id)")
+               "ADD COLUMN exchange_rate_id bigint, ADD CONSTRAINT donations_exchange_rate_id_fkey "
+               "FOREIGN KEY (exchange_rate_id) REFERENCES public.exchange_rates (id)")
     op.execute(f"ALTER TABLE public.donations ADD CONSTRAINT {CHECK} CHECK (exchange_rate_inr IS NULL OR "
                "(exchange_rate_inr > 0 AND amount_inr = round(amount * exchange_rate_inr, 2)))")
     op.execute("ALTER TABLE public.donations ADD CONSTRAINT donations_exchange_rate_reference "

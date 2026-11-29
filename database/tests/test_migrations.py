@@ -760,7 +760,8 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     assert ("hyperchat_app", "onboarding_pan_covered(uuid)", "EXECUTE") in at_head
     assert ("hyperchat_lifecycle", "onboarding_auto_activate(uuid,text)", "EXECUTE") in at_head
     assert ("hyperchat_app", "exchange_rates", "SELECT") in at_head
-    assert ("hyperchat_app", "exchange_rates_record(date,numeric,numeric,numeric,numeric,numeric,numeric,numeric)", "EXECUTE") in at_head
+    record_sig = "exchange_rates_record(date,numeric,numeric,numeric,numeric,numeric,numeric,numeric)"
+    assert ("hyperchat_app", record_sig, "EXECUTE") in at_head, (_version(), _record_acl_0050())
     command.downgrade(cfg, "0026")
     try:
         assert _stepup_guards() == (0, 0)
@@ -2832,6 +2833,13 @@ def test_0049_stops_before_any_change_when_two_prefixes_overlap(monkeypatch):
     assert _version() == HEAD
 
 
+def _record_acl_0050() -> list:
+    """The record function as the catalog has it (signature text and ACL), for an assertion message."""
+    with _owner() as conn:
+        return conn.execute("SELECT p.oid::regprocedure::text, p.proacl::text FROM pg_proc p "
+                            "WHERE p.proname = 'exchange_rates_record'").fetchall()
+
+
 def test_0050_round_trip_exchange_rates_their_grants_and_the_donation_snapshot(monkeypatch):
     """0050 (live exchange rates): the table is append-only for the runtime roles (hyperchat_app reads it and writes
     through exchange_rates_record, which refuses a move of 25 % or more; readonly reads); donations gain the snapshot
@@ -2868,8 +2876,10 @@ def test_0050_round_trip_exchange_rates_their_grants_and_the_donation_snapshot(m
         after = state()
         assert after["payment"] == before["payment"] and after["table"] is True
         assert after["columns"] == ["exchange_rate_id", "exchange_rate_inr"]
-        assert after["checks"] == ["donations_exchange_rate_reference", "donations_exchange_rate_snapshot"]
+        assert after["checks"] == ["donations_exchange_rate_id_fkey", "donations_exchange_rate_reference",
+                                   "donations_exchange_rate_snapshot"]  # the FK to the rate row and the two CHECKs
         privileges = {p for p in _api_role_privileges() if p[1] in ("exchange_rates", sig)}
+        assert ("hyperchat_app", sig, "EXECUTE") in privileges, (privileges, _record_acl_0050())
         assert privileges == {("hyperchat_app", "exchange_rates", "SELECT"), ("hyperchat_app", sig, "EXECUTE"),
                               ("hyperchat_readonly", "exchange_rates", "SELECT")}
         with _owner() as conn:
