@@ -167,6 +167,7 @@ def test_each_new_key_folds_cumulatively_and_replaces_per_name_or_relation(heads
     {"fn_acls": {"donation_accounting_apply": {"hyperchat_app"}}},
     {"roles": {"hyperchat_app": {"login": True, "inherit": True}}},     # an existing role
     {"roles": {PAYREC: {"login": True}}},
+    {"roles": {PAYREC: {"login": "yes", "inherit": False}}},           # attributes are booleans
 ])
 def test_a_malformed_entry_is_refused(monkeypatch, bad):
     monkeypatch.setitem(verify.HEAD_DELTAS, "9999", _delta("fixture", **bad))
@@ -423,6 +424,8 @@ def _registry(head, extra=(), delta=None, roles_sql=None):
      "table_acl_unregistered:payment_webhook_events"),
     ("DO $$ BEGIN EXECUTE format('REVOKE INSERT ON public.%I FROM hyperchat_app', 'payment_webhook_events'); "
      "END $$", "refused:REVOKE INSERT ON public.%I FROM hyperchat_app', 'payment_webhook_events');"),
+    ("DO $$ BEGIN EXECUTE format('REVOKE ALL ON FUNCTION public.%I() FROM hyperchat_app', 'x'); END $$",
+     "refused:REVOKE ALL ON FUNCTION public.%I() FROM hyperchat_app', 'x');"),  # a dynamic function target
     ("-- the owner's note\nrevoke insert on public.payment_integrity_events from hyperchat_app -- it's gone",
      "table_acl_unregistered:payment_integrity_events"),  # an apostrophe in a comment hides nothing
 ])
