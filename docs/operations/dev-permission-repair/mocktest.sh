@@ -37,7 +37,7 @@ EOF
 cat > $B/curl <<'EOF'
 #!/bin/bash
 [ -e /var/tmp/pfbin/unhealthy ] && [ "$(stat -c %a /opt/hyperchat/releases)" = 750 ] && exit 22
-case "$*" in *:8001/*) [ -e /var/tmp/pfbin/prodfail ] && exit 7 ;; *:8000/*) [ -e /var/tmp/pfbin/devfail ] && exit 7 ;; esac
+case "$*" in *hyperchat-prod-api.sock*) [ -e /var/tmp/pfbin/prodfail ] && exit 7 ;; */run/hyperchat-api.sock*) [ -e /var/tmp/pfbin/devfail ] && exit 7 ;; esac
 echo '{"status":"ok","release":"229fe42381e2","database":{"status":"ok"}}'
 EOF
 cat > $B/chmod <<'EOF'
@@ -135,7 +135,7 @@ unchanged; t $? "failed metadata inspection: no permission changed"; ln -s /opt/
 build; printf '#!/bin/bash
 echo "{\\"status\\":\\"degraded\\",\\"database\\":{\\"status\\":\\"ok\\"}}"
 ' > $B/curl8001
-sed -i '2i case "$*" in *:8001/*) [ -e /var/tmp/pfbin/curl8001 ] \&\& exec bash /var/tmp/pfbin/curl8001 ;; esac' $B/curl
+sed -i '2i case "$*" in *hyperchat-prod-api.sock*) [ -e /var/tmp/pfbin/curl8001 ] \&\& exec bash /var/tmp/pfbin/curl8001 ;; esac' $B/curl
 out="$(run apply.sh)"; echo "$out" | grep -q 'STOP: cannot collect the invariants'; t $? "production health not ok stops pf_pre"
 unchanged; t $? "production not ok: no permission changed"; rm -f $B/curl8001
 

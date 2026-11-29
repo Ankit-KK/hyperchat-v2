@@ -110,6 +110,7 @@ cannot be forged without a provider secret. The open items are logging hygiene, 
   - **One generic answer:** every failed sign-in (unknown account, wrong password, inactive account, any limit) returns **401** with `GENERIC_LOGIN_ERROR` ("Invalid email or password, or too many attempts. Please try again later."). Throttled requests still run one dummy Argon2 verification, so each failure does the same hashing work.
   - **Account identifier:** the email is trimmed and lowercased, then hashed. The raw email is never stored as a rate-limit key.
   - **Client address:** `client_ip(request)` is the address Uvicorn derives through the trusted proxy chain (see F5). A missing address counts under one shared `ip:None` key, so it can't bypass the limit.
+  - **Update (security audit run-5, NV5-2):** the trusted chain is now the API's Unix socket (`app.core.proxy`, see F5), and a fifth bucket, `auth:login-account-all` (the folded email alone, 20 per 15 minutes, any address), caps guessing by a client that can choose its address. That reintroduces a bounded account-wide wait: past 20 attempts in one window the account waits out the window, with the same generic 401. A successful sign-in clears it.
   - **Storage:** `rate_limits` rows are deleted by the existing daily cleanup once their window started more than a day ago, which matches the longest window. A successful sign-in deletes that account-at-IP's rows.
   - **Logging:** `login_rejected` (reason, user id if known, client IP), `login_rate_limited` (the limit hit, client IP) and `login_succeeded`. No password, email or token is logged.
   - **Unchanged:** successful sign-in, session creation, cookies, CSRF, Google sign-in, password reset and change (F3).
@@ -196,6 +197,7 @@ cannot be forged without a provider secret. The open items are logging hygiene, 
       - both Nginx sites set `X-Forwarded-For $proxy_add_x_forwarded_for` in every proxied location and never rewrite the client address (`real_ip`).
 
       If either changes, CI fails.
+  - **Update (security audit run-5, NV5-2):** 127.0.0.1 is shared by every OS user on the VPS, DEV included, so "from Nginx on 127.0.0.1" identified nothing. Each API now listens only on a systemd socket, `root:www-data 0660` (`deploy/systemd/*-api.socket`, uvicorn `--fd 3 --no-proxy-headers`); Nginx proxies to `unix:`. `app.core.proxy.UnixSocketProxyHeaders` takes the right-most `X-Forwarded-For` hop from a socket peer (uvicorn reports no address for it), treats a socket peer without the header as a local deploy check, and never reads a TCP peer's headers. `tests/test_health_proxy_chain.py` now pins the sockets and runs the real Nginx against a real Uvicorn on a Unix socket; the items above that name `--host 127.0.0.1 --proxy-headers --forwarded-allow-ips 127.0.0.1` describe the earlier setup.
   - **Evidence, configuration audit only (not exercised by a test):**
     - the TLS front of the real site (the end-to-end test uses plain HTTP and only the `location /` directives);
     - the installed files on the server matching the repository (they're deployed from it);

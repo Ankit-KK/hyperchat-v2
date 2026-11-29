@@ -61,8 +61,7 @@ def test_production_units_differ_from_dev_only_in_user_paths_env_and_port(prod, 
     assert p["EnvironmentFile"] == "/etc/hyperchat-prod/api.env"
     assert d["WorkingDirectory"] == "/opt/hyperchat/current/backend" and d["EnvironmentFile"] == "/etc/hyperchat/api.env"
     assert p["ExecStart"].startswith("/opt/hyperchat-prod/current/venv/bin/")
-    assert p["ExecStart"].replace("/opt/hyperchat-prod/", "/opt/hyperchat/").replace("--port 8001", "--port 8000") \
-        == d["ExecStart"]
+    assert p["ExecStart"].replace("/opt/hyperchat-prod/", "/opt/hyperchat/") == d["ExecStart"]  # same flags (fd 3)
 
 
 @pytest.mark.parametrize("rel", ["systemd/hyperchat-prod-api.service", "systemd/hyperchat-prod-worker.service"])
@@ -101,11 +100,16 @@ def test_production_worker_runs_the_api_release_as_the_api_user_and_listens_nowh
     assert "WantedBy=multi-user.target" in read("systemd/hyperchat-prod-worker.service")
 
 
-def test_ports_and_workers():
-    prod = unit("systemd/hyperchat-prod-api.service")["ExecStart"]
-    dev = unit("systemd/hyperchat-api.service")["ExecStart"]
-    assert "--host 127.0.0.1 --port 8001 --workers 2" in prod and "--port 8000" not in prod
-    assert "--host 127.0.0.1 --port 8000 --workers 2" in dev and "8001" not in dev
+def test_sockets_and_workers():
+    """Security audit run-5, NV5-2: each API listens only on its own systemd socket (fd 3), never on TCP."""
+    prod = unit("systemd/hyperchat-prod-api.service")
+    dev = unit("systemd/hyperchat-api.service")
+    for u in (prod, dev):
+        assert "--fd 3 --workers 2 --no-proxy-headers" in u["ExecStart"] and "--port" not in u["ExecStart"]
+    assert "Requires=hyperchat-prod-api.socket" in read("systemd/hyperchat-prod-api.service")
+    assert "Requires=hyperchat-api.socket" in read("systemd/hyperchat-api.service")
+    assert "ListenStream=/run/hyperchat-prod-api.sock" in read("systemd/hyperchat-prod-api.socket")
+    assert "ListenStream=/run/hyperchat-api.sock" in read("systemd/hyperchat-api.socket")
 
 
 def test_reset_email_work_is_bounded_for_the_deployed_topology():
@@ -138,12 +142,12 @@ def test_production_and_dev_paths_never_cross():
     for rel in PROD_FILES:
         text = _directives(rel)
         assert "/opt/hyperchat/" not in text and "/etc/hyperchat/" not in text, rel
-        assert "quicktestspace" not in text and "127.0.0.1:8000" not in text and "hyperchat_dev" not in text, rel
+        assert "quicktestspace" not in text and "/run/hyperchat-api.sock" not in text and "hyperchat_dev" not in text, rel
         assert "zone=hyperchat_public:" not in text and "zone=hyperchat_public " not in text, rel
     for rel in DEV_FILES:
         text = _directives(rel)
         assert "hyperchat-prod" not in text and "api.hyperchat.space" not in text, rel
-        assert "8001" not in text and "hyperchat_public_prod" not in text, rel
+        assert "hyperchat-prod-api.sock" not in text and "hyperchat_public_prod" not in text, rel
 
 
 # ── nginx ───────────────────────────────────────────────────────────────────────
@@ -155,7 +159,7 @@ def _proxy_targets(text: str) -> set[str]:
 def test_production_site():
     site = read("nginx/api.hyperchat.space.conf")
     assert set(re.findall(r"server_name\s+([^;]+);", site)) == {"api.hyperchat.space"}
-    assert _proxy_targets(site) == {"http://127.0.0.1:8001"}
+    assert _proxy_targets(site) == {"http://unix:/run/hyperchat-prod-api.sock:"}
     assert "listen 80;" in site and "listen 443 ssl;" in site and "http2 on;" in site
     assert "location ^~ /.well-known/acme-challenge/ { root /var/www/acme;" in site
     assert "return 301 https://$host$request_uri;" in site
@@ -197,7 +201,7 @@ def test_production_rate_limit_zone_is_separate_with_the_same_behaviour():
 def test_dev_site_unchanged_in_meaning():
     dev = read("nginx/api.quicktestspace.site.conf")
     assert set(re.findall(r"server_name\s+([^;]+);", dev)) == {"api.quicktestspace.site"}
-    assert _proxy_targets(dev) == {"http://127.0.0.1:8000"}
+    assert _proxy_targets(dev) == {"http://unix:/run/hyperchat-api.sock:"}
 
 
 # ── PostgreSQL ident maps ───────────────────────────────────────────────────────

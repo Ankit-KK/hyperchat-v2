@@ -9,7 +9,8 @@
 # elsewhere (e.g. a verifier under another user); installed units run as the service user; the service account
 # cannot log in; the cluster's pg_hba rule covers every HyperChat login role and takes effect (no earlier rule
 # shadows it); pg_ident maps the service user to exactly its roles; the step-up verifier, once installed, is just
-# as isolated under its own OS user, with no secrets, no network and a socket only the API's user can reach.
+# as isolated under its own OS user, with no secrets, no network and a socket only the API's user can reach; the API
+# itself listens only on its systemd socket, root:www-data 0660, and no HyperChat user is in group www-data (NV5-2).
 #
 # HYPERCHAT_CHECK_PREFIX / _OWNER / _GROUP / _VGROUP / _MOUNTINFO exist only for tests/test_deploy_isolation.py (a fake
 # root owned by the test user; there, symlinks must be relative: an absolute one leaves the fake root and fails).
@@ -289,6 +290,51 @@ else
     }
     check "$SVC and $VSVC share no group" cross_groups
   fi
+fi
+
+# 7. The API's listener (security audit run-5, NV5-2): a systemd socket only nginx (group www-data) and root reach,
+#    never a TCP port. 127.0.0.1 is shared by every OS user on this VPS, so a loopback port let the other environment's
+#    user connect and forge X-Forwarded-For. The unit and socket are checked as installed, the live socket's owner,
+#    group and mode as created, and (on the server) that nothing listens on the old port and that no HyperChat user is
+#    in group www-data.
+AUNIT_NAME="${UNITS%% *}"; AUNIT="$P/etc/systemd/system/$AUNIT_NAME.service"; ASOCK="${AUNIT%.service}.socket"
+ASOCK_PATH="/run/$AUNIT_NAME.sock"; case "$1" in dev) OLD_PORT=8000 ;; prod) OLD_PORT=8001 ;; esac
+if [ ! -f "$ASOCK" ]; then
+  fail "${ASOCK#"$P"} missing: the API still listens on loopback TCP (NV5-2; deploy/tools/api-socket-install.sh)"
+else
+  check "${ASOCK#"$P"} owned by $OWNER, not writable by group/other" find "$ASOCK" \( ! -user "$OWNER" -o -perm /0022 \) -print
+  WANT="$ASOCK_PATH root www-data 0660 no"
+  GOT="$(unit_value "$ASOCK" ListenStream) $(unit_value "$ASOCK" SocketUser) $(unit_value "$ASOCK" SocketGroup) $(unit_value "$ASOCK" SocketMode) $(unit_value "$ASOCK" Accept)"
+  [ "$GOT" = "$WANT" ] && ok "API socket unit is $ASOCK_PATH root:www-data 0660" || fail "API socket unit: '$GOT' (want '$WANT')"
+  api_listens_on_tcp() {  # the installed API unit takes fd 3 from its socket and binds nothing itself
+    local cmd; cmd="$(sed -e ':a' -e '/\\$/N; s/\\\n//; ta' "$AUNIT" | grep -E '^ExecStart=')" || { echo "no ExecStart"; return 0; }
+    case "$cmd" in *"--fd 3"*) ;; *) echo "ExecStart has no --fd 3" ;; esac
+    case "$cmd" in *--host* | *--port* | *--uds* | *forwarded-allow-ips*) echo "ExecStart binds or trusts TCP: $cmd" ;; esac
+    grep -qxF "Requires=$AUNIT_NAME.socket" "$AUNIT" || echo "no Requires=$AUNIT_NAME.socket"
+    return 0
+  }
+  check "${AUNIT#"$P"} listens only on its socket" api_listens_on_tcp
+  LIVE="$P$ASOCK_PATH"
+  if [ -S "$LIVE" ]; then
+    MODE="$(stat -c '%U:%G %a' "$LIVE")"
+    [ "$MODE" = "root:www-data 660" ] && ok "live API socket is $MODE" || fail "live API socket ${LIVE#"$P"} is $MODE (want root:www-data 660)"
+  elif [ -z "$P" ]; then
+    fail "live API socket $ASOCK_PATH missing (is $AUNIT_NAME.socket active?)"
+  fi
+fi
+if [ -z "$P" ]; then
+  old_port_open() { ss -Hltn "sport = :$OLD_PORT" 2>&1; return 0; }
+  check "nothing listens on TCP port $OLD_PORT (the old API port)" old_port_open
+  www_data_members() {  # only nginx may connect: no HyperChat OS user in group www-data, by any group list
+    local u g
+    for u in hyperchat hyperchat-prod hyperchat-stepup hyperchat-prod-stepup; do
+      getent passwd "$u" >/dev/null || continue
+      g="$(id -nG "$u")" || return 1
+      printf '%s\n' $g | grep -qx www-data && echo "$u is in group www-data"
+    done
+    return 0
+  }
+  check "no HyperChat OS user is in group www-data (only nginx reaches the API sockets)" www_data_members
 fi
 
 exit "$FAILED"

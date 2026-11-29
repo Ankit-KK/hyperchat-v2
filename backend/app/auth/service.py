@@ -27,16 +27,21 @@ from app.stepup.grants import Grant
 # never tells whether the account exists, the password was right, or a limit was hit.
 GENERIC_LOGIN_ERROR = "Invalid email or password, or too many attempts. Please try again later."
 TOO_MANY = "Too many attempts. Please try again later."
-# Security audit F2: layered sign-in throttling (no account-wide lockout). (key, bucket, attempts, window seconds).
+# Security audit F2: layered sign-in throttling. (key, bucket, attempts, window seconds).
 # Every attempt is counted BEFORE the password check (atomic upsert in rate_limits), so concurrent requests cannot
 # exceed a limit and a throttled request reveals nothing about the password. "account_ip" = the normalized email at
-# one client IP: a failure from one IP never throttles the same account from another IP. The account/IP buckets
-# are cleared by a successful sign-in; all windows expire on their own (rows are deleted by the daily cleanup).
+# one client IP: a failure from one IP never throttles the same account from another IP. "account" (security audit
+# run-5, NV5-2) = the normalized email alone, whatever the address: a client that can choose its address (a forged
+# X-Forwarded-For, or many real addresses) still gets at most 20 guesses per account per 15 minutes. The price is a
+# bounded lockout: past 20 attempts in a window the account itself waits out the window, with the same generic answer.
+# The account buckets are cleared by a successful sign-in; all windows expire on their own (the daily cleanup deletes
+# the rows).
 LOGIN_LIMITS = (
     ("ip", "auth:login", 20, 15 * 60),
     ("ip", "auth:login-day", 100, 24 * 3600),
     ("account_ip", "auth:login-account", 5, 15 * 60),
     ("account_ip", "auth:login-account-day", 15, 24 * 3600),
+    ("account", "auth:login-account-all", 20, 15 * 60),
 )
 PASSWORD_CHANGE_LIMIT = (5, 3600)  # current-password verifications per user per hour (security audit F3)
 # Reset-email work after the response (security audit F11 follow-up). Each API process runs at most RESET_EMAIL_SLOTS
@@ -157,7 +162,8 @@ class AuthService:
     async def login(self, email: str, password: str, ip: str | None, user_agent: str | None
                     ) -> tuple[User, IssuedSession]:
         email = (email or "").strip()
-        keys = {"ip": f"ip:{ip}", "account_ip": f"acct:{sha256_hex(email_throttle_key(email))}:ip:{ip}"}
+        account = f"acct:{sha256_hex(email_throttle_key(email))}"
+        keys = {"ip": f"ip:{ip}", "account_ip": f"{account}:ip:{ip}", "account": account}
 
         async def over(kind: str) -> list[str]:  # every bucket of this kind is counted, none skipped
             return [bucket for k, bucket, limit, window in LOGIN_LIMITS if k == kind
@@ -168,7 +174,7 @@ class AuthService:
             # nothing about the account (the IP buckets are the same whatever account is tried). Accepted 2026-10-11.
             security_event("login_rate_limited", reason=exceeded[0], client_ip=ip)
             raise AuthError(401, GENERIC_LOGIN_ERROR, "rate_limited")
-        if exceeded := await over("account_ip"):
+        if exceeded := await over("account_ip") + await over("account"):
             await _verify(password or "", None)  # account-specific throttling must cost what a real attempt costs
             security_event("login_rate_limited", reason=exceeded[0], client_ip=ip)
             raise AuthError(401, GENERIC_LOGIN_ERROR, "rate_limited")
@@ -185,7 +191,8 @@ class AuthService:
             # The password was reset or changed (or the account deactivated) after it was verified: no session.
             security_event("login_rejected", reason="password_changed_meanwhile", user_id=user.id, client_ip=ip)
             raise AuthError(401, GENERIC_LOGIN_ERROR, "bad_credentials")
-        await self.repo.clear_rate_limits(keys["account_ip"], [b for k, b, _, _ in LOGIN_LIMITS if k == "account_ip"])
+        for kind in ("account_ip", "account"):
+            await self.repo.clear_rate_limits(keys[kind], [b for k, b, _, _ in LOGIN_LIMITS if k == kind])
         issued = IssuedSession(token=token, csrf_token=csrf, session=session)
         security_event("login_succeeded", level=20, reason="password", user_id=user.id, client_ip=ip)
         return user, issued

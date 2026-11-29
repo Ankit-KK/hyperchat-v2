@@ -2220,9 +2220,9 @@ export interface paths {
          * @description Liveness: always 200 while the process is up; reports database reachability separately.
          *
          *     Security audit F5: the public answer is only the status and the database reachability. Release, environment
-         *     and database label are for the deploy checks on the server itself (curl 127.0.0.1:<port>/health): uvicorn
-         *     trusts X-Forwarded-For only from Nginx on 127.0.0.1 and takes the client Nginx appended, so a proxied
-         *     request always carries the real (non-loopback) client address and a forged header cannot change that.
+         *     and database label are for the deploy checks on the server itself (curl --unix-socket /run/<unit>.sock
+         *     http://localhost/health). Only nginx and root can open that socket (app.core.proxy): a request nginx forwards
+         *     carries the address nginx appended, so a forged header cannot make it look local.
          */
         get: operations["health_health_get"];
         put?: never;

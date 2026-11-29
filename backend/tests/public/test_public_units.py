@@ -202,7 +202,7 @@ def test_nginx_public_rate_limit_configuration():
     assert "include /etc/nginx/snippets/hyperchat-public-limit-zone.conf;" in site
     block = site.split("location ~ ^/api/v1/(public|metrics)/ {", 1)[1].split("}", 1)[0]
     assert "include /etc/nginx/snippets/hyperchat-public-limit.conf;" in block
-    assert "proxy_pass http://127.0.0.1:8000;" in block and "X-Forwarded-For" in block
+    assert "proxy_pass http://unix:/run/hyperchat-api.sock:;" in block and "X-Forwarded-For" in block
     assert "return 429 '{\"error\":\"Too many requests\"}';" in site
     other = site.split("location / {")[-1]
     assert "limit_req" not in other  # login, admin, health etc. are not rate limited by this zone

@@ -149,7 +149,13 @@ def test_production_is_always_refused(db_name, api, health, local):
 
 
 def test_the_dev_environment_is_accepted():
-    assert sp.refusal("hyperchat_dev", "https://api.quicktestspace.site", DEV_HEALTH, "http://127.0.0.1:8000") is None
+    assert sp.refusal("hyperchat_dev", "https://api.quicktestspace.site", DEV_HEALTH, "/run/hyperchat-api.sock") is None
+
+
+@pytest.mark.parametrize("local", ["/run/hyperchat-prod-api.sock", "http://127.0.0.1:8000", "127.0.0.1:8001"])
+def test_the_local_check_is_only_ever_the_dev_socket(local):
+    """NV5-2: the APIs listen only on their Unix sockets; the production one is refused, a TCP address is no API."""
+    assert sp.refusal("hyperchat_dev", "https://api.quicktestspace.site", DEV_HEALTH, local)
 
 
 SUITE = Path(__file__).resolve().parents[2] / "tests" / "e2e" / "smoke_dev_backend.py"
@@ -158,16 +164,17 @@ SUITE = Path(__file__).resolve().parents[2] / "tests" / "e2e" / "smoke_dev_backe
 @pytest.mark.parametrize("env", [
     {"HYPERCHAT_SMOKE_API": "https://api.hyperchat.space"},
     {"HYPERCHAT_SMOKE_LOCAL": "https://api.hyperchat.space"},
+    {"HYPERCHAT_SMOKE_LOCAL": "/run/hyperchat-prod-api.sock"},
     {"HYPERCHAT_SMOKE_DB": "hyperchat:5432"},
     {"HYPERCHAT_SMOKE_DB": "hyperchat_restore_test:5433"},
     {"HYPERCHAT_SMOKE_EXPECT_HEAD": "9999"}])
 def test_the_suite_refuses_production_and_unknown_targets_before_any_request(env):
     """The real script, run as on the server: it must exit 2 (refused) before reading /health or touching a database
-    (HYPERCHAT_SMOKE_LOCAL points at a closed port, so reaching the network would give another message)."""
+    (HYPERCHAT_SMOKE_LOCAL points at a missing socket, so a connection attempt would give another message)."""
     import os
     import subprocess
     run = subprocess.run([sys.executable, str(SUITE)], capture_output=True, text=True, timeout=60,
-                         env={**os.environ, "HYPERCHAT_SMOKE_LOCAL": "http://127.0.0.1:9", **env})
+                         env={**os.environ, "HYPERCHAT_SMOKE_LOCAL": "/nonexistent/hyperchat-api.sock", **env})
     assert run.returncode == 2 and "REFUSED" in run.stderr, run.stderr[-300:]
     assert "cannot read the local health endpoint" not in run.stderr
 

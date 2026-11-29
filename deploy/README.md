@@ -1,6 +1,6 @@
 # Deployment (VPS)
 
-One Ubuntu VPS runs Nginx, the FastAPI API (systemd, Uvicorn on 127.0.0.1:8000), PostgreSQL and,
+One Ubuntu VPS runs Nginx, the FastAPI API (systemd, Uvicorn on the Unix socket /run/hyperchat-api.sock), PostgreSQL and,
 later, the background worker. The frontend is deployed separately (Vercel).
 
 | Environment | API host | Database | Status |
@@ -17,6 +17,8 @@ production dump. It is a migration source only and never an application database
 ## Contents
 ```
 systemd/hyperchat-api.service   API unit (runs as user hyperchat, hardened, never root)
+systemd/hyperchat[-prod]-api.socket  the API's only listener: /run/hyperchat[-prod]-api.sock, root:www-data 0660
+                                (security audit run-5, NV5-2: only nginx and root can connect; no TCP port)
 systemd/hyperchat-cleanup.{service,timer}  daily cleanup of expired auth/security rows (03:15 UTC)
 systemd/hyperchat-worker.service  DEV background worker (Phase 8: donation audio, voice transcription)
 systemd/hyperchat-prod-api.service, hyperchat-prod-cleanup.{service,timer}  PRODUCTION API + cleanup (03:45 UTC)
@@ -24,7 +26,7 @@ systemd/hyperchat-prod-worker.service  PRODUCTION background worker (jobs, realt
 nginx/00-catchall.conf          drops unknown hostnames / bare-IP requests
 nginx/api.quicktestspace.site.conf   v2 development API vhost (TLS via Let's Encrypt)
 nginx/api.hyperchat.space.acme.conf  PRODUCTION vhost, bootstrap phase (port 80 only, for the first certificate)
-nginx/api.hyperchat.space.conf  PRODUCTION API vhost (port 80 + 443 -> 127.0.0.1:8001)
+nginx/api.hyperchat.space.conf  PRODUCTION API vhost (port 80 + 443 -> unix:/run/hyperchat-prod-api.sock)
 nginx/snippets/                 per-IP rate limit for the public read API (install to /etc/nginx/snippets/):
                                 hyperchat-public-limit*.conf (DEV zone), hyperchat-prod-public-limit*.conf (production zone)
 postgres/setup_cluster.sh       create/check a cluster, roles and peer-auth mapping (idempotent)
@@ -55,12 +57,26 @@ api.env.example                 template for /etc/hyperchat/api.env (DEV; no sec
 api.env.production.example      template for /etc/hyperchat-prod/api.env (PRODUCTION; no secrets)
 ```
 
+## API sockets (security audit run-5, NV5-2)
+Each API listens only on a Unix socket that systemd owns: `hyperchat-api.socket` (`/run/hyperchat-api.sock`, DEV) and
+`hyperchat-prod-api.socket` (`/run/hyperchat-prod-api.sock`), both `root:www-data 0660`, handed to uvicorn as fd 3.
+DEV and production share this VPS, and 127.0.0.1 is shared by every OS user on it, so a loopback TCP port let the DEV
+user (or anything running as it) connect to production and forge `X-Forwarded-For`. Now only nginx (group www-data)
+and root can connect; `app.core.proxy` takes the right-most `X-Forwarded-For` hop from a socket peer, and a socket peer
+without the header is a local deploy check. No OS user but nginx may be in group www-data (`check_isolation.sh`).
+
+- **Local health check (root):** `curl -fsS --unix-socket /run/hyperchat-api.sock http://localhost/health`
+  (production: `/run/hyperchat-prod-api.sock`). There is no `127.0.0.1:8000` / `:8001` any more.
+- **Switching a host:** `deploy/tools/api-socket-install.sh <dev|prod>` (owner-run, with its own approval; DEV first)
+  and `deploy/tools/api-socket-rollback.sh <dev|prod>`. The install refuses a release without `app/core/proxy.py`:
+  an older release behind the socket would see every client as unknown (one shared rate-limit bucket).
+
 ## Release layout
 ```
 /opt/hyperchat/releases/<commit>/{backend/, database/, venv/, backend/RELEASE}
 /opt/hyperchat/current -> releases/<commit>
 /etc/hyperchat/api.env                      (root:hyperchat 0640, never in Git)
-/etc/systemd/system/hyperchat-api.service   (from deploy/systemd)
+/etc/systemd/system/hyperchat-api.{socket,service}   (from deploy/systemd)
 /etc/nginx/sites-available/api.quicktestspace.site   (from deploy/nginx)
 /etc/nginx/snippets/hyperchat-public-limit{,-zone}.conf   (from deploy/nginx/snippets)
 ```
@@ -112,7 +128,7 @@ api.env.production.example      template for /etc/hyperchat-prod/api.env (PRODUC
      (a reload, not a restart: no dropped connections);
    - if `nginx -t` fails: restore the backups (remove snippets that did not exist before), confirm
      with `nginx -t` that the previous configuration is back, and do **not** reload.
-7. `curl -fsS http://127.0.0.1:8000/health`, then the end-to-end checks in `tests/e2e/`
+7. `curl -fsS --unix-socket /run/hyperchat-api.sock http://localhost/health` (as root), then the end-to-end checks in `tests/e2e/`
    (on the dev API: `HYPERCHAT_SMOKE_SAMESITE=none`, matching its cross-site cookie setting;
    `nginx_ratelimit_check.sh` verifies the rate-limit snippets).
 
@@ -134,7 +150,7 @@ next to DEV on the same VPS, fully separated:
 | | DEV | PRODUCTION |
 |---|---|---|
 | Host name | `api.quicktestspace.site` | `api.hyperchat.space` |
-| FastAPI bind | `127.0.0.1:8000` | `127.0.0.1:8001` |
+| FastAPI listener (NV5-2) | `/run/hyperchat-api.sock` (root:www-data 0660) | `/run/hyperchat-prod-api.sock` (root:www-data 0660) |
 | OS user | `hyperchat` | `hyperchat-prod` |
 | Releases / current | `/opt/hyperchat/releases/<commit>`, `/opt/hyperchat/current` | `/opt/hyperchat-prod/releases/<commit>`, `/opt/hyperchat-prod/current` |
 | Environment file | `/etc/hyperchat/api.env` | `/etc/hyperchat-prod/api.env` (root:hyperchat-prod 0640) |
@@ -181,7 +197,7 @@ are never edited: record their fingerprints first (`sha256sum /etc/hyperchat/api
    ```
    Verify: `sudo -u hyperchat psql -h /var/run/postgresql -p 5432 -U hyperchat_app -d hyperchat -c 'select 1'`
    **fails** (DEV user denied); the same as `hyperchat-prod` succeeds; the DEV API still works
-   (`curl -fsS http://127.0.0.1:8000/health` → database ok); `/etc/postgresql/15/restoretest/pg_ident.conf`
+   (`curl -fsS --unix-socket /run/hyperchat-api.sock http://localhost/health` → database ok); `/etc/postgresql/15/restoretest/pg_ident.conf`
    is unchanged. `setup_cluster.sh` does not re-add the DEV lines later (it only appends when no
    `hyperchat` map line exists); on a rebuilt production cluster repeat this step.
 7. **Backup** — `systemctl start hyperchat-pgbackup.service`; record the new
@@ -197,12 +213,12 @@ are never edited: record their fingerprints first (`sha256sum /etc/hyperchat/api
    `cd /opt/hyperchat-prod/releases/<commit>/database && PYTHONDONTWRITEBYTECODE=1 HYPERCHAT_MIGRATION_DSN="postgresql+psycopg://hyperchat_migrator@/hyperchat?host=/var/run/postgresql&port=5432" ../venv/bin/alembic upgrade head`
    → `0009`. Verify `moderation_actions.actor_user_id` (uuid, nullable, no default, FK `users` ON DELETE
    SET NULL, validated) and that every table count is unchanged.
-10. **systemd** — `install -o root -g root -m 644 deploy/systemd/hyperchat-prod-*.{service,timer} /etc/systemd/system/`
-    (the glob covers the API service, the cleanup service and its timer, and also copies the worker and verifier
-    unit files, which this step does not enable: they have their own approved steps);
+10. **systemd** — `install -o root -g root -m 644 deploy/systemd/hyperchat-prod-*.{service,socket,timer} /etc/systemd/system/`
+    (the glob covers the API service and its socket, the cleanup service and its timer, and also copies the worker
+    and verifier unit files, which this step does not enable: they have their own approved steps);
     `ln -sfn /opt/hyperchat-prod/releases/<commit> /opt/hyperchat-prod/current`;
-    `systemctl daemon-reload && systemctl enable --now hyperchat-prod-api hyperchat-prod-cleanup.timer`.
-    Check: `curl -fsS http://127.0.0.1:8001/health` → `"environment":"production"`, the PROD label,
+    `systemctl daemon-reload && systemctl enable --now hyperchat-prod-api.socket hyperchat-prod-api hyperchat-prod-cleanup.timer`.
+    Check: `curl -fsS --unix-socket /run/hyperchat-prod-api.sock http://localhost/health` → `"environment":"production"`, the PROD label,
     release `<commit>`, database ok; `NRestarts` 0.
 11. **Nginx, HTTPS [APPROVAL]** —
     `install -o root -g root -m 644 deploy/nginx/snippets/hyperchat-prod-public-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-public-limit.conf /etc/nginx/snippets/`;

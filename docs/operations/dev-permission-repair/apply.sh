@@ -148,7 +148,7 @@ svc_access() {  # the service user reaches and reads its active release
     && sudo -u "$SVC" test -x "$R/venv/bin/python"
 }
 api_ok() {  # one /health read: status ok, database ok, release $REL
-  curl -fsS --max-time 5 http://127.0.0.1:8000/health 2>/dev/null | python3 -c 'import json, sys; d = json.load(sys.stdin); sys.exit(0 if d.get("status") == "ok" and d.get("release") == sys.argv[1] and (d.get("database") or {}).get("status") == "ok" else 1)' "$REL"
+  curl -fsS --max-time 5 --unix-socket /run/hyperchat-api.sock http://localhost/health 2>/dev/null | python3 -c 'import json, sys; d = json.load(sys.stdin); sys.exit(0 if d.get("status") == "ok" and d.get("release") == sys.argv[1] and (d.get("database") or {}).get("status") == "ok" else 1)' "$REL"
 }
 consumers() {  # every installed unit that runs code from $A, with its user; nginx and cron must name none
   local f
@@ -171,7 +171,7 @@ snapshot() {
   x="$(stat -c '%U:%G %a %Y' /etc/hyperchat/api.env)" || return 1; echo "dev env $x"
   x="$(readlink /opt/hyperchat-prod/current)" && [ -n "$x" ] || return 1; echo "prod current -> $x"
   stat -c '%U:%G %a %i %Y %Z %n' /opt/hyperchat-prod /opt/hyperchat-prod/releases /opt/hyperchat-prod/current || return 1
-  h="$(curl -fsS --max-time 5 http://127.0.0.1:8001/health)" || return 1
+  h="$(curl -fsS --max-time 5 --unix-socket /run/hyperchat-prod-api.sock http://localhost/health)" || return 1
   x="$(printf '%s' "$h" | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["status"] == "ok" and d["database"]["status"] == "ok"; print(d["status"], d.get("release"), d["database"]["status"])')" || return 1
   echo "prod health $x"
   x="$(systemctl show hyperchat-prod-api -p MainPID -p NRestarts -p ActiveState)" || return 1

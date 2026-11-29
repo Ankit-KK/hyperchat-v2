@@ -7,7 +7,8 @@ Environment (defaults = v2 development):
     HYPERCHAT_SMOKE_API       https://api.quicktestspace.site
     HYPERCHAT_SMOKE_DB        hyperchat_dev:5433          (refuses hyperchat and hyperchat_restore_test)
     HYPERCHAT_SMOKE_ORIGIN    https://app.quicktestspace.site
-    HYPERCHAT_SMOKE_LOCAL     http://127.0.0.1:8000       the DEV API's local port (release / environment details)
+    HYPERCHAT_SMOKE_LOCAL     /run/hyperchat-api.sock     the DEV API's Unix socket (release / environment details;
+                                                          root or group www-data, as the suite runs on the server)
     HYPERCHAT_SMOKE_ENV_FILE  /etc/hyperchat/api.env      read only (bots flag, public contact values, R2)
 
 Safety: refuses to run unless the API reports environment "development", the database is not a production or
@@ -52,7 +53,7 @@ from smoke_policy import (ADMIN_INSERT, FEATURE_HEADS, USER_INSERT, Results, Smo
                           owner_creates_user, rate_limit_keys, refusal, suite_ip)
 
 API = os.environ.get("HYPERCHAT_SMOKE_API", "https://api.quicktestspace.site").rstrip("/")
-LOCAL = os.environ.get("HYPERCHAT_SMOKE_LOCAL", "http://127.0.0.1:8000").rstrip("/")
+LOCAL = os.environ.get("HYPERCHAT_SMOKE_LOCAL", "/run/hyperchat-api.sock")
 FRONT = os.environ.get("HYPERCHAT_SMOKE_ORIGIN", "https://app.quicktestspace.site").rstrip("/")
 DB_NAME, DB_PORT = os.environ.get("HYPERCHAT_SMOKE_DB", "hyperchat_dev:5433").split(":")
 ENV_FILE = os.environ.get("HYPERCHAT_SMOKE_ENV_FILE", "/etc/hyperchat/api.env")
@@ -183,7 +184,8 @@ why = refusal(DB_NAME, API, {"environment": "development"}, LOCAL)  # the URLs f
 if why:
     refuse(why)
 try:
-    LOCAL_HEALTH = httpx.get(LOCAL + "/health", timeout=10).json()
+    with httpx.Client(transport=httpx.HTTPTransport(uds=LOCAL), timeout=10) as on_socket:
+        LOCAL_HEALTH = on_socket.get("http://localhost/health").json()
 except (httpx.HTTPError, ValueError) as exc:
     refuse(f"cannot read the local health endpoint ({type(exc).__name__})")
 why = refusal(DB_NAME, API, LOCAL_HEALTH if isinstance(LOCAL_HEALTH, dict) else {}, LOCAL)

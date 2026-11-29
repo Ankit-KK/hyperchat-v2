@@ -69,7 +69,7 @@ pins_ok() { local rel=$1 sha path
   while read -r sha path; do [ "$(sha256sum "$rel/$path" 2>/dev/null | cut -c1-64)" = "$sha" ] || { echo "STOP: $path is not the $NEW_ID file"; return 1; }; done <<< "$PINS"; }
 api_healthy() { local i out   # (C1) $1 = the release id /health must report
   for i in $(seq 1 24); do
-    out="$(curl -fsS --max-time 5 http://127.0.0.1:8000/health 2>/dev/null)" \
+    out="$(curl -fsS --max-time 5 --unix-socket /run/hyperchat-api.sock http://localhost/health 2>/dev/null)" \
       && printf '%s' "$out" | python3 -I -B -c 'import json, sys; d = json.load(sys.stdin); sys.exit(0 if d.get("status") == "ok" and d.get("release") == sys.argv[1] and (d.get("database") or {}).get("status") == "ok" else 1)' "$1" \
       && { echo "API healthy on release $1"; return 0; }
     sleep 5

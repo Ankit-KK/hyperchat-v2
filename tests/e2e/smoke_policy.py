@@ -29,6 +29,7 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
 # 0048 a revoked Didit account's declines still veto, its approvals are refused
 PRODUCTION_DATABASES = ("hyperchat", "hyperchat_restore_test")
 PRODUCTION_HOSTS = ("api.hyperchat.space", "hyperchat.space")
+PRODUCTION_SOCKETS = ("/run/hyperchat-prod-api.sock",)  # the production API's only listener (NV5-2)
 
 
 class SmokeError(Exception):
@@ -50,8 +51,10 @@ def refusal(db_name: str, api: str, local_health: dict, local: str = "") -> str 
         return "never against the production or restore database"
     for url in (api, local):
         host = url.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].lower()
-        if host in PRODUCTION_HOSTS:
+        if host in PRODUCTION_HOSTS or "hyperchat-prod" in url.lower() or url in PRODUCTION_SOCKETS:
             return "never against the production API"
+    if local and not local.startswith("/"):
+        return "HYPERCHAT_SMOKE_LOCAL must be the DEV API's Unix socket path (security audit run-5, NV5-2)"
     if local_health.get("environment") != "development":
         return "the API is not the development environment"
     return None
@@ -281,7 +284,7 @@ def goal_stamped_by_server(value: object, started: datetime, now: datetime, slac
 # ── this run's own rate-limit state ───────────────────────────────────────────────────────────────────────
 # public.rate_limits is keyed by (ip_address, endpoint), where ip_address holds the limiter key (app.auth.service,
 # app.obs, app.realtime, app.kyc, app.stepup, app.payments, app.uploads, app.routers): ip:<addr>,
-# acct:<sha256(email)>:ip:<addr>, email:<sha256(email)>, user:<id>, admin:<id>, streamer:<id>, obs:<sha256(token)[:32]>,
+# acct:<sha256(email)>:ip:<addr>, acct:<sha256(email)>, email:<sha256(email)>, user:<id>, admin:<id>, streamer:<id>, obs:<sha256(token)[:32]>,
 # order:<order id>, partner:<slug>. The suite only ever deletes keys that belong to this run: its synthetic emails,
 # users, creators, OBS tokens, orders and partners (all named by its run tag), and ip:<the suite host's address>, which it learns from its own
 # probe row (acct:<sha256(probe email)>:ip:<addr>). Real users' counters are never cleared.
@@ -293,7 +296,8 @@ def _sha(value: str) -> str:
 def rate_limit_keys(emails, suite_ip: str | None) -> dict:
     """Parameters for OWNED_RATE_LIMITS / reset_login_counters: exact keys and LIKE prefixes of this run."""
     hashes = sorted({_sha(e) for e in emails})
-    exact = [f"email:{h}" for h in hashes] + ([f"ip:{suite_ip}"] if suite_ip else [])
+    exact = ([f"email:{h}" for h in hashes] + [f"acct:{h}" for h in hashes]  # acct:<h> = the account-wide bucket
+             + ([f"ip:{suite_ip}"] if suite_ip else []))
     return {"exact": exact, "prefixes": [f"acct:{h}:ip:%" for h in hashes]}
 
 

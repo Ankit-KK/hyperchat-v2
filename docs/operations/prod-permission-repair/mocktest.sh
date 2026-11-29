@@ -39,10 +39,10 @@ EOF
 cat > $B/curl <<'EOF'
 #!/bin/bash
 case "$*" in
-  *:8001/*) [ -e /var/tmp/pfbin/prodfail ] && exit 7
+  *hyperchat-prod-api.sock*) [ -e /var/tmp/pfbin/prodfail ] && exit 7
             [ -e /var/tmp/pfbin/prodfail_after ] && [ "$(stat -c %a "$(sed -n 3p /var/tmp/pfbin/manifest)")" = 750 ] && exit 22
             echo '{"status":"ok","release":"940137070657","database":{"status":"ok"}}' ;;
-  *:8000/*) [ -e /var/tmp/pfbin/devfail ] && exit 7
+  */run/hyperchat-api.sock*) [ -e /var/tmp/pfbin/devfail ] && exit 7
             echo '{"status":"ok","release":"229fe42381e2","database":{"status":"ok"}}' ;;
 esac
 EOF
