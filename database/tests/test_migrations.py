@@ -2876,11 +2876,16 @@ def test_0050_round_trip_exchange_rates_their_grants_and_the_donation_snapshot(m
             assert conn.execute("SELECT exchange_rate_inr, exchange_rate_id FROM public.donations WHERE order_id = "
                                 "'migtest50-old'").fetchone() == (None, None)  # older rows: no snapshot
         with _as("hyperchat_app") as conn:  # the API / worker role writes only through the function
-            args = ("2001-01-02", 93, 102, 122, 25.3, 62, 65, 1.46)
+            args = ("2001-01-02", *map(Decimal, ("93", "102", "122", "25.3", "62", "65", "1.46")))  # numeric args
             rid = conn.execute("SELECT public.exchange_rates_record(%s, %s, %s, %s, %s, %s, %s, %s)", args).fetchone()[0]
+            with pytest.raises(psycopg.errors.CheckViolation, match="20 hours"):
+                conn.execute("SELECT public.exchange_rates_record(%s, %s, %s, %s, %s, %s, %s, %s)", args)
+        with _owner() as conn:  # as if fetched a day ago
+            conn.execute("UPDATE public.exchange_rates SET fetched_at = now() - interval '1 day' WHERE id = %s", (rid,))
+        with _as("hyperchat_app") as conn:
             with pytest.raises(psycopg.errors.CheckViolation, match="25"):
                 conn.execute("SELECT public.exchange_rates_record(%s, %s, %s, %s, %s, %s, %s, %s)",
-                             ("2001-01-03", 93 * 1.25, *args[2:]))
+                             ("2001-01-03", Decimal("93") * Decimal("1.3"), *args[2:]))
         with _owner() as conn:
             conn.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr, "
                          "exchange_rate_inr, exchange_rate_id, payment_status, moderation_status) VALUES (%s, "

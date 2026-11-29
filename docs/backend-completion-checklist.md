@@ -155,7 +155,7 @@ service (Razorpay test mode, the DEV Pusher app, the DEV Telegram/Discord bots, 
 
 | ID | Capability | Status | Required change → acceptance | Tests | DEV / external | Blockers | Evidence |
 |---|---|---|---|---|---|---|---|
-| PAY-1 | Creator profile, pricing, minimums | VERIFIED | – | public tests | Phase 4 smoke 53/53 | – | A+D |
+| PAY-1 | Creator profile, pricing, minimums | VERIFIED | **Migration 0050 (owner 2026-11-29): live exchange rates** — the worker fetches the ECB's daily rates (Frankfurter v2, `providers=ecb`; AED from USD at the 3.6725 peg) into `exchange_rates`; pricing and checkout read the newest row (the built-in table until the first fetch); each donation snapshots `exchange_rate_inr` / `exchange_rate_id` (CHECK `amount_inr = round(amount × rate, 2)`); refused fetches (shape, date, a 25 % move) and stale rates (> 3 days) alert once; off by default (`HYPERCHAT_EXCHANGE_RATES_ENABLED`). See `docs/payments-api.md` "Exchange rates" (IMPLEMENTED_UNVERIFIED: CI only, applied nowhere) | public tests, `tests/public/test_exchange_rates_*.py`, test_0050 | Phase 4 smoke 53/53 | – | A+D |
 | PAY-2 | Hypersounds, public soundboard | VERIFIED | – | soundboard tests | DEV R2 | – | A+X |
 | PAY-3 | Voice upload (grant + upload) | VERIFIED | – (stale smoke assertion fixed, PAY-11) | uploads tests | DEV R2 | – | A+X |
 | PAY-4 | Image upload | VERIFIED | – | uploads tests | DEV R2 | – | A+X |

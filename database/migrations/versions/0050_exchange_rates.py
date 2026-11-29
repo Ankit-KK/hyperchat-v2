@@ -10,8 +10,10 @@ Revises: 0049
   built-in fixed table, which is therefore only the first-boot value until the first fetch (no seed row: the cutover
   ETL loads into a fresh database, etl.rehearsal.prepare_target).
 * public.exchange_rates_record(...): the only write for the runtime roles (the worker connects as hyperchat_app). It
-  refuses a non-positive rate, or one that moved 25 % or more from the newest row, with check_violation. The owner is
-  the override for a real move that large: a direct INSERT with source 'owner_override' (docs/payments-api.md).
+  refuses, with check_violation, a non-positive rate, a row within 20 hours of the newest one (the worker fetches once a
+  day; this keeps repeated calls from walking the rates in 25 % steps), or a move of 25 % or more from the newest row.
+  The owner is the override for a real move that large: a direct INSERT with source 'owner_override'
+  (docs/payments-api.md).
 * donations.exchange_rate_inr (INR per unit at checkout, 1 for INR) and donations.exchange_rate_id (the row it came
   from; NULL = the built-in table): set by checkout, NULL for older and imported rows. The CHECK
   donations_exchange_rate_snapshot keeps the audit identity amount_inr = round(amount x exchange_rate_inr, 2) and a
@@ -37,6 +39,7 @@ CURRENCIES = ("usd", "eur", "gbp", "aed", "aud", "cad", "php")  # INR per unit; 
 RECORD = "public.exchange_rates_record(date, numeric, numeric, numeric, numeric, numeric, numeric, numeric)"
 CHECK = "donations_exchange_rate_snapshot"
 MAX_MOVE = "0.25"  # app.public.exchange_rates.MAX_MOVE
+MIN_INTERVAL = "20 hours"  # below app.public.exchange_rates.FETCH_EVERY (24 h)
 
 
 def upgrade() -> None:
@@ -62,6 +65,10 @@ def upgrade() -> None:
                 RAISE EXCEPTION 'exchange rates refused: a missing or non-positive rate' USING ERRCODE = 'check_violation';
             END IF;
             SELECT * INTO prev FROM public.exchange_rates ORDER BY id DESC LIMIT 1;
+            IF FOUND AND prev.fetched_at > now() - interval '{MIN_INTERVAL}' THEN
+                RAISE EXCEPTION 'exchange rates refused: the newest row is less than {MIN_INTERVAL} old'
+                    USING ERRCODE = 'check_violation';
+            END IF;
             IF FOUND AND ({moved}) THEN
                 RAISE EXCEPTION 'exchange rates refused: a rate moved {MAX_MOVE.replace("0.", "")} %% or more from the newest row'
                     USING ERRCODE = 'check_violation';

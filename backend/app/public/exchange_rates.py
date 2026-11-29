@@ -8,9 +8,10 @@ array of {date, base, quote, rate}: one record per quote, all for the latest ECB
 answers the last working day's date). AED is not an ECB currency: it is derived from USD at the fixed peg 3.6725.
 
 INR per one unit of a currency = EUR->INR / EUR->currency, kept at 6 decimals. A fetch is refused (and alerted once,
-`exchange_rates_rejected`) unless it has exactly the six quotes, base EUR, one date and finite positive rates, and no
-currency moved 25 % or more from the newest stored rates (or the built-in table before the first fetch); the database
-function public.exchange_rates_record refuses the same move. Refused or failed fetches keep the last good rates and
+`exchange_rates_rejected`) unless it has exactly the six quotes, base EUR, one date (not in the future, at most 7 days
+old) and finite positive rates, and no currency moved 25 % or more from the newest stored rates (or the built-in table
+before the first fetch); the database function public.exchange_rates_record refuses the same move, and a second row
+within 20 hours. Refused or failed fetches keep the last good rates and
 donations go on; once the newest rates were fetched more than 3 days ago (by fetch time, not the ECB date, so a long
 holiday weekend with a healthy source is not stale) `exchange_rates_stale` is alerted once, until a fetch succeeds.
 A real move of 25 % or more is entered by the owner (docs/payments-api.md, "Exchange rates").
@@ -35,6 +36,7 @@ PARAMS = {"base": "EUR", "quotes": "INR,USD,GBP,AUD,CAD,PHP", "providers": "ecb"
 QUOTES = frozenset(PARAMS["quotes"].split(","))
 AED_PER_USD = Decimal("3.6725")  # the UAE dirham's fixed peg (owner 2026-11-29)
 MAX_MOVE = Decimal("0.25")  # database/migrations/versions/0050_exchange_rates.py MAX_MOVE
+MAX_AGE = timedelta(days=7)  # an ECB date older than this (or in the future) is refused: the source is not current
 STALE_AFTER = timedelta(days=3)
 FETCH_EVERY = timedelta(hours=24)
 STORED = ("USD", "EUR", "GBP", "AED", "AUD", "CAD", "PHP")  # the exchange_rates columns; INR is 1
@@ -73,15 +75,16 @@ def parse(payload) -> tuple[date, dict[str, Decimal]]:
         raise Rejected("bad_shape")
     eur, days = {}, set()
     for record in payload:
-        if not isinstance(record, dict) or record.get("base") != "EUR" or record.get("quote") not in QUOTES:
+        if (not isinstance(record, dict) or record.get("base") != "EUR" or not isinstance(record.get("quote"), str)
+                or record["quote"] not in QUOTES or not isinstance(record.get("date"), str)):
             raise Rejected("bad_shape")
         eur[record["quote"]] = _rate(record.get("rate"))
-        days.add(record.get("date"))
+        days.add(record["date"])
     if set(eur) != QUOTES or len(days) != 1:
         raise Rejected("bad_shape")
     try:
         day = date.fromisoformat(days.pop())
-    except (TypeError, ValueError):
+    except ValueError:
         raise Rejected("bad_date") from None
     try:
         inr = eur["INR"]
@@ -162,6 +165,8 @@ class RatesUpdater:
             return "not_due"
         try:
             day, rates = parse(await fetch(self.client))
+            if day > now.date() or now.date() - day > MAX_AGE:  # answering, but not today's publication
+                raise Rejected("old_date")
             check_move(rates, newest)
         except (Rejected, httpx.HTTPError) as exc:
             code = str(exc) if isinstance(exc, Rejected) else "unavailable"

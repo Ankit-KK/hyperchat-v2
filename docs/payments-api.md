@@ -522,10 +522,11 @@ reversal (the switch off), every figure equals the gross figure exactly.
   (3600) and fetches when the newest row was fetched 24 h ago or more (so a failure retries the next hour). Every
   successful fetch adds a row, even on a weekend when the ECB date is unchanged.
 - **Refused fetches** (alert `exchange_rates_rejected`, once until the next good fetch): not exactly the six quotes
-  with base EUR and one date, a missing / non-positive / non-numeric rate, or a move of **25 % or more** in any
-  currency against the newest row (before the first fetch: against the built-in table). The database function
-  `exchange_rates_record` refuses the same move; it is the runtime roles' only write (the table is append-only for
-  them).
+  with base EUR and one date, an ECB date in the future or more than 7 days old (`old_date`: the source answers but is
+  not current), a missing / non-positive / non-numeric rate, or a move of **25 % or more** in any currency against the
+  newest row (before the first fetch: against the built-in table). The database function `exchange_rates_record`
+  refuses the same move and a second row within 20 hours (so repeated calls cannot walk the rates in 25 % steps); it
+  is the runtime roles' only write (the table is append-only for them).
 - **Source down:** the last good rates stay in use and donations go on. Once the newest row was **fetched** more than
   3 days ago (fetch time, not the ECB date) the worker records `exchange_rates_stale`, once until a fetch succeeds.
 - **Before the first fetch** (an empty table) the built-in table `app.public.pricing.EXCHANGE_RATES_TO_INR` prices.

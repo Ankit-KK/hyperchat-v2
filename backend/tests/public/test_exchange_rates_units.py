@@ -56,6 +56,8 @@ def test_aed_is_derived_from_usd_at_the_fixed_peg():
     ([dict(LIVE[0], rate=True)] + LIVE[1:], "bad_rate"),
     ([dict(r, date="27/11/2026") for r in LIVE], "bad_date"),
     ({"rates": {}}, "bad_shape"),                                               # the v1 shape
+    ([dict(LIVE[0], quote=["AUD"])] + LIVE[1:], "bad_shape"),                    # not strings
+    ([dict(LIVE[0], date=None)] + LIVE[1:], "bad_shape"),
 ])
 def test_an_answer_that_is_not_exactly_the_six_ecb_quotes_is_refused(payload, code):
     with pytest.raises(Rejected, match=f"^{code}$"):
@@ -147,6 +149,13 @@ def test_a_fetch_is_due_once_a_day_by_the_newest_rows_fetch_time():
     u = Updater(ok, stored(timedelta(hours=23)))
     assert asyncio.run(u.run_once()) == "not_due" and u.requests == []
     assert asyncio.run(Updater(ok, BUILT_IN).run_once()) == "recorded"  # no row yet: due at once
+
+
+@pytest.mark.parametrize("day", ["2026-11-21", "2026-11-30"])  # 8 days old, or tomorrow
+def test_an_answer_for_a_day_not_current_is_refused_and_alerted(day):
+    u = Updater(lambda r: httpx.Response(200, json=[dict(x, date=day) for x in LIVE]), stored(timedelta(days=1, hours=1)))
+    assert asyncio.run(u.run_once()) == "old_date" and u.recorded == []
+    assert [(c["kind"], c["code"]) for c in u.alerts.calls] == [("exchange_rates_rejected", "old_date")]
 
 
 def test_a_redirect_is_never_followed():

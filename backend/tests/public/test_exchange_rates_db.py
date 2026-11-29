@@ -30,11 +30,23 @@ def record(rates: dict, day: date = DAY, role: str = "hyperchat_app") -> int:
                             (day, *(rates[c] for c in fx.STORED))).fetchone()[0]
 
 
-def test_the_record_function_is_the_only_write_and_refuses_a_25_percent_move_or_a_bad_rate(app):
+def age_newest() -> None:
+    """As if the newest row was fetched a day ago (the function refuses a second row within 20 hours)."""
+    with fixture_db() as owner:
+        owner.execute("UPDATE public.exchange_rates SET fetched_at = fetched_at - interval '1 day' WHERE id = "
+                      "(SELECT max(id) FROM public.exchange_rates)")
+
+
+def test_the_record_function_is_the_only_write_and_refuses_a_25_percent_move_a_bad_rate_or_a_second_row_too_soon(app):
     first = record(BASE)
-    second = record({**BASE, "USD": BASE["USD"] * Decimal("1.2499")})
+    with pytest.raises(psycopg.errors.CheckViolation, match="20 hours"):  # repeated calls cannot walk the rates
+        record(BASE)
+    age_newest()
+    second = record({**BASE, "USD": BASE["USD"] * Decimal("1.2"), "PHP": BASE["PHP"] * Decimal("0.8")})
     assert second > first
-    for bad in ({**BASE, "USD": BASE["USD"] * Decimal("1.2499") * Decimal("1.25")},  # vs the NEWEST row
+    age_newest()
+    for bad in ({**BASE, "USD": BASE["USD"] * Decimal("1.2") * Decimal("1.3")},  # vs the NEWEST row
+                {**BASE, "USD": BASE["USD"] * Decimal("1.2"), "PHP": BASE["PHP"] * Decimal("0.8") * Decimal("0.7")},
                 {**BASE, "PHP": Decimal("0")}, {**BASE, "GBP": Decimal("-1")}):
         with pytest.raises(psycopg.errors.CheckViolation):
             record(bad)
@@ -56,6 +68,7 @@ def test_the_newest_row_prices_the_donation_page(app):
     before = app.get(f"{P}/authtest-fx-page/pricing", params={"currency": "USD"}).json()
     assert before["min_text"] == 0.5  # built-in: 40 / 89
     record({**BASE, "USD": Decimal("80")})
+    age_newest()
     record({**BASE, "USD": Decimal("99.9")})  # within 25 % of the row before it
     with fixture_db() as owner:
         owner.execute("INSERT INTO public.exchange_rates (rate_date, source, usd, eur, gbp, aed, aud, cad, php) "
