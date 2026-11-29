@@ -22,7 +22,7 @@ rb() {
   x="$(manifest | xargs -d '\n' stat -c '%U:%G %a %F')" && [ "$(printf '%s\n' "$x" | grep -c '^root:root 755 directory$')" = 5 ] \
     || { echo "not all 5 paths are root:root 755"; bad=1; }
   sudo -u "$SVC" test -r "$(readlink -f "$A/current")/backend/app/main.py" || { echo "$SVC cannot read its release"; bad=1; }
-  curl -fsS --max-time 5 http://127.0.0.1:8001/health 2>/dev/null | python3 -c 'import json, sys; d = json.load(sys.stdin); print(d); sys.exit(0 if d.get("status") == "ok" and d.get("release") == sys.argv[1] and (d.get("database") or {}).get("status") == "ok" else 1)' "$REL" \
+  curl -fsS --max-time 5 --unix-socket /run/hyperchat-prod-api.sock http://localhost/health 2>/dev/null | python3 -c 'import json, sys; d = json.load(sys.stdin); print(d); sys.exit(0 if d.get("status") == "ok" and d.get("release") == sys.argv[1] and (d.get("database") or {}).get("status") == "ok" else 1)' "$REL" \
     || { echo "production API not healthy on $REL"; bad=1; }
   x="$(systemctl show hyperchat-prod-api hyperchat-prod-cleanup.timer -p MainPID -p NRestarts -p ActiveState)" \
     && [ "$(printf '%s\n' "$x" | grep -cx 'ActiveState=active')" = 2 ] && printf '%s\n' "$x" | tr '\n' ' ' && echo \

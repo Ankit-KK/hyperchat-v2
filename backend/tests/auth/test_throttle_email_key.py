@@ -101,3 +101,30 @@ def test_u0130_spellings_share_the_per_address_reset_budget():
     assert deferred == [VICTIM] * 3  # the U+0130 spellings are counted against the same address and send nothing
     email_keys = {k for (k, b) in repo.counts if b == "auth:reset" and k.startswith("email:")}
     assert email_keys == {f"email:{sha256_hex(VICTIM)}"}
+
+
+def test_a_new_address_per_guess_still_hits_the_account_wide_budget(monkeypatch):
+    """Security audit run-5, NV5-2: a client that chooses its address (a forged X-Forwarded-For, or many real
+    addresses) gets at most 20 guesses per account per 15 minutes, keyed on the same fold as above. The 21st, even
+    with the right password, is the generic refusal: a locked account looks exactly like a wrong password."""
+    verified = []
+
+    async def fake_verify(password, stored):
+        verified.append(password)
+        return False
+    monkeypatch.setattr(svc_mod, "_verify", fake_verify)
+    repo = LimitRepo()
+    s = _service(repo)
+
+    def attempt(spelling: str, ip: str) -> tuple[int, str, str]:
+        with pytest.raises(AuthError) as err:
+            asyncio.run(s.login(spelling, "wrong-password", ip, None))
+        return err.value.status, err.value.error, err.value.reason  # error = the public message
+
+    guesses = [attempt(VARIANTS[i % len(VARIANTS)], f"198.51.100.{i}") for i in range(20)]
+    assert [g[2] for g in guesses] == ["bad_credentials"] * 20
+    locked = attempt(VICTIM, "203.0.113.200")  # a fresh address, any spelling
+    assert locked[2] == "rate_limited" and locked[:2] == guesses[0][:2]  # same status and message as a wrong password
+    assert {k for (k, b) in repo.counts if b == "auth:login-account-all"} == {f"acct:{sha256_hex(VICTIM)}"}
+    assert len(verified) == 21  # the throttled attempt still costs one password verification (no timing tell)
+    assert attempt("someone.else@example.test", "203.0.113.200")[2] == "bad_credentials"  # other accounts unaffected

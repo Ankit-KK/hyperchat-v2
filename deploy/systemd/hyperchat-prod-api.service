@@ -1,11 +1,13 @@
 [Unit]
 Description=HyperChat v2 API (FastAPI) - PRODUCTION (api.hyperchat.space)
 Wants=network-online.target
-After=network-online.target
+After=network-online.target hyperchat-prod-api.socket
+# NV5-2: the API listens only on hyperchat-prod-api.socket (root:www-data 0660), never on TCP.
+Requires=hyperchat-prod-api.socket
 StartLimitIntervalSec=300
 StartLimitBurst=10
 
-# Same unit as hyperchat-api.service (DEV); only the user, paths, environment file and port differ.
+# Same unit as hyperchat-api.service (DEV); only the user, paths, environment file and socket differ.
 [Service]
 Type=exec
 User=hyperchat-prod
@@ -13,8 +15,7 @@ Group=hyperchat-prod
 WorkingDirectory=/opt/hyperchat-prod/current/backend
 EnvironmentFile=/etc/hyperchat-prod/api.env
 ExecStart=/opt/hyperchat-prod/current/venv/bin/uvicorn app.main:app \
-    --host 127.0.0.1 --port 8001 --workers 2 \
-    --proxy-headers --forwarded-allow-ips 127.0.0.1 \
+    --fd 3 --workers 2 --no-proxy-headers \
     --no-access-log --no-server-header
 Restart=always
 RestartSec=3

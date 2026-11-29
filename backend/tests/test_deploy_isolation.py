@@ -248,6 +248,7 @@ def fake_dev(root: Path) -> None:
     (root / "etc/systemd/system").mkdir(parents=True)
     for name in ("hyperchat-api", "hyperchat-worker"):
         shutil.copy(DEPLOY / f"systemd/{name}.service", root / f"etc/systemd/system/{name}.service")
+    shutil.copy(DEPLOY / "systemd/hyperchat-api.socket", root / "etc/systemd/system/hyperchat-api.socket")  # NV5-2
     pg = root / "etc/postgresql/15/restoretest"
     pg.mkdir(parents=True)
     (pg / "pg_hba.conf").write_text(GENERIC.replace("# TYPE", WANT + "\n# TYPE"))
@@ -373,6 +374,8 @@ def test_the_audit_passes_a_correct_layout(tmp_path):
     assert "FAIL" not in out.stdout and "pg_ident maps hyperchat to" in out.stdout
     assert "OK    every symlink under /opt/hyperchat resolves" in out.stdout
     assert "OK    current -> /opt/hyperchat/releases/abc123" in out.stdout
+    assert "OK    API socket unit is /run/hyperchat-api.sock root:www-data 0660" in out.stdout  # NV5-2
+    assert "OK    /etc/systemd/system/hyperchat-api.service listens only on its socket" in out.stdout
 
 
 def _group_writable_code(root):
@@ -573,6 +576,25 @@ def _ident_maps_prod_user(root):
     path.write_text(path.read_text() + "hyperchat   hyperchat-prod    hyperchat_app\n")
 
 
+def _api_socket_missing(root):  # NV5-2: the API would still be on loopback TCP
+    (root / "etc/systemd/system/hyperchat-api.socket").unlink()
+
+
+def _api_socket_world_connectable(root):
+    path = root / "etc/systemd/system/hyperchat-api.socket"
+    path.write_text(path.read_text().replace("SocketMode=0660", "SocketMode=0666"))
+
+
+def _api_socket_in_service_group(root):
+    path = root / "etc/systemd/system/hyperchat-api.socket"
+    path.write_text(path.read_text().replace("SocketGroup=www-data", "SocketGroup=hyperchat"))
+
+
+def _api_unit_back_on_tcp(root):
+    path = root / "etc/systemd/system/hyperchat-api.service"
+    path.write_text(path.read_text().replace("--fd 3", "--host 127.0.0.1 --port 8000"))
+
+
 LINKS = "every symlink under /opt/hyperchat"
 LINKED = "every directory reached through a symlink"
 TAKES_EFFECT = "pg_hba HyperChat rule takes effect"
@@ -597,6 +619,8 @@ TAKES_EFFECT = "pg_hba HyperChat rule takes effect"
     (_hba_shadowed_by_a_role_rule, TAKES_EFFECT), (_hba_two_rules, TAKES_EFFECT), (_hba_include, TAKES_EFFECT),
     (_hba_continuation, TAKES_EFFECT),
     (_ident_extra_role, "pg_ident maps hyperchat to"), (_ident_maps_prod_user, "never maps hyperchat-prod"),
+    (_api_socket_missing, "still listens on loopback TCP"), (_api_socket_world_connectable, "API socket unit:"),
+    (_api_socket_in_service_group, "API socket unit:"), (_api_unit_back_on_tcp, "listens only on its socket"),
 ])
 def test_the_audit_fails_each_broken_boundary(tmp_path, break_it, expected):
     fake_dev(tmp_path)

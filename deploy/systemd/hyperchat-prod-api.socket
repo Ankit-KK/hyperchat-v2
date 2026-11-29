@@ -1,0 +1,15 @@
+# PRODUCTION API socket (security audit run-5, NV5-2). systemd creates it as root:www-data 0660, so only nginx (group
+# www-data) and root can connect; no other OS user on this VPS can reach the API directly or forge X-Forwarded-For
+# (app.core.proxy). The API receives it as fd 3 (uvicorn --fd 3). Nothing listens on TCP.
+[Unit]
+Description=HyperChat v2 API socket (PRODUCTION)
+
+[Socket]
+ListenStream=/run/hyperchat-prod-api.sock
+SocketUser=root
+SocketGroup=www-data
+SocketMode=0660
+Accept=no
+
+[Install]
+WantedBy=sockets.target

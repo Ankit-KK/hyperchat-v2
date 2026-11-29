@@ -15,6 +15,7 @@ from app.authz.repository import AuthzRepository
 from app.core.config import get_settings
 from app.core.errors import install_api_error_handler
 from app.core.logging import configure_logging
+from app.core.proxy import UnixSocketProxyHeaders
 from app.dashboard.repository import DashboardRepository
 from app.dashboard.service import DashboardService
 from app.db.pool import Database, single_connection_factory
@@ -294,6 +295,8 @@ def create_app() -> FastAPI:
     # Outermost: preflights are answered before routing, every response gets CORS headers.
     app.add_middleware(CorsMiddleware, allowed_origins=settings.session_tier | settings.admin_tier,
                        admin_origins=settings.admin_tier, public_origins=settings.donor_tier | settings.overlay_tier)
+    # Outside even CORS: the client address (and scheme) of a request that came through nginx's Unix socket (NV5-2).
+    app.add_middleware(UnixSocketProxyHeaders)
     return app
 
 

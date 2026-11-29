@@ -444,10 +444,20 @@ def test_the_passkey_endpoints_are_rate_limited_per_admin(api, monkeypatch):
 
 
 def test_no_web_server_configuration_exposes_the_verifier_socket():
+    """No vhost reaches the step-up verifier: never its socket or name, and the only unix: target a vhost may have is
+    its own environment's API socket (security audit run-5, NV5-2)."""
+    import re
+
     from tests.test_deploy_production import DEPLOY
+    verifier = {re.search(r"^ListenStream=(.+)$", s.read_text(), re.M).group(1).strip()
+                for s in (DEPLOY / "systemd").glob("*stepup.socket")}
+    assert verifier == {"/run/hyperchat-stepup.sock", "/run/hyperchat-prod-stepup.sock"}
+    api = {"api.quicktestspace.site.conf": {"/run/hyperchat-api.sock"},
+           "api.hyperchat.space.conf": {"/run/hyperchat-prod-api.sock"}}
     for conf in (DEPLOY / "nginx").rglob("*.conf"):
         text = conf.read_text()
-        assert "stepup" not in text and "unix:" not in text, conf
+        assert "stepup" not in text.lower() and not any(path in text for path in verifier), conf
+        assert set(re.findall(r"unix:([^:;\s]+)", text)) == api.get(conf.name, set()), conf
 
 
 # ── fail closed ─────────────────────────────────────────────────────────────────

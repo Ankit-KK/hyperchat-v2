@@ -37,8 +37,8 @@ for u in hyperchat-prod-api hyperchat-prod-worker; do
   [ "$pid" -gt 0 ] 2>/dev/null && echo "$u pid $pid user=$(ps -o user= -p "$pid") $(grep -E '^(Gid|Groups):' /proc/$pid/status | tr '\n' ' ' | tr -s '\t ' ' ')"
 done
 s "health"
-echo "prod: $(curl -fsS --max-time 5 http://127.0.0.1:8001/health)"
-echo "dev:  $(curl -fsS --max-time 5 http://127.0.0.1:8000/health)"
+echo "prod: $(curl -fsS --max-time 5 --unix-socket /run/hyperchat-prod-api.sock http://localhost/health)"
+echo "dev:  $(curl -fsS --max-time 5 --unix-socket /run/hyperchat-api.sock http://localhost/health)"
 s "service user access to the active release now"
 R="$(readlink -f $A/current)"
 namei -l "$R/backend/app/main.py"

@@ -1,8 +1,8 @@
 """Security audit F2: layered sign-in throttling replaces the account-wide lockout (app.auth.service.LOGIN_LIMITS).
 
-Requests go through Uvicorn's real ProxyHeadersMiddleware (trusting 127.0.0.1, as the systemd units do) with this
-TestClient as the local Nginx, so each request's client address comes from X-Forwarded-For exactly as Nginx appends
-it ("<anything the client sent>, <real address>"). Controlled @authtest.invalid accounts only.
+This TestClient is the local Nginx on the API's Unix socket (a peer without an address, as uvicorn reports a
+Unix-socket peer; security audit run-5, NV5-2), so each request's client address comes from X-Forwarded-For exactly
+as Nginx appends it ("<anything the client sent>, <real address>"). Controlled @authtest.invalid accounts only.
 """
 
 import asyncio
@@ -10,7 +10,6 @@ import logging
 
 import pytest
 from fastapi.testclient import TestClient
-from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.auth.service import GENERIC_LOGIN_ERROR, LOGIN_LIMITS
 from tests.integration import (
@@ -32,14 +31,13 @@ GENERIC = (401, {"error": GENERIC_LOGIN_ERROR})
 
 @pytest.fixture
 def nginx(env):
-    """The app as `uvicorn --proxy-headers --forwarded-allow-ips 127.0.0.1` serves it; the client is Nginx."""
+    """The app as uvicorn serves it on the systemd socket (fd 3); the client is Nginx (no peer address)."""
     from app.main import create_app
 
     application = create_app()
     capture = LogCapture()
     logging.getLogger().addHandler(capture)
-    with TestClient(ProxyHeadersMiddleware(application, trusted_hosts="127.0.0.1"), base_url="https://testserver",
-                    client=("127.0.0.1", 50000)) as client:
+    with TestClient(application, base_url="https://testserver", client=None) as client:
         application.state.auth.sender, application.state.auth.google = CaptureSender(), FakeGoogle()
         client.records = capture.records
         yield client
@@ -63,7 +61,8 @@ def age(key_like: str, bucket: str, interval: str) -> None:
 
 def test_the_limits_are_the_documented_policy():
     assert LIMIT == {"auth:login": (20, 900), "auth:login-day": (100, 86400),
-                     "auth:login-account": (5, 900), "auth:login-account-day": (15, 86400)}
+                     "auth:login-account": (5, 900), "auth:login-account-day": (15, 86400),
+                     "auth:login-account-all": (20, 900)}
 
 
 def test_failures_from_one_ip_are_throttled_across_accounts(nginx):
@@ -75,9 +74,10 @@ def test_failures_from_one_ip_are_throttled_across_accounts(nginx):
     assert any("login_rate_limited" in r and "auth:login" in r for r in nginx.records)
 
 
-def test_failures_for_one_account_at_one_ip_are_throttled_but_never_lock_the_account(nginx):
+def test_failures_for_one_account_at_one_ip_throttle_only_that_ip(nginx):
     """The F2 vulnerability: 5 failures used to lock the account for everyone, and one more failure per 15 minutes
-    kept it locked indefinitely. Now they only throttle that account at that IP."""
+    kept it locked indefinitely. Now a few failures throttle only that account at that IP; only the account-wide
+    bucket (20 in 15 minutes, any address) can make the account itself wait, and only until its window ends."""
     make_user("target" + DOMAIN)
     attacker, owner = "198.51.100.66", "203.0.113.20"
     assert [attempt(nginx, "target" + DOMAIN, "guess", attacker) for _ in range(5)] == [GENERIC] * 5
@@ -89,6 +89,23 @@ def test_failures_for_one_account_at_one_ip_are_throttled_but_never_lock_the_acc
     with db() as conn:  # nothing is stored on the account itself
         assert conn.execute("SELECT failed_login_attempts, locked_until FROM public.users WHERE email = %s",
                             ("target" + DOMAIN,)).fetchone() == (0, None)
+
+
+def test_a_chosen_address_per_guess_still_hits_the_account_wide_limit(nginx):
+    """Security audit run-5, NV5-2: a client that can choose its address (a forged X-Forwarded-For over a local
+    connection, or many real addresses) gets at most 20 guesses per account per 15 minutes. A locked account gets the
+    generic answer, even with the right password, and no other account is affected."""
+    make_user("allips" + DOMAIN)
+    make_user("bystander" + DOMAIN)
+    assert [attempt(nginx, "allips" + DOMAIN, "guess", f"198.51.100.{i}") for i in range(20)] == [GENERIC] * 20
+    assert attempt(nginx, "allips" + DOMAIN, PASSWORD, "203.0.113.120") == GENERIC  # waits out the window
+    assert attempt(nginx, "bystander" + DOMAIN, PASSWORD, "203.0.113.120")[0] == 200
+    age("acct:%", "auth:login-account-all", "16 minutes")
+    assert attempt(nginx, "allips" + DOMAIN, PASSWORD, "203.0.113.120")[0] == 200
+    with db() as conn:  # a successful sign-in clears the account-wide budget too
+        assert conn.execute("SELECT count(*) FROM public.rate_limits WHERE endpoint = 'auth:login-account-all' AND "
+                            "ip_address = 'acct:' || encode(sha256(convert_to(%s, 'UTF8')), 'hex')",
+                            ("allips" + DOMAIN,)).fetchone()[0] == 0
 
 
 def test_email_is_normalized_for_the_account_ip_limit(nginx):
@@ -112,11 +129,11 @@ def test_spoofed_forwarded_for_does_not_bypass_the_ip_limit(nginx):
 
 
 def test_untrusted_peer_cannot_choose_its_address(env):
-    """A connection that is not the trusted proxy: its X-Forwarded-For is ignored, the peer address counts."""
+    """A TCP connection (no TCP listener exists on the VPS; a development server): its X-Forwarded-For is ignored,
+    the peer address counts."""
     from app.main import create_app
 
-    with TestClient(ProxyHeadersMiddleware(create_app(), trusted_hosts="127.0.0.1"), base_url="https://testserver",
-                    client=("198.51.100.200", 50000)) as outsider:
+    with TestClient(create_app(), base_url="https://testserver", client=("198.51.100.200", 50000)) as outsider:
         codes = [outsider.post("/api/v1/auth/login", json={"email": f"o{i}" + DOMAIN, "password": "x"},
                                headers={**ORIGIN, "X-Forwarded-For": f"10.1.0.{i}"}).status_code for i in range(21)]
     assert codes == [401] * 21

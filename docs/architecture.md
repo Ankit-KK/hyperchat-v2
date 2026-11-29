@@ -34,7 +34,7 @@ Storage, and no Supabase client anywhere.
 | Component | Technology | Hosting | Repository path |
 |---|---|---|---|
 | Frontend | new React app | Vercel (`hyperchat.space`, `www.hyperchat.space`) | `frontend/` (not started) |
-| API | FastAPI, Uvicorn, psycopg 3 | VPS: Nginx → 127.0.0.1:8000, systemd | `backend/` |
+| API | FastAPI, Uvicorn, psycopg 3 | VPS: Nginx → unix:/run/hyperchat-api.sock, systemd | `backend/` |
 | Database | PostgreSQL 17, schema owned by Alembic | VPS, Unix socket only | `database/` |
 | Worker | background jobs (TTS, notifications, cleanup) | VPS, systemd | later phase |
 | Deployment | Nginx, systemd, PostgreSQL setup, backups | VPS | `deploy/` |
@@ -102,7 +102,7 @@ react to that state in later phases.
 | | Development (active) | Production (reserved) |
 |---|---|---|
 | Frontend | `https://app.quicktestspace.site`, `http://localhost:5173` | `https://hyperchat.space` (legacy site until cutover) |
-| API | `https://api.quicktestspace.site` (127.0.0.1:8000) | `https://api.hyperchat.space` (127.0.0.1:8001) |
+| API | `https://api.quicktestspace.site` (`/run/hyperchat-api.sock`) | `https://api.hyperchat.space` (`/run/hyperchat-prod-api.sock`) |
 | Database | `hyperchat_dev` (cluster `15/restoretest`, 5433), rehearsal load of the legacy dump | `hyperchat` (cluster `17/hyperchat`, 5432) |
 | Trusted browser origins | `https://app.quicktestspace.site`, `http://localhost:5173` | `https://hyperchat.space` |
 | Cookie SameSite | `none` (localhost development is cross-site) | `lax` (frontend and API are same-site) |

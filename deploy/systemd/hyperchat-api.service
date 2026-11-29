@@ -1,7 +1,9 @@
 [Unit]
 Description=HyperChat v2 API (FastAPI)
 Wants=network-online.target
-After=network-online.target
+After=network-online.target hyperchat-api.socket
+# NV5-2: the API listens only on hyperchat-api.socket (root:www-data 0660), never on TCP.
+Requires=hyperchat-api.socket
 StartLimitIntervalSec=300
 StartLimitBurst=10
 
@@ -12,8 +14,7 @@ Group=hyperchat
 WorkingDirectory=/opt/hyperchat/current/backend
 EnvironmentFile=/etc/hyperchat/api.env
 ExecStart=/opt/hyperchat/current/venv/bin/uvicorn app.main:app \
-    --host 127.0.0.1 --port 8000 --workers 2 \
-    --proxy-headers --forwarded-allow-ips 127.0.0.1 \
+    --fd 3 --workers 2 --no-proxy-headers \
     --no-access-log --no-server-header
 Restart=always
 RestartSec=3
