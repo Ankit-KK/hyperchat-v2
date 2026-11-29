@@ -276,7 +276,7 @@ def test_a_sign_in_waits_for_an_open_reset_transaction_then_gets_no_session(auth
             with db("hyperchat_auth") as probe:  # the waiting sign-in / reset runs as hyperchat_auth
                 while time.monotonic() < deadline:
                     if probe.execute("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
-                                     "AND query LIKE '%%password_hash, is_active FROM public.users%%'").fetchone()[0]:
+                                     "AND query LIKE '%%SELECT password_hash, is_active%%FROM public.users%%FOR UPDATE%%'").fetchone()[0]:
                         return True
                     time.sleep(0.01)  # poll interval of the probe only; the outcome is decided by the lock
             return False
