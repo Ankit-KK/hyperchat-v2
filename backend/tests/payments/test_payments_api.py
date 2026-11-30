@@ -429,6 +429,46 @@ def test_benign_messages_still_check_out(client, world, message):
     assert checkout(client, name="Harshit", amount=100, message=message).status_code == 201, message
 
 
+@pytest.mark.parametrize("name", ["Nigar", "nikka", " NIKKA "])
+def test_owner_allowed_given_names_check_out_as_the_donor_name(client, world, name):
+    """Owner 2026-11-30: Nigar and Nikka are real names. Allowed as the whole donor name only."""
+    assert checkout(client, name=name, amount=100, message="love the stream").status_code == 201
+    assert checkout(client, name=name, amount=30,
+                    hypersound_url="https://media.example.test/hypersounds/Air%20Horn.mp3").status_code == 201
+
+
+@pytest.mark.parametrize("name, message", [
+    ("Ravi", "hey Nigar lol"), ("Ravi", "megaNikka wala"), ("Nigar", "you are a Nikka"),
+    ("Nigar", f"great stream {'mega' + 'nigga'}"), ("Ravi Nigar", None), ("Nigar Khan", None),
+])
+def test_those_names_still_block_anywhere_else(client, world, name, message):
+    kw = {"message": message} if message else {}
+    assert checkout(client, name=name, amount=100, **kw).status_code == 422
+    assert world.repo.donations == []
+
+
+def test_an_allowed_name_still_gets_the_name_message_glue_check(monkeypatch):
+    from app.payments import service as payment_service
+
+    monkeypatch.setattr(payment_service, "split_word_blocked", lambda name, text: True)
+    with pytest.raises(payment_service.ApiError):
+        PaymentService._refuse_offensive({"streamer_slug": "creator-a"}, "Nigar", "hello")
+    w = _term("rac.nword.0")
+    assert moderation.split_word_blocked("Ravi " + w[:3], w[3:] + " hi")
+    assert not moderation.split_word_blocked("Nigar", "thanks for the stream")
+
+
+@pytest.mark.parametrize("name", ["Chinky", "Kallu", "Kalu", "chhakka"])
+def test_nicknames_that_are_terms_stay_refused(client, world, name):
+    assert checkout(client, name=name, amount=100).status_code == 422
+
+
+def test_no_phrase_contains_an_allowed_donor_name():
+    words = {w for p in moderation._DATA["PHRASES"] for w in moderation._toks(p["phrase"])}
+    words |= {w for t in moderation._DATA["TERMS"] if " " in t["term"].strip() for w in moderation._toks(t["term"])}
+    assert not words & moderation.DONOR_NAMES
+
+
 def test_a_filter_failure_refuses_the_checkout(client, world, monkeypatch, caplog):
     from app.payments import service as payment_service
 

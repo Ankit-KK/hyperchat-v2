@@ -453,6 +453,23 @@ def _glued_hits(name: str, text: str, c: Compiled, normalize) -> list[tuple[str,
     return hits + _wild_hits(marked or views[0], c, whole_only=True)
 
 
+# Owner 2026-11-30: real given names that are also dictionary terms. Accepted only as the WHOLE donor name
+# (case-insensitive, exact): inside a message, a compound or a word glued from name + message they still block.
+DONOR_NAMES = frozenset({"nigar", "nikka"})
+
+
+def is_allowed_donor_name(name: str) -> bool:
+    return name.strip().casefold() in DONOR_NAMES
+
+
+def split_word_blocked(name: str, text: str) -> bool:
+    """Does the name's last word glued to the message's first word form a blocking term? True on any failure."""
+    try:
+        return any(RANK[h[2]] >= BLOCK_AT for h in _glued_hits(name, text, default_compiled(), normalize_text))
+    except Exception:  # noqa: BLE001 - fail closed
+        return True
+
+
 def _hardened_hits(name: str, text: str, targets: set, c: Compiled, normalize,
                    fuzzy: bool) -> list[tuple[str, str, str]]:
     """The views the legacy engine misses, on the donor's own text only (never the streamer's name): confusables

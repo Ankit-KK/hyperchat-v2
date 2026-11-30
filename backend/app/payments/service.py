@@ -22,7 +22,7 @@ from decimal import Decimal
 
 import psycopg
 
-from app.audio.moderation import moderate_for_tts
+from app.audio.moderation import is_allowed_donor_name, moderate_for_tts, split_word_blocked
 from app.audio.text import decode_html_entities
 from app.core.errors import ApiError
 from app.payments import integrity, rules
@@ -170,7 +170,12 @@ class PaymentService:
         security event carries a reason code only: never the text, the name, the field or the matched rule."""
         streamer = creator.get("streamer_name") or creator["streamer_slug"]
         name, text = decode_html_entities(name), decode_html_entities(text) if text else None
-        checks = [(name, None)] + ([(None, text), (name, text)] if text else [])
+        if is_allowed_donor_name(name):  # owner 2026-11-30: a real given name, as the whole donor name only
+            checks = [(None, text)] if text else []
+            if text and split_word_blocked(name, text):  # the name glued to the message's first word
+                checks.insert(0, (name, text))
+        else:
+            checks = [(name, None)] + ([(None, text), (name, text)] if text else [])
         for donor, content in checks:
             decision = moderate_for_tts(donor, content, streamer, at_checkout=True)
             if not decision.allowed:
