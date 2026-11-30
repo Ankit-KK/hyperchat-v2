@@ -15,6 +15,7 @@ import psycopg
 import pytest
 
 from app.audio.handlers import DonationAudioHandler, VoiceTranscriptionHandler, audio_key
+from app.audio.moderation import MODERATION_VERSION
 from app.audio.repository import AudioRepository
 from app.audio.silence import ensure_silence, silent_mp3
 from app.dashboard.repository import DashboardRepository
@@ -387,7 +388,7 @@ def test_moderation_block_writes_a_hashed_audit_row(clean):
     with db() as conn:
         rows = conn.execute("SELECT blocked, source, category, moderation_version, supporter_identity_hash "
                             "FROM public.tts_moderation_audit WHERE donation_id = %s", (did,)).fetchall()
-    assert len(rows) == 1 and rows[0][:4] == (True, "tts", "racial", "mod-1.1.0+dict-1.2.0")
+    assert len(rows) == 1 and rows[0][:4] == (True, "tts", "racial", MODERATION_VERSION)
     assert len(rows[0][4]) == 64 and "rahul" not in rows[0][4]
 
 
