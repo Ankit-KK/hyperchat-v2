@@ -181,3 +181,19 @@ def test_the_route_answers_400_for_a_signed_body_postgresql_would_refuse():
     for raw in (b"\xef\xbb\xbf" + json.dumps({"event": "order.paid"}).encode(), b'{"event": "order.paid", "x": NaN}'):
         out, _, _ = _run(world, shadow_on=False, raw=raw)
         assert out == "ApiError"
+
+
+def test_a_signed_captured_body_with_a_paired_surrogate_emoji_in_notes_is_still_accepted():
+    """The surrogate check refuses only UNPAIRED surrogates: a real-shaped payment.captured body whose notes carry
+    an emoji, escaped as a surrogate pair (json.dumps' default) or sent as raw UTF-8, reads and is answered exactly
+    as the same body without it."""
+    plain = json.loads(webhook_body("payment.captured", "order_EMOJI1", "pay_EMOJI1", 10000))
+    emoji = json.loads(json.dumps(plain))
+    emoji["payload"]["payment"]["entity"]["notes"] = {"message": "\U0001f389 thanks"}
+    escaped = json.dumps(emoji).encode()  # ensure_ascii: \ud83c\udf89
+    assert b"\ud83c\udf89" in escaped
+    raw_utf8 = json.dumps(emoji, ensure_ascii=False).encode()
+    for raw in (escaped, raw_utf8):
+        assert razorpay.webhook_json(raw)["payload"]["payment"]["entity"]["notes"]["message"] == "\U0001f389 thanks"
+    answers = [_run(World(), shadow_on=False, raw=raw)[0] for raw in (json.dumps(plain).encode(), escaped, raw_utf8)]
+    assert answers[0] != "ApiError" and answers[0] == answers[1] == answers[2], answers
