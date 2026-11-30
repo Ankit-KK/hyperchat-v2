@@ -753,7 +753,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0050 (exchange rates): hyperchat_app's SELECT and its record function; test_0050 pins them
                 "exchange_rates", "exchange_rates_record(date,numeric,numeric,numeric,numeric,numeric,numeric,numeric)",
                 # 0051 (email verification): its two token tables' grants; test_0051 pins them exactly
-                "user_email_tokens", "signup_confirm_tokens")
+                "user_email_tokens", "signup_confirm_tokens",
+                # 0052 (payment authenticity, inert): the audit's readonly SELECT and the signer's and parser's
+                # EXECUTE for hyperchat_app; test_0052 pins them exactly
+                "payment_security_events", "razorpay_webhook_signer(bytea,text)", "razorpay_integrity_parse(bytea)")
     with_guards = {p for p in _api_role_privileges() if p[1] not in evidence}
     at_head = _api_role_privileges()  # each exclusion names a real head privilege (not a typo that hides nothing)
     assert ("hyperchat_lifecycle", "onboarding_issue_invite(uuid,text,integer,uuid,boolean)", "EXECUTE") in at_head
@@ -772,6 +775,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     assert ("hyperchat_app", record_sig, "EXECUTE") in at_head, (_version(), _record_acl_0050())
     assert ("hyperchat_auth", "user_email_tokens", "INSERT") in at_head
     assert ("hyperchat_app", "signup_confirm_tokens", "INSERT") in at_head
+    assert ("hyperchat_readonly", "payment_security_events", "SELECT") in at_head
+    assert ("hyperchat_app", "razorpay_webhook_signer(bytea,text)", "EXECUTE") in at_head
+    assert ("hyperchat_app", "razorpay_integrity_parse(bytea)", "EXECUTE") in at_head
     command.downgrade(cfg, "0026")
     try:
         assert _stepup_guards() == (0, 0)
@@ -3073,6 +3079,9 @@ def test_0052_objects_are_owned_by_the_owner_and_their_acls_are_exact(monkeypatc
             assert conn.execute("SELECT has_schema_privilege(%s, 'public', 'CREATE')", (role,)).fetchone()[0] is False
     for role in RUNTIME_52:  # real attempts, not only the catalog's answer
         with _as(role) as conn:
+            # readonly runs read-only by default (roles.sql): lift that for this session so the INSERT below reaches
+            # the ACL (InsufficientPrivilege), never stopping earlier at ReadOnlySqlTransaction
+            conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute("SELECT 1 FROM public.payment_webhook_secrets")
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
