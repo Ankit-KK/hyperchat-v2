@@ -265,7 +265,7 @@ def test_system_alert_record_refuses_forgery_dedupes_captures_and_rate_limits(qu
 def test_only_the_delivery_role_claims_or_marks_an_alert_and_never_twice(quiet_alerts):
     aid = run(Alerts(factory()).record(kind="job_failed", source="worker", code="provider_auth", job_id="x"))
     for role in (*RUNTIME, "hyperchat_paymonitor", "hyperchat_readonly"):
-        for sql in ("SELECT * FROM public.system_alert_claim(5, 1)",
+        for sql in ("SELECT public.system_alert_claim(5, 1)",
                     f"SELECT public.system_alert_delivered('{aid}', 'sent', NULL)"):
             with as_role(role) as conn, pytest.raises(DENIED):
                 conn.execute(sql)
@@ -274,7 +274,7 @@ def test_only_the_delivery_role_claims_or_marks_an_alert_and_never_twice(quiet_a
                             (aid,)).fetchone()[0] == "retry"
         assert conn.execute("SELECT public.system_alert_delivered(%s, 'sent', NULL)", (aid,)).fetchone()[0] == "sent"
         assert conn.execute("SELECT public.system_alert_delivered(%s, 'sent', NULL)", (aid,)).fetchone()[0] is None
-        assert conn.execute("SELECT count(*) FROM public.system_alert_claim(5, 0)").fetchone()[0] == 0  # not again
+        assert conn.execute("SELECT public.system_alert_claim(5, 0)").fetchone()[0] is None  # not again
         with pytest.raises(DENIED):
             conn.execute("SELECT * FROM public.system_alerts")  # it reads only what it claims
     with fixture_db() as conn:

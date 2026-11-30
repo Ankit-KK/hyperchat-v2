@@ -4025,6 +4025,13 @@ def test_0053_recovery_is_single_operator_checked_audited_and_rate_limited(head5
     assert _d53(capped)[0] == "pending"
 
 
+def _back_to_head_53(cfg) -> None:
+    """A refused 0053 downgrade changed nothing of 0053; any later head (0054) went down in its own transaction."""
+    assert _version() == "0053"
+    command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
 def test_0053_round_trip_refuses_to_lose_recoveries_and_needs_an_override_after_completions(head53):
     """Test 30: the downgrade stops while a recovery audit row exists, and while a definer completion exists unless
     hyperchat.downgrade_override = '0053' (recorded as a downgrade_override security event); otherwise it restores
@@ -4034,7 +4041,7 @@ def test_0053_round_trip_refuses_to_lose_recoveries_and_needs_an_override_after_
     assert _receive53(_body53("payment.captured", rzp, "pay_MIG53rt"), "migtest53-rt")["result"] == "completed"
     with pytest.raises(Exception, match="downgrade of 0053 stopped: 1 donation"):
         command.downgrade(cfg, "0052")
-    assert _version() == HEAD
+    _back_to_head_53(cfg)
     old = os.environ.get("PGOPTIONS")
     os.environ["PGOPTIONS"] = "-c hyperchat.downgrade_override=0053 -c hyperchat.operator=migtest53-owner"
     try:
@@ -4058,7 +4065,7 @@ def test_0053_round_trip_refuses_to_lose_recoveries_and_needs_an_override_after_
     assert _recover53(order2, _evidence53(rzp2, "pay_MIG53rt2"))["result"] == "recovered"
     with pytest.raises(Exception, match="1 recovery audit row"):
         command.downgrade(cfg, "0052")
-    assert _version() == HEAD
+    _back_to_head_53(cfg)
 
 
 def test_0053_guard_lists_exactly_the_verifier_runtime_roles_and_the_migration_mirrors_its_sources():
@@ -4168,6 +4175,7 @@ DONATION_DEFINERS_53 = {
     "donations_credit_backfill": "other", "donation_accounting_apply": "other", "donation_accounting_core": "other",
     "payment_accounting_reconcile": "other", "payment_accounting_keep": "other",
     "payment_accounting_apply_evaluation": "other", "payment_accounting_revert": "other",
+    "donation_audio_replay": "other",  # 0054: the replay re-arm (audio_played_at, audio_scheduled_at only)
 }
 
 

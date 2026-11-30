@@ -17,7 +17,7 @@ from datetime import datetime
 KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025", "0026", "0027", "0028",
                "0029", "0030", "0031", "0032", "0033", "0034", "0035", "0036", "0037",
                "0038", "0039", "0040", "0041", "0042", "0043", "0044", "0045", "0046", "0047", "0048", "0049", "0050",
-               "0051", "0052", "0053")
+               "0051", "0052", "0053", "0054")
 # 0018 D6, 0019 D13, 0020-0023 KYC PR1-PR4, 0024 admin auth boundary, 0025-0028 admin step-up (S1-S3, A5),
 # 0029 payment integrity evidence (C1), 0030 donation history guard (D16), 0036 creator pricing limits (PAY-14),
 # 0037 SEC-A step-up anchors + NV-3 applicant address, 0038 onboarding invite guard exception (PDP v1.1),
@@ -33,7 +33,9 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
 # 0051 email verification: confirmed creator applications, verified accounts,
 # 0052 payment authenticity P2 (inert): owner-only webhook secrets, the database signer and integrity parser,
 # 0053 payment authenticity P4 (enforcement): only the signed webhook (verified in the database) or the
-# single-operator recovery completes a donation
+# single-operator recovery completes a donation,
+# 0054 payment authenticity P5 (launch gate): outbox, jobs and alerts written through checked definers only,
+# alert delivery and the SEC-06 payment monitor under their own roles
 PRODUCTION_DATABASES = ("hyperchat", "hyperchat_restore_test")
 PRODUCTION_HOSTS = ("api.hyperchat.space", "hyperchat.space")
 PRODUCTION_SOCKETS = ("/run/hyperchat-prod-api.sock",)  # the production API's only listener (NV5-2)
@@ -400,7 +402,8 @@ def cleanup(app, owner, domain: str, started: datetime, keys: dict | None = None
         (app, "DELETE FROM public.user_signups WHERE email LIKE %s", (u,)),
         (app, "DELETE FROM public.tts_moderation_audit WHERE donation_id IN (SELECT d.id FROM public.donations d "
               "JOIN public.streamers s ON s.id = d.streamer_id WHERE s.streamer_slug LIKE %s)", (c,)),
-        (app, "DELETE FROM public.jobs WHERE dedupe_key IN (SELECT d.id::text FROM public.donations d "
+        # 0054: no runtime role deletes jobs; the owner removes the synthetic donations' jobs
+        (owner, "DELETE FROM public.jobs WHERE dedupe_key IN (SELECT d.id::text FROM public.donations d "
               "JOIN public.streamers s ON s.id = d.streamer_id WHERE s.streamer_slug LIKE %s)", (c,)),
         # credited donations are guarded against DELETE (0031): the owner lifts the guard for this one statement
         # (its creator, and so its donor totals, are deleted next); the tag is validated above

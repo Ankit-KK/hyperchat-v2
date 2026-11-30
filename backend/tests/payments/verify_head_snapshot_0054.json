@@ -6691,10 +6691,10 @@
   }
  },
  "heads": {
-  "0054": "d65ade758b26035d1ebc40b7ff876a46e91311f220d7996137951523512d452e"
+  "0054": "5a3192a5288245ffe6a21c040d583c804d5640d36c7080bebd7f5eae7ae701f4"
  },
  "snapshots": {
-  "d65ade758b26035d1ebc40b7ff876a46e91311f220d7996137951523512d452e": {
+  "5a3192a5288245ffe6a21c040d583c804d5640d36c7080bebd7f5eae7ae701f4": {
    "column_acl": [
     [
      "donations",
@@ -7445,7 +7445,7 @@
       "search_path=pg_catalog, pg_temp"
      ],
      "provolatile": "v",
-     "returns": "system_alerts",
+     "returns": "jsonb",
      "strict": false
     },
     "system_alert_delivered": {
@@ -7537,7 +7537,7 @@
     "realtime_outbox_purge": "e622a8adc91405976fad7b518ffc729d",
     "realtime_outbox_state_guard": "f38605d7a38bcde8e7d52d12886a8813",
     "set_updated_at": "a09aad262b073272ea783771aa8e40de",
-    "system_alert_claim": "30a3009276d9a058b990be9939679c28",
+    "system_alert_claim": "15acd646c27410ff8518f48c4c718de4",
     "system_alert_delivered": "a2ecef356cb454d07555d761bb4c0459",
     "system_alert_record": "7d637894611d6f0371ac75c0bdc4b6eb"
    },

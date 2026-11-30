@@ -133,7 +133,7 @@ def test_duplicate_webhook_rolls_the_events_back(clean):
     first, did = pending_payment(sid), pending_payment(sid)
     event_id = "authtest-evt-" + secrets.token_hex(4)
     assert webhook_complete(factory(), first, event_id=event_id).result == "completed"
-    with db() as conn:
+    with fixture_db() as conn:  # 0054: no runtime role deletes outbox rows
         conn.execute("DELETE FROM public.realtime_outbox WHERE streamer_id = %s", (sid,))
     assert webhook_complete(factory(), did, event_id=event_id).result == "duplicate"
     assert events(sid) == []

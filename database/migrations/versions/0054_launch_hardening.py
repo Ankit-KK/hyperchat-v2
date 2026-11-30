@@ -409,8 +409,8 @@ END $$
 
 CLAIM_SQL = f"""
 CREATE FUNCTION {CLAIM.replace("(integer, double precision)", "(p_max integer, p_base_seconds double precision)")}
-RETURNS SETOF public.system_alerts LANGUAGE sql {SEC} AS $$
-    SELECT a.* FROM public.system_alerts a
+RETURNS jsonb LANGUAGE sql {SEC} AS $$
+    SELECT to_jsonb(a) FROM public.system_alerts a
     WHERE a.notified_at IS NULL AND a.context ? 'kind'
       AND COALESCE((a.context ->> 'delivery_attempts')::int, 0) < LEAST(p_max, {ALERT_MAX_ATTEMPTS})
       AND (a.context ->> 'delivery_attempted_at' IS NULL

@@ -31,6 +31,7 @@ Delivery is at-least-once: a message sent whose notified_at write was lost is se
 
 import asyncio
 import logging
+from datetime import datetime
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -190,11 +191,11 @@ class Alerts:
         Runs as hyperchat_alertdelivery (migration 0054): system_alert_claim / system_alert_delivered are the only things
         that role can do, and no other role can mark an alert delivered."""
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(f"SELECT {_COLUMNS} FROM public.system_alert_claim(%s, %s)",
-                              (MAX_ATTEMPTS, float(retry_base_seconds)))
-            alert = await cur.fetchone()
-            if alert is None:
+            await cur.execute("SELECT public.system_alert_claim(%s, %s) AS row", (MAX_ATTEMPTS, float(retry_base_seconds)))
+            row = (await cur.fetchone())["row"]
+            if row is None:
                 return None
+            alert = _claimed(row)
             attempts = int(alert["context"].get("delivery_attempts", 0)) + 1
             try:
                 await send(alert)
@@ -208,6 +209,15 @@ class Alerts:
             await cur.execute("SELECT public.system_alert_delivered(%s, 'sent', NULL) AS outcome", (alert["id"],))
             log.info("alert delivered", extra={"alert_id": alert["id"], "kind": alert["kind"], "attempt": attempts})
             return (await cur.fetchone())["outcome"]
+
+
+def _claimed(row: dict) -> dict:
+    """system_alert_claim's row (to_jsonb of the alert) in the shape of _COLUMNS."""
+    context = dict(row.get("context") or {})
+    when = row.get("notified_at")
+    return {"id": row["id"], "source": row["source"], "severity": row["severity"], "code": row["message"],
+            "kind": context.pop("kind", None), "context": context, "created_at": datetime.fromisoformat(row["created_at"]),
+            "notified_at": datetime.fromisoformat(when) if when else None}
 
 
 def discord_message(alert: dict, app_env: str) -> dict:
