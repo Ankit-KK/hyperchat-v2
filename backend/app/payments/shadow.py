@@ -7,6 +7,8 @@ Any difference is one security event plus one payment_shadow_divergence operator
 id only: never the body, a secret or donor data). A body api.env does not sign is only run through the signer, and
 alerts only when the database would accept it. The webhook's answer is always today's env-secret path: the shadow
 can neither accept nor refuse a webhook, and any error inside it is logged and swallowed.
+A signed body nested deeper than razorpay.MAX_DEPTH (512) is refused by the route (400) and reported here as a
+parser divergence (the SQL parser has no depth rule of its own); Razorpay never sends one.
 """
 
 import logging

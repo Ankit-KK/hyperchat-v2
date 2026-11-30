@@ -4,6 +4,7 @@ then the edges where JSON readers usually differ."""
 
 import json
 
+from app.payments.razorpay import MAX_DEPTH
 from tests.payments.fakes import integrity_body
 
 EVENTS = ("payment.dispute.created", "payment.dispute.under_review", "payment.dispute.action_required",
@@ -95,7 +96,10 @@ def _corpus() -> dict[str, bytes]:
         "invalid UTF-8": d.replace(b'"card"', b'"\xff"', 1),
         "raw newline in a string": text.replace('"card"', '"ca\nrd"', 1).encode(),
         "whitespace around": b" \n\t" + d + b" \n",
-        "nested 1000": text.replace('"method": "card"', '"method": ' + "[" * 1000 + "]" * 1000, 1).encode(),
+        # the deepest body webhook_json reads: root 1, payload 2, payment 3, entity 4, then MAX_DEPTH - 4 arrays
+        # (a deeper signed body is refused by the route and would be a shadow divergence: Razorpay never sends one)
+        f"nested {MAX_DEPTH}": text.replace('"method": "card"', '"method": ' + "[" * (MAX_DEPTH - 4)
+                                            + "]" * (MAX_DEPTH - 4), 1).encode(),
     })
     return out
 

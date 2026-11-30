@@ -162,6 +162,8 @@ def _no_constant(name: str):
 
 
 INT_DIGITS = 4300  # sys.int_info.default_max_str_digits; razorpay_integrity_parse (0052) reads no longer integer
+# Razorpay's payloads nest under 10 levels; 512 is far beyond them and well under PostgreSQL's default stack limit
+MAX_DEPTH = 512
 
 
 def _json_int(text: str):
@@ -173,18 +175,21 @@ def webhook_json(body: bytes):
     """The webhook body as strict JSON, as the route reads it (ValueError when malformed): UTF-8 only (no BOM, no
     UTF-16 / 32), no NaN / Infinity, no string holding NUL or an unpaired surrogate. That is what PostgreSQL's jsonb
     accepts, so migration 0052's razorpay_integrity_parse and this read agree on every body (the shadow comparison,
-    app.payments.shadow, uses this same function)."""
+    app.payments.shadow, uses this same function). Also no object or array nested deeper than MAX_DEPTH (the
+    outermost value is depth 1): that rule is ours alone, not reproduced in SQL."""
     try:
         payload = json.loads(body.decode("utf-8"), parse_constant=_no_constant, parse_int=_json_int)
-    except RecursionError:
+    except RecursionError:  # a fallback only: MAX_DEPTH below is the rule (some interpreters parse far deeper)
         raise ValueError("nested too deeply") from None
-    todo = [payload]
+    todo = [(payload, 1)]
     while todo:  # iterative: a deeply nested body cannot exhaust the stack here
-        node = todo.pop()
+        node, depth = todo.pop()
+        if isinstance(node, (dict, list)) and depth > MAX_DEPTH:
+            raise ValueError("nested too deeply")
         if isinstance(node, dict):
-            todo += [*node.keys(), *node.values()]
+            todo += [(x, depth + 1) for x in (*node.keys(), *node.values())]
         elif isinstance(node, list):
-            todo += node
+            todo += [(x, depth + 1) for x in node]
         elif isinstance(node, str) and ("\x00" in node or _SURROGATE.search(node)):
             raise ValueError("a string PostgreSQL cannot hold")
     return payload

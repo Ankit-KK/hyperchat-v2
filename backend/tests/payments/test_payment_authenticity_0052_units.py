@@ -161,12 +161,25 @@ def test_a_trailing_newline_in_a_signed_body_is_no_longer_evidence_and_a_list_st
 
 @pytest.mark.parametrize("raw", [b"\xef\xbb\xbf{}", "{}".encode("utf-16"), b'{"a": NaN}', b'{"a": -Infinity}',
                                  b'{"a": "\ud800"}', b'{"\udc00": 1}', b'{"a": "x\u0000"}', b'{"a": "\xff"}',
+                                 b"[" * (razorpay.MAX_DEPTH + 1) + b"]" * (razorpay.MAX_DEPTH + 1),
                                  b"[" * 100_000 + b"]" * 100_000],
                          ids=["bom", "utf16", "nan", "infinity", "high-surrogate", "low-surrogate-key", "nul",
-                              "invalid-utf8", "nested-100000"])
+                              "invalid-utf8", "nested-max-plus-1", "nested-100000"])
 def test_webhook_json_refuses_what_postgresql_jsonb_refuses(raw):
     with pytest.raises(ValueError):
         razorpay.webhook_json(raw)
+
+
+def test_the_depth_limit_is_ours_not_the_interpreters():
+    """MAX_DEPTH nested containers (the outermost is depth 1) read; one more is refused, objects as arrays, on every
+    Python (3.14's decoder parses 100,000 levels without a RecursionError)."""
+    n = razorpay.MAX_DEPTH
+    assert razorpay.webhook_json(b"[" * n + b"]" * n) is not None
+    assert razorpay.webhook_json(b'{"a": ' * (n - 1) + b"{}" + b"}" * (n - 1)) is not None
+    for raw in (b"[" * (n + 1) + b"]" * (n + 1), b'{"a": ' * n + b"{}" + b"}" * n,
+                b'{"a": ' * (n - 1) + b"[1, [2]]" + b"}" * (n - 1)):
+        with pytest.raises(ValueError, match="nested too deeply"):
+            razorpay.webhook_json(raw)
 
 
 def test_webhook_json_keeps_everything_else():
