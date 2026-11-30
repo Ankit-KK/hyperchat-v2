@@ -35,7 +35,7 @@ def test_list_shows_paid_approved_donations_newest_first(app):
         make_donation(sid, 7, at=t + timedelta(minutes=5), **kwargs)
     make_donation(other, 999, moderation="approved", at=t + timedelta(minutes=9))
     with fixture_db() as conn:  # is_hyperemote is import history: only the migrator writes it (0030)
-        conn.execute("UPDATE public.donations SET provider_order_id = 'authtest-rzp', status_token_hash = 'authtest-h', "
+        conn.execute("UPDATE public.donations SET provider_order_id = 'authtest-rzp', status_token_hash = repeat('ab', 32), "
                      "is_hyperemote = true, media_url = 'https://cdn.example.test/m.gif', media_type = 'gif' "
                      "WHERE id = %s", (auto,))
     r = app.get(f"{S}/authtest-list/donations")
@@ -55,7 +55,7 @@ def test_list_shows_paid_approved_donations_newest_first(app):
                       "reversed_inr": 0.0, "net_inr": 100.0, "reversal_flag": None,  # no reversal state
                       "ai_kind": None, "ai_prompt": None, "ai_blocked": False}
     assert datetime.fromisoformat(second["created_at"]) == t
-    assert "authtest-rzp" not in r.text and "authtest-h" not in r.text and "order" not in r.text
+    assert "authtest-rzp" not in r.text and "ab" * 32 not in r.text and "order" not in r.text
     assert "hyperemote" not in r.text.lower()  # the imported row's flag is history only (discontinued 2026-11-13)
 
 

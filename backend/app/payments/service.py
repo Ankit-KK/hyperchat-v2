@@ -12,7 +12,6 @@ the webhook payload or anything about the payer.
 """
 
 import hashlib
-import json
 import logging
 import re
 import time
@@ -23,7 +22,7 @@ from decimal import Decimal
 import psycopg
 
 from app.core.errors import ApiError
-from app.payments import integrity, rules
+from app.payments import integrity, rules, shadow
 from app.payments.accounts import HEALTH_TTL_SECONDS, AccountHealth, PaymentAccounts
 from app.payments.models import CheckoutRequest, ConfirmRequest
 from app.payments.razorpay import (
@@ -35,6 +34,7 @@ from app.payments.razorpay import (
     RazorpayError,
     checkout_signature_matches,
     signature_matches,
+    webhook_json,
 )
 from app.payments.repository import PaymentRepository, WebhookEvent
 from app.public import pricing
@@ -77,11 +77,12 @@ def _payment_entity(payload: dict) -> dict:
 class PaymentService:
     def __init__(self, *, public: PublicService, repo: PaymentRepository, accounts: PaymentAccounts,
                  client: RazorpayClient, health: AccountHealth, library: HypersoundLibrary,
-                 store: ObjectStore | None, limiter, alerts, now_ms=None) -> None:
+                 store: ObjectStore | None, limiter, alerts, now_ms=None, db_shadow: bool = False) -> None:
         self.public, self.repo, self.accounts, self.client, self.health = public, repo, accounts, client, health
         self.alerts = alerts  # app.alerts.Alerts: captured-without-donation operator alerts
         self.library, self.store, self.limiter = library, store, limiter
         self._now_ms = now_ms or (lambda: int(time.time() * 1000))
+        self.db_shadow = db_shadow  # migration 0052 shadow comparison (app.payments.shadow); off by default
 
     async def check_rate(self, action: str, client_ip: str | None) -> None:
         bucket, limit, window = RATE_RULES[action]
@@ -328,11 +329,14 @@ class PaymentService:
     async def webhook(self, body: bytes, signature: str | None, event_id: str | None,
                       received_at: datetime) -> dict:
         signed_by = self._webhook_accounts(body, signature)
+        if self.db_shadow:  # compares only: the answer below is unchanged whatever it finds
+            await shadow.compare(self.repo, self.alerts, body, signature, signed_by,
+                                 event_id if isinstance(event_id, str) and _EVENT_ID.match(event_id) else None)
         if not signed_by:
             security_event("webhook_rejected", reason="bad_signature" if signature else "no_signature")
             raise ApiError(401, "Invalid signature", "webhook_bad_signature")
         try:
-            payload = json.loads(body)
+            payload = webhook_json(body)
         except (ValueError, UnicodeDecodeError):
             raise ApiError(400, "Malformed payload", "webhook_malformed") from None
         if not isinstance(payload, dict):

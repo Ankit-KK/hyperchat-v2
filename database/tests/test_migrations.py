@@ -4,8 +4,11 @@ Enabled when HYPERCHAT_TEST_MIGRATION_DSN points at a scratch database, e.g.
   postgresql+psycopg://hyperchat_migrator@/hyperchat_migtest?host=/var/run/postgresql&port=5432
 """
 
+import hashlib
+import hmac
 import io
 import os
+import random
 import re
 import subprocess
 import sys
@@ -17,7 +20,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 
-from etl import kyc_provider_account, kyc_provider_config
+from etl import kyc_provider_account, kyc_provider_config, razorpay_webhook_secret
 
 DSN = os.environ.get("HYPERCHAT_TEST_MIGRATION_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN, reason="HYPERCHAT_TEST_MIGRATION_DSN not set")
@@ -45,6 +48,7 @@ EXPECTED_TABLES = {
     "onboarding_settings", "onboarding_settings_events", "onboarding_activations",  # 0042
     "exchange_rates",  # 0050
     "user_email_tokens", "signup_confirm_tokens",  # 0051
+    "payment_webhook_secrets", "payment_security_events",  # 0052
 }
 
 
@@ -2993,3 +2997,396 @@ def test_0051_round_trip_backfills_confirmed_applications_and_refuses_a_downgrad
             conn.execute("DELETE FROM public.user_signups WHERE email LIKE 'migtest51-%'")
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+# ── 0052: payment authenticity P2 (inert): register tests 13-15, 31-34, 37 (secret part), 46/47 (CHECK parts) ──
+RUNTIME_52 = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
+              "hyperchat_readonly")
+TABLE_PRIVS_52 = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+SECRET_52, NEXT_52, OTHER_52 = "migtest52_current_0123456789", "migtest52_next_9876543210", "migtest52_wrong_000000000"
+SIGNER_52, PARSE_52 = "public.razorpay_webhook_signer(bytea, text)", "public.razorpay_integrity_parse(bytea)"
+HMAC_52, AUDIT_52 = "public.kyc_hmac_sha256(bytea, bytea)", "public.payment_webhook_secrets_audit()"
+SIGN_52 = "SELECT public.razorpay_webhook_signer(%s, %s)"
+BODY_52 = b'{"event":"payment.captured","payload":{"payment":{"entity":{"id":"pay_MIG52"}}}}'
+
+
+def _sig52(secret: str, body: bytes = BODY_52) -> str:
+    return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()  # razorpay.signature_matches' HMAC
+
+
+def _clear_0052() -> None:
+    """Scratch-database cleanup: the secrets (their deletion is audited), then the append-only audit itself (the
+    owner lifts its guard for this one transaction; nothing else writes it before 0053)."""
+    with _owner() as conn, conn.transaction():
+        conn.execute("SELECT set_config('hyperchat.operator', 'migtest52', true)")
+        conn.execute("DELETE FROM public.payment_webhook_secrets")
+        conn.execute("ALTER TABLE public.payment_security_events DISABLE TRIGGER payment_security_events_guard")
+        conn.execute("DELETE FROM public.payment_security_events")
+        conn.execute("ALTER TABLE public.payment_security_events ENABLE TRIGGER payment_security_events_guard")
+
+
+def _provision52(slot: str = "current", secret: str = SECRET_52) -> None:
+    with _owner() as conn:
+        conn.execute("INSERT INTO public.payment_webhook_secrets (account, slot, secret, environment, created_by) "
+                     "VALUES ('primary', %s, %s, 'test', 'migtest52')", (slot, secret))
+
+
+def _signer52(signature, body: bytes | None = BODY_52):
+    with _as("hyperchat_app") as conn:  # the only runtime role that may call it
+        return conn.execute(SIGN_52, (body, signature)).fetchone()[0]
+
+
+def test_0052_objects_are_owned_by_the_owner_and_their_acls_are_exact():
+    """Test 31 (and N7): every new object is the owner's; the secrets reach no runtime role, readonly included,
+    despite 0007's default privileges; the audit is readonly SELECT only; the signer and parser are app EXECUTE only;
+    kyc_hmac_sha256 and the audit trigger function are owner only. No runtime role may create in public."""
+    command.upgrade(_cfg(), "head")
+    with _owner() as conn:
+        owners = conn.execute("SELECT relname::text, pg_get_userbyid(relowner)::text FROM pg_class WHERE relname IN "
+                              "('payment_webhook_secrets', 'payment_security_events')").fetchall()
+        assert dict(owners) == dict.fromkeys(("payment_webhook_secrets", "payment_security_events"), "hyperchat_owner")
+        fns = {r[0]: r[1:] for r in conn.execute(
+            "SELECT p.oid::regprocedure::text, pg_get_userbyid(p.proowner)::text, p.prosecdef, p.provolatile::text, "
+            "p.proconfig FROM pg_proc p WHERE p.oid = ANY (%s::regprocedure[])",
+            ([SIGNER_52, PARSE_52, AUDIT_52, HMAC_52],)).fetchall()}
+        temp_last = ["search_path=pg_catalog, pg_temp"]
+        assert fns == {"razorpay_webhook_signer(bytea,text)": ("hyperchat_owner", True, "s", temp_last),
+                       "razorpay_integrity_parse(bytea)": ("hyperchat_owner", False, "i", temp_last),
+                       "payment_webhook_secrets_audit()": ("hyperchat_owner", False, "v", temp_last),
+                       "kyc_hmac_sha256(bytea,bytea)": ("hyperchat_owner", False, "i", ["search_path=pg_catalog"])}
+        for role in (*RUNTIME_52, "public"):
+            for priv in TABLE_PRIVS_52:
+                assert conn.execute("SELECT has_table_privilege(%s, 'public.payment_webhook_secrets', %s)",
+                                    (role, priv)).fetchone()[0] is False, (role, priv)
+                assert conn.execute("SELECT has_table_privilege(%s, 'public.payment_security_events', %s)",
+                                    (role, priv)).fetchone()[0] is (role == "hyperchat_readonly" and priv == "SELECT")
+            for fn in (SIGNER_52, PARSE_52, HMAC_52, AUDIT_52):
+                assert conn.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')", (role, fn)).fetchone()[0] is (
+                    role == "hyperchat_app" and fn in (SIGNER_52, PARSE_52)), (role, fn)
+            assert conn.execute("SELECT has_sequence_privilege(%s, 'public.payment_security_events_id_seq', "
+                                "'USAGE, SELECT, UPDATE')", (role,)).fetchone()[0] is False, role
+            assert conn.execute("SELECT has_schema_privilege(%s, 'public', 'CREATE')", (role,)).fetchone()[0] is False
+    for role in RUNTIME_52:  # real attempts, not only the catalog's answer
+        with _as(role) as conn:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("SELECT 1 FROM public.payment_webhook_secrets")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("INSERT INTO public.payment_webhook_secrets (account, slot, secret, environment, "
+                             "created_by) VALUES ('primary', 'next', %s, 'test', 'x')", (OTHER_52,))
+    with _as("hyperchat_readonly") as conn:
+        conn.execute("SELECT count(*) FROM public.payment_security_events")  # the verifier's and reports' read
+
+
+def test_0052_kyc_hmac_sha256_matches_rfc_4231_and_python_hmac():
+    """Test 33: RFC 4231 cases 1-4, 6 and 7 (keys over 64 bytes included), then random keys and bodies against
+    Python's hmac (the signer's comparison input)."""
+    cases = [(b"\x0b" * 20, b"Hi There", "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"),
+             (b"Jefe", b"what do ya want for nothing?",
+              "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"),
+             (b"\xaa" * 20, b"\xdd" * 50, "773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe"),
+             (bytes(range(1, 26)), b"\xcd" * 50, "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b"),
+             (b"\xaa" * 131, b"Test Using Larger Than Block-Size Key - Hash Key First",
+              "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"),
+             (b"\xaa" * 131, b"This is a test using a larger than block-size key and a larger than block-size data. "
+              b"The key needs to be hashed before being used by the HMAC algorithm.",
+              "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2")]
+    rng = random.Random(52)
+    for _ in range(300):
+        key, body = rng.randbytes(rng.randint(16, 200)), rng.randbytes(rng.randint(0, 4096))
+        cases.append((key, body, hmac.new(key, body, hashlib.sha256).hexdigest()))
+    assert all(hmac.new(k, m, hashlib.sha256).hexdigest() == want for k, m, want in cases)  # the constants
+    command.upgrade(_cfg(), "head")
+    with _owner() as conn:
+        got = [conn.execute("SELECT encode(public.kyc_hmac_sha256(%s, %s), 'hex')", (k, m)).fetchone()[0]
+               for k, m, _ in cases]
+    assert got == [want for _, _, want in cases]
+
+
+def test_0052_signer_verifies_the_exact_bytes_with_each_active_slot_and_fails_closed():
+    """Tests 13-15 and 34: no secret -> NULL (the caller answers 503); a wrong secret, or any signature that
+    razorpay.signature_matches refuses (padded, 63 / 65 characters, non-hex, empty, NULL), -> no account; upper-case
+    hex is accepted as in Python. current and next both verify; a retired slot verifies nothing. One changed body
+    byte fails."""
+    command.upgrade(_cfg(), "head")
+    _clear_0052()
+    try:
+        assert _signer52(_sig52(SECRET_52)) is None  # nothing configured
+        _provision52()
+        good = _sig52(SECRET_52)
+        assert _signer52(good) == ["primary"] and _signer52(good.upper()) == ["primary"]
+        for bad in (" " + good, good + " ", good + "\n", good[:63], good + "0", "g" * 64, "", None, _sig52(OTHER_52)):
+            assert _signer52(bad) == [], repr(bad)
+        assert _signer52(good, BODY_52[:-1] + b" ") == [] and _signer52(good, None) == []
+        _provision52("next", NEXT_52)
+        assert _signer52(_sig52(NEXT_52)) == ["primary"] and _signer52(good) == ["primary"]
+        with _owner() as conn:
+            conn.execute("UPDATE public.payment_webhook_secrets SET retired_at = now() WHERE slot = 'current'")
+        assert _signer52(good) == [] and _signer52(_sig52(NEXT_52)) == ["primary"]
+        with _owner() as conn:
+            conn.execute("UPDATE public.payment_webhook_secrets SET retired_at = now() WHERE slot = 'next'")
+        assert _signer52(_sig52(NEXT_52)) is None  # every slot retired: not configured
+    finally:
+        _clear_0052()
+
+
+def test_0052_signer_computes_every_slot_whatever_matches():
+    """Test 34 (work): kyc_hmac_sha256 runs once per active secret for a matching, a non-matching and a malformed
+    signature alike (counted in the transaction with track_functions = pl, which needs a superuser session)."""
+    command.upgrade(_cfg(), "head")
+    _clear_0052()
+    try:
+        _provision52()
+        _provision52("next", NEXT_52)
+        try:
+            conn = _as(os.environ.get("PGUSER", "postgres"))
+        except psycopg.OperationalError:
+            pytest.skip("no superuser session on this server")
+        with conn, conn.transaction():
+            conn.execute("SET LOCAL track_functions = 'pl'")
+            for signature in (_sig52(SECRET_52), _sig52(NEXT_52), _sig52(OTHER_52), "not-hex", None):
+                before = conn.execute("SELECT coalesce(pg_stat_get_xact_function_calls(%s::regprocedure), 0)",
+                                      (HMAC_52,)).fetchone()[0]
+                conn.execute(SIGN_52, (BODY_52, signature))
+                after = conn.execute("SELECT pg_stat_get_xact_function_calls(%s::regprocedure)",
+                                     (HMAC_52,)).fetchone()[0]
+                assert after - before == 2, signature
+    finally:
+        _clear_0052()
+
+
+def test_0052_signer_ignores_a_callers_temporary_objects():
+    """Test 32: pg_temp is last in the definer's search_path and every object is schema-qualified, so a runtime
+    role's temporary payment_webhook_secrets (if it may create one at all) is never read."""
+    command.upgrade(_cfg(), "head")
+    _clear_0052()
+    try:
+        _provision52()
+        with _as("hyperchat_app") as conn:
+            try:
+                conn.execute("CREATE TEMP TABLE payment_webhook_secrets (account text, slot text, secret text, "
+                             "retired_at timestamptz)")
+            except psycopg.errors.InsufficientPrivilege:
+                return  # no TEMP privilege on this database: nothing to shadow with
+            conn.execute("INSERT INTO pg_temp.payment_webhook_secrets VALUES ('primary', 'current', %s, NULL)",
+                         (OTHER_52,))
+            assert conn.execute(SIGN_52, (BODY_52, _sig52(OTHER_52))).fetchone()[0] == []
+            assert conn.execute(SIGN_52, (BODY_52, _sig52(SECRET_52))).fetchone()[0] == ["primary"]
+    finally:
+        _clear_0052()
+
+
+def test_0052_every_secret_change_is_audited_without_its_value_and_never_made_in_place():
+    """SEC-01 audit (register test 37, the audit part): provisioning, retirement and deletion each write one
+    payment_security_events row with an 8-hex fingerprint and never the value; changing a secret, its account or
+    its environment in place is refused; the audit is append-only even for the owner."""
+    command.upgrade(_cfg(), "head")
+    _clear_0052()
+    try:
+        _provision52()
+        with _owner() as conn:
+            for change in ("secret = 'migtest52_replaced_00000000'", "environment = 'live'", "created_by = 'x'",
+                           "slot = 'next'"):  # slot current -> next is not a promotion
+                with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+                    conn.execute(f"UPDATE public.payment_webhook_secrets SET {change}")
+            conn.execute("SELECT set_config('hyperchat.operator', 'migtest52-op', false)")
+            conn.execute("UPDATE public.payment_webhook_secrets SET retired_at = now()")
+            conn.execute("DELETE FROM public.payment_webhook_secrets")
+            rows = conn.execute("SELECT kind, account, slot, secret_sha256_prefix, operator, detail->>'action' "
+                                "FROM public.payment_security_events ORDER BY id").fetchall()
+            prefix = hashlib.sha256(SECRET_52.encode()).hexdigest()[:8]
+            assert rows == [("secret_provisioned", "primary", "current", prefix, "migtest52", "provisioned"),
+                            ("secret_retired", "primary", "current", prefix, "migtest52-op", "retired"),
+                            ("secret_retired", "primary", "current", prefix, "migtest52-op", "deleted")]
+            assert conn.execute("SELECT count(*) FROM public.payment_security_events e "
+                                "WHERE strpos(to_jsonb(e)::text, %s) > 0", (SECRET_52,)).fetchone()[0] == 0
+            for sql in ("UPDATE public.payment_security_events SET operator = 'x'",
+                        "DELETE FROM public.payment_security_events", "TRUNCATE public.payment_security_events"):
+                with pytest.raises(psycopg.errors.RaiseException, match="append-only"), conn.transaction():
+                    conn.execute(sql)
+    finally:
+        _clear_0052()
+
+
+def test_0052_provisioning_cli_sets_promotes_and_retires_without_ever_printing_the_secret(monkeypatch, tmp_path,
+                                                                                         capsys):
+    """The owner's tool (design rev2 §6): the secret only from a no-echo prompt or a 0600 file, the database named
+    on the command line must be current_database(), an active slot is never overwritten, promotion moves next to
+    current; the output and every refusal carry the account, slot and fingerprint only."""
+    command.upgrade(_cfg(), "head")
+    _clear_0052()
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    with _owner() as conn:
+        name = conn.execute("SELECT current_database()").fetchone()[0]
+    cli = razorpay_webhook_secret.main
+    base = ["--database", name, "--account", "primary", "--operator", "migtest52-cli"]
+    try:
+        current, nxt = tmp_path / "current", tmp_path / "next"
+        current.write_text(SECRET_52 + "\n")
+        nxt.write_text(NEXT_52)
+        for f in (current, nxt):
+            f.chmod(0o600)
+        assert cli(["set", "--database", "hyperchat_wrong", "--account", "primary", "--operator", "m", "--slot",
+                    "current", "--environment", "test", "--secret-file", str(current)]) == 2
+        assert cli(["set", *base, "--slot", "current", "--environment", "test", "--secret-file", str(current)]) == 0
+        assert cli(["set", *base, "--slot", "current", "--environment", "test", "--secret-file", str(nxt)]) == 2
+        monkeypatch.setattr(razorpay_webhook_secret.getpass, "getpass", lambda prompt: "short")
+        assert cli(["set", *base, "--slot", "next", "--environment", "test"]) == 2  # 16-512 characters
+        monkeypatch.setattr(razorpay_webhook_secret.getpass, "getpass", lambda prompt: NEXT_52)
+        assert cli(["promote", *base]) == 2  # no next yet
+        assert cli(["set", *base, "--slot", "next", "--environment", "test"]) == 0
+        assert _signer52(_sig52(NEXT_52)) == ["primary"] and _signer52(_sig52(SECRET_52)) == ["primary"]
+        assert cli(["promote", *base]) == 0
+        assert _signer52(_sig52(SECRET_52)) == [] and _signer52(_sig52(NEXT_52)) == ["primary"]
+        assert cli(["retire", *base, "--slot", "current"]) == 0 and cli(["retire", *base, "--slot", "current"]) == 2
+        assert _signer52(_sig52(NEXT_52)) is None
+        if os.name == "posix":
+            current.chmod(0o644)
+            assert cli(["set", *base, "--slot", "next", "--environment", "test", "--secret-file", str(current)]) == 2
+        out = capsys.readouterr()
+        assert SECRET_52 not in out.out + out.err and NEXT_52 not in out.out + out.err
+        assert hashlib.sha256(SECRET_52.encode()).hexdigest()[:8] in out.out
+        with _owner() as conn:
+            kinds = [r[0] for r in conn.execute("SELECT kind || ':' || (detail->>'action') "
+                                                "FROM public.payment_security_events ORDER BY id")]
+        assert kinds == ["secret_provisioned:provisioned", "secret_provisioned:provisioned", "secret_retired:deleted",
+                         "secret_promoted:promoted", "secret_retired:retired"]
+    finally:
+        _clear_0052()
+
+
+def test_0052_status_and_upload_token_checks_refuse_bad_values_for_every_role():
+    """Tests 46 and 47 (the CHECK parts; the freeze guard is 0053's): a malformed status_token_hash (not 64
+    lower-case hex) and any upload_token_hash are refused on INSERT and UPDATE, by the runtime roles and the owner
+    alike; NULL and a well-formed hash still pass, so checkout's insert is unchanged."""
+    command.upgrade(_cfg(), "head")
+    good = hashlib.sha256(b"migtest52").hexdigest()
+    try:
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest52', "
+                               "'M52') RETURNING id").fetchone()[0]
+            ins = ("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr, "
+                   "status_token_hash, upload_token_hash) VALUES (%s, %s, 'D', 5, 'INR', 5, %s, %s)")
+            for order, status, upload in (("migtest52-a", "x", None), ("migtest52-b", good.upper(), None),
+                                          ("migtest52-c", good + "0", None), ("migtest52-d", None, good)):
+                with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
+                    conn.execute(ins, (sid, order, status, upload))
+            conn.execute(ins, (sid, "migtest52-ok", good, None))
+            conn.execute(ins, (sid, "migtest52-null", None, None))
+        for role in ("hyperchat_app", "hyperchat_worker"):
+            with _as(role) as conn:
+                for change in ("status_token_hash = 'authtest-h'", "status_token_hash = upper(status_token_hash)",
+                               f"upload_token_hash = '{good}'"):
+                    with pytest.raises(psycopg.errors.CheckViolation):
+                        conn.execute(f"UPDATE public.donations SET {change} WHERE order_id = 'migtest52-ok'")
+                conn.execute("UPDATE public.donations SET status_token_hash = %s WHERE order_id = 'migtest52-null'",
+                             (good,))  # still allowed in 0052 (inert): the freeze is 0053's
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.donations WHERE order_id LIKE 'migtest52%%'")
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest52'")
+
+
+def test_0052_exchange_rates_record_refuses_nan_and_infinity():
+    """Run-6 follow-up: NaN, +Infinity and -Infinity are refused with check_violation before anything else is read
+    (NaN sorts above every number, so '<= 0' alone let it through on an empty table)."""
+    command.upgrade(_cfg(), "head")
+    sql = "SELECT public.exchange_rates_record(%s, %s, %s, %s, %s, %s, %s, %s)"
+    rates = list(map(Decimal, ("93", "102", "122", "25.3", "62", "65", "1.46")))
+    with _as("hyperchat_app") as conn:
+        for bad in ("NaN", "Infinity", "-Infinity"):
+            for i in (0, 6):
+                args = rates.copy()
+                args[i] = Decimal(bad)
+                with pytest.raises(psycopg.errors.CheckViolation, match="non-finite"):
+                    conn.execute(sql, ("2001-02-01", *args))
+    with _owner() as conn:
+        assert conn.execute("SELECT count(*) FROM public.exchange_rates WHERE rate_date = '2001-02-01'"
+                            ).fetchone()[0] == 0
+
+
+def test_0052_only_owner_and_migrator_sessions_insert_a_confirmed_application():
+    """0051's trigger as an allow-list: app, worker and any other login (a superuser included) store an unconfirmed
+    application whatever they send; the migrator acting as the owner keeps the confirmed default. The other runtime
+    roles cannot insert applications at all."""
+    command.upgrade(_cfg(), "head")
+    insert = ("INSERT INTO public.user_signups (name, email, mobile_number, email_confirmed_at) "
+              "VALUES ('M52', %s, '12345678', now())")
+    try:
+        for role in ("hyperchat_app", "hyperchat_worker"):
+            with _as(role) as conn:
+                conn.execute(insert, (f"migtest52-{role}@authtest.invalid",))
+        with _owner() as conn:
+            conn.execute(insert, ("migtest52-owner@authtest.invalid",))
+            for role in ("hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup", "hyperchat_readonly"):
+                assert conn.execute("SELECT has_table_privilege(%s, 'public.user_signups', 'INSERT')",
+                                    (role,)).fetchone()[0] is False, role
+        superuser = None
+        try:
+            superuser = _as(os.environ.get("PGUSER", "postgres"))
+        except psycopg.OperationalError:
+            pass
+        if superuser is not None:
+            with superuser as conn:
+                conn.execute(insert, ("migtest52-superuser@authtest.invalid",))
+        with _owner() as conn:
+            got = dict(conn.execute("SELECT email::text, email_confirmed_at IS NOT NULL FROM public.user_signups "
+                                    "WHERE email::text LIKE 'migtest52-%%'").fetchall())
+        want = {"migtest52-hyperchat_app@authtest.invalid": False, "migtest52-hyperchat_worker@authtest.invalid": False,
+                "migtest52-owner@authtest.invalid": True}
+        if superuser is not None:
+            want["migtest52-superuser@authtest.invalid"] = False  # 0051's deny-list let this one through
+        assert got == want
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.user_signups WHERE email::text LIKE 'migtest52-%%'")
+
+
+def _state_0052():
+    with _owner() as conn:
+        return conn.execute("""
+            SELECT (SELECT count(*) FROM pg_class WHERE relname IN ('payment_webhook_secrets',
+                                                                   'payment_security_events')),
+                   (SELECT count(*) FROM pg_proc WHERE proname IN ('razorpay_webhook_signer',
+                        'razorpay_integrity_parse', 'payment_webhook_secrets_audit')),
+                   (SELECT count(*) FROM pg_constraint WHERE conname IN ('donations_status_token_hash_format',
+                        'donations_upload_token_hash_unused')),
+                   (SELECT count(*) FROM information_schema.columns WHERE table_name = 'payment_webhook_events'
+                        AND column_name IN ('body_sha256', 'signed_account')),
+                   (SELECT strpos(prosrc, 'Infinity') > 0 FROM pg_proc WHERE proname = 'exchange_rates_record'),
+                   (SELECT strpos(prosrc, 'NOT IN (''hyperchat_owner'', ''hyperchat_migrator'')') > 0
+                    FROM pg_proc WHERE proname = 'user_signups_runtime_unconfirmed')
+        """).fetchone()
+
+
+def test_0052_round_trip_refuses_bad_rows_up_and_lost_secrets_down(monkeypatch):
+    """The upgrade stops (changing nothing) while a donation breaks a SEC-07 CHECK; the downgrade stops while a secret
+    or a security event exists; otherwise it restores 0050's exchange_rates_record and 0051's trigger body and drops
+    everything 0052 added."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    _clear_0052()
+    try:
+        assert _state_0052() == (2, 3, 2, 2, True, True)
+        _provision52()
+        with pytest.raises(Exception, match="downgrade of 0052 stopped"):
+            command.downgrade(cfg, "0051")
+        assert _version() == "0052" and _state_0052() == (2, 3, 2, 2, True, True)
+        _clear_0052()
+        command.downgrade(cfg, "0051")
+        assert _state_0052() == (0, 0, 0, 0, False, False)
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest52', "
+                               "'M52') RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, "
+                         "amount_inr, status_token_hash) VALUES (%s, 'migtest52-old', 'D', 5, 'INR', 5, 'legacy')",
+                         (sid,))
+        with pytest.raises(Exception, match="0052 stopped: 1 donation"):
+            command.upgrade(cfg, "0052")
+        assert _version() == "0051" and _state_0052() == (0, 0, 0, 0, False, False)
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.donations WHERE order_id LIKE 'migtest52%%'")
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest52'")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD and _state_0052() == (2, 3, 2, 2, True, True)

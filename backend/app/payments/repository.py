@@ -173,6 +173,13 @@ class PaymentRepository:
         return rows, counts
 
     # ── webhook events ──────────────────────────────────────────────────────
+    async def db_shadow(self, body: bytes, signature: str | None) -> tuple[list[str] | None, dict | None]:
+        """Migration 0052's database signer and integrity parser over one raw webhook body (the shadow comparison,
+        app.payments.shadow): the signing accounts (None: no secret configured) and the parsed evidence."""
+        row = await self._one("SELECT public.razorpay_webhook_signer(%(raw)s, %(sig)s) AS signers, "
+                              "public.razorpay_integrity_parse(%(raw)s) AS parsed", {"raw": body, "sig": signature})
+        return row["signers"], row["parsed"]
+
     async def event_seen(self, event_id: str) -> bool:
         row = await self._one("SELECT 1 AS seen FROM public.payment_webhook_events "
                               "WHERE provider = 'razorpay' AND event_id = %s", (event_id,))

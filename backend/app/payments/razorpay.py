@@ -16,6 +16,7 @@ Ids are checked against Razorpay's formats before they become part of a URL path
 
 import hashlib
 import hmac
+import json
 import re
 from dataclasses import dataclass
 
@@ -152,6 +153,12 @@ class RazorpayClient:
         except RazorpayError as exc:
             return "invalid_key" if exc.reason == "auth" else "network_error"
         return "ok"
+
+
+def webhook_json(body: bytes):
+    """The webhook body as JSON, as the route reads it (ValueError when malformed). Shared with the shadow
+    comparison (app.payments.shadow), so both judge exactly the same bytes the same way."""
+    return json.loads(body)
 
 
 def signature_matches(secret: str, message: bytes, signature: str | None) -> bool:

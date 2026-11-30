@@ -310,6 +310,10 @@ class Settings(BaseSettings):
     # this is true AND the database state is 'active' (read inside each evaluation transaction); with it true the API
     # refuses to start unless the database carries migration 0035 (app/payments/switch.py).
     payment_accounting_enabled: bool = False
+    # Payment authenticity P3 (migration 0052): also check each webhook with the database's signer and integrity
+    # parser and alert on any difference (app/payments/shadow.py). OFF by default; switch it on only after the
+    # owner has provisioned the webhook secret (etl.razorpay_webhook_secret). The answer is always today's.
+    payment_db_shadow_enabled: bool = False
 
     @property
     def vaani_slugs(self) -> frozenset[str]:
