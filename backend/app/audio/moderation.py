@@ -17,7 +17,7 @@ Every check is a dict lookup, a substring test or a bounded NFA: no regex backtr
 import json
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -65,10 +65,11 @@ _SKELETON = json.loads((Path(__file__).parent / "data" / "confusables_skeleton.j
                        .read_text(encoding="utf-8"))["map"] | _HOMOGLYPHS
 _IL_LIKE = frozenset(ch for ch, t in _SKELETON.items() if t in ("i", "l"))  # palochka, dotless i, ...: either
 WILD = "?"
+EPS = "\u0002"  # an apostrophe or hyphen inside a word: stands for nothing, never for a letter ("rap's")
+_EPS_CHARS = frozenset("'\u2019\u02bc`-\u2010\u2011\u2013\u2014")
 WILD_MIN_LETTERS = 3
-
-
 IL = "\u0001"  # marked view: an i/l look-alike, read as either letter (a donor U+0001 can only add blocks)
+_FLAG_LETTERS = re.compile("[\U0001F1E6-\U0001F1FF]+")  # regional indicators: a word of their own ("Pakistan🇵🇰")
 
 
 def _skeleton(text: str, il: str | None = None) -> str:
@@ -79,7 +80,8 @@ def _skeleton(text: str, il: str | None = None) -> str:
                        for ch in unicodedata.normalize("NFD", t.lower()))
 
     # mapped once before NFKC too: NFKC turns some look-alikes into others (lunate sigma c -> final sigma s)
-    s = unicodedata.normalize("NFD", unicodedata.normalize("NFKC", fold(_INVISIBLE.sub("", text))).lower())
+    text = _FLAG_LETTERS.sub(lambda r: f" {r.group()} ", _INVISIBLE.sub("", text))
+    s = unicodedata.normalize("NFD", unicodedata.normalize("NFKC", fold(text)).lower())
     s = "".join(il if il is not None and ch in _IL_LIKE else _SKELETON.get(ch, ch) for ch in s)
     return unicodedata.normalize("NFC", _LATIN_MARKS.sub(r"\1", s))
 
@@ -94,19 +96,21 @@ def skeletons(text: str) -> tuple[list[str], str | None]:
 
 
 def wild_words(text: str) -> list[str]:
-    """Words (split on white space) with a digit, `*` or any symbol between letters (each becomes WILD; leading
-    and trailing ones are dropped) or with an IL mark. Only those words, with >= WILD_MIN_LETTERS letters."""
+    """Words (split on white space) with a digit, `*` or any symbol between letters (each becomes WILD, an
+    apostrophe or hyphen EPS; leading and trailing ones are dropped) or with an IL mark. Only those words, with
+    >= WILD_MIN_LETTERS letters."""
     out = []
     for word in text.split():
-        w = "".join(ch if ch == IL or unicodedata.category(ch)[0] in "LM" else WILD for ch in word).strip(WILD)
-        if (WILD in w or IL in w) and sum(ch != WILD for ch in w) >= WILD_MIN_LETTERS:
+        w = "".join(ch if ch == IL or unicodedata.category(ch)[0] in "LM" else EPS if ch in _EPS_CHARS else WILD
+                    for ch in word).strip(WILD + EPS)
+        if (WILD in w or EPS in w or IL in w) and sum(ch not in (WILD, EPS) for ch in w) >= WILD_MIN_LETTERS:
             out.append(collapse2(w))
     return out
 
 
 def wild_match(word: str, term: str, fills: int, anywhere: bool) -> bool:
-    """Does `word` (letters, WILD and IL) spell `term`? Each WILD stands for nothing or for one letter (at most
-    `fills` of them for a letter); IL stands for i or l. anywhere=True: `term` may sit inside the word
+    """Does `word` (letters, WILD, EPS and IL) spell `term`? Each WILD stands for nothing or for one letter (at
+    most `fills` of them for a letter), EPS for nothing; IL stands for i or l. anywhere=True: `term` may sit inside the word
     (compounds). An NFA over (term position, fills used): O(len(word) x len(term) x fills), no backtracking."""
     n = len(term)
     states = {(0, 0)}
@@ -115,7 +119,9 @@ def wild_match(word: str, term: str, fills: int, anywhere: bool) -> bool:
             states.add((0, 0))
         nxt = set()
         for j, k in states:
-            if ch == WILD:
+            if ch == EPS:
+                nxt.add((j, k))
+            elif ch == WILD:
                 nxt.add((j, k))
                 if j < n and k < fills:
                     nxt.add((j + 1, k + 1))
@@ -169,6 +175,7 @@ class Normalized:
     tokens: list[str]
     squeezed: list[str]
     joined: list[str]  # runs of 3+ fragments of <= 2 chars glued together (high-risk checks only)
+    lengths: tuple = ()  # mod-2.0.0: each token's length before the repeat collapse
 
 
 def normalize_text(text: str) -> Normalized:
@@ -185,7 +192,7 @@ def normalize_text(text: str) -> Normalized:
             run = []
     if len(run) >= 3:
         joined.append(collapse2(leet("".join(run))))
-    return Normalized(base, tokens, [collapse1(t) for t in tokens], joined)
+    return Normalized(base, tokens, [collapse1(t) for t in tokens], joined, tuple(len(leet(r)) for r in raw))
 
 
 # ── compiled dictionaries ───────────────────────────────────────────────────
@@ -195,6 +202,7 @@ class Entry:
     category: str
     severity: str
     high_risk: bool = False
+    min_len: int = 0  # mod-2.0.0: letters the token needs before collapse ("kkk" is 3, so "kk" is not kkk)
 
 
 @dataclass(frozen=True)
@@ -205,10 +213,7 @@ class Compiled:
     substr: list
     phrases: list
     allow: frozenset
-    wild: tuple = ()  # (entry, term, fills, anywhere) for the WILD view: every blocking single-word term
-    edge: tuple = ()  # (entry, term, squeezed term) of "compound": "edge" terms (4 letters: anywhere is too noisy)
-    reversed_terms: dict = field(default_factory=dict)  # blocking term (4+ letters) written backwards -> entry
-    vowelless: dict = field(default_factory=dict)  # first letter + consonants of a blocking term (4+) -> entry
+    wild: tuple = ()  # (entry, term, fills, compound) for the WILD view: every blocking single-word term
 
 
 def _toks(s: str) -> list[str]:
@@ -220,8 +225,7 @@ def compile_dictionaries(terms: list, phrases: list, allowlist: list) -> Compile
         raise ValueError("dictionary_unavailable")
     if not phrases:
         raise ValueError("phrases_unavailable")
-    exact, squeezed, high, substr, compiled_phrases, wild, edge = {}, {}, [], [], [], [], []
-    backwards, no_vowels = {}, {}
+    exact, squeezed, high, substr, compiled_phrases, wild = {}, {}, [], [], [], []
 
     def keep(m: dict, k: str, e: Entry) -> None:
         cur = m.get(k)
@@ -231,8 +235,10 @@ def compile_dictionaries(terms: list, phrases: list, allowlist: list) -> Compile
     for t in terms:
         if not t.get("id") or not t.get("term") or t.get("severity") not in RANK:
             raise ValueError("malformed_dictionary_entry")
-        e = Entry(t["id"], t["category"], t["severity"], bool(t.get("highRisk")))
         words = _toks(t["term"])
+        raw = [leet(r) for r in _raw_tokens(base_normalize(t["term"]))]
+        e = Entry(t["id"], t["category"], t["severity"], bool(t.get("highRisk")),
+                  len(raw[0]) if len(words) == 1 and len(raw[0]) > len(words[0]) else 0)
         if not words:
             continue
         if len(words) > 1:
@@ -243,29 +249,28 @@ def compile_dictionaries(terms: list, phrases: list, allowlist: list) -> Compile
         keep(squeezed, collapse1(c2), e)
         if e.high_risk and len(c2) >= 5:
             high.append((e, c2))
-        if t.get("substring") and len(collapse1(c2)) >= 4:
+        if t.get("substring") and len(c2) >= 4:
             substr.append((e, c2, collapse1(c2)))
         if RANK[e.severity] >= BLOCK_AT and len(c2) >= 4:
-            wild.append((e, c2, 2 if len(c2) >= 7 else 1, bool(t.get("substring"))))
-        if t.get("compound") == "edge":
-            edge.append((e, c2, collapse1(c2)))
-        if RANK[e.severity] >= BLOCK_AT and c2.isascii() and c2.isalpha():
-            if len(c2) >= 4:
-                keep(backwards, c2[::-1], e)
-            if len(vowelless_key(c2)) >= 4 and vowelless_key(c2) != c2:
-                keep(no_vowels, vowelless_key(c2), e)
+            wild.append((e, c2, 2 if len(c2) >= 7 else 1, bool(t.get("substring")) and len(c2) >= COMPOUND_ANYWHERE))
     for p in phrases:
         words = _toks(p["phrase"])
         if words:
             compiled_phrases.append((Entry(p["id"], p["category"], p["severity"]), words))
     allow = frozenset(t for a in allowlist for t in _toks(a))
-    return Compiled(exact, squeezed, high, substr, compiled_phrases, allow, tuple(wild), tuple(edge), backwards,
-                    no_vowels)
+    return Compiled(exact, squeezed, high, substr, compiled_phrases, allow, tuple(wild))
 
 
-def vowelless_key(word: str) -> str:
-    """The first letter and the consonants after it ("abcde" -> "abcd"): a word written without its vowels."""
-    return word[:1] + "".join(ch for ch in word[1:] if ch not in "aeiou")
+COMPOUND_ANYWHERE = 6  # mod-2.0.0: a substring term this long matches anywhere in a word ...
+COMPOUND_EDGE_REST = 3  # ... a shorter one (4-5) only at its start or end, next to 3+ more letters ("megaX")
+
+
+def _inside(word: str, key: str) -> bool:
+    """A substring term inside a longer word. Short keys only at an edge: "Monika", "Nigam", "tycoons" stay."""
+    if len(key) >= COMPOUND_ANYWHERE:
+        return key in word
+    return len(key) >= 4 and len(word) - len(key) >= COMPOUND_EDGE_REST and (
+        word.startswith(key) or word.endswith(key))
 
 
 @lru_cache(maxsize=1)
@@ -312,7 +317,7 @@ def _levenshtein(a: str, b: str, limit: int) -> int:
     return prev[len(b)]
 
 
-def _analyze(n: Normalized, targets: set, c: Compiled) -> list[tuple[str, str, str]]:
+def _analyze(n: Normalized, targets: set, c: Compiled, fuzzy: bool = True) -> list[tuple[str, str, str]]:
     hits: list[tuple[str, str, str]] = []  # (rule id, category, severity) in legacy order
     add = hits.append
     tokens = n.tokens
@@ -320,7 +325,7 @@ def _analyze(n: Normalized, targets: set, c: Compiled) -> list[tuple[str, str, s
     # 1. exact term (never cancelled by the allowlist)
     for i, t in enumerate(tokens):
         e = c.exact.get(t)
-        if e:
+        if e and (not e.min_len or not n.lengths or n.lengths[i] >= e.min_len):
             add((e.id, e.category, e.severity))
             matched.add(i)
     for j in n.joined:  # joined split-letter view: high-risk entries only
@@ -388,15 +393,13 @@ def _analyze(n: Normalized, targets: set, c: Compiled) -> list[tuple[str, str, s
         if sq is not None:
             add((sq.id, sq.category, sq.severity))
             continue
-        hit = next(((e.id, e.category, e.severity) for e, c2, c1 in c.substr if c2 in t or c1 in t1), None)
-        if hit is None:  # a short term glued to a word of 3+ letters at the start or end ("megaX", "Xwala")
-            hit = next(((e.id, e.category, e.severity) for e, c2, c1 in c.edge
-                        if any(len(w) - len(x) >= 3 and (w.startswith(x) or w.endswith(x))
-                               for w, x in ((t, c2), (t1, c1)) if len(x) >= 4)), None)
+        hit = next(((e.id, e.category, e.severity) for e, c2, c1 in c.substr
+                    if _inside(t, c2) or (len(c1) >= COMPOUND_ANYWHERE and c1 in t1)),
+                   None)
         if hit:
             add(hit)
             continue
-        if len(t) < 5:
+        if len(t) < 5 or not fuzzy:  # at checkout the edit-distance rule is off: "never", "racing", "china"
             continue
         for e, c2 in c.high_risk_singles:
             if c2[0] != t[0]:
@@ -408,17 +411,22 @@ def _analyze(n: Normalized, targets: set, c: Compiled) -> list[tuple[str, str, s
     return hits
 
 
+def _has(word: str, term: str) -> bool:
+    return term in word if IL not in word else wild_match(word, term, 0, True)
+
+
 def _wild_hits(text: str, c: Compiled, whole_only: bool = False) -> list[tuple[str, str, str]]:
     hits = []
     for w in wild_words(text):
-        plain = w.replace(WILD, "")
-        if plain in c.allow:
-            continue
-        for e, term, fills, anywhere in c.wild:
-            # the whole word, or (compound terms) inside it, where a WILD only stands for nothing ("x_y" joins)
+        plain = w.replace(WILD, "").replace(EPS, "")
+        allowed = plain in c.allow  # cancels only the compound check: a filled WILD is a deliberate substitution
+        parts = re.split(f"[{WILD}{EPS}]", w)
+        for e, term, fills, compound in c.wild:
+            # the whole word, or (long compound terms) inside it across a separator, which then stands for nothing
+            # (each letter run alone is already a token, with the allowlist: "grapes,apples" stays)
             whole = len(term) - fills <= len(plain) <= len(term) and wild_match(w, term, fills, False)
-            if whole or (anywhere and not whole_only and len(plain) >= len(term) and (
-                    term in plain if IL not in plain else wild_match(plain, term, 0, True))):
+            if whole or (compound and not allowed and not whole_only and len(plain) >= len(term) and _has(plain, term)
+                         and not any(_has(part, term) for part in parts)):
                 hits.append((e.id, e.category, e.severity))
                 break
     return hits
@@ -437,26 +445,22 @@ def _glued_hits(name: str, text: str, c: Compiled, normalize) -> list[tuple[str,
         for t in normalize(view).tokens:
             if t in own:  # not across the boundary: the name and message views already checked it
                 continue
-            e = c.exact.get(t) or (None if t in c.allow or len(collapse1(t)) < 3 else c.squeezed.get(collapse1(t)))
+            e = c.exact.get(t)
+            e = e if e and not e.min_len else None if t in c.allow or len(collapse1(t)) < 3 else c.squeezed.get(
+                collapse1(t))
             if e is not None:
                 hits.append((e.id, e.category, e.severity))
     return hits + _wild_hits(marked or views[0], c, whole_only=True)
 
 
-def _hardened_hits(name: str, text: str, targets: set, c: Compiled, normalize) -> list[tuple[str, str, str]]:
+def _hardened_hits(name: str, text: str, targets: set, c: Compiled, normalize,
+                   fuzzy: bool) -> list[tuple[str, str, str]]:
     """The views the legacy engine misses, on the donor's own text only (never the streamer's name): confusables
     skeleton, WILD letters, and a word split between the name and the message."""
     hits = _glued_hits(name, text, c, normalize)
     views, marked = skeletons(" ".join(p for p in (name, text) if p))
     for view in views:
-        hits += _analyze(normalize(view), targets, c)
-    for view in views:  # a whole token written backwards, or without its vowels (only a vowel-free token)
-        for t in normalize(view).tokens:
-            if t in c.allow or not t.isascii():
-                continue
-            e = c.reversed_terms.get(t) or (c.vowelless.get(t) if vowelless_key(t) == t else None)
-            if e is not None:
-                hits.append((e.id, e.category, e.severity))
+        hits += _analyze(normalize(view), targets, c, fuzzy)
     return hits + _wild_hits(marked or views[0], c)
 
 
@@ -477,8 +481,12 @@ _INVALID = Decision(False, "HIGH_RISK", "invalid", "invalid_input", invalid=True
 
 
 def moderate_for_tts(supporter_name: str | None, content: str | None, streamer_name: str | None,
-                     *, compiled=default_compiled, normalize=normalize_text, streamer_in_text: bool = True) -> Decision:
-    """allowed=False on a block, invalid input or ANY internal failure (fail closed)."""
+                     *, compiled=default_compiled, normalize=normalize_text, at_checkout: bool = False) -> Decision:
+    """allowed=False on a block, invalid input or ANY internal failure (fail closed).
+
+    at_checkout (payments/service.py): the streamer name is a target for the context rules but never part of
+    the analysed text (legacy appends it, so "nice shot" + "Ankit" reads as a threat), the donor's own name is not
+    a target ("Kill Bill"), and the edit-distance rule is off (it refuses "never", "racing", "china")."""
     try:
         parts = [supporter_name, content, streamer_name]
         if any(p is not None and not isinstance(p, str) for p in parts):
@@ -489,22 +497,22 @@ def moderate_for_tts(supporter_name: str | None, content: str | None, streamer_n
                 or not (name + text).strip().strip("﻿").strip():
             return _INVALID
         c = compiled()
-        n = normalize(" ".join([name, text, streamer] if streamer_in_text else [name, text]))
+        n = normalize(" ".join([name, text] if at_checkout else [name, text, streamer]))
         if n is None or not isinstance(n.tokens, list):
             raise ValueError("normalization_failed")
         targets = set()
-        for who in (streamer_name, supporter_name):
+        for who in (streamer_name,) if at_checkout else (streamer_name, supporter_name):
             for t in normalize(who or "").tokens:
                 if len(t) >= 3:
                     targets.add(t)
                     targets.add(collapse2(t))
         worst = None
-        for h in _analyze(n, targets, c):
+        for h in _analyze(n, targets, c, not at_checkout):
             if worst is None or RANK[h[2]] > RANK[worst[2]]:
                 worst = h
         if worst is not None and RANK[worst[2]] >= BLOCK_AT:
             return Decision(False, worst[2], worst[1], worst[0])
-        for h in _hardened_hits(name, text, targets, c, normalize):  # only when the legacy views allowed it
+        for h in _hardened_hits(name, text, targets, c, normalize, not at_checkout):  # only when the legacy views allowed it
             if RANK[h[2]] >= BLOCK_AT and (worst is None or RANK[h[2]] > RANK[worst[2]]):
                 worst = h
         if worst is not None and RANK[worst[2]] >= BLOCK_AT:

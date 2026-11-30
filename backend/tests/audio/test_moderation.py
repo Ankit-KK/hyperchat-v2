@@ -44,7 +44,7 @@ def test_golden_changes_are_reviewed():
         name, content, streamer, allowed, invalid, severity, category, rule_id, _, _ = CASES[c["case"]]
         assert c["decision"] != [allowed, invalid, severity, category, rule_id]
         if c["decision"][0] and not allowed:  # never blocked -> allowed, except the lone-letter kkk false match
-            assert c["reason"] == "lone_k" and rule_id == "hate.term.5"
+            assert c["reason"] == "lone_letter" and rule_id == "hate.term.5"
 
 
 def test_normalization_parity_with_legacy():

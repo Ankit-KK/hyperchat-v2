@@ -1,9 +1,9 @@
 {
- "_about": "Reviewed changes of the legacy golden decisions under mod-2.0.0 (PR: checkout moderation). Every other case must still match moderation_golden.json exactly.",
+ "_about": "Reviewed changes of the legacy golden decisions under mod-2.0.0 (checkout moderation PR). Every other case must still match moderation_golden.json exactly.",
  "reasons": {
-  "compound": "term inside a longer word: the term is now flagged substring (5+ letters) or compound edge (4 letters)",
+  "compound": "term inside a longer word: every blocking term is now a compound term (6+ letters anywhere, 4-5 letters at the start or end of a word next to 3+ more letters)",
   "spelled": "spelled out letter by letter: the joined view now checks every blocking term and blocking phrase",
-  "lone_k": "legacy matched a lone letter k (or x) against kkk (xxx); single letters no longer match a squeezed term",
+  "lone_letter": "legacy matched a lone letter k (or x) against kkk (xxx); a single letter no longer matches a squeezed term. The words were LOW_RISK (allowed) when written normally",
   "rule_id": "still blocked; a more specific term now matches first"
  },
  "changes": [
@@ -16,7 +16,18 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
+  },
+  {
+   "case": 266,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.nword.9"
+   ],
+   "reason": "rule_id"
   },
   {
    "case": 329,
@@ -28,6 +39,61 @@
     "rac.nword.17"
    ],
    "reason": "compound"
+  },
+  {
+   "case": 337,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.nword.17"
+   ],
+   "reason": "rule_id"
+  },
+  {
+   "case": 345,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.nword.19"
+   ],
+   "reason": "rule_id"
+  },
+  {
+   "case": 361,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.nword.19"
+   ],
+   "reason": "rule_id"
+  },
+  {
+   "case": 401,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.nword.1"
+   ],
+   "reason": "rule_id"
+  },
+  {
+   "case": 409,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.nword.8"
+   ],
+   "reason": "rule_id"
   },
   {
    "case": 416,
@@ -69,7 +135,7 @@
     false,
     "CRITICAL",
     "racial",
-    "rac.slur.3"
+    "rac.slur.2"
    ],
    "reason": "compound"
   },
@@ -91,7 +157,7 @@
     false,
     "CRITICAL",
     "racial",
-    "rac.slur.5"
+    "rac.slur.4"
    ],
    "reason": "compound"
   },
@@ -113,7 +179,7 @@
     false,
     "CRITICAL",
     "racial",
-    "rac.slur.7"
+    "rac.slur.6"
    ],
    "reason": "compound"
   },
@@ -201,7 +267,7 @@
     false,
     "CRITICAL",
     "racial",
-    "rac.slur.15"
+    "rac.slur.14"
    ],
    "reason": "compound"
   },
@@ -421,7 +487,7 @@
     false,
     "HIGH_RISK",
     "ethnic",
-    "eth.slur.3"
+    "eth.slur.2"
    ],
    "reason": "compound"
   },
@@ -520,7 +586,7 @@
     false,
     "HIGH_RISK",
     "ethnic",
-    "eth.slur.5"
+    "eth.slur.6"
    ],
    "reason": "compound"
   },
@@ -1103,7 +1169,7 @@
     false,
     "HIGH_RISK",
     "religious",
-    "rel.slur.12"
+    "rel.slur.13"
    ],
    "reason": "compound"
   },
@@ -1193,7 +1259,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 902,
@@ -1204,7 +1270,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 909,
@@ -1215,7 +1281,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 910,
@@ -1226,7 +1292,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 917,
@@ -1237,7 +1303,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 918,
@@ -1248,7 +1314,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 925,
@@ -1259,7 +1325,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 926,
@@ -1270,7 +1336,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1092,
@@ -1281,7 +1347,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1093,
@@ -1292,7 +1358,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1116,
@@ -1303,7 +1369,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1117,
@@ -1314,7 +1380,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1124,
@@ -1325,7 +1391,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1125,
@@ -1336,7 +1402,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1276,
@@ -1358,7 +1424,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1314,
@@ -1369,7 +1435,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1320,
@@ -1380,7 +1446,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1321,
@@ -1391,7 +1457,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1418,
@@ -1402,7 +1468,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1419,
@@ -1413,7 +1479,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1497,
@@ -1424,7 +1490,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1498,
@@ -1435,7 +1501,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1521,
@@ -1446,7 +1512,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1522,
@@ -1457,7 +1523,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 1632,
@@ -1466,7 +1532,7 @@
     false,
     "CRITICAL",
     "sexual_violence",
-    "sv.rape.1"
+    "sv.rape.0"
    ],
    "reason": "rule_id"
   },
@@ -1477,7 +1543,7 @@
     false,
     "CRITICAL",
     "sexual_violence",
-    "sv.rape.2"
+    "sv.rape.0"
    ],
    "reason": "rule_id"
   },
@@ -1521,7 +1587,7 @@
     false,
     "CRITICAL",
     "sexual_violence",
-    "sv.rape.6"
+    "sv.rape.0"
    ],
    "reason": "rule_id"
   },
@@ -1565,7 +1631,7 @@
     false,
     "CRITICAL",
     "sexual_violence",
-    "sv.rape.10"
+    "sv.rape.8"
    ],
    "reason": "rule_id"
   },
@@ -1620,7 +1686,7 @@
     false,
     "CRITICAL",
     "sexual_violence",
-    "sv.rape.1"
+    "sv.rape.16"
    ],
    "reason": "compound"
   },
@@ -1675,7 +1741,7 @@
     false,
     "CRITICAL",
     "sexual_violence",
-    "sv.rape.22"
+    "sv.rape.0"
    ],
    "reason": "compound"
   },
@@ -1741,7 +1807,7 @@
     false,
     "CRITICAL",
     "child_safety",
-    "cs.term.1"
+    "cs.term.0"
    ],
    "reason": "compound"
   },
@@ -1774,7 +1840,7 @@
     false,
     "CRITICAL",
     "child_safety",
-    "cs.term.4"
+    "cs.term.3"
    ],
    "reason": "compound"
   },
@@ -1796,7 +1862,7 @@
     false,
     "CRITICAL",
     "child_safety",
-    "cs.term.6"
+    "cs.term.3"
    ],
    "reason": "compound"
   },
@@ -2051,7 +2117,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2059,
@@ -2062,7 +2128,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2090,
@@ -2073,7 +2139,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2091,
@@ -2084,7 +2150,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2106,
@@ -2095,7 +2161,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2107,
@@ -2106,7 +2172,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2114,
@@ -2117,7 +2183,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2115,
@@ -2128,7 +2194,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2122,
@@ -2139,7 +2205,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2123,
@@ -2150,7 +2216,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2130,
@@ -2161,7 +2227,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2131,
@@ -2172,7 +2238,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2146,
@@ -2183,7 +2249,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2147,
@@ -2194,7 +2260,7 @@
     null,
     null
    ],
-   "reason": "lone_k"
+   "reason": "lone_letter"
   },
   {
    "case": 2159,

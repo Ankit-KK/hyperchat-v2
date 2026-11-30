@@ -44,7 +44,7 @@ def main(path: str) -> None:
            "_license": "Derived from Unicode data. Copyright Unicode, Inc. See https://www.unicode.org/license.txt",
            "_generator": "backend/scripts/gen_confusables.py",
            "map": dict(sorted(table.items()))}
-    OUT.write_text(json.dumps(out, ensure_ascii=False, indent=0) + "\n", encoding="utf-8")
+    OUT.write_text(json.dumps(out, ensure_ascii=False, indent=0) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {len(table)} entries to {OUT}")
 
 

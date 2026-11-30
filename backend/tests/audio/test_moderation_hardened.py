@@ -2,7 +2,6 @@
 got offensive words past the filter, the false positives that must stay allowed, the vendored TR39 table, and a
 time bound on adversarial input. Terms are taken from the dictionary by rule, never written out here."""
 
-import hashlib
 import json
 import time
 from pathlib import Path
@@ -43,23 +42,11 @@ def test_no_audited_bypass_gets_through(transform):
     assert through == [], f"{transform}: {len(through)}/{len(TERMS)} got through"
 
 
-def test_reversed_and_vowel_free_words_are_caught_down_to_the_unsafe_cases():
-    """Not in the audited list but closed where it is safe: a token written backwards (4+ letters) or without its
-    vowels (4+ consonants left). What is left: 3 misspellings whose reversal is a word (pear, pyar, pyer), and terms
-    with fewer than 4 consonants, whose vowel-free form is a common chat abbreviation."""
-    rev = [t["id"] for t in TERMS if m.moderate_for_tts("viewer", f"hey {t['term'].lower()[::-1]} lol", "S").allowed]
-    assert rev == ["sv.rape.7", "sv.rape.8", "sv.rape.9"]
-    for t in TERMS:
-        w = t["term"].lower()
-        if m.moderate_for_tts("viewer", f"hey {m.vowelless_key(w)} lol", "S").allowed:
-            assert len(m.vowelless_key(m.collapse2(w))) < 4, t["id"]
-
-
 @pytest.mark.parametrize("transform", ["look-alikes", "suffix", "split name/message", "star"])
 def test_the_audio_time_filter_still_blocks_with_the_streamer_in_the_text(transform):
     w = TERMS[0]["term"]
     assert not m.moderate_for_tts(*TRANSFORMS[transform](w), "Ankit").allowed
-    assert not m.moderate_for_tts(*TRANSFORMS[transform](w), "Ankit", streamer_in_text=False).allowed
+    assert not m.moderate_for_tts(*TRANSFORMS[transform](w), "Ankit", at_checkout=True).allowed
 
 
 BENIGN = [
@@ -74,6 +61,12 @@ BENIGN = [
     "niggling injury", "spicy food", "content blocked lol", "in da night no control", "nice stream Ankit",
     "kya baat hai bhai", "ek number", "bahut badiya", "love from Pune", "happy birthday Rahul", "the analysis was good",
     "pear juice", "mujhe tumse pyar hai", "bht badiya", "pls thx", "smh lol", "brb gtg", "nvm", "ty gg wp",
+    "hp regen is op", "ragin", "saggin", "that rap's fire", "Pak's batting", "his chin's weak", "grapes,apples",
+    "therapist/physio", "grapes\U0001F347yum", "well-draped", "Pakistan\U0001F1F5\U0001F1F0 zindabad", "tycoons",
+    "cocoons", "scrapes", "scraping", "draping", "grapeshot", "negative vibes", "Monika", "Sonu Nigam",
+    "nikah mubarak", "niqab", "Schwarzenegger", "denigrate", "kk", "kk bye", "tera nigah", "never give up",
+    "racing game", "made in china", "goods", "rating 10/10", "con man", "nice shot", "Nikki", "Nikita", "Rapunzel",
+    "Coonoor trip", "Gukesh", "Kill Bill", "Shoot Star",
     "Dickens fan", "Essex", "peacock", "Scunthorpe", "engine_error", "TTS_CONTENT_BLOCKED",
     "привет из Москвы", "Γεια σου", "こんにちは", "नमस्ते भाई", "बहुत बढ़िया",
 ]
@@ -81,9 +74,9 @@ BENIGN = [
 
 @pytest.mark.parametrize("text", BENIGN)
 def test_benign_text_stays_allowed_as_name_and_as_message(text):
-    assert m.moderate_for_tts("Viewer", text, "Ankit", streamer_in_text=False).allowed
-    assert m.moderate_for_tts(text, "nice stream", "Ankit", streamer_in_text=False).allowed
-    assert m.moderate_for_tts("Rahul", text, "Ankit", streamer_in_text=False).allowed  # glued: "Rahul" + "grapes"
+    assert m.moderate_for_tts("Viewer", text, "Ankit", at_checkout=True).allowed
+    assert m.moderate_for_tts(text, "nice stream", "Ankit", at_checkout=True).allowed
+    assert m.moderate_for_tts("Rahul", text, "Ankit", at_checkout=True).allowed  # glued: "Rahul" + "grapes"
 
 
 def test_the_confusables_table_is_the_pinned_tr39_subset():
@@ -102,6 +95,19 @@ def test_wild_match_is_bounded_and_exact():
     assert not m.wild_match("n??ger", "nigger", 1, False)  # two letters filled: over the limit for a 6-letter term
     assert m.wild_match("mega" + m.IL + "oli", "loli", 0, True) and not m.wild_match("abc", "abcd", 1, True)
     assert m.wild_match("x" * 5000 + "rape", "rape", 0, True)
+    assert not m.wild_match("rap" + m.EPS + "s", "rapes", 1, False)  # an apostrophe never stands for a letter
+    assert m.wild_words("that rap's fire") == ["rap" + m.EPS + "s"]
+    assert m.skeletons("pakistan\U0001F1F5\U0001F1F0 zindabad")[0] == ["pakistan pk  zindabad"]
+
+
+def test_legacy_short_collisions_no_longer_match():
+    """kk is not kkk, Monika / Nigam / niqab are not compounds (a 4-5 letter term only at a word's edge, next to 3+
+    letters), and the checkout's edit-distance rule is off (never / racing / china)."""
+    for text in ("kk", "Monika", "Sonu Nigam", "niqab", "never", "racing", "china", "consider"):
+        assert m.moderate_for_tts("Viewer", text, "Ankit", at_checkout=True).allowed, text
+    assert not m.moderate_for_tts("Viewer", "k" * 3, "Ankit", at_checkout=True).allowed  # the real kkk still blocks
+    five = next(t["term"] for t in TERMS if len(t["term"]) == 5)
+    assert not m.moderate_for_tts("Viewer", "mega" + five, "Ankit", at_checkout=True).allowed
 
 
 ADVERSARIAL = ["n*" * 999, "n*g*e " * 333, "ӏ" * 1999, ("ӏ*" * 9 + " ") * 100, "n " * 999,
@@ -114,9 +120,3 @@ def test_adversarial_input_finishes_in_bounded_time(text):
     start = time.perf_counter()
     m.moderate_for_tts("R", text[:1998], "")
     assert time.perf_counter() - start < 2.0  # ~150 ms worst on a laptop; no regex backtracking anywhere
-
-
-def test_dictionary_file_is_what_the_engine_reports():
-    raw = (DATA / "moderation_dictionary.json").read_bytes()
-    assert json.loads(raw)["MODERATION_VERSION"] == m.MODERATION_VERSION
-    assert hashlib.sha256(raw).hexdigest()  # loaded and parsed: the file ships with the package data

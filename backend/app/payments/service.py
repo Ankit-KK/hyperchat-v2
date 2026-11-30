@@ -172,7 +172,7 @@ class PaymentService:
         name, text = decode_html_entities(name), decode_html_entities(text) if text else None
         checks = [(name, None)] + ([(None, text), (name, text)] if text else [])
         for donor, content in checks:
-            decision = moderate_for_tts(donor, content, streamer, streamer_in_text=False)
+            decision = moderate_for_tts(donor, content, streamer, at_checkout=True)
             if not decision.allowed:
                 failed = decision.invalid or decision.category == "engine_error"
                 security_event("payment_rejected", reason="content_check_failed" if failed else "content_blocked",

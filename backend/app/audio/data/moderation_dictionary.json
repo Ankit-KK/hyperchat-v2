@@ -145,8 +145,7 @@
    "category": "racial",
    "severity": "CRITICAL",
    "highRisk": true,
-   "substring": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "rac.nword.18",
@@ -250,7 +249,7 @@
    "category": "racial",
    "severity": "CRITICAL",
    "highRisk": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "rac.slur.3",
@@ -266,7 +265,7 @@
    "category": "racial",
    "severity": "CRITICAL",
    "highRisk": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "rac.slur.5",
@@ -282,7 +281,7 @@
    "category": "racial",
    "severity": "CRITICAL",
    "highRisk": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "rac.slur.7",
@@ -346,7 +345,7 @@
    "category": "racial",
    "severity": "CRITICAL",
    "highRisk": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "rac.slur.15",
@@ -439,7 +438,7 @@
    "term": "paki",
    "category": "ethnic",
    "severity": "HIGH_RISK",
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "eth.slur.3",
@@ -1285,7 +1284,7 @@
    "category": "sexual_violence",
    "severity": "CRITICAL",
    "highRisk": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "sv.rape.1",
@@ -1341,7 +1340,7 @@
    "category": "sexual_violence",
    "severity": "CRITICAL",
    "highRisk": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "sv.rape.8",
@@ -1349,7 +1348,7 @@
    "category": "sexual_violence",
    "severity": "CRITICAL",
    "highRisk": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "sv.rape.9",
@@ -1357,7 +1356,7 @@
    "category": "sexual_violence",
    "severity": "CRITICAL",
    "highRisk": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "sv.rape.10",
@@ -1373,7 +1372,7 @@
    "category": "sexual_violence",
    "severity": "CRITICAL",
    "highRisk": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "sv.rape.12",
@@ -1497,7 +1496,7 @@
    "category": "child_safety",
    "severity": "CRITICAL",
    "highRisk": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "cs.term.1",
@@ -1521,7 +1520,7 @@
    "category": "child_safety",
    "severity": "CRITICAL",
    "highRisk": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "cs.term.4",
@@ -1591,7 +1590,7 @@
    "category": "child_safety",
    "severity": "CRITICAL",
    "highRisk": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "thr.term.0",
@@ -1634,7 +1633,7 @@
    "category": "hate",
    "severity": "CRITICAL",
    "highRisk": true,
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "hate.term.3",
@@ -1816,7 +1815,7 @@
    "term": "fags",
    "category": "hate",
    "severity": "MEDIUM_RISK",
-   "compound": "edge"
+   "substring": true
   },
   {
    "id": "har.slur.5",
@@ -2225,7 +2224,31 @@
   "crapped",
   "pear",
   "pyar",
-  "pyer"
+  "pyer",
+  "con",
+  "cons",
+  "conn",
+  "negative",
+  "negatives",
+  "negatively",
+  "negativity",
+  "negate",
+  "negated",
+  "negates",
+  "negation",
+  "mule",
+  "mules",
+  "retardation",
+  "lolitas",
+  "schwarzenegger",
+  "nigah",
+  "nigahen",
+  "nigahein",
+  "nigaah",
+  "nigahon",
+  "scraping",
+  "draping",
+  "scrapings"
  ],
  "THREAT_VERBS": [
   "kill",
