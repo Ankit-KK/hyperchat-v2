@@ -91,7 +91,7 @@ class PaymentService:
                  client: RazorpayClient, health: AccountHealth, library: HypersoundLibrary,
                  store: ObjectStore | None, limiter, alerts, now_ms=None, db_shadow: bool = False) -> None:
         self.public, self.repo, self.accounts, self.client, self.health = public, repo, accounts, client, health
-        self.alerts = alerts  # app.alerts.Alerts: captured-without-donation operator alerts
+        self.alerts = alerts  # app.alerts.Alerts: the shadow comparison's divergence alerts (0053: the definer writes refund alerts)
         self.library, self.store, self.limiter = library, store, limiter
         self._now_ms = now_ms or (lambda: int(time.time() * 1000))
         self.db_shadow = db_shadow  # migration 0052 shadow comparison (app.payments.shadow); off by default
@@ -352,8 +352,7 @@ class PaymentService:
         if not isinstance(payload, dict):
             raise ApiError(400, "Malformed payload", "webhook_malformed")
         moderation = await self._capture_hint(payload, signers)
-        result = await self.repo.receive(body, signature, event_id, received_at, moderation,
-                                         on_capture=self._captured_without_donation)
+        result = await self.repo.receive(body, signature, event_id, received_at, moderation)
         return self._answer(result)
 
     async def _capture_hint(self, payload: dict, signers: list[str]) -> dict:
@@ -415,30 +414,13 @@ class PaymentService:
                 and result.get("paid_with") != result.get("provider_payment_id"):
             # G3: a second captured payment for one paid donation: nothing changes, logged for investigation
             security_event("payment_duplicate_capture", order_id=result.get("order_id"), account=account)
+        if result.get("alerted"):
+            # the definer recorded the one refund alert for this payment (an order V2 has no donation for, an imported
+            # one, or a mismatched capture): money moved and nothing was credited
+            security_event("payment_without_donation", order_id=result.get("provider_order_id"), account=account,
+                           payment_id=result.get("provider_payment_id"), imported=result.get("imported") is True)
         if result.get("integrity"):
             security_event("payment_integrity_mismatch" if outcome == "integrity_mismatch" else
                            "payment_integrity_event", reason=f"{result.get('event_type')}:{result.get('match_type')}",
                            status=result.get("evidence_status"), order_id=result.get("order_id"), account=account)
         return {"status": code}
-
-    async def _captured_without_donation(self, result: dict) -> None:
-        """Razorpay captured (auto-capture: also a late-approved UPI / bank payment) or authorized money on an order
-        V2 has no donation for: a stale legacy order created before the cutover freeze (same Razorpay account), or
-        any unknown order; or (0053) a signed capture failed on a mismatch, so nothing was credited for money taken.
-        Nothing is applied; one operator alert per payment id says it must be refunded. Awaited
-        inside the receive transaction: a failure answers 502 and the event is not recorded, so Razorpay redelivers
-        instead of the alert being lost."""
-        imported = result.get("imported") is True
-        amount = result.get("amount_paise")
-        try:
-            new = await self.alerts.captured_without_donation(
-                payment_id=result["provider_payment_id"], order_id=result["provider_order_id"],
-                account=result["account"], event_type=result["event_type"],
-                amount_paise=int(amount) if isinstance(amount, int | float) and 0 <= amount < 2**63 else None,
-                currency=result.get("currency"), donation_id=result.get("donation_id"))  # imported, or mismatched
-        except Exception as exc:  # noqa: BLE001 - never lose it: Razorpay retries a 5xx
-            log.warning("captured-without-donation alert not recorded", extra={"error": type(exc).__name__})
-            raise ApiError(502, "Payment event could not be recorded", "alert_unavailable") from None
-        if new:
-            security_event("payment_without_donation", order_id=result["provider_order_id"],
-                           account=result["account"], payment_id=result["provider_payment_id"], imported=imported)

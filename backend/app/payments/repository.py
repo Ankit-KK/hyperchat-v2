@@ -7,8 +7,8 @@
 
 Completion (migration 0053, SEC-02): only public.razorpay_webhook_receive marks a donation paid, from the signed raw
 webhook verified inside PostgreSQL. receive() calls it in ONE transaction with what the definer leaves to the API: the
-realtime events and jobs of a completion, PAY-15's accounting settle and (for a capture on an order V2 has no donation
-for) the operator alert. Either all of it commits or none of it does. The donations guard refuses a runtime role's
+realtime events and jobs of a completion and PAY-15's accounting settle (the definer writes the refund alert for a
+capture it cannot credit itself). Either all of it commits or none of it does. The donations guard refuses a runtime role's
 own write to 'success', so confirm and the status poll only read.
 """
 
@@ -176,10 +176,9 @@ class PaymentRepository:
         """, (donation_id,))
 
     async def receive(self, body: bytes, signature: str | None, event_id: str | None, received_at: datetime,
-                      moderation: dict, on_capture=None) -> dict:
-        """One signed webhook through public.razorpay_webhook_receive and its follow-ups, in one transaction.
-        on_capture(result): awaited before commit for money captured on an order V2 has no donation for (the operator
-        alert); if it raises, nothing commits and Razorpay redelivers."""
+                      moderation: dict) -> dict:
+        """One signed webhook through public.razorpay_webhook_receive and its follow-ups, in one transaction. A capture
+        nothing can be credited for gets its refund alert from the definer itself (once per payment id)."""
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("SELECT public.razorpay_webhook_receive(%s, %s, %s, %s, %s) AS r",
                               (body, signature, event_id, received_at, Jsonb(moderation)))
@@ -189,8 +188,6 @@ class PaymentRepository:
                 await self._completed(cur, donation_id, streamer_id, result)
             elif result.get("integrity") and donation_id is not None:
                 await self._settle_accounting(cur, donation_id)  # evidence: today's in-transaction settle
-            if result.get("captured_without_donation") and on_capture is not None:
-                await on_capture(result)
             return result
 
     async def _completed(self, cur, donation_id: str, streamer_id: str, result: dict) -> None:

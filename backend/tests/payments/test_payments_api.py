@@ -134,12 +134,10 @@ class FakePaymentRepo:
                 "streamer_slug": "creator-a", "text_approval_required": False, "voice_approval_required": True,
                 "media_approval_required": True}
 
-    async def receive(self, body, signature, event_id, received_at, moderation, on_capture=None):
-        """The receive definer, scripted (its SQL runs in test_payments_db): the follow-up hook runs before commit."""
+    async def receive(self, body, signature, event_id, received_at, moderation):
+        """The receive definer, scripted (its SQL, the refund alert included, runs in test_payments_db)."""
         self.received.append((event_id, moderation))
         result = dict(self.results.pop(0)) if self.results else {"result": "ignored", "outcome": "ignored"}
-        if result.get("captured_without_donation") and on_capture is not None:
-            await on_capture(result)
         self.events.append((event_id, result.get("outcome")))
         return result
 
@@ -1136,29 +1134,20 @@ def capture_result(**kw) -> dict:
             "event_type": "payment.captured", "amount_paise": 25000, "currency": "INR", **kw}
 
 
-def test_money_captured_on_an_unknown_order_is_alerted_once_never_applied(client, world):
-    """The definer flags a capture (or authorization) on an order V2 has no donation for; the API records ONE refund
-    alert per payment id, inside the receive transaction."""
+def test_money_captured_on_an_unknown_order_is_alerted_by_the_definer_never_by_the_api(client, world, caplog):
+    """0053 (P5 / coordinator): the receive definer writes the one refund alert per payment id in its own
+    transaction; the API never writes it (no runtime path can forge one) and only logs payment_without_donation for
+    the call that recorded it. The rows themselves are checked in test_payments_db."""
     secret = world.secret("PRIMARY_WEBHOOK_SECRET")
-    world.repo.results = [capture_result(), capture_result(), {"result": "unknown_order", "outcome": "unknown_order"}]
+    world.repo.results = [capture_result(alerted=True), capture_result(alerted=False),
+                          {"result": "unknown_order", "outcome": "unknown_order"}]
     for n in range(3):
-        raw = webhook_body("payment.captured", "order_LEGACYlate1", "pay_TESTlate1", 25000)
+        raw = webhook_body("payment.captured", "order_LEGACYlate1", "pay_TESTlate1", 25000, created_at=n)
         assert post_webhook(client, raw, secret, event_id=f"authtest-late-{n}").json() == {"status": "unknown_order"}
-    assert world.alerts.captures == [{"payment_id": "pay_TESTlate1", "order_id": "order_LEGACYlate1",
-                                      "account": "primary", "event_type": "payment.captured",
-                                      "amount_paise": 25000, "currency": "INR", "donation_id": None}]
-    assert world.razorpay.count("fetch_payment") == 0
-
-
-def test_an_alert_that_cannot_be_recorded_answers_502_so_razorpay_redelivers(client, world):
-    world.alerts.fail = True
-    world.repo.results = [capture_result(), capture_result()]
-    raw = webhook_body("payment.captured", "order_LEGACYlate3", "pay_TESTlate3", 10000)
-    r = post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"), event_id="authtest-late-x")
-    assert r.status_code == 502 and world.repo.events == []  # rolled back with the receive: the redelivery counts
-    world.alerts.fail = False
-    r = post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"), event_id="authtest-late-x")
-    assert r.json() == {"status": "unknown_order"} and len(world.alerts.captures) == 1
+    assert world.alerts.captures == [] and world.razorpay.count("fetch_payment") == 0
+    logged = [getattr(r, "order_id", None) for r in caplog.records
+              if r.getMessage() == "payment_without_donation"]
+    assert logged == ["order_LEGACYlate1"]  # once: only the call that recorded the alert
 
 
 def duplicate_events(caplog) -> list[str]:

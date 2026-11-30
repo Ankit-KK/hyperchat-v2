@@ -70,8 +70,11 @@ Coordinator conditions (2026-11-30):
   the named list COMPLETION_DEFINERS (a future provider's path is one more entry). database/tests pins the inventory:
   every other donations-writing definer touches no status, payment id or status hash, and deletes nothing.
 * app_check must be one of the four mismatch codes; any other value stops the call (invalid_parameter_value).
-* A signed payment.captured that ends failed on a mismatch also sets captured_without_donation: money was captured,
-  so the API raises the captured-without-donation (refund) alert.
+* A signed payment.captured that ends failed on a mismatch also sets captured_without_donation: money was captured.
+* The captured-without-donation (refund) alert is written by the definer itself, as the owner, in the receive
+  transaction (once per payment id, under app.alerts' advisory key), for an unknown or imported order and for a
+  mismatched capture. No runtime path writes it any more (0054 drops it from the runtime alert writer), so a stolen
+  credential cannot forge refund alerts.
 * A recovery refused as evidence_present raises a payment_recovery_refused operator alert (a code: manual review),
   because the SEC-06 monitor will keep flagging that payment.
 
@@ -232,6 +235,7 @@ RECEIVE_SQL = f"""
         v_result text; v_event uuid; v_event_donation uuid; v_auto boolean := false; v_vaani boolean := false;
         v_check text; v_p jsonb; v_match text := 'none'; v_ok boolean; v_status text; v_amount numeric;
         v_currency text; v_capture boolean := false; v_integrity boolean := false; v_paid_with text;
+        v_alerted boolean := false;
     BEGIN
         IF p_raw IS NULL OR pg_catalog.octet_length(p_raw) > 65536 THEN  -- service.WEBHOOK_MAX_BYTES
             RETURN pg_catalog.jsonb_build_object('result', 'malformed');
@@ -401,6 +405,25 @@ RECEIVE_SQL = f"""
             IF v_event IS NULL THEN
                 RAISE EXCEPTION 'duplicate webhook event' USING ERRCODE = '{DUPLICATE}';
             END IF;
+            IF v_capture THEN
+                -- the refund alert, as the owner in THIS transaction (P5 / coordinator: no runtime path writes it):
+                -- once per payment id, under app.alerts' own advisory key, so a redelivery adds nothing
+                PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+                    'hyperchat:captured-without-donation:' || v_payment, 0));
+                IF NOT EXISTS (SELECT 1 FROM public.system_alerts a WHERE a.context->>'kind' = 'captured_without_donation'
+                               AND a.context->>'payment_id' = v_payment) THEN
+                    INSERT INTO public.system_alerts (source, severity, message, context)
+                    VALUES ('payments', 'critical', 'refund_required', pg_catalog.jsonb_strip_nulls(
+                        pg_catalog.jsonb_build_object('kind', 'captured_without_donation', 'payment_id', v_payment,
+                            'order_id', v_order, 'account', v_account, 'event_type', pg_catalog.left(v_type, 64),
+                            'amount_paise', CASE WHEN {_int(f"{_E} -> 'amount'")} >= 0
+                                                 THEN {_int(f"{_E} -> 'amount'")} END,
+                            'currency', CASE WHEN {_str(f"{_E} -> 'currency'")} ~ '^[A-Z]{{3}}$'
+                                             THEN {_str(f"{_E} -> 'currency'")} END,
+                            'donation_id', v_event_donation::text)));
+                    v_alerted := true;
+                END IF;
+            END IF;
             IF v_integrity THEN
                 INSERT INTO public.payment_integrity_events (webhook_event_id, donation_id, match_type, account, kind,
                     event_type, provider_ref, provider_payment_id, provider_order_id, phase, status, amount_paise,
@@ -425,7 +448,7 @@ RECEIVE_SQL = f"""
             'auto', v_auto, 'vaani', v_vaani, 'paid_with', v_paid_with,
             'integrity', v_integrity, 'match_type', CASE WHEN v_integrity THEN v_match END,
             'evidence_status', CASE WHEN v_integrity THEN v_p ->> 'status' END,
-            'captured_without_donation', v_capture,
+            'captured_without_donation', v_capture, 'alerted', v_alerted,
             'amount_paise', CASE WHEN v_capture THEN {_int(f"{_E} -> 'amount'")} END,
             'currency', CASE WHEN v_capture AND {_str(f"{_E} -> 'currency'")} ~ '^[A-Z]{{3}}$'
                              THEN {_str(f"{_E} -> 'currency'")} END));
