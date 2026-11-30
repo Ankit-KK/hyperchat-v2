@@ -3,8 +3,8 @@
 Reads the same environment as the API (EnvironmentFile), connects as the same DML-only role (hyperchat_app,
 D6; the automatic invitations also open hyperchat_lifecycle, migration 0038) and processes donation_audio and voice_transcription jobs with HYPERCHAT_WORKER_CONCURRENCY slots.
 Next to them, one loop publishes the realtime outbox to Pusher (Phase 9, app.realtime.publisher); while
-HYPERCHAT_REALTIME_ENABLED is false it only marks events 'skipped'. A third loop records payment-hold alerts and
-delivers operator alerts to Discord (app.alerts, docs/alerting.md); failed jobs are recorded as alerts too.
+HYPERCHAT_REALTIME_ENABLED is false it only marks events 'skipped'. A third loop records payment-hold alerts (app.alerts,
+docs/alerting.md; delivery is app.alert_delivery under its own role, migration 0054); failed jobs are recorded too.
 With HYPERCHAT_AUTO_INVITE_ENABLED=true and the `onboarding` email category active, a fourth loop invites
 approved creator applicants (app.onboarding.auto_invite, docs/onboarding.md). With the lifecycle role configured, a
 fifth loop activates creators that meet every onboarding condition, only while the database's operator switch is on
@@ -30,7 +30,7 @@ from app.audio.providers import ElevenLabsProvider, MiniMaxProvider, SarvamProvi
 from app.audio.repository import AudioRepository
 from app.audio.silence import ensure_silence
 from app.bots.clients import DiscordClient, TelegramClient
-from app.bots.notify import ModeratorNotifyHandler, allowed
+from app.bots.notify import ModeratorNotifyHandler
 from app.auth.email import sender_from_settings
 from app.bots.repository import BotRepository
 from app.core.config import Settings, get_settings
@@ -115,16 +115,10 @@ def build_auto_activator(settings: Settings, connection_factory) -> AutoActivato
 
 
 def build_notifier(settings: Settings, connection_factory) -> AlertNotifier:
-    """Operator alerts (docs/alerting.md): delivered only with a channel and the Discord bot token; outside production
-    only to a channel on HYPERCHAT_BOT_RECIPIENT_ALLOWLIST (D13). Otherwise they are recorded only."""
-    channel, token = settings.alert_discord_channel_id, settings.discord_bot_token
-    token = token.get_secret_value().strip() if token is not None else ""
-    if channel and not allowed(settings.bot_recipients, channel):
-        log.warning("alert channel not allow-listed: alerts are recorded only", extra={"reason": "not_allowlisted"})
-        channel = None
-    discord = DiscordClient(token) if channel and token else None
-    return AlertNotifier(Alerts(connection_factory), discord=discord, channel_id=channel, app_env=settings.app_env,
-                         interval=settings.alert_poll_seconds)
+    """Operator alerts (docs/alerting.md): the worker records payment-hold alerts only. Delivery is app.alert_delivery,
+    under its own database role (migration 0054): this role cannot mark an alert delivered."""
+    return AlertNotifier(Alerts(connection_factory), discord=None, channel_id=None, app_env=settings.app_env,
+                         interval=settings.alert_poll_seconds, scan=True)
 
 
 def build_rates_updater(settings: Settings, connection_factory) -> RatesUpdater | None:

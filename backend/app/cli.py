@@ -130,7 +130,8 @@ async def enqueue_donation_audio(settings: Settings, donation_id: str) -> int:
             return 1
         job_id = await enqueue(cur, "donation_audio", donation_id, {"donation_id": donation_id})
     if job_id is None:
-        print(f"An audio job for donation {donation_id} is already queued or running.")
+        print(f"No audio job queued for donation {donation_id}: one is already queued or running, or the donation "
+              "is not paid and approved, or it already has generated audio.")
     else:
         security_event("audio_job_enqueued", level=20, reason="cli")
         print(f"Queued audio job {job_id} for donation {donation_id} (database label: {settings.db_label}).")

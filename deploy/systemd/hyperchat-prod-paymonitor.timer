@@ -1,0 +1,11 @@
+[Unit]
+Description=HyperChat v2 payment monitor every 5 minutes - PRODUCTION (SEC-06; payment_launch_readiness wants a run within 15)
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+AccuracySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

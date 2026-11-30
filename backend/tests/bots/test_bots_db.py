@@ -35,7 +35,7 @@ from app.jobs.runner import Worker
 from app.payments.repository import PaymentRepository
 from tests.integration import webhook_complete
 from app.security.pg_stores import PostgresNonceStore
-from tests.integration import CaptureSender, FakeGoogle, LogCapture, db, make_donation, make_streamer, requires_db, \
+from tests.integration import CaptureSender, FakeGoogle, LogCapture, db, fixture_db, make_donation, make_streamer, requires_db, \
     update_streamer
 from tests.jobs.test_jobs_db import factory, run
 
@@ -171,7 +171,7 @@ def test_historical_backlog_is_never_sent(clean):
     sid = creator("authtest-p11-backlog", text_approval_required=True)
     add_moderator(sid, telegram=TG_MOD)
     old = make_donation(sid, 100, payment="success", moderation="pending", message=MESSAGE)
-    with db() as conn:  # a paid, never-notified donation from before Phase 11 (2 days old)
+    with fixture_db() as conn:  # a paid, never-notified donation from before Phase 11 (2 days old)
         conn.execute("UPDATE public.donations SET created_at = now() - interval '2 days' WHERE id = %s", (old,))
     platforms = Platforms()
     work(platforms.handler(), old, rounds=3)  # nothing scans mod_notified = false: no job exists for it

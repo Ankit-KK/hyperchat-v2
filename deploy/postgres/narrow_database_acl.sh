@@ -15,7 +15,7 @@
 set -euo pipefail
 
 PORT="${1:-}"; DB="${2:-}"; MODE="${3:-check}"
-RUNTIME="hyperchat_app hyperchat_worker hyperchat_auth hyperchat_lifecycle hyperchat_readonly hyperchat_stepup"
+RUNTIME="hyperchat_app hyperchat_worker hyperchat_auth hyperchat_lifecycle hyperchat_readonly hyperchat_stepup hyperchat_paymonitor hyperchat_alertdelivery"
 usage() { echo "usage: $0 <port> <database> [--apply-r2|--apply-r4]" >&2; exit 2; }
 [[ "$PORT" =~ ^[0-9]{4,5}$ && "$DB" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || usage
 case "$MODE" in check | --apply-r2 | --apply-r4) ;; *) usage ;; esac

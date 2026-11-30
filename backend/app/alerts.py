@@ -1,5 +1,10 @@
 """Operator failure alerts (docs/alerting.md): rows in public.system_alerts (migration 0005, columns used as they are),
-delivered to one Discord channel by a loop in the worker (python -m app.worker), like the realtime outbox publisher.
+delivered to one Discord channel by their own process (python -m app.alert_delivery, database role
+hyperchat_alertdelivery, migration 0054). The worker only records (the payment-hold scan below).
+
+Migration 0054: no runtime role writes the table. Rows are written by system_alert_record (kind, source and code
+checked, the capture kinds deduplicated, at most 60 per kind and hour), and only the delivery role can claim an alert
+or mark it delivered, so a stolen API / worker credential can neither forge, silence nor replay one.
 
   source       the subsystem that failed: 'worker' (a job exhausted its attempts) or 'payments' (an account on hold)
   severity     'error'
@@ -26,7 +31,6 @@ Delivery is at-least-once: a message sent whose notified_at write was lost is se
 
 import asyncio
 import logging
-import uuid
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -53,11 +57,19 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          "exchange_rates_moved",
          # app.payments.shadow (migration 0052, off by default): the database signer or integrity parser disagreed
          # with the API's for one webhook (reason codes and the event id only)
-         "payment_shadow_divergence")
+         "payment_shadow_divergence",
+         # migration 0054, written only by the database: an alert kind over its hourly rate (once per kind and hour);
+         # app.paymonitor (SEC-06): money Razorpay captured that HyperChat has not finalized past the threshold, and a
+         # monitor run that failed
+         "alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed",
+         # migration 0053 (P4), written inline by payment_recover_captured as the owner: a recovery and its refusal
+         "payment_recovered", "payment_recovery_refused")
+DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed", "payment_recovered",
+                 "payment_recovery_refused")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
-# One captured_without_donation alert per payment id, and one resolution: both writes serialize on this key.
-_CAPTURE_LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('hyperchat:captured-without-donation:' || %s, 0))"
+# record()'s kinds; the capture kinds have their own methods (one per payment id, a resolution only of an open one)
+RECORDED_KINDS = tuple(k for k in KINDS if k not in DB_ONLY_KINDS and k not in (CAPTURE_KIND, RESOLVED_KIND))
 _OPEN_CAPTURES = f"""
     SELECT a.id::text AS id, a.created_at, a.message AS code, a.context->>'payment_id' AS payment_id,
            a.context->>'order_id' AS order_id, a.context->>'account' AS account,
@@ -77,15 +89,20 @@ class Alerts:
     def __init__(self, connection_factory) -> None:
         self._conn = connection_factory
 
-    async def record(self, *, kind: str, source: str, code: str, **ids: str) -> str:
-        """One alert row; `ids` are entity ids (or short codes) and go into the context as they are, cut at 80 chars."""
-        assert kind in KINDS
-        alert_id = str(uuid.uuid4())
-        context = {"kind": kind, **{k: str(v)[:80] for k, v in ids.items() if v}}
+    async def _write(self, kind: str, source: str, code: str, context: dict) -> str | None:
+        """Migration 0054: no runtime role writes system_alerts; system_alert_record checks kind, source, code and
+        context, dedupes the capture kinds and rate-limits each kind. None: not recorded (duplicate or over the rate)."""
         async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
-            await cur.execute("INSERT INTO public.system_alerts (id, source, severity, message, context) "
-                              "VALUES (%s, %s, 'error', %s, %s)", (alert_id, source, reason_code(code), Jsonb(context)))
-        return alert_id
+            await cur.execute("SELECT public.system_alert_record(%s, %s, %s, %s)::text",
+                              (kind, source, code, Jsonb(context)))
+            row = await cur.fetchone()
+        return row[0] if not isinstance(row, dict) else next(iter(row.values()))
+
+    async def record(self, *, kind: str, source: str, code: str, **ids: str) -> str | None:
+        """One alert row; `ids` are entity ids (or short codes) and go into the context as they are, cut at 80 chars.
+        None when the kind is over its hourly rate (one alerts_rate_limited row says so)."""
+        assert kind in RECORDED_KINDS
+        return await self._write(kind, source, reason_code(code), {k: str(v)[:80] for k, v in ids.items() if v})
 
     async def captured_without_donation(self, *, payment_id: str, order_id: str, account: str, event_type: str,
                                         amount_paise: int | None, currency: str | None,
@@ -94,19 +111,22 @@ class Alerts:
         payment.authorized then payment.captured, adds nothing). True when this call recorded it. Unlike the other
         hooks this one RAISES on a database error: the webhook then answers 502 and Razorpay redelivers, so the alert
         is never lost (the event is recorded only after it)."""
-        context = {"kind": CAPTURE_KIND, "payment_id": payment_id, "order_id": order_id, "account": account,
-                   "event_type": event_type, "amount_paise": amount_paise, "currency": currency,
-                   "donation_id": donation_id}
+        context = {"payment_id": payment_id, "order_id": order_id, "account": account, "event_type": event_type,
+                   "amount_paise": amount_paise, "currency": currency, "donation_id": donation_id}
         context = {k: v for k, v in context.items() if v is not None}
-        async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
-            await cur.execute(_CAPTURE_LOCK, (payment_id,))
+        if await self._write(CAPTURE_KIND, "payments", "refund_required", context) is not None:
+            return True
+        if await self._has_capture(payment_id):
+            return False  # already recorded for this payment id
+        # not written and not recorded before: the kind is over its rate. Raise, so the webhook answers 502 and
+        # Razorpay redelivers: the capture is never lost.
+        raise RuntimeError("captured_without_donation not recorded (rate limit)")
+
+    async def _has_capture(self, payment_id: str) -> bool:
+        async with self._conn() as conn, conn.cursor() as cur:
             await cur.execute("SELECT EXISTS (SELECT 1 FROM public.system_alerts WHERE context->>'kind' = %s "
                               "AND context->>'payment_id' = %s)", (CAPTURE_KIND, payment_id))
-            if (await cur.fetchone())[0]:
-                return False
-            await cur.execute("INSERT INTO public.system_alerts (source, severity, message, context) "
-                              "VALUES ('payments', 'critical', 'refund_required', %s)", (Jsonb(context),))
-        return True
+            return (await cur.fetchone())[0]
 
     async def open_captures(self) -> list[dict]:
         """Captured-without-donation payments that no admin has marked resolved yet, oldest first."""
@@ -122,19 +142,16 @@ class Alerts:
         """An admin marks an open captured-without-donation payment resolved: one append-only resolution row (who,
         why, the Razorpay refund id when refunded), under the same per-payment lock. None: no open alert for it."""
         assert reason in RESOLVE_REASONS
-        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(_CAPTURE_LOCK, (payment_id,))
-            await cur.execute(_OPEN_CAPTURES + " AND a.context->>'payment_id' = %s", (payment_id,))
-            if await cur.fetchone() is None:
-                return None
-            context = {"kind": RESOLVED_KIND, "payment_id": payment_id, "reason": reason,
-                       "actor_user_id": actor_user_id, **({"refund_id": refund_id} if refund_id else {})}
-            await cur.execute("INSERT INTO public.system_alerts (source, severity, message, context) "
-                              "VALUES ('payments', 'info', %s, %s) RETURNING id::text AS id, created_at",
-                              (reason, Jsonb(context)))
-            row = await cur.fetchone()
-        return {"payment_id": payment_id, "reason": reason, "refund_id": refund_id, "resolution_id": row["id"],
-                "resolved_at": row["created_at"]}
+        context = {"payment_id": payment_id, "reason": reason, "actor_user_id": actor_user_id,
+                   **({"refund_id": refund_id} if refund_id else {})}
+        resolution_id = await self._write(RESOLVED_KIND, "payments", reason, context)  # None: no open capture
+        if resolution_id is None:
+            return None
+        async with self._conn() as conn, conn.cursor() as cur:
+            await cur.execute("SELECT created_at FROM public.system_alerts WHERE id = %s", (resolution_id,))
+            resolved_at = (await cur.fetchone())[0]
+        return {"payment_id": payment_id, "reason": reason, "refund_id": refund_id, "resolution_id": resolution_id,
+                "resolved_at": resolved_at}
 
     async def job_failed(self, job, reason: str) -> None:
         """Worker hook (app.jobs.runner on_failure): a job finished 'failed' (attempts exhausted or a permanent error)."""
@@ -169,17 +186,12 @@ class Alerts:
 
     async def deliver_one(self, send, retry_base_seconds: float) -> str | None:
         """Claim the oldest due undelivered alert, `await send(alert)` it and record the outcome in the same
-        transaction. Returns 'sent' / 'retry' / 'given_up', or None when nothing is due."""
+        transaction. Returns 'sent' / 'retry' / 'given_up', or None when nothing is due.
+        Runs as hyperchat_alertdelivery (migration 0054): system_alert_claim / system_alert_delivered are the only things
+        that role can do, and no other role can mark an alert delivered."""
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(f"""
-                SELECT {_COLUMNS} FROM public.system_alerts
-                WHERE notified_at IS NULL AND context ? 'kind'
-                  AND COALESCE((context->>'delivery_attempts')::int, 0) < %(max)s
-                  AND (context->>'delivery_attempted_at' IS NULL
-                       OR (context->>'delivery_attempted_at')::timestamptz + make_interval(
-                            secs => %(base)s * power(2, (context->>'delivery_attempts')::int - 1)) <= now())
-                ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
-            """, {"max": MAX_ATTEMPTS, "base": retry_base_seconds})
+            await cur.execute(f"SELECT {_COLUMNS} FROM public.system_alert_claim(%s, %s)",
+                              (MAX_ATTEMPTS, float(retry_base_seconds)))
             alert = await cur.fetchone()
             if alert is None:
                 return None
@@ -187,18 +199,15 @@ class Alerts:
             try:
                 await send(alert)
             except (Retryable, Permanent) as exc:
-                outcome = "given_up" if isinstance(exc, Permanent) or attempts >= MAX_ATTEMPTS else "retry"
-                await cur.execute("""
-                    UPDATE public.system_alerts SET context = context || jsonb_build_object('delivery_attempts', %s::int,
-                        'delivery_attempted_at', now(), 'delivery_error', %s::text) WHERE id = %s
-                """, (MAX_ATTEMPTS if isinstance(exc, Permanent) else attempts, exc.reason, alert["id"]))
+                await cur.execute("SELECT public.system_alert_delivered(%s, %s, %s) AS outcome",
+                                  (alert["id"], "permanent" if isinstance(exc, Permanent) else "retryable", exc.reason))
+                outcome = (await cur.fetchone())["outcome"]
                 log.warning("alert delivery failed", extra={"alert_id": alert["id"], "reason": exc.reason,
                                                             "attempt": attempts, "outcome": outcome})
                 return outcome
-            await cur.execute("UPDATE public.system_alerts SET notified_at = now(), context = context || "
-                              "jsonb_build_object('delivery_attempts', %s::int) WHERE id = %s", (attempts, alert["id"]))
+            await cur.execute("SELECT public.system_alert_delivered(%s, 'sent', NULL) AS outcome", (alert["id"],))
             log.info("alert delivered", extra={"alert_id": alert["id"], "kind": alert["kind"], "attempt": attempts})
-            return "sent"
+            return (await cur.fetchone())["outcome"]
 
 
 def discord_message(alert: dict, app_env: str) -> dict:
@@ -213,9 +222,10 @@ class AlertNotifier:
     """The worker loop (see the module docstring). `discord` is None (or `channel_id` unset) = record only."""
 
     def __init__(self, alerts: Alerts, *, discord, channel_id: str | None, app_env: str,
-                 interval: float = 30.0, batch: int = 20) -> None:
+                 interval: float = 30.0, batch: int = 20, scan: bool = True) -> None:
         self.alerts, self.discord, self.channel_id, self.app_env = alerts, discord, channel_id, app_env
         self.interval, self.batch = interval, batch
+        self.scan = scan  # the worker scans holds (and delivers nothing); app.alert_delivery delivers only
         self.held: dict[str, str] | None = None  # creator -> hold status at the last scan (None: not scanned yet)
         self.stopping: asyncio.Event | None = None
 
@@ -243,7 +253,7 @@ class AlertNotifier:
         await self.discord.create_message(self.channel_id, discord_message(alert, self.app_env))
 
     async def run_once(self) -> dict:
-        counts = {"recorded": await self.scan_holds(), "sent": 0, "retry": 0, "given_up": 0}
+        counts = {"recorded": await self.scan_holds() if self.scan else 0, "sent": 0, "retry": 0, "given_up": 0}
         if self.enabled:
             for _ in range(self.batch):
                 if self.stopping is not None and self.stopping.is_set():  # shutting down: the rest waits

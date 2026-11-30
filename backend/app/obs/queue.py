@@ -50,6 +50,10 @@ class NotReplayable(Exception):
     """Only the creator's own paid + approved donations with audio can be replayed."""
 
 
+class ReplayRateLimited(Exception):
+    """The database's replay rate (migration 0054, the same 30 per hour per creator as the API's) is used up."""
+
+
 class AudioQueue:
     def __init__(self, connection_factory) -> None:
         self._conn = connection_factory
@@ -103,14 +107,14 @@ class AudioQueue:
             if d["payment_status"] != "success" or d["moderation_status"] not in ("approved", "auto_approved") \
                     or not (d["hypersound_url"] or d["voice_message_url"] or d["tts_audio_url"]):
                 raise NotReplayable()
-            await cur.execute("UPDATE public.donations SET audio_played_at = NULL, audio_scheduled_at = now() "
-                              "WHERE id = %s", (donation_id,))
-            await cur.execute("""
-                INSERT INTO public.moderation_actions (streamer_id, moderator_id, moderator_telegram_id, moderator_name,
-                    donation_id, action_type, action_source, previous_status, new_status, notes, actor_user_id, created_at)
-                VALUES (%s, NULL, NULL, %s, %s, 'replay', 'dashboard', %s, %s, NULL, %s, clock_timestamp())
-            """, (streamer_id, actor_label, donation_id, d["moderation_status"], d["moderation_status"],
-                  actor_user_id))
+            # migration 0054: only this definer re-arms audio_played_at (with its rate and its audit row)
+            await cur.execute("SELECT public.donation_audio_replay(%s, %s, %s, %s) AS outcome",
+                              (streamer_id, donation_id, actor_user_id, actor_label))
+            outcome = (await cur.fetchone())["outcome"]
+            if outcome == "rate_limited":
+                raise ReplayRateLimited()
+            if outcome != "replayed":
+                raise NotReplayable()
             await outbox.emit(cur, streamer_id, "donation-updated", subject_id=donation_id,
                               facts={"action": "replay", "previous_status": d["moderation_status"]})
             await outbox.emit_audio_ready(cur, donation_id)

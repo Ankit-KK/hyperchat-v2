@@ -11,7 +11,7 @@ from app.alerts import MAX_ATTEMPTS, AlertNotifier, Alerts
 from app.jobs.queue import JobQueue
 from app.jobs.retry import Backoff, Permanent, Retryable
 from app.jobs.runner import Worker
-from tests.integration import DOMAIN, db, make_donation, make_streamer, new_browser, requires_db, signed_in
+from tests.integration import DOMAIN, db, fixture_db, make_donation, make_streamer, new_browser, requires_db, signed_in
 from tests.jobs.test_jobs_db import factory
 
 pytestmark = requires_db
@@ -69,9 +69,17 @@ class FakeDiscord:
         return "1"
 
 
+DELIVERY_ROLE = "hyperchat_alertdelivery"
+
+
 def notifier(discord=None, channel=CHANNEL, batch=20) -> AlertNotifier:
-    return AlertNotifier(Alerts(factory()), discord=discord, channel_id=channel, app_env="development", interval=0.01,
-                         batch=batch)
+    """With a Discord client: app.alert_delivery's loop, as its own role (migration 0054), delivering only. Without:
+    the worker's, as hyperchat_app, scanning holds only."""
+    if discord is None:
+        return AlertNotifier(Alerts(factory()), discord=None, channel_id=None, app_env="development", interval=0.01,
+                             batch=batch, scan=True)
+    return AlertNotifier(Alerts(factory(DELIVERY_ROLE)), discord=discord, channel_id=channel, app_env="development",
+                         interval=0.01, batch=batch, scan=False)
 
 
 def cycles(n: AlertNotifier, times: int) -> list[dict]:
@@ -183,7 +191,8 @@ def test_a_permanent_delivery_error_gives_up_at_once(alerts_clean):
 def test_a_retry_waits_for_its_backoff(alerts_clean):
     run(Alerts(factory()).record(kind="job_failed", source="worker", code="provider_auth", job_id="x"))
     discord = FakeDiscord(Retryable("discord_timeout"))
-    slow = AlertNotifier(Alerts(factory()), discord=discord, channel_id=CHANNEL, app_env="development", interval=60)
+    slow = AlertNotifier(Alerts(factory(DELIVERY_ROLE)), discord=discord, channel_id=CHANNEL, app_env="development",
+                         interval=60, scan=False)
     run(slow.run_once())
     run(slow.run_once())  # 60 s backoff: not due yet
     assert len(discord.sent) == 1
@@ -201,7 +210,7 @@ def test_admin_alerts_endpoint_filters_pages_and_holds_no_donor_data(app, alerts
     jid, did = failed_job(alerts)
     sid = make_streamer("authtest-al-page")
     run(alerts.record(kind="payment_on_hold", source="payments", code="missing_key", streamer_id=sid))  # newest
-    with db() as conn:
+    with fixture_db() as conn:  # fixture: only the delivery role marks an alert delivered (migration 0054)
         delivered = conn.execute("UPDATE public.system_alerts SET notified_at = now() WHERE context->>'job_id' = %s "
                                  "RETURNING id::text", (jid,)).fetchone()[0]
 

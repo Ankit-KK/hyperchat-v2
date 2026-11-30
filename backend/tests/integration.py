@@ -285,10 +285,12 @@ def cleanup_synthetic_rows() -> None:
         conn.execute("DELETE FROM public.tts_moderation_audit WHERE donation_id IN (SELECT d.id FROM public.donations d "
                      "JOIN public.streamers s ON s.id = d.streamer_id WHERE s.streamer_slug LIKE %s) "
                      "OR supporter_identity_hash LIKE %s", (SLUG_PREFIX + "%", SLUG_PREFIX + "%"))
-        # Jobs reference donations by id only (no FK): the synthetic donations' jobs go first.
-        conn.execute("DELETE FROM public.jobs WHERE dedupe_key IN (SELECT d.id::text FROM public.donations d "
-                     "JOIN public.streamers s ON s.id = d.streamer_id WHERE s.streamer_slug LIKE %s) "
-                     "OR dedupe_key LIKE %s", (SLUG_PREFIX + "%", SLUG_PREFIX + "%"))
+        # Jobs reference donations by id only (no FK): the synthetic donations' jobs go first (the owner: migration
+        # 0054 leaves the runtime roles no DELETE on jobs)
+        with fixture_db() as owner:
+            owner.execute("DELETE FROM public.jobs WHERE dedupe_key IN (SELECT d.id::text FROM public.donations d "
+                          "JOIN public.streamers s ON s.id = d.streamer_id WHERE s.streamer_slug LIKE %s) "
+                          "OR dedupe_key LIKE %s", (SLUG_PREFIX + "%", SLUG_PREFIX + "%"))
         drop_synthetic_payment_evidence()  # RESTRICT on donations (0029): evidence before the donations
         # donations.streamer_id is ON DELETE RESTRICT: synthetic donations go first, credited ones included: the
         # owner lifts the 0031 delete guard for this transaction only (the creators and their totals go next)

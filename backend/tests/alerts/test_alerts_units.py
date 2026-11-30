@@ -9,6 +9,7 @@ from pydantic import SecretStr, ValidationError
 
 from app.alerts import discord_message
 from app.core.config import Settings
+from app.alert_delivery import build_delivery
 from app.worker import build_notifier
 
 CHANNEL = "123456789012345678"
@@ -52,4 +53,7 @@ def settings(channel=CHANNEL, token="TEST-ONLY-token", recipients=frozenset({CHA
     (settings(recipients=frozenset()), False),        # outside production a channel must be allow-listed (D13)
 ])
 def test_delivery_needs_a_channel_a_token_and_the_allow_list(cfg, enabled):
-    assert build_notifier(cfg, connection_factory=None).enabled is enabled
+    delivery = build_delivery(cfg, connection_factory=None)
+    assert (delivery is not None and delivery.enabled and not delivery.scan) is enabled
+    worker = build_notifier(cfg, connection_factory=None)  # migration 0054: the worker never delivers
+    assert worker.scan and not worker.enabled

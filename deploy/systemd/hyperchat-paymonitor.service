@@ -1,0 +1,42 @@
+# DEV SEC-06 captured-but-unfinalized monitor (migration 0054), one run per start (hyperchat-paymonitor.timer).
+# Its own OS user (hyperchat-paymonitor) and database role (hyperchat_paymonitor, pg_ident.conf): SELECT on non-PII
+# donations columns, EXECUTE on payment_monitor_alert and payment_monitor_heartbeat only. Independent of the webhook
+# receiver. Its environment file holds the database settings, HYPERCHAT_DB_USER=hyperchat_paymonitor and the Razorpay
+# key id and key secret only (deploy/paymonitor.env.example; never a webhook secret). Outbound HTTPS to Razorpay
+# only. Installing it is a separate owner go (deploy/README.md).
+[Unit]
+Description=HyperChat v2 payment monitor (SEC-06: captured but not finalized)
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=hyperchat-paymonitor
+Group=hyperchat-paymonitor
+WorkingDirectory=/opt/hyperchat/current/backend
+EnvironmentFile=/etc/hyperchat-paymonitor/paymonitor.env
+ExecStart=/opt/hyperchat/current/venv/bin/python -m app.paymonitor
+TimeoutStartSec=240
+
+# Hardening (as hyperchat-cleanup.service)
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+MemoryMax=256M

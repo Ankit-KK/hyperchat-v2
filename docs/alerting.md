@@ -2,8 +2,20 @@
 
 Failures that need an operator are recorded in `public.system_alerts` (migration 0005; its columns are used as they
 are). They can be sent as one Discord message each to an operator channel (owner decision 2026-11-25). Code:
-`backend/app/alerts.py`. The loop runs in the worker (`python -m app.worker`), next to the job slots and the realtime
-publisher.
+`backend/app/alerts.py`. The worker (`python -m app.worker`) records them (the payment-hold scan runs there);
+delivery is its own process, `python -m app.alert_delivery`, under its own OS user and database role (migration
+0054, below).
+
+**Migration 0054 (SEC-03): alerts cannot be forged, silenced or replayed with the API / worker credential.**
+- No runtime role may INSERT, UPDATE or DELETE `system_alerts`. Rows are written by `system_alert_record(kind,
+  source, code, context)` (SECURITY DEFINER): the kind's fixed source and severity, a reason code, a flat context of
+  short ids (never `kind` or a `delivery_*` key). `captured_without_donation` once per payment id; a resolution only
+  of an open capture. At most 60 rows per kind and hour (captures: 200); beyond that one `alerts_rate_limited` row
+  per kind and hour, and the alert is not written (`captured_without_donation` then raises: the webhook answers 502
+  and Razorpay redelivers, so a capture is never lost).
+- Only `hyperchat_alertdelivery` (deploy/postgres/roles.sql, mapped from its own OS user only) can claim an alert
+  (`system_alert_claim`) and record the outcome (`system_alert_delivered`). `notified_at` is set once and never
+  cleared, and the attempt count only grows.
 
 ## What is alerted
 
@@ -20,8 +32,11 @@ publisher.
 | `creator_created` | `admin` | a creator was created: `POST /api/v1/admin/creators`, or an application approval (owner 2026-11-29, "Yes, alert me"), so the owner registers it in the payout system, which attributes payments by the order prefix. Best effort: a failed write is logged and the creator stands | `admin_create` or `application_approve` | `streamer_id`, `slug`, `name` (the public display name) and `order_prefix`. No personal data |
 | `authority_changed` | `admin` | an admin changed a user's role, active state or linked creator (`PATCH /api/v1/admin/users/{id}`), or recovered a user's email (D11, `PUT /api/v1/admin/users/{id}/email`). The Discord copy is the off-server record `docs/backup-recovery.md` re-applies from after a whole-database restore. Best effort: a failed write is logged and the change stands | `user_updated` or `email_recovered` | `target_user_id`; for `user_updated` also `changed` and the new value of each changed field (`role`, `is_active`, `streamer_id`). Never an address |
 | `payment_on_hold` | `payments` | a creator's `streamer_payment_health` row goes on hold, or its hold reason changes; a hold that clears and comes back is alerted again | `invalid_key` or `missing_key` | `streamer_id` |
+| `payment_capture_unfinalized` | `payments_monitor` | SEC-06 (migration 0054, `app.paymonitor`): Razorpay lists a payment captured more than 15 minutes ago whose order has no donation here, or whose donation is not paid. Independent of the webhook. **The operator checks the webhook delivery log, resends the webhook, and only then recovers through the audited single-operator recovery (SEC-04).** Severity `critical`. Once per payment id, never again (and none once the donation is paid) | `capture_unfinalized` | `order_id`, `payment_id`, `account`. No donor data |
+| `payment_monitor_failed` | `payments_monitor` | a monitor run failed (a Razorpay error, its page cap, a database error). Checkout readiness refuses production checkout meanwhile. Once per hour and reason | `razorpay_<reason>` or `monitor_error` | `run_id` |
+| `alerts_rate_limited` | `alerts` | an alert kind went over its hourly rate (migration 0054): its further alerts that hour are not written | `rate_limited` | `limited_kind` |
 
-- **Severity:** every alert is `error`.
+- **Severity:** `error`, except `captured_without_donation` and `payment_capture_unfinalized` (`critical`) and a resolution (`info`).
 - **What an alert holds:** only the kind, the source, a short code, database ids and timestamps. It never holds a donor name, a message, a token or a key.
 - **Recording never fails the work:** if a job's alert cannot be written, the failure is logged and the job stays `failed` as before.
 - **Payment holds:** the loop reads the hold from the health row that checkout writes. The payments code is not changed while the PAY-15 soak runs. `network_error` is transient (checkout answers 502), so it is never alerted. The loop remembers which creators were on hold at its last scan. After a worker restart, a hold that already has an alert with the same code is not alerted again.
@@ -36,9 +51,10 @@ HYPERCHAT_ALERT_POLL_SECONDS=30            # loop interval and retry backoff bas
 ```
 
 - **When it sends:** only when both the channel and the bot token are set. Delivery does not need `HYPERCHAT_BOTS_ENABLED`.
-- **Outside production:** the channel must also be on `HYPERCHAT_BOT_RECIPIENT_ALLOWLIST` (bots D13). Otherwise the worker logs `not_allowlisted` and only records alerts.
+- **Where it runs:** `python -m app.alert_delivery` (`deploy/systemd/hyperchat-alert-delivery.service`, `hyperchat-prod-alert-delivery.service`), with `HYPERCHAT_DB_USER=hyperchat_alertdelivery` (it refuses any other role) and only the settings in `deploy/alert-delivery.env.example`. Installing it on DEV or production is a separate owner go; until then alerts are recorded and listed, not sent.
+- **Outside production:** the channel must also be on `HYPERCHAT_BOT_RECIPIENT_ALLOWLIST` (bots D13). Otherwise the process logs `not_allowlisted` and exits: nothing is sent.
 - **The message:** one per alert, holding the environment, kind, source, severity, code, ids, time and alert id. Mentions are never parsed (`allowed_mentions: {parse: []}`).
-- **Claiming:** each cycle claims the oldest undelivered alerts with `FOR UPDATE SKIP LOCKED`. Two workers never send the same alert.
+- **Claiming:** each cycle claims the oldest undelivered alerts with `FOR UPDATE SKIP LOCKED` (`system_alert_claim`). Two delivery processes never send the same alert.
 - **Outcomes:**
 
 | Outcome | Recorded on the alert |
@@ -52,7 +68,7 @@ Delivery is at-least-once: if a message was sent but its `notified_at` write was
 
 ## Reading alerts
 
-`GET /api/v1/admin/alerts?kind=job_failed|payment_on_hold|invite_failed|kyc_account_unavailable|captured_without_donation|captured_without_donation_resolved|authority_changed|creator_created|exchange_rates_rejected|exchange_rates_moved|exchange_rates_stale&delivered=true|false&limit&offset` is admins only and
+`GET /api/v1/admin/alerts?kind=<any kind above>&delivered=true|false&limit&offset` is admins only and
 `no-store`. It lists alerts newest first, with their delivery state. Alerts that are not delivered, including ones
 that were given up, show `notified_at: null` and their `delivery_error`.
 

@@ -62,19 +62,20 @@ def _check(streamer_id: str, event: str, subject_id: str | None, facts: dict | N
     return facts
 
 
+async def _emit(cur, streamer_id: str | None, event: str, subject_id: str | None, facts: dict) -> bool:
+    # Migration 0054: the runtime roles cannot INSERT; realtime_emit re-checks the event against the donation
+    await cur.execute("SELECT public.realtime_emit(%s, %s, %s, %s)", (streamer_id, event, subject_id, Jsonb(facts)))
+    row = await cur.fetchone()
+    return bool(row["realtime_emit"] if isinstance(row, dict) else row[0])
+
+
 async def emit(cur, streamer_id: str, event: str, *, subject_id: str | None = None,
                facts: dict | None = None) -> bool:
-    """Insert one event with the caller's cursor. Coalesced events (goal, leaderboard, settings) are skipped
+    """Write one event with the caller's cursor. Coalesced events (goal, leaderboard, settings) are skipped
     when the creator already has one PENDING: that one is rendered later with the latest state anyway.
-    Returns whether a row was inserted."""
-    facts = _check(streamer_id, event, subject_id, facts)
-    coalesce_key = f"{event}:{streamer_id}" if event in COALESCED else None
-    await cur.execute("""
-        INSERT INTO public.realtime_outbox (streamer_id, channel, event, subject_id, facts, coalesce_key, max_attempts)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
-        ON CONFLICT (coalesce_key) WHERE status = 'pending' DO NOTHING
-    """, (streamer_id, EVENT_CHANNELS[event], event, subject_id, Jsonb(facts), coalesce_key, MAX_ATTEMPTS))
-    return cur.rowcount == 1
+    Donation events are written only for that creator's paid donation (migration 0054). Returns whether a row
+    was written."""
+    return await _emit(cur, streamer_id, event, subject_id, _check(streamer_id, event, subject_id, facts))
 
 
 async def emit_totals_changed(cur, streamer_id: str) -> None:
@@ -98,13 +99,7 @@ async def emit_audio_ready(cur, donation_id: str) -> bool:
     transaction, so the event exists if and only if that commit does."""
     if not isinstance(donation_id, str) or not _UUID.fullmatch(donation_id):
         raise ValueError("donation_id must be a UUID")
-    await cur.execute("""
-        INSERT INTO public.realtime_outbox (streamer_id, channel, event, subject_id, facts, max_attempts)
-        SELECT d.streamer_id, 'audio', 'audio-ready', d.id, '{}'::jsonb, %s FROM public.donations d
-        WHERE d.id = %s AND d.payment_status = 'success' AND d.moderation_status IN ('approved', 'auto_approved')
-          AND (d.tts_audio_url IS NOT NULL OR d.voice_message_url IS NOT NULL OR d.hypersound_url IS NOT NULL)
-    """, (MAX_ATTEMPTS, donation_id))
-    return cur.rowcount == 1
+    return await _emit(cur, None, "audio-ready", donation_id, {})  # the creator comes from the donation
 
 
 @dataclass(frozen=True)

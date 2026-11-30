@@ -49,18 +49,14 @@ def _check_payload(payload: dict) -> dict:
 
 async def enqueue(cur, kind: str, dedupe_key: str, payload: dict, *, delay_seconds: float = 0) -> str | None:
     """Insert a job using the CALLER's cursor (so it commits or rolls back with the caller's transaction).
-    Returns the new job id, or None when an active (queued/running) job with this dedupe key exists."""
+    Returns the new job id, or None when an active (queued/running) job with this dedupe key exists or the
+    donation is not eligible for this kind (migration 0054's job_enqueue: paid; donation_audio approved with no
+    generated audio yet; voice_transcription a voice message not yet transcribed; moderator_notify never before)."""
     if kind not in KINDS:
         raise ValueError(f"unknown job kind {kind!r}")
-    await cur.execute("""
-        INSERT INTO public.jobs (kind, dedupe_key, payload, max_attempts, available_at)
-        VALUES (%s, %s, %s, %s, now() + make_interval(secs => %s))
-        ON CONFLICT (kind, dedupe_key) WHERE status IN ('queued', 'running') DO NOTHING
-        RETURNING id::text
-    """, (kind, dedupe_key, Jsonb(_check_payload(payload)), KINDS[kind], delay_seconds))
+    await cur.execute("SELECT public.job_enqueue(%s, %s, %s, %s)::text AS id",
+                      (kind, dedupe_key, Jsonb(_check_payload(payload)), float(delay_seconds)))
     row = await cur.fetchone()
-    if row is None:
-        return None
     return row["id"] if isinstance(row, dict) else row[0]
 
 

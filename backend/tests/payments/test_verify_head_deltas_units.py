@@ -41,7 +41,7 @@ def found(cat, head, version=170000, admins=frozenset()) -> list:
 # ── item 1: the snapshot ──────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_snapshot_was_generated_before_6a_2_11_and_covers_heads_0034_to_0051():
-    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-2.13"
+    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-2.14"
     assert list(FIXTURE["heads"]) == SNAPSHOT_HEADS == list(FIXTURE["behaviour_heads"])
     assert set(FIXTURE["heads"]) <= set(verify.EXPECTED_HEADS)  # a later head is simply not covered
 
@@ -162,6 +162,62 @@ def test_0053_flags_a_missing_recovery_role_its_usage_and_any_edge_or_grant(vers
     cat["function_rights"].append({"role": "hyperchat_app", "name": "payment_recover_captured",
                                    "args": verify.HEAD_DELTAS["0053"]["functions"]["payment_recover_captured"]["args"]})
     assert any(p.startswith("function_acl:payment_recover_captured(") for p in found(cat, "0053", version))
+
+
+FIXTURE_0054 = json.loads((Path(__file__).with_name("verify_head_snapshot_0054.json")).read_text(encoding="utf-8"))
+
+
+def test_n12_column_acls_are_head_aware_and_change_no_earlier_head():
+    """N12: COLUMN_ACL_BASELINE is folded per head. Every head before 0054 keeps the static 0034 value (none), so the
+    0034-0051 and 0052 fixtures above stay byte-identical (canonical() writes column_acl only when a head has one);
+    0054 adds exactly its column_acls entries."""
+    for h in verify.EXPECTED_HEADS:
+        x = head_expectations(h)
+        if h < "0054":
+            assert x.column_acl == verify.COLUMN_ACL_BASELINE == frozenset(), h
+            assert "column_acl" not in snapshot.canonical(after_fields(h)), h
+    x, d = head_expectations("0054"), verify.HEAD_DELTAS["0054"]
+    assert x.column_acl == {(rel, *e) for rel, es in d["column_acls"].items() for e in es}
+    assert {(r, g, p) for r, _, g, p in x.column_acl} == {
+        ("realtime_outbox", "hyperchat_app", "UPDATE"), ("realtime_outbox", "hyperchat_worker", "UPDATE"),
+        ("jobs", "hyperchat_app", "UPDATE"), ("jobs", "hyperchat_worker", "UPDATE"),
+        ("donations", "hyperchat_paymonitor", "SELECT")}
+    assert not {c for r, c, _, _ in x.column_acl if r == "donations"} & {"donor_name", "message", "donor_email",
+                                                                         "status_token_hash", "amount"}
+
+
+def test_0054_is_0053_plus_exactly_its_delta_and_is_pinned():
+    """Head 0054 (P5): pinned by the 0054 fixture (generated from this verifier); the pristine catalog is clean on
+    PG15 and PG17, and the probes' verdicts are the fixture's."""
+    snap = snapshot.canonical(after_fields("0054"))
+    assert list(FIXTURE_0054["heads"]) == ["0054"] and snapshot.digest(snap) == FIXTURE_0054["heads"]["0054"]
+    assert snap == FIXTURE_0054["snapshots"][FIXTURE_0054["heads"]["0054"]]
+    assert snapshot.behaviour(i10_problems, snap, "0054") == FIXTURE_0054["behaviours"][
+        FIXTURE_0054["behaviour_heads"]["0054"]]
+    before, d = snapshot.canonical(after_fields("0053")), verify.HEAD_DELTAS["0054"]
+    assert {k: v for k, v in snap["functions"].items() if k in before["functions"]} == before["functions"]
+    assert {k: v for k, v in snap["pins"].items() if k in before["pins"]} == before["pins"]  # no body re-pinned
+    assert set(snap["functions"]) - set(before["functions"]) == set(d["functions"])
+    assert set(snap["no_data_relations"]) - set(before["no_data_relations"]) == set(d["relations"])
+    assert set(snap["roles"]) - set(before["roles"]) == {"hyperchat_paymonitor", "hyperchat_alertdelivery"}
+    assert found(at("0054"), "0054") == [] and found(at("0054", 150000), "0054", 150000) == []
+
+
+def test_0054_an_injected_runtime_write_on_the_outbox_jobs_or_alerts_is_drift():
+    """A restored INSERT (table level) or an extra column grant on a 0054 relation is flagged (I5 / I6 / §5.4)."""
+    for rel in ("realtime_outbox", "jobs", "system_alerts", "payment_monitor_runs"):
+        cat = at("0054")
+        cat["table_rights"].append({"role": "hyperchat_app", "rel": rel, "priv": "INSERT"})
+        assert f"table_insert_granted:hyperchat_app" in found(cat, "0054"), rel
+    cat = at("0054")
+    cat["column_acl"].append({"rel": "jobs", "col": "payload", "grantee": "hyperchat_app", "privilege": "UPDATE",
+                              "grantable": False})
+    cat["column_rights"].append({"role": "hyperchat_app", "rel": "jobs", "col": "payload", "priv": "UPDATE"})
+    assert found(cat, "0054") == ["column_acl:jobs.payload:hyperchat_app:UPDATE",
+                                  "column_update_granted:payload:hyperchat_app"]
+    cat = at("0054")
+    cat["column_acl"] = [r for r in cat["column_acl"] if (r["rel"], r["col"]) != ("realtime_outbox", "status")]
+    assert "column_acl_missing:realtime_outbox.status:hyperchat_app:UPDATE" in found(cat, "0054")
 
 
 # ── fixture heads ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -785,8 +841,22 @@ def test_the_0035_revokes_must_produce_its_owner_only_values():
         "function_acl_underived:payment_accounting_ack_guard"]  # its default is unknowable from the text
 
 
+def test_a_column_grant_needs_its_column_acls_entry():
+    """N12: a column privilege is modelled; without (or with a different) column_acls entry it is a value problem,
+    and a column grant WITH GRANT OPTION still fails closed."""
+    sql = [f"GRANT UPDATE (status) ON public.{PWE} TO hyperchat_worker"]
+    assert _registry("0050", sql, delta=_with(table_acls={PWE: PWE_0034})) == [f"column_acl_value:{PWE}"]
+    entry = {PWE: frozenset({("status", "hyperchat_worker", "UPDATE")})}
+    assert _registry("0050", sql, delta=_with(table_acls={PWE: PWE_0034}, column_acls=entry)) == []
+    assert _registry("0050", [sql[0] + " WITH GRANT OPTION"], delta=_with(table_acls={PWE: PWE_0034},
+                                                                          column_acls=entry)) == [
+        f"acl_unmodelled:column:{PWE}", f"column_acl_value:{PWE}"]  # and the clause is not applied
+    # a table-level REVOKE takes the column privileges with it (PostgreSQL's rule)
+    assert _registry("0050", [*sql, f"REVOKE UPDATE ON public.{PWE} FROM hyperchat_worker"],
+                     delta=_with(table_acls={PWE: PWE_0034})) == []
+
+
 @pytest.mark.parametrize("sql", [
-    f"GRANT UPDATE (status) ON public.{PWE} TO hyperchat_worker",  # column privileges
     f"GRANT SELECT ON public.{PWE} TO hyperchat_auth WITH GRANT OPTION",
     f"REVOKE GRANT OPTION FOR SELECT ON public.{PWE} FROM hyperchat_readonly",
     f"GRANT SELECT ON public.{PWE} TO hyperchat_auth GRANTED BY hyperchat_owner",
@@ -841,7 +911,8 @@ def test_the_previous_value_is_the_previous_heads_not_the_0034_one(heads):
         f"table_acl_value:{PWE}"]
     # a relation new at 9998 (SECRETS) and a function adopted there (HMAC) have no previous value: an entry needs
     # text that decides it (an adopted function's ACL comes from older migrations, so its adopting text must set it)
-    everyone = f"{EVERY_RUNTIME}, {PAYREC}"  # a role registered at the head counts as a possible holder too
+    # every role registered at the head counts as a possible holder (PAYREC, and 0054's roles folded under 9998)
+    everyone = ", ".join((*sorted(set(head_expectations("9998").roles) - {verify.OWNER, verify.MIGRATOR}), "PUBLIC"))
     hmac = [f"REVOKE ALL ON FUNCTION public.{HMAC}(bytea, bytea) FROM {everyone}"]
     assert acl_value_problems("9998", hmac, _with(table_acls={SECRETS: verify.OWNER_ONLY})) == [
         f"table_acl_underived:{SECRETS}"]

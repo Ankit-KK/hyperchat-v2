@@ -1,0 +1,60 @@
+# Migration 0054: the production checkout launch gate (SEC-03, SEC-06)
+
+Design of record: the payment-authenticity register (`0052-FINAL-REGISTER.md`: SEC-03, SEC-06, tests 41-45) and P0
+§4.3. 0054 must be fully applied, and the SEC-06 monitor running, before production checkout opens.
+
+## What 0054 changes
+
+| Object | Runtime roles (`hyperchat_app`, `hyperchat_worker`) after 0054 | Written by |
+|---|---|---|
+| `realtime_outbox` | SELECT; UPDATE of `status, attempts, available_at, locked_by, locked_until, published_at, last_error` only; no INSERT / DELETE / sequence | `realtime_emit` (allow-listed events; donation events only for that creator's paid donation; `new-donation` / `vaani-celebration` once; `audio-now-playing` only with its OBS claim), `realtime_outbox_purge` (maintenance) |
+| `jobs` | SELECT; UPDATE of `status, attempts, available_at, locked_by, locked_until, started_at, completed_at, last_error, result` only; no INSERT / DELETE | `job_enqueue` (paid; `donation_audio` approved with no generated audio; `voice_transcription` not yet transcribed; `moderator_notify` once), `jobs_purge` (maintenance) |
+| `system_alerts` | SELECT only | `system_alert_record` (runtime), `system_alert_claim` / `system_alert_delivered` (`hyperchat_alertdelivery` only), `payment_monitor_alert` / `payment_monitor_heartbeat` (`hyperchat_paymonitor` only) |
+| `moderation_actions` | SELECT, INSERT (no UPDATE / DELETE: the replay rate counts it) | the dashboard, the bots, `donation_audio_replay` |
+| `donations` audio columns | `audio_played_at` only NULL -> now() (the OBS claim); `tts_audio_url` only NULL -> a URL, or -> the silence object; `created_at` frozen (`donations_audio_guard`) | the replay goes through `donation_audio_replay` (30 per creator and hour) |
+| `payment_monitor_runs` | nothing (readonly SELECT) | `payment_monitor_heartbeat` |
+
+The state guards (`realtime_outbox_state_guard`, `jobs_state_guard`) allow exactly the transitions the publisher and
+the worker make; a published, failed, expired, skipped, succeeded or failed row never moves again. They bind every
+role but the owner (`current_user`), so the owner-run recovery of 0053 is not bound.
+
+## The readiness gate
+
+`SELECT public.payment_launch_readiness()` (app, readonly) answers `{"ready": bool, "problems": [...]}`:
+- `definer:<function>`: a 0054 writer missing, not SECURITY DEFINER, or not the owner's;
+- `trigger:<rel.trigger>`: a guard missing or disabled;
+- `write:<role>[:<table>]`: a write right restored to a runtime, monitor or delivery role;
+- `monitor_missing` / `monitor_failing` / `monitor_stale`: no monitor run, the last one failed, or none in 15 minutes.
+
+`app.launch_gate.checkout_readiness` treats a missing function (0054 not applied), an error or a malformed answer
+as not ready. Production checkout refuses while it is not ready; moderation, OBS and the dashboard never consult it.
+The migration itself refuses to finish unless every non-monitor check passes.
+
+## The two new roles and processes (repo only; installing them needs a separate owner go)
+
+| Role | OS user (DEV / production) | Process | Rights |
+|---|---|---|---|
+| `hyperchat_alertdelivery` | `hyperchat-alerts` / `hyperchat-prod-alerts` | `python -m app.alert_delivery` (`hyperchat[-prod]-alert-delivery.service`) | EXECUTE `system_alert_claim`, `system_alert_delivered` |
+| `hyperchat_paymonitor` | `hyperchat-paymonitor` / `hyperchat-prod-paymonitor` | `python -m app.paymonitor` every 5 min (`hyperchat[-prod]-paymonitor.timer`) | SELECT `donations (id, provider_order_id, provider_payment_id, payment_status, payment_account, legacy_source_table, created_at)`; EXECUTE `payment_monitor_alert`, `payment_monitor_heartbeat` |
+
+Both are LOGIN NOINHERIT with no memberships, peer-mapped from their own OS user only (`pg_ident.conf`,
+`pg_ident.production.conf`; `deploy/check_isolation.sh` checks it), and each process refuses to run with any other
+database role. Environment files: `deploy/alert-delivery.env.example`, `deploy/paymonitor.env.example`. Installing
+means: run `roles.sql` on the cluster, create the OS users, add the pg_ident lines and the database CONNECT
+(`setup_cluster.sh` / `narrow_database_acl.sh` list them), write the env files, enable the units. None of that is
+done by the migration, and none of it is authorized by this change.
+
+## The SEC-06 monitor
+
+Each run asks Razorpay (read-only, the account's own key) for payments created between 3 days and 15 minutes ago,
+page by page (at most 20 pages of 100; more fails the run, never silently cut), keeps the captured ones, and compares
+them with the donations by order id. Pending V2 orders past 15 minutes that the list did not show captured are looked
+up one by one (at most 50 per run). A captured payment whose order has no donation, or whose donation is not paid,
+gets one critical `payment_capture_unfinalized` alert (order id, payment id, account; never again for that payment).
+The monitor never completes a donation: recovery is the audited single-operator recovery (SEC-04). Contacting
+Razorpay needs the provider-contact authorization (P3 on DEV, P7 in production).
+
+## Rollback
+
+`alembic downgrade 0053` restores 0007's grants on the three tables and `moderation_actions` and drops what 0054
+added (the monitor's run history goes with it). The roles stay in the cluster (roles.sql), holding nothing.

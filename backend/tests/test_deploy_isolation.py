@@ -56,7 +56,8 @@ def test_every_login_role_has_a_pg_hba_rule_and_connect():
     roles = login_roles()
     assert roles == {"hyperchat_migrator", "hyperchat_app", "hyperchat_worker", "hyperchat_readonly",
                      "hyperchat_lifecycle", "hyperchat_auth", "hyperchat_stepup",
-                     "hyperchat_payrecovery"}  # 0053: the single-operator payment recovery
+                     "hyperchat_payrecovery",  # 0053: the single-operator payment recovery
+                     "hyperchat_paymonitor", "hyperchat_alertdelivery"}  # 0054
     assert hba_roles(read("postgres/pg_hba.conf")) == roles
     for script in (DEPLOY / "postgres/setup_cluster.sh", REPO / ".github/scripts/setup-test-db.sh"):
         grant = re.search(r"GRANT CONNECT ON DATABASE .*? TO ([\w, ]+)", script.read_text()).group(1)
@@ -73,7 +74,12 @@ def test_each_os_user_maps_to_exactly_its_roles(env):
     assert maps[user] == SVC_ROLES and other[0] not in maps and other[1] not in maps
     assert maps[verifier] == {"hyperchat_stepup"}  # the verifier's user reaches its own role and nothing else
     assert [u for u, roles in maps.items() if "hyperchat_stepup" in roles] == [verifier]  # nobody else, not root
-    assert set(maps) == {"root", user, verifier}  # no other OS user can reach the database
+    # 0054: alert delivery and the payment monitor, each its own OS user reaching its own role only
+    assert maps[f"{user}-alerts"] == {"hyperchat_alertdelivery"} and maps[f"{user}-paymonitor"] == {
+        "hyperchat_paymonitor"}
+    for role, owner in (("hyperchat_alertdelivery", f"{user}-alerts"), ("hyperchat_paymonitor", f"{user}-paymonitor")):
+        assert [u for u, roles in maps.items() if role in roles] == [owner]  # nobody else, not root
+    assert set(maps) == {"root", user, verifier, f"{user}-alerts", f"{user}-paymonitor"}  # no other OS user
     assert "hyperchat_migrator" not in maps[user] and "hyperchat_readonly" not in maps[user]
     # 0053 (SEC-04, test 16): only root reaches the recovery role; the API and worker OS users never do
     assert [u for u, roles in maps.items() if "hyperchat_payrecovery" in roles] == ["root"]

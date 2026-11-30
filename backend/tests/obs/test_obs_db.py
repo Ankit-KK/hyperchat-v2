@@ -22,7 +22,7 @@ from tests.integration import webhook_complete
 from app.realtime.outbox import OutboxQueue
 from app.security.crypto import sha256_hex
 from app.security.pg_stores import PostgresObsTokenStore
-from tests.integration import DOMAIN, ORIGIN, db, login, make_donation, make_streamer, make_user, requires_db, update_streamer
+from tests.integration import DOMAIN, ORIGIN, db, fixture_db, login, make_donation, make_streamer, make_user, requires_db, update_streamer
 from tests.jobs.test_jobs_db import factory, run
 
 pytestmark = requires_db
@@ -36,7 +36,7 @@ def tts(sid, did):
 def queued(sid, *, minutes_ago=1.0, visible=True, url=None, moderation="approved", payment="success", name="Ravi",
            message="hello there", **cols) -> str:
     did = make_donation(sid, 100, payment=payment, moderation=moderation, name=name, message=message, visible=visible)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.donations SET audio_scheduled_at = now() - make_interval(secs => %s), "
                      "tts_audio_url = %s WHERE id = %s", (minutes_ago * 60, url if url is not None else tts(sid, did), did))
         for k, v in cols.items():
@@ -98,7 +98,7 @@ def test_no_audio_url_is_not_queued(clean):
     slug = "authtest-p10-noaudio"
     sid = make_streamer(slug)
     did = queued(sid)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.donations SET tts_audio_url = NULL WHERE id = %s", (did,))
     assert claim(sid, slug).item is None and played(did) is None
 
@@ -132,7 +132,7 @@ def test_retry_after_for_the_next_due_item(clean):
     soon = queued(sid, minutes_ago=-0.25)  # due in 15 s (e.g. the 10 s auto-approve delay)
     r = claim(sid, slug)
     assert r.item is None and 1 <= r.retry_after <= 16 and played(soon) is None
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.donations SET audio_scheduled_at = now() + interval '5 minutes' WHERE id = %s",
                      (soon,))
     assert claim(sid, slug).retry_after is None
@@ -171,7 +171,7 @@ def test_now_playing_events_expire_after_30_seconds(clean):
     sid = make_streamer(slug)
     queued(sid)
     claim(sid, slug)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("INSERT INTO public.realtime_outbox (streamer_id, channel, event) VALUES (%s, 'settings', "
                      "'settings-updated')", (sid,))
         conn.execute("UPDATE public.realtime_outbox SET created_at = now() - interval '31 seconds' WHERE streamer_id = %s",
@@ -208,7 +208,7 @@ def test_replay_refuses_unapproved_or_silent_donations(clean, cols):
     sid = make_streamer(slug)
     did = queued(sid, **({k: v for k, v in cols.items() if k != "url"}))
     if "url" in cols:
-        with db() as conn:
+        with fixture_db() as conn:
             conn.execute("UPDATE public.donations SET tts_audio_url = NULL WHERE id = %s", (did,))
     with pytest.raises(NotReplayable):
         run(AudioQueue(factory()).replay(sid, did, actor_user_id=None, actor_label="D"))

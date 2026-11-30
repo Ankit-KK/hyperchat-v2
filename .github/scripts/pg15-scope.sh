@@ -7,7 +7,7 @@
 # permission-sensitive SQL. Fails OPEN: without a usable base (manual run, first push, a base it cannot fetch) it runs.
 set -euo pipefail
 
-RELEVANT='^(database/|deploy/postgres/|deploy/pay15-6b/|\.github/|backend/app/(db|auth|kyc|stepup|admin|backup)/|backend/tests/(auth|kyc|stepup|admin|onboarding|backup|alerts)/|backend/app/(alerts\.py|onboarding/)|backend/tests/payments/test_[a-z0-9_]+_db\.py|backend/tests/obs/test_(suspended_creator_access|player_failed_playback)_db\.py|backend/app/payments/(figures|repository|verify|accounting_ops|operator|switch)\.py|backend/tests/dashboard/test_moderation_api\.py|backend/requirements)'
+RELEVANT='^(database/|deploy/postgres/|deploy/pay15-6b/|\.github/|backend/app/(db|auth|kyc|stepup|admin|backup)/|backend/tests/(auth|kyc|stepup|admin|onboarding|backup|alerts)/|backend/app/(alerts\.py|onboarding/)|backend/tests/payments/test_[a-z0-9_]+_db\.py|backend/tests/obs/test_(suspended_creator_access|player_failed_playback)_db\.py|backend/app/payments/(figures|repository|verify|accounting_ops|operator|switch)\.py|backend/tests/dashboard/test_moderation_api\.py|backend/app/(realtime|jobs)/|backend/app/(paymonitor|alert_delivery|launch_gate)\.py|backend/tests/(realtime|jobs)/|backend/tests/test_launch_hardening_0054_db\.py|backend/requirements)'
 out="${GITHUB_OUTPUT:-/dev/stdout}"
 base="${1:-}"
 

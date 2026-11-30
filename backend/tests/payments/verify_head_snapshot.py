@@ -31,7 +31,7 @@ def canonical(fields: dict) -> dict:
                 "strict": bool(e.get("strict", False))}
     usage = sorted(fields.get("schema_usage", RUNTIME_ROLES))
     extra = {} if usage == sorted(RUNTIME_ROLES) else {"schema_usage": usage}  # 6a-2.13: only where it differs, so
-    return {**extra,  # every earlier head's snapshot stays byte-identical
+    out = {**extra,  # every earlier head's snapshot stays byte-identical
         "functions": {n: fn(e) for n, e in sorted(fields["functions"].items())},
         "pins": dict(sorted(fields["pins"].items())),
         "triggers": {f"{r}.{t}": [f, timing, level, sorted(ev)]
@@ -48,6 +48,9 @@ def canonical(fields: dict) -> dict:
                            for r in sorted(fields["rights_relations"]) if r != "donations"},
         "roles": {n: dict(sorted(a.items())) for n, a in sorted(fields["roles"].items())},
     }
+    if fields.get("column_acl"):  # N12 (0054 on): absent while a head has none, so no earlier snapshot's bytes move
+        out["column_acl"] = sorted(map(list, fields["column_acl"]))
+    return out
 
 
 def digest(snap: dict) -> str:
@@ -64,7 +67,8 @@ def before_fields(mod, head: str) -> dict:
                 "read_relations": x.read_relations, "owned_relations": x.owned_relations,
                 "rights_relations": x.rights_relations, "trigger_relations": x.trigger_relations,
                 "no_data_relations": x.no_data, "runtime_rights": x.runtime_rights, "roles": x.roles,
-                **({"schema_usage": x.schema_usage} if hasattr(x, "schema_usage") else {})}
+                **({"schema_usage": x.schema_usage} if hasattr(x, "schema_usage") else {}),
+                "column_acl": getattr(x, "column_acl", frozenset())}
     fns, pins, triggers = x
     roles = {n: {"login": n != mod.OWNER, "inherit": False if n == mod.MIGRATOR else None} for n in mod.APP_ROLES}
     return {
@@ -126,7 +130,10 @@ def pristine(snap: dict, version: int) -> dict:
         "relations": [{"rel": r, "kind": "v" if r == "payment_integrity_current" else "r", "owner": OWNER,
                        "rls": False, "force_rls": False, "policy": False} for r in snap["read_relations"]],
         "schema_owner": "pg_database_owner",
-        "table_rights": rights, "column_rights": [], "function_rights": fn_rights,
+        "table_rights": rights, "function_rights": fn_rights,
+        # N12: a column grant is an effective column right where the table-level one is absent
+        "column_rights": [{"role": g, "rel": r, "col": c, "priv": pv} for r, c, g, pv in snap.get("column_acl", [])
+                          if pv in ("INSERT", "UPDATE", "REFERENCES")],
         "schema_create": [{"role": OWNER}, {"role": "postgres"}, {"role": "pg_database_owner"}],
         "function_acl": acl,
         "schema_acl": [{"grantee": g, "privilege": p, "grantable": False} for g, p in
@@ -134,7 +141,8 @@ def pristine(snap: dict, version: int) -> dict:
                                *((r, "USAGE") for r in runtime)})],
         "table_acl": [{"rel": t, "grantee": g, "privilege": p, "grantable": False}
                       for t, g, p in snap["table_acl"][str(version // 10000)]],
-        "column_acl": [],
+        "column_acl": [{"rel": r, "col": c, "grantee": g, "privilege": pv, "grantable": False}
+                       for r, c, g, pv in snap.get("column_acl", [])],
         "triggers": [{"rel": key.split(".")[0], "name": key.split(".")[1], "fn_schema": "public", "fn_name": fn,
                       "fn_args": "", "tgtype": _tg(timing, level, events), "enabled": "O", "tgnargs": 0, "tgargs": "",
                       "deferrable": False, "initdeferred": False, "is_constraint": False, "no_qual": True,
