@@ -177,7 +177,7 @@ def test_export_366_days_is_allowed(app):
 
 def test_export_over_10000_rows_is_refused_not_truncated(app):
     sid, _ = owned_creator(app, "authtest-csv-big")
-    with db() as conn:
+    with fixture_db() as conn:  # 0053: paid rows are written by the payment verifier or a fixture, never the API role
         conn.execute("""
             INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, amount_inr, payment_status,
                                           created_at)

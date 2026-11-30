@@ -3617,8 +3617,9 @@ def _creator53(slug: str = "migtest53") -> str:
     with _owner() as conn:
         row = conn.execute("SELECT id FROM public.streamers WHERE streamer_slug = %s", (slug,)).fetchone()
         return row[0] if row else conn.execute(
-            "INSERT INTO public.streamers (streamer_slug, streamer_name, text_approval_required) "
-            "VALUES (%s, 'M53', false) RETURNING id", (slug,)).fetchone()[0]
+            # active, legacy track, unowned: eligible for donations (as tests.integration.make_streamer)
+            "INSERT INTO public.streamers (streamer_slug, streamer_name, text_approval_required, status, kyc_track) "
+            "VALUES (%s, 'M53', false, 'active', 'legacy') RETURNING id", (slug,)).fetchone()[0]
 
 
 def _pending53(n: str, amount="100.00", amount_inr="100.00", age_minutes: int = 0, slug: str = "migtest53",
@@ -3846,7 +3847,7 @@ def test_0053_mismatches_unknown_orders_and_payment_reuse_never_complete(head53)
         _, order, rzp = _pending53(n)
         args = {"amount": 10000, "currency": "INR", "status": "captured", **change}
         got = _receive53(_body53("payment.captured", rzp, f"pay_MIG53{n}", **args), f"migtest53-{n}", hint)
-        assert (got["result"], got["outcome"]) == ("failed", outcome), n
+        assert (got["result"], got["outcome"], got["captured_without_donation"]) == ("failed", outcome, True), n
         assert _d53(order)[:2] == ("failed", None), n
     did, order, rzp = _pending53("paid")
     assert _receive53(_body53("payment.captured", rzp, "pay_MIG53dup"), "migtest53-paid")["result"] == "completed"
@@ -3992,6 +3993,10 @@ def test_0053_recovery_is_single_operator_checked_audited_and_rate_limited(head5
     assert _receive53(_refund53("rfnd_MIG53rev", "pay_MIG53rev", rev), "migtest53-rev")["result"] == \
         "integrity_mismatch"
     assert _recover53(ev, _evidence53(rev, "pay_MIG53rev"))["refusal"] == "evidence_present"
+    with _owner() as conn:  # coordinator Q1(b): the operator is told why (a code), since SEC-06 keeps flagging it
+        assert conn.execute("SELECT severity, message, context->>'refusal' FROM public.system_alerts WHERE "
+                            "context->>'kind' = 'payment_recovery_refused' AND context->>'order_id' = %s", (ev,)
+                            ).fetchall() == [("warning", "manual_review_required", "evidence_present")]
     # above Rs 5,000: the enhanced single-operator review (a 100+ character reason and the amount typed out)
     _, big, rbig = _pending53("big", amount="6000.00", amount_inr="6000.00", age_minutes=20)
     evidence = _evidence53(rbig, "pay_MIG53big", amount=600000)
@@ -4086,3 +4091,102 @@ def test_0053_receive_ignores_a_callers_temporary_objects(head53):
         body = _body53("payment.captured", rzp, "pay_MIG53tmp")
         got = conn.execute(RECEIVE_CALL_53, (body, _sig52(SECRET_52, body), "migtest53-tmp", _jsonb({}))).fetchone()[0]
     assert got["result"] == "completed" and _d53(order)[:2] == ("success", "pay_MIG53tmp")
+
+
+def test_0053_an_unknown_cross_check_code_stops_the_call(head53):
+    """Coordinator Q3: app_check may only be one of the four mismatch codes; anything else is refused outright."""
+    _, order, rzp = _pending53("badchk")
+    body = _body53("payment.captured", rzp, "pay_MIG53badchk")
+    for hint in ({"app_check": "captured"}, {"app_check": "ok"}, {"app_check": 1}):
+        with pytest.raises(psycopg.errors.InvalidParameterValue):
+            _receive53(body, "migtest53-badchk", hint)
+    assert _d53(order)[0] == "pending"
+    assert _count53("SELECT count(*) FROM public.payment_webhook_events WHERE event_id = 'migtest53-badchk'") == 0
+
+
+@pytest.mark.parametrize("column", ["amount", "amount_inr", "exchange_rate_inr"])
+def test_0053_amounts_must_be_finite_for_every_role(head53, column):
+    """SEC-08 / Strix finding 4: NaN (which sorts above every number and equals itself) and +-Infinity are refused
+    for amount, amount_inr and exchange_rate_inr, on INSERT and UPDATE, for the owner and the runtime roles; normal
+    values still pass."""
+    sid = _creator53()
+    did, order, _ = _pending53("fin" + column[:6])
+    cols = {"amount": Decimal("5"), "amount_inr": Decimal("5"), "exchange_rate_inr": None}
+    with _owner() as conn:
+        assert conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = %s",
+                            (f"donations_{column}_finite",)).fetchone()[0] == (
+            f"CHECK ((({column} > '-Infinity'::numeric) AND ({column} < 'Infinity'::numeric)))")
+    refused = (psycopg.errors.CheckViolation, psycopg.errors.NumericValueOutOfRange)  # typmod refuses infinity
+    for role in ("owner", "hyperchat_app", "hyperchat_worker"):
+        conn = _owner() if role == "owner" else _as(role)
+        with conn:
+            for bad in ("NaN", "Infinity", "-Infinity"):
+                values = {**cols, column: bad}
+                with pytest.raises(refused):
+                    conn.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, "
+                                 "amount_inr, exchange_rate_inr, status_token_hash) VALUES (%s, %s, 'X', %s::numeric, "
+                                 "'INR', %s::numeric, %s::numeric, %s)",
+                                 (sid, f"migtest53-fin-{role}", values["amount"], values["amount_inr"],
+                                  values["exchange_rate_inr"], HASH_53))
+                # a runtime role's amount UPDATE is also refused earlier by 0032's credit-writer freeze
+                with pytest.raises(refused if role == "owner" else (*refused, psycopg.errors.InsufficientPrivilege)):
+                    conn.execute(f"UPDATE public.donations SET {column} = %s::numeric WHERE id = %s", (bad, did))
+    with _owner() as conn:  # a normal checkout row still passes, and the column is unchanged
+        conn.execute(f"UPDATE public.donations SET {column} = %s WHERE id = %s",
+                     (Decimal("1.000000") if column == "exchange_rate_inr" else Decimal("100.00"), did))
+
+
+def test_0053_the_upgrade_refuses_a_nan_amount_changing_nothing(head53):
+    """The pre-check counts NaN (0052's CHECKs let it through): the upgrade stops and nothing changes."""
+    cfg = _cfg()
+    _, order, _ = _pending53("nan")
+    command.downgrade(cfg, "0052")
+    try:
+        with _owner() as conn:
+            conn.execute("UPDATE public.donations SET amount_inr = 'NaN' WHERE order_id = %s", (order,))
+        with pytest.raises(Exception, match="0053 stopped: 0 donation.s. with a non-finite amount, 1 amount_inr"):
+            command.upgrade(cfg, "0053")
+        assert _version() == "0052"
+    finally:
+        with _owner() as conn:
+            conn.execute("UPDATE public.donations SET amount_inr = 100 WHERE order_id = %s", (order,))
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# The definers that write public.donations at head 0053, and what each may touch (coordinator Q4: the guard keys on
+# current_user, so a definer is trusted by construction; this inventory makes any new one a deliberate change).
+DONATION_DEFINERS_53 = {
+    "razorpay_webhook_receive": "completion", "payment_recover_captured": "completion",
+    # existing ones: the credit backfill (credit columns only) and the PAY-15 accounting functions (updated_at only)
+    "donations_credit_backfill": "other", "donation_accounting_apply": "other", "donation_accounting_core": "other",
+    "payment_accounting_reconcile": "other", "payment_accounting_keep": "other",
+    "payment_accounting_apply_evaluation": "other", "payment_accounting_revert": "other",
+}
+
+
+def test_0053_inventory_of_definers_that_write_donations(head53):
+    """Every SECURITY DEFINER function in public that INSERTs, UPDATEs or DELETEs public.donations is in the pinned
+    inventory; only the named completion definers (0053 COMPLETION_DEFINERS) set payment_status, provider_payment_id
+    or status_token_hash; no definer deletes a donation or inserts one."""
+    import importlib.util
+    (path,) = (DATABASE / "migrations" / "versions").glob("0053_*.py")
+    spec = importlib.util.spec_from_file_location("_m0053i", path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    with _owner() as conn:
+        rows = conn.execute("SELECT proname::text, prosrc FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
+                            "AND prosecdef AND prosrc ~* " + r"'(insert\s+into|update|delete\s+from)\s+(public\.)?"
+                            r"donations\M'").fetchall()
+    found = {name: src for name, src in rows}
+    assert set(found) <= set(DONATION_DEFINERS_53), sorted(set(found) - set(DONATION_DEFINERS_53))
+    assert {n for n, k in DONATION_DEFINERS_53.items() if k == "completion"} == set(m.COMPLETION_DEFINERS)
+    assert set(m.COMPLETION_DEFINERS) <= set(found)
+    sets = re.compile(r"update\s+(?:public\.)?donations\s+(?:\w+\s+)?set\s+(.*?)\s+where", re.I | re.S)
+    for name, src in found.items():
+        assert not re.search(r"delete\s+from\s+(public\.)?donations\b|insert\s+into\s+(public\.)?donations\b",
+                             src, re.I), name
+        touched = " ".join(sets.findall(src)).lower()
+        for column in ("payment_status", "provider_payment_id", "status_token_hash"):
+            assert (column in touched) == (DONATION_DEFINERS_53[name] == "completion" and column != "status_token_hash"), (
+                name, column)

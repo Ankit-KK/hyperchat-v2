@@ -424,7 +424,8 @@ class PaymentService:
     async def _captured_without_donation(self, result: dict) -> None:
         """Razorpay captured (auto-capture: also a late-approved UPI / bank payment) or authorized money on an order
         V2 has no donation for: a stale legacy order created before the cutover freeze (same Razorpay account), or
-        any unknown order. Nothing is applied; one operator alert per payment id says it must be refunded. Awaited
+        any unknown order; or (0053) a signed capture failed on a mismatch, so nothing was credited for money taken.
+        Nothing is applied; one operator alert per payment id says it must be refunded. Awaited
         inside the receive transaction: a failure answers 502 and the event is not recorded, so Razorpay redelivers
         instead of the alert being lost."""
         imported = result.get("imported") is True
@@ -434,7 +435,7 @@ class PaymentService:
                 payment_id=result["provider_payment_id"], order_id=result["provider_order_id"],
                 account=result["account"], event_type=result["event_type"],
                 amount_paise=int(amount) if isinstance(amount, int | float) and 0 <= amount < 2**63 else None,
-                currency=result.get("currency"), donation_id=result.get("donation_id") if imported else None)
+                currency=result.get("currency"), donation_id=result.get("donation_id"))  # imported, or mismatched
         except Exception as exc:  # noqa: BLE001 - never lose it: Razorpay retries a 5xx
             log.warning("captured-without-donation alert not recorded", extra={"error": type(exc).__name__})
             raise ApiError(502, "Payment event could not be recorded", "alert_unavailable") from None

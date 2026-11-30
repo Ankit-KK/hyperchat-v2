@@ -58,6 +58,23 @@ SEC-04, recovery (single operator, owner 2026-11-29; no second label, no dual co
   run gives 'already_paid'. Integrity evidence is refused, so nothing is left for accounting to settle.
 * payment_recovery_events: the immutable audit (0029's payment_evidence_guard), SELECT for hyperchat_readonly only.
 
+SEC-08 amount rules, finite values (Strix finding 4, owner-approved SEC-08; coordinator 2026-11-30): 0052's CHECKs
+accept NaN (PostgreSQL sorts NaN above every number, and NaN = NaN), and plain-numeric amount also accepts +-Infinity.
+donations_amount_finite, donations_amount_inr_finite and donations_exchange_rate_inr_finite require
+-Infinity < value < Infinity, which refuses NaN and both infinities for every role. Existing rows are counted first, as
+in 0052: one bad row stops the upgrade, changing nothing.
+
+Coordinator conditions (2026-11-30):
+* The guard keys on current_user (this supersedes SEC-07's "session_user" wording). Inside a definer current_user is
+  the owner, so the guard trusts exactly the SECURITY DEFINER code that writes donations. The completion definers are
+  the named list COMPLETION_DEFINERS (a future provider's path is one more entry). database/tests pins the inventory:
+  every other donations-writing definer touches no status, payment id or status hash, and deletes nothing.
+* app_check must be one of the four mismatch codes; any other value stops the call (invalid_parameter_value).
+* A signed payment.captured that ends failed on a mismatch also sets captured_without_donation: money was captured,
+  so the API raises the captured-without-donation (refund) alert.
+* A recovery refused as evidence_present raises a payment_recovery_refused operator alert (a code: manual review),
+  because the SEC-06 monitor will keep flagging that payment.
+
 Downgrade refuses (changing nothing) while a recovery audit row exists (it would be lost), and while any donation was
 completed through the receive definer unless the session sets hyperchat.downgrade_override = '0053' (recorded as a
 downgrade_override security event). It is never part of a routine rollback: old code cannot complete a payment
@@ -94,6 +111,15 @@ RECOVERY_RATE_PER_HOUR = 10  # OD-7 / SEC-05
 ENHANCED_ABOVE_INR = 5000  # OD-7 (provisional): the single-operator enhanced review
 ENHANCED_REASON_MIN = 100
 DUPLICATE = "HC053"  # internal: a concurrent delivery recorded this event first
+# The SECURITY DEFINER functions that may set a donation to success (the guard trusts current_user = owner; a test
+# pins every donations-writing definer). One entry per completion path: a future provider is an added entry.
+COMPLETION_DEFINERS = ("razorpay_webhook_receive", "payment_recover_captured")
+FINITE = ("amount", "amount_inr", "exchange_rate_inr")  # SEC-08: NaN and +-Infinity refused (NaN sorts above Infinity)
+
+
+def _finite(column: str) -> str:
+    """-Infinity < x < Infinity: false for NaN (it sorts above Infinity) and both infinities; NULL passes (a CHECK)."""
+    return f"{column} > '-Infinity'::numeric AND {column} < 'Infinity'::numeric"
 
 
 def _lit(values) -> str:
@@ -268,6 +294,11 @@ RECEIVE_SQL = f"""
                         END IF;
                     END IF;
                     {LOCK_DONATION}
+                    -- the label after the row lock: a capture that committed while this call waited makes it a
+                    -- payment match (deterministic; before 0053 a K2 interleaving could store order + consistent)
+                    IF v_found AND r.provider_payment_id IS NOT DISTINCT FROM (v_p ->> 'payment_id') THEN
+                        v_match := 'payment';
+                    END IF;
                     IF NOT v_found THEN
                         v_match := 'none';
                     END IF;
@@ -316,6 +347,10 @@ RECEIVE_SQL = f"""
                         v_status := {_str(f"{_E} -> 'status'")};
                         v_currency := {_str(f"{_E} -> 'currency'")};
                         v_amount := {_int(f"{_E} -> 'amount'")};
+                        IF p_moderation ->> 'app_check' IS NOT NULL
+                           AND p_moderation ->> 'app_check' NOT IN {_lit(MISMATCHES)} THEN
+                            RAISE EXCEPTION 'unknown cross-check code' USING ERRCODE = 'invalid_parameter_value';
+                        END IF;
                         v_check := CASE
                             WHEN p_moderation ->> 'app_check' IN {_lit(MISMATCHES)} THEN p_moderation ->> 'app_check'
                             WHEN v_status IS DISTINCT FROM 'captured' THEN 'payment_mismatch'
@@ -353,6 +388,8 @@ RECEIVE_SQL = f"""
                     END IF;
                     -- a mismatch is recorded as such, whatever it did to the donation
                     v_outcome := CASE WHEN v_check IN {_lit(MISMATCHES)} THEN v_check ELSE v_result END;
+                    -- money was captured but nothing was credited for it: the refund alert (coordinator Q3)
+                    v_capture := v_type = 'payment.captured' AND v_check IN {_lit(MISMATCHES)};
                 END IF;
                 v_result := coalesce(v_result, v_outcome);
             END IF;
@@ -493,7 +530,8 @@ RECOVER_SQL = f"""
                 audio_scheduled_at = CASE WHEN v_auto THEN pg_catalog.now()
                     + pg_catalog.make_interval(secs => {AUDIO_DELAY_SECONDS}) END
             WHERE id = r.id;
-            -- the follow-ups of a webhook completion (PaymentRepository: outbox.emit, jobs.enqueue), as their SQL
+            -- the follow-ups of a webhook completion (PaymentRepository: outbox.emit, jobs.enqueue), as their SQL.
+            -- Replaced by 0054's shared realtime / job / alert writers (P5), which both paths will then call.
             INSERT INTO public.realtime_outbox (streamer_id, channel, event, subject_id, facts, coalesce_key,
                 max_attempts)
             VALUES (r.streamer_id, 'dashboard', 'new-donation', r.id, '{{}}'::jsonb, NULL, {OUTBOX_MAX_ATTEMPTS})
@@ -528,6 +566,14 @@ RECOVER_SQL = f"""
                         'payments_sha256', pg_catalog.left(pg_catalog.encode(v_sha_payments, 'hex'), 16),
                         'payment_sha256', pg_catalog.left(pg_catalog.encode(v_sha_payment, 'hex'), 16)));
         END IF;
+        IF v_refusal = 'evidence_present' THEN  -- the SEC-06 monitor keeps flagging it: say why recovery refused
+            INSERT INTO public.system_alerts (source, severity, message, context)
+            VALUES ('payments', 'warning', 'manual_review_required',
+                    pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object('kind', 'payment_recovery_refused',
+                        'refusal', v_refusal, 'donation_id', r.id::text, 'order_id', r.order_id,
+                        'provider_order_id', r.provider_order_id, 'payment_id', v_payment,
+                        'operator', pg_catalog.left(pg_catalog.btrim(p_operator), 80))));
+        END IF;
         INSERT INTO public.payment_recovery_events (donation_id, order_id, provider_order_id, provider_payment_id,
             account, amount_subunits, currency, order_status, provider_status, captured_count, order_sha256,
             payments_sha256, payment_sha256, provider_fetched_at, operator, reason, enhanced_review, result, refusal)
@@ -551,6 +597,22 @@ def upgrade() -> None:
             END IF;
         END $$
     """)
+
+    # ── SEC-08 amount rules: finite values only (NaN sorts above Infinity, so one range refuses all three) ──
+    counts = ", ".join(f"count(*) FILTER (WHERE NOT ({_finite(c)}))" for c in FINITE)
+    op.execute(f"""
+        DO $$
+        DECLARE bad bigint[];
+        BEGIN
+            SELECT ARRAY[{counts}] INTO bad FROM public.donations;
+            IF bad[1] + bad[2] + bad[3] > 0 THEN
+                RAISE EXCEPTION '0053 stopped: % donation(s) with a non-finite amount, % amount_inr, % exchange_rate_inr '
+                                '(NaN or infinite; nothing was changed)', bad[1], bad[2], bad[3];
+            END IF;
+        END $$
+    """)
+    for c in FINITE:
+        op.execute(f"ALTER TABLE public.donations ADD CONSTRAINT donations_{c}_finite CHECK ({_finite(c)})")
 
     # ── the evidence: definer-written only, with its signed fingerprint ──
     op.execute("REVOKE INSERT ON public.payment_webhook_events FROM hyperchat_app")
@@ -690,4 +752,5 @@ def downgrade() -> None:
     op.execute("ALTER TABLE public.payment_webhook_events DROP CONSTRAINT payment_webhook_events_signed, "
                "DROP CONSTRAINT payment_webhook_events_signed_body_key")
     op.execute("GRANT INSERT ON public.payment_integrity_events TO hyperchat_app")
+    op.execute("ALTER TABLE public.donations " + ", ".join(f"DROP CONSTRAINT donations_{c}_finite" for c in FINITE))
     op.execute("GRANT INSERT ON public.payment_webhook_events TO hyperchat_app")

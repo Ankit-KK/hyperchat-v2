@@ -30,12 +30,12 @@ def sign(secret: str, body: bytes) -> str:
 
 
 def webhook_body(event: str, order_id: str | None, payment_id: str | None, amount: int, currency: str = "INR",
-                 status: str = "captured") -> bytes:
+                 status: str = "captured", created_at: int = 1_800_000_000) -> bytes:
     entity = {"id": payment_id, "entity": "payment", "amount": amount, "currency": currency, "status": status,
               "order_id": order_id, "method": "upi", "vpa": "payer@okaxis", "email": PAYER_EMAIL,
               "contact": PAYER_CONTACT, "notes": [], "fee": 0}
     return json.dumps({"entity": "event", "account_id": "acc_TESTONLY", "event": event, "contains": ["payment"],
-                       "payload": {"payment": {"entity": entity}}, "created_at": 1_800_000_000}).encode()
+                       "payload": {"payment": {"entity": entity}}, "created_at": created_at}).encode()
 
 
 DISPUTE_STATUS = {"created": "open", "under_review": "under_review", "action_required": "open", "won": "won",

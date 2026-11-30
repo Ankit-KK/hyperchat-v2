@@ -97,9 +97,10 @@ def checkout(client, slug: str, **kw) -> dict:
 
 
 def webhook(client, event: str, out: dict, payment_id: str, amount: int = 10000, *, event_id: str,
-            account: str = "PRIMARY", currency: str = "INR"):
+            account: str = "PRIMARY", currency: str = "INR", created_at: int = 1_800_000_000):
+    """created_at: a different value makes a different signed body (0053 also deduplicates identical bytes)."""
     raw = webhook_body(event, out["razorpay_order_id"], payment_id, amount, currency,
-                       "captured" if event == "payment.captured" else "failed")
+                       "captured" if event == "payment.captured" else "failed", created_at)
     return client.post(W, content=raw, headers={"x-razorpay-signature": sign(secret(client, f"{account}_WEBHOOK_SECRET"),
                                                                              raw),
                                                 "x-razorpay-event-id": event_id, "content-type": "application/json"})
@@ -233,12 +234,16 @@ def test_captured_webhook_completes_once_and_is_idempotent(client):
     fetches = client.fake.count("fetch_payment")
     r = webhook(client, "payment.captured", out, payment.id, event_id="authtest-wh-1")  # redelivery
     assert r.json() == {"status": "duplicate"} and client.fake.count("fetch_payment") == fetches
-    r = webhook(client, "payment.captured", out, payment.id, event_id="authtest-wh-2")  # same payment, new event
-    assert r.json() == {"status": "already_paid"}
+    r = webhook(client, "payment.captured", out, payment.id, event_id="authtest-wh-2")  # same bytes, new event id
+    assert r.json() == {"status": "duplicate"}  # 0053: UNIQUE (signed_account, body_sha256)
+    r = webhook(client, "payment.captured", out, payment.id, event_id="authtest-wh-2", created_at=1_800_000_001)
+    assert r.json() == {"status": "duplicate"}  # the event id was processed
+    r = webhook(client, "payment.captured", out, payment.id, event_id="authtest-wh-3", created_at=1_800_000_001)
+    assert r.json() == {"status": "already_paid"}  # same payment, a genuinely new delivery
     assert totals(sid) == [("Ravi", 100, 1)]  # credited exactly once
     assert events("authtest-wh-") == [
         ("authtest-wh-1", "payment.captured", "primary", "completed", out["razorpay_order_id"], payment.id, True),
-        ("authtest-wh-2", "payment.captured", "primary", "already_paid", out["razorpay_order_id"], payment.id, True)]
+        ("authtest-wh-3", "payment.captured", "primary", "already_paid", out["razorpay_order_id"], payment.id, True)]
 
 
 # ── HyperEmotes are discontinued (owner decision 2026-11-13) ──────────────────
@@ -298,7 +303,7 @@ def test_failed_then_captured_becomes_paid(client):
     assert r.json() == {"status": "failed"}
     assert donation(out["order_id"])["payment_status"] == "failed"
     assert donation(out["order_id"])["moderation_status"] == "rejected"
-    r = webhook(client, "payment.failed", out, "pay_TESTfirst", event_id="authtest-fc-2")
+    r = webhook(client, "payment.failed", out, "pay_TESTfirst", event_id="authtest-fc-2", created_at=1_800_000_001)
     assert r.json() == {"status": "already_failed"}
     retry = client.fake.captured(out["razorpay_order_id"], 10000)  # the donor retried and paid
     r = webhook(client, "payment.captured", out, retry.id, event_id="authtest-fc-3")
@@ -333,6 +338,33 @@ def test_verified_mismatch_fails_the_donation_and_answers_200(client, amount, cu
     assert (row["payment_status"], row["moderation_status"], row["provider_payment_id"]) == (
         "failed", "rejected", None)
     assert totals(sid) == [] and events("authtest-mm-")[0][3] == outcome
+    # coordinator Q3: money was captured and nothing credited for it: the refund alert, naming the donation
+    (alert,) = capture_alerts(payment.id)
+    assert (alert["donation_id"], alert["code"], alert["event_type"]) == (row["id"], "refund_required",
+                                                                          "payment.captured")
+
+
+def test_a_failed_settle_rolls_back_the_completion_too(client, monkeypatch):
+    """Coordinator Q1(a): the receive definer and the API's accounting settle are ONE transaction; if the settle fails
+    nothing is committed (no paid donation with unsettled accounting) and Razorpay's redelivery completes it."""
+    sid = make_streamer("authtest-pay-settle")
+    out = checkout(client, "authtest-pay-settle")
+    payment = client.fake.captured(out["razorpay_order_id"], 10000)
+
+    from app.payments.repository import PaymentRepository
+    original = PaymentRepository._settle_accounting
+
+    async def broken(self, cur, donation_id):
+        raise psycopg.errors.InsufficientPrivilege("injected settle failure")
+    monkeypatch.setattr(PaymentRepository, "_settle_accounting", broken)
+    with pytest.raises(psycopg.Error):
+        webhook(client, "payment.captured", out, payment.id, event_id="authtest-settle-1")
+    row = donation(out["order_id"])
+    assert (row["payment_status"], row["provider_payment_id"]) == ("pending", None)
+    assert totals(sid) == [] and events("authtest-settle-") == []
+    monkeypatch.setattr(PaymentRepository, "_settle_accounting", original)  # (undo() would drop rz_env too)
+    r = webhook(client, "payment.captured", out, payment.id, event_id="authtest-settle-1")  # the redelivery
+    assert r.json() == {"status": "completed"} and totals(sid) == [("Ravi", 100, 1)]
 
 
 def test_unknown_order_answers_200_and_is_recorded(client):
@@ -379,9 +411,10 @@ def capture_alerts(payment_id: str) -> list[dict]:
             "WHERE context->>'kind' = 'captured_without_donation' AND context->>'payment_id' = %s", (payment_id,))]
 
 
-def captured_body(event: str, order: str, payment_id: str, amount: int = 10000) -> bytes:
+def captured_body(event: str, order: str, payment_id: str, amount: int = 10000,
+                  created_at: int = 1_800_000_000) -> bytes:
     return webhook_body(event, order, payment_id, amount, "INR", "authorized" if event == "payment.authorized"
-                        else "captured")
+                        else "captured", created_at)
 
 
 def post_signed(client, raw: bytes, event_id: str):
@@ -396,7 +429,8 @@ def test_money_captured_with_no_v2_donation_is_recorded_alerted_once_and_resolve
     captured-without-donation list and the integrity report until one marks it resolved (audited, append-only)."""
     order, pid = "order_TESTcwd" + secrets.token_hex(4), "pay_TESTcwd" + secrets.token_hex(4)
     for n, event in enumerate(("payment.authorized", "payment.captured", "payment.captured")):
-        r = post_signed(client, captured_body(event, order, pid, 25000), f"authtest-cwd-{pid}-{n}")
+        r = post_signed(client, captured_body(event, order, pid, 25000, created_at=1_800_000_000 + n),
+                        f"authtest-cwd-{pid}-{n}")
         assert (r.status_code, r.json()) == (200, {"status": "unknown_order"})
     assert [e[3:] for e in events(f"authtest-cwd-{pid}-")] == [("unknown_order", order, pid, False)] * 3
     (alert,) = capture_alerts(pid)
@@ -435,7 +469,7 @@ def test_money_captured_with_no_v2_donation_is_recorded_alerted_once_and_resolve
                             "AND context->>'payment_id' = %s", (pid,)).fetchall()
     assert rows == [("refunded", "rfnd_TESTcwd1", True)] and len(capture_alerts(pid)) == 1
     # a later redelivery of the same capture never re-opens or re-alerts it
-    assert post_signed(client, captured_body("payment.captured", order, pid, 25000),
+    assert post_signed(client, captured_body("payment.captured", order, pid, 25000, created_at=1_800_000_009),
                        f"authtest-cwd-{pid}-late").json() == {"status": "unknown_order"}
     assert len(capture_alerts(pid)) == 1
     assert pid not in {c["payment_id"] for c in client.get(A).json()["captured_without_donation"]}

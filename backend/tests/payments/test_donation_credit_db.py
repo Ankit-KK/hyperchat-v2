@@ -42,9 +42,11 @@ def _audit(did: str) -> list[tuple]:
                             "FROM public.donation_credit_events WHERE donation_id = %s ORDER BY id", (did,)).fetchall()
 
 
-def _set(did: str, role: str = "hyperchat_app", **cols) -> None:
+def _set(did: str, role: str | None = "hyperchat_app", **cols) -> None:
+    """An UPDATE as `role` (None: the owner, a fixture; since 0053 only the payment verifier, or a fixture, sets
+    payment_status = 'success' or the payment id)."""
     sets = ", ".join(f"{k} = %({k})s" for k in cols)
-    with db(role) as conn:
+    with (fixture_db() if role is None else db(role)) as conn:
         conn.execute(f"UPDATE public.donations SET {sets} WHERE id = %(id)s", {**cols, "id": did})
 
 
@@ -84,7 +86,11 @@ def test_a_status_change_by_any_runtime_role_moves_the_total_once_and_is_audited
     sid = _creator()
     did = make_donation(sid, 100, payment="pending", moderation="pending", name="Fan")
     assert _total(sid) is None and _credit(did) == (Decimal("0.00"), None)
-    _set(did, role, payment_status="success", moderation_status="auto_approved")
+    with pytest.raises(REFUSED):  # 0053: no runtime role marks a donation paid
+        _set(did, role, payment_status="success", moderation_status="auto_approved")
+    _set(did, None, payment_status="success")                       # paid (fixture), still pending moderation
+    assert _total(sid) is None
+    _set(did, role, moderation_status="auto_approved")
     assert _total(sid) == (Decimal("100.00"), 1) and _credit(did)[0] == Decimal("100.00")
     _set(did, role, moderation_status="approved")                  # still credited: nothing moves
     _set(did, role, message_visible=False)                          # unrelated change: nothing moves
@@ -260,8 +266,11 @@ def test_the_payment_id_is_set_once_and_a_paid_donation_stays_paid(role):
     sid = _creator()
     did = make_donation(sid, 100, payment="pending", moderation="pending", name="Fan")
     _set(did, role, payment_status="failed", moderation_status="rejected")          # pending -> failed: allowed
-    _set(did, role, payment_status="success", provider_payment_id="pay_TESTcredit" + secrets.token_hex(4),
-         moderation_status="auto_approved")                                          # failed -> success: allowed
+    pid = "pay_TESTcredit" + secrets.token_hex(4)
+    with pytest.raises(REFUSED):  # 0053: failed -> success is the payment verifier's alone
+        _set(did, role, payment_status="success", provider_payment_id=pid, moderation_status="auto_approved")
+    _set(did, None, payment_status="success", provider_payment_id=pid)               # (fixture)
+    _set(did, role, moderation_status="auto_approved")
     assert _total(sid) == (Decimal("100.00"), 1)
     for change in ({"provider_payment_id": "pay_TESTother"}, {"provider_payment_id": None},
                    {"payment_status": "failed"}, {"payment_status": "pending"}):
@@ -283,14 +292,16 @@ def test_a_credited_donation_cannot_be_deleted_by_any_role(role):
 
 
 @pytest.mark.parametrize("role", WRITERS)
-def test_an_uncredited_donation_may_still_be_deleted_and_a_rejected_one_after_its_debit(role):
+def test_an_unpaid_donation_may_still_be_deleted_but_a_paid_rejected_one_no_longer(role):
     sid = _creator()
     pending = make_donation(sid, 50, payment="pending", moderation="pending", name="Fan")
     credited = make_donation(sid, 100, moderation="approved", name="Fan")
     _set(credited, role, moderation_status="rejected")  # the writer debits it: it no longer counts
     with db(role) as conn:
-        assert conn.execute("DELETE FROM public.donations WHERE id = ANY(%s::uuid[])", ([pending, credited],)).rowcount == 2
-    assert _total(sid) == (Decimal("0.00"), 0) and sum(r[3] for r in _audit(credited)) == 0  # audit outlives the row
+        with pytest.raises(REFUSED, match="paid donation"):  # 0053 (SEC-08 item 3): never a paid one, rejected or not
+            conn.execute("DELETE FROM public.donations WHERE id = %s", (credited,))
+        assert conn.execute("DELETE FROM public.donations WHERE id = %s", (pending,)).rowcount == 1
+    assert _total(sid) == (Decimal("0.00"), 0) and sum(r[3] for r in _audit(credited)) == 0
 
 
 def test_truncate_is_refused_while_any_donation_is_credited():
@@ -327,9 +338,12 @@ def test_concurrent_credits_to_one_total_lose_nothing():
     dids = [make_donation(sid, 10 * (i + 1), payment="pending", moderation="pending", name="Fan") for i in range(6)]
     errors = []
 
+    for did in dids:
+        _set(did, None, payment_status="success")  # paid (fixture); the concurrent approvals are the runtime role's
+
     def approve(did):
         try:
-            _set(did, payment_status="success", moderation_status="auto_approved")
+            _set(did, moderation_status="auto_approved")
         except Exception as exc:  # noqa: BLE001 - reported below
             errors.append(exc)
 
@@ -345,10 +359,11 @@ def test_a_debit_racing_a_credit_serialises_on_the_total():
     sid = _creator()
     old = make_donation(sid, 100, moderation="approved", name="Fan")
     new = make_donation(sid, 50, payment="pending", moderation="pending", name="Fan")
+    _set(new, None, payment_status="success")  # paid (fixture, 0053)
     holder = db()
     holder.autocommit = False
     try:
-        holder.execute("UPDATE public.donations SET payment_status = 'success', moderation_status = 'auto_approved' "
+        holder.execute("UPDATE public.donations SET moderation_status = 'auto_approved' "
                        "WHERE id = %s", (new,))                      # holds the total's row lock
         done = threading.Event()
         worker = threading.Thread(target=lambda: (_set(old, moderation_status="rejected"), done.set()))
@@ -376,7 +391,7 @@ def test_random_status_sequences_keep_credits_totals_and_audit_consistent():
                          {"moderation_status": "approved"}, {"moderation_status": "rejected"},
                          {"moderation_status": "pending"}, {"message_visible": r.random() < .5}])
         try:
-            _set(did, **cols)
+            _set(did, None if "payment_status" in cols else "hyperchat_app", **cols)  # 0053: paid by a fixture
         except psycopg.errors.CheckViolation:
             continue  # e.g. a status the table refuses; nothing was written
         with db() as conn:

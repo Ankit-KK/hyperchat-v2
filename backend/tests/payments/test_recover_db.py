@@ -126,3 +126,33 @@ def test_the_api_role_cannot_recover_or_read_the_audit(client):
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         with db() as conn:
             conn.execute("SELECT 1 FROM public.payment_recovery_events")
+
+
+def _follow_ups(sid: str, did: str) -> dict:
+    """The realtime and job rows a completion wrote, ids and times normalised (the app path vs the recovery SQL)."""
+    with fixture_db() as conn:
+        outbox = conn.execute(
+            "SELECT channel, event, subject_id IS NOT NULL, facts, replace(coalesce_key, streamer_id::text, '<sid>'), "
+            "max_attempts, status FROM public.realtime_outbox WHERE streamer_id = %s ORDER BY event", (sid,)).fetchall()
+        jobs = conn.execute(
+            "SELECT kind, payload = jsonb_build_object('donation_id', %s::text), max_attempts, status, "
+            "round(extract(epoch FROM available_at - created_at)) FROM public.jobs WHERE dedupe_key = %s "
+            "ORDER BY kind", (did, did)).fetchall()
+    return {"outbox": outbox, "jobs": jobs}
+
+
+def test_recovery_writes_the_same_follow_ups_as_a_webhook_completion(client):
+    """Coordinator Q2: until 0054's shared writers, the recovery definer's inline outbox and job SQL must equal what
+    the API writes after a signed completion (an auto-approved text donation of an identically configured creator)."""
+    hook_sid, rec_sid = make_streamer("authtest-rec-eqw"), make_streamer("authtest-rec-eqr")
+    hook, rec = checkout(client, "authtest-rec-eqw"), checkout(client, "authtest-rec-eqr")
+    for out in (hook, rec):
+        client.fake.captured(out["razorpay_order_id"], 10000)
+    pid = client.fake.order_payment_lists[hook["razorpay_order_id"]][0].id
+    assert webhook(client, "payment.captured", hook, pid, event_id="authtest-rec-eq").json() == {"status": "completed"}
+    aged(rec["order_id"], 20)
+    assert recover_cli(client, rec["order_id"], [rec["order_id"]])[0] == 0
+    a = _follow_ups(hook_sid, donation(hook["order_id"])["id"])
+    b = _follow_ups(rec_sid, donation(rec["order_id"])["id"])
+    assert a == b and [e[1] for e in a["outbox"]] == ["goal-progress", "leaderboard-updated", "new-donation"]
+    assert [j[0] for j in a["jobs"]] == ["donation_audio", "moderator_notify"]
