@@ -1304,8 +1304,9 @@ HEAD_DELTAS = {
     "0052": _delta(
         "payment authenticity P2 (inert, design P0 §4.1): the owner-only webhook secrets and their audit, the "
         "database signer and integrity parser (EXECUTE app, called by nothing until the shadow comparison is on), "
-        "kyc_hmac_sha256 adopted; two SEC-07 CHECKs and two NULL evidence columns (no trigger, no grant change on "
-        "donations or the evidence tables)",
+        "kyc_hmac_sha256 adopted; two SEC-07 and two SEC-08 amount CHECKs and two NULL evidence columns (no trigger, "
+        "no grant change on donations or the evidence tables); SEC-08 revokes payout_accounts (not a scoped "
+        "relation) from app and worker",
         functions={"razorpay_webhook_signer": _fn("p_raw bytea, p_signature text", "text[]", "plpgsql", _SPT_ONLY,
                                                   volatile="s"),
                    "razorpay_integrity_parse": _fn("p_raw bytea", "jsonb", "plpgsql", _SPT_ONLY, volatile="i"),

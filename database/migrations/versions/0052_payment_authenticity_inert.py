@@ -48,6 +48,14 @@ SEC-07 (mechanism (b), owner 2026-11-29): two CHECKs on donations.
 Every existing row must already satisfy both. A DO block counts the violations first and stops with a readable
 message, and ADD CONSTRAINT (validated, not NOT VALID) then rescans every row. The freeze guard is 0053's.
 
+SEC-08 (owner 2026-11-30; items 1 and 2, item 3 is 0053's):
+* payout_accounts: SELECT, INSERT, UPDATE and DELETE revoked from hyperchat_app and hyperchat_worker (0007's grant).
+  No code in backend/app reads or writes it (payouts are out of scope for V2, D2); the cutover ETL loads it as
+  hyperchat_owner; readonly keeps its SELECT. 0006's BEFORE UPDATE trigger did not stop a DELETE + INSERT.
+* donations_amount_positive (amount > 0 AND amount = round(amount, 2): checkout's own rule, so no sub-paise amount
+  can reach 0032's division by (amount * 100)::bigint) and donations_amount_inr_positive (amount_inr > 0; it is
+  numeric(12,2)). Existing rows are pre-checked as for SEC-07, and the upgrade stops, changing nothing, on a bad one.
+
 Carried-over hardening:
 * exchange_rates_record (0050) also refuses NaN and +-Infinity (check_violation). PostgreSQL orders NaN above every
   number, so "<= 0" let NaN through on an empty table, and Infinity failed only as a numeric overflow. The rest is
@@ -90,7 +98,10 @@ REFUND_EVENTS = {"refund.created": "pending", "refund.processed": "processed",
 PHASES = ("fraud", "retrieval", "chargeback", "pre_arbitration", "arbitration")  # integrity.PHASES
 EPOCH_MAX = 4102444800  # integrity._EPOCH_MAX
 INT_DIGITS = 4300  # razorpay.INT_DIGITS: a longer JSON integer is not an integer to webhook_json
-RATE_CHECK = "NOT (p_{c} > 0 AND p_{c} < 'Infinity'::numeric)"  # NaN sorts above Infinity: refused too
+# SEC-08 item 2: rules.checked_amount's rule (positive, at most 2 decimals); amount_inr is numeric(12,2) already
+AMOUNT_OK = "amount > 0 AND amount = round(amount, 2)"
+AMOUNT_INR_OK = "amount_inr > 0"
+RATE_CHECK ="NOT (p_{c} > 0 AND p_{c} < 'Infinity'::numeric)"  # NaN sorts above Infinity: refused too
 
 
 def _lit(values) -> str:
@@ -181,6 +192,25 @@ def upgrade() -> None:
                "CHECK (status_token_hash IS NULL OR status_token_hash ~ '^[0-9a-f]{64}$')")
     op.execute("ALTER TABLE public.donations ADD CONSTRAINT donations_upload_token_hash_unused "
                "CHECK (upload_token_hash IS NULL)")
+
+    # ── SEC-08 item 2: positive amounts in whole subunits (0032's reversal divides by (amount * 100)::bigint) ──
+    op.execute(f"""
+        DO $$
+        DECLARE bad_amount bigint; bad_inr bigint;
+        BEGIN
+            SELECT count(*) FILTER (WHERE NOT ({AMOUNT_OK})), count(*) FILTER (WHERE NOT ({AMOUNT_INR_OK}))
+            INTO bad_amount, bad_inr FROM public.donations;
+            IF bad_amount > 0 OR bad_inr > 0 THEN
+                RAISE EXCEPTION '0052 stopped: % donation(s) with an amount that is not positive in whole subunits, '
+                                '% with a non-positive amount_inr (nothing was changed)', bad_amount, bad_inr;
+            END IF;
+        END $$
+    """)
+    op.execute(f"ALTER TABLE public.donations ADD CONSTRAINT donations_amount_positive CHECK ({AMOUNT_OK})")
+    op.execute(f"ALTER TABLE public.donations ADD CONSTRAINT donations_amount_inr_positive CHECK ({AMOUNT_INR_OK})")
+
+    # ── SEC-08 item 1: payout_accounts is history (D2: payouts out of scope), written only by the owner / ETL ──
+    op.execute("REVOKE SELECT, INSERT, UPDATE, DELETE ON public.payout_accounts FROM hyperchat_app, hyperchat_worker")
 
     # ── evidence columns (NULL, unused until 0053) ──
     op.execute(f"""
@@ -431,7 +461,9 @@ def upgrade() -> None:
                    OR has_function_privilege(r, '{AUDIT}', 'EXECUTE')
                    OR has_function_privilege(r, '{HMAC}', 'EXECUTE')
                    OR has_sequence_privilege(r, 'public.payment_security_events_id_seq', 'USAGE, SELECT, UPDATE')
-                   OR has_schema_privilege(r, 'public', 'CREATE') THEN
+                   OR has_schema_privilege(r, 'public', 'CREATE')
+                   OR (r <> 'hyperchat_readonly' AND has_table_privilege(r, 'public.payout_accounts',
+                                                                         'SELECT, INSERT, UPDATE, DELETE')) THEN
                     RAISE EXCEPTION '0052 stopped: % holds a function, sequence or schema right beyond the design', r;
                 END IF;
             END LOOP;
@@ -466,5 +498,8 @@ def downgrade() -> None:
     op.execute(f"DROP FUNCTION {AUDIT}")
     op.execute("DROP TABLE public.payment_security_events")
     op.execute("ALTER TABLE public.payment_webhook_events DROP COLUMN signed_account, DROP COLUMN body_sha256")
+    op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.payout_accounts TO hyperchat_app, hyperchat_worker")
+    op.execute("ALTER TABLE public.donations DROP CONSTRAINT donations_amount_inr_positive, "
+               "DROP CONSTRAINT donations_amount_positive")
     op.execute("ALTER TABLE public.donations DROP CONSTRAINT donations_upload_token_hash_unused, "
                "DROP CONSTRAINT donations_status_token_hash_format")

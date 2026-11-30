@@ -756,7 +756,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "user_email_tokens", "signup_confirm_tokens",
                 # 0052 (payment authenticity, inert): the audit's readonly SELECT and the signer's and parser's
                 # EXECUTE for hyperchat_app; test_0052 pins them exactly
-                "payment_security_events", "razorpay_webhook_signer(bytea,text)", "razorpay_integrity_parse(bytea)")
+                "payment_security_events", "razorpay_webhook_signer(bytea,text)", "razorpay_integrity_parse(bytea)",
+                # 0052 (SEC-08): app and worker lose 0007's payout_accounts DML and SELECT; test_0052 pins it
+                "payout_accounts")
     with_guards = {p for p in _api_role_privileges() if p[1] not in evidence}
     at_head = _api_role_privileges()  # each exclusion names a real head privilege (not a typo that hides nothing)
     assert ("hyperchat_lifecycle", "onboarding_issue_invite(uuid,text,integer,uuid,boolean)", "EXECUTE") in at_head
@@ -778,6 +780,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     assert ("hyperchat_readonly", "payment_security_events", "SELECT") in at_head
     assert ("hyperchat_app", "razorpay_webhook_signer(bytea,text)", "EXECUTE") in at_head
     assert ("hyperchat_app", "razorpay_integrity_parse(bytea)", "EXECUTE") in at_head
+    assert ("hyperchat_readonly", "payout_accounts", "SELECT") in at_head
     command.downgrade(cfg, "0026")
     try:
         assert _stepup_guards() == (0, 0)
@@ -3398,9 +3401,79 @@ def test_0052_round_trip_refuses_bad_rows_up_and_lost_secrets_down(monkeypatch):
         with pytest.raises(Exception, match="0052 stopped: 1 donation"):
             command.upgrade(cfg, "0052")
         assert _version() == "0051" and _state_0052() == (0, 0, 0, 0, False, False)
+        with _owner() as conn:  # SEC-08: a well-formed hash, but an amount below one paisa
+            conn.execute("UPDATE public.donations SET status_token_hash = NULL, amount = 0.001 "
+                         "WHERE order_id = 'migtest52-old'")
+        with pytest.raises(Exception, match="0052 stopped: 1 donation.s. with an amount that is not positive"):
+            command.upgrade(cfg, "0052")
+        assert _version() == "0051" and _state_0052() == (0, 0, 0, 0, False, False)
     finally:
         with _owner() as conn:
             conn.execute("DELETE FROM public.donations WHERE order_id LIKE 'migtest52%%'")
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest52'")
         command.upgrade(cfg, "head")
     assert _version() == HEAD and _state_0052() == (2, 3, 2, 2, True, True)
+
+
+def test_0052_payout_accounts_are_closed_to_the_runtime_roles_and_open_to_the_owner(monkeypatch):
+    """Register test 48 (SEC-08 item 1): app and worker hold no privilege on payout_accounts (catalog and real
+    attempts: no read, no insert, no update, no delete, so no DELETE + INSERT replacement of bank details); readonly
+    keeps its SELECT; the owner (the cutover ETL's role, test_legacy_cutover_etl_db loads a row) still writes it."""
+    _head52(monkeypatch)
+    row = {"account_holder_name": "Mig Holder", "bank_name": "Mig Bank", "ifsc_code": "MIGT0000052",
+           "account_number_encrypted": "enc:migtest52", "account_number_last4": "0052", "account_type": "savings"}
+    try:
+        with _owner() as conn:
+            for role in ("hyperchat_app", "hyperchat_worker"):
+                for priv in TABLE_PRIVS_52:
+                    assert conn.execute("SELECT has_table_privilege(%s, 'public.payout_accounts', %s)",
+                                        (role, priv)).fetchone()[0] is False, (role, priv)
+            assert conn.execute("SELECT has_table_privilege('hyperchat_readonly', 'public.payout_accounts', "
+                                "'SELECT')").fetchone()[0] is True
+            uid = conn.execute("INSERT INTO public.users (email) VALUES ('migtest52-payout@x.invalid') "
+                               "RETURNING id").fetchone()[0]
+            cols = ", ".join(row)
+            conn.execute(f"INSERT INTO public.payout_accounts (user_id, {cols}) VALUES (%s, "
+                         f"{', '.join(['%s'] * len(row))})", (uid, *row.values()))  # the owner / ETL path
+        for role in ("hyperchat_app", "hyperchat_worker"):
+            with _as(role) as conn:
+                for sql, args in (("SELECT 1 FROM public.payout_accounts", ()),
+                                  ("UPDATE public.payout_accounts SET upi_id = 'x@y' WHERE user_id = %s", (uid,)),
+                                  ("DELETE FROM public.payout_accounts WHERE user_id = %s", (uid,)),
+                                  (f"INSERT INTO public.payout_accounts (user_id, {cols}) VALUES (%s, "
+                                   f"{', '.join(['%s'] * len(row))})", (uid, *row.values()))):
+                    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                        conn.execute(sql, args)
+        with _as("hyperchat_readonly") as conn:
+            assert conn.execute("SELECT count(*) FROM public.payout_accounts WHERE user_id = %s",
+                                (uid,)).fetchone()[0] == 1
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.users WHERE email::text = 'migtest52-payout@x.invalid'")  # cascades
+
+
+def test_0052_donation_amounts_must_be_positive_whole_subunits(monkeypatch):
+    """Register test 49 (SEC-08 item 2): zero, negative and sub-paise amounts are refused for amount and amount_inr,
+    on INSERT and UPDATE, for every role (0032's reversal divides by (amount * 100)::bigint); a normal amount with
+    up to 2 decimals still inserts, as checkout writes it (rules.checked_amount)."""
+    _head52(monkeypatch)
+    ins = ("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr) "
+           "VALUES (%s, %s, 'D', %s, 'INR', %s)")
+    try:
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest52a', "
+                               "'M52') RETURNING id").fetchone()[0]
+            for i, (amount, inr) in enumerate(((0, 5), (-1, 5), (Decimal("0.001"), 5), (Decimal("1.005"), 5),
+                                               (5, 0), (5, -1), (5, Decimal("0.004")))):  # 0.004 -> 0.00 (12,2)
+                with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
+                    conn.execute(ins, (sid, f"migtest52a-bad{i}", amount, inr))
+            conn.execute(ins, (sid, "migtest52a-ok", Decimal("0.01"), Decimal("0.01")))
+            conn.execute(ins, (sid, "migtest52a-ok2", Decimal("1234.50"), Decimal("1234.5")))
+            # the owner's UPDATE meets the CHECK (a runtime role's is refused earlier by 0032's amount freeze)
+            for change in ("amount = 0", "amount = 0.001", "amount_inr = 0", "amount_inr = -5"):
+                with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
+                    conn.execute(f"UPDATE public.donations SET {change} WHERE order_id = 'migtest52a-ok'")
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.donations WHERE order_id LIKE 'migtest52a%%'")
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest52a'")
