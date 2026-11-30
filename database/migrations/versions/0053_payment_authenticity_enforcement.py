@@ -271,7 +271,7 @@ RECEIVE_SQL = f"""
                     IF NOT v_found THEN
                         v_match := 'none';
                     END IF;
-                    IF v_found AND NOT r.account = ANY (v_signers) THEN  -- never another account's evidence
+                    IF v_found AND NOT coalesce(r.account = ANY (v_signers), false) THEN  -- no account: never ours
                         v_outcome := 'account_mismatch';
                         v_event_donation := r.id;
                     ELSE
@@ -304,7 +304,7 @@ RECEIVE_SQL = f"""
                     v_event_donation := CASE WHEN v_found THEN r.id END;
                 ELSIF v_type = 'payment.authorized' THEN  -- captured follows
                     v_outcome := 'ignored';
-                ELSIF NOT r.account = ANY (v_signers) THEN
+                ELSIF NOT coalesce(r.account = ANY (v_signers), false) THEN  -- no account: never a signer
                     v_outcome := 'account_mismatch';
                     v_event_donation := r.id;
                 ELSE

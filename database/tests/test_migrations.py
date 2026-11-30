@@ -4070,3 +4070,19 @@ def test_0053_guard_lists_exactly_the_verifier_runtime_roles_and_the_migration_m
     assert m.AUDIO_DELAY_SECONDS == rules.AUDIO_DELAY_SECONDS and m.OUTBOX_MAX_ATTEMPTS == outbox.MAX_ATTEMPTS
     assert m.JOB_ATTEMPTS == {k: KINDS[k] for k in m.JOB_ATTEMPTS}
     assert m.RECOVERY_RATE_PER_HOUR == 10 and m.ENHANCED_ABOVE_INR == 5000 and m.RECOVERY_MIN_AGE_MINUTES == 15
+
+
+def test_0053_receive_ignores_a_callers_temporary_objects(head53):
+    """Test 32 for the receive definer: with pg_temp last and every object qualified, a runtime role's temporary
+    donations or order_lookup (if it may create one at all) never decides what is completed."""
+    _, order, rzp = _pending53("tmp")
+    with _as("hyperchat_app") as conn:
+        try:
+            conn.execute("CREATE TEMP TABLE order_lookup (razorpay_order_id text, order_id text, donation_id uuid)")
+            conn.execute("CREATE TEMP TABLE donations (id uuid, provider_order_id text, provider_payment_id text)")
+        except psycopg.errors.InsufficientPrivilege:
+            return  # no TEMP privilege on this database: nothing to shadow with
+        conn.execute("INSERT INTO pg_temp.order_lookup VALUES (%s, 'elsewhere', gen_random_uuid())", (rzp,))
+        body = _body53("payment.captured", rzp, "pay_MIG53tmp")
+        got = conn.execute(RECEIVE_CALL_53, (body, _sig52(SECRET_52, body), "migtest53-tmp", _jsonb({}))).fetchone()[0]
+    assert got["result"] == "completed" and _d53(order)[:2] == ("success", "pay_MIG53tmp")

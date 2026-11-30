@@ -1349,7 +1349,7 @@ HEAD_DELTAS = {
                    "payment_recover_captured": _fn("p_order_id text, p_evidence jsonb, p_operator text, p_reason "
                                                    "text, p_amount_ack text", "jsonb", "plpgsql", _SPT_ONLY),
                    "donations_authenticity_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
-        pins={"razorpay_webhook_receive": "4ca47d098e72b45cf685fb5a95e760a6",
+        pins={"razorpay_webhook_receive": "bf1037045f417be06011166c5dd81642",
               "payment_recover_captured": "73d7b5b84097196c77426992a4570886",
               "donations_authenticity_guard": "d713fab985ea20bb7f15050082d44779"},
         triggers={("donations", "donations_authenticity_guard"):
