@@ -236,14 +236,14 @@ def test_captured_webhook_completes_once_and_is_idempotent(client):
     assert r.json() == {"status": "duplicate"} and client.fake.count("fetch_payment") == fetches
     r = webhook(client, "payment.captured", out, payment.id, event_id="authtest-wh-2")  # same bytes, new event id
     assert r.json() == {"status": "duplicate"}  # 0053: UNIQUE (signed_account, body_sha256)
+    # a deduplicated delivery records nothing, so its event id is still free: a genuinely new body under it is
+    # processed (same payment: already paid, nothing credited)
     r = webhook(client, "payment.captured", out, payment.id, event_id="authtest-wh-2", created_at=1_800_000_001)
-    assert r.json() == {"status": "duplicate"}  # the event id was processed
-    r = webhook(client, "payment.captured", out, payment.id, event_id="authtest-wh-3", created_at=1_800_000_001)
-    assert r.json() == {"status": "already_paid"}  # same payment, a genuinely new delivery
+    assert r.json() == {"status": "already_paid"}
     assert totals(sid) == [("Ravi", 100, 1)]  # credited exactly once
     assert events("authtest-wh-") == [
         ("authtest-wh-1", "payment.captured", "primary", "completed", out["razorpay_order_id"], payment.id, True),
-        ("authtest-wh-3", "payment.captured", "primary", "already_paid", out["razorpay_order_id"], payment.id, True)]
+        ("authtest-wh-2", "payment.captured", "primary", "already_paid", out["razorpay_order_id"], payment.id, True)]
 
 
 # ── HyperEmotes are discontinued (owner decision 2026-11-13) ──────────────────

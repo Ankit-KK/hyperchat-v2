@@ -622,8 +622,8 @@ def _no_violation(report):
 
 def test_erratum_case_a_deleting_an_uncredited_donation_passes(vdb):
     sid, d1, d2 = _erratum_start(vdb)
-    with vdb.conn() as c:
-        c.execute("DELETE FROM public.donations WHERE id = %s", (d1,))  # credited 0: the guard allows it
+    with vdb.owner() as c:  # 0053 (SEC-08 item 3): a paid row is never deleted by a runtime role; the owner may
+        c.execute("DELETE FROM public.donations WHERE id = %s", (d1,))  # credited 0: the 0031 guard allows it
     report = vdb.verify()
     pre_a5c(report)
 
@@ -661,7 +661,7 @@ def test_erratum_case_c_deleting_a_credited_donation_is_an_i3o_violation(vdb):
 
 def test_erratum_a1_a_deleted_totals_row_is_p2_and_i5(vdb):
     sid, d1, d2 = _erratum_start(vdb)
-    with vdb.conn() as c:
+    with vdb.owner() as c:  # 0053: the owner (a runtime role may not delete a paid donation)
         c.execute("DELETE FROM public.donations WHERE id = %s", (d1,))
     with vdb.owner() as c:
         c.execute("DELETE FROM public.streamer_donator_totals WHERE streamer_id = %s", (sid,))
@@ -695,7 +695,7 @@ def test_erratum_a4_an_orphan_with_two_buckets_is_an_identity_violation(vdb):
                   "payment_status, moderation_status, credited_before, credited_after, delta_inr, delta_count, "
                   "total_after, actor) VALUES (%s, %s, 'fan', 'writer', 'success', 'approved', 0, 0, 0, 1, 0, 'x')",
                   (d1, other))
-    with vdb.conn() as c:
+    with vdb.owner() as c:  # 0053: the owner (a runtime role may not delete a paid donation)
         c.execute("DELETE FROM public.donations WHERE id = %s", (d1,))
     assert found(vdb.verify(), "I9", problem="orphan_moved_bucket")
 
@@ -1368,6 +1368,12 @@ def _insert_evidence(c, did, pid, ref, amount):
     """The webhook event and its processed-refund evidence row inside the caller's (the app's) transaction: since 0053
     only the receive definer writes them, from a signed refund (undated, so the view ranks by receipt time)."""
     from tests.payments.fakes import integrity_body, sign
+    with psycopg.connect(f"host={PG_HOST} port={c.info.port} dbname={c.info.dbname} user=hyperchat_migrator",
+                         autocommit=True) as o:  # this database's secret, provisioned once (as the owner does)
+        o.execute("SET ROLE hyperchat_owner")
+        o.execute("INSERT INTO public.payment_webhook_secrets (account, slot, secret, environment, created_by) "
+                  "SELECT 'primary', 'current', %s, 'test', 'authtest-verify' "
+                  "WHERE NOT EXISTS (SELECT 1 FROM public.payment_webhook_secrets)", (VRF_SECRET,))
     body = integrity_body("refund.processed", ref=ref, payment_id=pid, order_id=None, amount=amount, created_at=None)
     result = c.execute("SELECT public.razorpay_webhook_receive(%s, %s, %s, now(), '{}'::jsonb)",
                        (body, sign(VRF_SECRET, body), "authtest-vrf-" + secrets.token_hex(6))).fetchone()[0]
