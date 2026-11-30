@@ -245,7 +245,7 @@ def heads(monkeypatch):
                     SECRETS: {"hyperchat_readonly": ("SELECT",)}},
         runtime_rights={SECRETS: frozenset({("hyperchat_app", "INSERT")})},
     )
-    for h in [h for h in verify.HEAD_DELTAS if h > LAST]:
+    for h in reversed([h for h in verify.HEAD_DELTAS if h > LAST]):  # newest first: undone in revision order
         monkeypatch.delitem(verify.HEAD_DELTAS, h)
     for h, d in (("9997", d97), ("9998", d98), ("9999", d99)):
         monkeypatch.setitem(verify.HEAD_DELTAS, h, d)

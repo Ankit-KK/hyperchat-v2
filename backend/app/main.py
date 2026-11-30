@@ -29,6 +29,7 @@ from app.audio.transcriptions import TranscriptionService
 from app.jobs.queue import JobQueue
 from app.kyc.enforcement import EnforcementRepository, EnforcementService
 from app.alerts import Alerts
+from app.launch_gate import checkout_readiness
 from app.kyc.service import KycRepository, KycService
 from app.kyc.witness import KycWitness
 from app.payments.accounts import AccountHealth, PaymentAccounts
@@ -148,7 +149,10 @@ async def lifespan(app: FastAPI):
                                                          accounting=settings.payment_accounting_enabled),
             accounts=payment_accounts, client=razorpay,
             health=AccountHealth(razorpay), library=app.state.hypersounds, store=store, limiter=app.state.auth.repo,
-            alerts=Alerts(app.state.db.connection), db_shadow=settings.payment_db_shadow_enabled)
+            alerts=Alerts(app.state.db.connection), db_shadow=settings.payment_db_shadow_enabled,
+            # migration 0054 (SEC-03 / SEC-06): production checkout opens only while payment_launch_readiness is ready
+            launch_gate=(lambda: checkout_readiness(app.state.db.connection))
+            if settings.app_env == "production" else None)
         # Phase 9: channel authorization and client config; events are published by the worker.
         app.state.realtime = RealtimeService(
             enabled=settings.realtime_enabled, apps=PusherApps.from_settings(settings), repo=RealtimeRepository(conn),

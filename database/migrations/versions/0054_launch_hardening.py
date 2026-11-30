@@ -676,7 +676,8 @@ def upgrade() -> None:
     # the replay rate counts moderation_actions: append-only for the runtime roles (nothing updates or deletes it)
     op.execute(f"REVOKE UPDATE, DELETE ON public.moderation_actions FROM {RUNTIME}")
     op.execute(f"GRANT SELECT ({', '.join(MONITOR_COLUMNS)}) ON public.donations TO hyperchat_paymonitor")
-    op.execute("GRANT USAGE ON SCHEMA public TO hyperchat_paymonitor, hyperchat_alertdelivery")
+    op.execute("GRANT USAGE ON SCHEMA public TO hyperchat_paymonitor")
+    op.execute("GRANT USAGE ON SCHEMA public TO hyperchat_alertdelivery")
     op.execute(f"REVOKE ALL ON FUNCTION {', '.join(DEFINERS + GUARDS)} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {EMIT}, {ENQUEUE}, {RECORD}, {OUTBOX_PURGE}, {JOBS_PURGE}, {REPLAY} "
                f"TO {RUNTIME}")
