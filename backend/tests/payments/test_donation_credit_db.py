@@ -46,7 +46,13 @@ def _set(did: str, role: str | None = "hyperchat_app", **cols) -> None:
     """An UPDATE as `role` (None: the owner, a fixture; since 0053 only the payment verifier, or a fixture, sets
     payment_status = 'success' or the payment id)."""
     sets = ", ".join(f"{k} = %({k})s" for k in cols)
-    with (fixture_db() if role is None else db(role)) as conn:
+    with (fixture_db() if role is None else db(role)) as conn, conn.transaction():
+        if role is not None and "moderation_status" in cols:  # 0055: a runtime status change carries its audit row
+            conn.execute(
+                "INSERT INTO public.moderation_actions (streamer_id, moderator_name, donation_id, action_type, "
+                "action_source, previous_status, new_status, created_at) SELECT d.streamer_id, 'test', d.id, %s, "
+                "'dashboard', d.moderation_status, %s, clock_timestamp() FROM public.donations d WHERE d.id = %s",
+                ("reject" if cols["moderation_status"] == "rejected" else "approve", cols["moderation_status"], did))
         conn.execute(f"UPDATE public.donations SET {sets} WHERE id = %(id)s", {**cols, "id": did})
 
 
@@ -363,6 +369,11 @@ def test_a_debit_racing_a_credit_serialises_on_the_total():
     holder = db()
     holder.autocommit = False
     try:
+        holder.execute(  # 0055: same transaction (autocommit off) as the status change below
+            "INSERT INTO public.moderation_actions (streamer_id, moderator_name, donation_id, action_type, "
+            "action_source, previous_status, new_status, created_at) SELECT d.streamer_id, 'test', d.id, 'approve', "
+            "'dashboard', d.moderation_status, 'auto_approved', clock_timestamp() FROM public.donations d "
+            "WHERE d.id = %s", (new,))
         holder.execute("UPDATE public.donations SET moderation_status = 'auto_approved' "
                        "WHERE id = %s", (new,))                      # holds the total's row lock
         done = threading.Event()

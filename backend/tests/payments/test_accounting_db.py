@@ -21,7 +21,7 @@ from psycopg.rows import dict_row
 from app.payments.repository import V2_PROVENANCE, PaymentRepository
 from app.storage.memory import InMemoryObjectStore
 from tests.jobs.test_jobs_db import factory, run
-from tests.integration import db, fixture_db, make_donation, make_streamer, requires_db
+from tests.integration import db, fixture_db, make_donation, make_streamer, moderate, requires_db
 from tests.payments.fakes import FakeRazorpay, integrity_body, sign
 from tests.payments.test_integrity_db import paid, post
 from tests.payments.test_payments_db import (  # noqa: F401 (fixtures)
@@ -389,11 +389,9 @@ def test_a_hold_freezes_the_reversal_and_moderation_still_moves_the_frozen_credi
     assert _apply(did, None, hold="H-CONFLICT") == "unchanged"         # the same hold again: nothing written
     assert _apply(did, None, hold="H-OVER-REFUND") == "hold"           # another reason: recorded, still frozen
     assert _state(did) == (2500, "H-OVER-REFUND", [], Decimal("75.00"))
-    with db() as conn:
-        conn.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (did,))
+    moderate(did, "rejected")
     assert _state(did)[3] == Decimal("0.00") and _total(sid) == Decimal("0.00")
-    with db() as conn:
-        conn.execute("UPDATE public.donations SET moderation_status = 'approved' WHERE id = %s", (did,))
+    moderate(did, "approved")
     assert _state(did)[3] == Decimal("75.00") and _total(sid) == Decimal("75.00")
     assert _apply(did, 2500, refs=(ref,)) == "resolved"                # clear again: the hold is lifted once
     assert _state(did) == (2500, None, [], Decimal("75.00"))
@@ -462,9 +460,7 @@ def test_random_evidence_sequences_keep_every_invariant():
         elif move == "hold":
             _apply(did, None, hold=r.choice(["H-CONFLICT", "H-CURRENCY"]))
         else:
-            with db() as conn:
-                conn.execute("UPDATE public.donations SET moderation_status = %s WHERE id = %s",
-                             (r.choice(["approved", "rejected"]), did))
+            moderate(did, r.choice(["approved", "rejected"]))
         rev, hold, _, credited = _state(did)
         with db() as conn:
             mod = conn.execute("SELECT moderation_status FROM public.donations WHERE id = %s", (did,)).fetchone()[0]
@@ -581,8 +577,7 @@ def test_a_moderation_racing_an_evaluation_serialises_on_the_donation():
         done = threading.Event()
 
         def reject():
-            with db() as conn:
-                conn.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (did,))
+            moderate(did, "rejected")  # blocks on the donation lock the evaluation holds, then its audit row + UPDATE
             done.set()
         worker = threading.Thread(target=reject)
         worker.start()
@@ -655,7 +650,7 @@ def test_payment_completion_and_moderation_leave_the_provenance_untouched(client
     sid, out, payment = paid(client, "authtest-acct-prov")
     with db() as conn:
         did = conn.execute("SELECT id::text FROM public.donations WHERE order_id = %s", (out["order_id"],)).fetchone()[0]
-        conn.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (did,))
-        conn.execute("UPDATE public.donations SET moderation_status = 'approved' WHERE id = %s", (did,))
+    moderate(did, "rejected")
+    moderate(did, "approved")
     account, order, legacy, v2, credited = _provenance(did)
     assert (account, order, legacy, v2, credited) == ("primary", out["razorpay_order_id"], None, True, Decimal("100.00"))

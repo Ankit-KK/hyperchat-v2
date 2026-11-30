@@ -20,7 +20,7 @@ from app.public.pricing import EXCHANGE_RATES_TO_INR
 from app.public.repository import PublicRepository
 from app.realtime.outbox import Event
 from app.realtime.payloads import RealtimeRepository, Renderer
-from tests.integration import db, fixture_db, make_donation, requires_db, update_streamer
+from tests.integration import db, fixture_db, make_donation, moderate, requires_db, update_streamer
 from tests.jobs.test_jobs_db import factory, run
 from tests.payments.test_accounting_db import _apply, _creator, _evidence, _ref, _settle, _total
 
@@ -180,13 +180,11 @@ def test_a_held_donation_keeps_its_frozen_reversal_in_every_figure():
     _apply(did, None, hold="H-CONFLICT")
     assert (_goal(sid), _stats(sid)["total_reversed_inr"], _total(sid)) == (Decimal("75.00"), Decimal("25.00"),
                                                                           Decimal("75.00"))
-    with db() as conn:
-        conn.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (did,))
+    moderate(did, "rejected")
     s = _stats(sid)  # revenue counts every paid donation, rejected included (D-R3): still net of the frozen 25
     assert (_goal(sid), _total(sid), s["total_revenue_inr"], s["total_reversed_inr"]) == (
         Decimal("0.00"), Decimal("0.00"), Decimal("75.00"), Decimal("25.00"))
-    with db() as conn:
-        conn.execute("UPDATE public.donations SET moderation_status = 'approved' WHERE id = %s", (did,))
+    moderate(did, "approved")
     assert (_goal(sid), _total(sid)) == (Decimal("75.00"), Decimal("75.00"))
 
 

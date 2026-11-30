@@ -35,6 +35,7 @@ from tests.integration import (
     make_donation,
     make_streamer,
     make_user,
+    moderate,
     requires_db,
     target,
     update_streamer,
@@ -334,8 +335,7 @@ def test_rejected_before_processing_is_skipped(clean):
     sid = make_streamer("authtest-p8-skip")
     did = paid_donation(sid, moderation="auto_approved")
     run(JobQueue(factory()).enqueue("donation_audio", did, {"donation_id": did}))
-    with db() as conn:
-        conn.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (did,))
+    moderate(did, "rejected")
     handler, speech = audio_handler(InMemoryObjectStore())
     work(handler, did)
     assert jobs(did)[0][0] == "succeeded" and speech.calls == [] and donation_audio(did) is None

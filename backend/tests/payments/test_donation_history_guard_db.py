@@ -125,8 +125,14 @@ def test_ordinary_writes_by_the_runtime_roles_still_work(role):
         conn.execute("UPDATE public.donations SET is_hyperemote = true, legacy_source_table = 'authtest_donations' "
                      "WHERE id = %s", (did,))
     with db(role) as conn:
-        conn.execute("UPDATE public.donations SET moderation_status = 'approved', message_visible = false, "
-                     "is_hyperemote = true, legacy_source_table = 'authtest_donations' WHERE id = %s", (did,))
+        with conn.transaction():  # 0055: a runtime status change carries its moderation_actions audit row
+            conn.execute(
+                "INSERT INTO public.moderation_actions (streamer_id, moderator_name, donation_id, action_type, "
+                "action_source, previous_status, new_status, created_at) SELECT d.streamer_id, 'test', d.id, "
+                "'approve', 'dashboard', d.moderation_status, 'approved', clock_timestamp() "
+                "FROM public.donations d WHERE d.id = %s", (did,))
+            conn.execute("UPDATE public.donations SET moderation_status = 'approved', message_visible = false, "
+                         "is_hyperemote = true, legacy_source_table = 'authtest_donations' WHERE id = %s", (did,))
         assert conn.execute("SELECT moderation_status FROM public.donations WHERE id = %s", (did,)).fetchone()[0] \
             == "approved"
     assert _row(did) == (True, "authtest_donations")

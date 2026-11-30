@@ -76,6 +76,20 @@ def fixture_db() -> psycopg.Connection:
     return conn
 
 
+def moderate(did: str, status: str, role: str = "hyperchat_app") -> None:
+    """Fixture: change a donation's moderation_status as `role`, writing the moderation_actions audit row the 0055
+    guard now requires of a runtime role (as dashboard.moderate() does, in one transaction). role=None runs as the
+    owner (exempt from the guard)."""
+    with (fixture_db() if role is None else db(role)) as conn, conn.transaction():
+        if role is not None:
+            conn.execute(
+                "INSERT INTO public.moderation_actions (streamer_id, moderator_name, donation_id, action_type, "
+                "action_source, previous_status, new_status, created_at) SELECT d.streamer_id, 'test', d.id, %s, "
+                "'dashboard', d.moderation_status, %s, clock_timestamp() FROM public.donations d WHERE d.id = %s",
+                ("reject" if status == "rejected" else "approve", status, did))
+        conn.execute("UPDATE public.donations SET moderation_status = %s WHERE id = %s", (status, did))
+
+
 def set_accounting(state: str, mode: str | None = None) -> None:
     """Test fixture (owner, audited like any operator change): walk the PAY-15 accounting state machine (migration
     0034) to `state` (and `mode`) along allowed transitions only. 'off' is reachable only when nothing is applied."""

@@ -454,7 +454,13 @@ def test_fresh_start_cutover_load_reconciles_and_verifies(verify_db, legacy_db):
         did, credit = c.execute("SELECT id, credited_inr FROM public.donations WHERE donor_name = 'Short' "
                                 "ORDER BY created_at DESC LIMIT 1").fetchone()
         assert credit == Decimal("20.00")
-        c.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (did,))
+        with c.transaction():  # 0055: a runtime status change carries its moderation_actions audit row
+            c.execute(
+                "INSERT INTO public.moderation_actions (streamer_id, moderator_name, donation_id, action_type, "
+                "action_source, previous_status, new_status, created_at) SELECT d.streamer_id, 'test', d.id, "
+                "'reject', 'dashboard', d.moderation_status, 'rejected', clock_timestamp() "
+                "FROM public.donations d WHERE d.id = %s", (did,))
+            c.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (did,))
         assert c.execute("SELECT total_amount FROM public.streamer_donator_totals WHERE streamer_id = %s AND "
                          "donator_name_lower = 'short'", (S_ALPHA,)).fetchone()[0] == Decimal("100.00")
     _assert_verified(_verify(verify_db), "after a writer debit on a migrated donation")
