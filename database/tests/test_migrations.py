@@ -49,6 +49,7 @@ EXPECTED_TABLES = {
     "exchange_rates",  # 0050
     "user_email_tokens", "signup_confirm_tokens",  # 0051
     "payment_webhook_secrets", "payment_security_events",  # 0052
+    "payment_recovery_events",  # 0053
 }
 
 
@@ -758,7 +759,12 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # EXECUTE for hyperchat_app; test_0052 pins them exactly
                 "payment_security_events", "razorpay_webhook_signer(bytea,text)", "razorpay_integrity_parse(bytea)",
                 # 0052 (SEC-08): app and worker lose 0007's payout_accounts DML and SELECT; test_0052 pins it
-                "payout_accounts")
+                "payout_accounts",
+                # 0053 (enforcement): the recovery audit's readonly SELECT, the receive definer (app) and the recovery
+                # definer (hyperchat_payrecovery); test_0053 pins them exactly
+                "payment_recovery_events",
+                "razorpay_webhook_receive(bytea,text,text,timestamp with time zone,jsonb)",
+                "payment_recover_captured(text,jsonb,text,text,text)")
     with_guards = {p for p in _api_role_privileges() if p[1] not in evidence}
     at_head = _api_role_privileges()  # each exclusion names a real head privilege (not a typo that hides nothing)
     assert ("hyperchat_lifecycle", "onboarding_issue_invite(uuid,text,integer,uuid,boolean)", "EXECUTE") in at_head
@@ -781,6 +787,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     assert ("hyperchat_app", "razorpay_webhook_signer(bytea,text)", "EXECUTE") in at_head
     assert ("hyperchat_app", "razorpay_integrity_parse(bytea)", "EXECUTE") in at_head
     assert ("hyperchat_readonly", "payout_accounts", "SELECT") in at_head
+    assert ("hyperchat_readonly", "payment_recovery_events", "SELECT") in at_head
+    assert ("hyperchat_app", "razorpay_webhook_receive(bytea,text,text,timestamp with time zone,jsonb)",
+            "EXECUTE") in at_head
+    assert ("hyperchat_payrecovery", "payment_recover_captured(text,jsonb,text,text,text)", "EXECUTE") in at_head
     command.downgrade(cfg, "0026")
     try:
         assert _stepup_guards() == (0, 0)
@@ -3293,10 +3303,12 @@ def test_0052_status_and_upload_token_checks_refuse_bad_values_for_every_role(mo
             with _as(role) as conn:
                 for change in ("status_token_hash = 'authtest-h'", "status_token_hash = upper(status_token_hash)",
                                f"upload_token_hash = '{good}'"):
-                    with pytest.raises(psycopg.errors.CheckViolation):
+                    # at head 0053's freeze guard (BEFORE ROW) refuses a status-hash change before the CHECK runs
+                    with pytest.raises((psycopg.errors.CheckViolation, psycopg.errors.InsufficientPrivilege)):
                         conn.execute(f"UPDATE public.donations SET {change} WHERE order_id = 'migtest52-ok'")
-                conn.execute("UPDATE public.donations SET status_token_hash = %s WHERE order_id = 'migtest52-null'",
-                             (good,))  # still allowed in 0052 (inert): the freeze is 0053's
+                with pytest.raises(psycopg.errors.InsufficientPrivilege, match="fixed at checkout"):  # 0053 freeze
+                    conn.execute("UPDATE public.donations SET status_token_hash = %s WHERE order_id = "
+                                 "'migtest52-null'", (good,))
     finally:
         with _owner() as conn:
             conn.execute("DELETE FROM public.donations WHERE order_id LIKE 'migtest52%%'")
@@ -3559,3 +3571,502 @@ def _clean_0052u() -> None:
         conn.execute(f"DELETE FROM public.donations WHERE streamer_id IN {creator}")
         conn.execute("ALTER TABLE public.donations ENABLE TRIGGER donations_credit_delete_guard")
         conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest52u'")
+
+
+# ── 0053: payment authenticity P4 (enforcement): register tests 1-12, 16-18, 24-28, 30, 31, 35, 36, 39, 46, 50 ──
+RECEIVE_53 = "public.razorpay_webhook_receive(bytea, text, text, timestamp with time zone, jsonb)"
+RECOVER_53 = "public.payment_recover_captured(text, jsonb, text, text, text)"
+GUARD_53 = "public.donations_authenticity_guard()"
+RECEIVE_CALL_53 = "SELECT public.razorpay_webhook_receive(%s, %s, %s, now(), %s)"
+RECOVER_CALL_53 = "SELECT public.payment_recover_captured(%s, %s, %s, %s, %s)"
+PAYREC_53 = "hyperchat_payrecovery"
+REASON_53 = "migtest53: checked the delivery log; resend failed"
+HASH_53 = "c" * 64
+
+
+def _jsonb(value):
+    from psycopg.types.json import Jsonb
+    return Jsonb(value)
+
+
+def _body53(event: str, order: str | None, payment: str | None, amount=10000, currency="INR",
+            status="captured") -> bytes:
+    import json
+    entity = {"id": payment, "entity": "payment", "amount": amount, "currency": currency, "status": status,
+              "order_id": order, "email": "payer@example.invalid"}
+    return json.dumps({"event": event, "payload": {"payment": {"entity": entity}}, "created_at": 1_800_000_000}).encode()
+
+
+def _refund53(ref: str, payment: str, order: str, amount=10000, status="processed") -> bytes:
+    import json
+    return json.dumps({"event": f"refund.{status}", "payload": {
+        "refund": {"entity": {"id": ref, "payment_id": payment, "amount": amount, "currency": "INR",
+                              "status": status}},
+        "payment": {"entity": {"id": payment, "order_id": order, "amount": amount, "currency": "INR",
+                               "amount_refunded": amount}}}, "created_at": 1_800_000_000}).encode()
+
+
+def _receive53(body: bytes, event_id: str | None = None, hint: dict | None = None, secret: str = SECRET_52,
+               signature: str | None = None):
+    with _as("hyperchat_app") as conn:
+        return conn.execute(RECEIVE_CALL_53, (body, signature if signature is not None else _sig52(secret, body),
+                                              event_id, _jsonb(hint or {}))).fetchone()[0]
+
+
+def _creator53(slug: str = "migtest53") -> str:
+    with _owner() as conn:
+        row = conn.execute("SELECT id FROM public.streamers WHERE streamer_slug = %s", (slug,)).fetchone()
+        return row[0] if row else conn.execute(
+            "INSERT INTO public.streamers (streamer_slug, streamer_name, text_approval_required) "
+            "VALUES (%s, 'M53', false) RETURNING id", (slug,)).fetchone()[0]
+
+
+def _pending53(n: str, amount="100.00", amount_inr="100.00", age_minutes: int = 0, slug: str = "migtest53",
+               name: str = "Donor53") -> tuple:
+    """A V2 checkout donation (pending, with its order_lookup row), written as the owner: (id, order_id, rzp order)."""
+    sid = _creator53(slug)
+    order, rzp = f"migtest53-{n}", f"order_MIG53{n}"
+    with _owner() as conn:
+        did = conn.execute(
+            "INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id, payment_account, "
+            "donor_name, amount, currency, amount_inr, payment_status, moderation_status, status_token_hash, "
+            "created_at) VALUES (%s, %s, 'razorpay', %s, 'primary', %s, %s, 'INR', %s, 'pending', 'pending', %s, "
+            "now() - make_interval(mins => %s)) RETURNING id",
+            (sid, order, rzp, name, Decimal(amount), Decimal(amount_inr), HASH_53, age_minutes)).fetchone()[0]
+        conn.execute("INSERT INTO public.order_lookup (razorpay_order_id, order_id, donation_id) VALUES (%s, %s, %s)",
+                     (rzp, order, did))
+    return str(did), order, rzp
+
+
+def _d53(order: str) -> tuple:
+    with _owner() as conn:
+        return conn.execute("SELECT payment_status, provider_payment_id, moderation_status, credited_inr "
+                            "FROM public.donations WHERE order_id = %s", (order,)).fetchone()
+
+
+def _count53(sql: str, *args) -> int:
+    with _owner() as conn:
+        return conn.execute(sql, args).fetchone()[0]
+
+
+def _clean53() -> None:
+    """Scratch only: the owner lifts the append-only guards for one transaction and removes everything this block's
+    tests wrote (events, evidence, recovery audit, credits, totals, outbox and jobs rows, alerts, donations,
+    creators), then the secrets and the security audit (_clear_0052)."""
+    creators = "(SELECT id FROM public.streamers WHERE streamer_slug LIKE 'migtest53%%')"
+    donations = f"(SELECT id FROM public.donations WHERE streamer_id IN {creators})"
+    guards = (("payment_integrity_events", "payment_integrity_events_guard"),
+              ("payment_webhook_events", "payment_webhook_events_guard"),
+              ("payment_recovery_events", "payment_recovery_events_guard"),
+              ("donation_credit_events", "donation_credit_events_guard"),
+              ("donations", "donations_credit_delete_guard"))
+    with _owner() as conn, conn.transaction():
+        for table, guard in guards:
+            conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {guard}")
+        conn.execute("DELETE FROM public.payment_integrity_events WHERE donation_id IN " + donations +
+                     " OR provider_ref LIKE 'rfnd_MIG53%%'")
+        conn.execute("DELETE FROM public.payment_webhook_events WHERE donation_id IN " + donations +
+                     " OR event_id LIKE 'migtest53%%' OR provider_order_id LIKE 'order_MIG53%%'")
+        conn.execute("DELETE FROM public.payment_recovery_events WHERE order_id LIKE 'migtest53%%'")
+        conn.execute(f"DELETE FROM public.donation_credit_events WHERE streamer_id IN {creators}")
+        conn.execute(f"DELETE FROM public.jobs WHERE dedupe_key IN (SELECT id::text FROM public.donations "
+                     f"WHERE streamer_id IN {creators})")
+        conn.execute("DELETE FROM public.system_alerts WHERE context->>'order_id' LIKE 'migtest53%%'")
+        for table in ("donation_reversals", "donation_accounting_evaluations"):
+            conn.execute(f"DELETE FROM public.{table} WHERE donation_id IN {donations}")
+        conn.execute(f"DELETE FROM public.streamer_donator_totals WHERE streamer_id IN {creators}")
+        conn.execute(f"DELETE FROM public.donations WHERE streamer_id IN {creators}")
+        conn.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE 'migtest53%%'")
+        for table, guard in guards:
+            conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {guard}")
+    _clear_0052()
+
+
+@pytest.fixture
+def head53(monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    command.upgrade(_cfg(), "head")
+    _clean53()
+    _provision52()
+    yield
+    _clean53()
+
+
+def _evidence53(rzp: str, payment: str = "pay_MIG53a", amount=10000, currency="INR", captured=1,
+                status="captured", order_status="paid") -> dict:
+    return {"account": "primary",
+            "order": {"id": rzp, "amount": amount, "currency": currency, "status": order_status},
+            "payments": {"captured": captured},
+            "payment": {"id": payment, "order_id": rzp, "status": status, "captured": status == "captured",
+                        "amount": amount, "currency": currency},
+            "sha256": {"order": "a" * 64, "payments": "b" * 64, "payment": "d" * 64},
+            "request_ids": ["req_MIG53"], "fetched_at": "2026-11-30T10:00:00+00:00"}
+
+
+def _recover53(order: str, evidence: dict, reason: str = REASON_53, ack: str | None = None):
+    with _as(PAYREC_53) as conn:
+        return conn.execute(RECOVER_CALL_53, (order, _jsonb(evidence), "migtest53-op", reason, ack)).fetchone()[0]
+
+
+def test_0053_objects_are_the_owners_and_their_acls_are_exact(head53):
+    """Test 31 for 0053 (and 16, 35 at the database): the definers and the guard are the owner's with the pinned
+    search path; receive is app EXECUTE only, recovery hyperchat_payrecovery only, the guard nobody's; the recovery
+    audit is readonly SELECT only; the evidence tables are SELECT only for app; the recovery role has no membership
+    either way, no table right, schema USAGE and no CREATE; the guard is not a definer."""
+    with _owner() as conn:
+        fns = {r[0]: r[1:] for r in conn.execute(
+            "SELECT p.oid::regprocedure::text, pg_get_userbyid(p.proowner)::text, p.prosecdef, p.proconfig "
+            "FROM pg_proc p WHERE p.oid = ANY (%s::regprocedure[])", ([RECEIVE_53, RECOVER_53, GUARD_53],)).fetchall()}
+        sp = ["search_path=pg_catalog, pg_temp"]
+        assert fns == {
+            "razorpay_webhook_receive(bytea,text,text,timestamp with time zone,jsonb)": ("hyperchat_owner", True, sp),
+            "payment_recover_captured(text,jsonb,text,text,text)": ("hyperchat_owner", True, sp),
+            "donations_authenticity_guard()": ("hyperchat_owner", False, sp)}
+        assert conn.execute("SELECT count(*) FROM pg_auth_members m JOIN pg_roles a ON a.oid = m.member JOIN pg_roles "
+                            "b ON b.oid = m.roleid WHERE %s IN (a.rolname, b.rolname)", (PAYREC_53,)).fetchone()[0] == 0
+        attrs = conn.execute("SELECT rolcanlogin, rolinherit, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, "
+                             "rolconnlimit FROM pg_roles WHERE rolname = %s", (PAYREC_53,)).fetchone()
+        assert attrs == (True, False, False, False, False, False, 1)
+        tables = [r[0] for r in conn.execute("SELECT relname::text FROM pg_class WHERE relnamespace = "
+                                             "'public'::regnamespace AND relkind IN ('r', 'v')").fetchall()]
+        for role in (*RUNTIME_52, PAYREC_53, "public"):
+            for priv in TABLE_PRIVS_52:
+                assert conn.execute("SELECT has_table_privilege(%s, 'public.payment_recovery_events', %s)",
+                                    (role, priv)).fetchone()[0] is (role == "hyperchat_readonly" and priv == "SELECT")
+                for rel in ("payment_webhook_events", "payment_integrity_events"):
+                    assert conn.execute("SELECT has_table_privilege(%s, %s, %s)", (role, f"public.{rel}", priv)
+                                        ).fetchone()[0] is (priv == "SELECT" and role in ("hyperchat_app",
+                                                                                          "hyperchat_readonly")), (
+                        role, rel, priv)
+            for fn, holder in ((RECEIVE_53, "hyperchat_app"), (RECOVER_53, PAYREC_53), (GUARD_53, None)):
+                assert conn.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')", (role, fn)).fetchone()[0] is (
+                    role == holder), (role, fn)
+            assert conn.execute("SELECT has_schema_privilege(%s, 'public', 'CREATE')", (role,)).fetchone()[0] is False
+        assert [t for t in tables if conn.execute("SELECT has_table_privilege(%s, %s, 'SELECT, INSERT, UPDATE, "
+                                                  "DELETE')", (PAYREC_53, f"public.{t}")).fetchone()[0]] == []
+        assert conn.execute("SELECT has_schema_privilege(%s, 'public', 'USAGE')", (PAYREC_53,)).fetchone()[0]
+    with _as(PAYREC_53) as conn:  # test 35: no table DML as the role
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT 1 FROM public.donations")
+    with _as("hyperchat_app") as conn:  # test 16: the API role cannot recover
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(RECOVER_CALL_53, ("x", _jsonb({}), "x", REASON_53, None))
+
+
+def test_0053_a_runtime_role_cannot_forge_a_paid_donation(head53):
+    """Tests 1, 2, 9 and N4: as each runtime role, an INSERT as paid (or with a payment id), and an UPDATE to paid
+    from pending or failed (or NULL -> payment id), is refused (42501; roles without the table right fail earlier, on
+    the ACL); the guard fires before the credit writer, so no credit event or donor total appears."""
+    did, order, _ = _pending53("forge")
+    _, failed_order, _ = _pending53("forgef")
+    with _owner() as conn:
+        conn.execute("UPDATE public.donations SET payment_status = 'failed' WHERE order_id = %s", (failed_order,))
+    sid = _creator53()
+    ins = ("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr, "
+           "payment_status, provider_payment_id, status_token_hash) VALUES (%s, %s, 'X', 5, 'INR', 5, %s, %s, %s)")
+    for role in RUNTIME_52:
+        with _as(role) as conn:
+            conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
+            for status, pid in (("success", None), ("pending", "pay_MIG53forge"), ("failed", None)):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege) as caught:
+                    conn.execute(ins, (sid, f"migtest53-ins-{role}-{status}", status, pid, HASH_53))
+                if role in ("hyperchat_app", "hyperchat_worker"):  # they hold INSERT: the guard refused it
+                    assert "payment verifier" in str(caught.value), (role, status)
+            for target in (order, failed_order):
+                for sets in ("payment_status = 'success'", "provider_payment_id = 'pay_MIG53forge'",
+                             "payment_status = 'success', provider_payment_id = 'pay_MIG53forge', "
+                             "moderation_status = 'approved'"):
+                    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                        conn.execute(f"UPDATE public.donations SET {sets} WHERE order_id = %s", (target,))
+    assert _d53(order)[:2] == ("pending", None) and _d53(failed_order)[:2] == ("failed", None)
+    assert _count53("SELECT count(*) FROM public.donation_credit_events WHERE donation_id = %s", did) == 0
+    assert _count53("SELECT count(*) FROM public.streamer_donator_totals WHERE streamer_id = %s", sid) == 0
+    with _as("hyperchat_app") as conn:  # pending -> failed stays a runtime transition (non-financial)
+        conn.execute("UPDATE public.donations SET payment_status = 'failed' WHERE order_id = %s", (order,))
+    assert _d53(order)[0] == "failed"
+
+
+def test_0053_fake_evidence_cannot_be_inserted(head53):
+    """Tests 3 and 4: app (and every runtime role) is refused an INSERT into either evidence table; a forged
+    unsigned refund through receive is bad_signature and writes nothing."""
+    did, _, rzp = _pending53("ev")
+    for role in RUNTIME_52:
+        with _as(role) as conn:
+            conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("INSERT INTO public.payment_webhook_events (event_id, event_type, account, outcome, "
+                             "received_at, body_sha256, signed_account) VALUES ('migtest53-fake', 'payment.captured', "
+                             "'primary', 'completed', now(), %s, 'primary')", (b"\x00" * 32,))
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("INSERT INTO public.payment_integrity_events (webhook_event_id, match_type, account, "
+                             "kind, event_type, provider_ref, provider_payment_id, status, consistent, received_at) "
+                             "VALUES (gen_random_uuid(), 'none', 'primary', 'refund', 'refund.processed', "
+                             "'rfnd_MIG53x', 'pay_MIG53x', 'processed', true, now())")
+    forged = _refund53("rfnd_MIG53f", "pay_MIG53f", rzp)
+    assert _receive53(forged, "migtest53-forged", secret=OTHER_52) == {"result": "bad_signature"}
+    assert _count53("SELECT count(*) FROM public.payment_webhook_events WHERE event_id LIKE 'migtest53%%'") == 0
+    assert _count53("SELECT count(*) FROM public.payment_integrity_events WHERE provider_ref LIKE 'rfnd_MIG53%%'") == 0
+
+
+def test_0053_a_signed_capture_completes_once_and_records_its_signed_fingerprint(head53):
+    """Tests 11, 12: a correctly signed payment.captured completes the donation (credited by the one writer, auto
+    approved per the hint), the event row carries body_sha256 and signed_account; the same body again is duplicate
+    (by event id and by body hash), with one credit row. A bad signature and a missing secret write nothing."""
+    did, order, rzp = _pending53("ok")
+    body = _body53("payment.captured", rzp, "pay_MIG53ok")
+    assert _receive53(body, "migtest53-ok", signature="0" * 64) == {"result": "bad_signature"}
+    got = _receive53(body, "migtest53-ok", {"auto": True})
+    assert (got["result"], got["outcome"], got["donation_id"], got["auto"]) == ("completed", "completed", did, True)
+    assert _d53(order) == ("success", "pay_MIG53ok", "auto_approved", Decimal("100.00"))
+    with _owner() as conn:
+        assert conn.execute("SELECT outcome, body_sha256 = sha256(%s), signed_account, donation_id::text FROM "
+                            "public.payment_webhook_events WHERE event_id = 'migtest53-ok'", (body,)).fetchone() == (
+            "completed", True, "primary", did)
+    assert _receive53(body, "migtest53-ok", {"auto": True}) == {"result": "duplicate"}
+    assert _receive53(body, "migtest53-ok-resent", {"auto": True}) == {"result": "duplicate"}  # same signed body
+    assert _receive53(body, None) == {"result": "duplicate"}
+    assert _count53("SELECT count(*) FROM public.donation_credit_events WHERE donation_id = %s", did) == 1
+    _clear_0052()  # no secret configured: 'no_secret' (the route's 503), nothing written
+    _, order2, rzp2 = _pending53("nosecret")
+    assert _receive53(_body53("payment.captured", rzp2, "pay_MIG53ns"), "migtest53-ns") == {"result": "no_secret"}
+    assert _d53(order2)[0] == "pending"
+    assert _count53("SELECT count(*) FROM public.payment_webhook_events WHERE event_id = 'migtest53-ns'") == 0
+
+
+def test_0053_mismatches_unknown_orders_and_payment_reuse_never_complete(head53):
+    """Tests 6-10, 26 and the app_check rule: a signed body with another amount, currency or status, an app_check,
+    a payment id that already completes another donation, or an unknown order never sets success; mismatches fail a
+    pending donation (recorded as the mismatch), an unknown order's capture is flagged for the operator alert; a
+    signed payment.failed fails a pending one; a later valid capture of a failed donation completes it."""
+    cases = {"amt": ({"amount": 9999}, None, "amount_mismatch"),
+             "cur": ({"currency": "USD"}, None, "currency_mismatch"),
+             "sts": ({"status": "authorized"}, None, "payment_mismatch"),
+             "chk": ({}, {"app_check": "payment_not_found"}, "payment_not_found")}
+    for n, (change, hint, outcome) in cases.items():
+        _, order, rzp = _pending53(n)
+        args = {"amount": 10000, "currency": "INR", "status": "captured", **change}
+        got = _receive53(_body53("payment.captured", rzp, f"pay_MIG53{n}", **args), f"migtest53-{n}", hint)
+        assert (got["result"], got["outcome"]) == ("failed", outcome), n
+        assert _d53(order)[:2] == ("failed", None), n
+    did, order, rzp = _pending53("paid")
+    assert _receive53(_body53("payment.captured", rzp, "pay_MIG53dup"), "migtest53-paid")["result"] == "completed"
+    _, order2, rzp2 = _pending53("reuse")
+    got = _receive53(_body53("payment.captured", rzp2, "pay_MIG53dup"), "migtest53-reuse")
+    assert (got["result"], got["outcome"]) == ("failed", "payment_mismatch") and _d53(order2)[0] == "failed"
+    got = _receive53(_body53("payment.captured", rzp, "pay_MIG53other"), "migtest53-second")  # G3
+    assert (got["result"], got["paid_with"]) == ("already_paid", "pay_MIG53dup")
+    got = _receive53(_body53("payment.captured", "order_MIG53none", "pay_MIG53none"), "migtest53-none")
+    assert (got["result"], got["captured_without_donation"], got["amount_paise"]) == ("unknown_order", True, 10000)
+    _, order3, rzp3 = _pending53("fail")
+    assert _receive53(_body53("payment.failed", rzp3, "pay_MIG53f1", status="failed"), "migtest53-f1")["result"] == \
+        "failed"
+    assert _receive53(_body53("payment.captured", rzp3, "pay_MIG53f2"), "migtest53-f2")["result"] == "completed"
+    assert _d53(order3)[:2] == ("success", "pay_MIG53f2")  # test 26: failed -> success through the signed path
+    assert _receive53(_body53("payment.failed", rzp3, "pay_MIG53f3", status="failed"), "migtest53-f3")["result"] == \
+        "already_paid"
+
+
+def test_0053_the_ban_hold_wins_over_the_moderation_hint(head53):
+    """NV5-7 in SQL: a donation from a banned name is never auto-approved, whatever the API's hint says."""
+    did, order, rzp = _pending53("ban", name="Banned53")
+    with _owner() as conn:
+        conn.execute("INSERT INTO public.banned_donors (streamer_id, donor_name, is_active) "
+                     "SELECT streamer_id, 'Banned53', true FROM public.donations WHERE id = %s", (did,))
+    got = _receive53(_body53("payment.captured", rzp, "pay_MIG53ban"), "migtest53-ban", {"auto": True, "vaani": True})
+    assert (got["result"], got["auto"], got["vaani"]) == ("completed", False, False)
+    assert _d53(order)[:3] == ("success", "pay_MIG53ban", "pending")
+
+
+def test_0053_signed_refund_evidence_is_written_by_the_definer(head53):
+    """Test 23 (database half): a signed refund.processed of a paid donation is recorded with its evidence row
+    (matched by payment, consistent); of an unknown payment it is integrity_unknown_payment; repeated, duplicate."""
+    did, _, rzp = _pending53("rf")
+    assert _receive53(_body53("payment.captured", rzp, "pay_MIG53rf"), "migtest53-rfc")["result"] == "completed"
+    got = _receive53(_refund53("rfnd_MIG53a", "pay_MIG53rf", rzp, amount=5000), "migtest53-rfa")
+    assert (got["result"], got["match_type"], got["donation_id"]) == ("integrity_recorded", "payment", did)
+    with _owner() as conn:
+        assert conn.execute("SELECT match_type, kind, status, amount_paise, consistent, donation_id::text FROM "
+                            "public.payment_integrity_events WHERE provider_ref = 'rfnd_MIG53a'").fetchone() == (
+            "payment", "refund", "processed", 5000, True, did)
+    assert _receive53(_refund53("rfnd_MIG53a", "pay_MIG53rf", rzp, amount=5000), "migtest53-rfa") == {
+        "result": "duplicate"}
+    got = _receive53(_refund53("rfnd_MIG53b", "pay_MIG53nobody", "order_MIG53nobody"), "migtest53-rfb")
+    assert (got["result"], got["match_type"]) == ("integrity_unknown_payment", "none")
+
+
+def test_0053_the_status_token_hash_is_fixed_for_the_runtime_roles(head53):
+    """Test 46 (database half, SEC-07 mechanism (b)): a runtime INSERT needs a well-formed hash; app and worker
+    cannot set, replace or clear it; the owner's ETL "reset all" still clears every hash."""
+    _, order, _ = _pending53("tok")
+    sid = _creator53()
+    ins = ("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr, "
+           "status_token_hash) VALUES (%s, %s, 'X', 5, 'INR', 5, %s)")
+    for role in ("hyperchat_app", "hyperchat_worker"):
+        with _as(role) as conn:
+            for bad in (None, "C" * 64, "c" * 63):  # the guard (BEFORE ROW) refuses before the 0052 CHECK
+                with pytest.raises(psycopg.errors.InsufficientPrivilege, match="status token hash"):
+                    conn.execute(ins, (sid, f"migtest53-tok-{role}", bad))
+            for value in ("d" * 64, None):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege, match="status token hash"):
+                    conn.execute("UPDATE public.donations SET status_token_hash = %s WHERE order_id = %s",
+                                 (value, order))
+    with _owner() as conn:
+        assert conn.execute("SELECT status_token_hash FROM public.donations WHERE order_id = %s",
+                            (order,)).fetchone()[0] == HASH_53
+        conn.execute("UPDATE public.donations SET status_token_hash = NULL WHERE streamer_id = %s", (sid,))
+        assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s AND status_token_hash IS NOT "
+                            "NULL", (sid,)).fetchone()[0] == 0
+
+
+def test_0053_a_runtime_role_cannot_delete_a_paid_donation_but_unpaid_cleanup_still_works(head53):
+    """Test 50 (SEC-08 item 3): app and worker are refused the DELETE of a paid donation (even a rejected one, which
+    0031's guard allowed); a pending or failed donation still deletes (maintenance cleanup)."""
+    did, order, rzp = _pending53("del")
+    assert _receive53(_body53("payment.captured", rzp, "pay_MIG53del"), "migtest53-del")["result"] == "completed"
+    with _owner() as conn:
+        conn.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (did,))
+    assert _d53(order)[3] == Decimal("0.00")  # rejected: not credited, so 0031's guard alone would let it go
+    _, pend, _ = _pending53("delp")
+    _, fail, _ = _pending53("delf")
+    with _owner() as conn:
+        conn.execute("UPDATE public.donations SET payment_status = 'failed' WHERE order_id = %s", (fail,))
+    for role in ("hyperchat_app", "hyperchat_worker"):
+        with _as(role) as conn:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege, match="paid donation"):
+                conn.execute("DELETE FROM public.donations WHERE id = %s", (did,))
+    with _as("hyperchat_worker") as conn:
+        conn.execute("DELETE FROM public.order_lookup WHERE order_id IN (%s, %s)", (pend, fail))
+        assert conn.execute("DELETE FROM public.donations WHERE order_id IN (%s, %s)", (pend, fail)).rowcount == 2
+    assert _d53(order)[0] == "success"
+
+
+def test_0053_recovery_is_single_operator_checked_audited_and_rate_limited(head53):
+    """Tests 17, 18, 36, 39: refused (with an audited 'refused' row and nothing else) when too recent, unknown, when
+    Razorpay's three answers disagree with the donation, when a signed completion or integrity evidence exists, above
+    Rs 5,000 without the enhanced reason and typed amount, and beyond 10 recoveries an hour; recovered once with its
+    follow-ups and the payment_recovered alert; a second run is already_paid. No second label exists."""
+    _, young, ryoung = _pending53("ry")
+    assert _recover53(young, _evidence53(ryoung))["refusal"] == "too_recent"
+    assert _recover53("migtest53-nobody", _evidence53("order_MIG53x"))["refusal"] == "not_found"
+    did, order, rzp = _pending53("rec", age_minutes=20)
+    for evidence, refusal in ((_evidence53(rzp, amount=9999), "amount_mismatch"),
+                              (_evidence53(rzp, currency="USD"), "currency_mismatch"),
+                              (_evidence53(rzp, captured=2), "captured_count"),
+                              (_evidence53(rzp, status="authorized"), "not_captured"),
+                              (_evidence53(rzp, order_status="created"), "order_status"),
+                              (_evidence53("order_MIG53elsewhere"), "order_mismatch"),
+                              ({**_evidence53(rzp), "sha256": {}}, "evidence_incomplete")):
+        assert _recover53(order, evidence) == {"result": "refused", "refusal": refusal, "donation_id": did,
+                                               "auto": False, "enhanced_review": False}, refusal
+    assert _d53(order)[0] == "pending"
+    assert _count53("SELECT count(*) FROM public.payment_recovery_events WHERE order_id = %s AND result = 'refused'",
+                    order) == 7
+    got = _recover53(order, _evidence53(rzp))
+    assert (got["result"], got["auto"]) == ("recovered", True)
+    assert _d53(order) == ("success", "pay_MIG53a", "auto_approved", Decimal("100.00"))
+    assert _recover53(order, _evidence53(rzp))["result"] == "already_paid"
+    with _owner() as conn:
+        assert conn.execute("SELECT actor FROM public.donation_credit_events WHERE donation_id = %s",
+                            (did,)).fetchone()[0] == PAYREC_53
+        assert sorted(r[0] for r in conn.execute("SELECT event FROM public.realtime_outbox WHERE subject_id = %s OR "
+                                                 "coalesce_key LIKE %s", (did, f"%:{_creator53()}"))) == [
+            "goal-progress", "leaderboard-updated", "new-donation"]
+        assert sorted(r[0] for r in conn.execute("SELECT kind FROM public.jobs WHERE dedupe_key = %s", (did,))) == [
+            "donation_audio", "moderator_notify"]
+        alert = conn.execute("SELECT severity, context FROM public.system_alerts WHERE context->>'order_id' = %s",
+                             (order,)).fetchone()
+        assert alert[0] == "warning" and alert[1]["kind"] == "payment_recovered"
+        assert alert[1]["operator"] == "migtest53-op" and alert[1]["enhanced_review"] == "false"
+        with pytest.raises(psycopg.Error):  # the audit is append-only (0029's guard), the owner included
+            conn.execute("UPDATE public.payment_recovery_events SET reason = 'changed reason' WHERE order_id = %s",
+                         (order,))
+    # a signed completion or evidence for the order: recovery is never the path
+    _, signed, rsigned = _pending53("rsig", age_minutes=20)
+    with _owner() as conn:
+        conn.execute("INSERT INTO public.payment_webhook_events (event_id, event_type, account, provider_order_id, "
+                     "outcome, received_at, body_sha256, signed_account) VALUES ('migtest53-rsig', "
+                     "'payment.captured', 'primary', %s, 'completed', now(), %s, 'primary')", (rsigned, b"\x01" * 32))
+    assert _recover53(signed, _evidence53(rsigned, "pay_MIG53rs"))["refusal"] == "signed_completion_exists"
+    _, ev, rev = _pending53("rev", age_minutes=20)
+    # evidence against an unpaid donation is recorded as a mismatch (integrity.consistent), and it blocks recovery
+    assert _receive53(_refund53("rfnd_MIG53rev", "pay_MIG53rev", rev), "migtest53-rev")["result"] == \
+        "integrity_mismatch"
+    assert _recover53(ev, _evidence53(rev, "pay_MIG53rev"))["refusal"] == "evidence_present"
+    # above Rs 5,000: the enhanced single-operator review (a 100+ character reason and the amount typed out)
+    _, big, rbig = _pending53("big", amount="6000.00", amount_inr="6000.00", age_minutes=20)
+    evidence = _evidence53(rbig, "pay_MIG53big", amount=600000)
+    long_reason = "migtest53 enhanced review: " + "the delivery log shows no attempt and resend failed; " * 2
+    for reason, ack in ((REASON_53, "6000.00 INR"), (long_reason, None), (long_reason, "6000 INR")):
+        assert _recover53(big, evidence, reason, ack)["refusal"] == "enhanced_review_required"
+    got = _recover53(big, evidence, long_reason, "6000.00 INR")
+    assert (got["result"], got["enhanced_review"]) == ("recovered", True)
+    with _owner() as conn:
+        assert conn.execute("SELECT severity FROM public.system_alerts WHERE context->>'order_id' = %s",
+                            (big,)).fetchone()[0] == "critical"
+        # the hourly cap: 8 more recovered rows make 10 in the last hour
+        conn.execute("INSERT INTO public.payment_recovery_events (donation_id, order_id, provider_order_id, "
+                     "provider_payment_id, provider_status, order_sha256, payments_sha256, payment_sha256, operator, "
+                     "reason, enhanced_review, result) SELECT %s, 'migtest53-cap', %s, 'pay_MIG53a', 'captured', "
+                     "%s, %s, %s, 'migtest53-op', %s, false, 'recovered' FROM generate_series(1, 8)",
+                     (did, rzp, b"a" * 32, b"b" * 32, b"d" * 32, REASON_53))
+    _, capped, rcapped = _pending53("cap", age_minutes=20)
+    assert _recover53(capped, _evidence53(rcapped, "pay_MIG53cap"))["refusal"] == "rate_limited"
+    assert _d53(capped)[0] == "pending"
+
+
+def test_0053_round_trip_refuses_to_lose_recoveries_and_needs_an_override_after_completions(head53):
+    """Test 30: the downgrade stops while a recovery audit row exists, and while a definer completion exists unless
+    hyperchat.downgrade_override = '0053' (recorded as a downgrade_override security event); otherwise it restores
+    app's evidence INSERT and removes every 0053 object, and the upgrade applies again."""
+    cfg = _cfg()
+    _, order, rzp = _pending53("rt")
+    assert _receive53(_body53("payment.captured", rzp, "pay_MIG53rt"), "migtest53-rt")["result"] == "completed"
+    with pytest.raises(Exception, match="downgrade of 0053 stopped: 1 donation"):
+        command.downgrade(cfg, "0052")
+    assert _version() == HEAD
+    old = os.environ.get("PGOPTIONS")
+    os.environ["PGOPTIONS"] = "-c hyperchat.downgrade_override=0053 -c hyperchat.operator=migtest53-owner"
+    try:
+        command.downgrade(cfg, "0052")
+    finally:
+        os.environ.pop("PGOPTIONS") if old is None else os.environ.__setitem__("PGOPTIONS", old)
+    try:
+        assert _version() == "0052"
+        with _owner() as conn:
+            assert conn.execute("SELECT operator, detail->>'migration' FROM public.payment_security_events WHERE kind = "
+                                "'downgrade_override'").fetchall() == [("migtest53-owner", "0053")]
+            assert conn.execute("SELECT to_regclass('public.payment_recovery_events'), to_regprocedure(%s), "
+                                "to_regprocedure(%s)", (RECEIVE_53, RECOVER_53)).fetchone() == (None, None, None)
+            assert conn.execute("SELECT has_table_privilege('hyperchat_app', 'public.payment_webhook_events', "
+                                "'INSERT')").fetchone()[0] is True
+            assert conn.execute("SELECT has_schema_privilege(%s, 'public', 'USAGE')", (PAYREC_53,)).fetchone()[0] is False
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+    _, order2, rzp2 = _pending53("rt2", age_minutes=20)
+    assert _recover53(order2, _evidence53(rzp2, "pay_MIG53rt2"))["result"] == "recovered"
+    with pytest.raises(Exception, match="1 recovery audit row"):
+        command.downgrade(cfg, "0052")
+    assert _version() == HEAD
+
+
+def test_0053_guard_lists_exactly_the_verifier_runtime_roles_and_the_migration_mirrors_its_sources():
+    """P0 §6: the guard's role list equals verify.RUNTIME_ROLES; the receive definer's integrity events, mismatch
+    codes and audio delay, and the recovery follow-ups' attempts, equal their Python sources."""
+    sys.path.insert(0, str(DATABASE.parent / "backend"))
+    try:
+        from app.jobs.queue import KINDS
+        from app.payments import integrity, rules, verify
+        from app.realtime import outbox
+    finally:
+        sys.path.pop(0)
+    import importlib.util
+    (path,) = (DATABASE / "migrations" / "versions").glob("0053_*.py")
+    spec = importlib.util.spec_from_file_location("_m0053", path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.RUNTIME_ROLES == verify.RUNTIME_ROLES
+    assert set(m.INTEGRITY_EVENTS) == integrity.INTEGRITY_EVENTS and m.MISMATCHES == rules.MISMATCHES
+    assert m.AUDIO_DELAY_SECONDS == rules.AUDIO_DELAY_SECONDS and m.OUTBOX_MAX_ATTEMPTS == outbox.MAX_ATTEMPTS
+    assert m.JOB_ATTEMPTS == {k: KINDS[k] for k in m.JOB_ATTEMPTS}
+    assert m.RECOVERY_RATE_PER_HOUR == 10 and m.ENHANCED_ABOVE_INR == 5000 and m.RECOVERY_MIN_AGE_MINUTES == 15

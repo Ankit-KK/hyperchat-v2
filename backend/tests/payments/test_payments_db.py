@@ -31,9 +31,11 @@ from tests.integration import (
     make_donation,
     make_streamer,
     make_user,
+    provision_webhook_secret,
     requires_db,
     signed_in,
     update_streamer,
+    webhook_complete,
 )
 from tests.payments.fakes import (
     OTHER_SECRET,
@@ -57,6 +59,8 @@ def rz_env(monkeypatch):
     values = razorpay_env()
     for key, value in values.items():
         monkeypatch.setenv(key, value)
+    # 0053: the database verifies webhooks with its own secret: this test's TEST-ONLY one, as the owner provisions it
+    provision_webhook_secret(values["HYPERCHAT_RAZORPAY_PRIMARY_WEBHOOK_SECRET"])
     return values
 
 
@@ -483,33 +487,6 @@ def test_provider_error_is_502_and_the_redelivery_completes(client):
     assert r.json() == {"status": "completed"} and totals(sid) == [("Ravi", 100, 1)]
 
 
-def test_apply_on_a_vanished_donation_records_unknown_order(client):
-    from contextlib import asynccontextmanager
-    from datetime import UTC, datetime
-
-    import psycopg
-
-    from app.payments.repository import PaymentRepository, WebhookEvent
-    from tests.integration import PG_HOST, target
-
-    @asynccontextmanager
-    async def connection():
-        name, port = target()
-        conn = await psycopg.AsyncConnection.connect(f"host={PG_HOST} port={port} dbname={name} user=hyperchat_app")
-        try:
-            yield conn
-        finally:
-            await conn.close()
-
-    event = WebhookEvent("authtest-gone-1", "payment.captured", "primary", "order_TESTgone", "pay_TESTgone",
-                         datetime.now(UTC))
-    applied = asyncio.run(PaymentRepository(connection).apply("00000000-0000-4000-8000-000000000000", "captured",
-                                                              "pay_TESTgone", event))
-    assert (applied.result, applied.payment_status) == ("unknown_order", None)
-    assert events("authtest-gone-") == [("authtest-gone-1", "payment.captured", "primary", "unknown_order",
-                                         "order_TESTgone", "pay_TESTgone", False)]
-
-
 # ── confirm and polling ─────────────────────────────────────────────────────
 
 def confirm(client, out, payment_id, signature=None):
@@ -519,21 +496,23 @@ def confirm(client, out, payment_id, signature=None):
                        headers={**ORIGIN, "x-status-token": out["status_token"]})
 
 
-def test_confirm_completes_the_donation(client):
+def test_confirm_never_completes_only_the_signed_webhook_does(client):
+    """0053 (SEC-02): a valid checkout signature is reported as "processing" (no Razorpay call, no write); the signed
+    webhook completes the donation; confirm then answers confirmed from the database."""
     sid = make_streamer("authtest-pay-cfm")
     out = checkout(client, "authtest-pay-cfm")
     payment = client.fake.captured(out["razorpay_order_id"], 10000)
     r = confirm(client, out, payment.id, signature="1" * 64)
     assert (r.status_code, r.json()) == (400, {"error": "Invalid payment signature"})
-    assert donation(out["order_id"])["payment_status"] == "pending"
     r = confirm(client, out, payment.id)
-    assert r.json() == {"order_id": out["order_id"], "payment_status": "success", "amount": 100.0, "currency": "INR"}
-    assert donation(out["order_id"])["provider_payment_id"] == payment.id and totals(sid) == [("Ravi", 100, 1)]
-    fetches = client.fake.count("fetch_payment")
-    assert confirm(client, out, payment.id).json()["payment_status"] == "success"
-    assert client.fake.count("fetch_payment") == fetches  # already paid: no Razorpay call
+    assert (r.json()["payment_status"], r.json()["state"], r.json()["can_retry"]) == ("pending", "processing", False)
+    assert donation(out["order_id"])["payment_status"] == "pending" and totals(sid) == []
+    assert client.fake.count("fetch_payment") == 0
     r = webhook(client, "payment.captured", out, payment.id, event_id="authtest-cfm-1")
-    assert r.json() == {"status": "already_paid"} and totals(sid) == [("Ravi", 100, 1)]
+    assert r.json() == {"status": "completed"} and totals(sid) == [("Ravi", 100, 1)]
+    r = confirm(client, out, payment.id)
+    assert (r.json()["payment_status"], r.json()["state"]) == ("success", "confirmed")
+    assert donation(out["order_id"])["provider_payment_id"] == payment.id
 
 
 def test_confirm_after_webhook_first_checks_the_signature_and_changes_nothing(client):
@@ -597,26 +576,19 @@ def side_effects(sid: str, order_id: str):
     return donation(order_id), totals(sid), jobs, outbox
 
 
-def test_reconcile_report_mode_changes_nothing_apply_completes_once_and_rerun_is_idempotent(client):
+def test_reconcile_reports_a_lost_capture_and_never_completes_it(client):
+    """0053: reconciliation is report-only; the lost capture stays pending until the signed webhook lands (or the
+    operator recovers it), and the late webhook completes it exactly once."""
     sid = make_streamer("authtest-pay-rec")
     out = checkout(client, "authtest-pay-rec")
     payment = client.fake.captured(out["razorpay_order_id"], 10000)  # captured, but the webhook never came
     aged(out["order_id"])
     before = side_effects(sid, out["order_id"])
-    report = asyncio.run(reconciler(client).run(apply=False))
+    report = asyncio.run(reconciler(client).run())
     assert outcomes(report, out["order_id"]) == {out["order_id"]: ("verified", None)}
     assert side_effects(sid, out["order_id"]) == before and before[0]["payment_status"] == "pending"
-    report = asyncio.run(reconciler(client).run(apply=True))
-    assert outcomes(report, out["order_id"]) == {out["order_id"]: ("verified", "completed")}
-    row = donation(out["order_id"])
-    assert (row["payment_status"], row["provider_payment_id"]) == ("success", payment.id)
-    assert totals(sid) == [("Ravi", 100, 1)]
-    report = asyncio.run(reconciler(client).run(apply=True))
-    assert out["order_id"] not in outcomes(report, out["order_id"])  # success: no longer a candidate
     r = webhook(client, "payment.captured", out, payment.id, event_id="authtest-rec-late")  # the webhook finally lands
-    assert r.json() == {"status": "already_paid"} and totals(sid) == [("Ravi", 100, 1)]
-    logged = "\n".join(client.app_state.log_capture.records)
-    assert "payment_duplicate_capture" not in logged  # same payment: the stored id is read under the row lock
+    assert r.json() == {"status": "completed"} and totals(sid) == [("Ravi", 100, 1)]
     other = client.fake.captured(out["razorpay_order_id"], 10000)  # a genuinely second capture
     r = webhook(client, "payment.captured", out, other.id, event_id="authtest-rec-dup")
     assert r.json() == {"status": "already_paid"} and totals(sid) == [("Ravi", 100, 1)]
@@ -643,7 +615,7 @@ def test_reconcile_only_selects_v2_rows_in_the_window_and_counts_the_rest(client
                   old["razorpay_order_id"]):
         client.fake.captured(order, 10000)
     base = asyncio.run(reconciler(client).repo.reconcile_candidates(15 * 60, 7 * 86400, 200))[1]
-    report = asyncio.run(reconciler(client).run(apply=True))
+    report = asyncio.run(reconciler(client).run())
     examined = {o["order_id"] for o in report.orders}
     assert not examined & {fresh["order_id"], old["order_id"], legacy_order}
     assert not [c for c in client.fake.calls if c[0] == "order_payments" and c[2] in (
@@ -663,18 +635,18 @@ def test_reconcile_limit_counts_what_was_left(client):
     assert len(rows) == 1 and counts["beyond_limit"] >= 2
 
 
-def test_reconcile_recovers_a_failed_order_paid_by_a_later_attempt_and_survives_a_pruned_lookup(client):
+def test_reconcile_reports_a_failed_order_paid_by_a_later_attempt_and_survives_a_pruned_lookup(client):
     sid = make_streamer("authtest-pay-recfail")
     out = checkout(client, "authtest-pay-recfail")
     client.fake.captured(out["razorpay_order_id"], 10000, status="failed")
     assert webhook(client, "payment.failed", out, "pay_TESTrecfail1", event_id="authtest-recf-1").json() == {"status": "failed"}
-    later = client.fake.captured(out["razorpay_order_id"], 10000)  # D-F1 shape: a second attempt, webhook lost
+    client.fake.captured(out["razorpay_order_id"], 10000)  # D-F1 shape: a second attempt, webhook lost
     aged(out["order_id"])
     with fixture_db() as conn:
         conn.execute("DELETE FROM public.order_lookup WHERE order_id = %s", (out["order_id"],))  # the 30-day prune
-    report = asyncio.run(reconciler(client).run(apply=True))
-    assert outcomes(report, out["order_id"]) == {out["order_id"]: ("verified", "completed")}
-    assert donation(out["order_id"])["provider_payment_id"] == later.id and totals(sid) == [("Ravi", 100, 1)]
+    report = asyncio.run(reconciler(client).run())
+    assert outcomes(report, out["order_id"]) == {out["order_id"]: ("verified", None)}
+    assert donation(out["order_id"])["payment_status"] == "failed" and totals(sid) == []
 
 
 def test_reconcile_never_credits_mismatched_or_multiple_captures(client):
@@ -686,23 +658,10 @@ def test_reconcile_never_credits_mismatched_or_multiple_captures(client):
     for o in (bad, two):
         aged(o["order_id"])
     before = [side_effects(sid, o["order_id"]) for o in (bad, two)]
-    report = asyncio.run(reconciler(client).run(apply=True))
+    report = asyncio.run(reconciler(client).run())
     assert outcomes(report, bad["order_id"], two["order_id"]) == {
         bad["order_id"]: ("mismatch", None), two["order_id"]: ("multiple", None)}
     assert [side_effects(sid, o["order_id"]) for o in (bad, two)] == before
-
-
-def test_concurrent_reconcile_runs_complete_exactly_once(client):
-    sid = make_streamer("authtest-pay-recrace")
-    out = checkout(client, "authtest-pay-recrace")
-    client.fake.captured(out["razorpay_order_id"], 10000)
-    aged(out["order_id"])
-
-    async def both():
-        return await asyncio.gather(reconciler(client).run(apply=True), reconciler(client).run(apply=True))
-    results = [outcomes(r, out["order_id"]).get(out["order_id"]) for r in asyncio.run(both())]
-    assert sorted(r[1] for r in results if r) in (["already_paid", "completed"], ["completed"])
-    assert totals(sid) == [("Ravi", 100, 1)] and len(side_effects(sid, out["order_id"])[2]) == 2  # jobs once
 
 
 def test_reconcile_interrupted_then_rerun_finishes_the_rest(client):
@@ -718,15 +677,15 @@ def test_reconcile_interrupted_then_rerun_finishes_the_rest(client):
         first.request_stop()
         return await original(account, order_id)
     client.fake.order_payments = stop_after_one
-    report = asyncio.run(first.run(apply=True))
+    report = asyncio.run(first.run())
     client.fake.order_payments = original
     assert report.stopped == "interrupted" and len(report.orders) == 1
-    asyncio.run(reconciler(client).run(apply=True))
-    assert {donation(o["order_id"])["payment_status"] for o in orders} == {"success"}
-    assert totals(sid) == [("Ravi", 200, 2)]
+    report = asyncio.run(reconciler(client).run())
+    assert {o["order_id"] for o in report.orders} >= {o["order_id"] for o in orders}
+    assert {donation(o["order_id"])["payment_status"] for o in orders} == {"pending"} and totals(sid) == []
 
 
-def test_reconcile_cli_needs_the_typed_database_for_apply_and_never_overwrites_a_report(client, tmp_path, capsys):
+def test_reconcile_cli_refuses_the_retired_apply_and_never_overwrites_a_report(client, tmp_path, capsys):
     import argparse
     import json
     import os
@@ -750,23 +709,27 @@ def test_reconcile_cli_needs_the_typed_database_for_apply_and_never_overwrites_a
     assert os.stat(path).st_mode & 0o777 == 0o600 and json.loads(path.read_text())["mode"] == "report"
     assert run(report_file=str(path)) == 2  # never overwritten
     assert donation(out["order_id"])["payment_status"] == "pending"
-    assert run(apply=True, confirm_database=current_database()) in (0, 1)
-    assert donation(out["order_id"])["payment_status"] == "success"
+    assert run(apply=True, confirm_database=current_database()) == 2  # 0053: --apply is retired, whatever is typed
+    assert donation(out["order_id"])["payment_status"] == "pending"
+    assert "retired" in capsys.readouterr().err
 
 
-def test_polling_completes_the_donation_with_a_cooldown(client):
+def test_polling_only_reports_with_a_cooldown(client):
+    """0053: the poll reads; a captured payment at Razorpay is "processing" for the donor, the donation stays pending
+    (only the signed webhook or the recovery completes it)."""
     sid = make_streamer("authtest-pay-poll")
     out = checkout(client, "authtest-pay-poll")
     url, headers = f"{D}/{out['order_id']}/status", {"x-status-token": out["status_token"]}
-    assert client.get(url, headers=headers).json()["payment_status"] == "pending"
+    assert client.get(url, headers=headers).json()["state"] == "pending"
     client.fake.captured(out["razorpay_order_id"], 10000)
-    assert client.get(url, headers=headers).json()["payment_status"] == "pending"  # within the 5 s cooldown
+    assert client.get(url, headers=headers).json()["state"] == "pending"  # within the 5 s cooldown: not looked up
     assert client.fake.count("order_payments") == 1
     with db() as conn:
         conn.execute("UPDATE public.rate_limits SET window_start = now() - interval '6 seconds' "
                      "WHERE ip_address = %s AND endpoint = 'payment:poll'", (f"order:{out['order_id']}",))
-    assert client.get(url, headers=headers).json()["payment_status"] == "success"
-    assert totals(sid) == [("Ravi", 100, 1)] and donation(out["order_id"])["moderation_status"] == "auto_approved"
+    got = client.get(url, headers=headers).json()
+    assert (got["payment_status"], got["state"], got["can_retry"]) == ("pending", "processing", False)
+    assert totals(sid) == [] and donation(out["order_id"])["payment_status"] == "pending"
 
 
 def test_status_tokens_on_real_rows(client):
@@ -940,11 +903,9 @@ def test_an_older_donation_with_both_still_completes_and_is_approved(client):
     slug = "authtest-pay-old-both"
     sid = make_streamer(slug)
     update_streamer(sid, voice_approval_required=True)
-    from app.payments.repository import PaymentRepository
     did = _insert(sid, message="old message", at="2026-01-01T00:00:00+00",
                   voice_message_url=ATTACHMENTS["voice_message_url"])
-    applied = asyncio.run(PaymentRepository(connection_factory(Settings())).apply(did, "captured",
-                                                                                 "pay_TESTchk" + secrets.token_hex(4)))
+    applied = webhook_complete(connection_factory(Settings()), did)  # 0053: the signed path
     assert applied.result == "completed" and not applied.auto_approved  # voice: manual
     from app.dashboard.repository import DashboardRepository
     step = asyncio.run(DashboardRepository(connection_factory(Settings())).moderate(
@@ -961,7 +922,7 @@ def test_an_older_donation_with_both_still_completes_and_is_approved(client):
 
 # ── concurrency: one completion, one credit ─────────────────────────────────
 
-def race(slug: str, rz: dict, build_requests):
+def race(slug: str, rz: dict, build_requests, fetchers: int | None = None):
     """Run the real app in this test's own event loop (its own pool) and send requests concurrently.
     The fake's barrier holds every payment fetch until all requests have fetched, so they reach the
     completion transaction together."""
@@ -979,7 +940,7 @@ def race(slug: str, rz: dict, build_requests):
                 out = r.json()
                 payment = fake.captured(out["razorpay_order_id"], 10000)
                 requests = build_requests(out, payment)
-                fake.barrier = asyncio.Barrier(len(requests))
+                fake.barrier = asyncio.Barrier(fetchers or len(requests))  # the requests that fetch the payment
                 responses = await asyncio.gather(*(c.request(m, u, **kw) for m, u, kw in requests))
                 return out, payment, responses, fake
     return asyncio.run(scenario())
@@ -990,7 +951,7 @@ def signed(rz: dict, raw: bytes, event_id: str) -> dict:
                                                                      raw), "x-razorpay-event-id": event_id}}
 
 
-def test_concurrent_webhook_and_confirm_complete_exactly_once(rz_env, env):
+def test_concurrent_webhook_and_confirm_complete_exactly_once_through_the_webhook(rz_env, env):
     sid = make_streamer("authtest-pay-race")
 
     def requests(out, payment):
@@ -1000,10 +961,10 @@ def test_concurrent_webhook_and_confirm_complete_exactly_once(rz_env, env):
                 ("POST", f"{D}/{out['order_id']}/confirm",
                  {"json": {"razorpay_payment_id": payment.id, "razorpay_signature": good},
                   "headers": {**ORIGIN, "x-status-token": out["status_token"]}})]
-    out, payment, (wh, cf), fake = race("authtest-pay-race", rz_env, requests)
-    assert fake.count("fetch_payment") == 2  # both verified with Razorpay, then raced on the row lock
+    out, payment, (wh, cf), fake = race("authtest-pay-race", rz_env, requests, fetchers=1)
+    assert fake.count("fetch_payment") == 1  # 0053: only the webhook asks Razorpay; confirm only reports
     assert wh.status_code == 200 and cf.status_code == 200
-    assert cf.json()["payment_status"] == "success" and wh.json()["status"] in ("completed", "already_paid")
+    assert cf.json()["payment_status"] in ("pending", "success") and wh.json()["status"] == "completed"
     assert totals(sid) == [("Ravi", 100, 1)]
     row = donation(out["order_id"])
     assert (row["payment_status"], row["provider_payment_id"]) == ("success", payment.id)

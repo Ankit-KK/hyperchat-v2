@@ -238,6 +238,52 @@ def status_token_matches(stored_hash: str | None, presented: str | None) -> bool
 
 # ── completion ──────────────────────────────────────────────────────────────
 
+# Donor-facing payment states (migration 0053, register §F, owner 2026-11-29). Only the signed webhook or the audited
+# recovery marks a donation paid, so the copy claims only what the system knows: never a refund, a timeline or "not
+# charged", and a new payment is offered only when Razorpay definitely lists no captured or authorized payment.
+DONOR_COPY = {
+    "pending": "Waiting for your payment to start.",
+    "processing": "We're confirming your payment with Razorpay. Please don't pay again.",
+    "delayed": "Confirmation is taking longer than usual. Please don't pay again. We'll keep checking.",
+    "recovery": "Our team is checking this payment with Razorpay. Please don't pay again yet. We'll update the status "
+                "once verification is complete.",
+    "uncertain": "We can't check this payment right now. Please don't pay again yet. This page will update; you can "
+                 "also contact support with reference {reference}.",
+    "unsuccessful": "We couldn't confirm this payment. If your account was charged, please check its status or "
+                    "contact support before trying again.",
+    "confirmed": "Payment confirmed. Thank you!",
+    "confirmed_sent": "Payment confirmed. Thank you! Your message has been sent to the creator.",
+    "confirmed_waiting": "Payment confirmed. Thank you! Your message is waiting for the creator's approval.",
+}
+DELAYED_AFTER_SECONDS, RECOVERY_AFTER_SECONDS = 120, 900  # §F: delayed after 2 min, recovery once overdue (15 min)
+
+
+def donor_state(payment_status: str, seen: str | None, age_seconds: float) -> str:
+    """The §F state. seen: what an authoritative Razorpay lookup of the order listed just now: "money" (a captured or
+    authorized payment, or a valid checkout signature), "none" (no such payment), "error" (the lookup failed), or None
+    (no lookup this time)."""
+    if payment_status == "success":
+        return "confirmed"
+    if seen == "money":
+        return ("recovery" if age_seconds >= RECOVERY_AFTER_SECONDS
+                else "delayed" if age_seconds >= DELAYED_AFTER_SECONDS else "processing")
+    if seen == "none":
+        return "unsuccessful" if payment_status == "failed" else "pending"
+    if seen is None and payment_status == "pending":
+        return "pending"  # continuing in Razorpay pays this same order, which Razorpay never captures twice
+    return "uncertain"  # a lookup failed, or a failed donation not checked this time: never "unsuccessful" unseen
+
+
+def donor_view(state: str, moderation_status: str | None, reference: str | None) -> dict:
+    """state, the donor copy and whether a NEW payment may be offered (only "unsuccessful": Razorpay lists nothing)."""
+    key = state
+    if state == "confirmed":
+        key = {"approved": "confirmed_sent", "auto_approved": "confirmed_sent",
+               "pending": "confirmed_waiting"}.get(moderation_status, "confirmed")
+    return {"state": state, "message": DONOR_COPY[key].format(reference=reference or "-"),
+            "can_retry": state == "unsuccessful"}
+
+
 # Verified mismatches between Razorpay's payment and our order: the donation is treated as failed (legacy).
 MISMATCHES = ("amount_mismatch", "currency_mismatch", "payment_mismatch", "payment_not_found")
 

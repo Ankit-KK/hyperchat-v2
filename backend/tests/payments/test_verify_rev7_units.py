@@ -1296,7 +1296,9 @@ def acl_value_problems(head, statements, delta) -> list[str]:
     import re
     x, order = verify.head_expectations(head), list(verify.HEAD_DELTAS)
     prev = verify.head_expectations(order[order.index(head) - 1]) if order.index(head) else None
-    grantees = sorted({*verify.all_heads().roles, *x.roles} - {verify.OWNER, verify.MIGRATOR}) + ["PUBLIC"]
+    # the roles registered AT this head (6a-2.13: a later head's role, e.g. 0053's hyperchat_payrecovery, holds nothing
+    # earlier, so an earlier migration's text need not name it)
+    grantees = sorted(set(x.roles) - {verify.OWNER, verify.MIGRATOR}) + ["PUBLIC"]
     full = {"table": frozenset((g, p) for g in grantees for p in verify._ALL_TABLE_PRIVILEGES),
             "function": frozenset((g, "EXECUTE") for g in grantees)}
     text = "\n".join(statements)
@@ -1404,7 +1406,26 @@ def registry_problems(head, statements, text, delta, roles_sql: str) -> list[str
         elif _defining_md5(name, head) != a["pin"]:
             out.append(f"adopted_pin:{name}")
     out += [f"role_not_in_roles_sql:{n}" for n in sorted(delta["roles"]) if f"'{n}'" not in roles_sql]
+    out += schema_usage_problems(statements, delta)
     return out + acl_value_problems(head, statements, delta)
+
+
+def schema_usage_problems(statements, delta) -> list[str]:
+    """6a-2.13: the schema public grants a migration makes equal its schema_usage entry exactly; anything else on the
+    schema (a REVOKE, CREATE, a grant option, several grantees in one clause, or in a $$ body) cannot hide in it."""
+    import re
+    granted, out = set(), []
+    for s in statements:
+        for m in re.finditer(r"\b(GRANT|REVOKE)\b[^;]*?\bON\s+SCHEMA\b[^;]*", s, re.I):
+            clause = " ".join(m.group(0).split())
+            ok = re.fullmatch(r"GRANT USAGE ON SCHEMA public TO (\w+)", clause)
+            if ok and s[:m.start()].count("$$") % 2 == 0:  # inside a $$ body: dynamic, refused
+                granted.add(ok.group(1))
+            else:
+                out.append(f"schema_acl_clause:{clause}")
+    if granted != set(delta["schema_usage"]):
+        out.append("schema_usage")
+    return out
 
 
 def _head_inputs(head):

@@ -30,7 +30,8 @@ from app.core.config import get_settings
 from app.dashboard.repository import DashboardRepository
 from app.jobs.queue import JobQueue
 from app.maintenance import cleanup
-from app.payments.repository import PaymentRepository, WebhookEvent
+from app.payments.repository import PaymentRepository
+from tests.integration import webhook_complete
 from app.obs.tokens import TokenRepository
 from app.realtime import outbox
 from app.realtime.channels import dashboard_channel_name, token_tag
@@ -101,7 +102,7 @@ def pending_payment(sid, **cols):
 def test_payment_completion_writes_events_in_the_same_transaction(clean):
     sid = make_streamer("authtest-p9-pay")
     did = pending_payment(sid)
-    applied = run(PaymentRepository(factory()).apply(did, "captured", "pay_TESTp9" + secrets.token_hex(4)))
+    applied = webhook_complete(factory(), did)
     assert applied.auto_approved
     assert outbox_rows(sid) == [("new-donation", "dashboard", did, {}, "pending"),
                                 ("goal-progress", "goal", None, {}, "pending"),
@@ -112,27 +113,29 @@ def test_manual_moderation_payment_announces_the_donation_only(clean):
     sid = make_streamer("authtest-p9-manual")
     update_streamer(sid, text_approval_required=True)
     did = pending_payment(sid)
-    run(PaymentRepository(factory()).apply(did, "captured", "pay_TESTp9" + secrets.token_hex(4)))
+    webhook_complete(factory(), did)
     assert events(sid) == ["new-donation"]
-    run(PaymentRepository(factory()).apply(did, "captured", "pay_TESTp9" + secrets.token_hex(4)))  # already paid
+    webhook_complete(factory(), did)  # already paid
     assert events(sid) == ["new-donation"]
 
 
 def test_failed_payment_writes_nothing(clean):
     sid = make_streamer("authtest-p9-fail")
     did = pending_payment(sid)
-    run(PaymentRepository(factory()).apply(did, "failed", None))
+    webhook_complete(factory(), did, event="payment.failed")
     assert events(sid) == []
 
 
 def test_duplicate_webhook_rolls_the_events_back(clean):
+    """A delivery whose event id was already processed (here: for another donation) is a duplicate: the receive
+    definer undoes its own writes and the API writes no event."""
     sid = make_streamer("authtest-p9-dup")
-    did = pending_payment(sid)
-    event = WebhookEvent("authtest-evt-" + secrets.token_hex(4), "payment.captured", "primary", None, None,
-                         datetime.now(UTC))
-    repo = PaymentRepository(factory())
-    assert run(repo.record_event(event, "completed"))  # the same event id was processed before
-    assert run(repo.apply(did, "captured", "pay_TESTp9" + secrets.token_hex(4), event)).result == "duplicate"
+    first, did = pending_payment(sid), pending_payment(sid)
+    event_id = "authtest-evt-" + secrets.token_hex(4)
+    assert webhook_complete(factory(), first, event_id=event_id).result == "completed"
+    with db() as conn:
+        conn.execute("DELETE FROM public.realtime_outbox WHERE streamer_id = %s", (sid,))
+    assert webhook_complete(factory(), did, event_id=event_id).result == "duplicate"
     assert events(sid) == []
     with db() as conn:
         assert conn.execute("SELECT payment_status FROM public.donations WHERE id = %s", (did,)).fetchone()[0] == "pending"
@@ -146,7 +149,7 @@ def test_a_failing_emit_rolls_the_payment_back(clean, monkeypatch):
         raise psycopg.errors.CheckViolation("injected")
     monkeypatch.setattr("app.payments.repository.outbox.emit", broken)
     with pytest.raises(psycopg.Error):
-        run(PaymentRepository(factory()).apply(did, "captured", "pay_TESTp9" + secrets.token_hex(4)))
+        webhook_complete(factory(), did)
     with db() as conn:
         assert conn.execute("SELECT payment_status FROM public.donations WHERE id = %s", (did,)).fetchone()[0] == "pending"
         assert conn.execute("SELECT count(*) FROM public.jobs WHERE dedupe_key = %s", (did,)).fetchone()[0] == 0

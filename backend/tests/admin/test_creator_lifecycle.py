@@ -58,8 +58,9 @@ def _block(sid: str) -> str | None:
 def _insert_donation(sid: str, conn=None) -> None:
     """A donation insert by the runtime role (in the app only checkout does this; the trigger guards every one)."""
     def run(c):
-        c.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr) "
-                  "VALUES (%s, %s, 'D', 5, 'INR', 5)", (sid, "authtest-" + secrets.token_hex(6)))
+        c.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr, "
+                  "status_token_hash) "
+                  "VALUES (%s, %s, 'D', 5, 'INR', 5, repeat('0', 64))", (sid, "authtest-" + secrets.token_hex(6)))
     if conn is not None:
         return run(conn)
     with db() as c:

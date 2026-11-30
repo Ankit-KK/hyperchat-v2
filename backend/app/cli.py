@@ -24,9 +24,10 @@ seed-platform-soundboard [--dry-run] fills the empty platform soundboard from th
 (hypersounds/ + hypersound-thumbs/, see app.soundboard.seed); it does nothing once any platform slot exists.
 --dry-run lists what would be inserted and writes nothing.
 
-payment-reconcile [--apply --confirm-database DB] [--min-age-minutes N] [--max-age-days N] [--limit N]
+payment-reconcile [--min-age-minutes N] [--max-age-days N] [--limit N]
 [--report-file PATH] checks V2 pending/failed donations against Razorpay (see app.payments.reconcile). It is
-report-only unless --apply AND --confirm-database names the connected database; the window can only be narrowed
+report-only (migration 0053 retired --apply: a verified capture is recovered with python -m app.payments.recover,
+the single-operator audited path); the window can only be narrowed
 from the approved 15 minutes .. 7 days, 200 orders. The JSON report goes to stdout and, with --report-file, to a
 new 0600 file (never overwritten).
 payment-integrity-report [--since YYYY-MM-DD] lists the current state of every recorded dispute and provider-side
@@ -255,7 +256,11 @@ async def payment_health(settings: Settings) -> int:
 
 
 async def payment_reconcile(settings: Settings, args, client=None) -> int:
-    """Step G1: manual reconciliation of V2 pending/failed orders with Razorpay (report-only unless --apply)."""
+    """Step G1: manual reconciliation of V2 pending/failed orders with Razorpay (report-only)."""
+    if args.apply:  # 0053: the runtime roles cannot complete a payment; recovery is its own audited role
+        print("Refused: payment-reconcile --apply is retired (migration 0053). Recover a verified capture with "
+              "python -m app.payments.recover.", file=sys.stderr)
+        return 2
     if not (reconcile.MIN_AGE_MINUTES <= args.min_age_minutes and 0 < args.max_age_days <= reconcile.MAX_AGE_DAYS
             and args.min_age_minutes < args.max_age_days * 1440 and 0 < args.limit <= reconcile.LIMIT):
         print("Refused: the window can only be narrowed (min age >= 15 minutes, max age <= 7 days, limit 1..200).",
@@ -268,12 +273,6 @@ async def payment_reconcile(settings: Settings, args, client=None) -> int:
         except PreconditionError as exc:
             print(f"Refused: {exc}", file=sys.stderr)
             return 2
-    if args.apply:
-        async with factory() as conn:
-            database = (await (await conn.execute("SELECT current_database()")).fetchone())[0]
-        if args.confirm_database != database:
-            print("Refused: --apply needs --confirm-database naming the connected database.", file=sys.stderr)
-            return 2
     report_fd = None
     if args.report_file:  # created before any work: never overwritten, readable by its owner only
         try:
@@ -283,7 +282,7 @@ async def payment_reconcile(settings: Settings, args, client=None) -> int:
             return 2
     report = await reconcile.run_cli(PaymentRepository(factory, accounting=settings.payment_accounting_enabled),
                                      PaymentAccounts.from_settings(settings),
-                                     client or RazorpayClient(), apply=args.apply, min_age_minutes=args.min_age_minutes,
+                                     client or RazorpayClient(), min_age_minutes=args.min_age_minutes,
                                      max_age_days=args.max_age_days, limit=args.limit)
     text = json.dumps(report.as_dict(), indent=2, sort_keys=True)
     print(text)
@@ -330,8 +329,8 @@ def main(argv: list[str] | None = None) -> int:
     sb.add_argument("--dry-run", action="store_true", help="only list what would be inserted")
     sub.add_parser("payment-health", help="check the Razorpay credentials, no order created (exit 1 if unusable)")
     rec = sub.add_parser("payment-reconcile", help="check V2 pending/failed orders with Razorpay (report-only)")
-    rec.add_argument("--apply", action="store_true", help="complete verified captures (needs --confirm-database)")
-    rec.add_argument("--confirm-database", help="the connected database's name, typed out (required with --apply)")
+    rec.add_argument("--apply", action="store_true", help="retired by migration 0053 (refused)")
+    rec.add_argument("--confirm-database", help=argparse.SUPPRESS)
     rec.add_argument("--min-age-minutes", type=int, default=reconcile.MIN_AGE_MINUTES)
     rec.add_argument("--max-age-days", type=int, default=reconcile.MAX_AGE_DAYS)
     rec.add_argument("--limit", type=int, default=reconcile.LIMIT)

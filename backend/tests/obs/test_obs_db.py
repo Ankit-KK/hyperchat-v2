@@ -18,6 +18,7 @@ import pytest
 from app.obs.queue import AudioQueue, NotReplayable
 from app.obs.tokens import TokenRepository
 from app.payments.repository import PaymentRepository
+from tests.integration import webhook_complete
 from app.realtime.outbox import OutboxQueue
 from app.security.crypto import sha256_hex
 from app.security.pg_stores import PostgresObsTokenStore
@@ -277,7 +278,7 @@ def test_vaani_celebration_on_payment_completion(clean):
     update_streamer(sid, text_approval_required=True)  # forced auto-approval whatever the moderation setting
     did = pending_payment(sid, "  !VAANI ")
     repo = PaymentRepository(factory(), vaani_creators=frozenset({slug}))
-    applied = run(repo.apply(did, "captured", "pay_TESTp10" + secrets.token_hex(4)))
+    applied = webhook_complete(factory(), did, vaani_creators=repo.vaani_creators)
     assert applied.result == "completed" and applied.auto_approved
     with db() as conn:
         d = conn.execute("SELECT moderation_status, audio_scheduled_at, tts_audio_url FROM public.donations WHERE id = %s",
@@ -299,7 +300,7 @@ def test_not_a_vaani_celebration(clean, message, cols, configured):
     sid = make_streamer(slug)
     did = pending_payment(sid, message, **cols)
     repo = PaymentRepository(factory(), vaani_creators=frozenset({slug} if configured else set()))
-    run(repo.apply(did, "captured", "pay_TESTp10" + secrets.token_hex(4)))
+    webhook_complete(factory(), did, vaani_creators=repo.vaani_creators)
     assert "vaani-celebration" not in [e[0] for e in outbox_rows(sid)]
 
 

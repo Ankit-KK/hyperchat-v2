@@ -101,6 +101,16 @@ class RazorpayClient:
 
     async def _request(self, account: RazorpayAccount, method: str, path: str, *, json: dict | None = None,
                        params: dict | None = None) -> dict:
+        return (await self._exchange(account, method, path, json=json, params=params))[0]
+
+    async def evidence(self, account: RazorpayAccount, path: str) -> tuple[dict, str, str | None]:
+        """GET `path` for the operator's payment recovery (migration 0053, §8.1): (the parsed answer, the SHA-256 hex
+        of the exact response bytes, Razorpay's request id header). The body itself (payer details) is never kept."""
+        data, response = await self._exchange(account, "GET", path)
+        return data, hashlib.sha256(response.content).hexdigest(), response.headers.get("x-razorpay-request-id")
+
+    async def _exchange(self, account: RazorpayAccount, method: str, path: str, *, json: dict | None = None,
+                        params: dict | None = None) -> tuple[dict, httpx.Response]:
         try:
             async with httpx.AsyncClient(base_url=self._base_url, transport=self._transport, timeout=self._timeout,
                                          auth=(account.key_id, account.key_secret.get_secret_value()),
@@ -125,7 +135,7 @@ class RazorpayClient:
             raise RazorpayError("bad_response", status) from None
         if not isinstance(data, dict):
             raise RazorpayError("bad_response", status)
-        return data
+        return data, response
 
     async def create_order(self, account: RazorpayAccount, *, amount: int, currency: str, receipt: str) -> Order:
         """POST /orders. Never retried. The returned order must be exactly the one requested."""

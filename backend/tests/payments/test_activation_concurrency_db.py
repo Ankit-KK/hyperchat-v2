@@ -22,7 +22,8 @@ import pytest
 
 from app.payments.repository import PaymentRepository
 from app.storage.memory import InMemoryObjectStore
-from tests.integration import db, fixture_db, make_donation, make_streamer, requires_db, set_accounting
+from tests.integration import (db, fixture_db, make_donation, make_streamer, provision_webhook_secret, requires_db,
+                               set_accounting, webhook_complete)
 from tests.jobs.test_jobs_db import factory
 from tests.jobs.test_jobs_db import run as run_async
 from tests.payments.fakes import integrity_body, sign, webhook_body
@@ -326,7 +327,7 @@ def test_c8_payment_reconcile_racing_a_webhook_capture_completes_and_accounts_on
 
         def race(c, out=out, capture=capture, i=i):
             aged(out["order_id"])  # only this round's order is old enough for the reconcile run
-            return [_post(c, client, capture, f"authtest-acct-c8-{tag}-{i}-c"), reconciler.run(apply=True)]
+            return [_post(c, client, capture, f"authtest-acct-c8-{tag}-{i}-c"), reconciler.run()]  # 0053: report-only
         rounds += [lambda c, refund=refund, i=i: [_post(c, client, refund, f"authtest-acct-c8-{tag}-{i}-r")], race]
     results = _app_rounds(client, rounds)
     assert len(results) == 2 * N
@@ -537,9 +538,9 @@ def test_c7_the_revision_1_deadlock_pattern_never_deadlocks_under_l1(record_prop
         _apply(b, None, hold="H-CURRENCY")
         run = _run("resolve-apply", b)
         before_b = (_state(b), _ledger(b))
-        repo = PaymentRepository(factory(), accounting=True)
+        provision_webhook_secret()
         results = _together(
-            lambda: run_async(repo.apply(a, "captured", "pay_TESTc7" + a[:8])),
+            lambda: webhook_complete(factory(), a, "pay_TESTc7" + a[:8], accounting=True),  # 0053: signed
             lambda: _owner_call("SELECT public.payment_accounting_apply_evaluation(%s, 1000, '{}', %s, %s)",
                                 (b, [ref], run)),
             lambda: _owner_call(SET_STATE, ("frozen",)))

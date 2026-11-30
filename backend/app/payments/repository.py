@@ -4,19 +4,18 @@
   donation by our order id   donations_order_id_key (unique)                                    1 row
   donation by Razorpay order order_lookup_razorpay_order_id_key (unique), else
                              donations_provider_order_idx (legacy rows outside order_lookup)    1 row
-  webhook idempotency        payment_webhook_events_event_key (provider, event_id)              1 row
 
-Completion (apply) is ONE transaction: the donation row is locked (FOR UPDATE), the transition decided on
-the locked state, the donor total credited, the realtime events written (Phase 9 outbox) and, for a webhook,
-its event row inserted. A second delivery, a confirm or a poll racing it waits on the lock, then sees the
-committed state: a donation is completed and credited at most once, and one webhook event id is processed
-at most once.
+Completion (migration 0053, SEC-02): only public.razorpay_webhook_receive marks a donation paid, from the signed raw
+webhook verified inside PostgreSQL. receive() calls it in ONE transaction with what the definer leaves to the API: the
+realtime events and jobs of a completion, PAY-15's accounting settle and (for a capture on an order V2 has no donation
+for) the operator alert. Either all of it commits or none of it does. The donations guard refuses a runtime role's
+own write to 'success', so confirm and the status poll only read.
 """
 
-from dataclasses import dataclass
 from datetime import datetime
 
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from app.audio.repository import AI_RECENT_SQL
 from app.jobs.queue import enqueue
@@ -33,7 +32,7 @@ LEGACY_PROVENANCE = "d.legacy_source_table IS NOT NULL AND d.payment_account IS 
 _DONATION = """d.id::text AS id, d.order_id, d.provider_order_id, d.amount, d.currency::text AS currency,
     d.payment_status, d.status_token_hash, d.provider_payment_id,
     COALESCE(d.payment_account, s.razorpay_account) AS account, s.streamer_slug,
-    d.legacy_source_table IS NOT NULL AS imported"""
+    d.legacy_source_table IS NOT NULL AS imported, d.created_at, d.moderation_status"""
 
 HEALTH_MESSAGES = {  # streamer_payment_health.error_message: never a secret or a variable value
     "ok": None,
@@ -41,28 +40,6 @@ HEALTH_MESSAGES = {  # streamer_payment_health.error_message: never a secret or 
     "invalid_key": "razorpay rejected the credentials",
     "network_error": "razorpay api unreachable",
 }
-
-
-@dataclass(frozen=True)
-class WebhookEvent:
-    event_id: str
-    event_type: str
-    account: str
-    provider_order_id: str | None
-    provider_payment_id: str | None
-    received_at: datetime
-
-
-@dataclass(frozen=True)
-class Applied:
-    result: str  # completed | failed | already_paid | already_failed | duplicate | unknown_order
-    payment_status: str | None
-    auto_approved: bool = False
-    paid_with: str | None = None  # already_paid: the payment id stored on the donation (read under the row lock)
-
-
-class _Duplicate(Exception):
-    """The webhook event was recorded by a concurrent delivery: roll back everything."""
 
 
 class PaymentRepository:
@@ -172,7 +149,12 @@ class PaymentRepository:
         counts["beyond_limit"] = max(counts.pop("in_window") - len(rows), 0)
         return rows, counts
 
-    # ── webhook events ──────────────────────────────────────────────────────
+    # ── webhook (migration 0053) ────────────────────────────────────────────
+    async def signers(self, body: bytes, signature: str | None) -> list[str] | None:
+        """The accounts whose database-held webhook secret signs these exact bytes (0052's signer); None: no secret is
+        configured (the route answers 503, never 401)."""
+        return (await self._one("SELECT public.razorpay_webhook_signer(%s, %s) AS s", (body, signature)))["s"]
+
     async def db_shadow(self, body: bytes, signature: str | None,
                         parse: bool = True) -> tuple[list[str] | None, dict | None]:
         """Migration 0052's database signer and (parse) integrity parser over one raw webhook body (the shadow
@@ -182,68 +164,51 @@ class PaymentRepository:
                               {"raw": body, "sig": signature, "parse": parse})
         return row["signers"], row["parsed"]
 
-    async def event_seen(self, event_id: str) -> bool:
-        row = await self._one("SELECT 1 AS seen FROM public.payment_webhook_events "
-                              "WHERE provider = 'razorpay' AND event_id = %s", (event_id,))
-        return row is not None
+    async def moderation_facts(self, donation_id: str) -> dict | None:
+        """What the auto-approve and !vaani rules read (the receive definer applies the ban hold itself)."""
+        return await self._one("""
+            SELECT d.voice_message_url IS NOT NULL AS has_voice,
+                   -- 0047: an AI sound is inside the HyperSound option (always auto-approved)
+                   (d.hypersound_url IS NOT NULL OR d.ai_kind IS NOT NULL) AS has_hypersound,
+                   d.media_url IS NOT NULL AS has_media, d.message, s.streamer_slug,
+                   s.text_approval_required, s.voice_approval_required, s.media_approval_required
+            FROM public.donations d JOIN public.streamers s ON s.id = d.streamer_id WHERE d.id = %s
+        """, (donation_id,))
 
-    @staticmethod
-    async def _insert_event(cur, event: WebhookEvent, outcome: str, donation_id: str | None) -> str | None:
-        """The new event row's id, or None when the event id was already recorded."""
-        await cur.execute("""
-            INSERT INTO public.payment_webhook_events (event_id, event_type, account, provider_order_id,
-                provider_payment_id, donation_id, outcome, received_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (provider, event_id) DO NOTHING RETURNING id
-        """, (event.event_id, event.event_type, event.account, event.provider_order_id, event.provider_payment_id,
-              donation_id, outcome, event.received_at))
-        row = await cur.fetchone()
-        return str(row["id"]) if row is not None else None
-
-    async def record_event(self, event: WebhookEvent, outcome: str, donation_id: str | None = None) -> bool:
-        """An event that changes no donation. False when the event id was already recorded."""
-        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
-            return await self._insert_event(cur, event, outcome, donation_id) is not None
-
-    # ── integrity evidence (C1, migration 0029: append-only, never changes a donation) ─────
-    async def integrity_target(self, payment_id: str, order_id: str | None) -> tuple[dict | None, str]:
-        """(donation, match_type): the donation this payment completed ("payment"), else the donation of the
-        payment's Razorpay order ("order": another payment of that order), else (None, "none")."""
-        row = await self._one(f"SELECT {_DONATION} FROM public.donations d JOIN public.streamers s "
-                              "ON s.id = d.streamer_id WHERE d.provider_payment_id = %s", (payment_id,))
-        if row is not None:
-            return row, "payment"
-        if order_id is not None and (row := await self.by_provider_order(order_id)) is not None:
-            return row, "order"
-        return None, "none"
-
-    async def record_integrity(self, event: WebhookEvent, outcome: str, evidence, donation_id: str | None,
-                               match_type: str, consistent: bool) -> bool:
-        """The webhook event and its evidence row in ONE transaction. False (nothing written) for a repeated event."""
+    async def receive(self, body: bytes, signature: str | None, event_id: str | None, received_at: datetime,
+                      moderation: dict, on_capture=None) -> dict:
+        """One signed webhook through public.razorpay_webhook_receive and its follow-ups, in one transaction.
+        on_capture(result): awaited before commit for money captured on an order V2 has no donation for (the operator
+        alert); if it raises, nothing commits and Razorpay redelivers."""
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            if self.accounting and donation_id is not None:
-                # PAY-15 6a lock order L-1: the accounting state row FIRST (a freeze waits for this transaction or
-                # this transaction sees the freeze), then the donation BEFORE the evidence insert (the insert's
-                # foreign key takes a share lock on it, and two deliveries upgrading that share lock would deadlock)
-                await self._lock_accounting_state(cur)
-                await cur.execute("SELECT 1 FROM public.donations WHERE id = %s FOR UPDATE", (donation_id,))
-            event_row = await self._insert_event(cur, event, outcome, donation_id)
-            if event_row is None:
-                return False
-            e = evidence
-            await cur.execute("""
-                INSERT INTO public.payment_integrity_events (webhook_event_id, donation_id, match_type, account, kind,
-                    event_type, provider_ref, provider_payment_id, provider_order_id, phase, status, amount_paise,
-                    currency, amount_deducted_paise, reason_code, respond_by, provider_event_at, consistent, received_at,
-                    payment_amount_refunded_paise)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """, (event_row, donation_id, match_type, event.account, e.kind, e.event_type, e.provider_ref,
-                  e.payment_id, e.order_id, e.phase, e.status, e.amount_paise, e.currency, e.amount_deducted_paise,
-                  e.reason_code, e.respond_by, e.provider_event_at, consistent, event.received_at,
-                  e.payment_amount_refunded_paise))
-            if donation_id is not None:
-                await self._settle_accounting(cur, donation_id)
-            return True
+            await cur.execute("SELECT public.razorpay_webhook_receive(%s, %s, %s, %s, %s) AS r",
+                              (body, signature, event_id, received_at, Jsonb(moderation)))
+            result = (await cur.fetchone())["r"]
+            donation_id, streamer_id = result.get("donation_id"), result.get("streamer_id")
+            if result["result"] == "completed":
+                await self._completed(cur, donation_id, streamer_id, result)
+            elif result.get("integrity") and donation_id is not None:
+                await self._settle_accounting(cur, donation_id)  # evidence: today's in-transaction settle
+            if result.get("captured_without_donation") and on_capture is not None:
+                await on_capture(result)
+            return result
+
+    async def _completed(self, cur, donation_id: str, streamer_id: str, result: dict) -> None:
+        """The non-financial follow-ups of a completion (Phase 8-11), as the API wrote them before 0053."""
+        # Phase 9: the dashboard event commits with the payment (or neither does).
+        await outbox.emit(cur, streamer_id, "new-donation", subject_id=donation_id)
+        if result.get("vaani"):  # Phase 10 (P10-D13): a purely visual celebration, credited, no audio
+            await outbox.emit_totals_changed(cur, streamer_id)
+            await outbox.emit(cur, streamer_id, "vaani-celebration", subject_id=donation_id)
+        else:
+            auto = bool(result.get("auto"))
+            # Phase 11: moderator notification (pending: now; auto-approved: when its audio is due, as legacy)
+            await enqueue(cur, "moderator_notify", donation_id, {"donation_id": donation_id},
+                          delay_seconds=rules.AUDIO_DELAY_SECONDS if auto else 0)
+            if auto:  # the donor total was credited by the donations credit writer (0031) in the definer's UPDATE
+                await enqueue(cur, "donation_audio", donation_id, {"donation_id": donation_id})
+                await outbox.emit_totals_changed(cur, streamer_id)
+        await self._settle_accounting(cur, donation_id)  # evidence may have arrived before the capture
 
     @staticmethod
     async def _lock_accounting_state(cur) -> dict:
@@ -401,108 +366,3 @@ class PaymentRepository:
             else:
                 out["snapshot_behind"].append(row)
         return out
-
-    # ── completion ──────────────────────────────────────────────────────────
-    async def apply(self, donation_id: str, outcome: str, payment_id: str | None,
-                    event: WebhookEvent | None = None) -> Applied:
-        """Apply one verified payment outcome ("captured", "failed" or a mismatch, which counts as failed).
-
-            current \\ outcome   captured                          failed / mismatch
-            pending             paid (+ auto-approve, credit, audio job)  failed, rejected
-            failed              paid (+ auto-approve, credit)     unchanged
-            success             unchanged (never failed again)    unchanged
-        """
-        try:
-            async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-                if self.accounting:  # PAY-15 6a lock order L-1: the accounting state row before the donation
-                    await self._lock_accounting_state(cur)
-                await cur.execute("""
-                    SELECT d.streamer_id::text AS streamer_id, d.donor_name, d.amount_inr, d.payment_status,
-                           d.provider_payment_id, d.voice_message_url IS NOT NULL AS has_voice,
-                           -- 0047: an AI sound is inside the HyperSound option (always auto-approved)
-                           (d.hypersound_url IS NOT NULL OR d.ai_kind IS NOT NULL) AS has_hypersound,
-                           d.media_url IS NOT NULL AS has_media,
-                           s.text_approval_required, s.voice_approval_required, s.media_approval_required,
-                           s.streamer_slug, d.message,
-                           EXISTS (SELECT 1 FROM public.banned_donors b WHERE b.streamer_id = d.streamer_id
-                                   AND b.is_active = true AND b.donor_name_lower = lower(d.donor_name)) AS donor_banned
-                    FROM public.donations d JOIN public.streamers s ON s.id = d.streamer_id
-                    WHERE d.id = %s FOR UPDATE OF d
-                """, (donation_id,))
-                row = await cur.fetchone()
-                if row is None:  # deleted since it was looked up: nothing to complete
-                    applied, donation_id = Applied("unknown_order", None), None
-                else:
-                    applied = await self._transition(cur, donation_id, row, outcome, payment_id)
-                if event is not None:  # a mismatch is recorded as such, whatever it did to the donation
-                    recorded = outcome if outcome in rules.MISMATCHES and row is not None else applied.result
-                    if not await self._insert_event(cur, event, recorded, donation_id):
-                        raise _Duplicate()
-                return applied
-        except _Duplicate:
-            return Applied("duplicate", None)
-
-    async def _transition(self, cur, donation_id: str, row: dict, outcome: str, payment_id: str | None) -> Applied:
-        status = row["payment_status"]
-        if status == "success":
-            return Applied("already_paid", "success", paid_with=row["provider_payment_id"])
-        if outcome != "captured":
-            if status == "failed":
-                return Applied("already_failed", "failed")
-            await cur.execute("UPDATE public.donations SET payment_status = 'failed', moderation_status = 'rejected' "
-                              "WHERE id = %s", (donation_id,))
-            return Applied("failed", "failed")
-        # Owner decision 2026-11-29 (security audit run-5 NV5-7, "Hold for approval"): a donation from a name this
-        # creator banned is never auto-approved, in any mode (HyperSound and the !vaani celebration included). It waits
-        # for a moderator, flagged is_donor_banned in the queue, and plays nothing until approved.
-        banned = bool(row.get("donor_banned"))
-        vaani = not banned and rules.is_vaani_celebration(
-            slug=row["streamer_slug"], message=row["message"], has_voice=row["has_voice"],
-            has_hypersound=row["has_hypersound"], has_media=row["has_media"], creators=self.vaani_creators)
-        if vaani:
-            applied = await self._vaani(cur, donation_id, row, payment_id)
-            await self._settle_accounting(cur, donation_id)  # evidence may have arrived before the capture
-            return applied
-        auto = not banned and rules.auto_approves(
-            has_hypersound=row["has_hypersound"], has_voice=row["has_voice"],
-            has_media=row["has_media"], text_approval_required=row["text_approval_required"],
-            voice_approval_required=row["voice_approval_required"],
-            media_approval_required=row["media_approval_required"])
-        await cur.execute("""
-            UPDATE public.donations SET payment_status = 'success', provider_payment_id = %(pid)s,
-                moderation_status = CASE WHEN %(auto)s THEN 'auto_approved' ELSE 'pending' END,
-                approved_at = CASE WHEN %(auto)s THEN now() END,
-                approved_by_label = CASE WHEN %(auto)s THEN 'system' END,
-                approved_by_moderator_id = NULL,
-                audio_scheduled_at = CASE WHEN %(auto)s THEN now() + make_interval(secs => %(delay)s) END
-            WHERE id = %(id)s
-        """, {"pid": payment_id, "auto": auto, "delay": rules.AUDIO_DELAY_SECONDS, "id": donation_id})
-        # Phase 9: the dashboard event commits with the payment (or neither does).
-        await outbox.emit(cur, row["streamer_id"], "new-donation", subject_id=donation_id)
-        # Phase 11: moderator notification (pending: now; auto-approved: when its audio is due, as legacy). Only
-        # donations completed from now on are ever enqueued: there is no scan of older unnotified rows.
-        await enqueue(cur, "moderator_notify", donation_id, {"donation_id": donation_id},
-                      delay_seconds=rules.AUDIO_DELAY_SECONDS if auto else 0)
-        if auto:  # the donor total is credited by the donations credit writer (migration 0031), in this UPDATE
-            # Phase 8: the audio job commits with the approval (or neither does).
-            await enqueue(cur, "donation_audio", donation_id, {"donation_id": donation_id})
-            await outbox.emit_totals_changed(cur, row["streamer_id"])
-        await self._settle_accounting(cur, donation_id)  # evidence may have arrived before the capture
-        return Applied("completed", "success", auto)
-
-    @staticmethod
-    async def _vaani(cur, donation_id: str, row: dict, payment_id: str | None) -> Applied:
-        """Phase 10 (P10-D13): the legacy "!vaani" celebration, on every completion path (legacy: webhook only).
-        Auto-approved whatever the moderation mode and credited like any approved donation (goal, leaderboard),
-        but no audio: no audio_scheduled_at (never queued), no donation_audio job. The overlay plays the
-        celebration on `vaani-celebration` (private alerts channel), written in this transaction."""
-        await cur.execute("""
-            UPDATE public.donations SET payment_status = 'success', provider_payment_id = %s,
-                moderation_status = 'auto_approved', approved_at = now(), approved_by_label = 'system',
-                approved_by_moderator_id = NULL, audio_scheduled_at = NULL
-            WHERE id = %s
-        """, (payment_id, donation_id))
-        await outbox.emit(cur, row["streamer_id"], "new-donation", subject_id=donation_id)
-        await outbox.emit_totals_changed(cur, row["streamer_id"])
-        await outbox.emit(cur, row["streamer_id"], "vaani-celebration", subject_id=donation_id)
-        return Applied("completed", "success", True)

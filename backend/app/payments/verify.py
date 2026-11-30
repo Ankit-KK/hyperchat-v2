@@ -33,7 +33,7 @@ from psycopg.rows import dict_row
 from app.payments import accounting, figures
 from app.public.pricing import EXCHANGE_RATES_TO_INR
 
-VERIFIER_VERSION = "6a-2.12"
+VERIFIER_VERSION = "6a-2.13"
 EXPECTED_HEAD = "0034"  # the base the I10 pins below describe; EXPECTED_HEADS is derived from HEAD_DELTAS
 MIN_SERVER = 150000
 READONLY_ROLE = "hyperchat_readonly"
@@ -1211,6 +1211,8 @@ FN_ACL_BASELINE = {
 #   table_acls      {rel: {grantee: (privs...)} | OWNER_ONLY}: replaces that relation's _TABLE_GRANTS entry
 #   runtime_rights  {rel: frozenset((grantee, priv))}: the effective runtime rights allowed on a scoped relation other
 #                   than donations; replaces that relation's entry (0034: RUNTIME_RIGHTS)
+#   schema_usage    frozenset: roles granted USAGE on schema public from this head on, added to the I2 baseline (0053:
+#                   hyperchat_payrecovery calls public.payment_recover_captured); the migration text must grant exactly it
 #   roles           {name: {"login": bool, "inherit": bool}}: an application role from this head on. roles.sql is
 #                   cluster-wide, so it may exist earlier: then it is checked (attributes, edges, rights: it must hold
 #                   nothing below its head), and only its absence from this head on is flagged.
@@ -1222,13 +1224,13 @@ RUNTIME_RIGHTS = {t: frozenset({("hyperchat_app", "INSERT")}) for t in APPEND_ON
 # login as roles.sql creates it; inherit None = not compared (roles.sql makes only the migrator NOINHERIT)
 ROLE_EXPECT = {n: {"login": n != OWNER, "inherit": False if n == MIGRATOR else None} for n in APP_ROLES}
 DELTA_KEYS = ("functions", "pins", "triggers", "configs", "definers", "fn_acls", "relations", "adopted", "table_acls",
-              "runtime_rights", "roles")
+              "runtime_rights", "roles", "schema_usage")
 
 
 def _delta(why: str, **keys) -> dict:
     """A head's registry entry: every key, empty unless given."""
     assert set(keys) <= set(DELTA_KEYS), keys
-    return {**{k: frozenset() if k == "definers" else {} for k in DELTA_KEYS}, **keys, "why": why}
+    return {**{k: frozenset() if k in ("definers", "schema_usage") else {} for k in DELTA_KEYS}, **keys, "why": why}
 
 
 def no_payment_delta(why: str) -> dict:
@@ -1335,6 +1337,40 @@ HEAD_DELTAS = {
                     "payment_security_events": {"hyperchat_readonly": ("SELECT",)}},
         runtime_rights={"payment_webhook_secrets": frozenset(), "payment_security_events": frozenset()},
     ),
+    "0053": _delta(
+        "payment authenticity P4 (enforcement, design P0 §4.2): the receive definer (the only completion path for the "
+        "API) and the single-operator recovery definer, the donations authenticity guard (BEFORE INSERT / UPDATE / "
+        "DELETE: no runtime success, payment id or status-token change, no runtime DELETE of a paid donation), the "
+        "evidence INSERT revoked from app, the append-only recovery audit, the recovery role (no edges) with schema "
+        "USAGE",
+        functions={"razorpay_webhook_receive": _fn("p_raw bytea, p_signature text, p_header_event_id text, "
+                                                   "p_received_at timestamp with time zone, p_moderation jsonb",
+                                                   "jsonb", "plpgsql", _SPT_ONLY),
+                   "payment_recover_captured": _fn("p_order_id text, p_evidence jsonb, p_operator text, p_reason "
+                                                   "text, p_amount_ack text", "jsonb", "plpgsql", _SPT_ONLY),
+                   "donations_authenticity_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        pins={"razorpay_webhook_receive": "4ca47d098e72b45cf685fb5a95e760a6",
+              "payment_recover_captured": "73d7b5b84097196c77426992a4570886",
+              "donations_authenticity_guard": "d713fab985ea20bb7f15050082d44779"},
+        triggers={("donations", "donations_authenticity_guard"):
+                  ("donations_authenticity_guard", "BEFORE", "ROW", frozenset({"INSERT", "UPDATE", "DELETE"})),
+                  ("payment_recovery_events", "payment_recovery_events_guard"):
+                  ("payment_evidence_guard", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("payment_recovery_events", "payment_recovery_events_guard_truncate"):
+                  ("payment_evidence_guard", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset({"razorpay_webhook_receive", "payment_recover_captured"}),
+        fn_acls={"razorpay_webhook_receive": frozenset({"hyperchat_app"}),
+                 "payment_recover_captured": frozenset({"hyperchat_payrecovery"}),
+                 "donations_authenticity_guard": frozenset()},
+        relations={"payment_recovery_events": {"data": True}},
+        table_acls={"payment_webhook_events": {"hyperchat_app": ("SELECT",), "hyperchat_readonly": ("SELECT",)},
+                    "payment_integrity_events": {"hyperchat_app": ("SELECT",), "hyperchat_readonly": ("SELECT",)},
+                    "payment_recovery_events": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"payment_webhook_events": frozenset(), "payment_integrity_events": frozenset(),
+                        "payment_recovery_events": frozenset()},
+        roles={"hyperchat_payrecovery": {"login": True, "inherit": False}},
+        schema_usage=frozenset({"hyperchat_payrecovery"}),
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
@@ -1369,6 +1405,7 @@ def _check_registry(deltas: dict) -> None:
             assert name not in roles and set(a) == {"login", "inherit"}, (h, name)
             assert all(isinstance(x, bool) for x in a.values()), (h, name)
         roles |= set(d["roles"])
+        assert isinstance(d["schema_usage"], frozenset) and d["schema_usage"] <= roles - {OWNER, MIGRATOR}, h
 
 
 _check_registry(HEAD_DELTAS)
@@ -1391,6 +1428,7 @@ class Expectations:
     runtime_rights: dict     # rel -> {(grantee, priv)} allowed beyond the owner (donations: DONATION_WRITERS rule)
     roles: dict              # name -> {"login": bool, "inherit": bool | None}
     adopted: frozenset
+    schema_usage: frozenset = frozenset(RUNTIME_ROLES)  # I2: the roles holding USAGE on public (0007: the runtime roles)
 
     @property
     def owned_relations(self) -> tuple:
@@ -1416,6 +1454,7 @@ def head_expectations(head: str) -> Expectations:
     read, rights, trig = list(READ_RELATIONS), list(RIGHTS_RELS), list(TRIGGER_RELS)
     no_data, runtime, adopted = set(), dict(RUNTIME_RIGHTS), set()
     roles = {n: dict(a) for n, a in ROLE_EXPECT.items()}
+    usage = frozenset(RUNTIME_ROLES)
     for h, d in HEAD_DELTAS.items():
         fns |= d["functions"]
         pins |= d["pins"]
@@ -1436,9 +1475,10 @@ def head_expectations(head: str) -> Expectations:
         grants |= {rel: {} if g is OWNER_ONLY else dict(g) for rel, g in d["table_acls"].items()}
         runtime |= d["runtime_rights"]
         roles |= {n: dict(a) for n, a in d["roles"].items()}
+        usage |= d["schema_usage"]
         if h == head:
             return Expectations(h, fns, pins, triggers, definers, fn_acls, grants, tuple(read), tuple(rights),
-                                tuple(trig), frozenset(no_data), runtime, roles, frozenset(adopted))
+                                tuple(trig), frozenset(no_data), runtime, roles, frozenset(adopted), usage)
     raise KeyError(head)
 
 
@@ -1748,7 +1788,7 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
     if "I2" in active:
         got = acl_entries(cat["schema_acl"], lambda r: "schema_public", SCHEMA_PRIVILEGES, lambda r: "schema public")
         compare("schema", "public", "schema_acl", "schema_public", got.get("schema_public", set()),
-                set(SCHEMA_ACL_BASELINE))
+                set(SCHEMA_ACL_BASELINE) | {(r, "USAGE") for r in hx.schema_usage})
     if "I5" in active:
         table_acl = hx.table_acl(major)
         if table_acl is None:  # fail closed on an unpinned major: no value is guessed

@@ -15,7 +15,8 @@ BEGIN
       ('hyperchat_readonly', true),
       ('hyperchat_lifecycle', true),
       ('hyperchat_auth',     true),
-      ('hyperchat_stepup',   true)) AS t(name, can_login)
+      ('hyperchat_stepup',   true),
+      ('hyperchat_payrecovery', true)) AS t(name, can_login)
   LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) THEN
       EXECUTE format('CREATE ROLE %I %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
@@ -39,6 +40,12 @@ ALTER ROLE hyperchat_auth SET statement_timeout = '15s';
 ALTER ROLE hyperchat_stepup CONNECTION LIMIT 5;
 ALTER ROLE hyperchat_stepup SET statement_timeout = '5s';
 ALTER ROLE hyperchat_readonly SET default_transaction_read_only = on;
+-- Payment recovery (migration 0053, SEC-04): one operator session at a time, mapped only from root (pg_ident.conf),
+-- never a member of any role and no role a member of it; EXECUTE on public.payment_recover_captured only.
+ALTER ROLE hyperchat_payrecovery NOINHERIT CONNECTION LIMIT 1;
+ALTER ROLE hyperchat_payrecovery SET statement_timeout = '30s';
+ALTER ROLE hyperchat_payrecovery SET lock_timeout = '5s';
+ALTER ROLE hyperchat_payrecovery SET idle_in_transaction_session_timeout = '60s';
 ALTER ROLE hyperchat_app      SET statement_timeout = '15s';
 ALTER ROLE hyperchat_worker   SET statement_timeout = '5min';
 
@@ -49,4 +56,5 @@ COMMENT ON ROLE hyperchat_worker   IS 'Background worker runtime: DML only.';
 COMMENT ON ROLE hyperchat_readonly IS 'Read-only reporting and verification.';
 COMMENT ON ROLE hyperchat_auth IS 'Authentication flows only: sign-in, sessions, password change / reset, invites, identities, admin user management (migration 0024).';
 COMMENT ON ROLE hyperchat_lifecycle IS 'Creator lifecycle and onboarding transitions only (EXECUTE on kyc_change_creator_status and onboarding_issue_invite; no table access).';
+COMMENT ON ROLE hyperchat_payrecovery IS 'Single-operator payment recovery only (migration 0053, SEC-04): EXECUTE on payment_recover_captured, no table access. Mapped only from root.';
 COMMENT ON ROLE hyperchat_stepup IS 'Step-up (passkey) verifier only: records verified WebAuthn ceremonies, challenges, grants and session assurance (migration 0025). Mapped only to its own OS user.';

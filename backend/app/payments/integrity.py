@@ -1,8 +1,9 @@
 """C1: provider-initiated dispute and refund evidence (migration 0029). Record only: nothing here changes a donation,
 a donor total, a goal, the leaderboard or stats, starts a refund or calls Razorpay.
 
-The webhook route has already checked the HMAC signature against every configured account, parsed the JSON and
-normalised the event id before an event reaches `record`. Then:
+Since migration 0053 the evidence is written ONLY by public.razorpay_webhook_receive, from the signed raw body (0052's
+razorpay_integrity_parse is the field-for-field port of `parse` below; `consistent` is its SQL rule too). `parse` stays
+the Python producer the shadow comparison and the golden tests check the SQL against. The definer's steps:
   1. parse   the dispute / refund entity (ids, enums, amounts and times only; never the payload, the payer's
              contact details or card data). An unusable payment id or reference is `no_order`, as for payments.
   2. match   the donation whose completing payment this is (`payment`), else the donation of the payment's Razorpay
@@ -16,7 +17,7 @@ The effective state per dispute / refund is computed by the payment_integrity_cu
 
 import logging
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
@@ -145,28 +146,6 @@ def consistent(evidence: Evidence, donation: dict | None) -> bool:
         return False
     return (donation["payment_status"] == "success" and evidence.currency == donation["currency"]
             and evidence.amount_paise <= donation_paise)
-
-
-async def record(repo, event, evidence: Evidence | None, signed_by: list[str]) -> str:
-    """Record one signed integrity event. Returns the outcome (or "duplicate")."""
-    if evidence is None:
-        return "no_order" if await repo.record_event(event, "no_order") else "duplicate"
-    donation, match_type = await repo.integrity_target(evidence.payment_id, evidence.order_id)
-    if donation is not None and donation["account"] not in signed_by:  # never another account's evidence
-        security_event("webhook_rejected", reason="account_mismatch", order_id=donation["order_id"],
-                       account=signed_by[0])
-        return "account_mismatch" if await repo.record_event(event, "account_mismatch", donation["id"]) else "duplicate"
-    account = donation["account"] if donation is not None else signed_by[0]
-    ok = consistent(evidence, donation)
-    outcome = "integrity_unknown_payment" if donation is None else "integrity_recorded" if ok else "integrity_mismatch"
-    if not await repo.record_integrity(replace(event, account=account), outcome, evidence,
-                                       donation["id"] if donation else None, match_type, ok):
-        return "duplicate"
-    # ids and codes only (security_event drops anything else): never names, amounts or the payload
-    security_event("payment_integrity_mismatch" if outcome == "integrity_mismatch" else "payment_integrity_event",
-                   reason=f"{evidence.event_type}:{match_type}", status=evidence.status,
-                   order_id=donation["order_id"] if donation else None, account=account)
-    return outcome
 
 
 # ── the operator report (payment-integrity-report CLI and GET /api/v1/admin/payments/integrity) ──

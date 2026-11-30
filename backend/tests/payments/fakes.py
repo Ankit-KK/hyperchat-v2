@@ -111,6 +111,35 @@ class FakeRazorpay:
         self._maybe_fail("order_payments")
         return list(self.order_payment_lists.get(order_id, []))
 
+    async def evidence(self, account, path: str) -> tuple[dict, str, str | None]:
+        """RazorpayClient.evidence (the recovery CLI's three GETs): the scripted answer, sha256 of its bytes, a
+        request id. An order's status is 'paid' once one of its payments is captured."""
+        self.calls.append(("evidence", account.name, path))
+        self._maybe_fail("evidence")
+        parts = path.strip("/").split("/")
+        if parts[0] == "payments":
+            p = self.payments.get(parts[1])
+            if p is None:
+                raise RazorpayError("not_found")
+            data = {"id": p.id, "entity": "payment", "order_id": p.order_id, "status": p.status,
+                    "captured": p.status == "captured", "amount": p.amount, "currency": p.currency,
+                    "email": PAYER_EMAIL}
+        elif len(parts) == 3:
+            data = {"entity": "collection", "items": [
+                {"id": p.id, "status": p.status, "amount": p.amount, "currency": p.currency, "order_id": p.order_id}
+                for p in self.order_payment_lists.get(parts[1], [])]}
+        else:
+            listed = self.order_payment_lists.get(parts[1], [])
+            order = next((o for o in self.orders if o["id"] == parts[1]), None)
+            captured = [p for p in listed if p.status == "captured"]
+            data = {"id": parts[1], "entity": "order",
+                    "amount": order["amount"] if order else (listed[0].amount if listed else 0),
+                    "currency": order["currency"] if order else (listed[0].currency if listed else "INR"),
+                    "status": "paid" if captured else "attempted" if listed else "created",
+                    "amount_paid": sum(p.amount for p in captured)}
+        raw = json.dumps(data, sort_keys=True).encode()
+        return data, hashlib.sha256(raw).hexdigest(), "req_TEST" + secrets.token_hex(4)
+
     async def probe(self, account) -> str:
         self.calls.append(("probe", account.name))
         return self.probe_result

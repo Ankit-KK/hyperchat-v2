@@ -33,6 +33,7 @@ from app.dashboard.repository import BotActor, DashboardRepository
 from app.jobs.queue import JobQueue
 from app.jobs.runner import Worker
 from app.payments.repository import PaymentRepository
+from tests.integration import webhook_complete
 from app.security.pg_stores import PostgresNonceStore
 from tests.integration import CaptureSender, FakeGoogle, LogCapture, db, make_donation, make_streamer, requires_db, \
     update_streamer
@@ -89,7 +90,7 @@ def pending_payment(sid, message=MESSAGE):
 
 
 def pay(did, vaani=frozenset()):
-    return run(PaymentRepository(factory(), vaani_creators=vaani).apply(did, "captured", "pay_TEST" + secrets.token_hex(4)))
+    return webhook_complete(factory(), did, vaani_creators=vaani)
 
 
 # ── enqueue boundary ────────────────────────────────────────────────────────
@@ -100,7 +101,7 @@ def test_notify_job_is_enqueued_with_the_payment(clean):
     d1, d2, d3 = pending_payment(manual), pending_payment(auto), pending_payment(manual)
     pay(d1)
     pay(d2)
-    run(PaymentRepository(factory()).apply(d3, "failed", None))
+    webhook_complete(factory(), d3, event="payment.failed")
     assert jobs(d1) == [("moderator_notify", "queued", False)]                       # pending: now
     assert ("moderator_notify", "queued", True) in jobs(d2)                          # auto: when its audio is due
     assert jobs(d3) == []                                                            # failed payment: nothing
