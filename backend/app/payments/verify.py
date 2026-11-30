@@ -1419,7 +1419,7 @@ HEAD_DELTAS = {
               "donations_audio_guard": "4c2ce484129530171b6021d430528cd3",
               "realtime_emit": "03e08368bf4b78672e5e6db8087640b7",
               "job_enqueue": "817344ea0f8a4195c34455cfaf8ced9f",
-              "system_alert_record": "7d637894611d6f0371ac75c0bdc4b6eb",
+              "system_alert_record": "a4c636b45ea8d0808c8c5fd1b9ba4035",
               "system_alert_claim": "15acd646c27410ff8518f48c4c718de4",
               "system_alert_delivered": "a2ecef356cb454d07555d761bb4c0459",
               "realtime_outbox_purge": "e622a8adc91405976fad7b518ffc729d",

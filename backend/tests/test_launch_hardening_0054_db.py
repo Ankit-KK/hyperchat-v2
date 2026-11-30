@@ -244,15 +244,25 @@ def test_system_alert_record_refuses_forgery_dedupes_captures_and_rate_limits(qu
         with pytest.raises(psycopg.errors.InvalidParameterValue):
             record(kind, source, code, ctx)
     cap = {"payment_id": "pay_MON54" + secrets.token_hex(3), "order_id": "order_MON54", "account": "primary"}
-    assert record("captured_without_donation_resolved", "payments", "refunded",
-                  {**cap, "reason": "refunded", "actor_user_id": "00000000-0000-4000-8000-000000000000"}) is None
-    # NULL never slips through a refusal: a capture without its order, a resolution without its actor
-    assert record("captured_without_donation", "payments", "refund_required",
-                  {k: v for k, v in cap.items() if k != "order_id"}) is None
-    assert record("captured_without_donation", "payments", "refund_required", cap) is not None
+    resolution = {"payment_id": cap["payment_id"], "reason": "refunded",
+                  "actor_user_id": "00000000-0000-4000-8000-000000000000"}
+    assert record("captured_without_donation_resolved", "payments", "refunded", resolution) is None  # nothing open
+    # the payment-critical kinds are written only by the definer that observes the fact (0053's receive and
+    # recovery definers, the monitor's): never through the runtime path, so never forged and their budget never spent
+    for kind, source in (("captured_without_donation", "payments"), ("payment_recovered", "payments"),
+                         ("payment_recovery_refused", "payments"), ("payment_capture_unfinalized", "payments_monitor"),
+                         ("payment_monitor_failed", "payments_monitor"), ("alert_rearmed", "alerts")):
+        for role in RUNTIME:
+            with pytest.raises(psycopg.errors.InvalidParameterValue):
+                record(kind, source, "refund_required", cap, role=role)
+    with fixture_db() as conn:  # an open capture, as 0053's receive definer writes it
+        conn.execute("INSERT INTO public.system_alerts (source, severity, message, context) VALUES ('payments', "
+                     "'critical', 'refund_required', %s)", (Jsonb({"kind": "captured_without_donation", **cap}),))
+    # NULL never slips through a refusal: a resolution without its actor
     assert record("captured_without_donation_resolved", "payments", "refunded",
                   {"payment_id": cap["payment_id"], "reason": "refunded"}) is None
-    assert record("captured_without_donation", "payments", "refund_required", cap, role="hyperchat_worker") is None
+    assert record("captured_without_donation_resolved", "payments", "refunded", resolution) is not None
+    assert record("captured_without_donation_resolved", "payments", "refunded", resolution) is None  # once
     for _ in range(60):
         assert record("job_failed", "worker", "provider_auth", {"job_id": "x"}) is not None
     assert record("job_failed", "worker", "provider_auth", {"job_id": "x"}) is None  # over the rate

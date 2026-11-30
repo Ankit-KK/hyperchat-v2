@@ -74,6 +74,7 @@ CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_don
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
 # record()'s kinds; the capture kinds have their own methods (one per payment id, a resolution only of an open one)
 RECORDED_KINDS = tuple(k for k in KINDS if k not in DB_ONLY_KINDS and k not in (CAPTURE_KIND, RESOLVED_KIND))
+# captured_without_donation is written by migration 0053's receive definer only (never through the runtime path)
 _OPEN_CAPTURES = f"""
     SELECT a.id::text AS id, a.created_at, a.message AS code, a.context->>'payment_id' AS payment_id,
            a.context->>'order_id' AS order_id, a.context->>'account' AS account,
@@ -107,30 +108,6 @@ class Alerts:
         None when the kind is over its hourly rate (one alerts_rate_limited row says so)."""
         assert kind in RECORDED_KINDS
         return await self._write(kind, source, reason_code(code), {k: str(v)[:80] for k, v in ids.items() if v})
-
-    async def captured_without_donation(self, *, payment_id: str, order_id: str, account: str, event_type: str,
-                                        amount_paise: int | None, currency: str | None,
-                                        donation_id: str | None = None) -> bool:
-        """Record that money was captured (or authorized) with no V2 donation, once per payment id (a redelivery, or
-        payment.authorized then payment.captured, adds nothing). True when this call recorded it. Unlike the other
-        hooks this one RAISES on a database error: the webhook then answers 502 and Razorpay redelivers, so the alert
-        is never lost (the event is recorded only after it)."""
-        context = {"payment_id": payment_id, "order_id": order_id, "account": account, "event_type": event_type,
-                   "amount_paise": amount_paise, "currency": currency, "donation_id": donation_id}
-        context = {k: v for k, v in context.items() if v is not None}
-        if await self._write(CAPTURE_KIND, "payments", "refund_required", context) is not None:
-            return True
-        if await self._has_capture(payment_id):
-            return False  # already recorded for this payment id
-        # not written and not recorded before: the kind is over its rate. Raise, so the webhook answers 502 and
-        # Razorpay redelivers: the capture is never lost.
-        raise RuntimeError("captured_without_donation not recorded (rate limit)")
-
-    async def _has_capture(self, payment_id: str) -> bool:
-        async with self._conn() as conn, conn.cursor() as cur:
-            await cur.execute("SELECT EXISTS (SELECT 1 FROM public.system_alerts WHERE context->>'kind' = %s "
-                              "AND context->>'payment_id' = %s)", (CAPTURE_KIND, payment_id))
-            return (await cur.fetchone())[0]
 
     async def open_captures(self) -> list[dict]:
         """Captured-without-donation payments that no admin has marked resolved yet, oldest first."""

@@ -23,9 +23,12 @@ never writes:
   yet transcribed, moderator_notify a paid donation never notified before (within the 30 days the queue keeps
   finished jobs). NULL: refused or already active.
 * system_alert_record(kind, source, code, context) -> uuid: the alert kinds with their fixed source and severity,
-  a reason code, a flat context of short ids (never 'kind' or a delivery_* key). captured_without_donation once per
-  payment id; a resolution only for an open capture. At most RATE_PER_HOUR alerts per kind per hour (captures:
-  CAPTURE_RATE_PER_HOUR): beyond it one alerts_rate_limited row per kind and hour, and NULL.
+  a reason code, a flat context of short ids (never 'kind' or a delivery_* key); a resolution only of an open
+  capture. At most RATE_PER_HOUR alerts per kind per hour (resolutions: CAPTURE_RATE_PER_HOUR): beyond it one
+  alerts_rate_limited row per kind and hour, and NULL. The payment-critical kinds are not on this allow-list: only
+  the definer that observes the fact writes them (captured_without_donation: 0053's receive definer;
+  payment_recovered / payment_recovery_refused: 0053's recovery definer; payment_capture_unfinalized /
+  payment_monitor_failed: the monitor's definers below).
 * realtime_outbox_purge / jobs_purge (maintenance): exactly app.maintenance's retention rules, through the owner.
 
 State. The runtime roles keep UPDATE on the state columns only (column grants; the event, payload, kind, subject and
@@ -107,7 +110,8 @@ MAX_DELAY_SECONDS = 3600
 ALERT_KINDS = {
     "job_failed": ("worker", "error"), "payment_on_hold": ("payments", "error"),
     "invite_failed": ("auto_invite", "error"), "kyc_account_unavailable": ("kyc", "error"),
-    "captured_without_donation": ("payments", "critical"), "captured_without_donation_resolved": ("payments", "info"),
+    # captured_without_donation: written by 0053's receive definer only (owner, in the receive transaction)
+    "captured_without_donation_resolved": ("payments", "info"),
     "authority_changed": ("admin", "error"), "creator_created": ("admin", "error"),
     "exchange_rates_rejected": ("worker", "error"), "exchange_rates_stale": ("worker", "error"),
     "exchange_rates_moved": ("worker", "error"), "payment_shadow_divergence": ("payments", "error"),
@@ -367,7 +371,7 @@ DECLARE
     v_source text := CASE p_kind {_cases({k: s for k, (s, _) in ALERT_KINDS.items()})} END;
     v_severity text := CASE p_kind {_cases({k: v for k, (_, v) in ALERT_KINDS.items()})} END;
     v_context jsonb := COALESCE(p_context, '{{}}'::jsonb);
-    v_limit integer := CASE WHEN p_kind LIKE 'captured_without_donation%' THEN {CAPTURE_RATE_PER_HOUR}
+    v_limit integer := CASE WHEN p_kind = 'captured_without_donation_resolved' THEN {CAPTURE_RATE_PER_HOUR}
                             ELSE {RATE_PER_HOUR} END;
     v_payment text := v_context ->> 'payment_id';
     v_id uuid;
@@ -385,18 +389,13 @@ BEGIN
         RAISE EXCEPTION 'system_alert_record: a reason code and a flat context of short ids'
             USING ERRCODE = 'invalid_parameter_value';
     END IF;
-    IF p_kind LIKE 'captured_without_donation%' THEN
+    IF p_kind = 'captured_without_donation_resolved' THEN
         IF v_payment IS NULL OR NOT v_payment ~ '^pay_[A-Za-z0-9]{{1,40}}$' THEN
-            RAISE EXCEPTION 'system_alert_record: a capture alert names its payment' USING ERRCODE = 'invalid_parameter_value';
+            RAISE EXCEPTION 'system_alert_record: a resolution names its payment' USING ERRCODE = 'invalid_parameter_value';
         END IF;
+        -- the lock the receive definer (0053) takes for this payment id: a resolution never races its capture
         PERFORM pg_advisory_xact_lock(hashtextextended('hyperchat:captured-without-donation:' || v_payment, 0));
-        IF p_kind = 'captured_without_donation' THEN
-            IF COALESCE(p_code <> 'refund_required' OR NOT (v_context ->> 'order_id') ~ '^order_[A-Za-z0-9]{{1,40}}$'
-               OR EXISTS (SELECT 1 FROM public.system_alerts a WHERE a.context ->> 'kind' = p_kind
-                          AND a.context ->> 'payment_id' = v_payment), true) THEN
-                RETURN NULL;  -- once per payment id
-            END IF;
-        ELSIF COALESCE(p_code NOT IN {_lit(RESOLVE_REASONS)} OR v_context ->> 'reason' IS DISTINCT FROM p_code
+        IF COALESCE(p_code NOT IN {_lit(RESOLVE_REASONS)} OR v_context ->> 'reason' IS DISTINCT FROM p_code
               OR NOT (v_context ->> 'actor_user_id') ~ '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$'
               OR NOT EXISTS (SELECT 1 FROM public.system_alerts a WHERE a.context ->> 'kind' = 'captured_without_donation'
                              AND a.context ->> 'payment_id' = v_payment)
