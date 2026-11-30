@@ -4,7 +4,8 @@ hyperchat_alertdelivery, migration 0054). The worker only records (the payment-h
 
 Migration 0054: no runtime role writes the table. Rows are written by system_alert_record (kind, source and code
 checked, the capture kinds deduplicated, at most 60 per kind and hour), and only the delivery role can claim an alert
-or mark it delivered, so a stolen API / worker credential can neither forge, silence nor replay one.
+or mark it delivered, so a stolen API / worker credential can neither delete, rewrite, mark delivered nor replay one.
+It can still record well-formed alerts within each kind's rate (see migration 0054).
 
   source       the subsystem that failed: 'worker' (a job exhausted its attempts) or 'payments' (an account on hold)
   severity     'error'

@@ -40,8 +40,13 @@ nothing re-arms a published event or a finished job (P0 N10).
 Operator alerts. No runtime role may write system_alerts at all. Delivery runs as its own role,
 hyperchat_alertdelivery (deploy/postgres/roles.sql, its own OS user): system_alert_claim takes the oldest due alert
 FOR UPDATE SKIP LOCKED, system_alert_delivered records the outcome. notified_at is set once and never cleared, the
-attempt count only grows. So the API / worker credential can neither forge, silence (delete, rewrite, mark
-delivered, give up) nor replay an alert.
+attempt count only grows. So the API / worker credential can neither delete, rewrite, mark delivered, give up nor
+replay an alert. It can still RECORD well-formed alerts (the shape and the hourly rate bound it; a capture alert's
+payment id is not checked against Razorpay), and spending a kind's hourly rate drops that kind's later alerts for the
+hour (one alerts_rate_limited row says so): both are stated residuals (PR description).
+
+Prerequisite: deploy/postgres/roles.sql (hyperchat_paymonitor, hyperchat_alertdelivery) runs on the cluster before this
+migration; its REVOKE and GRANT statements name both roles.
 
 Audio and replay (donations_audio_guard, BEFORE UPDATE on donations, runtime roles only):
 * audio_played_at: only NULL -> now() (the OBS claim). The reset (replay) goes through donation_audio_replay, which

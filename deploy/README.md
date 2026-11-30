@@ -23,6 +23,11 @@ systemd/hyperchat-cleanup.{service,timer}  daily cleanup of expired auth/securit
 systemd/hyperchat-worker.service  DEV background worker (Phase 8: donation audio, voice transcription)
 systemd/hyperchat-prod-api.service, hyperchat-prod-cleanup.{service,timer}  PRODUCTION API + cleanup (03:45 UTC)
 systemd/hyperchat-prod-worker.service  PRODUCTION background worker (jobs, realtime outbox, notifications; not installed yet)
+systemd/hyperchat[-prod]-alert-delivery.service  operator alerts -> Discord as hyperchat_alertdelivery (migration 0054;
+                                its own OS user and env file, deploy/alert-delivery.env.example; not installed yet)
+systemd/hyperchat[-prod]-paymonitor.{service,timer}  SEC-06 payment monitor every 5 min as hyperchat_paymonitor
+                                (migration 0054; deploy/paymonitor.env.example; not installed yet)
+                                Install steps and the roles.sql prerequisite: docs/operations/launch-gate-0054.md
 nginx/00-catchall.conf          drops unknown hostnames / bare-IP requests
 nginx/api.quicktestspace.site.conf   v2 development API vhost (TLS via Let's Encrypt)
 nginx/api.hyperchat.space.acme.conf  PRODUCTION vhost, bootstrap phase (port 80 only, for the first certificate)

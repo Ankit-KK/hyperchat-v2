@@ -30,7 +30,13 @@ role but the owner (`current_user`), so the owner-run recovery of 0053 is not bo
 as not ready. Production checkout refuses while it is not ready; moderation, OBS and the dashboard never consult it.
 The migration itself refuses to finish unless every non-monitor check passes.
 
-## The two new roles and processes (repo only; installing them needs a separate owner go)
+## The two new roles and processes
+
+**Prerequisite of the migration:** `deploy/postgres/roles.sql` must run on the cluster before `alembic upgrade` to
+0054 (its grants name both roles), with the pg_hba line and the database CONNECT for them. **Later, separate owner
+go:** the OS users, pg_ident lines, env files and units of the two processes. Between the two, alerts are recorded
+but nothing is sent to Discord (the worker no longer delivers), and the SEC-06 monitor does not run, so production
+checkout readiness reports `monitor_missing`.
 
 | Role | OS user (DEV / production) | Process | Rights |
 |---|---|---|---|
@@ -39,19 +45,22 @@ The migration itself refuses to finish unless every non-monitor check passes.
 
 Both are LOGIN NOINHERIT with no memberships, peer-mapped from their own OS user only (`pg_ident.conf`,
 `pg_ident.production.conf`; `deploy/check_isolation.sh` checks it), and each process refuses to run with any other
-database role. Environment files: `deploy/alert-delivery.env.example`, `deploy/paymonitor.env.example`. Installing
-means: run `roles.sql` on the cluster, create the OS users, add the pg_ident lines and the database CONNECT
-(`setup_cluster.sh` / `narrow_database_acl.sh` list them), write the env files, enable the units. None of that is
+database role. Environment files: `deploy/alert-delivery.env.example`, `deploy/paymonitor.env.example`. Installing the
+processes means: create the OS users, add the pg_ident lines, write the env files, enable the units. None of that is
 done by the migration, and none of it is authorized by this change.
 
 ## The SEC-06 monitor
 
-Each run asks Razorpay (read-only, the account's own key) for payments created between 3 days and 15 minutes ago,
+Each run asks Razorpay (read-only, the account's own key) for payments created (Razorpay's `created_at`, not the
+capture time: a payment captured late is alerted at once) between 3 days and 15 minutes ago,
 page by page (at most 20 pages of 100; more fails the run, never silently cut), keeps the captured ones, and compares
 them with the donations by order id. Pending V2 orders past 15 minutes that the list did not show captured are looked
 up one by one (at most 50 per run). A captured payment whose order has no donation, or whose donation is not paid,
 gets one critical `payment_capture_unfinalized` alert (order id, payment id, account; never again for that payment).
-The monitor never completes a donation: recovery is the audited single-operator recovery (SEC-04). Contacting
+Provisional, like the 15-minute threshold (OD-7): the 3-day window and the 2000-payment page cap (every status,
+rescanned each run). A failed run closes production checkout until the next good one, so check the account's real
+volume against the cap before P7. The monitor never completes a donation: recovery is the audited single-operator
+recovery (SEC-04). Contacting
 Razorpay needs the provider-contact authorization (P3 on DEV, P7 in production).
 
 ## Rollback

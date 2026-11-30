@@ -6,7 +6,10 @@ are). They can be sent as one Discord message each to an operator channel (owner
 delivery is its own process, `python -m app.alert_delivery`, under its own OS user and database role (migration
 0054, below).
 
-**Migration 0054 (SEC-03): alerts cannot be forged, silenced or replayed with the API / worker credential.**
+**Migration 0054 (SEC-03): with the API / worker credential, alerts cannot be deleted, rewritten, marked delivered,
+given up or replayed; recording is checked and rate-bounded.** (Residual: that credential can still record
+well-formed alerts within each kind's hourly rate, and spending the rate drops that kind's later alerts for the hour,
+which raises one `alerts_rate_limited`.)
 - No runtime role may INSERT, UPDATE or DELETE `system_alerts`. Rows are written by `system_alert_record(kind,
   source, code, context)` (SECURITY DEFINER): the kind's fixed source and severity, a reason code, a flat context of
   short ids (never `kind` or a `delivery_*` key). `captured_without_donation` once per payment id; a resolution only
