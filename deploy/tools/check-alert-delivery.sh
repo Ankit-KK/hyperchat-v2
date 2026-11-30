@@ -23,16 +23,22 @@ SYSTEMCTL="${HYPERCHAT_CHECK_SYSTEMCTL:-systemctl}"
 PSQL="${HYPERCHAT_CHECK_PSQL:-psql}"
 P="${HYPERCHAT_CHECK_PREFIX:-}"
 
+fail() { echo "FAIL  $1"; exit 1; }  # every check fails closed: "could not check" is never OK
+if [ "$MODE" = pre ] || [ "$MODE" = post ]; then
+  command -v "$SYSTEMCTL" >/dev/null 2>&1 || fail "systemctl ($SYSTEMCTL) is not available: cannot check $UNIT.service"
+fi
+
 case "$MODE" in
   pre)
-    if ! "$SYSTEMCTL" cat "$UNIT.service" >/dev/null 2>&1; then
-      echo "FAIL  $UNIT.service is not installed: do not apply migration 0054 without it (alerts would reach nobody)"
-      exit 1
+    OUT="$("$SYSTEMCTL" cat "$UNIT.service" 2>/dev/null)"; RC=$?
+    if [ "$RC" -ne 0 ] || [ -z "$OUT" ]; then
+      fail "$UNIT.service is not installed (or systemctl could not read it): do not apply migration 0054 without it (alerts would reach nobody)"
     fi
-    if [ ! -f "$P$ENVFILE" ]; then
-      echo "FAIL  $ENVFILE is missing: the delivery unit cannot start (deploy/alert-delivery.env.example)"
-      exit 1
+    if [ ! -f "$P$ENVFILE" ] || [ ! -r "$P$ENVFILE" ] || [ ! -s "$P$ENVFILE" ]; then
+      fail "$ENVFILE is missing, unreadable or empty: the delivery unit cannot start (deploy/alert-delivery.env.example)"
     fi
+    grep -qx 'HYPERCHAT_DB_USER=hyperchat_alertdelivery' "$P$ENVFILE" \
+      || fail "$ENVFILE does not set HYPERCHAT_DB_USER=hyperchat_alertdelivery: the delivery unit refuses any other role"
     echo "OK    $UNIT.service and $ENVFILE are installed: migrate, then start the unit in the same window"
     ;;
   post)
