@@ -3532,6 +3532,30 @@ def test_0052_clears_every_legacy_upload_token_hash_without_touching_any_money(m
             assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s",
                                 (sid,)).fetchone()[0] == 4  # cleared, never deleted
         assert _money_52(sid) == before
-    finally:  # the credited rows stay (the credit audit is append-only and a credited donation is never deleted)
+    finally:
         command.upgrade(cfg, "head")
+        _clean_0052u()
     assert _version() == HEAD
+    with _owner() as conn:  # nothing left behind (later suites need an otherwise empty scratch database)
+        assert conn.execute("SELECT (SELECT count(*) FROM public.donations WHERE order_id LIKE 'migtest52u%%') + "
+                            "(SELECT count(*) FROM public.streamers WHERE streamer_slug = 'migtest52u')"
+                            ).fetchone()[0] == 0
+
+
+def _clean_0052u() -> None:
+    """Scratch only (as _clean_0031): the owner lifts the append-only credit audit and the credited-donation delete
+    guard for one transaction and removes this test's credit events, donor totals, donations and creator. They create
+    no order_lookup, reversal or accounting row (no checkout, no evidence)."""
+    with _owner() as conn, conn.transaction():
+        creator = "(SELECT id FROM public.streamers WHERE streamer_slug = 'migtest52u')"
+        conn.execute("ALTER TABLE public.donation_credit_events DISABLE TRIGGER donation_credit_events_guard")
+        conn.execute(f"DELETE FROM public.donation_credit_events WHERE streamer_id IN {creator}")
+        conn.execute("ALTER TABLE public.donation_credit_events ENABLE TRIGGER donation_credit_events_guard")
+        conn.execute(f"DELETE FROM public.streamer_donator_totals WHERE streamer_id IN {creator}")
+        for table in ("donation_reversals", "donation_accounting_evaluations", "order_lookup"):
+            assert conn.execute(f"SELECT count(*) FROM public.{table} WHERE donation_id IN (SELECT id FROM "
+                                f"public.donations WHERE streamer_id IN {creator})").fetchone()[0] == 0, table
+        conn.execute("ALTER TABLE public.donations DISABLE TRIGGER donations_credit_delete_guard")
+        conn.execute(f"DELETE FROM public.donations WHERE streamer_id IN {creator}")
+        conn.execute("ALTER TABLE public.donations ENABLE TRIGGER donations_credit_delete_guard")
+        conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest52u'")

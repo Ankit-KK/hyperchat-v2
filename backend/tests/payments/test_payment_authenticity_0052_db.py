@@ -8,7 +8,7 @@ import json
 import pytest
 
 from app.payments import shadow
-from tests.integration import db, fixture_db, requires_db
+from tests.integration import NEVER_TOUCH, db, fixture_db, requires_db
 from tests.payments.fakes import integrity_body, sign
 from tests.payments.integrity_corpus import CORPUS
 from tests.integration import make_streamer
@@ -30,6 +30,21 @@ def test_the_sql_parser_equals_integrity_parse_on_every_corpus_body():
             if shadow.divergences([], [], want, got):
                 differ[name] = (want, got)
     assert differ == {}, json.dumps(differ, default=str)[:4000]
+
+
+def _clean_shadow() -> None:
+    """Scratch only: remove the provisioned test secret, its append-only audit rows (the owner lifts the guard for one
+    transaction) and this file's divergence alerts. Synthetic donations and evidence go with cleanup_synthetic_rows."""
+    with fixture_db() as conn:
+        name = conn.execute("SELECT current_database()").fetchone()[0]
+        assert name not in NEVER_TOUCH and name != "hyperchat_dev", name
+        with conn.transaction():
+            conn.execute("DELETE FROM public.payment_webhook_secrets")
+            conn.execute("ALTER TABLE public.payment_security_events DISABLE TRIGGER payment_security_events_guard")
+            conn.execute("DELETE FROM public.payment_security_events")
+            conn.execute("ALTER TABLE public.payment_security_events ENABLE TRIGGER payment_security_events_guard")
+            conn.execute("DELETE FROM public.system_alerts WHERE context->>'kind' = 'payment_shadow_divergence' "
+                         "AND context->>'event_id' LIKE 'authtest-shadow-%%'")
 
 
 def _post(client, raw: bytes, event_id: str):
@@ -74,8 +89,7 @@ def test_the_shadow_on_the_real_route_agrees_alerts_on_a_wrong_secret_and_never_
         assert (on.status_code, on.json()) == (on_b.status_code, on_b.json()) == (off.status_code, off.json())
     finally:
         service.db_shadow = False
-        with fixture_db() as conn:
-            conn.execute("DELETE FROM public.payment_webhook_secrets")
+        _clean_shadow()
 
 
 @pytest.mark.parametrize("role", ["hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
@@ -118,5 +132,4 @@ def test_with_the_shadow_on_a_signed_capture_still_completes_and_status_tokens_s
         assert bad.status_code == 401
     finally:
         service.db_shadow = False
-        with fixture_db() as conn:
-            conn.execute("DELETE FROM public.payment_webhook_secrets")
+        _clean_shadow()
