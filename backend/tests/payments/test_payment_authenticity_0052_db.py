@@ -47,10 +47,13 @@ def _clean_shadow() -> None:
                          "AND context->>'event_id' LIKE 'authtest-shadow-%%'")
 
 
-def _post(client, raw: bytes, event_id: str):
-    signature = sign(secret(client, "PRIMARY_WEBHOOK_SECRET"), raw)
+def _post(client, raw: bytes, event_id: str, key: str | None = None):
+    signature = sign(key or secret(client, "PRIMARY_WEBHOOK_SECRET"), raw)
     return client.post(W, content=raw, headers={"x-razorpay-signature": signature, "x-razorpay-event-id": event_id,
                                                 "content-type": "application/json"})
+
+
+OTHER = "authtest_other_secret_0001"
 
 
 def _alerts(event_id: str) -> list[str]:
@@ -62,8 +65,9 @@ def _alerts(event_id: str) -> list[str]:
 
 def test_the_shadow_on_the_real_route_agrees_alerts_on_a_wrong_secret_and_never_changes_the_answer(client):
     """With the api.env secret provisioned as the database's current secret, a signed refund webhook gives the same
-    answer with the shadow on as off and raises no alert; with another secret in the database the answer is still
-    the same and one payment_shadow_divergence alert names the signer mismatch."""
+    answer with the shadow on as off and raises no alert. Since 0053 the database's secret is the authority: with
+    another secret there (and the webhook signed with it) the answer is still the same, and one
+    payment_shadow_divergence alert names the signer mismatch with the stale api.env secret."""
     env_secret = secret(client, "PRIMARY_WEBHOOK_SECRET")
     service = client.app_state.payments
     with fixture_db() as conn:
@@ -78,13 +82,13 @@ def test_the_shadow_on_the_real_route_agrees_alerts_on_a_wrong_secret_and_never_
         with fixture_db() as conn:
             conn.execute("DELETE FROM public.payment_webhook_secrets")
             conn.execute("INSERT INTO public.payment_webhook_secrets (account, slot, secret, environment, created_by) "
-                         "VALUES ('primary', 'current', 'authtest_other_secret_0001', 'test', 'authtest-shadow')")
+                         "VALUES ('primary', 'current', %s, 'test', 'authtest-shadow')", (OTHER,))
         raw_b = integrity_body("refund.created", ref="rfnd_SHADOWB", payment_id="pay_SHADOWB", order_id="order_SHADOWB")
-        on_b = _post(client, raw_b, "authtest-shadow-b")
+        on_b = _post(client, raw_b, "authtest-shadow-b", OTHER)
         assert _alerts("authtest-shadow-b") == ["signer_mismatch"]
         service.db_shadow = False
         raw_c = integrity_body("refund.created", ref="rfnd_SHADOWC", payment_id="pay_SHADOWC", order_id="order_SHADOWC")
-        off = _post(client, raw_c, "authtest-shadow-c")
+        off = _post(client, raw_c, "authtest-shadow-c", OTHER)
         assert _alerts("authtest-shadow-c") == []
         assert (on.status_code, on.json()) == (on_b.status_code, on_b.json()) == (off.status_code, off.json())
     finally:

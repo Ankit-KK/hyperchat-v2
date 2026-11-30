@@ -1,6 +1,7 @@
 """Step G1 reconciliation (app.payments.reconcile) with in-memory fakes: classification, report-only guarantee,
-fail-closed Razorpay handling, interruption, pacing and report redaction. PostgreSQL behaviour (real apply,
-legacy exclusion, concurrency) is in test_payments_db.py."""
+fail-closed Razorpay handling, interruption, pacing and report redaction. Migration 0053 retired --apply: nothing
+here can complete a payment (the repository has no completing method left; recovery is app.payments.recover).
+PostgreSQL behaviour (legacy exclusion) is in test_payments_db.py."""
 
 import asyncio
 import json
@@ -10,7 +11,8 @@ from decimal import Decimal
 import pytest
 
 from app.payments.reconcile import Reconciler, classify
-from app.payments.repository import Applied
+from app.payments import reconcile
+from app.payments.repository import PaymentRepository
 from tests.payments.fakes import FakeRazorpay
 
 COUNTS = {"too_recent": 1, "too_old": 2, "legacy_excluded": 3, "ambiguous_provenance": 0, "beyond_limit": 0}
@@ -23,20 +25,14 @@ def row(n: int, state: str = "pending", amount="100.00", currency="INR", account
 
 
 class Repo:
-    def __init__(self, rows, counts=None, *, paid_with=None, forbid_apply=False):
-        self.rows, self.counts, self.applied = rows, dict(counts or COUNTS), []
-        self.paid_with, self.forbid_apply = paid_with, forbid_apply
+    """Only the read the reconciler makes: no write method exists for it to call."""
+
+    def __init__(self, rows, counts=None):
+        self.rows, self.counts = rows, dict(counts or COUNTS)
 
     async def reconcile_candidates(self, min_age, max_age, limit):
         self.window = (min_age, max_age, limit)
         return list(self.rows), dict(self.counts)
-
-    async def apply(self, donation_id, outcome, payment_id, event=None):
-        assert not self.forbid_apply, "report mode must never apply"
-        self.applied.append((donation_id, outcome, payment_id))
-        if self.paid_with is not None:
-            return Applied("already_paid", "success", paid_with=self.paid_with)
-        return Applied("completed", "success", True)
 
 
 class Account:
@@ -48,7 +44,7 @@ class Accounts:
         return Account() if name == "primary" else None
 
 
-def run(repo, rz, *, apply=False, sleeps=None, stop_after=None, **kw):
+def run(repo, rz, *, sleeps=None, stop_after=None, **kw):
     async def sleep(seconds):
         if sleeps is not None:
             sleeps.append(seconds)
@@ -62,7 +58,7 @@ def run(repo, rz, *, apply=False, sleeps=None, stop_after=None, **kw):
                 reconciler.request_stop()
             return result
         rz.order_payments = order_payments
-    return asyncio.run(reconciler.run(apply=apply, **kw))
+    return asyncio.run(reconciler.run(**kw))
 
 
 def security(caplog):
@@ -91,57 +87,31 @@ def test_classify_requires_exactly_one_captured_payment_that_pays_exactly_this_o
 
 # ── report-only guarantee ───────────────────────────────────────────────────
 
-def test_report_mode_never_applies_and_flags_verified_captures(caplog):
+def test_report_mode_only_reports_verified_captures(caplog):
     caplog.set_level(logging.INFO)
     rows = [row(1), row(2, "failed"), row(3)]
     rz = FakeRazorpay()
     rz.captured(rows[0]["provider_order_id"], 10000)
     rz.captured(rows[1]["provider_order_id"], 10000)
-    report = run(Repo(rows, forbid_apply=True), rz)
+    report = run(Repo(rows), rz)
     assert [o["outcome"] for o in report.orders] == ["verified", "verified", "no_capture"]
     assert "result" not in json.dumps(report.as_dict()) and report.exit_code() == 1
     assert not [e for e in security(caplog) if e[0] in ("payment_reconciled", "payment_duplicate_capture")]
     assert report.as_dict()["not_examined"] == COUNTS  # outside the window, legacy, ...: counted, not implied done
 
 
-def test_apply_mode_applies_only_verified_captures_through_apply(caplog):
-    caplog.set_level(logging.INFO)
-    rows = [row(1), row(2, "failed"), row(3), row(4), row(5)]
-    rz = FakeRazorpay()
-    p1 = rz.captured(rows[0]["provider_order_id"], 10000)
-    p2 = rz.captured(rows[1]["provider_order_id"], 10000)
-    rz.captured(rows[3]["provider_order_id"], 10000)
-    rz.captured(rows[3]["provider_order_id"], 10000)  # two captures: manual investigation
-    rz.captured(rows[4]["provider_order_id"], 5000)   # mismatch
-    repo = Repo(rows)
-    report = run(repo, rz, apply=True)
-    assert repo.applied == [("don-1", "captured", p1.id), ("don-2", "captured", p2.id)]
-    assert [(o["outcome"], o.get("result")) for o in report.orders] == [
-        ("verified", "completed"), ("verified", "completed"), ("no_capture", None), ("multiple", None), ("mismatch", None)]
-    events = security(caplog)
-    assert [e for e in events if e[0] == "payment_reconciled"] == [
-        ("payment_reconciled", "pending", rows[0]["order_id"]), ("payment_reconciled", "failed", rows[1]["order_id"])]
-    assert {(e[1], e[2]) for e in events if e[0] == "payment_reconcile_exception"} == {
-        ("multiple", rows[3]["order_id"]), ("amount_mismatch", rows[4]["order_id"])}
-    assert report.exit_code() == 1  # findings remain for a human
-
-
-def test_already_paid_meanwhile_same_payment_is_quiet_other_payment_is_a_duplicate_capture(caplog):
-    caplog.set_level(logging.INFO)
-    rz = FakeRazorpay()
-    r = row(1)
-    p = rz.captured(r["provider_order_id"], 10000)
-    report = run(Repo([r], paid_with=p.id), rz, apply=True)  # the webhook won the race with the same payment
-    assert report.orders[0]["result"] == "already_paid" and not security(caplog) and report.exit_code() == 0
-    caplog.clear()
-    run(Repo([r], paid_with="pay_TESTotherpaid"), rz, apply=True)
-    assert [e[0] for e in security(caplog)] == ["payment_duplicate_capture"]
+def test_apply_is_retired_and_nothing_can_complete_a_payment():
+    """0053 (SEC-02): the reconciler takes no apply option, and the API repository has no completing method left
+    (only the receive definer and the recovery role complete)."""
+    import inspect
+    assert "apply" not in inspect.signature(reconcile.Reconciler.run).parameters
+    assert not {"apply", "_transition", "_vaani", "record_event", "record_integrity"} & set(dir(PaymentRepository))
 
 
 # ── fail closed ─────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("reason", ["network", "auth", "not_found", "bad_response", "rejected"])
-def test_a_razorpay_error_stops_the_run_and_nothing_further_is_asked_or_applied(reason):
+def test_a_razorpay_error_stops_the_run_and_nothing_further_is_asked(reason):
     rows = [row(1), row(2), row(3)]
     rz = FakeRazorpay()
     rz.captured(rows[0]["provider_order_id"], 10000)
@@ -154,20 +124,19 @@ def test_a_razorpay_error_stops_the_run_and_nothing_further_is_asked_or_applied(
             rz.fail["order_payments"] = reason
         return await original(account, order_id)
     rz.order_payments = flaky
-    repo = Repo(rows)
-    report = run(repo, rz, apply=True)
+    report = run(Repo(rows), rz)
     assert [o["outcome"] for o in report.orders] == ["verified", "error"] and report.orders[1]["reason"] == reason
     assert report.stopped == f"razorpay_{reason}" and report.exit_code() == 2
-    assert calls["n"] == 2 and len(repo.applied) == 1  # order 3 never asked
+    assert calls["n"] == 2  # order 3 never asked
     assert report.as_dict()["not_examined"]["stopped_before"] == 1
 
 
 def test_an_unconfigured_account_is_inconclusive_and_never_asked():
     rz = FakeRazorpay()
-    report = run(Repo([row(1, account="secondary")]), rz, apply=True)
+    report = run(Repo([row(1, account="secondary")]), rz)
     assert report.orders[0]["outcome"] == "inconclusive" and rz.count("order_payments") == 0 and report.exit_code() == 1
     mismatched = dict(row(2), own_account="other")  # the creator's account must not stand in for the order's own
-    report = run(Repo([mismatched]), rz, apply=True)
+    report = run(Repo([mismatched]), rz)
     assert report.orders[0]["outcome"] == "inconclusive" and rz.count("order_payments") == 0
 
 
@@ -183,9 +152,8 @@ def test_a_stop_request_finishes_the_current_order_and_examines_no_further_one()
     rz = FakeRazorpay()
     for r in rows:
         rz.captured(r["provider_order_id"], 10000)
-    repo = Repo(rows)
-    report = run(repo, rz, apply=True, stop_after=1)
-    assert [o["outcome"] for o in report.orders] == ["verified"] and len(repo.applied) == 1
+    report = run(Repo(rows), rz, stop_after=1)
+    assert [o["outcome"] for o in report.orders] == ["verified"]
     assert report.stopped == "interrupted" and report.exit_code() == 2
     assert report.as_dict()["not_examined"]["stopped_before"] == 2
 

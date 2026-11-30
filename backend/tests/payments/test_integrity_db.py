@@ -113,8 +113,12 @@ def test_replays_are_duplicates_and_distinct_events_are_all_kept(client):
         "status": "integrity_recorded"}
     assert dispute(client, "payment.dispute.created", out, payment.id, "authtest-int-dup-1").json() == {
         "status": "duplicate"}
+    # 0053: the same signed bytes under a new event id are a duplicate too (UNIQUE (signed_account, body_sha256))
     assert dispute(client, "payment.dispute.created", out, payment.id, "authtest-int-dup-2").json() == {
-        "status": "integrity_recorded"}  # another delivery of the same news: kept, the view counts both
+        "status": "duplicate"}
+    assert dispute(client, "payment.dispute.created", out, payment.id, "authtest-int-dup-3",
+                   created_at=1_800_000_100).json() == {
+        "status": "integrity_recorded"}  # another delivery of the same news (a new body): kept, the view counts both
     assert len(evidence("authtest-int-dup-")) == 2 and current("disp_TESTa1")["events"] >= 2
 
 

@@ -41,7 +41,7 @@ def _v2(sid: str, amount="100", *, currency="INR", moderation="approved", at=Non
         conn.execute("UPDATE public.donations SET payment_account = 'primary', provider_order_id = %s WHERE id = %s",
                      ("order_TESTfig" + secrets.token_hex(5), did))
     pid = "pay_TESTfig" + secrets.token_hex(5)
-    with db() as conn:
+    with fixture_db() as conn:  # 0053: the API role can no longer mark a donation paid; fixture as the owner
         conn.execute("UPDATE public.donations SET payment_status = 'success', provider_payment_id = %s, "
                      "moderation_status = %s WHERE id = %s", (pid, moderation, did))
     return did, pid
@@ -201,7 +201,7 @@ def test_imported_and_ambiguous_donations_are_never_reversed_in_any_figure(prove
         with fixture_db() as conn:
             conn.execute("UPDATE public.donations SET legacy_source_table = 'authtest_donations' WHERE id = %s", (did,))
     pid = "pay_TESTfigx" + secrets.token_hex(4)
-    with db() as conn:
+    with fixture_db() as conn:  # 0053: the API role can no longer mark a donation paid; fixture as the owner
         conn.execute("UPDATE public.donations SET payment_status = 'success', provider_payment_id = %s, "
                      "moderation_status = 'approved' WHERE id = %s", (pid, did))
     _evidence(did, pid, "refund", _ref("refund"), "processed", 10000)

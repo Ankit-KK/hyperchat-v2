@@ -7,6 +7,7 @@ import hashlib
 import logging
 import re
 from collections import Counter
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import psycopg
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 from app.audio import moderation
 from app.core.config import Settings
 from app.payments.accounts import AccountHealth, PaymentAccounts
-from app.payments.repository import Applied
+from app.payments.razorpay import signature_matches
 from app.payments.service import PaymentService
 from app.public.exchange_rates import BUILT_IN, Rates
 from app.public.service import PublicService
@@ -91,10 +92,12 @@ class FakePaymentRepo:
         self.health: list[tuple] = []
         self.donations: list[dict] = []
         self.rows: dict[str, dict] = {}
-        self.applied: list[tuple] = []
-        self.events: list[tuple] = []
-        self.paid_with: dict[str, str] = {}  # donation id -> the payment already stored (apply answers already_paid)
+        self.events: list[tuple] = []  # what a committed receive recorded
+        self.received: list[tuple] = []  # (event id, moderation hint) of every receive call
+        self.results: list[dict] = []  # the definer's scripted answers, in order (default: ignored)
+        self.webhook_secret: str | None = None  # the database's secret (0052); None: not configured
         self.ai_recent: dict[tuple, tuple] = {}
+        self.vaani_creators = frozenset()
 
     async def payment_settings(self, sid):
         return dict(self.settings[sid])
@@ -111,7 +114,8 @@ class FakePaymentRepo:
             "id": f"don-{len(self.donations)}", "order_id": row["order_id"], "provider_order_id": row["provider_order_id"],
             "amount": row["amount"], "currency": row["currency"], "payment_status": "pending",
             "status_token_hash": row["status_token_hash"], "provider_payment_id": None,
-            "account": row["payment_account"], "streamer_slug": "creator-a"}
+            "account": row["payment_account"], "streamer_slug": "creator-a", "created_at": datetime.now(UTC),
+            "moderation_status": "pending"}
         return self.rows[row["order_id"]]["id"]
 
     async def by_order_id(self, order_id):
@@ -120,19 +124,22 @@ class FakePaymentRepo:
     async def by_provider_order(self, razorpay_order_id):
         return next((r for r in self.rows.values() if r["provider_order_id"] == razorpay_order_id), None)
 
-    async def event_seen(self, event_id):
-        return any(e[0] == event_id for e in self.events)
+    async def signers(self, body, signature):  # 0052's signer over the database's secret
+        if self.webhook_secret is None:
+            return None
+        return ["primary"] if signature_matches(self.webhook_secret, body, signature) else []
 
-    async def record_event(self, event, outcome, donation_id=None):
-        self.events.append((event.event_id, outcome, donation_id))
-        return True
+    async def moderation_facts(self, donation_id):  # a plain text donation of a creator without approval
+        return {"has_voice": False, "has_hypersound": False, "has_media": False, "message": None,
+                "streamer_slug": "creator-a", "text_approval_required": False, "voice_approval_required": True,
+                "media_approval_required": True}
 
-    async def apply(self, donation_id, outcome, payment_id, event=None):
-        self.applied.append((donation_id, outcome, payment_id, event.event_id if event else None))
-        if donation_id in self.paid_with:
-            return Applied("already_paid", "success", paid_with=self.paid_with[donation_id])
-        return Applied("completed" if outcome == "captured" else "failed",
-                       "success" if outcome == "captured" else "failed")
+    async def receive(self, body, signature, event_id, received_at, moderation):
+        """The receive definer, scripted (its SQL, the refund alert included, runs in test_payments_db)."""
+        self.received.append((event_id, moderation))
+        result = dict(self.results.pop(0)) if self.results else {"result": "ignored", "outcome": "ignored"}
+        self.events.append((event_id, result.get("outcome")))
+        return result
 
 
 class FakeLimiter:
@@ -175,6 +182,7 @@ class World:
         self.store = InMemoryObjectStore(BASE)
         self.store.seed_library("hypersounds/Air Horn.mp3")
         self.clock = [1_800_000_000_000]
+        self.repo.webhook_secret = self.secret("PRIMARY_WEBHOOK_SECRET")
 
     def service(self, *, store="default") -> PaymentService:
         store = self.store if store == "default" else store
@@ -807,12 +815,19 @@ def paid_order(client, world) -> dict:
     return r.json()
 
 
+def status_json(out, payment_status="pending", state="pending", moderation=None) -> dict:
+    """The status / confirm answer: the stored status and the register §F donor state (rules.donor_view)."""
+    from app.payments import rules
+    return {"order_id": out["order_id"], "payment_status": payment_status, "amount": 100.0, "currency": "INR",
+            **rules.donor_view(state, moderation, out["razorpay_order_id"])}
+
+
 def test_status_token_rules(client, world):
     out = paid_order(client, world)
     url = f"{D}/{out['order_id']}/status"
     ok = client.get(url, headers={"x-status-token": out["status_token"]})
     assert ok.status_code == 200 and ok.headers["cache-control"] == "no-store"
-    assert ok.json() == {"order_id": out["order_id"], "payment_status": "pending", "amount": 100.0, "currency": "INR"}
+    assert ok.json() == status_json(out)  # Razorpay lists nothing for the order: waiting for the payment
     expected = (404, {"error": "Order not found"})
     token = out["status_token"]
     flipped = token[:-1] + ("1" if token[-1] == "0" else "0")  # always a different token
@@ -844,19 +859,84 @@ def test_poll_cooldown_limits_razorpay_lookups(client, world):
     assert ("order:" + out["order_id"], "payment:poll", 1, 5) in world.limiter.calls
 
 
-def test_poll_completes_through_the_shared_path(client, world):
-    out = paid_order(client, world)
-    payment = world.razorpay.captured(out["razorpay_order_id"], 10000)
+def poll(client, world, out):
+    world.clock[0] += 10_000
+    world.limiter.counts.clear()  # past the 5 s poll cooldown
     r = client.get(f"{D}/{out['order_id']}/status", headers={"x-status-token": out["status_token"]})
-    assert r.json()["payment_status"] == "success"
-    assert world.repo.applied == [("don-1", "captured", payment.id, None)]
+    assert r.status_code == 200
+    return r.json()
 
 
-def test_poll_mismatch_is_applied_as_failed(client, world):
+def test_poll_never_completes_or_fails_a_donation_it_only_reports(client, world):
+    """0053 (SEC-02): a captured payment seen by the poll is "processing" (then "delayed", then "recovery" by age),
+    never paid; a mismatch is not applied either. Only the signed webhook or the recovery changes the donation."""
     out = paid_order(client, world)
-    world.razorpay.captured(out["razorpay_order_id"], 9999)
-    r = client.get(f"{D}/{out['order_id']}/status", headers={"x-status-token": out["status_token"]})
-    assert r.json()["payment_status"] == "failed" and world.repo.applied == [("don-1", "amount_mismatch", None, None)]
+    row = world.repo.rows[out["order_id"]]
+    world.razorpay.captured(out["razorpay_order_id"], 10000)
+    assert poll(client, world, out) == status_json(out, state="processing")
+    row["created_at"] = datetime.now(UTC) - timedelta(minutes=3)
+    assert poll(client, world, out)["state"] == "delayed"
+    row["created_at"] = datetime.now(UTC) - timedelta(minutes=16)
+    assert poll(client, world, out) == status_json(out, state="recovery")
+    world.razorpay.captured(out["razorpay_order_id"], 9999)  # a mismatched capture is not applied as failed
+    assert poll(client, world, out)["payment_status"] == "pending"
+    assert world.repo.received == [] and row["payment_status"] == "pending"
+
+
+@pytest.mark.parametrize("listed, stored, state", [
+    ((), "pending", "pending"), (("failed",), "pending", "pending"), (("created",), "pending", "pending"),
+    (("authorized",), "pending", "processing"), (("captured",), "failed", "processing"),
+    (("authorized",), "failed", "processing"), (("failed",), "failed", "unsuccessful"), ((), "failed", "unsuccessful"),
+])
+def test_unsuccessful_only_when_razorpay_lists_no_captured_or_authorized_payment(client, world, listed, stored, state):
+    """Register §F / test 38 / test 40: "unsuccessful" (the only state offering a new payment) needs a failed donation
+    AND an authoritative lookup with no captured or authorized payment; otherwise the donor is told not to pay again."""
+    out = paid_order(client, world)
+    world.repo.rows[out["order_id"]]["payment_status"] = stored
+    for status in listed:
+        world.razorpay.captured(out["razorpay_order_id"], 10000, status=status)
+    got = poll(client, world, out)
+    assert (got["state"], got["can_retry"]) == (state, state == "unsuccessful")
+
+
+def test_a_failed_lookup_or_cooldown_never_says_unsuccessful(client, world):
+    out = paid_order(client, world)
+    world.repo.rows[out["order_id"]]["payment_status"] = "failed"
+    world.razorpay.fail["order_payments"] = "network"
+    got = poll(client, world, out)
+    assert (got["state"], got["can_retry"]) == ("uncertain", False)
+    assert out["razorpay_order_id"] in got["message"]  # the reference is Razorpay's order id, already the donor's
+    del world.razorpay.fail["order_payments"]
+    r = client.get(f"{D}/{out['order_id']}/status", headers={"x-status-token": out["status_token"]})  # cooldown
+    assert r.json()["state"] == "uncertain"
+
+
+def test_a_paid_donation_is_confirmed_from_the_database_alone(client, world):
+    out = paid_order(client, world)
+    row = world.repo.rows[out["order_id"]]
+    for moderation, key in (("auto_approved", "confirmed_sent"), ("approved", "confirmed_sent"),
+                            ("pending", "confirmed_waiting"), ("rejected", "confirmed")):
+        row.update(payment_status="success", moderation_status=moderation)
+        got = poll(client, world, out)
+        assert (got["state"], got["can_retry"]) == ("confirmed", False)
+        from app.payments import rules
+        assert got["message"] == rules.DONOR_COPY[key]
+    assert world.razorpay.count("order_payments") == 0
+
+
+def test_donor_copy_never_promises_a_refund_a_timeline_or_a_safe_outcome():
+    """Register §F (owner 2026-11-29): no automatic-refund promise, no working-day or minute timeline, no "not
+    charged" or "safe" claim, and the exact owner wording for unsuccessful and recovery."""
+    from app.payments import rules
+    copy = rules.DONOR_COPY
+    assert copy["unsuccessful"] == ("We couldn't confirm this payment. If your account was charged, please check its "
+                                    "status or contact support before trying again.")
+    assert copy["recovery"] == ("Our team is checking this payment with Razorpay. Please don't pay again yet. We'll "
+                                "update the status once verification is complete.")
+    banned = re.compile(r"refund|returned|working day|\d|minute|hour|second|not charged|safe|guarantee|shortly",
+                        re.I)
+    assert [k for k, text in copy.items() if banned.search(text.replace("{reference}", ""))] == []
+    assert {k for k in copy if "pay again" in copy[k]} == {"processing", "delayed", "recovery", "uncertain"}
 
 
 def test_confirm_signature_checked_before_anything_else(client, world):
@@ -872,7 +952,6 @@ def test_confirm_signature_checked_before_anything_else(client, world):
                                          f"{out['razorpay_order_id']}|{payment.id}".encode()), payment.id)):
         r = client.post(url, json={"razorpay_payment_id": pid, "razorpay_signature": sig}, headers=headers)
         assert (r.status_code, r.json()) == (400, {"error": "Invalid payment signature"})
-    assert world.razorpay.count("fetch_payment") == 0 and world.repo.applied == []
     r = client.post(url, json={"razorpay_payment_id": payment.id, "razorpay_signature": good},
                     headers={"x-status-token": out["status_token"]})
     assert r.status_code == 403  # confirm needs the trusted Origin
@@ -882,30 +961,8 @@ def test_confirm_signature_checked_before_anything_else(client, world):
                     headers=headers)
     assert r.status_code == 422
     r = client.post(url, json={"razorpay_payment_id": payment.id, "razorpay_signature": good}, headers=headers)
-    assert r.json()["payment_status"] == "success"
-    assert world.repo.applied == [("don-1", "captured", payment.id, None)]
-
-
-def test_confirm_authorized_payment_stays_pending(client, world):
-    out = paid_order(client, world)
-    payment = world.razorpay.captured(out["razorpay_order_id"], 10000, status="authorized")
-    good = sign(world.secret("PRIMARY_KEY_SECRET"), f"{out['razorpay_order_id']}|{payment.id}".encode())
-    r = client.post(f"{D}/{out['order_id']}/confirm", json={"razorpay_payment_id": payment.id,
-                                                            "razorpay_signature": good},
-                    headers={**ORIGIN, "x-status-token": out["status_token"]})
-    assert r.json()["payment_status"] == "pending" and world.repo.applied == []
-
-
-def test_confirm_provider_failure_is_502(client, world):
-    out = paid_order(client, world)
-    payment = world.razorpay.captured(out["razorpay_order_id"], 10000)
-    world.razorpay.fail["fetch_payment"] = "network"
-    good = sign(world.secret("PRIMARY_KEY_SECRET"), f"{out['razorpay_order_id']}|{payment.id}".encode())
-    r = client.post(f"{D}/{out['order_id']}/confirm", json={"razorpay_payment_id": payment.id,
-                                                            "razorpay_signature": good},
-                    headers={**ORIGIN, "x-status-token": out["status_token"]})
-    assert (r.status_code, r.json()) == (502, {"error": "Could not verify the payment. Please try again."})
-    assert world.repo.applied == []
+    assert r.json() == status_json(out, state="processing")  # 0053: reported, never completed here
+    assert world.razorpay.count("fetch_payment") == 0 and world.repo.received == []
 
 
 def test_confirm_on_an_already_paid_order_checks_the_signature_first(client, world, caplog):
@@ -914,7 +971,8 @@ def test_confirm_on_an_already_paid_order_checks_the_signature_first(client, wor
     url = f"{D}/{out['order_id']}/confirm"
     headers = {**ORIGIN, "x-status-token": out["status_token"]}
     payment = world.razorpay.captured(out["razorpay_order_id"], 10000)
-    world.repo.rows[out["order_id"]].update(payment_status="success", provider_payment_id=payment.id)
+    world.repo.rows[out["order_id"]].update(payment_status="success", provider_payment_id=payment.id,
+                                            moderation_status="auto_approved")
     good = sign(world.secret("PRIMARY_KEY_SECRET"), f"{out['razorpay_order_id']}|{payment.id}".encode())
     flipped = good[:-1] + ("1" if good[-1] == "0" else "0")
     for sig, pid in ((flipped, payment.id), ("0" * 64, payment.id), (good, "pay_OTHER123"), (good, "not-a-payment"),
@@ -924,7 +982,6 @@ def test_confirm_on_an_already_paid_order_checks_the_signature_first(client, wor
         assert (r.status_code, r.json()) == (400, {"error": "Invalid payment signature"})
     security = [r.getMessage() for r in caplog.records if r.name == "hyperchat.security"]
     assert security.count("payment_confirm_rejected") == 5
-    # the status token and the trusted Origin still come first: a wrong token is 404, not a signature verdict
     r = client.post(url, json={"razorpay_payment_id": payment.id, "razorpay_signature": "0" * 64},
                     headers={**ORIGIN, "x-status-token": "0" * 64})
     assert r.status_code == 404
@@ -933,23 +990,20 @@ def test_confirm_on_an_already_paid_order_checks_the_signature_first(client, wor
     assert r.status_code == 403
     for _ in range(2):  # a valid repeat: the stored status, no Razorpay call, no write
         r = client.post(url, json={"razorpay_payment_id": payment.id, "razorpay_signature": good}, headers=headers)
-        assert (r.status_code, r.json()) == (200, {"order_id": out["order_id"], "payment_status": "success",
-                                                   "amount": 100.0, "currency": "INR"})
-    assert world.razorpay.count("fetch_payment") == 0 and world.repo.applied == []
+        assert (r.status_code, r.json()) == (200, status_json(out, "success", "confirmed", moderation="auto_approved"))
+    assert world.razorpay.count("fetch_payment") == 0 and world.repo.received == []
 
 
-def test_confirm_on_a_failed_order_checks_the_signature_then_reverifies(client, world):
+def test_confirm_on_a_failed_order_is_still_only_a_report(client, world):
     out = paid_order(client, world)
     url = f"{D}/{out['order_id']}/confirm"
     headers = {**ORIGIN, "x-status-token": out["status_token"]}
-    payment = world.razorpay.captured(out["razorpay_order_id"], 10000, status="failed")
+    payment = world.razorpay.captured(out["razorpay_order_id"], 10000)
     world.repo.rows[out["order_id"]]["payment_status"] = "failed"
-    r = client.post(url, json={"razorpay_payment_id": payment.id, "razorpay_signature": "0" * 64}, headers=headers)
-    assert r.status_code == 400 and world.razorpay.count("fetch_payment") == 0 and world.repo.applied == []
     good = sign(world.secret("PRIMARY_KEY_SECRET"), f"{out['razorpay_order_id']}|{payment.id}".encode())
     r = client.post(url, json={"razorpay_payment_id": payment.id, "razorpay_signature": good}, headers=headers)
-    assert r.json()["payment_status"] == "failed"
-    assert world.razorpay.count("fetch_payment") == 1 and world.repo.applied == [("don-1", "failed", None, None)]
+    assert (r.json()["payment_status"], r.json()["state"], r.json()["can_retry"]) == ("failed", "processing", False)
+    assert world.razorpay.count("fetch_payment") == 0 and world.repo.received == []
 
 
 def test_confirm_on_a_paid_order_of_an_unconfigured_account_is_503(client, world):
@@ -963,7 +1017,7 @@ def test_confirm_on_a_paid_order_of_an_unconfigured_account_is_503(client, world
     assert (r.status_code, r.json()) == (503, {"error": "Payment verification unavailable"})
 
 
-# ── webhook ─────────────────────────────────────────────────────────────────
+# ── webhook (0053: the database signer and receive definer; tests/payments/test_payments_db.py runs the real one) ──
 
 def post_webhook(client, raw: bytes, secret: str | None, event_id="authtest-evt-1", **headers):
     h = {"content-type": "application/json", **headers}
@@ -986,7 +1040,18 @@ def test_webhook_signature_required_and_checked_before_parsing(client, world):
     assert r.status_code == 401
     r = client.post(W, content=b"{not json", headers={"x-razorpay-signature": "0" * 64})
     assert r.status_code == 401  # unsigned garbage is never parsed
-    assert world.repo.events == [] and world.repo.applied == [] and world.razorpay.count("fetch_payment") == 0
+    assert world.repo.received == [] and world.razorpay.count("fetch_payment") == 0
+
+
+def test_webhook_without_a_database_secret_is_503_never_401(client, world, caplog):
+    """0052's signer answers NULL with no secret configured: the route answers 503 (Razorpay retries), never 401."""
+    world.repo.webhook_secret = None
+    raw = webhook_body("payment.captured", "order_TESTns", "pay_TESTns", 10000)
+    r = post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"))
+    assert (r.status_code, r.json()) == (503, {"error": "Webhook verification unavailable"})
+    assert world.repo.received == []
+    assert [getattr(x, "reason", None) for x in caplog.records if x.getMessage() == "webhook_rejected"] == [
+        "webhook_secret_missing"]
 
 
 def test_webhook_size_cap_before_anything(client, world):
@@ -1002,116 +1067,42 @@ def test_webhook_needs_no_origin_and_signed_garbage_is_400(client, world):
     r = post_webhook(client, b"[1, 2", secret, origin="https://evil.invalid")
     assert (r.status_code, r.json()) == (400, {"error": "Malformed payload"})
     r = post_webhook(client, b"[1, 2]", secret)
-    assert r.status_code == 400 and world.repo.events == []
+    assert r.status_code == 400 and world.repo.received == []
 
 
-def test_webhook_other_events_are_acknowledged(client, world):
-    raw = b'{"event": "order.paid", "payload": {}}'
-    r = post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"))
-    assert (r.status_code, r.json()) == (200, {"status": "ignored"})
-    assert world.repo.events == [("authtest-evt-1", "ignored", None)]
+@pytest.mark.parametrize("result, status", [({"result": "ignored"}, 200), ({"result": "duplicate"}, 200),
+                                            ({"result": "completed", "outcome": "completed"}, 200),
+                                            ({"result": "no_secret"}, 503), ({"result": "bad_signature"}, 401),
+                                            ({"result": "malformed"}, 400)])
+def test_the_definers_result_is_the_answer(client, world, result, status):
+    world.repo.results = [result]
+    r = post_webhook(client, b'{"event": "order.paid", "payload": {}}', world.secret("PRIMARY_WEBHOOK_SECRET"))
+    assert r.status_code == status
+    if status == 200:
+        assert r.json() == {"status": result["result"]}
 
 
-def test_integrity_events_without_a_usable_entity_are_no_order(client, world):
-    """C1 (0029): refunds and disputes are integrity evidence; one without a usable payment id or reference is
-    recorded like a payment event without ids (no_order), never as evidence."""
-    raw = b'{"event": "refund.processed", "payload": {}}'
-    r = post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"))
-    assert (r.status_code, r.json()) == (200, {"status": "no_order"})
-    assert world.repo.events == [("authtest-evt-1", "no_order", None)]
-
-
-def test_webhook_unknown_order_and_wrong_account(client, world):
-    secret = world.secret("PRIMARY_WEBHOOK_SECRET")
-    raw = webhook_body("payment.captured", "order_NOTOURS1", "pay_TESTabc", 10000)
-    assert post_webhook(client, raw, secret).json() == {"status": "unknown_order"}
-    out = paid_order(client, world)  # a primary-account order...
-    raw = webhook_body("payment.captured", out["razorpay_order_id"], "pay_TESTabc", 10000)
-    r = post_webhook(client, raw, OTHER_SECRET, event_id="authtest-evt-2")
-    assert (r.status_code, r.json()) == (401, {"error": "Invalid signature"})  # ...signed by no account of ours
-    assert world.repo.applied == [] and world.razorpay.count("fetch_payment") == 0
-
-
-def test_money_captured_on_an_unknown_order_is_alerted_once_never_applied(client, world):
-    """A late-approved payment on an order V2 has no donation for (a legacy order created before the freeze, same
-    Razorpay account, auto-capture): recorded as unknown_order, nothing applied or fetched, ONE refund alert with the
-    payment id, order id, amount, currency and account; payment.authorized + payment.captured + a redelivery under a
-    new event id stay one alert."""
-    secret = world.secret("PRIMARY_WEBHOOK_SECRET")
-    for n, event in enumerate(("payment.authorized", "payment.captured", "payment.captured")):
-        raw = webhook_body(event, "order_LEGACYlate1", "pay_TESTlate1", 25000, status="authorized" if n == 0
-                           else "captured")
-        assert post_webhook(client, raw, secret, event_id=f"authtest-late-{n}").json() == {"status": "unknown_order"}
-    assert world.alerts.captures == [{"payment_id": "pay_TESTlate1", "order_id": "order_LEGACYlate1",
-                                      "account": "primary", "event_type": "payment.authorized",
-                                      "amount_paise": 25000, "currency": "INR", "donation_id": None}]
-    assert [e[1] for e in world.repo.events] == ["unknown_order"] * 3
-    assert world.repo.applied == [] and world.razorpay.count("fetch_payment") == 0
-    raw = webhook_body("payment.failed", "order_LEGACYlate2", "pay_TESTlate2", 100, status="failed")
-    assert post_webhook(client, raw, secret, event_id="authtest-late-f").json() == {"status": "unknown_order"}
-    assert len(world.alerts.captures) == 1  # a failed payment moved no money: no alert
-
-
-def test_an_alert_that_cannot_be_recorded_answers_502_so_razorpay_redelivers(client, world):
-    world.alerts.fail = True
-    raw = webhook_body("payment.captured", "order_LEGACYlate3", "pay_TESTlate3", 10000)
-    r = post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"), event_id="authtest-late-x")
-    assert r.status_code == 502 and world.repo.events == []  # not marked seen: the redelivery is processed
-    world.alerts.fail = False
-    r = post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"), event_id="authtest-late-x")
-    assert r.json() == {"status": "unknown_order"} and len(world.alerts.captures) == 1
-
-
-def test_webhook_captured_is_verified_server_side(client, world):
+def test_webhook_captured_is_cross_checked_server_side_and_hinted(client, world):
+    """A capture of a known unpaid V2 order: the API fetches the payment with the order's account and passes the
+    definer its moderation hint (auto-approve / !vaani rules; the ban hold is the database's)."""
     out = paid_order(client, world)
     payment = world.razorpay.captured(out["razorpay_order_id"], 10000)
+    world.repo.results = [{"result": "completed", "outcome": "completed"}]
     raw = webhook_body("payment.captured", out["razorpay_order_id"], payment.id, 10000)
     r = post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"))
     assert (r.status_code, r.json()) == (200, {"status": "completed"})
     assert world.razorpay.calls[-1] == ("fetch_payment", "primary", payment.id)
-    assert world.repo.applied == [("don-1", "captured", payment.id, "authtest-evt-1")]
+    assert world.repo.received == [("authtest-evt-1", {"vaani": False, "auto": True})]
 
 
-def duplicate_events(caplog) -> list[str]:
-    return [getattr(r, "order_id", None) for r in caplog.records
-            if r.name == "hyperchat.security" and r.getMessage() == "payment_duplicate_capture"]
-
-
-def test_g3_a_second_captured_payment_on_a_paid_order_is_flagged_never_credited(client, world, caplog):
-    """G3 via the webhook: the order was paid with payment A; a captured webhook for payment B answers already_paid
-    (no credit, same answer as before) and logs payment_duplicate_capture once. A redelivered A logs nothing."""
+@pytest.mark.parametrize("amount, payment_id, check", [(9999, None, "amount_mismatch"),
+                                                       (10000, "pay_TESTnotthere", "payment_not_found")])
+def test_a_failed_cross_check_can_only_refuse(client, world, amount, payment_id, check):
     out = paid_order(client, world)
-    first = world.razorpay.captured(out["razorpay_order_id"], 10000)
-    second = world.razorpay.captured(out["razorpay_order_id"], 10000)
-    world.repo.paid_with["don-1"] = first.id
-    raw = webhook_body("payment.captured", out["razorpay_order_id"], first.id, 10000)
-    r = post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"), event_id="authtest-evt-a")
-    assert r.json() == {"status": "already_paid"} and duplicate_events(caplog) == []
-    raw = webhook_body("payment.captured", out["razorpay_order_id"], second.id, 10000)
-    r = post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"), event_id="authtest-evt-b")
-    assert (r.status_code, r.json()) == (200, {"status": "already_paid"})
-    assert duplicate_events(caplog) == [out["order_id"]]
-
-
-def test_g3_poll_and_confirm_flag_another_payment_but_not_the_same_one(client, world, caplog):
-    """The poll and confirm paths race a webhook that completed the order: the same payment is quiet, another one is
-    a duplicate capture. Answers are unchanged (success)."""
-    out = paid_order(client, world)
-    token = {"x-status-token": out["status_token"]}
-    payment = world.razorpay.captured(out["razorpay_order_id"], 10000)
-    world.repo.paid_with["don-1"] = payment.id
-    assert client.get(f"{D}/{out['order_id']}/status", headers=token).json()["payment_status"] == "success"
-    good = sign(world.secret("PRIMARY_KEY_SECRET"), f"{out['razorpay_order_id']}|{payment.id}".encode())
-    r = client.post(f"{D}/{out['order_id']}/confirm", json={"razorpay_payment_id": payment.id, "razorpay_signature": good},
-                    headers={**ORIGIN, **token})
-    assert r.json()["payment_status"] == "success" and duplicate_events(caplog) == []
-    world.repo.paid_with["don-1"] = "pay_TESTstoredelse"
-    world.clock[0] += 10_000
-    world.limiter.counts.clear()  # past the 5 s poll cooldown
-    assert client.get(f"{D}/{out['order_id']}/status", headers=token).json()["payment_status"] == "success"
-    r = client.post(f"{D}/{out['order_id']}/confirm", json={"razorpay_payment_id": payment.id, "razorpay_signature": good},
-                    headers={**ORIGIN, **token})
-    assert r.json()["payment_status"] == "success" and duplicate_events(caplog) == [out["order_id"]] * 2
+    pid = payment_id or world.razorpay.captured(out["razorpay_order_id"], amount).id
+    raw = webhook_body("payment.captured", out["razorpay_order_id"], pid, 10000)
+    post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"))
+    assert world.repo.received[-1][1]["app_check"] == check
 
 
 @pytest.mark.parametrize("reason", ["network", "auth", "bad_response"])
@@ -1122,23 +1113,70 @@ def test_webhook_provider_errors_are_502_for_redelivery(client, world, reason):
     raw = webhook_body("payment.captured", out["razorpay_order_id"], payment.id, 10000)
     r = post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"))
     assert (r.status_code, r.json()) == (502, {"error": "Payment verification unavailable"})
-    assert world.repo.applied == [] and world.repo.events == []  # nothing recorded: the retry is processed
+    assert world.repo.received == []  # nothing recorded: the retry is processed
 
 
-def test_webhook_payment_unknown_to_razorpay_is_a_mismatch(client, world):
+def test_no_cross_check_for_a_paid_unknown_or_other_event(client, world):
     out = paid_order(client, world)
-    raw = webhook_body("payment.captured", out["razorpay_order_id"], "pay_TESTnotthere", 10000)
-    r = post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"))
-    assert r.json() == {"status": "failed"}
-    assert world.repo.applied == [("don-1", "payment_not_found", None, "authtest-evt-1")]
+    world.repo.rows[out["order_id"]]["payment_status"] = "success"
+    secret = world.secret("PRIMARY_WEBHOOK_SECRET")
+    post_webhook(client, webhook_body("payment.captured", out["razorpay_order_id"], "pay_TESTp", 10000), secret)
+    post_webhook(client, webhook_body("payment.captured", "order_NOTOURS1", "pay_TESTq", 10000), secret,
+                 event_id="authtest-evt-2")
+    post_webhook(client, webhook_body("payment.failed", out["razorpay_order_id"], "pay_TESTr", 10000, status="failed"),
+                 secret, event_id="authtest-evt-3")
+    assert world.razorpay.count("fetch_payment") == 0 and [m for _, m in world.repo.received] == [{}, {}, {}]
 
 
-def test_webhook_event_id_fallback_and_preflight(client, world):
+def capture_result(**kw) -> dict:
+    return {"result": "unknown_order", "outcome": "unknown_order", "captured_without_donation": True,
+            "provider_payment_id": "pay_TESTlate1", "provider_order_id": "order_LEGACYlate1", "account": "primary",
+            "event_type": "payment.captured", "amount_paise": 25000, "currency": "INR", **kw}
+
+
+def test_money_captured_on_an_unknown_order_is_alerted_by_the_definer_never_by_the_api(client, world, caplog):
+    """0053 (P5 / coordinator): the receive definer writes the one refund alert per payment id in its own
+    transaction; the API never writes it (no runtime path can forge one) and only logs payment_without_donation for
+    the call that recorded it. The rows themselves are checked in test_payments_db."""
+    secret = world.secret("PRIMARY_WEBHOOK_SECRET")
+    world.repo.results = [capture_result(alerted=True), capture_result(alerted=False),
+                          {"result": "unknown_order", "outcome": "unknown_order"}]
+    for n in range(3):
+        raw = webhook_body("payment.captured", "order_LEGACYlate1", "pay_TESTlate1", 25000, created_at=n)
+        assert post_webhook(client, raw, secret, event_id=f"authtest-late-{n}").json() == {"status": "unknown_order"}
+    assert world.alerts.captures == [] and world.razorpay.count("fetch_payment") == 0
+    logged = [getattr(r, "order_id", None) for r in caplog.records
+              if r.getMessage() == "payment_without_donation"]
+    assert logged == ["order_LEGACYlate1"]  # once: only the call that recorded the alert
+
+
+def duplicate_events(caplog) -> list[str]:
+    return [getattr(r, "order_id", None) for r in caplog.records
+            if r.name == "hyperchat.security" and r.getMessage() == "payment_duplicate_capture"]
+
+
+def test_g3_a_second_captured_payment_on_a_paid_order_is_flagged_never_credited(client, world, caplog):
+    """G3: the definer answers already_paid with the stored payment id; another payment id logs
+    payment_duplicate_capture once, the same one nothing."""
+    secret = world.secret("PRIMARY_WEBHOOK_SECRET")
+    paid = {"result": "already_paid", "outcome": "already_paid", "event_type": "payment.captured",
+            "paid_with": "pay_TESTfirst", "order_id": "creator-order"}
+    world.repo.results = [{**paid, "provider_payment_id": "pay_TESTfirst"},
+                          {**paid, "provider_payment_id": "pay_TESTsecond"}]
+    raw = webhook_body("payment.captured", "order_TESTg3", "pay_TESTfirst", 10000)
+    assert post_webhook(client, raw, secret, event_id="authtest-evt-a").json() == {"status": "already_paid"}
+    assert duplicate_events(caplog) == []
+    raw = webhook_body("payment.captured", "order_TESTg3", "pay_TESTsecond", 10000)
+    assert post_webhook(client, raw, secret, event_id="authtest-evt-b").json() == {"status": "already_paid"}
+    assert duplicate_events(caplog) == ["creator-order"]
+
+
+def test_webhook_event_id_is_passed_only_when_well_formed(client, world):
     raw = b'{"event": "order.paid"}'
     post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"), event_id=None)
-    assert world.repo.events[-1][0] == "sha256:" + hashlib.sha256(raw).hexdigest()
     post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"), event_id="../../etc")
-    assert world.repo.events[-1][0].startswith("sha256:")
+    post_webhook(client, raw, world.secret("PRIMARY_WEBHOOK_SECRET"), event_id="authtest-ok_1")
+    assert [e for e, _ in world.repo.received] == [None, None, "authtest-ok_1"]  # the definer hashes the body
     r = client.options(f"{D}/x/status", headers={"origin": FRONT, "access-control-request-method": "GET",
                                                  "access-control-request-headers": "x-status-token"})
     assert r.status_code == 200 and "x-status-token" in r.headers["access-control-allow-headers"]

@@ -17,7 +17,9 @@ from tests.payments.test_verify_rev7_units import (
 FIXTURE = json.loads((Path(__file__).with_name("verify_head_snapshot_0034_0051.json")).read_text(encoding="utf-8"))
 SNAPSHOT_HEADS = [f"{i:04d}" for i in range(34, 52)]  # generated from 6a-2.10 (c1e49a9); 0034-0050 = the 6a-2.9 digests
 HMAC = "fixture_hmac"  # an existing (unpinned) function, adopted from a fixture head (0052 adopts kyc_hmac_sha256)
-LAST = verify.EXPECTED_HEADS[-1]  # the newest registered head: the fixture heads 9997-9999 are folded onto it
+# The head the fixture heads 9997-9999 fold onto: 0052, the last head before enforcement (9998 mimics 0053's shape on
+# it; the real 0053 and any later head are unregistered for these tests by the `heads` fixture)
+LAST = "0052"
 HMAC_EXPECT = _fn("p_key bytea, p_msg bytea", "bytea", "sql", ("search_path=pg_catalog",), volatile="i", strict=True)
 SECRETS, PAYREC = "fixture_secrets", "fixture_payrecovery"
 
@@ -39,7 +41,7 @@ def found(cat, head, version=170000, admins=frozenset()) -> list:
 # ── item 1: the snapshot ──────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_snapshot_was_generated_before_6a_2_11_and_covers_heads_0034_to_0051():
-    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-2.12"
+    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-2.13"
     assert list(FIXTURE["heads"]) == SNAPSHOT_HEADS == list(FIXTURE["behaviour_heads"])
     assert set(FIXTURE["heads"]) <= set(verify.EXPECTED_HEADS)  # a later head is simply not covered
 
@@ -97,6 +99,71 @@ def test_0052_secrets_are_owner_only_and_the_security_audit_is_readonly_select()
     assert x.runtime_rights["payment_webhook_events"] == {("hyperchat_app", "INSERT")}
 
 
+FIXTURE_0053 = json.loads((Path(__file__).with_name("verify_head_snapshot_0053.json")).read_text(encoding="utf-8"))
+
+
+def test_0053_is_0052_plus_exactly_its_delta_and_is_pinned():
+    """Head 0053 (payment authenticity P4, enforcement): pinned by the 0053 fixture (generated from this verifier),
+    and different from 0052 only by what HEAD_DELTAS["0053"] names. 0052's fixture test above proves 0052 itself is
+    byte-identical (schema_usage only enters a snapshot where it differs from the 0007 runtime roles)."""
+    snap = snapshot.canonical(after_fields("0053"))
+    assert list(FIXTURE_0053["heads"]) == ["0053"] and snapshot.digest(snap) == FIXTURE_0053["heads"]["0053"]
+    assert snap == FIXTURE_0053["snapshots"][FIXTURE_0053["heads"]["0053"]]
+    assert snapshot.behaviour(i10_problems, snap, "0053") == FIXTURE_0053["behaviours"][
+        FIXTURE_0053["behaviour_heads"]["0053"]]
+    before, d = snapshot.canonical(after_fields("0052")), verify.HEAD_DELTAS["0053"]
+    assert set(snap) - set(before) == {"schema_usage"} and "schema_usage" not in before
+    assert snap["schema_usage"] == sorted({*verify.RUNTIME_ROLES, "hyperchat_payrecovery"})
+    assert set(snap["functions"]) - set(before["functions"]) == set(d["functions"])
+    assert {k: v for k, v in snap["functions"].items() if k in before["functions"]} == before["functions"]
+    assert {k: v for k, v in snap["pins"].items() if k in before["pins"]} == before["pins"]  # no body re-pinned
+    assert set(snap["read_relations"]) - set(before["read_relations"]) == {"payment_recovery_events"}
+    assert set(snap["roles"]) - set(before["roles"]) == {"hyperchat_payrecovery"}
+    assert {k: v for k, v in snap["roles"].items() if k in before["roles"]} == before["roles"]
+    assert found(at("0053"), "0053") == [] and found(at("0053", 150000), "0053", 150000) == []
+
+
+def test_0053_revokes_app_evidence_insert_and_scopes_the_recovery_role():
+    x, y = head_expectations("0053"), head_expectations("0052")
+    for rel in ("payment_webhook_events", "payment_integrity_events"):
+        assert y.runtime_rights[rel] == {("hyperchat_app", "INSERT")} and x.runtime_rights[rel] == frozenset()
+        assert x.table_grants[rel] == {"hyperchat_app": ("SELECT",), "hyperchat_readonly": ("SELECT",)}
+    assert x.table_grants["payment_recovery_events"] == {"hyperchat_readonly": ("SELECT",)}
+    assert x.fn_acls["razorpay_webhook_receive"] == {"hyperchat_app"}
+    assert x.fn_acls["payment_recover_captured"] == {"hyperchat_payrecovery"}
+    assert x.fn_acls["donations_authenticity_guard"] == frozenset()
+    assert {"razorpay_webhook_receive", "payment_recover_captured"} <= x.definers
+    assert "donations_authenticity_guard" not in x.definers  # keyed on current_user: never a definer
+    assert x.triggers["donations", "donations_authenticity_guard"] == (
+        "donations_authenticity_guard", "BEFORE", "ROW", frozenset({"INSERT", "UPDATE", "DELETE"}))
+    assert "donations_authenticity_guard" < "donations_credit_writer"  # BEFORE ROW triggers fire in name order
+    assert x.roles["hyperchat_payrecovery"] == {"login": True, "inherit": False}
+    assert "hyperchat_payrecovery" not in verify.RUNTIME_ROLES
+    assert y.schema_usage == frozenset(verify.RUNTIME_ROLES)
+    assert x.schema_usage == y.schema_usage | {"hyperchat_payrecovery"}
+
+
+@pytest.mark.parametrize("version", [150000, 170000])
+def test_0053_flags_a_missing_recovery_role_its_usage_and_any_edge_or_grant(version):
+    cat = at("0053", version)
+    cat["schema_acl"] = [r for r in cat["schema_acl"] if r["grantee"] != "hyperchat_payrecovery"]
+    assert found(cat, "0053", version) == ["schema_acl_missing:schema_public:hyperchat_payrecovery:USAGE"]
+    cat = at("0053", version)
+    cat["roles"] = [r for r in cat["roles"] if r["name"] != "hyperchat_payrecovery"]
+    assert "role_attribute:missing" in found(cat, "0053", version)
+    cat = at("0053", version)  # an edge either way is default-deny
+    rec = next(r["oid"] for r in cat["roles"] if r["name"] == "hyperchat_payrecovery")
+    app = next(r["oid"] for r in cat["roles"] if r["name"] == "hyperchat_app")
+    opt = {"inherit_option": True, "set_option": True} if version >= 160000 else {"inherit_option": None,
+                                                                                    "set_option": None}
+    cat["members"].append({"member": app, "role": rec, "admin_option": False, **opt})
+    assert "role_edge:hyperchat_app->hyperchat_payrecovery" in found(cat, "0053", version)
+    cat = at("0053", version)  # the API role may never execute recovery
+    cat["function_rights"].append({"role": "hyperchat_app", "name": "payment_recover_captured",
+                                   "args": verify.HEAD_DELTAS["0053"]["functions"]["payment_recover_captured"]["args"]})
+    assert any(p.startswith("function_acl:payment_recover_captured(") for p in found(cat, "0053", version))
+
+
 # ── fixture heads ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -122,6 +189,8 @@ def heads(monkeypatch):
                     SECRETS: {"hyperchat_readonly": ("SELECT",)}},
         runtime_rights={SECRETS: frozenset({("hyperchat_app", "INSERT")})},
     )
+    for h in [h for h in verify.HEAD_DELTAS if h > LAST]:
+        monkeypatch.delitem(verify.HEAD_DELTAS, h)
     for h, d in (("9997", d97), ("9998", d98), ("9999", d99)):
         monkeypatch.setitem(verify.HEAD_DELTAS, h, d)
     verify._check_registry(verify.HEAD_DELTAS)  # the fixture heads are well formed

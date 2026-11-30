@@ -28,8 +28,8 @@ def _refusal(role: str) -> type[psycopg.Error]:
 
 
 def _insert(conn, sid: str, **cols) -> None:
-    names = ["streamer_id", "order_id", "donor_name", "amount", "currency", "amount_inr", *cols]
-    values = [sid, "authtest-guard-" + secrets.token_hex(6), "D", 5, "INR", 5, *cols.values()]
+    names = ["streamer_id", "order_id", "donor_name", "amount", "currency", "amount_inr", "status_token_hash", *cols]
+    values = [sid, "authtest-guard-" + secrets.token_hex(6), "D", 5, "INR", 5, "0" * 64, *cols.values()]  # 0053: a checkout hash
     conn.execute(f"INSERT INTO public.donations ({', '.join(names)}) VALUES ({', '.join(['%s'] * len(values))})",
                  values)
 

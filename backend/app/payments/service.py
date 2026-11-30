@@ -1,21 +1,20 @@
 """Payment use-cases: checkout, status polling, checkout confirmation and the Razorpay webhook.
 
-Every path that can complete a donation (webhook, confirm, poll) ends in PaymentRepository.apply, the one
-locked transaction that decides the transition, applies the auto-approve rule, credits the donor total
-and (for a webhook) records the event id. A payment only completes a donation after it was fetched from
-Razorpay server-side with the account the order was created on, and pays exactly that order's amount in
-its currency. Nothing here talks to Pusher, TTS, OBS or the bots: later phases react to the stored state
-(payment_status, moderation_status, audio_scheduled_at, mod_notified).
+Migration 0053 (SEC-02): a donation is completed ONLY by the signed webhook, verified inside PostgreSQL
+(public.razorpay_webhook_receive, through PaymentRepository.receive), or by the operator's audited recovery
+(app.payments.recover). Confirm and the status poll only read: they answer the donor states of
+rules.donor_state (register §F) and never write. The webhook still fetches the payment from Razorpay with the
+order's own account before a capture: that cross-check can refuse a capture, never grant one. Nothing here talks
+to Pusher, TTS, OBS or the bots: later phases react to the stored state (payment_status, moderation_status,
+audio_scheduled_at, mod_notified).
 
 Logs carry reason codes, order ids and account names only: never a key, secret, signature, status token,
 the webhook payload or anything about the payer.
 """
 
-import hashlib
 import logging
 import re
 import time
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -24,7 +23,7 @@ import psycopg
 from app.audio.moderation import is_allowed_donor_name, moderate_for_tts, split_word_blocked
 from app.audio.text import decode_html_entities
 from app.core.errors import ApiError
-from app.payments import integrity, rules, shadow
+from app.payments import rules, shadow
 from app.payments.accounts import HEALTH_TTL_SECONDS, AccountHealth, PaymentAccounts
 from app.payments.models import CheckoutRequest, ConfirmRequest
 from app.payments.razorpay import (
@@ -38,7 +37,7 @@ from app.payments.razorpay import (
     signature_matches,
     webhook_json,
 )
-from app.payments.repository import PaymentRepository, WebhookEvent
+from app.payments.repository import PaymentRepository
 from app.public import pricing
 from app.public.service import PublicService, donations_unavailable
 from app.security.audit import security_event
@@ -58,9 +57,6 @@ RATE_RULES = {  # per client IP: (bucket, limit, window seconds)
     "confirm": ("payment:confirm", 10, 60),
 }
 POLL_COOLDOWN_SECONDS = 5  # at most one Razorpay lookup per order per 5 s, whoever polls
-HANDLED_EVENTS = ("payment.captured", "payment.failed")
-# Money may have moved: on an order with no V2 donation these raise a captured_without_donation alert
-CAPTURE_EVENTS = ("payment.captured", "payment.authorized")
 WEBHOOK_MAX_BYTES = 64 * 1024
 _EVENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")  # \Z: $ would also match before a trailing "\n"
 
@@ -77,12 +73,25 @@ def _payment_entity(payload: dict) -> dict:
     return node if isinstance(node, dict) else {}
 
 
+def moderation_hint(facts: dict, creators: frozenset[str]) -> dict:
+    """The receive definer's p_moderation (OD-8): the !vaani celebration and the auto-approve rule over the donation
+    and its creator's switches (PaymentRepository.moderation_facts). The database adds the ban hold."""
+    vaani = rules.is_vaani_celebration(
+        slug=facts["streamer_slug"], message=facts["message"], has_voice=facts["has_voice"],
+        has_hypersound=facts["has_hypersound"], has_media=facts["has_media"], creators=creators)
+    return {"vaani": vaani, "auto": not vaani and rules.auto_approves(
+        has_hypersound=facts["has_hypersound"], has_voice=facts["has_voice"], has_media=facts["has_media"],
+        text_approval_required=facts["text_approval_required"],
+        voice_approval_required=facts["voice_approval_required"],
+        media_approval_required=facts["media_approval_required"])}
+
+
 class PaymentService:
     def __init__(self, *, public: PublicService, repo: PaymentRepository, accounts: PaymentAccounts,
                  client: RazorpayClient, health: AccountHealth, library: HypersoundLibrary,
                  store: ObjectStore | None, limiter, alerts, now_ms=None, db_shadow: bool = False) -> None:
         self.public, self.repo, self.accounts, self.client, self.health = public, repo, accounts, client, health
-        self.alerts = alerts  # app.alerts.Alerts: captured-without-donation operator alerts
+        self.alerts = alerts  # app.alerts.Alerts: the shadow comparison's divergence alerts (0053: the definer writes refund alerts)
         self.library, self.store, self.limiter = library, store, limiter
         self._now_ms = now_ms or (lambda: int(time.time() * 1000))
         self.db_shadow = db_shadow  # migration 0052 shadow comparison (app.payments.shadow); off by default
@@ -273,53 +282,39 @@ class PaymentService:
         return row
 
     @staticmethod
-    def _status(row: dict, payment_status: str | None = None) -> dict:
-        return {"order_id": row["order_id"], "payment_status": payment_status or row["payment_status"],
-                "amount": float(row["amount"]), "currency": row["currency"]}
+    def _status(row: dict, seen: str | None) -> dict:
+        """The stored payment status (only the signed webhook or the recovery changes it) and the §F donor state."""
+        age = (datetime.now(UTC) - row["created_at"]).total_seconds() if row.get("created_at") else 0
+        state = rules.donor_state(row["payment_status"], seen, age)
+        return {"order_id": row["order_id"], "payment_status": row["payment_status"],
+                "amount": float(row["amount"]), "currency": row["currency"],
+                **rules.donor_view(state, row.get("moderation_status"), row["provider_order_id"])}
 
     # ── GET /api/v1/public/donations/{order_id}/status ──────────────────────
     async def status(self, order_id: str, token: str | None, client_ip: str | None) -> dict:
+        """Status only (0053): the database first; at most one Razorpay look per order per 5 s decides whether money
+        may exist for the order, which only changes what the donor is told, never the donation."""
         row = await self._donation(order_id, token, client_ip)
         if row["payment_status"] == "success":
-            return self._status(row)
+            return self._status(row, None)
         if not await self.limiter.hit_rate_limit(f"order:{order_id}", "payment:poll", 1, POLL_COOLDOWN_SECONDS):
-            return self._status(row)  # someone looked at Razorpay for this order less than 5 s ago
+            return self._status(row, None)  # someone looked at Razorpay for this order less than 5 s ago
         account = self.accounts.for_payments(row["account"])
         if account is None:
-            return self._status(row)
+            return self._status(row, None)
         try:
             payments = await self.client.order_payments(account, row["provider_order_id"])
         except RazorpayError as exc:
             log.warning("razorpay poll failed", extra={"reason": str(exc), "account": account.name,
                                                        "order_id": order_id})
-            return self._status(row)
-        captured = [p for p in payments if p.status == "captured"]
-        for payment in captured:
-            if self._mismatch(row, payment) is None:
-                applied = self._captured(row, await self.repo.apply(row["id"], "captured", payment.id), payment.id)
-                return self._status(row, applied.payment_status)
-        if captured:  # captured, but not exactly this order's amount/currency
-            outcome = self._mismatch(row, captured[0])
-            security_event("payment_mismatch", reason=outcome, order_id=order_id, account=account.name)
-            return self._status(row, (await self.repo.apply(row["id"], outcome, None)).payment_status)
-        return self._status(row)
-
-    @staticmethod
-    def _captured(row: dict, applied, payment_id: str | None):
-        """G3: a captured payment other than the one stored on an already-paid donation is a second charge for one
-        donation. Nothing changes (no credit, same answer), but it is logged for manual investigation. The stored id
-        comes from apply's row lock, so a race of two paths with the SAME payment never counts."""
-        if applied.result == "already_paid" and payment_id and applied.paid_with != payment_id:
-            security_event("payment_duplicate_capture", order_id=row["order_id"], account=row["account"])
-        return applied
-
-    @staticmethod
-    def _mismatch(row: dict, payment: Payment) -> str | None:
-        return rules.payment_mismatch(payment, provider_order_id=row["provider_order_id"], amount=row["amount"],
-                                      currency=row["currency"])
+            return self._status(row, "error")
+        money = any(p.status in ("captured", "authorized") for p in payments)
+        return self._status(row, "money" if money else "none")
 
     # ── POST /api/v1/public/donations/{order_id}/confirm ────────────────────
     async def confirm(self, order_id: str, token: str | None, body: ConfirmRequest, client_ip: str | None) -> dict:
+        """Status only (0053): a valid checkout signature says Razorpay's checkout reported success to the browser, so
+        the donor is told it is being confirmed; the signed webhook completes it. No Razorpay call, no write."""
         row = await self._donation(order_id, token, client_ip)
         account = self.accounts.for_payments(row["account"])
         if account is None:
@@ -330,36 +325,24 @@ class PaymentService:
                 account.key_secret.get_secret_value(), row["provider_order_id"], payment_id, body.razorpay_signature):
             security_event("payment_confirm_rejected", reason="bad_signature", order_id=order_id, client_ip=client_ip)
             raise rules.bad_request("Invalid payment signature", "bad_signature")
-        if row["payment_status"] == "success":
-            return self._status(row)  # a valid repeat: no Razorpay call, no write
-        try:
-            payment = await self.client.fetch_payment(account, payment_id)
-        except RazorpayError as exc:
-            log.warning("razorpay fetch failed", extra={"reason": str(exc), "account": account.name,
-                                                        "order_id": order_id})
-            raise ApiError(502, "Could not verify the payment. Please try again.", "razorpay_unavailable") from None
-        if payment.order_id == row["provider_order_id"] and payment.status in ("created", "authorized"):
-            return self._status(row)  # not captured yet: the page keeps polling
-        outcome = "failed" if payment.status == "failed" and payment.order_id == row["provider_order_id"] \
-            else (self._mismatch(row, payment) or "captured")
-        if outcome in rules.MISMATCHES:
-            security_event("payment_mismatch", reason=outcome, order_id=order_id, account=account.name)
-        captured_id = payment.id if outcome == "captured" else None
-        applied = self._captured(row, await self.repo.apply(row["id"], outcome, captured_id), captured_id)
-        return self._status(row, applied.payment_status)
+        return self._status(row, "money")
 
     # ── POST /api/v1/webhooks/razorpay ──────────────────────────────────────
     def _webhook_accounts(self, body: bytes, signature: str | None) -> list[str]:
-        """Accounts whose webhook secret signed this body. Every secret is checked (no early exit)."""
+        """The shadow comparison only (off by default): accounts whose api.env webhook secret signed this body."""
         return [name for name, secret in self.accounts.webhook_secrets() if signature_matches(secret, body, signature)]
 
     async def webhook(self, body: bytes, signature: str | None, event_id: str | None,
                       received_at: datetime) -> dict:
-        signed_by = self._webhook_accounts(body, signature)
+        event_id = event_id if isinstance(event_id, str) and _EVENT_ID.match(event_id) else None
         if self.db_shadow:  # compares only: the answer below is unchanged whatever it finds
-            await shadow.compare(self.repo, self.alerts, body, signature, signed_by,
-                                 event_id if isinstance(event_id, str) and _EVENT_ID.match(event_id) else None)
-        if not signed_by:
+            await shadow.compare(self.repo, self.alerts, body, signature, self._webhook_accounts(body, signature),
+                                 event_id)
+        signers = await self.repo.signers(body, signature)  # the database's secrets (0052), never api.env's
+        if signers is None:
+            security_event("webhook_rejected", reason="webhook_secret_missing")
+            raise ApiError(503, "Webhook verification unavailable", "webhook_secret_missing")
+        if not signers:
             security_event("webhook_rejected", reason="bad_signature" if signature else "no_signature")
             raise ApiError(401, "Invalid signature", "webhook_bad_signature")
         try:
@@ -368,87 +351,76 @@ class PaymentService:
             raise ApiError(400, "Malformed payload", "webhook_malformed") from None
         if not isinstance(payload, dict):
             raise ApiError(400, "Malformed payload", "webhook_malformed")
-        if not (isinstance(event_id, str) and _EVENT_ID.match(event_id)):
-            event_id = "sha256:" + hashlib.sha256(body).hexdigest()  # same body, same id
-        if await self.repo.event_seen(event_id):
-            return {"status": "duplicate"}
-        event_type = payload.get("event") if isinstance(payload.get("event"), str) else "unknown"
+        moderation = await self._capture_hint(payload, signers)
+        result = await self.repo.receive(body, signature, event_id, received_at, moderation)
+        return self._answer(result)
+
+    async def _capture_hint(self, payload: dict, signers: list[str]) -> dict:
+        """For a payment.captured of a known, unpaid V2 order of a signing account: the moderation hint (OD-8: the
+        auto-approve and !vaani rules; the database adds the ban hold) and the fetch_payment cross-check. The
+        definer re-checks everything against the signed body and the locked row; this can refuse, never grant."""
+        if payload.get("event") != "payment.captured":
+            return {}
         entity = _payment_entity(payload)
         order_ref, payment_ref = entity.get("order_id"), entity.get("id")
-        event = WebhookEvent(event_id, event_type[:64], signed_by[0],
-                             order_ref if isinstance(order_ref, str) and ORDER_ID.match(order_ref) else None,
-                             payment_ref if isinstance(payment_ref, str) and PAYMENT_ID.match(payment_ref) else None,
-                             received_at)
-        if event_type in integrity.INTEGRITY_EVENTS:  # C1: disputes / provider refunds: evidence only (0029)
-            return {"status": await integrity.record(self.repo, event, integrity.parse(event_type, payload), signed_by)}
-        if event_type not in HANDLED_EVENTS and event_type not in CAPTURE_EVENTS:
-            return await self._record(event, "ignored")
-        if event.provider_order_id is None or event.provider_payment_id is None:
-            return await self._record(event, "no_order" if event_type in HANDLED_EVENTS else "ignored")
-        row = await self.repo.by_provider_order(event.provider_order_id)
-        if row is not None and row.get("imported"):
-            # NV3-1: an imported legacy order is history, never completed or failed by a webhook (no creator / KYC
-            # check, no PAY-15 reversal path for it): recorded as an order V2 does not know, nothing applied
-            security_event("webhook_rejected", reason="imported_order", order_id=row["order_id"],
-                           account=signed_by[0])
-        if row is None or row.get("imported"):
-            if event_type in CAPTURE_EVENTS:  # the donor may have been charged: an operator must refund it
-                await self._captured_without_donation(event, entity, row)
-            return await self._record(event, "unknown_order", row["id"] if row else None)
-        if event_type not in HANDLED_EVENTS:  # payment.authorized of a known V2 order: captured follows, as before
-            return await self._record(event, "ignored")
-        if row["account"] not in signed_by:  # signed only by another account's secret: never trusted here
-            security_event("webhook_rejected", reason="account_mismatch", order_id=row["order_id"],
-                           account=signed_by[0])
-            return await self._record(event, "account_mismatch", row["id"])
-        account_name = row["account"]
-        event = replace(event, account=account_name)
-        if event_type == "payment.failed":
-            return self._result(await self.repo.apply(row["id"], "failed", None, event))
-        account = self.accounts.for_payments(account_name)
+        if not (isinstance(order_ref, str) and ORDER_ID.match(order_ref) and isinstance(payment_ref, str)
+                and PAYMENT_ID.match(payment_ref)):
+            return {}
+        row = await self.repo.by_provider_order(order_ref)
+        if row is None or row.get("imported") or row["account"] not in signers or row["payment_status"] == "success":
+            return {}
+        account = self.accounts.for_payments(row["account"])
         if account is None:
             log.warning("webhook cannot verify payment", extra={"reason": "razorpay_not_configured",
-                                                                "account": account_name})
+                                                                "account": row["account"]})
             raise ApiError(502, "Payment verification unavailable", "razorpay_not_configured")
         try:
-            payment = await self.client.fetch_payment(account, event.provider_payment_id)
+            check = self._mismatch(row, await self.client.fetch_payment(account, payment_ref))
         except RazorpayError as exc:
             if exc.reason != "not_found":  # transient or our credentials: 502 so Razorpay redelivers
-                log.warning("razorpay fetch failed", extra={"reason": str(exc), "account": account_name,
+                log.warning("razorpay fetch failed", extra={"reason": str(exc), "account": row["account"],
                                                             "order_id": row["order_id"]})
                 raise ApiError(502, "Payment verification unavailable", "razorpay_unavailable") from None
-            outcome = "payment_not_found"
-        else:
-            outcome = self._mismatch(row, payment) or "captured"
-        if outcome in rules.MISMATCHES:
-            security_event("payment_mismatch", reason=outcome, order_id=row["order_id"], account=account_name)
-        captured_id = event.provider_payment_id if outcome == "captured" else None
-        applied = await self.repo.apply(row["id"], outcome, captured_id, event)
-        return self._result(self._captured(row, applied, captured_id))
-
-    async def _captured_without_donation(self, event: WebhookEvent, entity: dict, row: dict | None) -> None:
-        """Razorpay captured (auto-capture: also a late-approved UPI / bank payment) or authorized money on an order
-        V2 has no donation for: a stale legacy order created before the cutover freeze (same Razorpay account), or
-        any unknown order. Nothing is applied; one operator alert per payment id says it must be refunded. Recorded
-        BEFORE the event row, so a failure answers 502 and Razorpay redelivers instead of the alert being lost."""
-        amount, currency = entity.get("amount"), entity.get("currency")
-        try:
-            new = await self.alerts.captured_without_donation(
-                payment_id=event.provider_payment_id, order_id=event.provider_order_id, account=event.account,
-                event_type=event.event_type,
-                amount_paise=amount if type(amount) is int and amount >= 0 else None,
-                currency=currency if isinstance(currency, str) and re.fullmatch(r"[A-Z]{3}", currency) else None,
-                donation_id=row["id"] if row else None)
-        except Exception as exc:  # noqa: BLE001 - never lose it: Razorpay retries a 5xx
-            log.warning("captured-without-donation alert not recorded", extra={"error": type(exc).__name__})
-            raise ApiError(502, "Payment event could not be recorded", "alert_unavailable") from None
-        if new:
-            security_event("payment_without_donation", order_id=event.provider_order_id, account=event.account,
-                           payment_id=event.provider_payment_id, imported=row is not None)
-
-    async def _record(self, event: WebhookEvent, outcome: str, donation_id: str | None = None) -> dict:
-        return {"status": outcome if await self.repo.record_event(event, outcome, donation_id) else "duplicate"}
+            check = "payment_not_found"
+        facts = await self.repo.moderation_facts(row["id"])
+        hint = moderation_hint(facts, self.repo.vaani_creators) if facts else {}
+        return {**hint, **({"app_check": check} if check else {})}
 
     @staticmethod
-    def _result(applied) -> dict:
-        return {"status": applied.result}
+    def _mismatch(row: dict, payment: Payment) -> str | None:
+        return rules.payment_mismatch(payment, provider_order_id=row["provider_order_id"], amount=row["amount"],
+                                      currency=row["currency"])
+
+    @staticmethod
+    def _answer(result: dict) -> dict:
+        """The HTTP answer for the receive definer's result, and the security events (ids and codes only)."""
+        code = result["result"]
+        if code == "no_secret":  # a secret was removed between the two checks: never 401, Razorpay retries
+            raise ApiError(503, "Webhook verification unavailable", "webhook_secret_missing")
+        if code == "bad_signature":
+            raise ApiError(401, "Invalid signature", "webhook_bad_signature")
+        if code == "malformed":
+            raise ApiError(400, "Malformed payload", "webhook_malformed")
+        outcome, account = result.get("outcome"), result.get("account")
+        if outcome == "unknown_order" and result.get("imported"):
+            security_event("webhook_rejected", reason="imported_order", order_id=result.get("order_id"),
+                           account=account)
+        elif outcome == "account_mismatch":
+            security_event("webhook_rejected", reason="account_mismatch", order_id=result.get("order_id"),
+                           account=account)
+        elif outcome in rules.MISMATCHES:
+            security_event("payment_mismatch", reason=outcome, order_id=result.get("order_id"), account=account)
+        if code == "already_paid" and result.get("event_type") == "payment.captured" \
+                and result.get("paid_with") != result.get("provider_payment_id"):
+            # G3: a second captured payment for one paid donation: nothing changes, logged for investigation
+            security_event("payment_duplicate_capture", order_id=result.get("order_id"), account=account)
+        if result.get("alerted"):
+            # the definer recorded the one refund alert for this payment (an order V2 has no donation for, an imported
+            # one, or a mismatched capture): money moved and nothing was credited
+            security_event("payment_without_donation", order_id=result.get("provider_order_id"), account=account,
+                           payment_id=result.get("provider_payment_id"), imported=result.get("imported") is True)
+        if result.get("integrity"):
+            security_event("payment_integrity_mismatch" if outcome == "integrity_mismatch" else
+                           "payment_integrity_event", reason=f"{result.get('event_type')}:{result.get('match_type')}",
+                           status=result.get("evidence_status"), order_id=result.get("order_id"), account=account)
+        return {"status": code}

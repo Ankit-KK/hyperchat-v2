@@ -98,7 +98,7 @@ class DB:
                        did))
         pid = "pay_TESTvrf" + secrets.token_hex(5)
         if paid:
-            with self.conn() as c:
+            with self.owner() as c:  # 0053: the API role can no longer mark a donation paid; fixture as the owner
                 c.execute("UPDATE public.donations SET payment_status = 'success', provider_payment_id = %s, "
                           "moderation_status = %s WHERE id = %s", (pid, moderation, did))
         return did, pid
@@ -107,11 +107,12 @@ class DB:
                  match="payment", at=0, phase="chargeback"):
         event_type = {"processed": "refund.processed", "pending": "refund.created", "lost": "payment.dispute.lost",
                       "won": "payment.dispute.won", "open": "payment.dispute.created"}[status]
-        with self.conn() as c:
+        with self.owner() as c:  # 0053: only the receive definer writes evidence for the API; fixture as the owner
             wid = c.execute(
                 "INSERT INTO public.payment_webhook_events (event_id, event_type, account, provider_payment_id, "
-                "donation_id, outcome, received_at) VALUES (%s, %s, 'primary', %s, %s, 'integrity_recorded', now()) "
-                "RETURNING id", ("authtest-vrf-" + secrets.token_hex(6), event_type, pid, did)).fetchone()[0]
+                "donation_id, outcome, received_at, body_sha256, signed_account) VALUES (%s, %s, 'primary', %s, "
+                "%s, 'integrity_recorded', now(), sha256(convert_to(gen_random_uuid()::text, 'UTF8')), "
+                "'primary') RETURNING id", ("authtest-vrf-" + secrets.token_hex(6), event_type, pid, did)).fetchone()[0]
             c.execute(
                 "INSERT INTO public.payment_integrity_events (webhook_event_id, donation_id, match_type, account, kind, "
                 "event_type, provider_ref, provider_payment_id, phase, status, amount_paise, currency, "
@@ -621,8 +622,8 @@ def _no_violation(report):
 
 def test_erratum_case_a_deleting_an_uncredited_donation_passes(vdb):
     sid, d1, d2 = _erratum_start(vdb)
-    with vdb.conn() as c:
-        c.execute("DELETE FROM public.donations WHERE id = %s", (d1,))  # credited 0: the guard allows it
+    with vdb.owner() as c:  # 0053 (SEC-08 item 3): a paid row is never deleted by a runtime role; the owner may
+        c.execute("DELETE FROM public.donations WHERE id = %s", (d1,))  # credited 0: the 0031 guard allows it
     report = vdb.verify()
     pre_a5c(report)
 
@@ -660,7 +661,7 @@ def test_erratum_case_c_deleting_a_credited_donation_is_an_i3o_violation(vdb):
 
 def test_erratum_a1_a_deleted_totals_row_is_p2_and_i5(vdb):
     sid, d1, d2 = _erratum_start(vdb)
-    with vdb.conn() as c:
+    with vdb.owner() as c:  # 0053: the owner (a runtime role may not delete a paid donation)
         c.execute("DELETE FROM public.donations WHERE id = %s", (d1,))
     with vdb.owner() as c:
         c.execute("DELETE FROM public.streamer_donator_totals WHERE streamer_id = %s", (sid,))
@@ -694,7 +695,7 @@ def test_erratum_a4_an_orphan_with_two_buckets_is_an_identity_violation(vdb):
                   "payment_status, moderation_status, credited_before, credited_after, delta_inr, delta_count, "
                   "total_after, actor) VALUES (%s, %s, 'fan', 'writer', 'success', 'approved', 0, 0, 0, 1, 0, 'x')",
                   (d1, other))
-    with vdb.conn() as c:
+    with vdb.owner() as c:  # 0053: the owner (a runtime role may not delete a paid donation)
         c.execute("DELETE FROM public.donations WHERE id = %s", (d1,))
     assert found(vdb.verify(), "I9", problem="orphan_moved_bucket")
 
@@ -1352,17 +1353,31 @@ def _lock_path(c, did):
     c.execute("SELECT 1 FROM public.donations WHERE id = %s FOR UPDATE", (did,))
 
 
+VRF_SECRET = "TEST-ONLY-verify-webhook-secret"
+
+
+def _provision(vdb) -> None:
+    """The per-test database's webhook secret (0052/0053), as the owner provisions it, once."""
+    with vdb.owner() as c:
+        if not c.execute("SELECT count(*) FROM public.payment_webhook_secrets").fetchone()[0]:
+            c.execute("INSERT INTO public.payment_webhook_secrets (account, slot, secret, environment, created_by) "
+                      "VALUES ('primary', 'current', %s, 'test', 'authtest-verify')", (VRF_SECRET,))
+
+
 def _insert_evidence(c, did, pid, ref, amount):
-    """The webhook event and its processed-refund evidence row inside the caller's transaction."""
-    wid = c.execute(
-        "INSERT INTO public.payment_webhook_events (event_id, event_type, account, provider_payment_id, donation_id, "
-        "outcome, received_at) VALUES (%s, 'refund.processed', 'primary', %s, %s, 'integrity_recorded', now()) "
-        "RETURNING id", ("authtest-vrf-" + secrets.token_hex(6), pid, did)).fetchone()[0]
-    c.execute(
-        "INSERT INTO public.payment_integrity_events (webhook_event_id, donation_id, match_type, account, kind, "
-        "event_type, provider_ref, provider_payment_id, status, amount_paise, currency, provider_event_at, "
-        "consistent, received_at) VALUES (%s, %s, 'payment', 'primary', 'refund', 'refund.processed', %s, %s, "
-        "'processed', %s, 'INR', now(), true, now())", (wid, did, ref, pid, amount))
+    """The webhook event and its processed-refund evidence row inside the caller's (the app's) transaction: since 0053
+    only the receive definer writes them, from a signed refund (undated, so the view ranks by receipt time)."""
+    from tests.payments.fakes import integrity_body, sign
+    with psycopg.connect(f"host={PG_HOST} port={c.info.port} dbname={c.info.dbname} user=hyperchat_migrator",
+                         autocommit=True) as o:  # this database's secret, provisioned once (as the owner does)
+        o.execute("SET ROLE hyperchat_owner")
+        o.execute("INSERT INTO public.payment_webhook_secrets (account, slot, secret, environment, created_by) "
+                  "SELECT 'primary', 'current', %s, 'test', 'authtest-verify' "
+                  "WHERE NOT EXISTS (SELECT 1 FROM public.payment_webhook_secrets)", (VRF_SECRET,))
+    body = integrity_body("refund.processed", ref=ref, payment_id=pid, order_id=None, amount=amount, created_at=None)
+    result = c.execute("SELECT public.razorpay_webhook_receive(%s, %s, %s, now(), '{}'::jsonb)",
+                       (body, sign(VRF_SECRET, body), "authtest-vrf-" + secrets.token_hex(6))).fetchone()[0]
+    assert result["result"] in ("integrity_recorded", "integrity_mismatch"), result
 
 
 def _wait_for_lock(vdb, backend_pid):
@@ -1396,6 +1411,7 @@ def _out_of_order_refunds(vdb):
     """E2 starts first and waits on the donation lock E1 holds; E1 records r1, settles on {r1} and commits; E2 then
     records r2 (stamped before r1) and settles on {r1, r2}. Commit order E1, E2; recorded_at order r2, r1."""
     vdb.go("active", "apply")
+    _provision(vdb)
     sid = vdb.creator()
     did, pid = vdb.donation(sid)
     r1, r2 = "rfnd_" + secrets.token_hex(4), "rfnd_" + secrets.token_hex(4)
@@ -1722,17 +1738,18 @@ def authtest_role(vdb, *, login=True, inherit=True):
 
 def _ev(vdb, did, pid, kind, ref, status, amount=10000, *, deducted=None, currency="INR", at=0, snapshot=None,
         match=None, phase="chargeback", account="primary", order=None) -> str:
-    """One webhook event plus its integrity evidence row (as the app), returning the evidence id. at=None: undated
+    """One webhook event plus its integrity evidence row (the receive definer's row shape, as the owner), returning the evidence id. at=None: undated
     (provider_event_at NULL); did=None: unattributed (match 'none'); snapshot: payment_amount_refunded_paise."""
     event_type = {"processed": "refund.processed", "pending": "refund.created", "failed": "refund.failed",
                   "lost": "payment.dispute.lost", "won": "payment.dispute.won",
                   "open": "payment.dispute.created", "under_review": "payment.dispute.under_review"}[status]
     match = match or ("payment" if did else "none")
-    with vdb.conn() as c:
+    with vdb.owner() as c:  # 0053: only the receive definer writes evidence for the API; fixture as the owner
         wid = c.execute(
             "INSERT INTO public.payment_webhook_events (event_id, event_type, account, provider_payment_id, "
-            "donation_id, outcome, received_at) VALUES (%s, %s, 'primary', %s, %s, 'integrity_recorded', now()) "
-            "RETURNING id", ("authtest-vrf-" + secrets.token_hex(6), event_type, pid, did)).fetchone()[0]
+            "donation_id, outcome, received_at, body_sha256, signed_account) VALUES (%s, %s, 'primary', %s, "
+            "%s, 'integrity_recorded', now(), sha256(convert_to(gen_random_uuid()::text, 'UTF8')), "
+            "'primary') RETURNING id", ("authtest-vrf-" + secrets.token_hex(6), event_type, pid, did)).fetchone()[0]
         return c.execute(
             "INSERT INTO public.payment_integrity_events (webhook_event_id, donation_id, match_type, account, kind, "
             "event_type, provider_ref, provider_payment_id, provider_order_id, phase, status, amount_paise, currency, "
@@ -1749,7 +1766,7 @@ def _ref(kind="refund") -> str:
 
 
 def _capture(vdb, did, pid, moderation="approved"):
-    with vdb.conn() as c:
+    with vdb.owner() as c:  # 0053: the API role can no longer mark a donation paid; fixture as the owner
         c.execute("UPDATE public.donations SET payment_status = 'success', provider_payment_id = %s, "
                   "moderation_status = %s WHERE id = %s", (pid, moderation, did))
 

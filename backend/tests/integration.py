@@ -163,6 +163,66 @@ def make_donation(streamer_id: str, amount_inr=100, *, payment: str = "success",
              currency, amount_inr, payment, moderation, message, visible, at or datetime.now(UTC))).fetchone()[0]
 
 
+TEST_WEBHOOK_SECRET = "TEST-ONLY-integration-webhook-secret"  # never a real secret: scratch databases only
+
+
+def provision_webhook_secret(secret: str = TEST_WEBHOOK_SECRET) -> None:
+    """Migration 0053: the database verifies webhooks with ITS secret. Fixture setup as the owner (the provisioning
+    CLI's write): the one 'current' secret of the primary account becomes `secret` (replacing, audited by 0052)."""
+    with fixture_db() as conn, conn.transaction():
+        conn.execute("SELECT set_config('hyperchat.operator', 'authtest-fixture', true)")
+        conn.execute("DELETE FROM public.payment_webhook_secrets")
+        conn.execute("INSERT INTO public.payment_webhook_secrets (account, slot, secret, environment, created_by) "
+                     "VALUES ('primary', 'current', %s, 'test', 'authtest-fixture')", (secret,))
+
+
+def webhook_complete(factory, donation_id: str, payment_id: str | None = None, *, event: str = "payment.captured",
+                     vaani_creators: frozenset = frozenset(), accounting: bool = False, event_id: str | None = None):
+    """Complete (or, event="payment.failed", fail) a donation the only way 0053 allows: a webhook signed with the
+    provisioned test secret, through PaymentRepository.receive and the receive definer, with the moderation hint the
+    API computes. A synthetic donation without checkout provenance gets it first (as the owner: a Razorpay order id,
+    the primary account, its order_lookup row). Returns the definer's result plus `auto_approved` (as Applied had)."""
+    import asyncio
+    import json as _json
+    from types import SimpleNamespace
+
+    from app.payments import rules
+    from app.payments.repository import PaymentRepository
+    from app.payments.service import moderation_hint
+    from tests.payments.fakes import sign
+
+    with fixture_db() as conn:
+        row = conn.execute("SELECT order_id, provider_order_id, amount, currency::text, payment_account "
+                           "FROM public.donations WHERE id = %s", (donation_id,)).fetchone()
+        order_id, provider_order, amount, currency, account = row
+        if provider_order is None or account is None:
+            provider_order = provider_order or "order_TEST" + secrets.token_hex(8)
+            conn.execute("UPDATE public.donations SET provider_order_id = %s, payment_account = 'primary' "
+                         "WHERE id = %s", (provider_order, donation_id))
+            conn.execute("INSERT INTO public.order_lookup (razorpay_order_id, order_id, donation_id) "
+                         "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING", (provider_order, order_id, donation_id))
+    with fixture_db() as conn:
+        present = conn.execute("SELECT count(*) FROM public.payment_webhook_secrets WHERE secret = %s",
+                               (TEST_WEBHOOK_SECRET,)).fetchone()[0]
+    if not present:
+        provision_webhook_secret()
+    payment_id = payment_id or "pay_TEST" + secrets.token_hex(6)
+    entity = {"id": payment_id, "entity": "payment", "amount": rules.subunits(amount), "currency": currency,
+              "status": "captured" if event == "payment.captured" else "failed", "order_id": provider_order}
+    body = _json.dumps({"event": event, "payload": {"payment": {"entity": entity}}}).encode()
+    repo = PaymentRepository(factory, vaani_creators=vaani_creators, accounting=accounting)
+
+    async def go():
+        facts = await repo.moderation_facts(donation_id)
+        hint = moderation_hint(facts, vaani_creators) if event == "payment.captured" else {}
+        return await repo.receive(body, sign(TEST_WEBHOOK_SECRET, body), event_id or "authtest-" + secrets.token_hex(6),
+                                  datetime.now(UTC), hint)
+    result = asyncio.run(go())
+    return SimpleNamespace(**result, auto_approved=bool(result.get("auto") or result.get("vaani")),
+                           payment_status={"completed": "success", "already_paid": "success",
+                                           "failed": "failed", "already_failed": "failed"}.get(result["result"]))
+
+
 def creator_state(streamer_id: str) -> str:
     """Everything a dashboard write could touch for one creator, as comparable text."""
     with db() as conn:
@@ -180,7 +240,8 @@ def creator_state(streamer_id: str) -> str:
 SYNTHETIC_DONATIONS = ("(SELECT d.id FROM public.donations d JOIN public.streamers s ON s.id = d.streamer_id "
                        "WHERE s.streamer_slug LIKE %(slug)s)")
 EVIDENCE_GUARDS = (("payment_integrity_events", "payment_integrity_events_guard"),
-                   ("payment_webhook_events", "payment_webhook_events_guard"))
+                   ("payment_webhook_events", "payment_webhook_events_guard"),
+                   ("payment_recovery_events", "payment_recovery_events_guard"))  # 0053
 
 
 def drop_synthetic_payment_evidence() -> None:
@@ -194,7 +255,9 @@ def drop_synthetic_payment_evidence() -> None:
     with fixture_db() as owner:
         name = owner.execute("SELECT current_database()").fetchone()[0]
         found = owner.execute(f"SELECT EXISTS {synthetic_events} OR EXISTS (SELECT 1 FROM public.payment_integrity_events "
-                              f"WHERE donation_id IN {SYNTHETIC_DONATIONS})", params).fetchone()[0]
+                              f"WHERE donation_id IN {SYNTHETIC_DONATIONS}) OR EXISTS (SELECT 1 FROM "
+                              f"public.payment_recovery_events WHERE donation_id IN {SYNTHETIC_DONATIONS} OR order_id "
+                              f"LIKE %(slug)s)", params).fetchone()[0]
         if not found:
             return
         if name in NEVER_TOUCH or name == "hyperchat_dev":
@@ -203,6 +266,8 @@ def drop_synthetic_payment_evidence() -> None:
         with owner.transaction():
             for table, guard in EVIDENCE_GUARDS:
                 owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {guard}")
+            owner.execute(f"DELETE FROM public.payment_recovery_events WHERE donation_id IN {SYNTHETIC_DONATIONS} "
+                          "OR order_id LIKE %(slug)s", params)  # 0053's audit (RESTRICT on donations)
             owner.execute(f"DELETE FROM public.payment_integrity_events WHERE webhook_event_id IN {synthetic_events} "
                           f"OR donation_id IN {SYNTHETIC_DONATIONS}", params)
             owner.execute(f"DELETE FROM public.payment_webhook_events WHERE id IN {synthetic_events}", params)

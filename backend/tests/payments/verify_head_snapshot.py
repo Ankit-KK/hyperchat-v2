@@ -29,7 +29,9 @@ def canonical(fields: dict) -> dict:
         return {"args": e["args"], "returns": e["returns"], "lanname": e["lanname"], "provolatile": e["provolatile"],
                 "proconfig": list(e["proconfig"]) if e["proconfig"] is not None else None,
                 "strict": bool(e.get("strict", False))}
-    return {
+    usage = sorted(fields.get("schema_usage", RUNTIME_ROLES))
+    extra = {} if usage == sorted(RUNTIME_ROLES) else {"schema_usage": usage}  # 6a-2.13: only where it differs, so
+    return {**extra,  # every earlier head's snapshot stays byte-identical
         "functions": {n: fn(e) for n, e in sorted(fields["functions"].items())},
         "pins": dict(sorted(fields["pins"].items())),
         "triggers": {f"{r}.{t}": [f, timing, level, sorted(ev)]
@@ -61,7 +63,8 @@ def before_fields(mod, head: str) -> dict:
                 "fn_acls": x.fn_acls, "table_acl": {m: x.table_acl(m) for m in mod.TABLE_PRIVILEGES},
                 "read_relations": x.read_relations, "owned_relations": x.owned_relations,
                 "rights_relations": x.rights_relations, "trigger_relations": x.trigger_relations,
-                "no_data_relations": x.no_data, "runtime_rights": x.runtime_rights, "roles": x.roles}
+                "no_data_relations": x.no_data, "runtime_rights": x.runtime_rights, "roles": x.roles,
+                **({"schema_usage": x.schema_usage} if hasattr(x, "schema_usage") else {})}
     fns, pins, triggers = x
     roles = {n: {"login": n != mod.OWNER, "inherit": False if n == mod.MIGRATOR else None} for n in mod.APP_ROLES}
     return {
@@ -116,7 +119,7 @@ def pristine(snap: dict, version: int) -> dict:
            for n, e in fns.items()]
     acl += [{"name": n, "args": fns[n]["args"], "grantee": g, "privilege": "EXECUTE", "grantable": False}
             for n, gs in snap["fn_acls"].items() for g in gs]
-    runtime = RUNTIME_ROLES  # schema USAGE: 0007 RUNTIME and later runtime roles (SCHEMA_ACL_BASELINE)
+    runtime = snap.get("schema_usage", RUNTIME_ROLES)  # schema USAGE: 0007 RUNTIME and later runtime roles; 0053 adds
     return {
         "roles": roles, "members": members, "database_owner": OWNER,
         # 0029 creates payment_integrity_current as a view (a pre-6a-2.12 verifier ignores the kind)

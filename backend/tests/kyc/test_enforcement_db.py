@@ -135,8 +135,9 @@ def block(sid: str) -> str | None:
 def insert_donation(sid: str, conn=None) -> None:
     """A donation insert by the runtime role: the trigger runs the rule for every one."""
     def run(c):
-        c.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr) "
-                  "VALUES (%s, %s, 'D', 5, 'INR', 5)", (sid, "authtest-" + uuid.uuid4().hex[:12]))
+        c.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr, "
+                  "status_token_hash) "
+                  "VALUES (%s, %s, 'D', 5, 'INR', 5, repeat('0', 64))", (sid, "authtest-" + uuid.uuid4().hex[:12]))
     if conn is not None:
         return run(conn)
     with db() as c:

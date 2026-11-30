@@ -55,7 +55,8 @@ def ident(rel: str) -> dict[str, set[str]]:
 def test_every_login_role_has_a_pg_hba_rule_and_connect():
     roles = login_roles()
     assert roles == {"hyperchat_migrator", "hyperchat_app", "hyperchat_worker", "hyperchat_readonly",
-                     "hyperchat_lifecycle", "hyperchat_auth", "hyperchat_stepup"}
+                     "hyperchat_lifecycle", "hyperchat_auth", "hyperchat_stepup",
+                     "hyperchat_payrecovery"}  # 0053: the single-operator payment recovery
     assert hba_roles(read("postgres/pg_hba.conf")) == roles
     for script in (DEPLOY / "postgres/setup_cluster.sh", REPO / ".github/scripts/setup-test-db.sh"):
         grant = re.search(r"GRANT CONNECT ON DATABASE .*? TO ([\w, ]+)", script.read_text()).group(1)
@@ -74,6 +75,8 @@ def test_each_os_user_maps_to_exactly_its_roles(env):
     assert [u for u, roles in maps.items() if "hyperchat_stepup" in roles] == [verifier]  # nobody else, not root
     assert set(maps) == {"root", user, verifier}  # no other OS user can reach the database
     assert "hyperchat_migrator" not in maps[user] and "hyperchat_readonly" not in maps[user]
+    # 0053 (SEC-04, test 16): only root reaches the recovery role; the API and worker OS users never do
+    assert [u for u, roles in maps.items() if "hyperchat_payrecovery" in roles] == ["root"]
     assert set().union(*maps.values()) <= hba_roles(read("postgres/pg_hba.conf"))
     audit = re.search(r'SVC_ROLES="([^"]+)"', read("check_isolation.sh")).group(1)
     assert set(audit.split()) == SVC_ROLES

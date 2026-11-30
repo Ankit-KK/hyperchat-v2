@@ -1,4 +1,6 @@
-"""Stale-payment reconciliation (P5, Step G1): a MANUAL operator command, report-only unless --apply.
+"""Stale-payment reconciliation (P5, Step G1): a MANUAL operator command, report-only. Migration 0053 retired
+--apply: the runtime roles can no longer complete a payment; a verified capture is completed by the operator's audited
+recovery (python -m app.payments.recover), never here.
 
 Selects V2 donations only (PaymentRepository.reconcile_candidates: created by the checkout API, never an imported
 legacy row, never a row of ambiguous provenance) that are `pending` or `failed` and were created between
@@ -6,8 +8,7 @@ max_age and min_age ago, oldest first, at most `limit`. For each one it asks Raz
 (GET /orders/{id}/payments, the call the status poll makes) and classifies the answer:
 
   verified      exactly one captured payment, and it pays exactly this order (order id, captured, exact subunit
-                amount, currency: rules.payment_mismatch). Applied ONLY with --apply, through
-                PaymentRepository.apply (one locked transaction, credit at most once) -> applied | already_paid
+                amount, currency: rules.payment_mismatch). Reported: the operator recovers it
   no_capture    Razorpay answered and no payment is captured (none, created, authorized, failed): untouched
   multiple      more than one captured payment: reported for manual investigation, never applied
   mismatch      a captured payment that is not exactly this order's: reported, never applied
@@ -15,7 +16,7 @@ max_age and min_age ago, oldest first, at most `limit`. For each one it asks Raz
   error         Razorpay failed (auth, not found, 429/5xx, timeout, malformed answer): the run STOPS (fail closed);
                 orders not yet examined stay untouched and are counted
 
-Nothing is ever failed, expired, refunded or deleted here, and report mode never calls apply. Orders outside the
+Nothing is ever completed, failed, expired, refunded or deleted here. Orders outside the
 window, legacy rows, ambiguous rows and candidates beyond the limit are counted, never implied reconciled. The
 report holds order ids, Razorpay payment ids, outcomes and counts only: no donor data, tokens, keys or signatures.
 Exit codes: 0 clean; 1 completed with findings (verified-but-not-applied, multiple, mismatch, inconclusive,
@@ -84,9 +85,9 @@ class Reconciler:
     def request_stop(self, *_):  # SIGINT/SIGTERM: finish the current order, examine no further one
         self.stop_requested = True
 
-    async def run(self, *, apply: bool, min_age_minutes: int = MIN_AGE_MINUTES, max_age_days: int = MAX_AGE_DAYS,
+    async def run(self, *, min_age_minutes: int = MIN_AGE_MINUTES, max_age_days: int = MAX_AGE_DAYS,
                   limit: int = LIMIT, rate_per_second: float = RATE_PER_SECOND) -> Report:
-        report = Report("apply" if apply else "report",
+        report = Report("report",
                         {"min_age_minutes": min_age_minutes, "max_age_days": max_age_days, "limit": limit})
         rows, report.not_examined = await self.repo.reconcile_candidates(min_age_minutes * 60, max_age_days * 86400,
                                                                           limit)
@@ -112,14 +113,6 @@ class Reconciler:
             if outcome in ("multiple", "mismatch"):
                 security_event("payment_reconcile_exception", reason=reason or outcome, order_id=row["order_id"],
                                account=row["account"])
-            if outcome == "verified" and apply:
-                applied = await self.repo.apply(row["id"], "captured", payment_id)
-                entry["result"] = applied.result
-                if applied.result == "already_paid" and applied.paid_with != payment_id:
-                    security_event("payment_duplicate_capture", order_id=row["order_id"], account=row["account"])
-                elif applied.result == "completed":
-                    security_event("payment_reconciled", reason=row["payment_status"], order_id=row["order_id"],
-                                   account=row["account"])
             report.orders.append({k: v for k, v in entry.items() if v is not None})
         remaining = len(rows) - len(report.orders)
         if remaining:
@@ -127,12 +120,12 @@ class Reconciler:
         return report
 
 
-async def run_cli(repo, accounts, client, *, apply: bool, **options) -> Report:
-    """The command's run with SIGINT/SIGTERM turned into a stop between orders (never inside apply)."""
+async def run_cli(repo, accounts, client, **options) -> Report:
+    """The command's run with SIGINT/SIGTERM turned into a stop between orders."""
     reconciler = Reconciler(repo, accounts, client)
     previous = {s: signal.signal(s, reconciler.request_stop) for s in (signal.SIGINT, signal.SIGTERM)}
     try:
-        return await reconciler.run(apply=apply, **options)
+        return await reconciler.run(**options)
     finally:
         for s, handler in previous.items():
             signal.signal(s, handler)

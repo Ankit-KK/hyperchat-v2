@@ -48,7 +48,7 @@ def _creator() -> str:
 
 def _paid(sid: str, amount=100, *, moderation="approved", currency="INR", name="Fan",
           provenance="v2") -> tuple[str, str]:
-    """A donation completed as the payment path does (pending -> success with its payment id, app role). provenance:
+    """A paid donation (pending -> success with its payment id; since 0053 written by the owner). provenance:
     "v2" = as the checkout creates it (payment_account and provider_order_id set, no legacy marker); "imported" = as
     the ETL loads it (legacy marker, no account); "none" / "both" = ambiguous (neither, or both markers)."""
     did = make_donation(sid, amount, payment="pending", moderation="pending", name=name, currency=currency)
@@ -58,7 +58,7 @@ def _paid(sid: str, amount=100, *, moderation="approved", currency="INR", name="
                                        "order_TESTacct" + secrets.token_hex(5) if provenance in ("v2", "both") else None,
                                        "authtest_donations" if provenance in ("imported", "both") else None, did))
     pid = "pay_TESTacct" + secrets.token_hex(5)
-    with db() as conn:
+    with fixture_db() as conn:  # 0053: the API role can no longer mark a donation paid; fixture as the owner
         conn.execute("UPDATE public.donations SET payment_status = 'success', provider_payment_id = %s, "
                      "moderation_status = %s WHERE id = %s", (pid, moderation, did))
     return did, pid
@@ -66,14 +66,17 @@ def _paid(sid: str, amount=100, *, moderation="approved", currency="INR", name="
 
 def _evidence(did: str | None, pid: str, kind: str, ref: str, status: str, amount: int = 10000, *,
               currency="INR", deducted=None, match="payment", at: int = 0, phase="chargeback") -> None:
-    """One recorded evidence event (as record_integrity writes it, hyperchat_app); `at` orders same-rank states."""
+    """One recorded evidence event (the receive definer's row shape, written by the owner as a fixture); `at` orders
+    same-rank states."""
     event_type = {"processed": "refund.processed", "failed": "refund.failed", "pending": "refund.created",
                   "lost": "payment.dispute.lost", "won": "payment.dispute.won", "open": "payment.dispute.created",
                   "closed": "payment.dispute.closed"}[status]
-    with db() as conn:
+    with fixture_db() as conn:  # 0053: only the receive definer writes evidence for the API; fixture as the owner
         wid = conn.execute(
             "INSERT INTO public.payment_webhook_events (event_id, event_type, account, provider_payment_id, donation_id, "
-            "outcome, received_at) VALUES (%s, %s, 'primary', %s, %s, 'integrity_recorded', now()) RETURNING id",
+            "outcome, received_at, body_sha256, signed_account) VALUES (%s, %s, 'primary', %s, %s, "
+            "'integrity_recorded', now(), sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'primary') "
+            "RETURNING id",
             ("authtest-acct-" + secrets.token_hex(6), event_type, pid, did)).fetchone()[0]
         conn.execute(
             "INSERT INTO public.payment_integrity_events (webhook_event_id, donation_id, match_type, account, kind, "

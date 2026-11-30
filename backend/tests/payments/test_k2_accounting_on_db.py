@@ -1,8 +1,10 @@
 """PAY-15 K2 with accounting ON (amendment B stage A6k-CI; OD-13 Alternative 1; OD-14 CI venue).
 
-The dispute webhook labels its evidence with two separate lookups (integrity_target: by payment id, then by order)
-and records it in its own transaction (record_integrity); the capture webhook completes the donation in one
-transaction (apply). K2 r3 (package 6b16958f) inferred from the code, without execution, that with accounting on
+Migration 0053: both webhooks now run through ONE database call each (public.razorpay_webhook_receive), which takes
+lock order L-1 (the accounting state, then the donation FOR UPDATE) before it labels and records the evidence or
+completes the capture. The K2 interleaving between two lookups (former S3 / S4) can therefore no longer exist: the
+labelling and the record are one locked statement. S1 and S2 still force both commit orders. Before 0053 the dispute
+webhook labelled its evidence with two separate lookups and recorded it in its own transaction. K2 r3 (package 6b16958f) inferred from the code, without execution, that with accounting on
 no interleaving can mis-apply money: attribution is by donation_id + provider_payment_id at evaluation time, never by
 the stored match_type (OD-13 Alternative 1: the label is provenance; ('order', True) is a legitimate stored value),
 and both transactions serialise on the donation row. These tests check that inference on PostgreSQL:
@@ -20,7 +22,6 @@ yet: out of scope here. Schedules are forced with asyncio events around the repo
 production code changes); a schedule that did not occur fails the test (never a pass)."""
 
 import asyncio
-import contextvars
 import secrets
 import time
 from decimal import Decimal
@@ -47,8 +48,7 @@ DEDUCTED = 7000                  # paise; the donation is ₹100 (10000 paise)
 ITERATIONS = 20                  # repeated unforced rounds
 ROUND_SECONDS = 120              # the repeated variant stops early once this budget is spent
 WAIT = 15                        # seconds a forced schedule may wait for its other side before failing
-LABEL_OF = {"S1": ("order", False), "S2": ("payment", True), "S3": ("order", True), "S4": ("order", False)}
-_in_target = contextvars.ContextVar("k2_in_integrity_target", default=False)
+LABEL_OF = {"S1": ("order", False), "S2": ("payment", True)}
 
 
 class ScheduleNotMet(AssertionError):
@@ -56,10 +56,10 @@ class ScheduleNotMet(AssertionError):
 
 
 def _instrument(repo, schedule: str, log: list):
-    """Wrap the repository methods of the app under test so the two webhooks interleave as `schedule` says."""
+    """Wrap PaymentRepository.receive so the two webhooks commit in the order `schedule` says (S1: the dispute first,
+    S2: the capture first)."""
     cap_done, d_done = asyncio.Event(), asyncio.Event()
-    apply_, target_, record_, by_order_ = repo.apply, repo.integrity_target, repo.record_integrity, \
-        repo.by_provider_order
+    receive_ = repo.receive
 
     async def wait(event, what):
         try:
@@ -67,41 +67,18 @@ def _instrument(repo, schedule: str, log: list):
         except TimeoutError:
             raise ScheduleNotMet(f"{schedule}: {what} never happened") from None
 
-    async def apply(*a, **kw):
-        if schedule == "S1":
+    async def receive(body, *a, **kw):
+        capture = b'"payment.captured"' in body
+        if capture and schedule == "S1":
             await wait(d_done, "the dispute commit")
-        result = await apply_(*a, **kw)
-        log.append("C committed")
-        cap_done.set()
-        return result
-
-    async def integrity_target(*a, **kw):
-        if schedule == "S2":
+        if not capture and schedule == "S2":
             await wait(cap_done, "the capture commit")
-        token = _in_target.set(True)
-        try:
-            log.append("D L1")
-            return await target_(*a, **kw)
-        finally:
-            _in_target.reset(token)
-
-    async def by_provider_order(*a, **kw):
-        if _in_target.get():
-            if schedule == "S3":
-                await wait(cap_done, "the capture commit between L1 and L2")
-            log.append("D L2")
-        return await by_order_(*a, **kw)
-
-    async def record_integrity(*a, **kw):
-        if schedule == "S4":
-            await wait(cap_done, "the capture commit after the label")
-        result = await record_(*a, **kw)
-        log.append("D committed")
-        d_done.set()
+        result = await receive_(body, *a, **kw)
+        log.append("C committed" if capture else "D committed")
+        (cap_done if capture else d_done).set()
         return result
 
-    repo.apply, repo.integrity_target, repo.record_integrity, repo.by_provider_order = \
-        apply, integrity_target, record_integrity, by_provider_order
+    repo.receive = receive
 
 
 def _post_all(client, requests, schedule: str | None = None, log: list | None = None):
@@ -199,10 +176,7 @@ def _check_race(client, schedule, *, mode):
     log: list = []
     d, c = _post_all(client, [dispute, capture], schedule, log)
 
-    expected_log = {"S1": ["D L1", "D L2", "D committed", "C committed"],
-                    "S2": ["C committed", "D L1"],  # L1 hits after the capture: no order lookup, then the record
-                    "S3": ["D L1", "C committed", "D L2", "D committed"],
-                    "S4": ["D L1", "D L2", "C committed", "D committed"]}[schedule]
+    expected_log = {"S1": ["D committed", "C committed"], "S2": ["C committed", "D committed"]}[schedule]
     assert [e for e in log if e in expected_log] == expected_log, ("schedule not met", schedule, log)
     assert c.json() == {"status": "completed"}
     assert d.json()["status"] in ("integrity_recorded", "integrity_mismatch")
@@ -218,7 +192,7 @@ def _check_race(client, schedule, *, mode):
     return sid, did, state, reversal_rows[0], dispute
 
 
-@pytest.mark.parametrize("schedule", ["S1", "S2", "S3", "S4"])
+@pytest.mark.parametrize("schedule", ["S1", "S2"])
 def test_k2_lost_dispute_racing_the_capture_applies_exactly_once_in_mode_apply(client, schedule):
     """R-1 / R-2, mode apply: the lost dispute's deduction is applied exactly once whatever the commit order."""
     sid, did, state, row, _ = _check_race(client, schedule, mode="apply")
@@ -234,7 +208,7 @@ def test_k2_lost_dispute_racing_the_capture_applies_exactly_once_in_mode_apply(c
     assert totals(sid) == [("Ravi", Decimal("130.00"), 2)]                # the other ₹100 + this ₹100 − ₹70
 
 
-@pytest.mark.parametrize("schedule", ["S1", "S2", "S3", "S4"])
+@pytest.mark.parametrize("schedule", ["S1", "S2"])
 def test_k2_lost_dispute_racing_the_capture_is_held_exactly_once_in_mode_hold(client, schedule):
     """R-1 / R-2, mode hold (S6A-D3 refunds-only): the lost dispute is held, never deducted, whatever the order."""
     sid, did, state, row, _ = _check_race(client, schedule, mode="hold")
@@ -244,8 +218,8 @@ def test_k2_lost_dispute_racing_the_capture_is_held_exactly_once_in_mode_hold(cl
 
 
 def test_k2_a_duplicate_of_the_racing_dispute_changes_nothing(client):
-    """R-4: after the K2 interleaving (S3), the same dispute delivery again is a duplicate; state and ledger hold."""
-    sid, did, state, _, dispute = _check_race(client, "S3", mode="apply")
+    """R-4: after the race (S2), the same dispute delivery again is a duplicate; state and ledger hold."""
+    sid, did, state, _, dispute = _check_race(client, "S2", mode="apply")
     before = (_state(did), _ledger(did), totals(sid))
     (again,) = _post_all(client, [dispute])
     assert again.json() == {"status": "duplicate"}

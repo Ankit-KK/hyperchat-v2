@@ -18,6 +18,41 @@ cookies) and answer `Cache-Control: no-store`.
 | POST | `/api/v1/public/donations/{order_id}/confirm` | trusted, required | 10 (`payment:confirm`) |
 | POST | `/api/v1/webhooks/razorpay` | none (server to server) | none |
 
+## 0. Payment authenticity (migration 0053, owner 2026-11-29: SEC-02, SEC-04, SEC-07, SEC-08)
+A donation becomes **paid** in exactly two ways:
+- **A signed webhook, verified inside PostgreSQL.** `public.razorpay_webhook_receive` (SECURITY DEFINER, EXECUTE
+  `hyperchat_app` only) checks the HMAC over the exact raw body with the database-held secret (0052's
+  `razorpay_webhook_signer`; `payment_webhook_secrets` is owner-only), then deduplicates, classifies the event from
+  signed fields, locks (L-1) and completes or records it, with the event's `body_sha256` and `signed_account`.
+- **The single-operator recovery** (§6a): `public.payment_recover_captured`, EXECUTE `hyperchat_payrecovery` only
+  (root-mapped, no memberships).
+
+The runtime roles can no longer do it themselves. `donations_authenticity_guard` (BEFORE INSERT / UPDATE / DELETE,
+keyed on `current_user`) refuses, for every runtime role:
+- a donation inserted as anything but `pending` with no payment id, or with a NULL or malformed status-token hash;
+- an UPDATE to `success`;
+- any change of `provider_payment_id`;
+- any change of `status_token_hash`, to NULL included;
+- the DELETE of a paid donation.
+
+`hyperchat_app` has only SELECT on the evidence tables. Confirm and the status poll **only report**: they never write.
+
+**Donor states** (register §F; `rules.donor_state` / `DONOR_COPY`). Status and confirm answer
+`{"order_id", "payment_status", "amount", "currency", "state", "message", "can_retry"}`:
+
+| state | when | `can_retry` |
+|---|---|---|
+| `pending` | not paid, and no captured or authorized payment seen (or no lookup this time) | false |
+| `processing` | a valid checkout signature, or Razorpay lists a captured / authorized payment | false |
+| `delayed` | `processing` and the order is over 2 minutes old | false |
+| `recovery` | `processing` and the order is over 15 minutes old (the overdue threshold) | false |
+| `uncertain` | the lookup failed, or a `failed` donation not looked up this time | false |
+| `unsuccessful` | `failed` **and** Razorpay lists no captured or authorized payment | **true** |
+| `confirmed` | `payment_status = success` (the database alone) | false |
+
+The copy never promises a refund or a timeline, and never claims "not charged" or "safe". `unsuccessful` and
+`recovery` use the owner's exact wording. A new payment is offered only in `unsuccessful`.
+
 ## 1. Checkout
 Request (unknown fields are refused, e.g. `media_type`, `is_hyperemote`, `upload_token`):
 ```json
@@ -90,15 +125,14 @@ stored, and there is no `upload_token` (D5: uploads use Phase 6 grants).
 Header `X-Status-Token: <token from checkout>`. The token is only read from this header, never from the URL.
 It is compared in constant time against the stored hash and is never logged.
 - **Same 404 for every refusal**: an unknown order, a missing or wrong token, and legacy rows without a token (D4) all get the same `{"error": "Order not found"}`.
-- **Response**: `{"order_id", "payment_status": "pending" | "success" | "failed", "amount", "currency"}`.
-- **Unpaid orders**: while not paid, the API asks Razorpay for the order's payments, at most once per 5 s per order (`rate_limits` row `order:<id>` / `payment:poll`), using the account the order was created on. A captured payment that pays exactly this order completes the donation (section 5).
+- **Response**: `{"order_id", "payment_status": "pending" | "success" | "failed", "amount", "currency", "state", "message", "can_retry"}` (§0).
+- **Unpaid orders**: while not paid, the API asks Razorpay for the order's payments, at most once per 5 s per order (`rate_limits` row `order:<id>` / `payment:poll`), using the account the order was created on. What it lists only decides the donor `state` (§0). **Since 0053 the poll never completes or fails a donation.**
 
 ## 3. Confirm: `POST /api/v1/public/donations/{order_id}/confirm`
 Header `X-Status-Token`; body = Razorpay Checkout's handler result:
 `{"razorpay_payment_id": "pay_…", "razorpay_signature": "<hex>"}`.
 1. **Signature**: HMAC-SHA256(key secret, `"<razorpay order id>|<payment id>"`), compared with `hmac.compare_digest`. It is checked in **every** state, an already-paid order included (S-1). A mismatch gives 400 `Invalid payment signature` plus a `payment_confirm_rejected` security event, and nothing else happens. If the order's account has no key secret configured, the answer is 503 (also for a paid order: nothing can be verified). An **already-paid** order with a valid signature answers 200 with the stored status, with no Razorpay call and no write (a repeat, or a confirm after the webhook won).
-2. **Fetch**: the payment is fetched from Razorpay server-side. `created`/`authorized` keep the order `pending` (the page keeps polling). `failed` fails the order. `captured` must pay exactly this order.
-3. **Complete**: section 5. A Razorpay error gives 502, so the page can retry.
+2. **Report only (0053)**: a valid signature answers the stored status with state `processing` (or `confirmed` once paid). There is no Razorpay call and no write: only the signed webhook completes the donation.
 
 ## 4. Webhook: `POST /api/v1/webhooks/razorpay`
 Configure in the Razorpay dashboard (test mode for development):
@@ -106,11 +140,13 @@ Configure in the Razorpay dashboard (test mode for development):
 - **Events**: `payment.captured`, `payment.failed`; for integrity evidence (section 7) also `payment.dispute.created`,
   `.under_review`, `.action_required`, `.won`, `.lost`, `.closed`, `refund.created`, `refund.processed`, `refund.failed`
   (subscribing is an owner action in the Razorpay dashboard).
-- **Secret**: `HYPERCHAT_RAZORPAY_<ACCOUNT>_WEBHOOK_SECRET`.
+- **Secret**: the database's `payment_webhook_secrets` (migration 0052, provisioned by the owner with
+  `database/etl/razorpay_webhook_secret.py`). With no secret configured the route answers **503** (never 401), so
+  Razorpay retries. `HYPERCHAT_RAZORPAY_<ACCOUNT>_WEBHOOK_SECRET` is read only by the off-by-default shadow comparison.
 
 Processing:
 1. **Body size**: the raw body is capped at 64 KiB (413) before anything else.
-2. **Signature**: `X-Razorpay-Signature` is checked against every configured account's webhook secret (HMAC-SHA256 over the raw bytes, constant time). No match gives 401, and nothing is parsed or stored.
+2. **Signature**: `X-Razorpay-Signature` is checked in the database (0052's signer: every configured slot, digests compared). No match gives 401, and nothing is parsed or stored.
 3. **Parse**: JSON is parsed only after a valid signature; malformed gives 400.
 4. **Idempotency**: by `X-Razorpay-Event-Id` (or the SHA-256 of the body if absent). An already processed event gives 200 `{"status": "duplicate"}`.
 5. **Dispute and refund events**: recorded as integrity evidence only (section 7).
@@ -131,12 +167,15 @@ donation and the outcome:
 - **Integrity evidence (section 7)**: `integrity_recorded`, `integrity_unknown_payment`, `integrity_mismatch`.
 
 Since migration 0029 the log is **append-only for every role**:
-- `hyperchat_app` may SELECT and INSERT; `hyperchat_worker` has no access.
+- `hyperchat_app` may SELECT only, since 0053 (its INSERT is revoked: only the receive definer writes events and
+  evidence, every new row with its `body_sha256` and `signed_account`); `hyperchat_worker` has no access.
 - A guard trigger refuses UPDATE and DELETE, and TRUNCATE (direct or cascaded) while the table holds rows.
 - `donation_id` is `ON DELETE RESTRICT`: a donation with webhook evidence can't be deleted.
 
-## 5. Completion: one transaction for webhook, confirm and polling
-`PaymentRepository.apply` locks the donation row (`FOR UPDATE`), then:
+## 5. Completion: the receive definer (0053), one transaction with the API's follow-ups
+`PaymentRepository.receive` calls `public.razorpay_webhook_receive`, which takes the accounting state FOR SHARE and
+locks the donation row (`FOR UPDATE`), then applies this table to the SIGNED body. The API's `fetch_payment` cross-check
+(`app_check`) can only turn a capture into a mismatch, never into success:
 
 | current \ outcome | captured | failed / verified mismatch |
 |---|---|---|
@@ -161,18 +200,19 @@ When a donation is paid:
     dashboard and bot approval; application code never writes `streamer_donator_totals`).
 - **If held**: the donation stays `pending` for moderation; the total is credited when a moderator approves it (Phase 5).
 
-For a webhook the event row is inserted in the same transaction. A concurrent delivery of the same event
-waits on the lock and then rolls back as `duplicate`, and a racing confirm or poll sees `success`. A donation is
-completed and credited at most once.
+The event row is inserted by the definer in the same call. In the same transaction the API writes the realtime
+events, the jobs and PAY-15's accounting settle, and the captured-without-donation alert. A concurrent delivery of the
+same event, or of the same signed body, waits on the lock and is undone as `duplicate`. A donation is completed and
+credited at most once.
 
 **Duplicate capture (G3):**
-- When a webhook, confirm or poll brings a captured payment for an order that is **already paid with another payment**, the answer and the state are unchanged (`already_paid`, no credit).
+- When a signed webhook brings a captured payment for an order that is **already paid with another payment**, the answer and the state are unchanged (`already_paid`, no credit).
 - The case is logged as the security event `payment_duplicate_capture` (order id and account name only), for manual investigation: possibly a second charge.
 - The stored payment id is read under the row lock, so two paths racing with the **same** payment never trigger it.
 - Refunds are manual (no refund flow yet).
 
 ## 6. Reconciliation (Step G1): `python -m app.cli payment-reconcile`
-**A manual operator command. No timer runs it** (owner decisions D-G1 to D-G7, 2026-10-28). It completes donations whose capture never arrived through the webhook, confirm or poll paths (lost webhook, donor closed the page). It is **report-only** unless `--apply` **and** `--confirm-database <name of the connected database>` are both given.
+**A manual operator command. No timer runs it** (owner decisions D-G1 to D-G7, 2026-10-28). It **reports** donations whose capture never arrived as a signed webhook (lost webhook, donor closed the page). **Since migration 0053 it is report-only**: `--apply` is refused (exit 2). A verified capture is completed with the recovery CLI (§6a).
 
 **What it selects:**
 - **V2 donations only:** `payment_account` set (the checkout writes it) **and** no `legacy_source_table` (the import writes that, and never `payment_account`). Rows with neither or both markers are *ambiguous provenance*: never selected, counted as a finding.
@@ -183,7 +223,7 @@ completed and credited at most once.
 
 **How it verifies each order:**
 - With the order's **own** account keys, it calls `GET /orders/{id}/payments`, the call the status poll makes. Nothing from a client is used.
-- **`verified`:** exactly one captured payment that pays exactly this order (order id, `captured`, exact subunit amount, currency). With `--apply`, the existing completion transaction (§5) applies it, giving `completed`, or `already_paid` if another path won.
+- **`verified`:** exactly one captured payment that pays exactly this order (order id, `captured`, exact subunit amount, currency). Reported: check the webhook delivery log, resend it from the Razorpay dashboard, and only then recover (§6a).
 - **`no_capture`:** none, `created`, `authorized`, `failed` or `refunded`. Nothing changes; an order is never failed or expired here.
 - **`multiple`** (more than one capture) and **`mismatch`:** reported and logged (`payment_reconcile_exception`), never applied, never refunded.
 - **`inconclusive`:** the account is not configured here. Reported.
@@ -194,12 +234,45 @@ completed and credited at most once.
 - JSON on stdout. With `--report-file PATH`, also a **new** file with mode 0600 (refused if the file exists).
 - It holds the mode, window, outcome counts, and what was **not** examined: `too_recent`, `too_old`, `legacy_excluded`, `ambiguous_provenance`, `beyond_limit`, `stopped_before`. Per order: order id, state, outcome, Razorpay payment id, reason, number of attempts and result.
 - No donor data, tokens, keys or signatures.
-- Each applied completion is also logged as `payment_reconciled`.
 
 **Exit codes:**
 - `0`: clean.
 - `1`: completed with findings (verified-but-not-applied, multiple, mismatch, inconclusive, ambiguous provenance).
 - `2`: stopped (a Razorpay error or an interruption) or refused.
+
+## 6a. Single-operator recovery (migration 0053, SEC-04): `python -B -m app.payments.recover`
+Run as root with the release venv: `--env-file /etc/hyperchat/api.env --order <our order id> --operator <label>
+--reason "<why>"`.
+
+1. The tool reads the donation as `hyperchat_readonly`.
+2. With the order's own account key it makes the three lookups of design §8.1: `GET /orders/{id}`,
+   `GET /orders/{id}/payments` (exactly one captured payment, else it stops) and `GET /payments/{id}`. It keeps the
+   SHA-256 of each raw response, never the bodies.
+3. It asks for the order id typed out.
+4. Above the provisional Rs 5,000 it needs a reason of 100+ characters and the amount typed exactly as stored
+   (`6000.00 INR`). This is a single-operator enhanced review: there is **no second label, and dual control is never
+   claimed**.
+5. It calls `payment_recover_captured` as `hyperchat_payrecovery`.
+
+The database re-checks everything under the row lock. It refuses unless:
+- the donation is a V2 checkout, pending or failed, and at least 15 minutes old;
+- no signed completion and no integrity evidence exists for it;
+- the three answers agree with each other and with the donation (account, order, single capture, status, subunit
+  amount, currency);
+- the payment id completes no other donation;
+- fewer than 10 recoveries were made in the last hour.
+
+Every attempt writes an immutable `payment_recovery_events` row, a refusal included.
+
+A success writes the payment (moderation from the creator's switches plus the ban hold; no `!vaani` on this path) and
+its follow-ups (realtime `new-donation`, `moderator_notify`, and goal, leaderboard and `donation_audio` when
+auto-approved). It also writes one `payment_recovered` operator alert, the off-host Discord record: `warning`, or
+`critical` above the threshold. The credit event's actor is `hyperchat_payrecovery`.
+
+Exit codes:
+- `0`: recovered or already paid;
+- `1`: refused by the database;
+- `2`: stopped in the tool, with nothing written.
 
 ## 7. Dispute and provider-refund evidence (C1, migration 0029)
 **Record only.** Provider-initiated disputes (chargebacks) and refunds made at Razorpay are stored as evidence.

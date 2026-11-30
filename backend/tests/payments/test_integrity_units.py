@@ -1,8 +1,6 @@
-"""C1 payment integrity evidence: parsing and the recording decision, without a database (app.payments.integrity)."""
+"""C1 payment integrity evidence: parsing and consistency, without a database (app.payments.integrity)."""
 
-import asyncio
 import json
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -113,68 +111,13 @@ def test_consistency(evidence_kw, donation, expected):
     assert integrity.consistent(_parse("payment.dispute.created", **evidence_kw), donation) is expected
 
 
-@dataclass
-class FakeRepo:
-    target: tuple
-    recorded: list
-    events: list
-    duplicate: bool = False
-
-    async def integrity_target(self, payment_id, order_id):
-        return self.target
-
-    async def record_integrity(self, event, outcome, evidence, donation_id, match_type, ok):
-        if self.duplicate:
-            return False
-        self.recorded.append((event.account, outcome, donation_id, match_type, ok))
-        return True
-
-    async def record_event(self, event, outcome, donation_id=None):
-        self.events.append((outcome, donation_id))
-        return not self.duplicate
-
-
-@dataclass(frozen=True)
-class Event:
-    account: str = "primary"
-
-
-def _record(target, signed_by=("primary",), duplicate=False, event="payment.dispute.lost", **kw):
-    repo = FakeRepo(target, [], [], duplicate)
-    outcome = asyncio.run(integrity.record(repo, Event(), _parse(event, **kw) if event else None, list(signed_by)))
-    return outcome, repo
-
-
-def test_a_payment_match_is_recorded_against_its_donation():
-    outcome, repo = _record((DONATION, "payment"))
-    assert outcome == "integrity_recorded" and repo.recorded == [("primary", "integrity_recorded", "d1", "payment", True)]
-
-
-def test_another_accounts_donation_is_refused_and_never_stored_as_evidence():
-    outcome, repo = _record(({**DONATION, "account": "secondary"}, "payment"))
-    assert outcome == "account_mismatch" and repo.recorded == [] and repo.events == [("account_mismatch", "d1")]
-    outcome, repo = _record(({**DONATION, "account": None}, "order"))  # a creator without an account
-    assert outcome == "account_mismatch" and repo.recorded == []
-
-
-def test_unknown_payments_are_recorded_under_the_signing_account_only():
-    outcome, repo = _record((None, "none"))
-    assert outcome == "integrity_unknown_payment" and repo.recorded == [("primary", outcome, None, "none", True)]
-
-
-def test_order_only_matches_and_mismatches_keep_their_labels():
-    assert _record((DONATION, "order"))[1].recorded == [("primary", "integrity_recorded", "d1", "order", True)]
-    outcome, repo = _record((DONATION, "payment"), currency="USD")
-    assert outcome == "integrity_mismatch" and repo.recorded[0][4] is False
-
-
-def test_duplicates_and_unusable_events():
-    assert _record((DONATION, "payment"), duplicate=True)[0] == "duplicate"
-    outcome, repo = _record((DONATION, "payment"), event=None)
-    assert outcome == "no_order" and repo.events == [("no_order", None)] and repo.recorded == []
+# integrity.record (the Python writer) is gone since migration 0053: public.razorpay_webhook_receive labels and records
+# the evidence (database/tests/test_migrations.py test_0053_signed_refund_evidence_is_written_by_the_definer and the
+# integrity DB suites run it). parse and consistent above stay its Python reference.
 
 
 # ── PAY-15 stage 5b (D9): the payment's refunded-amount snapshot ───────────────
+
 
 @pytest.mark.parametrize("event", ["refund.processed", "refund.created", "payment.dispute.lost", "payment.dispute.created"])
 def test_a_valid_snapshot_is_captured_from_refund_and_dispute_events(event):

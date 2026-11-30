@@ -23,6 +23,7 @@ from app.jobs.queue import JobQueue, enqueue
 from app.jobs.retry import Backoff, Done, Retryable
 from app.jobs.runner import Worker
 from app.payments.repository import PaymentRepository
+from tests.integration import webhook_complete
 from app.storage.memory import InMemoryObjectStore, StoredObject
 from tests.integration import (
     DOMAIN,
@@ -280,7 +281,7 @@ def test_payment_auto_approval_enqueues_atomically_and_the_worker_speaks(clean):
     # an unpaid order (same amount, donor and message as paid_donation), completed through the Phase 7 repository
     did = make_donation(sid, Decimal("100"), payment="pending", moderation="pending", name="Ravi",
                         message=SECRET_MESSAGE)
-    applied = run(PaymentRepository(factory()).apply(did, "captured", "pay_TESTp8" + secrets.token_hex(4)))
+    applied = webhook_complete(factory(), did)
     # Phase 11 also enqueues the moderator notification in the same transaction (tests/bots).
     audio_jobs = [j for j in jobs(did) if j[3] == "donation_audio"]
     assert applied.auto_approved and audio_jobs == [("queued", 0, None, "donation_audio")]
@@ -303,7 +304,7 @@ def test_approval_rolls_back_when_the_enqueue_fails(clean, monkeypatch):
         raise psycopg.errors.CheckViolation("injected")
     monkeypatch.setattr("app.payments.repository.enqueue", broken)
     with pytest.raises(psycopg.Error):
-        run(PaymentRepository(factory()).apply(did, "captured", "pay_TESTp8" + secrets.token_hex(4)))
+        webhook_complete(factory(), did)
     with db() as conn:  # neither the payment nor the approval was committed
         assert conn.execute("SELECT payment_status, moderation_status FROM public.donations WHERE id = %s",
                             (did,)).fetchone() == ("pending", "pending")
