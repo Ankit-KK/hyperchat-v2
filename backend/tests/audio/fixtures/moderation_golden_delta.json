@@ -80,7 +80,7 @@
     false,
     "CRITICAL",
     "racial",
-    "rac.nword.1"
+    "rac.nword.26"
    ],
    "reason": "rule_id"
   },
@@ -91,7 +91,7 @@
     false,
     "CRITICAL",
     "racial",
-    "rac.nword.8"
+    "rac.nword.27"
    ],
    "reason": "rule_id"
   },
@@ -136,17 +136,6 @@
     "CRITICAL",
     "racial",
     "rac.slur.2"
-   ],
-   "reason": "compound"
-  },
-  {
-   "case": 448,
-   "decision": [
-    false,
-    false,
-    "CRITICAL",
-    "racial",
-    "rac.slur.4"
    ],
    "reason": "compound"
   },
@@ -685,7 +674,7 @@
     false,
     "HIGH_RISK",
     "caste",
-    "cst.slur.0"
+    "cst.slur.1"
    ],
    "reason": "compound"
   },
@@ -1708,7 +1697,7 @@
     false,
     "CRITICAL",
     "sexual_violence",
-    "sv.rape.18"
+    "sv.rape.19"
    ],
    "reason": "compound"
   },

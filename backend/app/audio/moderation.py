@@ -394,7 +394,7 @@ def _analyze(n: Normalized, targets: set, c: Compiled, fuzzy: bool = True) -> li
             add((sq.id, sq.category, sq.severity))
             continue
         hit = next(((e.id, e.category, e.severity) for e, c2, c1 in c.substr
-                    if _inside(t, c2) or (len(c1) >= COMPOUND_ANYWHERE and c1 in t1)),
+                    if _inside(t, c2)),  # never on the repeat-collapsed word: "trapping" is not a compound
                    None)
         if hit:
             add(hit)
