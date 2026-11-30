@@ -3,7 +3,8 @@
 fixtures/moderation_golden.json was produced by running the LEGACY TypeScript engine (mod-1.1.0+dict-1.2.0)
 over every string literal of its own test file plus generated variants of every dictionary entry (leet,
 spacing, dots, repeats, embedding, phrases, allowlist words, context rules, invalid inputs). Each case stores
-the legacy decision and normalised tokens; the Python port must reproduce all of them.
+the legacy decision and normalised tokens; the Python port must reproduce all of them, except the reviewed
+mod-2.0.0 changes in fixtures/moderation_golden_delta.json (each with its reason).
 """
 
 import json
@@ -15,11 +16,13 @@ from app.audio import moderation as m
 
 GOLDEN = json.loads((Path(__file__).parent / "fixtures" / "moderation_golden.json").read_text(encoding="utf-8"))
 CASES = GOLDEN["cases"]
+DELTA = json.loads((Path(__file__).parent / "fixtures" / "moderation_golden_delta.json").read_text(encoding="utf-8"))
+CHANGED = {c["case"]: c for c in DELTA["changes"]}
 
 
-def test_versions_match_the_legacy_engine():
-    assert GOLDEN["moderation_version"] == m.MODERATION_VERSION == "mod-1.1.0+dict-1.2.0"
-    assert m.NORMALIZATION_VERSION == "norm-1.0.0"
+def test_versions():
+    assert GOLDEN["moderation_version"] == "mod-1.1.0+dict-1.2.0"  # the legacy engine that produced the fixture
+    assert (m.MODERATION_VERSION, m.NORMALIZATION_VERSION) == ("mod-2.0.0+dict-1.3.0", "norm-1.1.0")
     assert len(CASES) > 2500 and sum(1 for c in CASES if not c[3]) > 1000  # blocked and allowed both covered
 
 
@@ -27,11 +30,21 @@ def _ids(case):
     return f"{case[0]!r}|{case[1]!r}"[:60]
 
 
-@pytest.mark.parametrize("case", CASES, ids=[_ids(c) for c in CASES])
-def test_decision_parity_with_legacy(case):
-    name, content, streamer, allowed, invalid, severity, category, rule_id, _, _ = case
+@pytest.mark.parametrize("index", range(len(CASES)), ids=[_ids(c) for c in CASES])
+def test_decision_parity_with_legacy(index):
+    name, content, streamer, allowed, invalid, severity, category, rule_id, _, _ = CASES[index]
     d = m.moderate_for_tts(name, content, streamer)
-    assert (d.allowed, d.invalid, d.severity, d.category, d.rule_id) == (allowed, invalid, severity, category, rule_id)
+    expected = CHANGED[index]["decision"] if index in CHANGED else [allowed, invalid, severity, category, rule_id]
+    assert [d.allowed, d.invalid, d.severity, d.category, d.rule_id] == expected
+
+
+def test_golden_changes_are_reviewed():
+    assert set(c["reason"] for c in DELTA["changes"]) <= set(DELTA["reasons"])
+    for c in DELTA["changes"]:
+        name, content, streamer, allowed, invalid, severity, category, rule_id, _, _ = CASES[c["case"]]
+        assert c["decision"] != [allowed, invalid, severity, category, rule_id]
+        if c["decision"][0] and not allowed:  # never blocked -> allowed, except the lone-letter kkk false match
+            assert c["reason"] == "lone_k" and rule_id == "hate.term.5"
 
 
 def test_normalization_parity_with_legacy():

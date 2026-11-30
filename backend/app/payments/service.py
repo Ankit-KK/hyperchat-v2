@@ -22,6 +22,8 @@ from decimal import Decimal
 
 import psycopg
 
+from app.audio.moderation import moderate_for_tts
+from app.audio.text import decode_html_entities
 from app.core.errors import ApiError
 from app.payments import integrity, rules
 from app.payments.accounts import HEALTH_TTL_SECONDS, AccountHealth, PaymentAccounts
@@ -48,6 +50,7 @@ log = logging.getLogger("hyperchat.payments")
 ON_HOLD = "Payments for this creator are on hold"
 UNAVAILABLE = "Payment provider unavailable. Please try again."
 NOT_FOUND = "Order not found"
+CONTENT_REFUSED = "This message can't be sent. Please change it and try again."  # never says which word or field
 INELIGIBLE = "HC001"  # SQLSTATE of the donations insert trigger (migration 0020): creator not eligible
 RATE_RULES = {  # per client IP: (bucket, limit, window seconds)
     "checkout": ("payment:checkout", 10, 60),
@@ -116,6 +119,8 @@ class PaymentService:
         if limit is not None and message and len(message) > limit:
             raise rules.bad_request(f"Message exceeds {limit} character limit for this donation amount",
                                     "message_too_long")
+        prompt = rules.sanitize(body.ai_prompt, limit=5000) if kind.startswith("ai_") else None
+        self._refuse_offensive(creator, name, message or prompt)
         attachment = await self._attachment(creator, kind, body, amount_inr, name)
 
         settings = await self.repo.payment_settings(creator["id"])
@@ -156,6 +161,23 @@ class PaymentService:
         return {"order_id": order_id, "razorpay_order_id": order.id, "razorpay_key_id": account.key_id,
                 "amount": float(amount), "amount_subunits": order.amount, "currency": currency,
                 "status_token": token}
+
+    @staticmethod
+    def _refuse_offensive(creator: dict, name: str, text: str | None) -> None:
+        """Owner 2026-11-30 (option A): the word filter runs on what the overlay would show, before any order or
+        donation row exists, so no money is taken for a message that would be hidden. The donor name, the message
+        (or AI prompt) and both together; a block or a filter failure is the same neutral 422 (fails closed). The
+        security event carries a reason code only: never the text, the name, the field or the matched rule."""
+        streamer = creator.get("streamer_name") or creator["streamer_slug"]
+        name, text = decode_html_entities(name), decode_html_entities(text) if text else None
+        checks = [(name, None)] + ([(None, text), (name, text)] if text else [])
+        for donor, content in checks:
+            decision = moderate_for_tts(donor, content, streamer, streamer_in_text=False)
+            if not decision.allowed:
+                failed = decision.invalid or decision.category == "engine_error"
+                security_event("payment_rejected", reason="content_check_failed" if failed else "content_blocked",
+                               streamer_slug=creator["streamer_slug"])
+                raise ApiError(422, CONTENT_REFUSED, "content_refused")
 
     async def _attachment(self, creator: dict, kind: str, body: CheckoutRequest, amount_inr: Decimal,
                           donor: str) -> dict:

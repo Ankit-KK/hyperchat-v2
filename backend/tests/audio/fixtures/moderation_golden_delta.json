@@ -1,0 +1,2475 @@
+{
+ "_about": "Reviewed changes of the legacy golden decisions under mod-2.0.0 (PR: checkout moderation). Every other case must still match moderation_golden.json exactly.",
+ "reasons": {
+  "compound": "term inside a longer word: the term is now flagged substring (5+ letters) or compound edge (4 letters)",
+  "spelled": "spelled out letter by letter: the joined view now checks every blocking term and blocking phrase",
+  "lone_k": "legacy matched a lone letter k (or x) against kkk (xxx); single letters no longer match a squeezed term",
+  "rule_id": "still blocked; a more specific term now matches first"
+ },
+ "changes": [
+  {
+   "case": 183,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 329,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.nword.17"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 416,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.0"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 424,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.0"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 432,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.2"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 440,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.3"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 448,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.4"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 456,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.5"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 463,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.6"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 471,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.7"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 479,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.8"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 487,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.8"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 495,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.10"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 503,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.10"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 511,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.12"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 519,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.13"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 527,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.14"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 535,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.15"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 543,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.16"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 551,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.17"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 559,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.18"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 567,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.19"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 575,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.20"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 583,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.21"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 591,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.22"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 599,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.23"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 603,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.0"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 604,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.0"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 606,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.0"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 611,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.1"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 612,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.1"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 614,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "racial",
+    "rac.slur.0"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 618,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.2"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 619,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.2"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 621,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.2"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 626,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.3"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 627,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.3"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 629,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.3"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 634,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.4"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 635,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.4"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 637,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.4"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 642,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.5"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 643,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.5"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 645,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.5"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 650,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.6"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 651,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.6"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 653,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.5"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 658,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.7"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 659,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.7"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 666,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.8"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 667,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.8"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 669,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.8"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 674,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.9"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 675,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "ethnic",
+    "eth.slur.9"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 684,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "caste",
+    "cst.slur.0"
+   ],
+   "reason": "rule_id"
+  },
+  {
+   "case": 692,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "caste",
+    "cst.slur.0"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 699,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "caste",
+    "cst.slur.2"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 707,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "caste",
+    "cst.slur.3"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 715,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "caste",
+    "cst.slur.4"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 720,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "caste",
+    "cst.slur.5"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 721,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "caste",
+    "cst.slur.5"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 728,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "caste",
+    "cst.slur.6"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 729,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "caste",
+    "cst.slur.6"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 739,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "caste",
+    "cst.slur.0"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 761,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.0"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 762,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.0"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 764,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.0"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 769,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.1"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 770,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.1"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 772,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.1"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 777,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.2"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 778,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.2"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 780,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.2"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 785,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.3"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 786,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.3"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 788,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.3"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 793,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.4"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 794,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.4"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 796,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.4"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 801,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.5"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 802,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.5"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 804,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.5"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 809,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.6"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 810,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.6"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 812,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.6"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 817,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.7"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 818,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.7"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 825,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.8"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 826,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.8"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 833,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.10"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 834,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.10"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 841,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.11"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 842,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.11"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 844,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.11"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 849,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.12"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 850,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.12"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 852,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.12"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 857,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.13"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 858,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.13"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 860,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.12"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 865,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.14"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 866,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.14"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 868,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.14"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 871,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.15"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 872,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.15"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 877,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.16"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 878,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "religious",
+    "rel.slur.16"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 901,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 902,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 909,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 910,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 917,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 918,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 925,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 926,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1092,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1093,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1116,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1117,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1124,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1125,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1276,
+   "decision": [
+    false,
+    false,
+    "HIGH_RISK",
+    "caste",
+    "cst.slur.4"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1313,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1314,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1320,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1321,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1418,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1419,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1497,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1498,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1521,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1522,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 1632,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.1"
+   ],
+   "reason": "rule_id"
+  },
+  {
+   "case": 1640,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.2"
+   ],
+   "reason": "rule_id"
+  },
+  {
+   "case": 1648,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.3"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1655,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.4"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1663,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.4"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1671,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.6"
+   ],
+   "reason": "rule_id"
+  },
+  {
+   "case": 1678,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.7"
+   ],
+   "reason": "rule_id"
+  },
+  {
+   "case": 1686,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.8"
+   ],
+   "reason": "rule_id"
+  },
+  {
+   "case": 1694,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.9"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1702,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.10"
+   ],
+   "reason": "rule_id"
+  },
+  {
+   "case": 1725,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.12"
+   ],
+   "reason": "rule_id"
+  },
+  {
+   "case": 1733,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.12"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1741,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.12"
+   ],
+   "reason": "rule_id"
+  },
+  {
+   "case": 1748,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.16"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1756,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.1"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1763,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.18"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1771,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.18"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1779,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.20"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1787,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.21"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1795,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.22"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1800,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.23"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1801,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.23"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1808,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.24"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1809,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "sexual_violence",
+    "sv.rape.24"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1829,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.0"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1837,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.1"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1845,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.2"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1852,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.3"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1860,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.4"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1868,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.5"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1876,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.6"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1884,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.7"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1889,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.8"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1890,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.8"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1900,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.9"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1908,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.10"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1913,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.11"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1914,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.11"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1924,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "child_safety",
+    "cs.term.12"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 1935,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "threats",
+    "thr.term.1"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1936,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "threats",
+    "thr.term.1"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1943,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "threats",
+    "thr.term.2"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1944,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "threats",
+    "thr.term.2"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1950,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "hate",
+    "hate.term.0"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1951,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "hate",
+    "hate.term.0"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1958,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "hate",
+    "hate.term.1"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1959,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "hate",
+    "hate.term.1"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1971,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "hate",
+    "hate.term.3"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1972,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "hate",
+    "hate.term.3"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1979,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "hate",
+    "hate.term.4"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1980,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "hate",
+    "hate.term.4"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1994,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "hate",
+    "hate.term.6"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 1995,
+   "decision": [
+    false,
+    false,
+    "CRITICAL",
+    "hate",
+    "hate.term.6"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2058,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2059,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2090,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2091,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2106,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2107,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2114,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2115,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2122,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2123,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2130,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2131,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2146,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2147,
+   "decision": [
+    true,
+    false,
+    "SAFE",
+    null,
+    null
+   ],
+   "reason": "lone_k"
+  },
+  {
+   "case": 2159,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.0"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2160,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.0"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2162,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.0"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 2167,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.1"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2168,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.1"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2170,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.0"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 2174,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.2"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2175,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.2"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2177,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.2"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 2182,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.3"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2183,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.3"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2190,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.4"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2191,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.4"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2193,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.4"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 2198,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.5"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2199,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.5"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2201,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.5"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 2206,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.6"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2207,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.6"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2209,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.6"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 2214,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.7"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2215,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.7"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2217,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.7"
+   ],
+   "reason": "compound"
+  },
+  {
+   "case": 2220,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.8"
+   ],
+   "reason": "spelled"
+  },
+  {
+   "case": 2221,
+   "decision": [
+    false,
+    false,
+    "MEDIUM_RISK",
+    "hate",
+    "har.slur.8"
+   ],
+   "reason": "spelled"
+  }
+ ]
+}
