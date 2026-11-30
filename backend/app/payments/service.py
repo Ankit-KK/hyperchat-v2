@@ -89,12 +89,15 @@ def moderation_hint(facts: dict, creators: frozenset[str]) -> dict:
 class PaymentService:
     def __init__(self, *, public: PublicService, repo: PaymentRepository, accounts: PaymentAccounts,
                  client: RazorpayClient, health: AccountHealth, library: HypersoundLibrary,
-                 store: ObjectStore | None, limiter, alerts, now_ms=None, db_shadow: bool = False) -> None:
+                 store: ObjectStore | None, limiter, alerts, now_ms=None, db_shadow: bool = False,
+                 launch_gate=None) -> None:
         self.public, self.repo, self.accounts, self.client, self.health = public, repo, accounts, client, health
         self.alerts = alerts  # app.alerts.Alerts: the shadow comparison's divergence alerts (0053: the definer writes refund alerts)
         self.library, self.store, self.limiter = library, store, limiter
         self._now_ms = now_ms or (lambda: int(time.time() * 1000))
         self.db_shadow = db_shadow  # migration 0052 shadow comparison (app.payments.shadow); off by default
+        # migration 0054 (test 41): production only, app.launch_gate.checkout_readiness; None elsewhere
+        self.launch_gate = launch_gate
 
     async def check_rate(self, action: str, client_ip: str | None) -> None:
         bucket, limit, window = RATE_RULES[action]
@@ -138,6 +141,9 @@ class PaymentService:
         if not settings["order_prefix"]:  # never expected since migration 0049; the payout system could not match it
             security_event("payment_on_hold", reason="order_prefix_missing", streamer_slug=creator["streamer_slug"])
             raise ApiError(503, ON_HOLD, "payments_on_hold")
+        if self.launch_gate is not None and not (await self.launch_gate())[0]:  # 0054 / SEC-06 not in place
+            security_event("payment_on_hold", reason="checkout_not_ready", streamer_slug=creator["streamer_slug"])
+            raise ApiError(503, ON_HOLD, "checkout_not_ready")
         order_id = rules.new_order_id(settings["order_prefix"], self._now_ms())
         try:
             order = await self.client.create_order(account, amount=rules.subunits(amount), currency=currency,

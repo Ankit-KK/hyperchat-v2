@@ -158,6 +158,22 @@ class RazorpayClient:
             raise RazorpayError("not_found")
         return parse_payment(await self._request(account, "GET", f"/payments/{payment_id}"))
 
+    async def captured_payments(self, account: RazorpayAccount, from_ts: int, to_ts: int, *, page_size: int = 100,
+                                max_pages: int = 20) -> list[Payment]:
+        """GET /payments created in [from_ts, to_ts] (epoch seconds), page by page (count/skip) until a short page;
+        only the captured ones. Read-only (SEC-06 monitor, app.paymonitor). More than max_pages full pages raises
+        RazorpayError("page_cap"): the window is never silently cut."""
+        captured: list[Payment] = []
+        for page in range(max_pages):
+            items = (await self._request(account, "GET", "/payments", params={
+                "from": from_ts, "to": to_ts, "count": page_size, "skip": page * page_size})).get("items")
+            if not isinstance(items, list):
+                raise RazorpayError("bad_response")
+            captured += [p for p in map(parse_payment, items) if p.status == "captured"]
+            if len(items) < page_size:
+                return captured
+        raise RazorpayError("page_cap")
+
     async def probe(self, account: RazorpayAccount) -> str:
         """Credential health (legacy probeRazorpayCredentials): "ok", "invalid_key" or "network_error"."""
         try:

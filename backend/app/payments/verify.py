@@ -33,7 +33,7 @@ from psycopg.rows import dict_row
 from app.payments import accounting, figures
 from app.public.pricing import EXCHANGE_RATES_TO_INR
 
-VERIFIER_VERSION = "6a-2.13"
+VERIFIER_VERSION = "6a-2.14"
 EXPECTED_HEAD = "0034"  # the base the I10 pins below describe; EXPECTED_HEADS is derived from HEAD_DELTAS
 MIN_SERVER = 150000
 READONLY_ROLE = "hyperchat_readonly"
@@ -1216,15 +1216,18 @@ FN_ACL_BASELINE = {
 #   roles           {name: {"login": bool, "inherit": bool}}: an application role from this head on. roles.sql is
 #                   cluster-wide, so it may exist earlier: then it is checked (attributes, edges, rights: it must hold
 #                   nothing below its head), and only its absence from this head on is flagged.
+#   column_acls     {rel: frozenset((column, grantee, privilege))}: the exact column-level ACL entries of a scoped
+#                   relation (I6, N12); replaces that relation's entries (0034: none, COLUMN_ACL_BASELINE)
 # Catalog queries read the union over all heads (the newest head's expectations); rows of a relation or an adopted
 # function not yet in the database head's scope are ignored, so a later head's object is "expected absent".
 _SCOPE_ARGS = "p_scope jsonb, p_created timestamp with time zone, p_command text, p_donation uuid"
+COLUMN_ACL_BASELINE = frozenset()  # I6: no column-level grant targets the scoped tables at 0034 (N12: column_acls)
 OWNER_ONLY = "owner-only"  # table_acls: no non-owner entry; a bare {} is refused (never read as "no entry")
 RUNTIME_RIGHTS = {t: frozenset({("hyperchat_app", "INSERT")}) for t in APPEND_ONLY_EVIDENCE}  # 0034: app INSERT only
 # login as roles.sql creates it; inherit None = not compared (roles.sql makes only the migrator NOINHERIT)
 ROLE_EXPECT = {n: {"login": n != OWNER, "inherit": False if n == MIGRATOR else None} for n in APP_ROLES}
 DELTA_KEYS = ("functions", "pins", "triggers", "configs", "definers", "fn_acls", "relations", "adopted", "table_acls",
-              "runtime_rights", "roles", "schema_usage")
+              "runtime_rights", "roles", "schema_usage", "column_acls")
 
 
 def _delta(why: str, **keys) -> dict:
@@ -1236,6 +1239,18 @@ def _delta(why: str, **keys) -> dict:
 def no_payment_delta(why: str) -> dict:
     """A registered head that adds or replaces nothing I10 verifies (why: the migration and why it is out of scope)."""
     return _delta("no payment-object delta: " + why)
+
+
+# 0054 (P5): the state columns the runtime roles may UPDATE, the monitor's donations columns, the new definers
+_P5_RUNTIME = ("hyperchat_app", "hyperchat_worker")
+_P5_OUTBOX_STATE = ("status", "attempts", "available_at", "locked_by", "locked_until", "published_at", "last_error")
+_P5_JOB_STATE = ("status", "attempts", "available_at", "locked_by", "locked_until", "started_at", "completed_at",
+                 "last_error", "result")
+_P5_MONITOR_COLUMNS = ("id", "provider_order_id", "provider_payment_id", "payment_status", "payment_account",
+                       "legacy_source_table", "created_at")
+_P5_DEFINERS = ("realtime_emit", "job_enqueue", "system_alert_record", "system_alert_claim", "system_alert_delivered",
+                "realtime_outbox_purge", "jobs_purge", "donation_audio_replay", "payment_monitor_alert",
+                "payment_monitor_heartbeat", "payment_launch_readiness")
 
 
 def _with_pg_temp(name: str) -> tuple:
@@ -1371,6 +1386,86 @@ HEAD_DELTAS = {
         roles={"hyperchat_payrecovery": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_payrecovery"}),
     ),
+    "0054": _delta(
+        "payment authenticity P5 (SEC-03 launch gate, SEC-06 monitor; design P0 §4.3): realtime_outbox, jobs and "
+        "system_alerts become scoped (catalog only): no runtime INSERT or DELETE, the state columns by column grant, "
+        "the state guards; their SECURITY DEFINER writers, the alert delivery and monitor definers and the readiness "
+        "check; donations_audio_guard on donations; the monitor's column SELECT on donations",
+        functions={
+            "realtime_outbox_state_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+            "jobs_state_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+            "donations_audio_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+            "realtime_emit": _fn("p_streamer uuid, p_event text, p_subject uuid, p_facts jsonb", "boolean", "plpgsql",
+                                 _SPT_ONLY),
+            "job_enqueue": _fn("p_kind text, p_dedupe_key text, p_payload jsonb, p_delay_seconds double precision",
+                               "uuid", "plpgsql", _SPT_ONLY),
+            "system_alert_record": _fn("p_kind text, p_source text, p_code text, p_context jsonb", "uuid", "plpgsql",
+                                       _SPT_ONLY),
+            "system_alert_claim": _fn("p_max integer, p_base_seconds double precision", "jsonb", "sql",
+                                      _SPT_ONLY),
+            "system_alert_delivered": _fn("p_id uuid, p_outcome text, p_reason text", "text", "plpgsql", _SPT_ONLY),
+            "realtime_outbox_purge": _fn("p_dry_run boolean", "bigint", "plpgsql", _SPT_ONLY),
+            "jobs_purge": _fn("p_dry_run boolean", "bigint", "plpgsql", _SPT_ONLY),
+            "donation_audio_replay": _fn("p_streamer uuid, p_donation uuid, p_actor_user uuid, p_actor_label text",
+                                         "text", "plpgsql", _SPT_ONLY),
+            "payment_monitor_alert": _fn("p_order_id text, p_payment_id text, p_account text", "uuid", "plpgsql",
+                                         _SPT_ONLY),
+            "payment_monitor_heartbeat": _fn("p_ok boolean, p_checked integer, p_alerted integer, p_error text",
+                                             "bigint", "plpgsql", _SPT_ONLY),
+            "payment_launch_readiness": _fn("", "jsonb", "plpgsql", _SPT_ONLY),
+            "system_alert_rearm": _fn("p_alert uuid, p_operator text, p_reason text", "uuid", "plpgsql", _SPT_ONLY)},
+        pins={"realtime_outbox_state_guard": "f38605d7a38bcde8e7d52d12886a8813",
+              "jobs_state_guard": "47aa96a979db69720d9f3041d500c0c2",
+              "donations_audio_guard": "4c2ce484129530171b6021d430528cd3",
+              "realtime_emit": "03e08368bf4b78672e5e6db8087640b7",
+              "job_enqueue": "817344ea0f8a4195c34455cfaf8ced9f",
+              "system_alert_record": "a4c636b45ea8d0808c8c5fd1b9ba4035",
+              "system_alert_claim": "15acd646c27410ff8518f48c4c718de4",
+              "system_alert_delivered": "a2ecef356cb454d07555d761bb4c0459",
+              "realtime_outbox_purge": "e622a8adc91405976fad7b518ffc729d",
+              "jobs_purge": "85abf547af619f5ba004d2ab58614b5b",
+              "donation_audio_replay": "e81609626e8ff018d956da48b93bcd9c",
+              "payment_monitor_alert": "de88116266e0b32279970f8a00118dfe",
+              "payment_monitor_heartbeat": "dd70b2098ce65fce2adfd85ebbd22e78",
+              "payment_launch_readiness": "635a411292d7a5cb68de8b4ddde4a99f",
+              "system_alert_rearm": "2ae5cf22980b847609859d2b4261baba"},
+        triggers={("realtime_outbox", "realtime_outbox_set_updated_at"):
+                  ("set_updated_at", "BEFORE", "ROW", frozenset({"UPDATE"})),
+                  ("realtime_outbox", "realtime_outbox_state_guard"):
+                  ("realtime_outbox_state_guard", "BEFORE", "ROW", frozenset({"UPDATE"})),
+                  ("jobs", "jobs_set_updated_at"): ("set_updated_at", "BEFORE", "ROW", frozenset({"UPDATE"})),
+                  ("jobs", "jobs_state_guard"): ("jobs_state_guard", "BEFORE", "ROW", frozenset({"UPDATE"})),
+                  ("donations", "donations_audio_guard"):
+                  ("donations_audio_guard", "BEFORE", "ROW", frozenset({"UPDATE"}))},
+        definers=frozenset(_P5_DEFINERS),
+        fn_acls={**{n: frozenset() for n in ("realtime_outbox_state_guard", "jobs_state_guard",
+                                             "donations_audio_guard", "system_alert_rearm")},
+                 **{n: frozenset(_P5_RUNTIME) for n in ("realtime_emit", "job_enqueue", "system_alert_record",
+                                                        "realtime_outbox_purge", "jobs_purge",
+                                                        "donation_audio_replay")},
+                 "system_alert_claim": frozenset({"hyperchat_alertdelivery"}),
+                 "system_alert_delivered": frozenset({"hyperchat_alertdelivery"}),
+                 "payment_monitor_alert": frozenset({"hyperchat_paymonitor"}),
+                 "payment_monitor_heartbeat": frozenset({"hyperchat_paymonitor"}),
+                 "payment_launch_readiness": frozenset({"hyperchat_app", "hyperchat_readonly"})},
+        # catalog only: the verifier has no reason to read these rows (P0 §4.3)
+        relations={r: {"data": False} for r in ("realtime_outbox", "jobs", "system_alerts", "payment_monitor_runs")},
+        table_acls={**{r: {"hyperchat_app": ("SELECT",), "hyperchat_worker": ("SELECT",),
+                           "hyperchat_readonly": ("SELECT",)} for r in ("realtime_outbox", "jobs", "system_alerts")},
+                    "payment_monitor_runs": {"hyperchat_readonly": ("SELECT",)},
+                    # unchanged (0054 adds a column grant only): stated because the text names donations
+                    "donations": {"hyperchat_app": ("SELECT", "INSERT", "UPDATE", "DELETE"),
+                                  "hyperchat_worker": ("SELECT", "INSERT", "UPDATE", "DELETE"),
+                                  "hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={r: frozenset() for r in ("realtime_outbox", "jobs", "system_alerts", "payment_monitor_runs")},
+        roles={"hyperchat_paymonitor": {"login": True, "inherit": False},
+               "hyperchat_alertdelivery": {"login": True, "inherit": False}},
+        column_acls={
+            "realtime_outbox": frozenset((c, g, "UPDATE") for c in _P5_OUTBOX_STATE for g in _P5_RUNTIME),
+            "jobs": frozenset((c, g, "UPDATE") for c in _P5_JOB_STATE for g in _P5_RUNTIME),
+            "donations": frozenset((c, "hyperchat_paymonitor", "SELECT") for c in _P5_MONITOR_COLUMNS)},
+        schema_usage=frozenset({"hyperchat_paymonitor", "hyperchat_alertdelivery"}),
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
@@ -1406,6 +1501,10 @@ def _check_registry(deltas: dict) -> None:
             assert all(isinstance(x, bool) for x in a.values()), (h, name)
         roles |= set(d["roles"])
         assert isinstance(d["schema_usage"], frozenset) and d["schema_usage"] <= roles - {OWNER, MIGRATOR}, h
+        for rel, entries in d["column_acls"].items():  # N12: (column, grantee, privilege), never the owner
+            assert rel in rights and isinstance(entries, frozenset) and all(
+                isinstance(e, tuple) and len(e) == 3 and all(isinstance(x, str) and x for x in e)
+                and e[1] != OWNER and e[2] in ("SELECT", "INSERT", "UPDATE", "REFERENCES") for e in entries), (h, rel)
 
 
 _check_registry(HEAD_DELTAS)
@@ -1429,6 +1528,7 @@ class Expectations:
     roles: dict              # name -> {"login": bool, "inherit": bool | None}
     adopted: frozenset
     schema_usage: frozenset = frozenset(RUNTIME_ROLES)  # I2: the roles holding USAGE on public (0007: the runtime roles)
+    column_acl: frozenset = frozenset()  # I6 (N12): {(rel, column, grantee, privilege)}; 0034: COLUMN_ACL_BASELINE
 
     @property
     def owned_relations(self) -> tuple:
@@ -1455,6 +1555,9 @@ def head_expectations(head: str) -> Expectations:
     no_data, runtime, adopted = set(), dict(RUNTIME_RIGHTS), set()
     roles = {n: dict(a) for n, a in ROLE_EXPECT.items()}
     usage = frozenset(RUNTIME_ROLES)
+    columns = {}  # rel -> {(column, grantee, privilege)}: COLUMN_ACL_BASELINE (empty at 0034) folded per relation
+    for rel, col, g, p in COLUMN_ACL_BASELINE:
+        columns.setdefault(rel, set()).add((col, g, p))
     for h, d in HEAD_DELTAS.items():
         fns |= d["functions"]
         pins |= d["pins"]
@@ -1476,9 +1579,11 @@ def head_expectations(head: str) -> Expectations:
         runtime |= d["runtime_rights"]
         roles |= {n: dict(a) for n, a in d["roles"].items()}
         usage |= d["schema_usage"]
+        columns |= {rel: set(entries) for rel, entries in d["column_acls"].items()}
         if h == head:
             return Expectations(h, fns, pins, triggers, definers, fn_acls, grants, tuple(read), tuple(rights),
-                                tuple(trig), frozenset(no_data), runtime, roles, frozenset(adopted), usage)
+                                tuple(trig), frozenset(no_data), runtime, roles, frozenset(adopted), usage,
+                                frozenset((rel, *e) for rel, es in columns.items() for e in es))
     raise KeyError(head)
 
 
@@ -1509,7 +1614,7 @@ TABLE_ACL_BASELINE = {  # version-keyed: V-1, the owner's MAINTAIN rows exist on
                      | {(rel, g, p) for rel in RIGHTS_RELS for g, ps in _TABLE_GRANTS[rel].items() for p in ps})
     for major, privs in TABLE_PRIVILEGES.items()
 }
-COLUMN_ACL_BASELINE = frozenset()  # I6: no column-level grant targets the scoped tables at 0034
+# COLUMN_ACL_BASELINE (I6) is defined with OWNER_ONLY above: head_expectations folds it (N12)
 SCHEMA_PRIVILEGES = ("USAGE", "CREATE")
 COLUMN_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "REFERENCES")
 # I9 (V-2) is the existing allowed-edge rule: PG15 rolinherit false; PG16+ inherit_option false, set_option true.
@@ -1697,8 +1802,8 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
         if rel == "donations":
             if not (role in DONATION_WRITERS and priv in ("INSERT", "UPDATE")):  # writer columns: owner item 6
                 flag("table", rel, f"donations_column_write:{priv}:{col}:{shown(role)}")
-        elif (role, priv) not in hx.runtime_rights.get(rel, ()):
-            flag("table", rel, f"column_{priv.lower()}_granted:{col}:{shown(role)}")
+        elif (role, priv) not in hx.runtime_rights.get(rel, ()) and (rel, col, role, priv) not in hx.column_acl:
+            flag("table", rel, f"column_{priv.lower()}_granted:{col}:{shown(role)}")  # N12: the head's column grants
 
     fns = defaultdict(list)
     for f in each(cat["functions"]):
@@ -1811,7 +1916,7 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
         got = acl_entries(cat["column_acl"], lambda r: (r.get("rel"), r.get("col")), COLUMN_PRIVILEGES,
                           lambda r: f"column {r.get('rel')}.{r.get('col')}")
         base = defaultdict(set)
-        for rel, col, g, p in each(COLUMN_ACL_BASELINE):
+        for rel, col, g, p in each(sort(hx.column_acl)):  # N12: head-aware (0054: column UPDATE grants)
             base[(rel, col)].add((g, p))
         for rel, col in each(sort(set(got) | set(base))):
             if rel in hx.rights_relations:

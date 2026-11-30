@@ -5,6 +5,7 @@ decisions (mocked queue and Pusher transport)."""
 import asyncio
 import json
 import logging
+import pathlib
 import random
 import uuid
 from datetime import UTC, datetime
@@ -31,37 +32,42 @@ DONOR, MESSAGE = "Ravi Donor", "a very private donor message 9q"
 
 class Cursor:
     def __init__(self) -> None:
-        self.calls, self.rowcount = [], 1
+        self.calls = []
 
     async def execute(self, sql, params=None):
         self.calls.append((sql, params))
+
+    async def fetchone(self):
+        return (True,)
 
 
 def emitted(coro_factory):
     cur = Cursor()
     asyncio.run(coro_factory(cur))
-    return [(p[2], p[5]) for _, p in cur.calls], cur  # (event, coalesce_key)
+    return [p[1] for _, p in cur.calls], cur  # the events, in order
 
 
-# ── emit ────────────────────────────────────────────────────────────────────
+# ── emit (migration 0054: one call of the database writer realtime_emit per event) ──────────────────────
 
 def test_emit_writes_ids_and_codes_with_the_callers_cursor():
     cur = Cursor()
-    asyncio.run(outbox.emit(cur, SID, "donation-updated", subject_id=DID,
-                            facts={"action": "approve", "previous_status": "pending"}))
+    assert asyncio.run(outbox.emit(cur, SID, "donation-updated", subject_id=DID,
+                                   facts={"action": "approve", "previous_status": "pending"})) is True
     ((sql, params),) = cur.calls
-    assert "INSERT INTO public.realtime_outbox" in sql and "ON CONFLICT (coalesce_key) WHERE status = 'pending'" in sql
-    assert params[:4] == (SID, "dashboard", "donation-updated", DID) and params[5] is None
-    assert params[4].obj == {"action": "approve", "previous_status": "pending"}
+    assert sql == "SELECT public.realtime_emit(%s, %s, %s, %s)"
+    assert params[:3] == (SID, "donation-updated", DID)
+    assert params[3].obj == {"action": "approve", "previous_status": "pending"}
 
 
-@pytest.mark.parametrize("event, key", [("goal-progress", f"goal-progress:{SID}"),
-                                        ("leaderboard-updated", f"leaderboard-updated:{SID}"),
-                                        ("settings-updated", f"settings-updated:{SID}"),
-                                        ("new-donation", None), ("audio-ready", None)])
-def test_only_state_events_coalesce(event, key):
-    (written,), _ = emitted(lambda cur: outbox.emit(cur, SID, event, subject_id=DID))
-    assert written == (event, key)
+def test_the_database_writer_has_the_outbox_s_events_channels_and_codes():
+    """0054's allow-list is this module's: one changed without the other fails here."""
+    import importlib.util
+    path = pathlib.Path(__file__).resolve().parents[3] / "database/migrations/versions/0054_launch_hardening.py"
+    spec = importlib.util.spec_from_file_location("m0054", path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.EVENT_CHANNELS == outbox.EVENT_CHANNELS and set(m.COALESCED) == outbox.COALESCED
+    assert set(m.FACT_KEYS) == outbox.FACT_KEYS and m.OUTBOX_MAX_ATTEMPTS == outbox.MAX_ATTEMPTS
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -89,21 +95,19 @@ def test_emit_refuses_anything_but_known_events_ids_and_codes(kwargs):
 ])
 def test_settings_changes_map_to_events(changed, events):
     written, _ = emitted(lambda cur: outbox.emit_settings_changed(cur, SID, changed))
-    assert [e for e, _ in written] == events
+    assert written == events
 
 
 def test_totals_change_emits_goal_and_leaderboard():
     written, _ = emitted(lambda cur: outbox.emit_totals_changed(cur, SID))
-    assert [e for e, _ in written] == ["goal-progress", "leaderboard-updated"]
+    assert written == ["goal-progress", "leaderboard-updated"]
 
 
-def test_audio_ready_is_conditional_on_the_donation_state():
+def test_audio_ready_takes_the_creator_from_the_donation():
     cur = Cursor()
     asyncio.run(outbox.emit_audio_ready(cur, DID))
     ((sql, params),) = cur.calls
-    assert "payment_status = 'success'" in sql and "moderation_status IN ('approved', 'auto_approved')" in sql
-    assert "tts_audio_url IS NOT NULL OR d.voice_message_url IS NOT NULL OR d.hypersound_url IS NOT NULL" in sql
-    assert params[1] == DID
+    assert sql == "SELECT public.realtime_emit(%s, %s, %s, %s)" and params[:3] == (None, "audio-ready", DID)
     with pytest.raises(ValueError):
         asyncio.run(outbox.emit_audio_ready(Cursor(), "x"))
 

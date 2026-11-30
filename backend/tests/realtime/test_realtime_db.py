@@ -83,7 +83,7 @@ def clean(env):
 @pytest.fixture
 def only(strict_scratch_db, env):
     """Queue/publisher tests claim whatever is pending: scratch database only, outbox emptied first."""
-    with db() as conn:
+    with fixture_db() as conn:  # migration 0054: no runtime role deletes outbox rows
         conn.execute("DELETE FROM public.realtime_outbox")
     yield
 
@@ -133,7 +133,7 @@ def test_duplicate_webhook_rolls_the_events_back(clean):
     first, did = pending_payment(sid), pending_payment(sid)
     event_id = "authtest-evt-" + secrets.token_hex(4)
     assert webhook_complete(factory(), first, event_id=event_id).result == "completed"
-    with db() as conn:
+    with fixture_db() as conn:  # 0054: no runtime role deletes outbox rows
         conn.execute("DELETE FROM public.realtime_outbox WHERE streamer_id = %s", (sid,))
     assert webhook_complete(factory(), did, event_id=event_id).result == "duplicate"
     assert events(sid) == []
@@ -184,7 +184,7 @@ def test_settings_events_and_coalescing(clean):
     run(repo.update_settings(sid, {"brand_color": "#445566", "goal_name": "Mic"}))
     run(repo.update_settings(sid, {"brand_color": "#445566"}))  # no change: no UPDATE, no event
     assert events(sid) == ["settings-updated", "goal-progress"]  # the second brand change coalesced
-    with db() as conn:  # once the first is no longer pending, a new change gets its own row
+    with fixture_db() as conn:  # once the first is no longer pending, a new change gets its own row
         conn.execute("UPDATE public.realtime_outbox SET status = 'published' WHERE streamer_id = %s", (sid,))
     run(repo.update_settings(sid, {"brand_color": "#778899"}))
     assert events(sid) == ["settings-updated", "goal-progress", "settings-updated"]
@@ -244,11 +244,15 @@ def test_emit_rolls_back_with_its_transaction(clean):
 # ── the queue ───────────────────────────────────────────────────────────────
 
 def emit_rows(sid, *names):
-    async def go():
-        async with factory()() as conn, conn.transaction(), conn.cursor() as cur:
-            for name in names:
-                await outbox.emit(cur, sid, name, subject_id=None if name in outbox.COALESCED else str(uuid.uuid4()))
-    run(go())
+    """Queue fixtures: raw pending rows, written by the owner (migration 0054's realtime_emit would refuse a donation
+    event without a paid donation; what it writes is tested above and in test_realtime_hardening_0054_db)."""
+    with fixture_db() as conn:
+        for name in names:
+            coalesced = name in outbox.COALESCED
+            conn.execute("INSERT INTO public.realtime_outbox (streamer_id, channel, event, subject_id, coalesce_key, "
+                         "max_attempts) VALUES (%s, %s, %s, %s, %s, %s)",
+                         (sid, outbox.EVENT_CHANNELS[name], name, None if coalesced else str(uuid.uuid4()),
+                          f"{name}:{sid}" if coalesced else None, outbox.MAX_ATTEMPTS))
 
 
 def test_per_creator_fifo_and_one_row_per_creator_per_claim(only):
@@ -283,7 +287,7 @@ def test_expired_lease_is_reclaimed_and_the_old_worker_fenced_out(only):
     emit_rows(sid, "new-donation")
     q = OutboxQueue(factory(), lease_seconds=1)
     (old,) = run(q.claim("w1", 5))
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.realtime_outbox SET locked_until = now() - interval '1 second' WHERE id = %s",
                      (old.id,))
     (new,) = run(q.claim("w2", 5))
@@ -302,11 +306,11 @@ def test_retry_release_expire_and_skip(only):
     (e,) = run(q.claim("w1", 5))
     assert run(q.retry(e, 30, "pusher_server_error"))
     assert run(q.claim("w1", 5)) == []  # not due yet (and it blocks the creator's later rows)
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("UPDATE public.realtime_outbox SET available_at = now() WHERE id = %s", (e.id,))
     (e,) = run(q.claim("w1", 5))
     assert e.attempts == 2 and run(q.release(e))
-    with db() as conn:
+    with fixture_db() as conn:
         assert conn.execute("SELECT status, attempts FROM public.realtime_outbox WHERE id = %s",
                             (e.id,)).fetchone() == ("pending", 1)
         conn.execute("UPDATE public.realtime_outbox SET created_at = now() - interval '2 minutes' WHERE id = %s", (e.id,))
@@ -319,7 +323,7 @@ def test_retry_release_expire_and_skip(only):
 def test_constraints(clean):
     sid = make_streamer("authtest-p9-ck")
     ins = "INSERT INTO public.realtime_outbox (streamer_id, channel, event, facts, status, locked_by) VALUES (%s, %s, %s, %s, %s, %s)"
-    with db() as conn:
+    with fixture_db() as conn:  # the CHECKs bind the owner too
         for bad in (("overlay", "new-donation", "{}", "pending", None), ("dashboard", "stats-update", "{}", "pending", None),
                     ("dashboard", "new-donation", "[]", "pending", None),
                     ("dashboard", "new-donation", json.dumps({"x": "y" * 600}), "pending", None),
@@ -332,7 +336,7 @@ def test_constraints(clean):
 def test_cleanup_keeps_open_rows_and_recent_finished_rows(only):
     sid = make_streamer("authtest-p9-clean")
     emit_rows(sid, "new-donation", "donation-updated", "settings-updated")
-    with db() as conn:
+    with fixture_db() as conn:
         ids = [r[0] for r in conn.execute("SELECT id FROM public.realtime_outbox WHERE streamer_id = %s ORDER BY id",
                                           (sid,))]
         conn.execute("UPDATE public.realtime_outbox SET status = 'published', created_at = now() - interval '8 days' "

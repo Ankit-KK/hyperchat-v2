@@ -16,7 +16,9 @@ BEGIN
       ('hyperchat_lifecycle', true),
       ('hyperchat_auth',     true),
       ('hyperchat_stepup',   true),
-      ('hyperchat_payrecovery', true)) AS t(name, can_login)
+      ('hyperchat_payrecovery', true),
+      ('hyperchat_paymonitor', true),
+      ('hyperchat_alertdelivery', true)) AS t(name, can_login)
   LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) THEN
       EXECUTE format('CREATE ROLE %I %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
@@ -48,6 +50,11 @@ ALTER ROLE hyperchat_payrecovery SET lock_timeout = '5s';
 ALTER ROLE hyperchat_payrecovery SET idle_in_transaction_session_timeout = '60s';
 ALTER ROLE hyperchat_app      SET statement_timeout = '15s';
 ALTER ROLE hyperchat_worker   SET statement_timeout = '5min';
+-- Migration 0054: two narrow roles with no memberships in either direction (NOINHERIT keeps it that way).
+ALTER ROLE hyperchat_paymonitor NOINHERIT CONNECTION LIMIT 2;
+ALTER ROLE hyperchat_paymonitor SET statement_timeout = '30s';
+ALTER ROLE hyperchat_alertdelivery NOINHERIT CONNECTION LIMIT 2;
+ALTER ROLE hyperchat_alertdelivery SET statement_timeout = '30s';
 
 COMMENT ON ROLE hyperchat_owner    IS 'Owns all HyperChat schema objects. NOLOGIN.';
 COMMENT ON ROLE hyperchat_migrator IS 'Runs Alembic migrations (SET ROLE hyperchat_owner).';
@@ -57,4 +64,6 @@ COMMENT ON ROLE hyperchat_readonly IS 'Read-only reporting and verification.';
 COMMENT ON ROLE hyperchat_auth IS 'Authentication flows only: sign-in, sessions, password change / reset, invites, identities, admin user management (migration 0024).';
 COMMENT ON ROLE hyperchat_lifecycle IS 'Creator lifecycle and onboarding transitions only (EXECUTE on kyc_change_creator_status and onboarding_issue_invite; no table access).';
 COMMENT ON ROLE hyperchat_payrecovery IS 'Single-operator payment recovery only (migration 0053, SEC-04): EXECUTE on payment_recover_captured, no table access. Mapped only from root.';
+COMMENT ON ROLE hyperchat_paymonitor IS 'SEC-06 captured-but-unfinalized monitor (migration 0054): SELECT on non-PII donations columns, EXECUTE on payment_monitor_alert and payment_monitor_heartbeat only. Mapped only to its own OS user.';
+COMMENT ON ROLE hyperchat_alertdelivery IS 'Operator alert delivery to Discord (migration 0054): EXECUTE on system_alert_claim and system_alert_delivered only. Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_stepup IS 'Step-up (passkey) verifier only: records verified WebAuthn ceremonies, challenges, grants and session assurance (migration 0025). Mapped only to its own OS user.';

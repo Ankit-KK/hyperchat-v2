@@ -55,9 +55,7 @@ RULES: dict[str, tuple[str, str]] = {
     "user_invites": ("public.user_invites",
                      "accepted_at IS NULL AND (revoked_at < now() - interval '30 days' "
                      "OR expires_at < now() - interval '30 days')"),
-    # Phase 8: finished background jobs (queued/running are never touched) and the TTS moderation audit
-    # (legacy kept 90 days).
-    "jobs": ("public.jobs", "status IN ('succeeded', 'failed') AND completed_at < now() - interval '30 days'"),
+    # Phase 8: the TTS moderation audit (legacy kept 90 days). Finished jobs: PURGES below.
     "tts_moderation_audit": ("public.tts_moderation_audit", "created_at < now() - interval '90 days'"),
     # Phase 7: the Razorpay order -> donation index (legacy cron cleanup-order-lookup: daily, 30 days). A webhook
     # for an older order still resolves through donations.provider_order_id (PaymentRepository.by_provider_order).
@@ -66,11 +64,11 @@ RULES: dict[str, tuple[str, str]] = {
     "telegram_callback_mapping": ("public.telegram_callback_mapping", "expires_at < now() - interval '7 days'"),
     "discord_callback_mapping": ("public.discord_callback_mapping", "expires_at < now() - interval '7 days'"),
     "moderator_notifications": ("public.moderator_notifications", "created_at < now() - interval '30 days'"),
-    # Phase 9: finished realtime outbox rows (pending/publishing are never touched). Rows finish within minutes
-    # of their creation (10-minute expiry), so created_at dates them.
-    "realtime_outbox": ("public.realtime_outbox",
-                        "status IN ('published', 'failed', 'expired', 'skipped') AND created_at < now() - interval '7 days'"),
 }
+# Migration 0054: the runtime roles cannot DELETE jobs or outbox rows; these definers apply the same rules as the owner.
+# Finished jobs after 30 days (queued/running are never touched); finished realtime outbox rows 7 days after their
+# creation (pending/publishing never; rows finish within minutes, so created_at dates them).
+PURGES = {"jobs": "public.jobs_purge", "realtime_outbox": "public.realtime_outbox_purge"}
 
 
 async def cleanup(connection_factory, *, dry_run: bool) -> dict[str, int]:
@@ -84,6 +82,9 @@ async def cleanup(connection_factory, *, dry_run: bool) -> dict[str, int]:
             else:
                 await cur.execute(f"DELETE FROM {table} WHERE {condition}")
                 counts[name] = cur.rowcount
+        for name, function in PURGES.items():
+            await cur.execute(f"SELECT {function}(%s)", (dry_run,))
+            counts[name] = (await cur.fetchone())[0]
         # KYC PR3: Didit webhook receipts after 90 days, through the database (the API's role cannot DELETE them).
         await cur.execute("SELECT public.kyc_purge_webhook_receipts(%s)", (dry_run,))
         counts["kyc_webhook_events"] = (await cur.fetchone())[0]

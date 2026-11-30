@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from psycopg.types.json import Jsonb
 
-from tests.integration import DOMAIN, db, make_donation, make_streamer, new_browser, requires_db, signed_in
+from tests.integration import DOMAIN, db, fixture_db, make_donation, make_streamer, new_browser, requires_db, signed_in
 from tests.payments.test_integrity_db import dispute, paid
 from tests.payments.test_payments_db import client, rz_env  # noqa: F401 (fixtures)
 
@@ -127,7 +127,7 @@ def test_payment_integrity_report_flags_attention_and_leaves_the_pool_writable(c
 
 def _job(dedupe: str, status: str, completed: datetime | None, kind: str = "donation_audio",
          marker: str = "") -> None:
-    with db() as conn:
+    with fixture_db() as conn:
         conn.execute("INSERT INTO public.jobs (kind, dedupe_key, payload, status, attempts, max_attempts, last_error, "
                      "result, completed_at) VALUES (%s, %s, %s, %s, 4, 4, 'provider_error', %s, %s)",
                      (kind, dedupe, Jsonb({"donation_id": str(uuid.uuid4())}), status, Jsonb({"text": marker}),

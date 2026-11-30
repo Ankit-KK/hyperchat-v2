@@ -34,8 +34,8 @@ GROUP="${HYPERCHAT_CHECK_GROUP:-$SVC}"
 MOUNTINFO="${HYPERCHAT_CHECK_MOUNTINFO:-/proc/self/mountinfo}"
 # The service user's database roles (pg_ident.conf / pg_ident.production.conf) and every login role (roles.sql).
 SVC_ROLES="hyperchat_app hyperchat_auth hyperchat_lifecycle hyperchat_worker"
-LOGIN_ROLES="hyperchat_app hyperchat_auth hyperchat_lifecycle hyperchat_migrator hyperchat_payrecovery hyperchat_readonly hyperchat_stepup
-             hyperchat_worker"
+LOGIN_ROLES="hyperchat_alertdelivery hyperchat_app hyperchat_auth hyperchat_lifecycle hyperchat_migrator
+             hyperchat_paymonitor hyperchat_payrecovery hyperchat_readonly hyperchat_stepup hyperchat_worker"
 # The step-up verifier (S1): its environment may hold only these settings (app.stepup.config.ALLOWED_KEYS).
 STEPUP_KEYS="HYPERCHAT_APP_ENV HYPERCHAT_LOG_LEVEL HYPERCHAT_DB_HOST HYPERCHAT_DB_PORT HYPERCHAT_DB_NAME
              HYPERCHAT_DB_STEPUP_USER HYPERCHAT_DB_LABEL HYPERCHAT_WEBAUTHN_RP_ID HYPERCHAT_WEBAUTHN_RP_NAME
@@ -215,6 +215,9 @@ if [ -f "$HBA" ] && [ -f "$IDENT" ]; then
   # 0053 (SEC-04, design §8.1, test 16): recovery is root's alone; the API and worker OS users can never reach it
   check "only root maps to hyperchat_payrecovery"     awk '$1 == "hyperchat" && $3 == "hyperchat_payrecovery" && $2 != "root"' "$IDENT"
   check "only $VSVC maps to hyperchat_stepup, and $VSVC to nothing else"    awk -v v="$VSVC" '$1 == "hyperchat" && (($3 == "hyperchat_stepup") != ($2 == v))' "$IDENT"
+  # migration 0054: alert delivery and the payment monitor, each reachable from its own OS user only
+  check "only $SVC-alerts maps to hyperchat_alertdelivery, and it to nothing else" awk -v v="$SVC-alerts" '$1 == "hyperchat" && (($3 == "hyperchat_alertdelivery") != ($2 == v))' "$IDENT"
+  check "only $SVC-paymonitor maps to hyperchat_paymonitor, and it to nothing else" awk -v v="$SVC-paymonitor" '$1 == "hyperchat" && (($3 == "hyperchat_paymonitor") != ($2 == v))' "$IDENT"
 else
   fail "$PGCONF/pg_hba.conf or pg_ident.conf missing"
 fi

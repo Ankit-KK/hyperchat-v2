@@ -30,6 +30,7 @@ from tests.integration import (
     ORIGIN,
     PG_HOST,
     db,
+    fixture_db,
     login,
     make_donation,
     make_streamer,
@@ -45,11 +46,11 @@ SECRET_MESSAGE = "a very private donor message 7f3k"
 MOD_KEY = "TEST-ONLY-" + secrets.token_hex(8)
 
 
-def factory():
+def factory(role: str = "hyperchat_app"):
     @asynccontextmanager
     async def connect():
         name, port = target()
-        conn = await psycopg.AsyncConnection.connect(f"host={PG_HOST} port={port} dbname={name} user=hyperchat_app",
+        conn = await psycopg.AsyncConnection.connect(f"host={PG_HOST} port={port} dbname={name} user={role}",
                                                      autocommit=True)
         try:
             yield conn
@@ -63,7 +64,10 @@ def run(coro):
 
 
 def key() -> str:
-    return "authtest-" + secrets.token_hex(6)
+    """A synthetic paid, approved donation with no audio yet, whose id is the dedupe key: what job_enqueue (migration
+    0054) accepts a donation_audio job for."""
+    return make_donation(make_streamer("authtest-q-" + secrets.token_hex(5)), 100, payment="success",
+                         moderation="approved")
 
 
 def jobs(dedupe: str) -> list[tuple]:
@@ -80,7 +84,8 @@ def clean(env):  # env: scratch database settings + synthetic-row cleanup before
 # ── queue ───────────────────────────────────────────────────────────────────
 
 def test_enqueue_is_idempotent_while_active_and_reopens_after_finish(clean):
-    q, k, did = JobQueue(factory()), key(), str(uuid.uuid4())
+    q, k = JobQueue(factory()), key()
+    did = k
 
     async def scenario():
         first = await q.enqueue("donation_audio", k, {"donation_id": did})
@@ -100,7 +105,7 @@ def test_enqueue_commits_or_rolls_back_with_the_callers_transaction(clean):
         async with factory()() as conn:
             with pytest.raises(RuntimeError):
                 async with conn.transaction(), conn.cursor() as cur:
-                    await enqueue(cur, "donation_audio", k, {"donation_id": str(uuid.uuid4())})
+                    await enqueue(cur, "donation_audio", k, {"donation_id": k})
                     raise RuntimeError("the approval failed")
     run(scenario())
     assert jobs(k) == []
@@ -114,7 +119,7 @@ def test_concurrent_workers_never_claim_the_same_job(clean):
 
     async def scenario():
         for k in keys:
-            await q.enqueue("donation_audio", k, {"donation_id": str(uuid.uuid4())})
+            await q.enqueue("donation_audio", k, {"donation_id": k})
         claimed: list[str] = []
 
         async def worker(n):
@@ -133,8 +138,8 @@ def test_skip_locked_does_not_block_on_a_locked_row(clean):
     q = JobQueue(factory())
 
     async def scenario():
-        await q.enqueue("donation_audio", a, {"donation_id": str(uuid.uuid4())})
-        await q.enqueue("donation_audio", b, {"donation_id": str(uuid.uuid4())})
+        await q.enqueue("donation_audio", a, {"donation_id": a})
+        await q.enqueue("donation_audio", b, {"donation_id": b})
         async with factory()() as holder, holder.transaction():  # someone holds the oldest job's row lock
             await holder.execute("SELECT 1 FROM public.jobs WHERE dedupe_key = %s FOR UPDATE", (a,))
             job = await asyncio.wait_for(q.claim("w2", ["donation_audio"]), timeout=5)
@@ -147,7 +152,7 @@ def test_expired_lease_is_reclaimed_and_the_old_worker_is_fenced_out(clean):
     q = JobQueue(factory(), lease_seconds=1)
 
     async def scenario():
-        await q.enqueue("donation_audio", k, {"donation_id": str(uuid.uuid4())})
+        await q.enqueue("donation_audio", k, {"donation_id": k})
         first = await q.claim("dead-worker", ["donation_audio"])
         assert await q.claim("w2", ["donation_audio"]) is None  # lease still valid
         await asyncio.sleep(1.3)
@@ -165,7 +170,7 @@ def test_retry_backoff_and_release(clean):
     q = JobQueue(factory())
 
     async def scenario():
-        await q.enqueue("donation_audio", k, {"donation_id": str(uuid.uuid4())})
+        await q.enqueue("donation_audio", k, {"donation_id": k})
         job = await q.claim("w1", ["donation_audio"])
         assert job.dedupe_key == k and await q.retry(job, 30, "provider_timeout")
         assert await q.claim("w1", ["donation_audio"]) is None  # not available for another 30 s
@@ -173,7 +178,8 @@ def test_retry_backoff_and_release(clean):
             row = await (await conn.execute("SELECT status, available_at - now() > interval '25 seconds', last_error, "
                                             "locked_by FROM public.jobs WHERE id = %s", (job.id,))).fetchone()
             assert row == ("queued", True, "provider_timeout", None)
-            await conn.execute("UPDATE public.jobs SET available_at = now() WHERE id = %s", (job.id,))
+        with fixture_db() as owner:  # fast-forward the backoff (fixture; the runtime role may not move it)
+            owner.execute("UPDATE public.jobs SET available_at = now() WHERE id = %s", (job.id,))
         again = await q.claim("w1", ["donation_audio"])
         assert again.id == job.id and again.attempts == 2 and await q.release(again)
     run(scenario())
@@ -186,7 +192,7 @@ def test_a_deferred_job_waits_without_using_an_attempt(clean):
     q = JobQueue(factory())
 
     async def scenario():
-        await q.enqueue("donation_audio", k, {"donation_id": str(uuid.uuid4())})
+        await q.enqueue("donation_audio", k, {"donation_id": k})
         job = await q.claim("w1", ["donation_audio"])
         assert job.attempts == 1 and await q.defer(job, 30, "ai_in_flight")
         assert await q.claim("w1", ["donation_audio"]) is None  # not available for another 30 s
@@ -201,7 +207,8 @@ def test_a_deferred_job_waits_without_using_an_attempt(clean):
 
 def test_restarted_worker_recovers_a_crashed_job(clean):
     """A worker dies mid-job (lease left running). After the lease expires a new worker completes it."""
-    k, did = key(), str(uuid.uuid4())
+    k = key()
+    did = k
     ran = []
 
     class Handler:

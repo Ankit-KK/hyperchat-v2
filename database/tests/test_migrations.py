@@ -50,6 +50,7 @@ EXPECTED_TABLES = {
     "user_email_tokens", "signup_confirm_tokens",  # 0051
     "payment_webhook_secrets", "payment_security_events",  # 0052
     "payment_recovery_events",  # 0053
+    "payment_monitor_runs",  # 0054
 }
 
 
@@ -764,7 +765,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # definer (hyperchat_payrecovery); test_0053 pins them exactly
                 "payment_recovery_events",
                 "razorpay_webhook_receive(bytea,text,text,timestamp with time zone,jsonb)",
-                "payment_recover_captured(text,jsonb,text,text,text)")
+                "payment_recover_captured(text,jsonb,text,text,text)",
+                # 0054 (SEC-03): app and worker lose INSERT / UPDATE / DELETE on the outbox, jobs and alerts and
+                # UPDATE / DELETE on moderation_actions; the writers' and the two new roles' EXECUTE; test_0054 pins them
+                *TABLES_54, *(f.replace("public.", "").replace(", ", ",") for f in FUNCTIONS_54))
     with_guards = {p for p in _api_role_privileges() if p[1] not in evidence}
     at_head = _api_role_privileges()  # each exclusion names a real head privilege (not a typo that hides nothing)
     assert ("hyperchat_lifecycle", "onboarding_issue_invite(uuid,text,integer,uuid,boolean)", "EXECUTE") in at_head
@@ -791,6 +795,8 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     assert ("hyperchat_app", "razorpay_webhook_receive(bytea,text,text,timestamp with time zone,jsonb)",
             "EXECUTE") in at_head
     assert ("hyperchat_payrecovery", "payment_recover_captured(text,jsonb,text,text,text)", "EXECUTE") in at_head
+    assert ("hyperchat_app", "realtime_emit(uuid,text,uuid,jsonb)", "EXECUTE") in at_head
+    assert ("hyperchat_alertdelivery", "system_alert_claim(integer,double precision)", "EXECUTE") in at_head
     command.downgrade(cfg, "0026")
     try:
         assert _stepup_guards() == (0, 0)
@@ -1032,7 +1038,7 @@ def test_0012_realtime_outbox_round_trip_and_constraints(monkeypatch):
                                       "has_table_privilege('hyperchat_app', 'public.realtime_outbox', 'DELETE'), "
                                       "has_sequence_privilege('hyperchat_app', pg_get_serial_sequence("
                                       "'public.realtime_outbox', 'id'), 'USAGE')").fetchone()
-            assert privileges == (True, True, True)
+            assert privileges == (False, False, False)  # 0054: the runtime roles write only through realtime_emit
         finally:
             conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))  # its outbox rows cascade
         assert conn.execute("SELECT count(*) FROM public.realtime_outbox WHERE streamer_id = %s", (sid,)).fetchone()[0] == 0
@@ -4019,6 +4025,13 @@ def test_0053_recovery_is_single_operator_checked_audited_and_rate_limited(head5
     assert _d53(capped)[0] == "pending"
 
 
+def _back_to_head_53(cfg) -> None:
+    """A refused 0053 downgrade changed nothing of 0053; any later head (0054) went down in its own transaction."""
+    assert _version() == "0053"
+    command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
 def test_0053_round_trip_refuses_to_lose_recoveries_and_needs_an_override_after_completions(head53):
     """Test 30: the downgrade stops while a recovery audit row exists, and while a definer completion exists unless
     hyperchat.downgrade_override = '0053' (recorded as a downgrade_override security event); otherwise it restores
@@ -4028,7 +4041,7 @@ def test_0053_round_trip_refuses_to_lose_recoveries_and_needs_an_override_after_
     assert _receive53(_body53("payment.captured", rzp, "pay_MIG53rt"), "migtest53-rt")["result"] == "completed"
     with pytest.raises(Exception, match="downgrade of 0053 stopped: 1 donation"):
         command.downgrade(cfg, "0052")
-    assert _version() == HEAD
+    _back_to_head_53(cfg)
     old = os.environ.get("PGOPTIONS")
     os.environ["PGOPTIONS"] = "-c hyperchat.downgrade_override=0053 -c hyperchat.operator=migtest53-owner"
     try:
@@ -4052,7 +4065,7 @@ def test_0053_round_trip_refuses_to_lose_recoveries_and_needs_an_override_after_
     assert _recover53(order2, _evidence53(rzp2, "pay_MIG53rt2"))["result"] == "recovered"
     with pytest.raises(Exception, match="1 recovery audit row"):
         command.downgrade(cfg, "0052")
-    assert _version() == HEAD
+    _back_to_head_53(cfg)
 
 
 def test_0053_guard_lists_exactly_the_verifier_runtime_roles_and_the_migration_mirrors_its_sources():
@@ -4162,6 +4175,7 @@ DONATION_DEFINERS_53 = {
     "donations_credit_backfill": "other", "donation_accounting_apply": "other", "donation_accounting_core": "other",
     "payment_accounting_reconcile": "other", "payment_accounting_keep": "other",
     "payment_accounting_apply_evaluation": "other", "payment_accounting_revert": "other",
+    "donation_audio_replay": "other",  # 0054: the replay re-arm (audio_played_at, audio_scheduled_at only)
 }
 
 
@@ -4190,3 +4204,132 @@ def test_0053_inventory_of_definers_that_write_donations(head53):
         for column in ("payment_status", "provider_payment_id", "status_token_hash"):
             assert (column in touched) == (DONATION_DEFINERS_53[name] == "completion" and column != "status_token_hash"), (
                 name, column)
+
+
+# ── 0054: payment authenticity P5, the launch gate (SEC-03, SEC-06): ACLs exact, guards bound, round trip ──
+TABLES_54 = ("realtime_outbox", "jobs", "system_alerts", "moderation_actions", "payment_monitor_runs")
+FUNCTIONS_54 = {  # function -> its exact EXECUTE holders among the HyperChat roles
+    "public.realtime_emit(uuid, text, uuid, jsonb)": {"hyperchat_app", "hyperchat_worker"},
+    "public.job_enqueue(text, text, jsonb, double precision)": {"hyperchat_app", "hyperchat_worker"},
+    "public.system_alert_record(text, text, text, jsonb)": {"hyperchat_app", "hyperchat_worker"},
+    "public.realtime_outbox_purge(boolean)": {"hyperchat_app", "hyperchat_worker"},
+    "public.jobs_purge(boolean)": {"hyperchat_app", "hyperchat_worker"},
+    "public.donation_audio_replay(uuid, uuid, uuid, text)": {"hyperchat_app", "hyperchat_worker"},
+    "public.system_alert_claim(integer, double precision)": {"hyperchat_alertdelivery"},
+    "public.system_alert_delivered(uuid, text, text)": {"hyperchat_alertdelivery"},
+    "public.payment_monitor_alert(text, text, text)": {"hyperchat_paymonitor"},
+    "public.payment_monitor_heartbeat(boolean, integer, integer, text)": {"hyperchat_paymonitor"},
+    "public.payment_launch_readiness()": {"hyperchat_app", "hyperchat_readonly"},
+    "public.realtime_outbox_state_guard()": set(),
+    "public.jobs_state_guard()": set(),
+    "public.donations_audio_guard()": set(),
+    "public.system_alert_rearm(uuid, text, text)": set(),  # owner only
+}
+ROLES_54 = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
+            "hyperchat_readonly", "hyperchat_paymonitor", "hyperchat_alertdelivery", "hyperchat_payrecovery", "public")
+PRIVS_54 = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+
+
+def _rights_54() -> dict:
+    """{(role, table): {table-level privileges}}, {(role, table): {column privileges beyond them}}, EXECUTE."""
+    with _owner() as conn:
+        table = {(r, t): {p for p in PRIVS_54 if conn.execute("SELECT has_table_privilege(%s, %s, %s)",
+                                                                (r, f"public.{t}", p)).fetchone()[0]}
+                 for r in ROLES_54 for t in TABLES_54}
+        cols = {(r, t): {(c, p) for c, p in conn.execute(
+            "SELECT a.attname::text, p FROM pg_attribute a CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE']) p "
+            "WHERE a.attrelid = %s::regclass AND a.attnum > 0 AND NOT a.attisdropped "
+            "AND has_column_privilege(%s, a.attrelid, a.attnum, p) AND NOT has_table_privilege(%s, a.attrelid, p)",
+            (f"public.{t}", r, r)).fetchall()} for r in ROLES_54 for t in (*TABLES_54, "donations")}
+        execute = {f: {r for r in ROLES_54 if r != "public" and conn.execute(
+            "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (r, f)).fetchone()[0]} for f in FUNCTIONS_54}
+        definer = {f: conn.execute("SELECT prosecdef FROM pg_proc WHERE oid = %s::regprocedure", (f,)).fetchone()[0]
+                   for f in FUNCTIONS_54}
+    return {"table": table, "cols": cols, "execute": execute, "definer": definer}
+
+
+def test_0054_acls_are_exact_for_every_role(monkeypatch):
+    """Every touched table is revoked from every role first (0007's default privileges) and granted exactly: the
+    runtime roles SELECT plus UPDATE of the state columns only, never INSERT / DELETE; system_alerts and the monitor's
+    runs are written by the definers only; moderation_actions is append-only for the runtime roles; the monitor holds
+    a column SELECT on non-PII donations columns and its two definers; the delivery role its two."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    command.upgrade(_cfg(), "head")
+    got = _rights_54()
+    runtime = ("hyperchat_app", "hyperchat_worker")
+    for (role, table), privs in got["table"].items():
+        if table == "moderation_actions":
+            assert privs == ({"SELECT", "INSERT"} if role in runtime else {"SELECT"} if role == "hyperchat_readonly"
+                             else set()), (role, table)
+        elif table == "payment_monitor_runs":
+            assert privs == ({"SELECT"} if role == "hyperchat_readonly" else set()), (role, table)
+        else:
+            assert privs == ({"SELECT"} if role in (*runtime, "hyperchat_readonly") else set()), (role, table)
+    state = {"realtime_outbox": {"status", "attempts", "available_at", "locked_by", "locked_until", "published_at",
+                                 "last_error"},
+             "jobs": {"status", "attempts", "available_at", "locked_by", "locked_until", "started_at", "completed_at",
+                      "last_error", "result"}}
+    monitor = {"id", "provider_order_id", "provider_payment_id", "payment_status", "payment_account",
+               "legacy_source_table", "created_at"}
+    for (role, table), cols in got["cols"].items():
+        want = set()
+        if role in runtime and table in state:
+            want = {(c, "UPDATE") for c in state[table]}
+        if role == "hyperchat_paymonitor" and table == "donations":
+            want = {(c, "SELECT") for c in monitor}
+        assert cols == want, (role, table)
+    assert got["execute"] == FUNCTIONS_54
+    assert got["definer"] == {f: not (f.endswith("_guard()") or "system_alert_rearm" in f) for f in FUNCTIONS_54}
+
+
+def _state_54():
+    with _owner() as conn:
+        return conn.execute("""
+            SELECT to_regclass('public.payment_monitor_runs') IS NOT NULL,
+                   to_regprocedure('public.realtime_emit(uuid, text, uuid, jsonb)') IS NOT NULL,
+                   (SELECT count(*) FROM pg_trigger WHERE tgname IN ('realtime_outbox_state_guard', 'jobs_state_guard',
+                                                                    'donations_audio_guard')),
+                   (SELECT count(*) FROM pg_trigger WHERE tgname IN ('realtime_outbox_set_updated_at',
+                                                                    'jobs_set_updated_at')),
+                   has_table_privilege('hyperchat_app', 'public.jobs', 'INSERT'),
+                   has_table_privilege('hyperchat_worker', 'public.realtime_outbox', 'DELETE'),
+                   has_table_privilege('hyperchat_app', 'public.system_alerts', 'UPDATE'),
+                   has_table_privilege('hyperchat_app', 'public.moderation_actions', 'DELETE')
+        """).fetchone()
+
+
+def test_0054_round_trip_restores_0007s_grants_and_reapplies(monkeypatch):
+    """Downgrade to 0053 gives the runtime roles 0007's DML back and drops what 0054 added (the updated_at triggers
+    stay); the upgrade puts every piece back, and its own self-check (the readiness function's structural part)
+    passes. Run on PostgreSQL 15 and 17 by the CI jobs."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    assert _state_54() == (True, True, 3, 2, False, False, False, False)
+    command.downgrade(cfg, "0053")
+    try:
+        assert _version() == "0053"
+        assert _state_54() == (False, False, 0, 2, True, True, True, True)
+    finally:
+        command.upgrade(cfg, "head")
+    assert _state_54() == (True, True, 3, 2, False, False, False, False)
+    with _owner() as conn:
+        problems = conn.execute("SELECT public.payment_launch_readiness() -> 'problems'").fetchone()[0]
+    assert [p for p in problems if not p.startswith("monitor_")] == []
+
+
+def test_0054_readiness_names_a_restored_runtime_write_right(monkeypatch):
+    """The structural part of payment_launch_readiness (which the upgrade's self-check also runs): a write right
+    granted back to a runtime role is named, by role and table."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    with _owner() as conn:
+        problems = conn.execute("SELECT public.payment_launch_readiness() -> 'problems'").fetchone()[0]
+        assert [p for p in problems if not p.startswith("monitor_")] == []
+        conn.execute("GRANT DELETE ON public.jobs TO hyperchat_worker")
+        try:
+            problems = conn.execute("SELECT public.payment_launch_readiness() -> 'problems'").fetchone()[0]
+            assert "write:hyperchat_worker:public.jobs" in problems
+        finally:
+            conn.execute("REVOKE DELETE ON public.jobs FROM hyperchat_worker")

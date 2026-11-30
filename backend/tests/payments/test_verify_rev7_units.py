@@ -1335,6 +1335,15 @@ def acl_value_problems(head, statements, delta) -> list[str]:
         clauses += [" ".join(m.group(0).rstrip(";").split()) for m in re.finditer(
             r"\b(?:GRANT|REVOKE)\b(.*?)(?:;|$)", _sql_code(s), re.S)]
     values = {k: {known[k]} if k in known else {frozenset(), full[k[0]]} for k in claim}
+    # N12: column ACLs per scoped relation, {(column, grantee, privilege)}. A relation new in scope at this head starts
+    # unknown for every grantee until a table-level REVOKE of every column privilege clears it (PostgreSQL revokes the
+    # column privileges with the table's).
+    col_priv = {"SELECT", "INSERT", "UPDATE", "REFERENCES"}
+    columns, uncleared = {}, {}
+    for rel in x.rights_relations:
+        had = prev is not None and rel in prev.rights_relations
+        columns[rel] = {(c, g, p) for r, c, g, p in prev.column_acl if r == rel} if had else set()
+        uncleared[rel] = set() if had else set(grantees)
     for clause in clauses:
         m = re.fullmatch(r"(GRANT|REVOKE)\s+(GRANT OPTION FOR\s+)?(.*?)\s+ON\s+(.*?)\s+(?:TO|FROM)\s+(.*?)"
                          r"(?:\s+(CASCADE|RESTRICT))?", clause)
@@ -1342,6 +1351,28 @@ def acl_value_problems(head, statements, delta) -> list[str]:
             continue  # a membership edge: refused by _privilege_targets
         verb, option, privs, target, tail = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
         word = target.split()[0]
+        col = re.fullmatch(r"(SELECT|INSERT|UPDATE|REFERENCES)\s*\(([^)]*)\)", privs)
+        if col is not None:  # GRANT / REVOKE <privilege> (<columns>) ON <relation>: one privilege per clause
+            objs = [o for o in _target_names(re.sub(r"^TABLE\s+", "", target))[0] if o in columns]
+            items = [g.strip() for g in tail.split(",")]
+            if option or any(not re.fullmatch(r"\w+", g) or g in _NOT_A_GRANTEE or g.lower() == verify.OWNER
+                             for g in items):
+                out += [f"acl_unmodelled:column:{o}" for o in objs]
+                continue
+            change = {(c.strip().lower(), g if g == "PUBLIC" else g.lower(), col.group(1))
+                      for c in col.group(2).split(",") for g in items}
+            for o in objs:
+                columns[o] = columns[o] | change if verb == "GRANT" else columns[o] - change
+            continue
+        if verb == "REVOKE" and word not in ("FUNCTION", "PROCEDURE", "ROUTINE", "ALL", *_NON_TABLE_OBJECTS):
+            wanted = {p.strip() for p in privs.split(",")}
+            gone = col_priv if wanted & {"ALL", "ALL PRIVILEGES"} else wanted & col_priv
+            names = {g.strip() if g.strip() == "PUBLIC" else g.strip().lower() for g in tail.split(",")}
+            for o in _target_names(re.sub(r"^TABLE\s+", "", target))[0]:
+                if o in columns:
+                    columns[o] = {e for e in columns[o] if not (e[1] in names and e[2] in gone)}
+                    if gone == col_priv:
+                        uncleared[o] -= names
         if word in ("FUNCTION", "PROCEDURE", "ROUTINE"):
             kind, objs = "function", _target_names(target.split(None, 1)[1] if len(target.split()) > 1 else "")[0]
         elif word == "ALL" or word in _NON_TABLE_OBJECTS:
@@ -1373,6 +1404,14 @@ def acl_value_problems(head, statements, delta) -> list[str]:
             out.append(f"{kind}_acl_underived:{name}")
         elif got != {claim[kind, name]}:
             out.append(f"{kind}_acl_value:{name}")
+    for rel in sorted(columns):
+        claimed = delta["column_acls"].get(rel)
+        if claimed is None:
+            claimed = {(c, g, p) for r, c, g, p in prev.column_acl if r == rel} if prev is not None else set()
+        if uncleared[rel] and (claimed or columns[rel]):
+            out.append(f"column_acl_underived:{rel}")
+        elif columns[rel] != set(claimed):
+            out.append(f"column_acl_value:{rel}")
     return out
 
 

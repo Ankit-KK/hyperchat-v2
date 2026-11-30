@@ -1,0 +1,50 @@
+# PRODUCTION operator alert delivery (migration 0054): system_alerts -> one Discord channel, as its own OS user
+# (hyperchat-prod-alerts) and database role (hyperchat_alertdelivery, pg_ident.production.conf), whose only rights are
+# system_alert_claim and system_alert_delivered. The API / worker credential can therefore never mark an alert
+# delivered. Its environment file holds the database settings, HYPERCHAT_DB_USER=hyperchat_alertdelivery, the Discord
+# bot token and the alert channel only (deploy/alert-delivery.env.example). No listening port; outbound HTTPS to
+# Discord only. Installing it is a separate owner go (deploy/README.md).
+[Unit]
+Description=HyperChat v2 operator alert delivery (Discord) - PRODUCTION
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=exec
+User=hyperchat-prod-alerts
+Group=hyperchat-prod-alerts
+WorkingDirectory=/opt/hyperchat-prod/current/backend
+EnvironmentFile=/etc/hyperchat-prod-alerts/alert-delivery.env
+ExecStart=/opt/hyperchat-prod/current/venv/bin/python -m app.alert_delivery
+Restart=always
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+# Hardening (as hyperchat-worker.service)
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

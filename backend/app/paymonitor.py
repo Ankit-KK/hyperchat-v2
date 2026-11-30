@@ -1,0 +1,124 @@
+"""SEC-06: the captured-but-unfinalized monitor. python -m app.paymonitor, one run per invocation
+(deploy/systemd/hyperchat-paymonitor.timer, every 5 minutes; its own OS user and HYPERCHAT_DB_USER=hyperchat_paymonitor,
+migration 0054).
+
+Independent of the webhook and of the donor's browser: a webhook outage, a wrong secret or a down receiver cannot also
+hide a payment. Each run:
+  1. asks Razorpay (each configured account, its own key) for the payments created between LOOKBACK and THRESHOLD ago,
+     page by page (a hard page cap fails the run), and keeps the captured ones;
+  2. compares them with HyperChat's donations by order id: a captured payment whose order has no donation, or whose
+     donation is not 'success', gets one payment_capture_unfinalized alert (payment_monitor_alert: the order id, the
+     payment id and the account only; never again for that payment id, and none once the donation is paid);
+  3. looks up, one order at a time (at most MAX_ORDER_LOOKUPS), the local V2 orders still pending or failed past the
+     THRESHOLD that step 1 did not see captured, and alerts the same way when Razorpay lists a captured payment;
+  4. records the run (payment_monitor_heartbeat). A failed run (a Razorpay error, the page cap, a database error) is
+     recorded as failed and raises one payment_monitor_failed alert per hour and reason; payment_launch_readiness
+     refuses checkout while the last run failed or is older than 15 minutes.
+It never completes, credits or records evidence: its role can do none of that. Recovery is the operator's, through
+the audited single-operator recovery (SEC-04). Logs and the summary carry counts, order and payment ids only.
+"""
+
+import asyncio
+import logging
+import sys
+import time
+
+from app.core.config import RAZORPAY_ACCOUNTS, Settings, get_settings
+from app.core.logging import configure_logging
+from app.payments.accounts import PaymentAccounts
+from app.payments.razorpay import RazorpayClient, RazorpayError
+
+log = logging.getLogger("hyperchat.paymonitor")
+ROLE = "hyperchat_paymonitor"
+THRESHOLD_SECONDS = 15 * 60  # SEC-05 provisional; calibrate against measured volume (OD-7)
+LOOKBACK_SECONDS = 3 * 86400
+MAX_PAGES = 20               # x 100 payments per account and run
+MAX_ORDER_LOOKUPS = 50
+LOCAL = "SELECT provider_order_id, payment_status FROM public.donations WHERE provider_order_id = ANY(%s)"
+PENDING = """SELECT provider_order_id, payment_account FROM public.donations
+    WHERE payment_status IN ('pending', 'failed') AND legacy_source_table IS NULL AND payment_account IS NOT NULL
+      AND provider_order_id IS NOT NULL
+      AND created_at <= now() - make_interval(secs => %(threshold)s)
+      AND created_at >= now() - make_interval(secs => %(lookback)s)
+    ORDER BY created_at, id LIMIT %(limit)s"""
+
+
+class Monitor:
+    def __init__(self, connection_factory, accounts: PaymentAccounts, client, *, clock=time.time) -> None:
+        self._conn, self.accounts, self.client, self.clock = connection_factory, accounts, client, clock
+
+    async def _alert(self, cur, order_id: str, payment_id: str, account: str) -> bool:
+        await cur.execute("SELECT public.payment_monitor_alert(%s, %s, %s)", (order_id, payment_id, account))
+        return (await cur.fetchone())[0] is not None
+
+    async def run_once(self) -> dict:
+        summary = {"checked": 0, "alerted": 0, "looked_up": 0, "no_order": 0, "error": None}
+        try:
+            await self._run(summary)
+        except RazorpayError as exc:  # fail closed: recorded, alerted, readiness refuses checkout
+            summary["error"] = f"razorpay_{exc.reason}"
+        except Exception as exc:  # noqa: BLE001 - e.g. the database: recorded below if it can be
+            summary["error"] = "monitor_error"
+            log.warning("payment monitor run failed", extra={"error": type(exc).__name__})
+        async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("SELECT public.payment_monitor_heartbeat(%s, %s, %s, %s)",
+                              (summary["error"] is None, summary["checked"], summary["alerted"], summary["error"]))
+        log.info("payment monitor run", extra=summary)
+        return summary
+
+    async def _run(self, summary: dict) -> None:
+        now = int(self.clock())
+        captured = {}  # payment id -> (order id, account)
+        for name in RAZORPAY_ACCOUNTS:
+            account = self.accounts.for_payments(name)
+            if account is None:
+                continue
+            for p in await self.client.captured_payments(account, now - LOOKBACK_SECONDS, now - THRESHOLD_SECONDS,
+                                                         max_pages=MAX_PAGES):
+                if p.order_id is None:
+                    summary["no_order"] += 1  # not a HyperChat order (checkout always creates one)
+                else:
+                    captured[p.id] = (p.order_id, name)
+        async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute(LOCAL, (sorted({o for o, _ in captured.values()}),))
+            paid = {order for order, status in await cur.fetchall() if status == "success"}
+            for payment_id, (order_id, name) in sorted(captured.items()):
+                summary["checked"] += 1
+                if order_id not in paid and await self._alert(cur, order_id, payment_id, name):
+                    summary["alerted"] += 1
+            await cur.execute(PENDING, {"threshold": THRESHOLD_SECONDS, "lookback": LOOKBACK_SECONDS,
+                                        "limit": MAX_ORDER_LOOKUPS})
+            pending = [(o, a) for o, a in await cur.fetchall() if o not in {x for x, _ in captured.values()}]
+        for order_id, name in pending:  # orders the list did not show captured: asked one by one
+            account = self.accounts.for_payments(name)
+            if account is None:
+                raise RazorpayError("account_not_configured")
+            summary["looked_up"] += 1
+            for p in await self.client.order_payments(account, order_id):
+                if p.status == "captured" and p.order_id == order_id:
+                    summary["checked"] += 1
+                    async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+                        if await self._alert(cur, order_id, p.id, name):
+                            summary["alerted"] += 1
+
+
+async def run(settings: Settings) -> int:
+    if settings.db_user != ROLE:  # fail closed: never with the API's credential
+        print("refused: HYPERCHAT_DB_USER must be hyperchat_paymonitor", file=sys.stderr)
+        return 2
+    from app.cli import connection_factory  # the CLI's one-connection factory
+    summary = await Monitor(connection_factory(settings), PaymentAccounts.from_settings(settings),
+                            RazorpayClient()).run_once()
+    print(f"payment monitor: checked {summary['checked']}, alerted {summary['alerted']}, looked up "
+          f"{summary['looked_up']}, no order {summary['no_order']}, error {summary['error'] or 'none'}")
+    return 0 if summary["error"] is None else 1
+
+
+def main() -> int:
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    return asyncio.run(run(settings))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

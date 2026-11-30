@@ -12,7 +12,7 @@ import uuid
 from app.authz.dependencies import StreamerAccess
 from app.core.errors import ApiError
 from app.dashboard.moderation import actor_label
-from app.obs.queue import AudioQueue, ClaimResult, NotReplayable
+from app.obs.queue import AudioQueue, ClaimResult, NotReplayable, ReplayRateLimited
 from app.obs.tokens import TokenRepository, obs_urls
 from app.realtime.auth import AUTH_ENDPOINT
 from app.realtime.channels import OBS_SUFFIXES, channel_name, obs_channel_name, token_tag
@@ -94,6 +94,8 @@ class ObsService:
             raise ApiError(404, "Donation not found", "donation_not_found") from None
         except NotReplayable:
             raise ApiError(409, "Only approved donations with audio can be replayed", "not_replayable") from None
+        except ReplayRateLimited:  # the database's own count (migration 0054)
+            raise ApiError(429, "Too many requests", "rate_limited") from None
         log.info("donation audio replay queued", extra={"streamer_id": access.streamer.id, "donation_id": donation_id})
         return {"result": "queued", "donation_id": donation_id}
 
