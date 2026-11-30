@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from app.payments import integrity, shadow, verify
+from app.payments import integrity, razorpay, shadow, verify
+from app.payments import service as service_module
 from app.public import pricing
 from tests.payments.fakes import integrity_body, sign, webhook_body
 from tests.payments.test_payments_api import World
@@ -31,6 +32,7 @@ def test_the_sql_parser_embeds_exactly_the_python_producers_lists():
     assert frozenset(m.SNAPSHOT_CURRENCIES) == frozenset(pricing.EXCHANGE_RATES_TO_INR) == verify.PRODUCER_CURRENCIES
     assert {r.strip() for r in m.EVERYONE.split(",")} == {*verify.RUNTIME_ROLES, "PUBLIC"}  # every revoke covers all
     assert m.ACCOUNTS == "('primary')"  # app.core.config.RAZORPAY_ACCOUNTS
+    assert m.INT_DIGITS == razorpay.INT_DIGITS  # the longest JSON integer either reads as an integer
     assert set(shadow.FIELDS) == set(integrity.Evidence.__dataclass_fields__)
 
 
@@ -124,3 +126,50 @@ def test_a_bad_signature_is_still_refused_with_the_shadow_on_even_if_the_databas
     world = World()
     on, calls, records = _run(world, shadow_on=True, answer=(["primary"], None), signature="0" * 64)
     assert on == "ApiError" and len(calls) == 1 and [r["code"] for r in records] == ["signer_mismatch"]
+
+
+# ── the one intended behaviour change: strict anchors and strict JSON on the webhook path (0052 parity) ──
+
+@pytest.mark.parametrize("pattern, good", [
+    (razorpay.ORDER_ID, "order_A1"), (razorpay.PAYMENT_ID, "pay_A1"), (razorpay.CURRENCY, "INR"),
+    (razorpay._HEX_SHA256, "a" * 64), (integrity._REF["dispute"], "disp_A1"), (integrity._REF["refund"], "rfnd_A1"),
+    (integrity._REASON, "chargeback_fraud"), (integrity._CURRENCY, "INR"), (service_module._EVENT_ID, "evt_A1"),
+])
+def test_id_reason_and_currency_patterns_refuse_a_trailing_newline(pattern, good):
+    assert pattern.match(good) and not pattern.match(good + "\n") and not pattern.match(good + "\n\n")
+
+
+def test_a_trailing_newline_in_a_signed_body_is_no_longer_evidence_and_a_list_status_no_longer_crashes():
+    raw = integrity_body("payment.dispute.lost", ref="disp_N1", payment_id="pay_N1", order_id="order_N1")
+    body = json.loads(raw)
+    body["payload"]["dispute"]["entity"]["id"] = "disp_N1\n"
+    assert integrity.parse("payment.dispute.lost", body) is None
+    body = json.loads(raw)
+    body["payload"]["dispute"]["entity"]["status"] = ["lost"]  # was TypeError (unhashable) -> 500
+    body["payload"]["dispute"]["entity"]["phase"] = {"x": 1}
+    e = integrity.parse("payment.dispute.lost", body)
+    assert e.status == "lost" and e.phase is None and e.complete is False
+
+
+@pytest.mark.parametrize("raw", [b"\xef\xbb\xbf{}", "{}".encode("utf-16"), b'{"a": NaN}', b'{"a": -Infinity}',
+                                 b'{"a": "\ud800"}', b'{"\udc00": 1}', b'{"a": "x\u0000"}', b'{"a": "\xff"}',
+                                 b"[" * 100_000 + b"]" * 100_000],
+                         ids=["bom", "utf16", "nan", "infinity", "high-surrogate", "low-surrogate-key", "nul",
+                              "invalid-utf8", "nested-100000"])
+def test_webhook_json_refuses_what_postgresql_jsonb_refuses(raw):
+    with pytest.raises(ValueError):
+        razorpay.webhook_json(raw)
+
+
+def test_webhook_json_keeps_everything_else():
+    assert razorpay.webhook_json(b'{"a": "\ud83d\ude00", "b": 1e999, "c": -0}') == {"a": "\U0001f600",
+                                                                                     "b": float("inf"), "c": 0}
+    big = razorpay.webhook_json(b'{"n": ' + b"9" * 4301 + b', "m": ' + b"9" * 4300 + b"}")
+    assert isinstance(big["n"], float) and big["m"] == int("9" * 4300)  # too long for int(): not an integer
+
+
+def test_the_route_answers_400_for_a_signed_body_postgresql_would_refuse():
+    world = World()
+    for raw in (b"\xef\xbb\xbf" + json.dumps({"event": "order.paid"}).encode(), b'{"event": "order.paid", "x": NaN}'):
+        out, _, _ = _run(world, shadow_on=False, raw=raw)
+        assert out == "ApiError"

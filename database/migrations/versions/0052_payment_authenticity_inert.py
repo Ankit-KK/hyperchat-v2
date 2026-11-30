@@ -89,6 +89,7 @@ REFUND_EVENTS = {"refund.created": "pending", "refund.processed": "processed",
                  "refund.failed": "failed"}  # integrity.REFUND_EVENTS
 PHASES = ("fraud", "retrieval", "chargeback", "pre_arbitration", "arbitration")  # integrity.PHASES
 EPOCH_MAX = 4102444800  # integrity._EPOCH_MAX
+INT_DIGITS = 4300  # razorpay.INT_DIGITS: a longer JSON integer is not an integer to webhook_json
 RATE_CHECK = "NOT (p_{c} > 0 AND p_{c} < 'Infinity'::numeric)"  # NaN sorts above Infinity: refused too
 
 
@@ -102,9 +103,11 @@ def _s(e: str) -> str:
 
 
 def _i(e: str) -> str:
-    """The JSON integer token at `e` as numeric, or NULL: Python's isinstance(v, int) and not bool (5.0, 1e2: NULL)."""
-    return f"(CASE WHEN pg_catalog.json_typeof({e}) = 'number' AND pg_catalog.btrim(({e})::text) ~ " \
-           f"'^-?(0|[1-9][0-9]*)$' THEN pg_catalog.btrim(({e})::text)::numeric END)"
+    """The JSON integer token at `e` as numeric, or NULL: Python's isinstance(v, int) and not bool (5.0, 1e2: NULL;
+    over razorpay.INT_DIGITS digits: NULL, as webhook_json reads it as a float)."""
+    t = f"pg_catalog.btrim(({e})::text)"
+    return f"(CASE WHEN pg_catalog.json_typeof({e}) = 'number' AND {t} ~ '^-?(0|[1-9][0-9]*)$' " \
+           f"AND pg_catalog.length(pg_catalog.ltrim({t}, '-')) <= {INT_DIGITS} THEN {t}::numeric END)"
 
 
 def _cases(events: dict) -> str:

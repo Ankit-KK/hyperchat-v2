@@ -59,7 +59,7 @@ HANDLED_EVENTS = ("payment.captured", "payment.failed")
 # Money may have moved: on an order with no V2 donation these raise a captured_without_donation alert
 CAPTURE_EVENTS = ("payment.captured", "payment.authorized")
 WEBHOOK_MAX_BYTES = 64 * 1024
-_EVENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_EVENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")  # \Z: $ would also match before a trailing "\n"
 
 
 def _not_found() -> ApiError:

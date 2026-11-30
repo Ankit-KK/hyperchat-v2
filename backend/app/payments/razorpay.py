@@ -25,10 +25,12 @@ from pydantic import SecretStr
 
 API_BASE = "https://api.razorpay.com/v1"
 TIMEOUT_SECONDS = 10.0
-ORDER_ID = re.compile(r"^order_[A-Za-z0-9]{1,40}$")
-PAYMENT_ID = re.compile(r"^pay_[A-Za-z0-9]{1,40}$")
-CURRENCY = re.compile(r"^[A-Z]{3}$")
-_HEX_SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
+# \Z, never $: Python's $ also matches before a trailing "\n" (migration 0052's SQL parser anchors strictly)
+ORDER_ID = re.compile(r"^order_[A-Za-z0-9]{1,40}\Z")
+PAYMENT_ID = re.compile(r"^pay_[A-Za-z0-9]{1,40}\Z")
+CURRENCY = re.compile(r"^[A-Z]{3}\Z")
+_HEX_SHA256 = re.compile(r"^[0-9a-fA-F]{64}\Z")
+_SURROGATE = re.compile("[\ud800-\udfff]")  # a JSON \u escape left unpaired
 
 
 class RazorpayError(Exception):
@@ -155,10 +157,37 @@ class RazorpayClient:
         return "ok"
 
 
+def _no_constant(name: str):
+    raise ValueError(f"{name} is not JSON")
+
+
+INT_DIGITS = 4300  # sys.int_info.default_max_str_digits; razorpay_integrity_parse (0052) reads no longer integer
+
+
+def _json_int(text: str):
+    """A JSON integer; one longer than int() may parse is kept as a (non-integer) float, never a ValueError."""
+    return int(text) if len(text.lstrip("-")) <= INT_DIGITS else float(text)
+
+
 def webhook_json(body: bytes):
-    """The webhook body as JSON, as the route reads it (ValueError when malformed). Shared with the shadow
-    comparison (app.payments.shadow), so both judge exactly the same bytes the same way."""
-    return json.loads(body)
+    """The webhook body as strict JSON, as the route reads it (ValueError when malformed): UTF-8 only (no BOM, no
+    UTF-16 / 32), no NaN / Infinity, no string holding NUL or an unpaired surrogate. That is what PostgreSQL's jsonb
+    accepts, so migration 0052's razorpay_integrity_parse and this read agree on every body (the shadow comparison,
+    app.payments.shadow, uses this same function)."""
+    try:
+        payload = json.loads(body.decode("utf-8"), parse_constant=_no_constant, parse_int=_json_int)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
+    todo = [payload]
+    while todo:  # iterative: a deeply nested body cannot exhaust the stack here
+        node = todo.pop()
+        if isinstance(node, dict):
+            todo += [*node.keys(), *node.values()]
+        elif isinstance(node, list):
+            todo += node
+        elif isinstance(node, str) and ("\x00" in node or _SURROGATE.search(node)):
+            raise ValueError("a string PostgreSQL cannot hold")
+    return payload
 
 
 def signature_matches(secret: str, message: bytes, signature: str | None) -> bool:
