@@ -4235,6 +4235,87 @@ def test_0055_runtime_role_cannot_flip_moderation_status_without_its_audit_row(h
     assert _d53(order)[2] == "pending"
 
 
+# ── 0056: order_lookup redirect (Strix finding 5): the rate guard, the order_lookup lock-down ──
+def _rate_row56(usd="83.000000", days_old=0) -> int:
+    """An exchange_rates row (owner), rate_date `days_old` days back; returns its id. usd is the INR-per-USD rate."""
+    with _owner() as conn:
+        return conn.execute(
+            "INSERT INTO public.exchange_rates (rate_date, source, usd, eur, gbp, aed, aud, cad, php) VALUES "
+            "(current_date - %s, 'owner_override', %s, 90, 105, 22.6, 55, 61, 1.5) RETURNING id",
+            (days_old, Decimal(usd))).fetchone()[0]
+
+
+def _ins56(conn, sid, n, **over):
+    """Attempt a pending donation INSERT as the connection's role (the 0056 rate guard fires here)."""
+    cols = {"streamer_id": sid, "order_id": f"migtest56-{n}", "payment_provider": "razorpay",
+            "provider_order_id": f"order_MIG56{n}", "payment_account": "primary", "donor_name": "D56",
+            "amount": Decimal("100.00"), "currency": "INR", "amount_inr": Decimal("100.00"),
+            "payment_status": "pending", "moderation_status": "pending", "status_token_hash": "c" * 64,
+            "exchange_rate_inr": None, "exchange_rate_id": None}
+    cols.update(over)
+    conn.execute(f"INSERT INTO public.donations ({', '.join(cols)}) "
+                 f"VALUES ({', '.join('%(' + k + ')s' for k in cols)})", cols)
+
+
+def test_0056_rate_fresh_days_matches_the_checkout_constant():
+    """The 7-day freshness bound is one shared value: migration 0056's guard SQL and app.public.exchange_rates agree."""
+    import importlib.util
+    from app.public.exchange_rates import RATE_FRESH_DAYS
+    spec = importlib.util.spec_from_file_location(
+        "m0056", DATABASE / "migrations" / "versions" / "0056_order_lookup_redirect.py")
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    assert m.RATE_FRESH_DAYS == RATE_FRESH_DAYS == 7
+    assert f"NEW.created_at::date - {RATE_FRESH_DAYS})" in m.GUARD_NEW  # the guard SQL uses the shared value
+
+
+def test_0056_runtime_insert_binds_amount_inr_to_a_fresh_fetched_rate(head53):
+    """A runtime role may not forge amount_inr: INR credits its own amount; a non-INR donation needs a fetched
+    exchange_rates row whose rate for the currency equals exchange_rate_inr and is at most 7 days old."""
+    sid = _creator53("migtest56")
+    fresh, stale = _rate_row56(days_old=0), _rate_row56(days_old=8)
+    with _as("hyperchat_app") as conn:
+        conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
+        refused = [
+            dict(n="inr-bad", currency="INR", amount=Decimal("100.00"), amount_inr=Decimal("50.00")),  # INR != amount
+            dict(n="usd-noid", currency="USD", amount_inr=Decimal("8300.00")),                          # no rate id
+            dict(n="usd-forged", currency="USD", exchange_rate_inr=Decimal("1000.000000"),              # forged rate
+                 exchange_rate_id=fresh, amount_inr=Decimal("100000.00")),
+            dict(n="usd-stale", currency="USD", exchange_rate_inr=Decimal("83.000000"),                 # stale row
+                 exchange_rate_id=stale, amount_inr=Decimal("8300.00")),
+        ]
+        for over in refused:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction(force_rollback=True):
+                _ins56(conn, sid, **over)
+        # the legitimate cases pass: INR 1:1, and a correct fresh non-INR rate
+        _ins56(conn, sid, n="inr-ok", currency="INR", amount=Decimal("100.00"), amount_inr=Decimal("100.00"))
+        _ins56(conn, sid, n="usd-ok", currency="USD", exchange_rate_inr=Decimal("83.000000"),
+               exchange_rate_id=fresh, amount_inr=Decimal("8300.00"))
+    with _owner() as conn:
+        assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s", (sid,)).fetchone()[0] == 2
+
+
+def test_0056_order_lookup_is_locked_down_but_retention_still_works(head53):
+    """order_lookup: a runtime role cannot UPDATE (repoint) a row, nor DELETE a fresh one; maintenance's 30-day
+    retention delete still works."""
+    did, order, rzp = _pending53("olredir")  # a donation and its fresh order_lookup row, as owner
+    with _as("hyperchat_app") as conn:
+        conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction(force_rollback=True):
+            conn.execute("UPDATE public.order_lookup SET donation_id = %s WHERE razorpay_order_id = %s", (did, rzp))
+        with pytest.raises(psycopg.errors.InsufficientPrivilege) as caught, conn.transaction(force_rollback=True):
+            conn.execute("DELETE FROM public.order_lookup WHERE razorpay_order_id = %s", (rzp,))
+        assert "30 days" in str(caught.value)
+    with _owner() as conn:  # age the row past the retention window
+        conn.execute("UPDATE public.order_lookup SET created_at = now() - interval '31 days' "
+                     "WHERE razorpay_order_id = %s", (rzp,))
+    with _as("hyperchat_app") as conn:  # now the runtime role (maintenance) may delete it
+        conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
+        conn.execute("DELETE FROM public.order_lookup WHERE razorpay_order_id = %s", (rzp,))
+    with _owner() as conn:
+        assert conn.execute("SELECT count(*) FROM public.order_lookup WHERE razorpay_order_id = %s",
+                            (rzp,)).fetchone()[0] == 0
+
+
 # ── 0054: payment authenticity P5, the launch gate (SEC-03, SEC-06): ACLs exact, guards bound, round trip ──
 TABLES_54 = ("realtime_outbox", "jobs", "system_alerts", "moderation_actions", "payment_monitor_runs")
 FUNCTIONS_54 = {  # function -> its exact EXECUTE holders among the HyperChat roles
