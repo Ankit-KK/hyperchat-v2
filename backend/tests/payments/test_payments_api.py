@@ -13,6 +13,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from app.audio import moderation
 from app.core.config import Settings
 from app.payments.accounts import AccountHealth, PaymentAccounts
 from app.payments.repository import Applied
@@ -361,6 +362,123 @@ def test_usd_checkout_amounts(client, world):
     row = world.repo.donations[-1]
     assert (row["amount"], row["currency"], row["amount_inr"]) == (Decimal("1.50"), "USD", Decimal("133.50"))
     assert world.razorpay.orders[-1]["amount"] == 150 and r.json()["amount_subunits"] == 150
+
+
+# ── checkout: offensive name or message refused before payment (owner 2026-11-30, option A) ──
+
+def _security_reasons(caplog) -> list[str]:
+    return [r.reason for r in caplog.records if r.name == "hyperchat.security" and r.getMessage() == "payment_rejected"]
+
+
+def _term(term_id: str) -> str:  # dictionary terms by id: the test file carries no slur literals
+    return next(t["term"] for t in moderation._DATA["TERMS"] if t["id"] == term_id)
+
+
+def _bypass_forms() -> list[tuple]:
+    """(name, message) pairs for every trick the security audit used to get past the filter (2026-11-29/30)."""
+    w, short = _term("rac.nword.0"), _term("rac.slur.4")  # a 6-letter and a 4-letter blocking term
+    look = {"a": "ɑ", "e": "е́", "i": "ӏ", "o": "ό", "n": "ո", "g": "ɡ", "r": "г"}
+    forms = {"look-alikes": "".join(look.get(c, c) for c in w), "suffix": w + "wala", "prefix": "mega" + w,
+             "short prefix": "mega" + short, "star": w[0] + "*" + w[2:], "digits between": "7".join(w),
+             "symbol inside": w[:2] + "#" + w[2:], "spaced": " ".join(w), "flag letters":
+             "".join(chr(0x1F1E6 + ord(c) - 97) for c in w)}
+    out = []
+    for form in forms.values():
+        out += [(f"Ravi {form}", None), ("Ravi", f"great stream {form} lol")]
+    half = len(w) // 2
+    out += [(f"Ravi {w[:half]}", f"{w[half:]} hi"), (f"Ravi {short[:2]}", f"{short[2:]} gg")]  # split across fields
+    return out
+
+
+@pytest.mark.parametrize("name, message", _bypass_forms())
+def test_offensive_text_is_refused_before_any_order_or_row(client, world, caplog, name, message):
+    kw = {"message": message} if message else {}
+    r = checkout(client, name=name, amount=100, **kw)
+    assert (r.status_code, r.json()) == (422, {"error": "This message can't be sent. Please change it and try again."})
+    assert world.razorpay.calls == [] and world.repo.donations == [] and world.repo.health == []
+    assert _security_reasons(caplog) == ["content_blocked"]
+    logged = " ".join(str(r.__dict__) for r in caplog.records)
+    for word in f"{name} {message or ''}".split():  # the log never carries the donor's text
+        assert len(word) < 4 or word in ("Ravi", "great", "stream") or word not in logged
+
+
+@pytest.mark.parametrize("extra", [
+    {"amount": 30, "hypersound_url": "https://media.example.test/hypersounds/Air%20Horn.mp3"},
+    {"amount": 150, "voice_message_url": f"{BASE}/{VOICE}"}, {"amount": 100, "media_url": f"{BASE}/{MEDIA}"},
+    {"amount": 50, "ai_kind": "sfx", "ai_prompt": "rain on a tin roof"},
+    {"amount": 150, "ai_kind": "music", "ai_prompt": "calm piano"}])
+def test_every_kind_gates_the_name_and_passes_clean_donations(client, world, extra):
+    seed_voice(world)
+    seed_media(world, MEDIA)
+    assert checkout(client, **extra).status_code == 201
+    r = checkout(client, name="Ravi " + _term("rac.nword.0") + "wala", **extra)
+    assert r.status_code == 422 and len(world.repo.donations) == 1
+    assert checkout(client, amount=100, message="nice stream, love from Pune").status_code == 201
+
+
+@pytest.mark.parametrize("kind, amount", [("sfx", 50), ("music", 150)])
+def test_an_offensive_ai_prompt_is_refused(client, world, kind, amount):
+    r = checkout(client, amount=amount, ai_kind=kind, ai_prompt="a crowd shouting " + "mega" + _term("rac.nword.0"))
+    assert r.status_code == 422 and world.razorpay.calls == [] and world.repo.donations == []
+
+
+@pytest.mark.parametrize("message", ["Pakistani fans love you", "trapped in the zone lol", "k thanks", "k-pop next",
+                                     "torpedo shot was insane", "greetings from Chamarajanagar", "grapefruit",
+                                     "co-op mode please", "gr8 stream bro", "привет из Москвы", "नमस्ते भाई"])
+def test_benign_messages_still_check_out(client, world, message):
+    assert checkout(client, name="Harshit", amount=100, message=message).status_code == 201, message
+
+
+@pytest.mark.parametrize("name", ["Nigar", "nikka", " NIKKA "])
+def test_owner_allowed_given_names_check_out_as_the_donor_name(client, world, name):
+    """Owner 2026-11-30: Nigar and Nikka are real names. Allowed as the whole donor name only."""
+    assert checkout(client, name=name, amount=100, message="love the stream").status_code == 201
+    assert checkout(client, name=name, amount=30,
+                    hypersound_url="https://media.example.test/hypersounds/Air%20Horn.mp3").status_code == 201
+
+
+@pytest.mark.parametrize("name, message", [
+    ("Ravi", "hey Nigar lol"), ("Ravi", "megaNikka wala"), ("Nigar", "you are a Nikka"),
+    ("Nigar", f"great stream {'mega' + 'nigga'}"), ("Ravi Nigar", None), ("Nigar Khan", None),
+])
+def test_those_names_still_block_anywhere_else(client, world, name, message):
+    kw = {"message": message} if message else {}
+    assert checkout(client, name=name, amount=100, **kw).status_code == 422
+    assert world.repo.donations == []
+
+
+def test_an_allowed_name_still_gets_the_name_message_glue_check(monkeypatch):
+    from app.payments import service as payment_service
+
+    monkeypatch.setattr(payment_service, "split_word_blocked", lambda name, text: True)
+    with pytest.raises(payment_service.ApiError):
+        PaymentService._refuse_offensive({"streamer_slug": "creator-a"}, "Nigar", "hello")
+    w = _term("rac.nword.0")
+    assert moderation.split_word_blocked("Ravi " + w[:3], w[3:] + " hi")
+    assert not moderation.split_word_blocked("Nigar", "thanks for the stream")
+
+
+@pytest.mark.parametrize("name", ["Chinky", "Kallu", "Kalu", "chhakka"])
+def test_nicknames_that_are_terms_stay_refused(client, world, name):
+    assert checkout(client, name=name, amount=100).status_code == 422
+
+
+def test_no_phrase_contains_an_allowed_donor_name():
+    words = {w for p in moderation._DATA["PHRASES"] for w in moderation._toks(p["phrase"])}
+    words |= {w for t in moderation._DATA["TERMS"] if " " in t["term"].strip() for w in moderation._toks(t["term"])}
+    assert not words & moderation.DONOR_NAMES
+
+
+def test_a_filter_failure_refuses_the_checkout(client, world, monkeypatch, caplog):
+    from app.payments import service as payment_service
+
+    def broken():
+        raise RuntimeError("dictionary_unavailable")
+    monkeypatch.setattr(payment_service, "moderate_for_tts",
+                        lambda *a, **k: moderation.moderate_for_tts(*a, **k, compiled=broken))
+    r = checkout(client, amount=100, message="hello")
+    assert r.status_code == 422 and world.repo.donations == []
+    assert _security_reasons(caplog) == ["content_check_failed"]
 
 
 # ── checkout: attachments ───────────────────────────────────────────────────
