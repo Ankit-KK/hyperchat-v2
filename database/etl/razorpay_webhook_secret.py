@@ -38,10 +38,10 @@ def fingerprint(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()[:8]
 
 
-def read_secret(path: str | None, prompt=getpass.getpass) -> str:
+def read_secret(path: str | None, prompt=None) -> str:
     """The secret from a no-echo prompt, or from a file nobody but its owner can read; one line, 16-512 chars."""
     if path is None:
-        secret = prompt("Razorpay webhook secret: ")
+        secret = (prompt or getpass.getpass)("Razorpay webhook secret: ")  # looked up at call time
     else:
         st = os.stat(path)
         if os.name == "posix" and (st.st_mode & (stat.S_IRWXG | stat.S_IRWXO) or st.st_uid != os.geteuid()):

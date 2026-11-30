@@ -52,9 +52,9 @@ def test_python_evidence_is_the_sql_parsers_shape():
     (["primary"], None, None, None, ["signer_not_configured"]),
     (["primary"], ["primary"], {"amount_paise": 1}, None, ["parse_presence"]),
     (["primary"], ["primary"], {f: None for f in shadow.FIELDS} | {"amount_paise": 1},
-     {f: None for f in shadow.FIELDS} | {"amount_paise": 2}, ["parse_field:amount_paise"]),
+     {f: None for f in shadow.FIELDS} | {"amount_paise": 2}, ["parse_field_amount_paise"]),
     (["primary"], ["primary"], {f: None for f in shadow.FIELDS} | {"complete": True},
-     {f: None for f in shadow.FIELDS} | {"complete": 1}, ["parse_field:complete"]),  # a bool is never an int
+     {f: None for f in shadow.FIELDS} | {"complete": 1}, ["parse_field_complete"]),  # a bool is never an int
 ])
 def test_divergences(env, db, py, sql, want):
     assert shadow.divergences(env, db, py, sql) == want
@@ -67,8 +67,8 @@ class ShadowRepo:
     def __getattr__(self, name):
         return getattr(self.inner, name)
 
-    async def db_shadow(self, body, signature):
-        self.calls.append((body, signature))
+    async def db_shadow(self, body, signature, parse=True):
+        self.calls.append((body, signature, parse))
         if self.fail:
             raise RuntimeError("database down")
         return self.answer
@@ -125,7 +125,15 @@ def test_the_shadow_only_compares_and_alerts_the_answer_is_unchanged(answer, fai
 def test_a_bad_signature_is_still_refused_with_the_shadow_on_even_if_the_database_would_accept():
     world = World()
     on, calls, records = _run(world, shadow_on=True, answer=(["primary"], None), signature="0" * 64)
-    assert on == "ApiError" and len(calls) == 1 and [r["code"] for r in records] == ["signer_mismatch"]
+    assert on == "ApiError" and [c[2] for c in calls] == [False] and [r["code"] for r in records] == ["signer_mismatch"]
+
+
+@pytest.mark.parametrize("answer", [([], None), (None, None)])
+def test_an_unsigned_caller_gets_no_parser_run_and_raises_no_alert(answer):
+    """Anyone can post an unsigned body: the database is asked only whether it would sign it (no parser run), and
+    an agreeing refusal, or no secret configured, records nothing."""
+    on, calls, records = _run(World(), shadow_on=True, answer=answer, signature="0" * 64)
+    assert on == "ApiError" and [c[2] for c in calls] == [False] and records == []
 
 
 # ── the one intended behaviour change: strict anchors and strict JSON on the webhook path (0052 parity) ──

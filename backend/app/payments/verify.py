@@ -1312,7 +1312,7 @@ HEAD_DELTAS = {
                    "payment_webhook_secrets_audit": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
         pins={"razorpay_webhook_signer": "5764843aa63599b8ec87400ffbd812a7",
               "razorpay_integrity_parse": "ed630ac38aaec84517bb2abc05379a47",
-              "payment_webhook_secrets_audit": "95529b485fc0b580a2396ee68495f287"},
+              "payment_webhook_secrets_audit": "7fc398d569f81166a1ac4a5cf3152b63"},
         triggers={("payment_security_events", "payment_security_events_guard"):
                   ("payment_evidence_guard", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
                   ("payment_security_events", "payment_security_events_guard_truncate"):

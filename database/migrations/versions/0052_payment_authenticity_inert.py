@@ -224,7 +224,7 @@ def upgrade() -> None:
     op.execute(f"""
         CREATE FUNCTION public.payment_webhook_secrets_audit() RETURNS trigger LANGUAGE plpgsql {SP} AS $$
         DECLARE
-            v_operator text := pg_catalog.left(coalesce(pg_catalog.nullif(pg_catalog.btrim(
+            v_operator text := pg_catalog.left(coalesce(NULLIF(pg_catalog.btrim(
                 pg_catalog.current_setting('hyperchat.operator', true)), ''), session_user::text), 128);
             v_row public.payment_webhook_secrets;
             v_kind text; v_action text;
@@ -403,16 +403,38 @@ def upgrade() -> None:
     op.execute("GRANT SELECT ON public.payment_security_events TO hyperchat_readonly")
     op.execute(f"REVOKE ALL ON FUNCTION {SIGNER}, {PARSE}, {AUDIT}, {HMAC} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {SIGNER}, {PARSE} TO hyperchat_app")
-    op.execute("""
+    # rev2 §5.5 / register test 31: re-read what was just created and refuse unless owner and ACL are exactly these
+    # (a later change to 0007's default privileges, or a role granted to another, would show up here)
+    op.execute(f"""
         DO $$
+        DECLARE r text; p text;
         BEGIN
-            IF EXISTS (SELECT 1 FROM unnest(ARRAY['hyperchat_app', 'hyperchat_worker', 'hyperchat_auth',
-                                                  'hyperchat_lifecycle', 'hyperchat_stepup', 'hyperchat_readonly']) r
-                       WHERE has_table_privilege(r, 'public.payment_webhook_secrets',
-                                                 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
-                          OR has_schema_privilege(r, 'public', 'CREATE')) THEN
-                RAISE EXCEPTION '0052 stopped: a runtime role can reach the webhook secrets or create in public';
+            IF EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE oid IN ('public.payment_webhook_secrets'::regclass,
+                           'public.payment_security_events'::regclass) AND relowner <> 'hyperchat_owner'::regrole)
+               OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc WHERE oid IN ('{SIGNER}'::regprocedure,
+                              '{PARSE}'::regprocedure, '{AUDIT}'::regprocedure) AND proowner <> 'hyperchat_owner'::regrole)
+            THEN
+                RAISE EXCEPTION '0052 stopped: a new object is not owned by hyperchat_owner';
             END IF;
+            FOREACH r IN ARRAY ARRAY['hyperchat_app', 'hyperchat_worker', 'hyperchat_auth', 'hyperchat_lifecycle',
+                                     'hyperchat_stepup', 'hyperchat_readonly', 'public'] LOOP
+                FOREACH p IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES',
+                                         'TRIGGER'] LOOP
+                    IF has_table_privilege(r, 'public.payment_webhook_secrets', p)
+                       OR has_table_privilege(r, 'public.payment_security_events', p)
+                          <> (r = 'hyperchat_readonly' AND p = 'SELECT') THEN
+                        RAISE EXCEPTION '0052 stopped: % has % on a new table beyond the design', r, p;
+                    END IF;
+                END LOOP;
+                IF has_function_privilege(r, '{SIGNER}', 'EXECUTE') <> (r = 'hyperchat_app')
+                   OR has_function_privilege(r, '{PARSE}', 'EXECUTE') <> (r = 'hyperchat_app')
+                   OR has_function_privilege(r, '{AUDIT}', 'EXECUTE')
+                   OR has_function_privilege(r, '{HMAC}', 'EXECUTE')
+                   OR has_sequence_privilege(r, 'public.payment_security_events_id_seq', 'USAGE, SELECT, UPDATE')
+                   OR has_schema_privilege(r, 'public', 'CREATE') THEN
+                    RAISE EXCEPTION '0052 stopped: % holds a function, sequence or schema right beyond the design', r;
+                END IF;
+            END LOOP;
         END $$
     """)
 

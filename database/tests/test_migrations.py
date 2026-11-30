@@ -3010,6 +3010,11 @@ SIGN_52 = "SELECT public.razorpay_webhook_signer(%s, %s)"
 BODY_52 = b'{"event":"payment.captured","payload":{"payment":{"entity":{"id":"pay_MIG52"}}}}'
 
 
+def _head52(monkeypatch) -> None:
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)  # env.py reads it
+    command.upgrade(_cfg(), "head")
+
+
 def _sig52(secret: str, body: bytes = BODY_52) -> str:
     return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()  # razorpay.signature_matches' HMAC
 
@@ -3036,11 +3041,11 @@ def _signer52(signature, body: bytes | None = BODY_52):
         return conn.execute(SIGN_52, (body, signature)).fetchone()[0]
 
 
-def test_0052_objects_are_owned_by_the_owner_and_their_acls_are_exact():
+def test_0052_objects_are_owned_by_the_owner_and_their_acls_are_exact(monkeypatch):
     """Test 31 (and N7): every new object is the owner's; the secrets reach no runtime role, readonly included,
     despite 0007's default privileges; the audit is readonly SELECT only; the signer and parser are app EXECUTE only;
     kyc_hmac_sha256 and the audit trigger function are owner only. No runtime role may create in public."""
-    command.upgrade(_cfg(), "head")
+    _head52(monkeypatch)
     with _owner() as conn:
         owners = conn.execute("SELECT relname::text, pg_get_userbyid(relowner)::text FROM pg_class WHERE relname IN "
                               "('payment_webhook_secrets', 'payment_security_events')").fetchall()
@@ -3077,7 +3082,7 @@ def test_0052_objects_are_owned_by_the_owner_and_their_acls_are_exact():
         conn.execute("SELECT count(*) FROM public.payment_security_events")  # the verifier's and reports' read
 
 
-def test_0052_kyc_hmac_sha256_matches_rfc_4231_and_python_hmac():
+def test_0052_kyc_hmac_sha256_matches_rfc_4231_and_python_hmac(monkeypatch):
     """Test 33: RFC 4231 cases 1-4, 6 and 7 (keys over 64 bytes included), then random keys and bodies against
     Python's hmac (the signer's comparison input)."""
     cases = [(b"\x0b" * 20, b"Hi There", "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"),
@@ -3095,19 +3100,19 @@ def test_0052_kyc_hmac_sha256_matches_rfc_4231_and_python_hmac():
         key, body = rng.randbytes(rng.randint(16, 200)), rng.randbytes(rng.randint(0, 4096))
         cases.append((key, body, hmac.new(key, body, hashlib.sha256).hexdigest()))
     assert all(hmac.new(k, m, hashlib.sha256).hexdigest() == want for k, m, want in cases)  # the constants
-    command.upgrade(_cfg(), "head")
+    _head52(monkeypatch)
     with _owner() as conn:
         got = [conn.execute("SELECT encode(public.kyc_hmac_sha256(%s, %s), 'hex')", (k, m)).fetchone()[0]
                for k, m, _ in cases]
     assert got == [want for _, _, want in cases]
 
 
-def test_0052_signer_verifies_the_exact_bytes_with_each_active_slot_and_fails_closed():
+def test_0052_signer_verifies_the_exact_bytes_with_each_active_slot_and_fails_closed(monkeypatch):
     """Tests 13-15 and 34: no secret -> NULL (the caller answers 503); a wrong secret, or any signature that
     razorpay.signature_matches refuses (padded, 63 / 65 characters, non-hex, empty, NULL), -> no account; upper-case
     hex is accepted as in Python. current and next both verify; a retired slot verifies nothing. One changed body
     byte fails."""
-    command.upgrade(_cfg(), "head")
+    _head52(monkeypatch)
     _clear_0052()
     try:
         assert _signer52(_sig52(SECRET_52)) is None  # nothing configured
@@ -3129,10 +3134,10 @@ def test_0052_signer_verifies_the_exact_bytes_with_each_active_slot_and_fails_cl
         _clear_0052()
 
 
-def test_0052_signer_computes_every_slot_whatever_matches():
+def test_0052_signer_computes_every_slot_whatever_matches(monkeypatch):
     """Test 34 (work): kyc_hmac_sha256 runs once per active secret for a matching, a non-matching and a malformed
     signature alike (counted in the transaction with track_functions = pl, which needs a superuser session)."""
-    command.upgrade(_cfg(), "head")
+    _head52(monkeypatch)
     _clear_0052()
     try:
         _provision52()
@@ -3154,10 +3159,10 @@ def test_0052_signer_computes_every_slot_whatever_matches():
         _clear_0052()
 
 
-def test_0052_signer_ignores_a_callers_temporary_objects():
+def test_0052_signer_ignores_a_callers_temporary_objects(monkeypatch):
     """Test 32: pg_temp is last in the definer's search_path and every object is schema-qualified, so a runtime
     role's temporary payment_webhook_secrets (if it may create one at all) is never read."""
-    command.upgrade(_cfg(), "head")
+    _head52(monkeypatch)
     _clear_0052()
     try:
         _provision52()
@@ -3175,11 +3180,11 @@ def test_0052_signer_ignores_a_callers_temporary_objects():
         _clear_0052()
 
 
-def test_0052_every_secret_change_is_audited_without_its_value_and_never_made_in_place():
+def test_0052_every_secret_change_is_audited_without_its_value_and_never_made_in_place(monkeypatch):
     """SEC-01 audit (register test 37, the audit part): provisioning, retirement and deletion each write one
     payment_security_events row with an 8-hex fingerprint and never the value; changing a secret, its account or
     its environment in place is refused; the audit is append-only even for the owner."""
-    command.upgrade(_cfg(), "head")
+    _head52(monkeypatch)
     _clear_0052()
     try:
         _provision52()
@@ -3201,7 +3206,7 @@ def test_0052_every_secret_change_is_audited_without_its_value_and_never_made_in
                                 "WHERE strpos(to_jsonb(e)::text, %s) > 0", (SECRET_52,)).fetchone()[0] == 0
             for sql in ("UPDATE public.payment_security_events SET operator = 'x'",
                         "DELETE FROM public.payment_security_events", "TRUNCATE public.payment_security_events"):
-                with pytest.raises(psycopg.errors.RaiseException, match="append-only"), conn.transaction():
+                with pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"), conn.transaction():
                     conn.execute(sql)
     finally:
         _clear_0052()
@@ -3212,7 +3217,7 @@ def test_0052_provisioning_cli_sets_promotes_and_retires_without_ever_printing_t
     """The owner's tool (design rev2 §6): the secret only from a no-echo prompt or a 0600 file, the database named
     on the command line must be current_database(), an active slot is never overwritten, promotion moves next to
     current; the output and every refusal carry the account, slot and fingerprint only."""
-    command.upgrade(_cfg(), "head")
+    _head52(monkeypatch)
     _clear_0052()
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     with _owner() as conn:
@@ -3254,11 +3259,11 @@ def test_0052_provisioning_cli_sets_promotes_and_retires_without_ever_printing_t
         _clear_0052()
 
 
-def test_0052_status_and_upload_token_checks_refuse_bad_values_for_every_role():
+def test_0052_status_and_upload_token_checks_refuse_bad_values_for_every_role(monkeypatch):
     """Tests 46 and 47 (the CHECK parts; the freeze guard is 0053's): a malformed status_token_hash (not 64
     lower-case hex) and any upload_token_hash are refused on INSERT and UPDATE, by the runtime roles and the owner
     alike; NULL and a well-formed hash still pass, so checkout's insert is unchanged."""
-    command.upgrade(_cfg(), "head")
+    _head52(monkeypatch)
     good = hashlib.sha256(b"migtest52").hexdigest()
     try:
         with _owner() as conn:
@@ -3286,10 +3291,10 @@ def test_0052_status_and_upload_token_checks_refuse_bad_values_for_every_role():
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest52'")
 
 
-def test_0052_exchange_rates_record_refuses_nan_and_infinity():
+def test_0052_exchange_rates_record_refuses_nan_and_infinity(monkeypatch):
     """Run-6 follow-up: NaN, +Infinity and -Infinity are refused with check_violation before anything else is read
     (NaN sorts above every number, so '<= 0' alone let it through on an empty table)."""
-    command.upgrade(_cfg(), "head")
+    _head52(monkeypatch)
     sql = "SELECT public.exchange_rates_record(%s, %s, %s, %s, %s, %s, %s, %s)"
     rates = list(map(Decimal, ("93", "102", "122", "25.3", "62", "65", "1.46")))
     with _as("hyperchat_app") as conn:
@@ -3304,11 +3309,11 @@ def test_0052_exchange_rates_record_refuses_nan_and_infinity():
                             ).fetchone()[0] == 0
 
 
-def test_0052_only_owner_and_migrator_sessions_insert_a_confirmed_application():
+def test_0052_only_owner_and_migrator_sessions_insert_a_confirmed_application(monkeypatch):
     """0051's trigger as an allow-list: app, worker and any other login (a superuser included) store an unconfirmed
     application whatever they send; the migrator acting as the owner keeps the confirmed default. The other runtime
     roles cannot insert applications at all."""
-    command.upgrade(_cfg(), "head")
+    _head52(monkeypatch)
     insert = ("INSERT INTO public.user_signups (name, email, mobile_number, email_confirmed_at) "
               "VALUES ('M52', %s, '12345678', now())")
     try:
