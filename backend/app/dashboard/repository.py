@@ -273,6 +273,16 @@ class DashboardRepository:
                               moderation_status=current["moderation_status"],
                               message_visible=current["message_visible"], donor_banned=banned)
             if step.result == "applied":
+                # The audit row is written BEFORE _write_donation: migration 0055's donations_moderation_audit_guard
+                # refuses a runtime-role moderation_status change (the UPDATE in _write_donation) that has no matching
+                # moderation_actions row, so a silent flip is impossible. An immediate trigger cannot see a row
+                # inserted after the UPDATE, so the audit row goes first.
+                if bot is None:
+                    await self._record_action(cur, streamer_id, donation_id, action, current["moderation_status"],
+                                              step.new_status, actor_user_id, actor_label, notes)
+                else:
+                    await self._record_bot_action(cur, streamer_id, donation_id, action, current["moderation_status"],
+                                                  step.new_status, bot, actor_label)
                 await self._write_donation(cur, streamer_id, donation_id, current, step, actor_label)
                 # the donor total follows from this UPDATE: the donations credit writer (migration 0031)
                 if step.ban:
@@ -284,12 +294,6 @@ class DashboardRepository:
                                   facts={"action": action, "previous_status": current["moderation_status"]})
                 if step.totals_delta:
                     await outbox.emit_totals_changed(cur, streamer_id)
-                if bot is None:
-                    await self._record_action(cur, streamer_id, donation_id, action, current["moderation_status"],
-                                              step.new_status, actor_user_id, actor_label, notes)
-                else:
-                    await self._record_bot_action(cur, streamer_id, donation_id, action, current["moderation_status"],
-                                                  step.new_status, bot, actor_label)
             await cur.execute(f"SELECT {_QUEUE_COLS} FROM public.donations d {figures.REVERSAL_JOIN} "
                               "WHERE d.id = %s", (donation_id,))
             return current["moderation_status"], step, await cur.fetchone()

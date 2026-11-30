@@ -4206,6 +4206,35 @@ def test_0053_inventory_of_definers_that_write_donations(head53):
                 name, column)
 
 
+# ── 0055: moderation-status audit guard (security audit): a runtime moderation_status change needs its audit row ──
+def test_0055_runtime_role_cannot_flip_moderation_status_without_its_audit_row(head53):
+    """donations_moderation_audit_guard (0055): a runtime role may change donations.moderation_status only together
+    with a matching moderation_actions audit row, so no runtime flip is silent (a silent flip would let the 0031
+    credit writer credit the donor with no audit trail). The owner (receive/recovery definers) is exempt."""
+    did, order, _ = _pending53("modaudit")  # pending / pending, as the owner
+    sid = _creator53()
+    for role in ("hyperchat_app", "hyperchat_worker"):
+        with _as(role) as conn:
+            conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
+            with pytest.raises(psycopg.errors.InsufficientPrivilege) as caught:
+                conn.execute("UPDATE public.donations SET moderation_status = 'approved' WHERE id = %s", (did,))
+            assert "audit row" in str(caught.value), role
+    assert _d53(order)[2] == "pending"  # unchanged, and nothing credited (the guard sits before the credit writer)
+    assert _count53("SELECT count(*) FROM public.donation_credit_events WHERE donation_id = %s", did) == 0
+    with _as("hyperchat_app") as conn:  # WITH its audit row in the same transaction (the legitimate moderate() path)
+        conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
+        with conn.transaction():
+            conn.execute("INSERT INTO public.moderation_actions (streamer_id, moderator_name, donation_id, "
+                         "action_type, action_source, previous_status, new_status, created_at) "
+                         "VALUES (%s, 'mod', %s, 'approve', 'dashboard', 'pending', 'approved', clock_timestamp())",
+                         (sid, did))
+            conn.execute("UPDATE public.donations SET moderation_status = 'approved' WHERE id = %s", (did,))
+    assert _d53(order)[2] == "approved"
+    with _owner() as conn:  # the owner is exempt (completion sets auto_approved with no audit row)
+        conn.execute("UPDATE public.donations SET moderation_status = 'pending' WHERE id = %s", (did,))
+    assert _d53(order)[2] == "pending"
+
+
 # ── 0054: payment authenticity P5, the launch gate (SEC-03, SEC-06): ACLs exact, guards bound, round trip ──
 TABLES_54 = ("realtime_outbox", "jobs", "system_alerts", "moderation_actions", "payment_monitor_runs")
 FUNCTIONS_54 = {  # function -> its exact EXECUTE holders among the HyperChat roles
