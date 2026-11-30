@@ -3477,3 +3477,61 @@ def test_0052_donation_amounts_must_be_positive_whole_subunits(monkeypatch):
         with _owner() as conn:
             conn.execute("DELETE FROM public.donations WHERE order_id LIKE 'migtest52a%%'")
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest52a'")
+
+
+def _money_52(sid) -> tuple:
+    """This test creator's credits, credit audit and donor totals, plus the accounting row counts."""
+    with _owner() as conn:
+        return conn.execute("""
+            SELECT (SELECT array_agg(credited_inr::text ORDER BY order_id) FROM public.donations
+                    WHERE streamer_id = %(s)s),
+                   (SELECT count(*) || ':' || coalesce(sum(delta_inr), 0) FROM public.donation_credit_events
+                    WHERE streamer_id = %(s)s),
+                   (SELECT array_agg(total_amount::text || '/' || donation_count ORDER BY donator_name_lower)
+                    FROM public.streamer_donator_totals WHERE streamer_id = %(s)s),
+                   (SELECT count(*) FROM public.donation_reversals),
+                   (SELECT count(*) FROM public.donation_accounting_evaluations),
+                   (SELECT count(*) FROM public.payment_accounting_events)
+        """, {"s": sid}).fetchone()
+
+
+def test_0052_clears_every_legacy_upload_token_hash_without_touching_any_money(monkeypatch):
+    """Owner 2026-11-30 (retire upload_token_hash): at 0051, paid-and-credited, paid-but-rejected, pending and failed
+    donations carry a legacy upload_token_hash (DEV holds 13,532 such rows). The upgrade clears every one, as the
+    migrator acting as the owner, through every donations trigger (history guard, credit writer and its freeze),
+    and the credits, credit audit, donor totals and accounting rows are identical before and after."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    _clear_0052()
+    command.downgrade(cfg, "0051")
+    legacy = hashlib.sha256(b"legacy-upload").hexdigest()
+    try:
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest52u', "
+                               "'M52U') RETURNING id").fetchone()[0]
+            for order, donor in (("migtest52u-paid", "Paid"), ("migtest52u-rej", "Rejected"),
+                                 ("migtest52u-pend", "Pending"), ("migtest52u-fail", "Failed")):
+                conn.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, "
+                             "amount_inr) VALUES (%s, %s, %s, 50, 'INR', 50)", (sid, order, donor))
+            # the credit writer credits the paid, approved one (50) and not the rejected one
+            conn.execute("UPDATE public.donations SET payment_status = 'success', moderation_status = 'approved' "
+                         "WHERE order_id = 'migtest52u-paid'")
+            conn.execute("UPDATE public.donations SET payment_status = 'success', moderation_status = 'rejected' "
+                         "WHERE order_id = 'migtest52u-rej'")
+            conn.execute("UPDATE public.donations SET payment_status = 'failed' WHERE order_id = 'migtest52u-fail'")
+            conn.execute("UPDATE public.donations SET upload_token_hash = %s WHERE streamer_id = %s", (legacy, sid))
+            assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s AND "
+                                "upload_token_hash IS NOT NULL", (sid,)).fetchone()[0] == 4
+        before = _money_52(sid)
+        assert before[0] == ["0.00", "50.00", "0.00", "0.00"] and before[2] == ["50.00/1"]  # fail, paid, pend, rej
+        command.upgrade(cfg, "0052")
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*) FROM public.donations WHERE upload_token_hash IS NOT NULL"
+                                ).fetchone()[0] == 0
+            assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s",
+                                (sid,)).fetchone()[0] == 4  # cleared, never deleted
+        assert _money_52(sid) == before
+    finally:  # the credited rows stay (the credit audit is append-only and a credited donation is never deleted)
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD

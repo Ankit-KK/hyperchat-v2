@@ -11,7 +11,10 @@ from app.payments import shadow
 from tests.integration import db, fixture_db, requires_db
 from tests.payments.fakes import integrity_body, sign
 from tests.payments.integrity_corpus import CORPUS
-from tests.payments.test_payments_db import W, client, rz_env, secret  # noqa: F401 (fixtures)
+from tests.integration import make_streamer
+from tests.payments.test_payments_db import (  # noqa: F401 (fixtures)
+    D, W, checkout, client, donation, rz_env, secret, webhook,
+)
 
 pytestmark = requires_db
 
@@ -84,3 +87,36 @@ def test_only_the_api_role_may_call_the_signer_and_parser(role):
                     "SELECT public.razorpay_integrity_parse('\\x7b7d'::bytea)"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(sql)
+
+
+def test_with_the_shadow_on_a_signed_capture_still_completes_and_status_tokens_still_decide(client):
+    """Owner 2026-11-30 regression (items 6 and 7): with the shadow comparison on and the database holding the
+    api.env secret, a test-mode checkout's signed payment.captured webhook completes the donation exactly as today,
+    raises no divergence alert, and the status poll still accepts only the donor's own token; a bad signature is
+    still refused. (Off-shadow coverage: test_payments_db, test_payments_api, tests/uploads.)"""
+    service = client.app_state.payments
+    with fixture_db() as conn:
+        conn.execute("DELETE FROM public.payment_webhook_secrets")
+        conn.execute("INSERT INTO public.payment_webhook_secrets (account, slot, secret, environment, created_by) "
+                     "VALUES ('primary', 'current', %s, 'test', 'authtest-shadow')",
+                     (secret(client, "PRIMARY_WEBHOOK_SECRET"),))
+    try:
+        service.db_shadow = True
+        make_streamer("authtest-shadow-pay")
+        out = checkout(client, "authtest-shadow-pay")
+        payment = client.fake.captured(out["razorpay_order_id"], 10000)
+        r = webhook(client, "payment.captured", out, payment.id, event_id="authtest-shadow-cap")
+        assert (r.status_code, r.json()) == (200, {"status": "completed"})
+        assert donation(out["order_id"])["payment_status"] == "success"
+        assert _alerts("authtest-shadow-cap") == []
+        url = f"{D}/{out['order_id']}/status"
+        assert client.get(url, headers={"x-status-token": out["status_token"]}).status_code == 200
+        for headers in ({}, {"x-status-token": "0" * 64}):
+            assert client.get(url, headers=headers).status_code == 404
+        raw = b'{"event": "payment.captured"}'
+        bad = client.post(W, content=raw, headers={"x-razorpay-signature": "0" * 64, "content-type": "application/json"})
+        assert bad.status_code == 401
+    finally:
+        service.db_shadow = False
+        with fixture_db() as conn:
+            conn.execute("DELETE FROM public.payment_webhook_secrets")

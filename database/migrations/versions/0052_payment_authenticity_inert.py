@@ -44,7 +44,12 @@ Evidence columns, NULL and unused until 0053: payment_webhook_events.body_sha256
 
 SEC-07 (mechanism (b), owner 2026-11-29): two CHECKs on donations.
 * donations_status_token_hash_format: status_token_hash IS NULL OR status_token_hash ~ '^[0-9a-f]{64}$'.
-* donations_upload_token_hash_unused: upload_token_hash IS NULL.
+* donations_upload_token_hash_unused: upload_token_hash IS NULL. The legacy values are retired first (owner
+  2026-11-30): one UPDATE sets every non-NULL upload_token_hash to NULL (count in a NOTICE). No runtime path reads or
+  writes the column; donor uploads authorize only through app.security.upload_grant. The UPDATE changes no money
+  column, and 0052 stops if credits, the credit audit, donor totals or accounting rows differ after it. The downgrade
+  drops the CHECK only and cannot bring the cleared values back (they are obsolete); the real rollback is restoring
+  the pre-migration backup.
 Every existing row must already satisfy both. A DO block counts the violations first and stops with a readable
 message, and ADD CONSTRAINT (validated, not NOT VALID) then rescans every row. The freeze guard is 0053's.
 
@@ -98,6 +103,14 @@ REFUND_EVENTS = {"refund.created": "pending", "refund.processed": "processed",
 PHASES = ("fraud", "retrieval", "chargeback", "pre_arbitration", "arbitration")  # integrity.PHASES
 EPOCH_MAX = 4102444800  # integrity._EPOCH_MAX
 INT_DIGITS = 4300  # razorpay.INT_DIGITS: a longer JSON integer is not an integer to webhook_json
+# Every money figure the donations triggers can write, as one text value (compared before and after a bulk UPDATE)
+CREDIT_FINGERPRINT = ("concat_ws('|', (SELECT count(*) || ':' || coalesce(sum(credited_inr), 0) FROM public.donations), "
+                      "(SELECT count(*) || ':' || coalesce(sum(delta_inr), 0) FROM public.donation_credit_events), "
+                      "(SELECT count(*) || ':' || coalesce(sum(total_amount), 0) || ':' || coalesce(sum(donation_count), "
+                      "0) FROM public.streamer_donator_totals), "
+                      "(SELECT count(*) || ':' || coalesce(sum(applied_reversed_paise), 0) FROM public.donation_reversals), "
+                      "(SELECT count(*) FROM public.donation_accounting_evaluations), "
+                      "(SELECT count(*) FROM public.payment_accounting_events))")
 # SEC-08 item 2: rules.checked_amount's rule (positive, at most 2 decimals); amount_inr is numeric(12,2) already
 AMOUNT_OK = "amount > 0 AND amount = round(amount, 2)"
 AMOUNT_INR_OK = "amount_inr > 0"
@@ -174,6 +187,26 @@ SIGNUPS_0052 = """
 
 
 def upgrade() -> None:
+    # ── retire the legacy upload_token_hash (owner 2026-11-30): nothing reads it (uploads authorize only through
+    # app.security.upload_grant), so clear it before its CHECK. The credit writer re-derives every row's credit on
+    # any UPDATE; this one changes no financial column, so the credits, the credit audit, the donor totals and the
+    # accounting rows must come out identical, or 0052 stops and nothing changes. updated_at moves (the row changed).
+    op.execute(f"""
+        DO $$
+        DECLARE cleared bigint; before text; after text;
+        BEGIN
+            SELECT {CREDIT_FINGERPRINT} INTO before;
+            UPDATE public.donations SET upload_token_hash = NULL WHERE upload_token_hash IS NOT NULL;
+            GET DIAGNOSTICS cleared = ROW_COUNT;
+            SELECT {CREDIT_FINGERPRINT} INTO after;
+            IF after IS DISTINCT FROM before THEN
+                RAISE EXCEPTION '0052 stopped: clearing upload_token_hash would change credits or accounting '
+                                '(nothing was changed)';
+            END IF;
+            RAISE NOTICE '0052: cleared the legacy upload_token_hash of % donation(s)', cleared;
+        END $$
+    """)
+
     # ── SEC-07: prove every existing row satisfies both CHECKs (ADD CONSTRAINT rescans them all) ──
     op.execute("""
         DO $$
