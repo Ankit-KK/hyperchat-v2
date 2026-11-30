@@ -16,7 +16,8 @@ from tests.payments.test_verify_rev7_units import (
 
 FIXTURE = json.loads((Path(__file__).with_name("verify_head_snapshot_0034_0051.json")).read_text(encoding="utf-8"))
 SNAPSHOT_HEADS = [f"{i:04d}" for i in range(34, 52)]  # generated from 6a-2.10 (c1e49a9); 0034-0050 = the 6a-2.9 digests
-HMAC = "fixture_hmac"  # an existing (unpinned) function, adopted from a fixture head: never kyc_hmac_sha256 in P1
+HMAC = "fixture_hmac"  # an existing (unpinned) function, adopted from a fixture head (0052 adopts kyc_hmac_sha256)
+LAST = verify.EXPECTED_HEADS[-1]  # the newest registered head: the fixture heads 9997-9999 are folded onto it
 HMAC_EXPECT = _fn("p_key bytea, p_msg bytea", "bytea", "sql", ("search_path=pg_catalog",), volatile="i", strict=True)
 SECRETS, PAYREC = "fixture_secrets", "fixture_payrecovery"
 
@@ -53,6 +54,47 @@ def test_p1_changes_no_existing_head_expectation_baseline_or_verdict(head):
     assert snap == FIXTURE["snapshots"][FIXTURE["heads"][head]]
     assert snapshot.digest(snap) == FIXTURE["heads"][head]
     assert snapshot.behaviour(i10_problems, snap, head) == FIXTURE["behaviours"][FIXTURE["behaviour_heads"][head]]
+
+
+FIXTURE_0052 = json.loads((Path(__file__).with_name("verify_head_snapshot_0052.json")).read_text(encoding="utf-8"))
+
+
+def test_0052_is_0051_plus_exactly_its_delta_and_is_pinned():
+    """Head 0052 (payment authenticity P2): its expectations, baselines and verdicts are pinned by the 0052 fixture
+    (generated from this verifier), and they differ from 0051's only by what HEAD_DELTAS["0052"] names. The
+    parametrized test above keeps every earlier head byte-identical to the pre-6a-2.11 fixture."""
+    snap = snapshot.canonical(after_fields("0052"))
+    assert list(FIXTURE_0052["heads"]) == ["0052"] and snapshot.digest(snap) == FIXTURE_0052["heads"]["0052"]
+    assert snap == FIXTURE_0052["snapshots"][FIXTURE_0052["heads"]["0052"]]
+    assert snapshot.behaviour(i10_problems, snap, "0052") == FIXTURE_0052["behaviours"][
+        FIXTURE_0052["behaviour_heads"]["0052"]]
+    before, d = snapshot.canonical(after_fields("0051")), verify.HEAD_DELTAS["0052"]
+    assert set(snap) == set(before) and "roles" not in {k for k in snap if snap[k] != before[k]}  # no new role
+    assert set(snap["functions"]) - set(before["functions"]) == set(d["functions"]) | set(d["adopted"])
+    assert {k: v for k, v in snap["functions"].items() if k in before["functions"]} == before["functions"]
+    assert {k: v for k, v in snap["pins"].items() if k in before["pins"]} == before["pins"]  # no body re-pinned
+    assert set(snap["read_relations"]) - set(before["read_relations"]) == set(d["relations"])
+    assert snap["no_data_relations"] == ["payment_webhook_secrets"]
+    assert found(at("0052"), "0052") == [] and found(at("0052", 150000), "0052", 150000) == []
+
+
+def test_0052_secrets_are_owner_only_and_the_security_audit_is_readonly_select():
+    x = head_expectations("0052")
+    for major in (15, 17):
+        rows = {(r, g, p) for r, g, p in x.table_acl(major) if r in ("payment_webhook_secrets",
+                                                                        "payment_security_events")}
+        owner = {(OWNER, p) for p in verify.TABLE_PRIVILEGES[major]}
+        assert {(g, p) for r, g, p in rows if r == "payment_webhook_secrets"} == owner  # readonly gets no SELECT
+        assert {(g, p) for r, g, p in rows if r == "payment_security_events"} == owner | {
+            ("hyperchat_readonly", "SELECT")}
+    assert x.fn_acls["razorpay_webhook_signer"] == x.fn_acls["razorpay_integrity_parse"] == {"hyperchat_app"}
+    assert x.fn_acls["kyc_hmac_sha256"] == x.fn_acls["payment_webhook_secrets_audit"] == frozenset()
+    assert "razorpay_webhook_signer" in x.definers and not {"razorpay_integrity_parse", "kyc_hmac_sha256",
+                                                            "payment_webhook_secrets_audit"} & x.definers
+    assert x.runtime_rights["payment_webhook_secrets"] == x.runtime_rights["payment_security_events"] == frozenset()
+    # unchanged at 0052: donations and the evidence tables (their app INSERT stays until 0053)
+    assert x.table_grants.keys() == {"payment_webhook_secrets", "payment_security_events"}
+    assert x.runtime_rights["payment_webhook_events"] == {("hyperchat_app", "INSERT")}
 
 
 # ── fixture heads ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -107,9 +149,9 @@ def with_payrec(cat, **attrs):
 
 def test_each_new_key_folds_cumulatively_and_replaces_per_name_or_relation(heads):
     x97, x98, x99 = (head_expectations(h) for h in ("9997", "9998", "9999"))
-    base = head_expectations("0050")
-    assert snapshot.canonical(after_fields("9997")) == snapshot.canonical(after_fields("0050"))
-    assert snapshot.canonical(after_fields("9998"))["no_data_relations"] == [SECRETS]  # the generator reads it
+    base = head_expectations(LAST)
+    assert snapshot.canonical(after_fields("9997")) == snapshot.canonical(after_fields(LAST))
+    assert snapshot.canonical(after_fields("9998"))["no_data_relations"] == sorted(base.no_data | {SECRETS})  # read
     # definers: added from 9998 on, kept at 9999
     assert "payment_accounting_ack_guard" not in x97.definers
     assert x98.definers == x99.definers == base.definers | {"payment_accounting_ack_guard"}
@@ -121,12 +163,13 @@ def test_each_new_key_folds_cumulatively_and_replaces_per_name_or_relation(heads
     # relations: every catalog scope from 9998 on; data False = catalog only
     for x in (x98, x99):
         assert SECRETS in x.read_relations and SECRETS in x.owned_relations and SECRETS in x.rights_relations
-        assert SECRETS in x.trigger_relations and x.no_data == {SECRETS}
-    assert SECRETS not in x97.read_relations + x97.rights_relations + x97.trigger_relations and not x97.no_data
+        assert SECRETS in x.trigger_relations and x.no_data == base.no_data | {SECRETS}
+    assert SECRETS not in x97.read_relations + x97.rights_relations + x97.trigger_relations
+    assert x97.no_data == base.no_data
     # adopted: expect, pin and ACL from 9998 on
     assert HMAC not in x97.functions and HMAC not in x97.pins and HMAC not in x97.fn_acls
     assert (x98.functions[HMAC], x98.pins[HMAC], x98.fn_acls[HMAC]) == (HMAC_EXPECT, heads, frozenset())
-    assert x98.adopted == x99.adopted == {HMAC} and verify.all_heads().adopted == {HMAC}
+    assert x98.adopted == x99.adopted == base.adopted | {HMAC} == verify.all_heads().adopted
     # table_acls: the relation's entry replaced; OWNER_ONLY = the owner's privileges and nothing else
     owner17 = {(OWNER, p) for p in verify.TABLE_PRIVILEGES[17]}
     rows = lambda x, rel: {(g, p) for r, g, p in x.table_acl(17) if r == rel}  # noqa: E731
@@ -203,7 +246,7 @@ def test_a_relation_without_any_table_acl_stays_missing_and_unverified(monkeypat
 # ── item 5: data False relations are never read ──────────────────────────────────────────────────────────────────
 
 def test_no_approved_statement_names_a_catalog_only_relation(heads):
-    assert verify.all_heads().no_data == {SECRETS}
+    assert verify.all_heads().no_data == head_expectations(LAST).no_data | {SECRETS}
     assert verify.data_queries_naming(verify.all_heads().no_data) == []
     # the check sees a data read: these relations are read by approved data statements
     assert verify.data_queries_naming({"payment_integrity_events", "donations", SECRETS}) == [
@@ -245,7 +288,9 @@ def test_an_adopted_function_is_pinned_from_its_head_and_body_or_strict_drift_is
 
 def test_strict_is_per_function_and_defaults_to_false():
     assert "strict" not in _fn("", "trigger", "plpgsql", None) and _fn("", "x", "sql", None, strict=True)["strict"]
-    assert not any(e.get("strict") for e in head_expectations(verify.EXPECTED_HEADS[-1]).functions.values())
+    # 0052 adopts kyc_hmac_sha256 (0022: STRICT); every other pinned function is non-strict
+    assert {n for n, e in head_expectations(LAST).functions.items() if e.get("strict")} == {"kyc_hmac_sha256"}
+    assert not any(e.get("strict") for e in head_expectations("0051").functions.values())
     cat = at("0050")
     for r in cat["functions"]:
         if r["name"] == "set_updated_at":
@@ -468,9 +513,10 @@ def test_registered_roles_must_be_in_roles_sql_and_adopted_pins_must_match_their
     delta = _delta("fixture", roles={PAYREC: {"login": True, "inherit": False}})
     assert "role_not_in_roles_sql:" + PAYREC in _registry("0050", delta=delta)
     assert _registry("0050", delta=delta, roles_sql=f"('{PAYREC}', true)") == []
-    real = "kyc_hmac_sha256"  # only to read its 0022 md5 through the test helper; P1 registers no adoption
+    real = "kyc_hmac_sha256"  # only to read its 0022 md5 through the test helper (as of 0050: not yet adopted)
     md5 = __import__("tests.payments.test_verify_rev7_units", fromlist=["_"])._defining_md5(real, "0050")
-    assert md5 is not None and real not in verify.FN_NAMES_ALL
+    assert md5 is not None and real not in head_expectations("0050").functions
+    assert verify.HEAD_DELTAS["0052"]["adopted"][real]["pin"] == md5  # the real adoption pins the same body
     good = _delta("fixture", adopted={real: {"expect": HMAC_EXPECT, "pin": md5, "acl": frozenset()}})
     bad = _delta("fixture", adopted={real: {"expect": HMAC_EXPECT, "pin": "0" * 32, "acl": frozenset()}})
     assert _registry("0050", delta=good) == [] and _registry("0050", delta=bad) == [f"adopted_pin:{real}"]

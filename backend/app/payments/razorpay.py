@@ -16,6 +16,7 @@ Ids are checked against Razorpay's formats before they become part of a URL path
 
 import hashlib
 import hmac
+import json
 import re
 from dataclasses import dataclass
 
@@ -24,10 +25,12 @@ from pydantic import SecretStr
 
 API_BASE = "https://api.razorpay.com/v1"
 TIMEOUT_SECONDS = 10.0
-ORDER_ID = re.compile(r"^order_[A-Za-z0-9]{1,40}$")
-PAYMENT_ID = re.compile(r"^pay_[A-Za-z0-9]{1,40}$")
-CURRENCY = re.compile(r"^[A-Z]{3}$")
-_HEX_SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
+# \Z, never $: Python's $ also matches before a trailing "\n" (migration 0052's SQL parser anchors strictly)
+ORDER_ID = re.compile(r"^order_[A-Za-z0-9]{1,40}\Z")
+PAYMENT_ID = re.compile(r"^pay_[A-Za-z0-9]{1,40}\Z")
+CURRENCY = re.compile(r"^[A-Z]{3}\Z")
+_HEX_SHA256 = re.compile(r"^[0-9a-fA-F]{64}\Z")
+_SURROGATE = re.compile("[\ud800-\udfff]")  # a JSON \u escape left unpaired
 
 
 class RazorpayError(Exception):
@@ -152,6 +155,44 @@ class RazorpayClient:
         except RazorpayError as exc:
             return "invalid_key" if exc.reason == "auth" else "network_error"
         return "ok"
+
+
+def _no_constant(name: str):
+    raise ValueError(f"{name} is not JSON")
+
+
+INT_DIGITS = 4300  # sys.int_info.default_max_str_digits; razorpay_integrity_parse (0052) reads no longer integer
+# Razorpay's payloads nest under 10 levels; 512 is far beyond them and well under PostgreSQL's default stack limit
+MAX_DEPTH = 512
+
+
+def _json_int(text: str):
+    """A JSON integer; one longer than int() may parse is kept as a (non-integer) float, never a ValueError."""
+    return int(text) if len(text.lstrip("-")) <= INT_DIGITS else float(text)
+
+
+def webhook_json(body: bytes):
+    """The webhook body as strict JSON, as the route reads it (ValueError when malformed): UTF-8 only (no BOM, no
+    UTF-16 / 32), no NaN / Infinity, no string holding NUL or an unpaired surrogate. That is what PostgreSQL's jsonb
+    accepts, so migration 0052's razorpay_integrity_parse and this read agree on every body (the shadow comparison,
+    app.payments.shadow, uses this same function). Also no object or array nested deeper than MAX_DEPTH (the
+    outermost value is depth 1): that rule is ours alone, not reproduced in SQL."""
+    try:
+        payload = json.loads(body.decode("utf-8"), parse_constant=_no_constant, parse_int=_json_int)
+    except RecursionError:  # a fallback only: MAX_DEPTH below is the rule (some interpreters parse far deeper)
+        raise ValueError("nested too deeply") from None
+    todo = [(payload, 1)]
+    while todo:  # iterative: a deeply nested body cannot exhaust the stack here
+        node, depth = todo.pop()
+        if isinstance(node, (dict, list)) and depth > MAX_DEPTH:
+            raise ValueError("nested too deeply")
+        if isinstance(node, dict):
+            todo += [(x, depth + 1) for x in (*node.keys(), *node.values())]
+        elif isinstance(node, list):
+            todo += [(x, depth + 1) for x in node]
+        elif isinstance(node, str) and ("\x00" in node or _SURROGATE.search(node)):
+            raise ValueError("a string PostgreSQL cannot hold")
+    return payload
 
 
 def signature_matches(secret: str, message: bytes, signature: str | None) -> bool:

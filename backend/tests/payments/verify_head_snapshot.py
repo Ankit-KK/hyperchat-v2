@@ -9,6 +9,11 @@ c1e49a9, VERIFIER_VERSION 6a-2.10) with:
 (run from backend/). Its heads 0034-0050 have the same digests as the earlier 0034_0050 fixture, which was generated
 from the verifier before P1 (988aa9f, 6a-2.9): P1 changed nothing there, and 0051 extends the proof. `before_fields`
 reads either shape (pre-P1: a 3-tuple plus module constants; P1 on: an Expectations object).
+verify_head_snapshot_0052.json pins head 0052 alone, generated from the 0052 verifier itself (its 0034-0051
+expectations are proven unchanged by the fixture above):
+
+    python -B tests/payments/verify_head_snapshot.py app/payments/verify.py tests/payments/verify_head_snapshot_0052.json 0052
+
 test_verify_head_deltas_units builds the same fields from the current head_expectations() and compares them head by
 head."""
 
@@ -197,12 +202,13 @@ def behaviour(i10_problems, snap: dict, head: str) -> dict:
     return out
 
 
-def main(verify_path: str, out_path: str) -> None:
+def main(verify_path: str, out_path: str, *only: str) -> None:
+    """only: the heads to write (default every registered head)."""
     spec = importlib.util.spec_from_file_location("verify_before", verify_path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     heads, snapshots, verdicts, stored = {}, {}, {}, {}
-    for h in mod.EXPECTED_HEADS:  # identical content is stored once, by digest
+    for h in only or mod.EXPECTED_HEADS:  # identical content is stored once, by digest
         snap = canonical(before_fields(mod, h))
         seen = behaviour(mod.i10_problems, snap, h)
         heads[h] = digest(snap)

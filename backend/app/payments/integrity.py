@@ -36,9 +36,10 @@ INTEGRITY_EVENTS = frozenset(DISPUTE_EVENTS) | frozenset(REFUND_EVENTS)
 DISPUTE_STATUSES = frozenset(DISPUTE_EVENTS.values())
 REFUND_STATUSES = frozenset(REFUND_EVENTS.values())
 PHASES = frozenset({"fraud", "retrieval", "chargeback", "pre_arbitration", "arbitration"})
-_REF = {"dispute": re.compile(r"^disp_[A-Za-z0-9]{1,40}$"), "refund": re.compile(r"^rfnd_[A-Za-z0-9]{1,40}$")}
-_REASON = re.compile(r"^[A-Za-z0-9_.:-]{1,100}$")
-_CURRENCY = re.compile(r"^[A-Z]{3}$")
+# \Z, never $ (which also matches before a trailing "\n"): the same strict anchors as migration 0052's SQL parser
+_REF = {"dispute": re.compile(r"^disp_[A-Za-z0-9]{1,40}\Z"), "refund": re.compile(r"^rfnd_[A-Za-z0-9]{1,40}\Z")}
+_REASON = re.compile(r"^[A-Za-z0-9_.:-]{1,100}\Z")
+_CURRENCY = re.compile(r"^[A-Z]{3}\Z")
 _EPOCH_MAX = 4_102_444_800  # 2100-01-01: anything later is not a real provider time
 
 
@@ -114,15 +115,18 @@ def parse(event_type: str, payload: dict) -> Evidence | None:
     order_id = order_id if isinstance(order_id, str) and ORDER_ID.match(order_id) else None
     implied = (DISPUTE_EVENTS if kind == "dispute" else REFUND_EVENTS)[event_type]
     allowed = DISPUTE_STATUSES if kind == "dispute" else REFUND_STATUSES
-    status = entity.get("status") if entity.get("status") in allowed else implied
-    phase = entity.get("phase") if kind == "dispute" and entity.get("phase") in PHASES else None
+    # only strings are looked up: a list or object there would raise TypeError (unhashable) and answer 500
+    given = entity.get("status") if isinstance(entity.get("status"), str) else None
+    status = given if given in allowed else implied
+    phase = entity.get("phase") if kind == "dispute" and isinstance(entity.get("phase"), str) and entity.get(
+        "phase") in PHASES else None
     currency = entity.get("currency") if isinstance(entity.get("currency"), str) and _CURRENCY.match(
         entity["currency"]) else None
     reason = entity.get("reason_code") if isinstance(entity.get("reason_code"), str) and _REASON.match(
         entity["reason_code"]) else None
     amount = _paise(entity.get("amount"))
     deducted = _paise(entity.get("amount_deducted")) if kind == "dispute" else None
-    complete = (entity.get("status") in allowed and amount is not None and currency is not None
+    complete = (given in allowed and amount is not None and currency is not None
                 and (kind == "refund" or phase is not None))
     return Evidence(kind, event_type, ref, payment_id, order_id, phase, status, amount, currency, deducted, reason,
                     _epoch(entity.get("respond_by")) if kind == "dispute" else None, _epoch(payload.get("created_at")),

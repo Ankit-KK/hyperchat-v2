@@ -1144,6 +1144,7 @@ class _Unverified:
 UNVERIFIED = _Unverified()
 _SP, _SPC = ("search_path=pg_catalog, public",), ("search_path=pg_catalog",)
 _SPT = ("search_path=pg_catalog, public, pg_temp",)  # 0043: pg_temp last in every SECURITY DEFINER search path
+_SPT_ONLY = ("search_path=pg_catalog, pg_temp",)  # 0052 (design rev2 §5.5): no public, every object qualified
 _ARGS_APPLY = "p_donation uuid, p_reversed bigint, p_hold text, p_flags text[], p_refs text[]"
 
 
@@ -1300,6 +1301,40 @@ HEAD_DELTAS = {
     "0051": no_payment_delta("email verification: users and user_signups columns and CHECKs, two token tables, an auth "
                              "guard trigger on one of them and an insert trigger on user_signups (neither TRIGGER_RELS); "
                              "no pinned function"),
+    "0052": _delta(
+        "payment authenticity P2 (inert, design P0 §4.1): the owner-only webhook secrets and their audit, the "
+        "database signer and integrity parser (EXECUTE app, called by nothing until the shadow comparison is on), "
+        "kyc_hmac_sha256 adopted; two SEC-07 and two SEC-08 amount CHECKs and two NULL evidence columns (no trigger, "
+        "no grant change on donations or the evidence tables); SEC-08 revokes payout_accounts (not a scoped "
+        "relation) from app and worker",
+        functions={"razorpay_webhook_signer": _fn("p_raw bytea, p_signature text", "text[]", "plpgsql", _SPT_ONLY,
+                                                  volatile="s"),
+                   "razorpay_integrity_parse": _fn("p_raw bytea", "jsonb", "plpgsql", _SPT_ONLY, volatile="i"),
+                   "payment_webhook_secrets_audit": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        pins={"razorpay_webhook_signer": "5764843aa63599b8ec87400ffbd812a7",
+              "razorpay_integrity_parse": "ed630ac38aaec84517bb2abc05379a47",
+              "payment_webhook_secrets_audit": "7fc398d569f81166a1ac4a5cf3152b63"},
+        triggers={("payment_security_events", "payment_security_events_guard"):
+                  ("payment_evidence_guard", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("payment_security_events", "payment_security_events_guard_truncate"):
+                  ("payment_evidence_guard", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  ("payment_webhook_secrets", "payment_webhook_secrets_audit"):
+                  ("payment_webhook_secrets_audit", "AFTER", "ROW", frozenset({"INSERT", "UPDATE", "DELETE"})),
+                  ("payment_webhook_secrets", "payment_webhook_secrets_audit_truncate"):
+                  ("payment_webhook_secrets_audit", "AFTER", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset({"razorpay_webhook_signer"}),
+        fn_acls={"razorpay_webhook_signer": frozenset({"hyperchat_app"}),
+                 "razorpay_integrity_parse": frozenset({"hyperchat_app"}),
+                 "payment_webhook_secrets_audit": frozenset()},
+        # payment_webhook_secrets: catalog only (the verifier runs as readonly, which may never read a secret)
+        relations={"payment_webhook_secrets": {"data": False}, "payment_security_events": {"data": True}},
+        adopted={"kyc_hmac_sha256": {  # 0022's body, unchanged since; payment-critical from this head on
+            "expect": _fn("p_key bytea, p_message bytea", "bytea", "plpgsql", _SPC, volatile="i", strict=True),
+            "pin": "be6c39a3c9dd01b6c8f9102b080820e5", "acl": frozenset()}},
+        table_acls={"payment_webhook_secrets": OWNER_ONLY,
+                    "payment_security_events": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"payment_webhook_secrets": frozenset(), "payment_security_events": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

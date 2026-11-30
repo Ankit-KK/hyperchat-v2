@@ -50,7 +50,10 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          # more), or the newest stored rates are more than 3 days old; donations go on at the last good rates
          "exchange_rates_rejected", "exchange_rates_stale",
          # accepted rates that moved 25 % or more in total against the rates stored a week earlier (run-6 hardening)
-         "exchange_rates_moved")
+         "exchange_rates_moved",
+         # app.payments.shadow (migration 0052, off by default): the database signer or integrity parser disagreed
+         # with the API's for one webhook (reason codes and the event id only)
+         "payment_shadow_divergence")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
 # One captured_without_donation alert per payment id, and one resolution: both writes serialize on this key.

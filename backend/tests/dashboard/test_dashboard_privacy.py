@@ -42,7 +42,10 @@ ENDPOINTS = [
 ]
 WRITES = [e for e in ENDPOINTS if e[0] != "GET"]
 READS = [e for e in ENDPOINTS if e[0] == "GET"]
-PLANTED = ("authtest-rzp-order", "authtest-status-hash", "authtest-upload-hash", "authtest_legacy_table")
+# 0052 (SEC-07): status_token_hash is 64 lower-case hex and upload_token_hash is always NULL, so the planted status
+# hash is a distinctive hex value and the upload hash cannot be planted (FORBIDDEN_KEYS still refuses its key)
+STATUS_HASH = "a07e57" + "5ec7e7" * 9 + "d00d"
+PLANTED = ("authtest-rzp-order", STATUS_HASH, "authtest_legacy_table")
 
 
 def _fixtures(sid: str) -> dict:
@@ -51,7 +54,7 @@ def _fixtures(sid: str) -> dict:
                              message="authtest message")
     with fixture_db() as conn:  # legacy_source_table is import history: only the migrator writes it (0030)
         conn.execute("UPDATE public.donations SET provider_order_id = %s, status_token_hash = %s, "
-                     "upload_token_hash = %s, legacy_source_table = %s WHERE id = %s", (*PLANTED, donation))
+                     "legacy_source_table = %s WHERE id = %s", (*PLANTED, donation))
     with db() as conn:
         moderator = conn.execute("INSERT INTO public.streamers_moderators (streamer_id, mod_name, telegram_user_id) "
                                  "VALUES (%s, 'Fixture mod', '12345') RETURNING id::text", (sid,)).fetchone()[0]

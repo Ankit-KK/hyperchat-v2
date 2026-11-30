@@ -148,7 +148,7 @@ async def lifespan(app: FastAPI):
                                                          accounting=settings.payment_accounting_enabled),
             accounts=payment_accounts, client=razorpay,
             health=AccountHealth(razorpay), library=app.state.hypersounds, store=store, limiter=app.state.auth.repo,
-            alerts=Alerts(app.state.db.connection))
+            alerts=Alerts(app.state.db.connection), db_shadow=settings.payment_db_shadow_enabled)
         # Phase 9: channel authorization and client config; events are published by the worker.
         app.state.realtime = RealtimeService(
             enabled=settings.realtime_enabled, apps=PusherApps.from_settings(settings), repo=RealtimeRepository(conn),
