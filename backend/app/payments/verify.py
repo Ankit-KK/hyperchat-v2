@@ -1480,6 +1480,25 @@ HEAD_DELTAS = {
                   ("donations_moderation_audit_guard", "BEFORE", "ROW", frozenset({"UPDATE"}))},
         fn_acls={"donations_moderation_audit_guard": frozenset()},
     ),
+    "0056": _delta(
+        "security audit (Strix finding 5, owner 2026-12-01): the order_lookup redirect. razorpay_webhook_receive and "
+        "donations_authenticity_guard are re-created (CREATE OR REPLACE, new pins): the webhook refuses a capture whose "
+        "signed order is not the locked donation's provider_order_id, and the guard binds a runtime INSERT's amount_inr "
+        "to a fetched exchange_rates row (INR = its own amount). order_lookup_delete_guard (BEFORE DELETE on "
+        "order_lookup, runtime-only, deletes allowed only past 30 days) plus REVOKE UPDATE lock order_lookup. "
+        "order_lookup stays outside I10's scoped relations (its 0007 grants predate this head), so the guard function "
+        "is pinned but its trigger binding and the REVOKE are enforced, not verified. payment_recover_captured already "
+        "checks the order both ways and is unchanged.",
+        functions={"razorpay_webhook_receive": _fn("p_raw bytea, p_signature text, p_header_event_id text, "
+                                                   "p_received_at timestamp with time zone, p_moderation jsonb",
+                                                   "jsonb", "plpgsql", _SPT_ONLY),
+                   "donations_authenticity_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "order_lookup_delete_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        pins={"razorpay_webhook_receive": "e29f554da325dad91f9e1ff54b3e421a",
+              "donations_authenticity_guard": "ba858f9c04c51fe45c1fd06900375e9e",
+              "order_lookup_delete_guard": "b1b46b0801d4ec1759dec52e48e31086"},
+        fn_acls={"order_lookup_delete_guard": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
