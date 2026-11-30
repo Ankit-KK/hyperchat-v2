@@ -3,6 +3,12 @@
 Design of record: the payment-authenticity register (`0052-FINAL-REGISTER.md`: SEC-03, SEC-06, tests 41-45) and P0
 §4.3. 0054 must be fully applied, and the SEC-06 monitor running, before production checkout opens.
 
+> **Hard deploy rule (coordinator 2026-11-30).** Applying 0054 stops the worker from sending operator alerts. DEV and
+> production must never run 0054 without `hyperchat[-prod]-alert-delivery` running: the release that migrates to
+> 0054 installs and starts that unit in the same window. `deploy/tools/check-alert-delivery.sh pre <env>` must pass
+> before the migration and `... post <env>` after the unit starts; a FAIL stops the release (deploy/README.md step 4).
+> Readiness also reports `alerts_undelivered` while any critical alert has gone undelivered for more than 15 minutes.
+
 ## What 0054 changes
 
 | Object | Runtime roles (`hyperchat_app`, `hyperchat_worker`) after 0054 | Written by |
@@ -24,7 +30,12 @@ role but the owner (`current_user`), so the owner-run recovery of 0053 is not bo
 - `definer:<function>`: a 0054 writer missing, not SECURITY DEFINER, or not the owner's;
 - `trigger:<rel.trigger>`: a guard missing or disabled;
 - `write:<role>[:<table>]`: a write right restored to a runtime, monitor or delivery role;
-- `monitor_missing` / `monitor_failing` / `monitor_stale`: no monitor run, the last one failed, or none in 15 minutes.
+- `monitor_missing` / `monitor_failing` / `monitor_stale`: no monitor run, the last one failed, or none in 15 minutes;
+- `alerts_undelivered`: a critical alert undelivered for more than 15 minutes, given-up ones included. Once delivery
+  works again, a given-up alert is re-armed with `SELECT public.system_alert_rearm(<alert id>, '<operator>',
+  '<reason, 10-200 characters>')` as the owner (through the migrator). The function is owner only and re-arms only a
+  given-up alert (its delivery count goes back to 0; nothing else of it changes). It writes an `alert_rearmed` audit
+  alert (who, which, why), which is delivered too, and allows at most 10 re-arms an hour.
 
 `app.launch_gate.checkout_readiness` treats a missing function (0054 not applied), an error or a malformed answer
 as not ready. Production checkout refuses while it is not ready; moderation, OBS and the dashboard never consult it.

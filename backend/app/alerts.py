@@ -65,9 +65,11 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          # monitor run that failed
          "alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed",
          # migration 0053 (P4), written inline by payment_recover_captured as the owner: a recovery and its refusal
-         "payment_recovered", "payment_recovery_refused")
+         "payment_recovered", "payment_recovery_refused",
+         # migration 0054: an operator re-armed a given-up alert (system_alert_rearm, owner only; who, which, why)
+         "alert_rearmed")
 DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed", "payment_recovered",
-                 "payment_recovery_refused")
+                 "payment_recovery_refused", "alert_rearmed")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
 # record()'s kinds; the capture kinds have their own methods (one per payment id, a resolution only of an open one)

@@ -94,7 +94,16 @@ without the header is a local deploy check. No OS user but nginx may be in group
    - **The hash lock** (`backend/requirements.lock`) pins every distribution of `requirements.txt` with its SHA-256 hashes. Its header holds the `uv pip compile` command that regenerates it after `requirements.txt` changes, and CI fails while the two differ.
    - **Wheels only, no build:** `--only-binary :all:` means no sdist is ever built as root, so no build backend is fetched unhashed. `--isolated` ignores pip configuration and `PIP_*` variables. A missing wheel is a failed install, never a build.
 3. `echo <commit> > .../backend/RELEASE`; `chown -R root:hyperchat .../<commit>`; `chmod -R g+rX,g-w,o-rwx .../<commit>`
-4. Migrations (as root, peer-mapped to hyperchat_migrator):
+4. **Hard rule from migration 0054 on (coordinator 2026-11-30):** the worker no longer sends operator alerts, only
+   `hyperchat[-prod]-alert-delivery` does. A release that migrates to 0054 or later therefore installs and starts that
+   unit **in the same window**, or the release stops:
+   - before migrating: `roles.sql` has run on the cluster (0054's grants name its two roles), and
+     `bash deploy/tools/check-alert-delivery.sh pre <dev|prod>` passes (the unit and its env file are installed);
+   - after migrating and switching the release: `systemctl enable --now hyperchat[-prod]-alert-delivery`, then
+     `bash deploy/tools/check-alert-delivery.sh post <dev|prod>` must pass. A FAIL means no alert reaches anyone: fix
+     it, or roll back both the release and the migration (`alembic downgrade 0053`), before the window closes.
+   Details and the payment monitor: `docs/operations/launch-gate-0054.md`.
+   Migrations (as root, peer-mapped to hyperchat_migrator):
    `cd .../database && PYTHONDONTWRITEBYTECODE=1 HYPERCHAT_MIGRATION_DSN="postgresql+psycopg://hyperchat_migrator@/<db>?host=/var/run/postgresql&port=<port>" ../venv/bin/alembic upgrade head`
    (no bytecode from root: see "Rules")
    (Phase 5 brings `0009`: one nullable column, `moderation_actions.actor_user_id`; no table rewrite,

@@ -1412,7 +1412,8 @@ HEAD_DELTAS = {
                                          _SPT_ONLY),
             "payment_monitor_heartbeat": _fn("p_ok boolean, p_checked integer, p_alerted integer, p_error text",
                                              "bigint", "plpgsql", _SPT_ONLY),
-            "payment_launch_readiness": _fn("", "jsonb", "plpgsql", _SPT_ONLY)},
+            "payment_launch_readiness": _fn("", "jsonb", "plpgsql", _SPT_ONLY),
+            "system_alert_rearm": _fn("p_alert uuid, p_operator text, p_reason text", "uuid", "plpgsql", _SPT_ONLY)},
         pins={"realtime_outbox_state_guard": "f38605d7a38bcde8e7d52d12886a8813",
               "jobs_state_guard": "47aa96a979db69720d9f3041d500c0c2",
               "donations_audio_guard": "4c2ce484129530171b6021d430528cd3",
@@ -1426,7 +1427,8 @@ HEAD_DELTAS = {
               "donation_audio_replay": "e81609626e8ff018d956da48b93bcd9c",
               "payment_monitor_alert": "de88116266e0b32279970f8a00118dfe",
               "payment_monitor_heartbeat": "dd70b2098ce65fce2adfd85ebbd22e78",
-              "payment_launch_readiness": "afd448c35474975271a093fa6676a93a"},
+              "payment_launch_readiness": "635a411292d7a5cb68de8b4ddde4a99f",
+              "system_alert_rearm": "2ae5cf22980b847609859d2b4261baba"},
         triggers={("realtime_outbox", "realtime_outbox_set_updated_at"):
                   ("set_updated_at", "BEFORE", "ROW", frozenset({"UPDATE"})),
                   ("realtime_outbox", "realtime_outbox_state_guard"):
@@ -1437,7 +1439,7 @@ HEAD_DELTAS = {
                   ("donations_audio_guard", "BEFORE", "ROW", frozenset({"UPDATE"}))},
         definers=frozenset(_P5_DEFINERS),
         fn_acls={**{n: frozenset() for n in ("realtime_outbox_state_guard", "jobs_state_guard",
-                                             "donations_audio_guard")},
+                                             "donations_audio_guard", "system_alert_rearm")},
                  **{n: frozenset(_P5_RUNTIME) for n in ("realtime_emit", "job_enqueue", "system_alert_record",
                                                         "realtime_outbox_purge", "jobs_purge",
                                                         "donation_audio_replay")},

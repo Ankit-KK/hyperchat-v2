@@ -64,8 +64,14 @@ a failed run raises payment_monitor_failed at most once per hour and code). It h
 complete, credit or record evidence.
 
 payment_launch_readiness() -> jsonb {"ready", "problems"}: every 0054 object present, a definer owned by the owner,
-the guards enabled, no runtime write right restored, and a successful monitor run in the last MONITOR_FRESH_MINUTES.
-The migration refuses to finish unless everything but the monitor is in place.
+the guards enabled, no runtime write right restored, a successful monitor run in the last MONITOR_FRESH_MINUTES, and no
+critical alert undelivered for more than UNDELIVERED_MINUTES (given-up ones included: delivery must be running). The
+migration refuses to finish unless everything but those two runtime conditions is in place.
+
+system_alert_rearm(alert, operator, reason) -> uuid (coordinator 2026-11-30): OWNER ONLY (no role holds EXECUTE; the
+operator runs it through the migrator). It re-arms an alert whose delivery was given up (delivery_attempts back to 0,
+the last delivery_error kept, rearmed_count + 1; nothing else of the alert changes) and writes an alert_rearmed audit
+alert (who, which alert, why), which is delivered too. At most REARMS_PER_HOUR an hour.
 
 Every touched table is revoked from every non-owner role and PUBLIC first (0007's default privileges), then granted
 exactly. Downgrade restores 0007's grants and drops what 0054 added (the monitor runs go with it).
@@ -113,6 +119,8 @@ REPLAYS_PER_HOUR = 30  # app.obs.service.RATE_REPLAY
 MONITOR_COLUMNS = ("id", "provider_order_id", "provider_payment_id", "payment_status", "payment_account",
                    "legacy_source_table", "created_at")
 MONITOR_FRESH_MINUTES = 15
+UNDELIVERED_MINUTES = 15
+REARMS_PER_HOUR = 10
 ACCOUNTS = ("primary",)  # donations_payment_account_check (0018)
 OUTBOX_STATE = ("status", "attempts", "available_at", "locked_by", "locked_until", "published_at", "last_error")
 JOB_STATE = ("status", "attempts", "available_at", "locked_by", "locked_until", "started_at", "completed_at",
@@ -129,12 +137,14 @@ REPLAY = "public.donation_audio_replay(uuid, uuid, uuid, text)"
 MONITOR_ALERT = "public.payment_monitor_alert(text, text, text)"
 HEARTBEAT = "public.payment_monitor_heartbeat(boolean, integer, integer, text)"
 READINESS = "public.payment_launch_readiness()"
+REARM = "public.system_alert_rearm(uuid, text, text)"
 OUTBOX_GUARD = "public.realtime_outbox_state_guard()"
 JOBS_GUARD = "public.jobs_state_guard()"
 AUDIO_GUARD = "public.donations_audio_guard()"
 DEFINERS = (EMIT, ENQUEUE, RECORD, CLAIM, DELIVERED, OUTBOX_PURGE, JOBS_PURGE, REPLAY, MONITOR_ALERT, HEARTBEAT,
             READINESS)
 GUARDS = (OUTBOX_GUARD, JOBS_GUARD, AUDIO_GUARD)
+OWNER_FUNCTIONS = (REARM,)
 
 
 def _lit(values) -> str:
@@ -572,6 +582,42 @@ BEGIN
 END $$
 """
 
+REARM_SQL = f"""
+CREATE FUNCTION {REARM.replace("(uuid, text, text)", "(p_alert uuid, p_operator text, p_reason text)")}
+RETURNS uuid LANGUAGE plpgsql {SP} AS $$
+DECLARE
+    v_kind text;
+    v_id uuid;
+BEGIN
+    IF COALESCE(NOT p_operator ~ '^[a-z0-9_.@-]{{1,64}}$' OR char_length(p_reason) NOT BETWEEN 10 AND 200
+                OR p_reason ~ '[[:cntrl:]]', true) THEN
+        RAISE EXCEPTION 'system_alert_rearm: an operator label and a reason of 10-200 characters'
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended('hyperchat:alert-rearm', 0));
+    IF (SELECT count(*) FROM public.system_alerts a WHERE a.source = 'alerts' AND a.context ->> 'kind' = 'alert_rearmed'
+        AND a.created_at > now() - interval '1 hour') >= {REARMS_PER_HOUR} THEN
+        RAISE EXCEPTION 'system_alert_rearm: at most {REARMS_PER_HOUR} re-arms an hour' USING ERRCODE = 'check_violation';
+    END IF;
+    SELECT a.context ->> 'kind' INTO v_kind FROM public.system_alerts a
+    WHERE a.id = p_alert AND a.notified_at IS NULL
+      AND COALESCE((a.context ->> 'delivery_attempts')::int, 0) >= {ALERT_MAX_ATTEMPTS}
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'system_alert_rearm: only an undelivered alert whose delivery was given up'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    UPDATE public.system_alerts SET context = (context - 'delivery_attempted_at')
+        || jsonb_build_object('delivery_attempts', 0,
+                              'rearmed_count', COALESCE((context ->> 'rearmed_count')::int, 0) + 1)
+    WHERE id = p_alert;
+    {_ALERT_INSERT.format(source="'alerts'", severity="'warning'", code="'rearmed'",
+                          context="jsonb_build_object('kind', 'alert_rearmed', 'rearmed_alert_id', p_alert::text, "
+                                  "'rearmed_kind', v_kind, 'operator', p_operator, 'reason', p_reason)")}
+    RETURN v_id;
+END $$
+"""
+
 _PRIVATE = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
             "hyperchat_paymonitor", "hyperchat_alertdelivery", "hyperchat_payrecovery")
 READINESS_SQL = f"""
@@ -617,6 +663,10 @@ BEGIN
             problems := problems || ('write:' || r);
         END IF;
     END LOOP;
+    IF EXISTS (SELECT 1 FROM public.system_alerts a WHERE a.severity = 'critical' AND a.notified_at IS NULL
+               AND a.created_at < now() - interval '{UNDELIVERED_MINUTES} minutes') THEN
+        problems := problems || 'alerts_undelivered'::text;  -- nobody was told: delivery is not running or gave up
+    END IF;
     SELECT m.ok, m.finished_at INTO last FROM public.payment_monitor_runs m ORDER BY m.id DESC LIMIT 1;
     IF NOT FOUND THEN
         problems := problems || 'monitor_missing'::text;
@@ -664,7 +714,7 @@ def upgrade() -> None:
 
     # ── the writers ──
     for sql in (EMIT_SQL, ENQUEUE_SQL, RECORD_SQL, CLAIM_SQL, DELIVERED_SQL, OUTBOX_PURGE_SQL, JOBS_PURGE_SQL,
-                REPLAY_SQL, MONITOR_ALERT_SQL, HEARTBEAT_SQL, READINESS_SQL):
+                REPLAY_SQL, MONITOR_ALERT_SQL, HEARTBEAT_SQL, READINESS_SQL, REARM_SQL):
         op.execute(sql)
 
     # ── privileges: every touched table revoked from everyone first, then granted exactly ──
@@ -683,7 +733,7 @@ def upgrade() -> None:
     op.execute(f"GRANT SELECT ({', '.join(MONITOR_COLUMNS)}) ON public.donations TO hyperchat_paymonitor")
     op.execute("GRANT USAGE ON SCHEMA public TO hyperchat_paymonitor")
     op.execute("GRANT USAGE ON SCHEMA public TO hyperchat_alertdelivery")
-    op.execute(f"REVOKE ALL ON FUNCTION {', '.join(DEFINERS + GUARDS)} FROM {EVERYONE}")
+    op.execute(f"REVOKE ALL ON FUNCTION {', '.join(DEFINERS + GUARDS + OWNER_FUNCTIONS)} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {EMIT}, {ENQUEUE}, {RECORD}, {OUTBOX_PURGE}, {JOBS_PURGE}, {REPLAY} "
                f"TO {RUNTIME}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {CLAIM}, {DELIVERED} TO hyperchat_alertdelivery")
@@ -696,7 +746,7 @@ def upgrade() -> None:
             p text[];
         BEGIN
             SELECT array_agg(x) INTO p FROM jsonb_array_elements_text({READINESS} -> 'problems') AS x
-            WHERE x NOT LIKE 'monitor_%';
+            WHERE x NOT LIKE 'monitor_%' AND x <> 'alerts_undelivered';  -- runtime state, not structure
             IF p IS NOT NULL THEN
                 RAISE EXCEPTION '0054 stopped: %', array_to_string(p, ', ');
             END IF;
@@ -705,7 +755,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(f"DROP FUNCTION {', '.join(DEFINERS)}")
+    op.execute(f"DROP FUNCTION {', '.join(DEFINERS + OWNER_FUNCTIONS)}")
     op.execute("DROP TRIGGER donations_audio_guard ON public.donations")
     op.execute("DROP TRIGGER jobs_state_guard ON public.jobs")
     op.execute("DROP TRIGGER realtime_outbox_state_guard ON public.realtime_outbox")

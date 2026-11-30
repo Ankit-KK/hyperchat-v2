@@ -493,3 +493,68 @@ def test_41_readiness_fails_closed_without_0054():
     assert run(checkout_readiness(answering({"ready": "yes", "problems": []}))) == (False, [])
     assert run(checkout_readiness(answering({"ready": True, "problems": ["write:x"]}))) == (False, ["write:x"])
     assert run(checkout_readiness(answering({"ready": True, "problems": []}))) == (True, [])
+
+
+# ── coordinator 2026-11-30: delivery must run (alerts_undelivered) and a given-up alert is re-armed, audited ─────
+
+def _critical(minutes_ago: int, attempts: int | None = None) -> str:
+    """A captured_without_donation alert recorded `minutes_ago`, optionally with its delivery given up (fixture)."""
+    with fixture_db() as conn:
+        ctx = {"kind": "captured_without_donation", "payment_id": "pay_RA54" + secrets.token_hex(4),
+               "order_id": "order_RA54", "account": "primary"}
+        if attempts is not None:
+            ctx |= {"delivery_attempts": attempts, "delivery_error": "discord_forbidden"}
+        return conn.execute("INSERT INTO public.system_alerts (source, severity, message, context, created_at) "
+                            "VALUES ('payments', 'critical', 'refund_required', %s, now() - make_interval(mins => %s)) "
+                            "RETURNING id::text", (Jsonb(ctx), minutes_ago)).fetchone()[0]
+
+
+def test_readiness_refuses_while_a_critical_alert_reached_nobody(quiet_alerts):
+    run(monitor(FakeRazorpay()).run_once())
+    ready = lambda: run(checkout_readiness(factory()))  # noqa: E731
+    fresh = _critical(5)
+    assert ready() == (True, [])  # within 15 minutes: delivery may still be on its way
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.system_alerts SET created_at = now() - interval '16 minutes' WHERE id = %s",
+                     (fresh,))
+    assert ready() == (False, ["alerts_undelivered"])
+    with as_role("hyperchat_alertdelivery") as conn:
+        conn.execute("SELECT public.system_alert_delivered(%s, 'sent', NULL)", (fresh,))
+    assert ready() == (True, [])
+    _critical(30, attempts=5)  # given up: still nobody was told
+    assert ready() == (False, ["alerts_undelivered"])
+
+
+def _rearm(alert_id, operator="ops.ankit", reason="discord channel permissions fixed"):
+    with fixture_db() as conn:  # the owner (through the migrator); no role holds EXECUTE
+        return conn.execute("SELECT public.system_alert_rearm(%s, %s, %s)::text", (alert_id, operator, reason)).fetchone()[0]
+
+
+def test_only_the_owner_re_arms_only_a_given_up_alert_audited_and_rate_limited(quiet_alerts):
+    given_up, pending = _critical(30, attempts=5), _critical(30, attempts=2)
+    for role in (*RUNTIME, "hyperchat_alertdelivery", "hyperchat_paymonitor", "hyperchat_readonly"):
+        with as_role(role) as conn, pytest.raises(DENIED):
+            conn.execute("SELECT public.system_alert_rearm(%s, 'x', 'a long enough reason')", (given_up,))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        _rearm(pending)  # not given up: nothing to re-arm
+    with pytest.raises(psycopg.errors.InvalidParameterValue):
+        _rearm(given_up, reason="short")
+    audit = _rearm(given_up)
+    with fixture_db() as conn:
+        ctx = conn.execute("SELECT context FROM public.system_alerts WHERE id = %s", (given_up,)).fetchone()[0]
+        assert ctx["delivery_attempts"] == 0 and ctx["rearmed_count"] == 1 and ctx["delivery_error"] == "discord_forbidden"
+        assert ctx["payment_id"].startswith("pay_RA54") and "delivery_attempted_at" not in ctx  # nothing else changed
+        assert conn.execute("SELECT source, severity, message, context FROM public.system_alerts WHERE id = %s",
+                            (audit,)).fetchone() == (
+            "alerts", "warning", "rearmed", {"kind": "alert_rearmed", "rearmed_alert_id": given_up,
+                                             "rearmed_kind": "captured_without_donation", "operator": "ops.ankit",
+                                             "reason": "discord channel permissions fixed"})
+    with as_role("hyperchat_alertdelivery") as conn:  # it is claimable again, and is delivered once
+        assert conn.execute("SELECT public.system_alert_claim(5, 0) ->> 'id'").fetchone()[0] in (given_up, audit)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        _rearm(given_up)  # no longer given up
+    with fixture_db() as conn:  # the hourly cap
+        conn.execute("INSERT INTO public.system_alerts (source, severity, message, context) SELECT 'alerts', 'warning', "
+                     "'rearmed', jsonb_build_object('kind', 'alert_rearmed') FROM generate_series(1, 9)")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        _rearm(_critical(30, attempts=5))

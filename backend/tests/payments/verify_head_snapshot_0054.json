@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0054": "8019fdc345cb672a124cb2ca269b0e15781563be19ef15ebbccaa28c12e69d28"
+  "0054": "a013952f9c9e978551909711e4ad2ffb864f916725f1b797c33a7c801bc4a89f"
  },
  "behaviours": {
-  "8019fdc345cb672a124cb2ca269b0e15781563be19ef15ebbccaa28c12e69d28": {
+  "a013952f9c9e978551909711e4ad2ffb864f916725f1b797c33a7c801bc4a89f": {
    "150000": {
     "probes": {
      "cols:donation_accounting_evaluations": [
@@ -1140,6 +1140,19 @@
       "function|system_alert_delivered|function_acl:system_alert_delivered(p_id uuid, p_outcome text, p_reason text):hyperchat_stepup:EXECUTE",
       "function|system_alert_delivered|function_acl:system_alert_delivered(p_id uuid, p_outcome text, p_reason text):hyperchat_worker:EXECUTE"
      ],
+     "exec:system_alert_rearm": [
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):PUBLIC:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_alertdelivery:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_app:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_auth:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_lifecycle:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_migrator:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_paymonitor:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_payrecovery:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_readonly:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_stepup:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_worker:EXECUTE"
+     ],
      "exec:system_alert_record": [
       "function|system_alert_record|function_acl:system_alert_record(p_kind text, p_source text, p_code text, p_context jsonb):PUBLIC:EXECUTE",
       "function|system_alert_record|function_acl:system_alert_record(p_kind text, p_source text, p_code text, p_context jsonb):hyperchat_alertdelivery:EXECUTE",
@@ -1387,6 +1400,9 @@
      "proisstrict:system_alert_delivered": [
       "function|system_alert_delivered|function_attr:proisstrict"
      ],
+     "proisstrict:system_alert_rearm": [
+      "function|system_alert_rearm|function_attr:proisstrict"
+     ],
      "proisstrict:system_alert_record": [
       "function|system_alert_record|function_attr:proisstrict"
      ],
@@ -1512,6 +1528,9 @@
      ],
      "prosecdef:system_alert_delivered": [
       "function|system_alert_delivered|security"
+     ],
+     "prosecdef:system_alert_rearm": [
+      "function|system_alert_rearm|security"
      ],
      "prosecdef:system_alert_record": [
       "function|system_alert_record|security"
@@ -4482,6 +4501,19 @@
       "function|system_alert_delivered|function_acl:system_alert_delivered(p_id uuid, p_outcome text, p_reason text):hyperchat_stepup:EXECUTE",
       "function|system_alert_delivered|function_acl:system_alert_delivered(p_id uuid, p_outcome text, p_reason text):hyperchat_worker:EXECUTE"
      ],
+     "exec:system_alert_rearm": [
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):PUBLIC:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_alertdelivery:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_app:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_auth:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_lifecycle:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_migrator:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_paymonitor:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_payrecovery:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_readonly:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_stepup:EXECUTE",
+      "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):hyperchat_worker:EXECUTE"
+     ],
      "exec:system_alert_record": [
       "function|system_alert_record|function_acl:system_alert_record(p_kind text, p_source text, p_code text, p_context jsonb):PUBLIC:EXECUTE",
       "function|system_alert_record|function_acl:system_alert_record(p_kind text, p_source text, p_code text, p_context jsonb):hyperchat_alertdelivery:EXECUTE",
@@ -4729,6 +4761,9 @@
      "proisstrict:system_alert_delivered": [
       "function|system_alert_delivered|function_attr:proisstrict"
      ],
+     "proisstrict:system_alert_rearm": [
+      "function|system_alert_rearm|function_attr:proisstrict"
+     ],
      "proisstrict:system_alert_record": [
       "function|system_alert_record|function_attr:proisstrict"
      ],
@@ -4854,6 +4889,9 @@
      ],
      "prosecdef:system_alert_delivered": [
       "function|system_alert_delivered|security"
+     ],
+     "prosecdef:system_alert_rearm": [
+      "function|system_alert_rearm|security"
      ],
      "prosecdef:system_alert_record": [
       "function|system_alert_record|security"
@@ -6691,10 +6729,10 @@
   }
  },
  "heads": {
-  "0054": "5a3192a5288245ffe6a21c040d583c804d5640d36c7080bebd7f5eae7ae701f4"
+  "0054": "350f90aedc65f43375e80528e5ff309aa22be7eeebb6effa8653c3f56d33aa77"
  },
  "snapshots": {
-  "5a3192a5288245ffe6a21c040d583c804d5640d36c7080bebd7f5eae7ae701f4": {
+  "350f90aedc65f43375e80528e5ff309aa22be7eeebb6effa8653c3f56d33aa77": {
    "column_acl": [
     [
      "donations",
@@ -7043,6 +7081,7 @@
     "system_alert_delivered": [
      "hyperchat_alertdelivery"
     ],
+    "system_alert_rearm": [],
     "system_alert_record": [
      "hyperchat_app",
      "hyperchat_worker"
@@ -7458,6 +7497,16 @@
      "returns": "text",
      "strict": false
     },
+    "system_alert_rearm": {
+     "args": "p_alert uuid, p_operator text, p_reason text",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "uuid",
+     "strict": false
+    },
     "system_alert_record": {
      "args": "p_kind text, p_source text, p_code text, p_context jsonb",
      "lanname": "plpgsql",
@@ -7525,7 +7574,7 @@
     "payment_accounting_state_guard": "d248d1851c140236c3035244075d191f",
     "payment_evidence_fp": "5b2e29e7a92e9074a40ea9559791b5d1",
     "payment_evidence_guard": "c3612b809be594eec6a03f210ca2aee2",
-    "payment_launch_readiness": "afd448c35474975271a093fa6676a93a",
+    "payment_launch_readiness": "635a411292d7a5cb68de8b4ddde4a99f",
     "payment_monitor_alert": "de88116266e0b32279970f8a00118dfe",
     "payment_monitor_heartbeat": "dd70b2098ce65fce2adfd85ebbd22e78",
     "payment_recover_captured": "21843971b091d74b2c8ed0d79f8b3da7",
@@ -7539,6 +7588,7 @@
     "set_updated_at": "a09aad262b073272ea783771aa8e40de",
     "system_alert_claim": "15acd646c27410ff8518f48c4c718de4",
     "system_alert_delivered": "a2ecef356cb454d07555d761bb4c0459",
+    "system_alert_rearm": "2ae5cf22980b847609859d2b4261baba",
     "system_alert_record": "7d637894611d6f0371ac75c0bdc4b6eb"
    },
    "read_relations": [

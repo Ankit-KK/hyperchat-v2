@@ -4223,6 +4223,7 @@ FUNCTIONS_54 = {  # function -> its exact EXECUTE holders among the HyperChat ro
     "public.realtime_outbox_state_guard()": set(),
     "public.jobs_state_guard()": set(),
     "public.donations_audio_guard()": set(),
+    "public.system_alert_rearm(uuid, text, text)": set(),  # owner only
 }
 ROLES_54 = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
             "hyperchat_readonly", "hyperchat_paymonitor", "hyperchat_alertdelivery", "hyperchat_payrecovery", "public")
@@ -4278,7 +4279,7 @@ def test_0054_acls_are_exact_for_every_role(monkeypatch):
             want = {(c, "SELECT") for c in monitor}
         assert cols == want, (role, table)
     assert got["execute"] == FUNCTIONS_54
-    assert got["definer"] == {f: not f.endswith("_guard()") for f in FUNCTIONS_54}
+    assert got["definer"] == {f: not (f.endswith("_guard()") or "system_alert_rearm" in f) for f in FUNCTIONS_54}
 
 
 def _state_54():
