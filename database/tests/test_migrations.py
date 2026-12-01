@@ -4481,6 +4481,25 @@ def test_0057_every_outcome_the_definers_write_is_accepted_by_its_check(monkeypa
         assert _refused_by_checks57(conn, "payment_recovery_events", ("result", "refusal"), rows) == []
 
 
+def test_0058_every_outcome_the_stripe_definer_writes_is_accepted_by_its_check(monkeypatch):
+    """0057's class guard, extended to 0058's stripe_webhook_receive (read from its live source): every v_outcome /
+    v_result literal, plus the mismatch codes it copies from v_check, is accepted by payment_webhook_events' live
+    outcome CHECK, so no signed Stripe event can roll back its own record. 0058 adds no outcome value."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    command.upgrade(_cfg(), "head")
+    with _owner() as conn:
+        (src,) = conn.execute("SELECT prosrc FROM pg_proc WHERE oid = 'public.stripe_webhook_receive(bytea, text, "
+                              "timestamp with time zone, jsonb)'::regprocedure").fetchone()
+        checks = _assigned_literals57(src, "v_check")
+        outcomes = (_assigned_literals57(src, "v_outcome") | _assigned_literals57(src, "v_result")
+                    | (checks - {"captured", "failed"}))
+        assert outcomes == {"completed", "failed", "already_paid", "already_failed", "ignored", "no_order",
+                            "unknown_order", "account_mismatch", "payment_mismatch", "amount_mismatch",
+                            "currency_mismatch"}  # the inventory: any change is reviewed here
+        assert _refused_by_checks57(conn, "payment_webhook_events", ("outcome",),
+                                    [(o,) for o in sorted(outcomes)]) == []
+
+
 def test_0057_order_mismatch_and_not_a_v2_checkout_are_recorded_and_block_the_downgrade(head53):
     """A redirected capture is recorded as order_mismatch (the receive definer no longer aborts), and a recovery of a
     donation that is not a V2 checkout writes its audited not_a_v2_checkout refusal (it raised check_violation before
