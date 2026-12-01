@@ -4,6 +4,8 @@
 # delivered. Its environment file holds the database settings, HYPERCHAT_DB_USER=hyperchat_alertdelivery, the Discord
 # bot token and the alert channel only (deploy/alert-delivery.env.example). No listening port; outbound HTTPS to
 # Discord only. Installing it is a separate owner go (deploy/README.md).
+# Code: its own root-owned release tree /opt/hyperchat-prod-alerts (root:hyperchat-prod-alerts 0750; RG-1), a copy of the API's release that
+# deploy/tools/release-trees.sh switches together with the API's. Never the API's tree, group, env file or sockets.
 [Unit]
 Description=HyperChat v2 operator alert delivery (Discord) - PRODUCTION
 Wants=network-online.target
@@ -15,9 +17,9 @@ StartLimitBurst=10
 Type=exec
 User=hyperchat-prod-alerts
 Group=hyperchat-prod-alerts
-WorkingDirectory=/opt/hyperchat-prod/current/backend
+WorkingDirectory=/opt/hyperchat-prod-alerts/current/backend
 EnvironmentFile=/etc/hyperchat-prod-alerts/alert-delivery.env
-ExecStart=/opt/hyperchat-prod/current/venv/bin/python -m app.alert_delivery
+ExecStart=/opt/hyperchat-prod-alerts/current/venv/bin/python -m app.alert_delivery
 Restart=always
 RestartSec=10
 KillSignal=SIGTERM

@@ -4,6 +4,8 @@
 # receiver. Its environment file holds the database settings, HYPERCHAT_DB_USER=hyperchat_paymonitor and the Razorpay
 # key id and key secret only (deploy/paymonitor.env.example; never a webhook secret). Outbound HTTPS to Razorpay
 # only. Installing it is a separate owner go (deploy/README.md).
+# Code: its own root-owned release tree /opt/hyperchat-prod-paymonitor (root:hyperchat-prod-paymonitor 0750; RG-1), a copy of the API's release that
+# deploy/tools/release-trees.sh switches together with the API's. Never the API's tree, group, env file or sockets.
 [Unit]
 Description=HyperChat v2 payment monitor (SEC-06: captured but not finalized) - PRODUCTION
 Wants=network-online.target
@@ -13,9 +15,9 @@ After=network-online.target postgresql.service
 Type=oneshot
 User=hyperchat-prod-paymonitor
 Group=hyperchat-prod-paymonitor
-WorkingDirectory=/opt/hyperchat-prod/current/backend
+WorkingDirectory=/opt/hyperchat-prod-paymonitor/current/backend
 EnvironmentFile=/etc/hyperchat-prod-paymonitor/paymonitor.env
-ExecStart=/opt/hyperchat-prod/current/venv/bin/python -m app.paymonitor
+ExecStart=/opt/hyperchat-prod-paymonitor/current/venv/bin/python -m app.paymonitor
 TimeoutStartSec=240
 
 # Hardening (as hyperchat-cleanup.service)

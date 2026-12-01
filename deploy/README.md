@@ -28,6 +28,7 @@ systemd/hyperchat[-prod]-alert-delivery.service  operator alerts -> Discord as h
 systemd/hyperchat[-prod]-paymonitor.{service,timer}  SEC-06 payment monitor every 5 min as hyperchat_paymonitor
                                 (migration 0054; deploy/paymonitor.env.example; not installed yet)
                                 Install steps and the roles.sql prerequisite: docs/operations/launch-gate-0054.md
+                                Both run from their own release tree, never the API's ("Process release trees")
 nginx/00-catchall.conf          drops unknown hostnames / bare-IP requests
 nginx/api.quicktestspace.site.conf   v2 development API vhost (TLS via Let's Encrypt)
 nginx/api.hyperchat.space.acme.conf  PRODUCTION vhost, bootstrap phase (port 80 only, for the first certificate)
@@ -80,6 +81,8 @@ without the header is a local deploy check. No OS user but nginx may be in group
 ```
 /opt/hyperchat/releases/<commit>/{backend/, database/, venv/, backend/RELEASE}
 /opt/hyperchat/current -> releases/<commit>
+/opt/hyperchat-alerts/{releases/<commit>/{backend/,venv/}, current}      root:hyperchat-alerts 0750 (RG-1)
+/opt/hyperchat-paymonitor/{releases/<commit>/{backend/,venv/}, current}  root:hyperchat-paymonitor 0750 (RG-1)
 /etc/hyperchat/api.env                      (root:hyperchat 0640, never in Git)
 /etc/systemd/system/hyperchat-api.{socket,service}   (from deploy/systemd)
 /etc/nginx/sites-available/api.quicktestspace.site   (from deploy/nginx)
@@ -94,13 +97,18 @@ without the header is a local deploy check. No OS user but nginx may be in group
    - **The hash lock** (`backend/requirements.lock`) pins every distribution of `requirements.txt` with its SHA-256 hashes. Its header holds the `uv pip compile` command that regenerates it after `requirements.txt` changes, and CI fails while the two differ.
    - **Wheels only, no build:** `--only-binary :all:` means no sdist is ever built as root, so no build backend is fetched unhashed. `--isolated` ignores pip configuration and `PIP_*` variables. A missing wheel is a failed install, never a build.
 3. `echo <commit> > .../backend/RELEASE`; `chown -R root:hyperchat .../<commit>`; `chmod -R g+rX,g-w,o-rwx .../<commit>`
+   - **Process trees (RG-1), once alert delivery or the payment monitor is installed:**
+     `bash deploy/tools/release-trees.sh copy <dev|prod> <commit>` copies `backend/` and `venv/` of this release into
+     `/opt/hyperchat[-prod]-alerts` and `/opt/hyperchat[-prod]-paymonitor` (see "Process release trees").
 4. **Hard rule from migration 0054 on (coordinator 2026-11-30):** the worker no longer sends operator alerts, only
    `hyperchat[-prod]-alert-delivery` does. A release that migrates to 0054 or later therefore installs and starts that
    unit **in the same window**, or the release stops:
    - before migrating: `roles.sql` has run on the cluster (0054's grants name its two roles), and
-     `bash deploy/tools/check-alert-delivery.sh pre <dev|prod>` passes (the unit and its env file are installed);
+     `bash deploy/tools/check-alert-delivery.sh pre <dev|prod> <commit>` passes (the unit and its env file are
+     installed, and step 3 copied `<commit>` intact into both process trees);
    - after migrating and switching the release: `systemctl enable --now hyperchat[-prod]-alert-delivery`, then
-     `bash deploy/tools/check-alert-delivery.sh post <dev|prod>` must pass. A FAIL means no alert reaches anyone: fix
+     `bash deploy/tools/check-alert-delivery.sh post <dev|prod>` must pass (it also refuses unless the API, alert
+     delivery and the payment monitor run the same, intact release). A FAIL means no alert reaches anyone: fix
      it, or roll back both the release and the migration (`alembic downgrade 0053`), before the window closes.
    Details and the payment monitor: `docs/operations/launch-gate-0054.md`.
    Migrations (as root, peer-mapped to hyperchat_migrator):
@@ -111,6 +119,10 @@ without the header is a local deploy check. No OS user but nginx may be in group
    Apply it before step 5: the Phase 5 code writes the column, the previous release ignores it, so a
    code rollback needs no schema downgrade.)
 5. `ln -sfn /opt/hyperchat/releases/<commit> /opt/hyperchat/current && systemctl restart hyperchat-api`
+   Once the process trees exist (RG-1), switch with `bash deploy/tools/release-trees.sh switch dev <commit>` instead
+   of `ln -sfn`: it moves the API's, alert delivery's and the monitor's `current` together, and refuses, changing
+   nothing, unless both trees hold an intact copy. Then also `systemctl restart hyperchat-alert-delivery` when it is
+   enabled (the monitor is a oneshot: its next run uses the new release).
    From Phase 8 on, also the worker (same release, environment file and user):
    first time `install -o root -g root -m 644 deploy/systemd/hyperchat-worker.service /etc/systemd/system/`,
    `systemctl daemon-reload && systemctl enable --now hyperchat-worker`; afterwards
@@ -156,6 +168,36 @@ Cleanup timer: `install -m 644 deploy/systemd/hyperchat-cleanup.{service,timer} 
 Rollback: point `current` back to the previous release (and restore the previous
 `/etc/hyperchat/api.env` backup if it changed), then restart `hyperchat-api` (and, from Phase 8 on,
 `hyperchat-worker`; a release before Phase 8 has no `app.worker`: `systemctl stop hyperchat-worker` instead).
+Once the process trees exist, all three roll back together: `release-trees.sh copy dev <previous>` (needed only when
+the trees never held `<previous>`, e.g. a release from before RG-1), then `release-trees.sh switch dev <previous>`,
+then restart the API, the worker and alert delivery. Below 0054 alert delivery is not needed: stop it instead.
+
+## Process release trees (RG-1: alert delivery and the payment monitor)
+The 0054 processes run as their own OS users (`hyperchat[-prod]-alerts`, `hyperchat[-prod]-paymonitor`), which are
+in no group but their own. The API's tree (`/opt/hyperchat[-prod]`, `root:<API user> 0750`) is closed to them, and
+the API's group would also open `api.env` and the step-up socket to them, so, as the step-up verifier does, each runs
+a root-owned copy of the same release from its own tree:
+
+| | DEV | PRODUCTION |
+|---|---|---|
+| Alert delivery | `/opt/hyperchat-alerts`, `root:hyperchat-alerts 0750` | `/opt/hyperchat-prod-alerts`, `root:hyperchat-prod-alerts 0750` |
+| Payment monitor | `/opt/hyperchat-paymonitor`, `root:hyperchat-paymonitor 0750` | `/opt/hyperchat-prod-paymonitor`, `root:hyperchat-prod-paymonitor 0750` |
+
+- **Layout:** `releases/<commit>/{backend/,venv/}` (no `database/`: migrations run from the API's tree only) and
+  `current -> releases/<commit>`. Everything is root-owned, group read-only, nothing for "other"; the process user can
+  write nothing in it. The units run `current/venv/bin/python -m app.<module>`, never a venv console script (a copied
+  script's shebang still names the API's tree).
+- **Create once (with the OS user, before the first copy):** `install -d -o root -g hyperchat-alerts -m 750
+  /opt/hyperchat-alerts /opt/hyperchat-alerts/releases`, and the same for `hyperchat-paymonitor` (production: the
+  `-prod-` names). Never `mkdir -p`.
+- **Every release:** `deploy/tools/release-trees.sh copy <env> <commit>` after the API's release is built (step 3),
+  `check-alert-delivery.sh pre <env> <commit>` before migrating, `release-trees.sh switch <env> <commit>` in place of
+  `ln -sfn` (step 5). `release-trees.sh verify <env> [<commit>]` is the read-only check (also run by
+  `check-alert-delivery.sh` and covered by `check_isolation.sh`).
+- **Import probe as each user:** `sudo -u hyperchat-alerts /opt/hyperchat-alerts/current/venv/bin/python -I -B -c
+  "import app.alert_delivery"` (and `hyperchat-paymonitor` with `app.paymonitor`) must exit 0.
+- **Rollback:** `copy` the previous release if the trees never held it, then `switch` to it: the three `current`
+  links always move together.
 
 ## Production API (`api.hyperchat.space`)
 Reserved for the final cutover phase: V2 is developed and tested against DEV only. Production runs
@@ -230,7 +272,9 @@ are never edited: record their fingerprints first (`sha256sum /etc/hyperchat/api
 10. **systemd** — `install -o root -g root -m 644 deploy/systemd/hyperchat-prod-*.{service,socket,timer} /etc/systemd/system/`
     (the glob covers the API service and its socket, the cleanup service and its timer, and also copies the worker
     and verifier unit files, which this step does not enable: they have their own approved steps);
-    `ln -sfn /opt/hyperchat-prod/releases/<commit> /opt/hyperchat-prod/current`;
+    `ln -sfn /opt/hyperchat-prod/releases/<commit> /opt/hyperchat-prod/current` (once the 0054 processes are installed:
+    `release-trees.sh copy prod <commit>` after step 8 and `release-trees.sh switch prod <commit>` here instead,
+    "Process release trees");
     `systemctl daemon-reload && systemctl enable --now hyperchat-prod-api.socket hyperchat-prod-api hyperchat-prod-cleanup.timer`.
     Check: `curl -fsS --unix-socket /run/hyperchat-prod-api.sock http://localhost/health` → `"environment":"production"`, the PROD label,
     release `<commit>`, database ok; `NRestarts` 0.
@@ -253,7 +297,9 @@ are never edited: record their fingerprints first (`sha256sum /etc/hyperchat/api
     must print `mode=test`.
 
 Production rollback (no step is automatic):
-- application: `ln -sfn /opt/hyperchat-prod/releases/<previous> /opt/hyperchat-prod/current && systemctl restart hyperchat-prod-api`;
+- application: `ln -sfn /opt/hyperchat-prod/releases/<previous> /opt/hyperchat-prod/current && systemctl restart hyperchat-prod-api`
+  (once the 0054 processes are installed: `release-trees.sh copy prod <previous>` if needed, then
+  `release-trees.sh switch prod <previous>`, which moves all three `current` links together);
   first run the PAY-15 L4 check from the current release, `HYPERCHAT_READONLY_DSN=… ../venv/bin/python -m
   app.payments.operator deploy-check --target-release <previous> --releases-root /opt/hyperchat-prod/releases`
   (`<previous>` = the release id, the directory name under `releases/`, e.g. `0963113493c7`),
@@ -319,7 +365,8 @@ Work waits in PostgreSQL, within limits:
 5. `systemctl enable --now hyperchat-prod-worker`.
 
 ### Release switches (API and worker together)
-Same sequence as DEV ("Deploy a commit"): build the release; migrate; `ln -sfn` the new release to `current`; then
+Same sequence as DEV ("Deploy a commit"): build the release; migrate; `ln -sfn` the new release to `current` (or
+`release-trees.sh switch prod <commit>` once the 0054 processes are installed); then
 `systemctl restart hyperchat-prod-api hyperchat-prod-worker`. The worker always runs the release `current` points
 to, so after a restart both run the same code; never restart one without the other after a switch.
 - **Stopping:** `systemctl stop hyperchat-prod-worker` sends SIGTERM. The worker stops claiming; running jobs get up
