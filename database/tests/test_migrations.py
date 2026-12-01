@@ -776,8 +776,13 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0058 (Stripe): the signer and receive definer EXECUTE for app (0058 self-check, HEAD_DELTAS)
                 "stripe_webhook_signer(bytea,text)",
                 "stripe_webhook_receive(bytea,text,timestamp with time zone,jsonb)")
-    with_guards = {p for p in _api_role_privileges() if p[1] not in evidence}
+    # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
+    # privileges are excluded: every other donations privilege is still compared.
+    moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
+    kept = lambda privileges: {p for p in privileges if p[1] not in evidence and p not in moved}  # noqa: E731
+    with_guards = kept(_api_role_privileges())
     at_head = _api_role_privileges()  # each exclusion names a real head privilege (not a typo that hides nothing)
+    assert ("hyperchat_app", "donations", "UPDATE") in at_head and not moved & at_head
     assert ("hyperchat_lifecycle", "onboarding_issue_invite(uuid,text,integer,uuid,boolean)", "EXECUTE") in at_head
     assert ("hyperchat_app", "creator_image_uploads", "INSERT") in at_head
     assert ("hyperchat_app", "kyc_assign_account(uuid)", "EXECUTE") in at_head
@@ -814,11 +819,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     try:
         assert _stepup_guards() == (0, 0)
         # 0027 neither granted nor restored anything to any API role
-        assert {p for p in _api_role_privileges() if p[1] not in evidence} == with_guards
+        assert kept(_api_role_privileges()) == with_guards
         assert _stepup_privileges()[1] == "draft"  # the enforcement state is 0025's and survives
     finally:
         command.upgrade(cfg, "head")
-    assert _stepup_guards() == (6, 10) and {p for p in _api_role_privileges() if p[1] not in evidence} == with_guards
+    assert _stepup_guards() == (6, 10) and kept(_api_role_privileges()) == with_guards
 
 
 def _rollback_function() -> tuple[bool, bool]:
@@ -3941,7 +3946,17 @@ def test_0053_the_status_token_hash_is_fixed_for_the_runtime_roles(head53):
 
 def test_0053_a_runtime_role_cannot_delete_a_paid_donation_but_unpaid_cleanup_still_works(head53):
     """Test 50 (SEC-08 item 3): app and worker are refused the DELETE of a paid donation (even a rejected one, which
-    0031's guard allowed); a pending or failed donation still deletes (maintenance cleanup)."""
+    0031's guard allowed); a pending or failed donation still deletes. Run at 0058, the last head that grants runtime
+    DELETE on donations, so 0053's guard (still bound from 0059 on, as defence in depth) is reached; from 0059 no
+    runtime role deletes any donation (test_0059_*)."""
+    command.downgrade(_cfg(), "0058")
+    try:
+        _test_0053_paid_delete_at_0058()
+    finally:
+        command.upgrade(_cfg(), "head")
+
+
+def _test_0053_paid_delete_at_0058():
     did, order, rzp = _pending53("del")
     assert _receive53(_body53("payment.captured", rzp, "pay_MIG53del"), "migtest53-del")["result"] == "completed"
     with _owner() as conn:
@@ -4541,6 +4556,114 @@ def test_0058_downgrade_refuses_while_stripe_evidence_exists(monkeypatch, eviden
     assert _version() == "0057"
     command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+# ── 0059: no runtime role deletes a donation (the order_lookup cascade bypass of 0056's guard) ──
+RUNTIME_59 = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
+              "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
+              "public")
+
+
+def _donations_rights59() -> tuple:
+    """(relacl of donations, {(role, privilege)} of every runtime role and PUBLIC holding DELETE or TRUNCATE)."""
+    with _owner() as conn:
+        acl = conn.execute("SELECT relacl::text FROM pg_class WHERE oid = 'public.donations'::regclass").fetchone()[0]
+        held = {(r, p) for r in RUNTIME_59 for p in ("DELETE", "TRUNCATE") if conn.execute(
+            "SELECT has_table_privilege(%s, 'public.donations', %s)", (r, p)).fetchone()[0]}
+    return acl, held
+
+
+def test_0059_no_runtime_role_holds_delete_or_truncate_on_donations_and_the_downgrade_restores_0058(monkeypatch):
+    """0059 revokes DELETE (app, worker: 0007) and TRUNCATE (held by none) on donations from every runtime role and
+    PUBLIC; its downgrade restores 0058's ACL exactly. Head-agnostic: steps to 0058 and 0059 explicitly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, "0058")
+        acl58, held58 = _donations_rights59()
+        assert held58 == {("hyperchat_app", "DELETE"), ("hyperchat_worker", "DELETE")}
+        command.upgrade(cfg, "0059")
+        acl59, held59 = _donations_rights59()
+        assert held59 == set() and acl59 != acl58
+        command.downgrade(cfg, "0058")
+        assert _donations_rights59() == (acl58, held58)  # the exact previous grants
+        command.upgrade(cfg, "0059")
+        assert _donations_rights59() == (acl59, held59)
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def _rebind59(role: str, gateway: str, n: str) -> tuple:
+    """The bypass: as `role`, delete a pending checkout donation (A), which cascades its order_lookup row away as the
+    owner (past 0056's guard); then, as the app, insert a donation (C: another donor) for A's own order or session and
+    a fresh order_lookup row binding it to C. Returns (A's id, A's order or session, C's id or None)."""
+    did, order, rzp = _pending53(f"rb{n}")
+    ref = rzp if gateway == "razorpay" else f"cs_test_MIG59{n}"
+    if gateway == "stripe":  # A is a Stripe checkout: its session id is the lookup key (0058)
+        with _owner() as conn:
+            conn.execute("UPDATE public.donations SET payment_provider = 'stripe', payment_account = 'stripe', "
+                         "provider_order_id = %s WHERE id = %s", (ref, did))
+            conn.execute("UPDATE public.order_lookup SET razorpay_order_id = %s WHERE donation_id = %s", (ref, did))
+    with _as(role) as conn:
+        conn.execute("DELETE FROM public.donations WHERE id = %s", (did,))
+    account = "primary" if gateway == "razorpay" else "stripe"
+    with _as("hyperchat_app") as conn, conn.transaction():
+        new = conn.execute(
+            "INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id, payment_account, "
+            "donor_name, amount, currency, amount_inr, payment_status, moderation_status, status_token_hash) "
+            "VALUES (%s, %s, %s, %s, %s, 'Attacker59', 100.00, 'INR', 100.00, 'pending', 'pending', %s) RETURNING id",
+            (_creator53(), f"migtest53-rbC{n}", gateway, ref, account, HASH_53)).fetchone()[0]
+        conn.execute("INSERT INTO public.order_lookup (razorpay_order_id, order_id, donation_id) VALUES (%s, %s, %s)",
+                     (ref, f"migtest53-rbC{n}", new))
+    return did, ref, str(new)
+
+
+def _lookup59(ref: str):
+    with _owner() as conn:
+        row = conn.execute("SELECT donation_id::text FROM public.order_lookup WHERE razorpay_order_id = %s",
+                           (ref,)).fetchone()
+    return row and row[0]
+
+
+@pytest.mark.parametrize("gateway", ["razorpay", "stripe"])
+@pytest.mark.parametrize("role", ["hyperchat_app", "hyperchat_worker"])
+def test_0059_a_runtime_role_can_no_longer_delete_a_pending_donation_to_rebind_its_order(head53, role, gateway):
+    """Regression (Strix run 12, Low): at 0058 a runtime role deletes a pending donation, the FK cascade removes its
+    order_lookup row as the owner, and the order (Razorpay) or Checkout Session (Stripe) is re-bound to another
+    donation, which the signed Razorpay capture then completes. From 0059 the DELETE fails with insufficient_privilege
+    and the donation and its lookup row survive. Head-agnostic: 0058 and 0059 are stepped to explicitly."""
+    cfg, n = _cfg(), f"{role[10]}{gateway[0]}"
+    try:
+        command.downgrade(cfg, "0058")  # the control: the bypass reproduces before the fix
+        did, ref, new = _rebind59(role, gateway, n)
+        assert _count53("SELECT count(*) FROM public.donations WHERE id = %s", did) == 0
+        assert _lookup59(ref) == new  # re-bound to the attacker's donation
+        if gateway == "razorpay":  # and the genuine signed capture completes it
+            got = _receive53(_body53("payment.captured", ref, f"pay_MIG59{n}"), f"migtest53-59{n}")
+            assert (got["result"], got["donation_id"]) == ("completed", new), got
+        _clean53()
+        _provision52()
+        command.upgrade(cfg, "0059")
+        did, order, rzp = _pending53(f"fx{n}")
+        ref = rzp
+        if gateway == "stripe":
+            ref = f"cs_test_MIG59fx{n}"
+            with _owner() as conn:
+                conn.execute("UPDATE public.donations SET payment_provider = 'stripe', payment_account = 'stripe', "
+                             "provider_order_id = %s WHERE id = %s", (ref, did))
+                conn.execute("UPDATE public.order_lookup SET razorpay_order_id = %s WHERE donation_id = %s",
+                             (ref, did))
+        with _as(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DELETE FROM public.donations WHERE id = %s", (did,))
+        assert _count53("SELECT count(*) FROM public.donations WHERE id = %s", did) == 1
+        assert _lookup59(ref) == did  # still bound to its own donation
+        with _as("hyperchat_app") as conn, pytest.raises(psycopg.errors.UniqueViolation):
+            conn.execute("INSERT INTO public.order_lookup (razorpay_order_id, order_id, donation_id) "
+                         "VALUES (%s, %s, %s)", (ref, order, did))  # no second binding for the same order / session
+    finally:
+        command.upgrade(cfg, "head")
 
 
 def test_0057_order_mismatch_and_not_a_v2_checkout_are_recorded_and_block_the_downgrade(head53):

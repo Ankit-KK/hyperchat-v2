@@ -110,8 +110,10 @@ def pristine(snap: dict, version: int) -> dict:
     members = [{"member": oids[MIGRATOR], "role": oids[OWNER], "admin_option": False, **opt(False)},
                {"member": PREDEFINED["pg_monitor"], "role": PREDEFINED["pg_read_all_settings"], "admin_option": False,
                 **opt(True)}]
+    # the writers' donations rights are their ACL entries (0007: INSERT / UPDATE / DELETE; 0059 drops DELETE)
+    granted = {(g, p) for t, g, p in snap["table_acl"][str(version // 10000)] if t == "donations"}
     rights = [{"role": w, "rel": "donations", "priv": p} for w in ("hyperchat_app", "hyperchat_worker")
-              for p in ("INSERT", "UPDATE", "DELETE")]
+              for p in ("INSERT", "UPDATE", "DELETE") if (w, p) in granted]
     rights += [{"role": g, "rel": rel, "priv": p} for rel, gp in snap["runtime_rights"].items() for g, p in gp]
     rights += [{"role": x, "rel": "donations", "priv": "INSERT"} for x in (OWNER, "postgres", "pg_write_all_data")]
     fns = snap["functions"]

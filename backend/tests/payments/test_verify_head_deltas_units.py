@@ -300,6 +300,36 @@ def test_0058_adds_the_stripe_objects_and_changes_no_earlier_head():
     assert found(at("0058"), "0058") == []
 
 
+FIXTURE_0059 = json.loads((Path(__file__).with_name("verify_head_snapshot_0059.json")).read_text(encoding="utf-8"))
+
+
+def test_0059_drops_only_the_runtime_delete_on_donations():
+    """Head 0059: DELETE on donations is gone from app and worker (the order_lookup cascade bypass); every other
+    expectation is 0058's exactly; pinned by the 0059 fixture."""
+    snap = snapshot.canonical(after_fields("0059"))
+    assert list(FIXTURE_0059["heads"]) == ["0059"] and snapshot.digest(snap) == FIXTURE_0059["heads"]["0059"]
+    assert snap == FIXTURE_0059["snapshots"][FIXTURE_0059["heads"]["0059"]]
+    assert snapshot.behaviour(i10_problems, snap, "0059") == FIXTURE_0059["behaviours"][
+        FIXTURE_0059["behaviour_heads"]["0059"]]
+    before = snapshot.canonical(after_fields("0058"))
+    gone = {("donations", w, "DELETE") for w in ("hyperchat_app", "hyperchat_worker")}
+    for major, acl in before["table_acl"].items():
+        assert {tuple(e) for e in acl} - {tuple(e) for e in snap["table_acl"][major]} == gone
+    assert {**snap, "table_acl": before["table_acl"]} == before  # nothing else moved
+    assert found(at("0059"), "0059") == []
+
+
+@pytest.mark.parametrize("role", ("hyperchat_app", "hyperchat_worker"))
+def test_a_runtime_delete_on_donations_is_flagged_from_0059_only(role):
+    """The donations write rule follows the head's ACL: DELETE was a writer's right through 0058, never from 0059."""
+    for head, flagged in (("0058", False), ("0059", True)):
+        cat = at(head)
+        cat["table_rights"] = [r for r in cat["table_rights"] if not (r["rel"] == "donations" and r["role"] == role
+                                                                      and r["priv"] == "DELETE")]
+        cat["table_rights"].append({"role": role, "rel": "donations", "priv": "DELETE"})
+        assert (f"donations_write:DELETE:{role}" in found(cat, head)) is flagged, head
+
+
 # ── fixture heads ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture

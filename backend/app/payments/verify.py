@@ -1546,6 +1546,16 @@ HEAD_DELTAS = {
         table_acls={"stripe_webhook_secrets": OWNER_ONLY},
         runtime_rights={"stripe_webhook_secrets": frozenset()},
     ),
+    "0059": _delta(
+        "security audit (Strix run 12, owner 2026-12-01): no runtime role deletes a donation. DELETE and TRUNCATE on "
+        "donations are revoked from every runtime role and PUBLIC: a runtime DELETE of a pending donation cascaded "
+        "(as the owner) through order_lookup's FK past 0056's order_lookup_delete_guard, so the order or Stripe session "
+        "could be re-bound to another donation. The donations write rule follows this ACL: from this head a runtime "
+        "DELETE on donations is flagged (donations_write:DELETE). No function, trigger or other relation changes.",
+        table_acls={"donations": {"hyperchat_app": ("SELECT", "INSERT", "UPDATE"),
+                                  "hyperchat_worker": ("SELECT", "INSERT", "UPDATE"),
+                                  "hyperchat_readonly": ("SELECT",)}},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
@@ -1866,12 +1876,15 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
             return n in trusted or n in predefined or n in supers or n == OWNER
     skip = _Skip()
     shown = lambda n: "PUBLIC" if n == "public" else n  # noqa: E731
+    # the writers' donations rights at this head: its registered ACL (0059 drops DELETE), else 0007's
+    writes = hx.table_grants.get("donations", _TABLE_GRANTS["donations"])
     for row in each(cat["table_rights"]):
         role, rel, priv = row["role"], row["rel"], row["priv"]
         if role in skip:
             continue
         if rel == "donations":
-            if not (role in DONATION_WRITERS and priv in ("INSERT", "UPDATE", "DELETE")):
+            if not (role in DONATION_WRITERS and priv in ("INSERT", "UPDATE", "DELETE")
+                    and priv in writes.get(role, ())):
                 flag("table", rel, f"donations_write:{priv}:{shown(role)}")
         elif (role, priv) not in hx.runtime_rights.get(rel, ()):  # 0034: app INSERT on the evidence tables
             flag("table", rel, f"table_{priv.lower()}_granted:{shown(role)}")

@@ -298,15 +298,17 @@ def test_a_credited_donation_cannot_be_deleted_by_any_role(role):
 
 
 @pytest.mark.parametrize("role", WRITERS)
-def test_an_unpaid_donation_may_still_be_deleted_but_a_paid_rejected_one_no_longer(role):
+def test_no_donation_is_deleted_by_a_runtime_role_paid_rejected_or_pending(role):
     sid = _creator()
     pending = make_donation(sid, 50, payment="pending", moderation="pending", name="Fan")
     credited = make_donation(sid, 100, moderation="approved", name="Fan")
     _set(credited, role, moderation_status="rejected")  # the writer debits it: it no longer counts
-    with db(role) as conn:
-        with pytest.raises(REFUSED, match="paid donation"):  # 0053 (SEC-08 item 3): never a paid one, rejected or not
-            conn.execute("DELETE FROM public.donations WHERE id = %s", (credited,))
-        assert conn.execute("DELETE FROM public.donations WHERE id = %s", (pending,)).rowcount == 1
+    for did in (credited, pending):  # 0059: no runtime DELETE on donations at all (0053 refused only a paid one)
+        with db(role) as conn, pytest.raises(REFUSED, match="permission denied for table donations"):
+            conn.execute("DELETE FROM public.donations WHERE id = %s", (did,))
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.donations WHERE id IN (%s, %s)",
+                            (credited, pending)).fetchone()[0] == 2
     assert _total(sid) == (Decimal("0.00"), 0) and sum(r[3] for r in _audit(credited)) == 0
 
 

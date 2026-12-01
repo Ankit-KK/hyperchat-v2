@@ -299,7 +299,7 @@ def test_evidence_is_append_only_for_every_role_and_never_truncated(client):
             assert _refused(app_conn, f"UPDATE public.{table} SET received_at = now()") == "42501", table
             assert _refused(app_conn, f"DELETE FROM public.{table}") == "42501", table
             assert _refused(app_conn, f"TRUNCATE public.{table}") == "42501", table
-        assert _refused(app_conn, "DELETE FROM public.donations WHERE id = %s", (did,)) == "42501"  # credited (0031)
+        assert _refused(app_conn, "DELETE FROM public.donations WHERE id = %s", (did,)) == "42501"  # no runtime DELETE (0059)
     with db("hyperchat_worker") as worker:
         for table in ("payment_integrity_events", "payment_webhook_events", "payment_integrity_current"):
             assert _refused(worker, f"SELECT 1 FROM public.{table}") == "42501", table
