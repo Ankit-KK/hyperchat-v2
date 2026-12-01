@@ -4246,37 +4246,40 @@ def test_0055_runtime_role_cannot_flip_moderation_status_without_its_audit_row(h
 
 
 # ── 0056: order_lookup redirect (Strix finding 5): the rate guard, the order_lookup lock-down ──
-DAY56 = "2001-06-01"  # the synthetic donations' day: rate rows are ECB-dated before 2002, like every test rate row
-
-
-def _rate_row56(usd="83.000000", on=DAY56) -> int:
-    """A synthetic exchange_rates row (owner), dated `on` (before 2002, fetched then too, so it can never look like
-    a fresh fetch to another suite, and the owner sweep `rate_date < '2002-01-01'` removes it); returns its id."""
+def _rate_row56(days_ago: int, usd="83.000000") -> int:
+    """An exchange_rates row (owner) dated `days_ago` days before today by the UTC transaction clock, which is what
+    0056's guard measures freshness against; returns its id (the test deletes exactly these rows by id)."""
     with _owner() as conn:
         return conn.execute(
-            "INSERT INTO public.exchange_rates (fetched_at, rate_date, source, usd, eur, gbp, aed, aud, cad, php) "
-            "VALUES (%s::date, %s::date, 'owner_override', %s, 90, 105, 22.6, 55, 61, 1.5) RETURNING id",
-            (on, on, Decimal(usd))).fetchone()[0]
+            "INSERT INTO public.exchange_rates (rate_date, source, usd, eur, gbp, aed, aud, cad, php) VALUES "
+            "((now() AT TIME ZONE 'UTC')::date - %s, 'owner_override', %s, 90, 105, 22.6, 55, 61, 1.5) RETURNING id",
+            (days_ago, Decimal(usd))).fetchone()[0]
 
 
-def _clean56() -> None:
-    """Owner: remove everything the 0056 rate test writes, in FK order (donations reference exchange_rates): its
-    pending, never-credited donations, its creator, then the synthetic rate rows. The database is left as it was."""
+def _newest_rate56():
+    with _owner() as conn:
+        return conn.execute("SELECT max(id) FROM public.exchange_rates").fetchone()[0]
+
+
+def _clean56(rate_ids=()) -> None:
+    """Owner: remove everything the 0056 rate test wrote, in FK order (donations reference exchange_rates): its
+    pending, never-credited donations, its creator, then exactly the rate rows it inserted (by id)."""
     with _owner() as conn, conn.transaction():
         conn.execute("DELETE FROM public.donations WHERE streamer_id IN "
                      "(SELECT id FROM public.streamers WHERE streamer_slug = 'migtest56')")
         conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest56'")
-        conn.execute("DELETE FROM public.exchange_rates WHERE rate_date < '2002-01-01'")
+        if rate_ids:
+            conn.execute("DELETE FROM public.exchange_rates WHERE id = ANY(%s)", (list(rate_ids),))
 
 
 def _ins56(conn, sid, n, **over):
-    """Attempt a pending donation INSERT as the connection's role (the 0056 rate guard fires here); it is dated
-    DAY56 so the synthetic rate rows' freshness is judged against it."""
+    """Attempt a pending donation INSERT as the connection's role (the 0056 rate guard fires here). Like the API it
+    names no created_at (the column default); a case may pass one to show the guard ignores it."""
     cols = {"streamer_id": sid, "order_id": f"migtest56-{n}", "payment_provider": "razorpay",
             "provider_order_id": f"order_MIG56{n}", "payment_account": "primary", "donor_name": "D56",
             "amount": Decimal("100.00"), "currency": "INR", "amount_inr": Decimal("100.00"),
             "payment_status": "pending", "moderation_status": "pending", "status_token_hash": "c" * 64,
-            "exchange_rate_inr": None, "exchange_rate_id": None, "created_at": f"{DAY56} 12:00:00+00"}
+            "exchange_rate_inr": None, "exchange_rate_id": None}
     cols.update(over)
     conn.execute(f"INSERT INTO public.donations ({', '.join(cols)}) "
                  f"VALUES ({', '.join('%(' + k + ')s' for k in cols)})", cols)
@@ -4290,16 +4293,28 @@ def test_0056_rate_fresh_days_matches_the_checkout_constant():
         "m0056", DATABASE / "migrations" / "versions" / "0056_order_lookup_redirect.py")
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     assert m.RATE_FRESH_DAYS == RATE_FRESH_DAYS == 7
-    assert f"NEW.created_at::date - {RATE_FRESH_DAYS})" in m.GUARD_NEW  # the guard SQL uses the shared value
+    # the guard measures freshness by the UTC transaction clock with the shared value, never by the caller's
+    # created_at, and pins a runtime row's created_at to now()
+    assert f"(pg_catalog.now() AT TIME ZONE 'UTC')::date - {RATE_FRESH_DAYS})" in m.GUARD_NEW
+    assert "NEW.created_at::date" not in m.GUARD_NEW and "NEW.created_at := pg_catalog.now();" in m.GUARD_NEW
 
 
 def test_0056_runtime_insert_binds_amount_inr_to_a_fresh_fetched_rate(head53):
     """A runtime role may not forge amount_inr: INR credits its own amount; a non-INR donation needs a fetched
-    exchange_rates row whose rate for the currency equals exchange_rate_inr and is at most 7 days old."""
+    exchange_rates row whose rate for the currency equals exchange_rate_inr and is at most 7 days old by the
+    transaction clock. A runtime role cannot date its own row either: created_at is forced to now(), so backdating
+    it to match a stale (or historically high) rate row changes nothing."""
+    newest_before, rate_ids = _newest_rate56(), []
     _clean56()  # nothing left over from an interrupted run
     try:
         sid = _creator53("migtest56")
-        fresh, stale = _rate_row56(on=DAY56), _rate_row56(on="2001-05-24")  # stale: 8 days before the donation
+        for days_ago in (0, 7, 8):  # fresh, exactly at the 7-day bound, one day past it
+            rate_ids.append(_rate_row56(days_ago))
+        fresh, edge, stale = rate_ids
+        with _owner() as conn:
+            stale_day = conn.execute("SELECT rate_date FROM public.exchange_rates WHERE id = %s",
+                                     (stale,)).fetchone()[0]
+        usd = dict(currency="USD", exchange_rate_inr=Decimal("83.000000"), amount_inr=Decimal("8300.00"))
         with _as("hyperchat_app") as conn:
             conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
             refused = [
@@ -4307,26 +4322,31 @@ def test_0056_runtime_insert_binds_amount_inr_to_a_fresh_fetched_rate(head53):
                 dict(n="usd-noid", currency="USD", amount_inr=Decimal("8300.00")),                         # no rate id
                 dict(n="usd-forged", currency="USD", exchange_rate_inr=Decimal("1000.000000"),             # forged
                      exchange_rate_id=fresh, amount_inr=Decimal("100000.00")),
-                dict(n="usd-stale", currency="USD", exchange_rate_inr=Decimal("83.000000"),                # stale row
-                     exchange_rate_id=stale, amount_inr=Decimal("8300.00")),
+                dict(usd, n="usd-stale", exchange_rate_id=stale),                                           # stale row
+                # backdating created_at to the stale row's own day does not make that row fresh
+                dict(usd, n="usd-backdated", exchange_rate_id=stale, created_at=f"{stale_day} 12:00:00+00"),
             ]
             for over in refused:
                 with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction(force_rollback=True):
                     _ins56(conn, sid, **over)
-            # the legitimate cases pass: INR 1:1, and a correct fresh non-INR rate
+            # the legitimate cases pass: INR 1:1, a fresh rate, a rate exactly at the 7-day bound
             _ins56(conn, sid, n="inr-ok", currency="INR", amount=Decimal("100.00"), amount_inr=Decimal("100.00"))
-            _ins56(conn, sid, n="usd-ok", currency="USD", exchange_rate_inr=Decimal("83.000000"),
-                   exchange_rate_id=fresh, amount_inr=Decimal("8300.00"))
+            _ins56(conn, sid, **dict(usd, n="usd-ok", exchange_rate_id=fresh))
+            _ins56(conn, sid, **dict(usd, n="usd-edge", exchange_rate_id=edge))
+            # a backdated created_at is accepted but replaced by the transaction clock
+            _ins56(conn, sid, n="inr-backdated", created_at="2001-06-01 12:00:00+00")
         with _owner() as conn:
-            assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s",
-                                (sid,)).fetchone()[0] == 2
+            dated_now = dict(conn.execute("SELECT order_id, created_at > now() - interval '5 minutes' "
+                                          "FROM public.donations WHERE streamer_id = %s", (sid,)).fetchall())
+        assert dated_now == {f"migtest56-{n}": True for n in ("inr-ok", "usd-ok", "usd-edge", "inr-backdated")}
     finally:
-        _clean56()
+        _clean56(rate_ids)
     with _owner() as conn:  # the shared scratch database is exactly as it was (later suites need it so)
         assert conn.execute("SELECT (SELECT count(*) FROM public.streamers WHERE streamer_slug = 'migtest56') + "
                             "(SELECT count(*) FROM public.donations WHERE order_id LIKE 'migtest56%%') + "
-                            "(SELECT count(*) FROM public.exchange_rates WHERE rate_date < '2002-01-01')"
-                            ).fetchone()[0] == 0
+                            "(SELECT count(*) FROM public.exchange_rates WHERE id = ANY(%s))",
+                            (rate_ids,)).fetchone()[0] == 0
+    assert _newest_rate56() == newest_before  # exchange_rates' newest row is the one that was newest before
 
 
 def test_0056_order_lookup_is_locked_down_but_retention_still_works(head53):

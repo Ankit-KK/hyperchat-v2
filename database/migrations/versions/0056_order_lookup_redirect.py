@@ -23,8 +23,11 @@ Three closes (payment_recover_captured already checks the order both ways and re
    cannot be repointed by DELETE + re-INSERT either.
 3. donations_authenticity_guard, runtime INSERT: INR credits its own amount (amount_inr = amount); a non-INR donation
    must carry a fetched exchange_rates row (exchange_rate_id) whose rate for the currency equals exchange_rate_inr and
-   is at most RATE_FRESH_DAYS old. 0050's CHECK then ties amount_inr to it. Checkout refuses a non-INR donation without
-   a fresh fetched rate (payments/service.py), so the built-in rate table can no longer back one.
+   is at most RATE_FRESH_DAYS old by the transaction clock (UTC date of now(), never the row's own created_at, which
+   the caller supplies). 0050's CHECK then ties amount_inr to it. The same branch sets created_at := now(): a runtime
+   role cannot backdate a donation (the API relies on the column default), so time-windowed totals, rate limits,
+   moderation windows and 0046's cutoff cannot be shifted either. Checkout refuses a non-INR donation without a fresh
+   fetched rate (payments/service.py), so the built-in rate table can no longer back one.
 
 Owner, ETL and legacy rows are unaffected (the guards key on current_user). Downgrade restores the 0053 bodies, drops
 the order_lookup guard and restores 0007's order_lookup grants.
@@ -354,9 +357,13 @@ GUARD_NEW = r"""
                     RAISE EXCEPTION 'a new donation carries its status token hash'
                         USING ERRCODE = 'insufficient_privilege';
                 END IF;
+                -- a runtime role never dates its own donation: created_at is the transaction clock (the API relies on
+                -- the column default), so a stolen credential cannot backdate a row into older time windows
+                NEW.created_at := pg_catalog.now();
                 -- amount_inr may not be forged (Strix finding 5): INR credits its own amount; a non-INR donation must
                 -- carry a fetched exchange_rates row (id) whose rate for the currency equals exchange_rate_inr and is
-                -- at most 7 days old (RATE_FRESH_DAYS). 0050's CHECK then ties amount_inr = round(amount * rate, 2).
+                -- at most 7 days old by the transaction clock (UTC, as checkout's RATE_FRESH_DAYS check), never by a
+                -- caller-supplied date. 0050's CHECK then ties amount_inr = round(amount * rate, 2).
                 IF NEW.currency = 'INR' THEN
                     IF NEW.amount_inr IS DISTINCT FROM NEW.amount THEN
                         RAISE EXCEPTION 'an INR donation credits its own amount'
@@ -369,7 +376,7 @@ GUARD_NEW = r"""
                                    WHEN 'PHP' THEN er.php END
                         FROM public.exchange_rates er
                         WHERE er.id = NEW.exchange_rate_id
-                          AND er.rate_date >= NEW.created_at::date - 7) THEN
+                          AND er.rate_date >= (pg_catalog.now() AT TIME ZONE 'UTC')::date - 7) THEN
                     RAISE EXCEPTION 'a non-INR donation needs a fresh fetched exchange rate'
                         USING ERRCODE = 'insufficient_privilege';
                 END IF;

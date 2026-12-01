@@ -1495,7 +1495,7 @@ HEAD_DELTAS = {
                    "donations_authenticity_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
                    "order_lookup_delete_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
         pins={"razorpay_webhook_receive": "e29f554da325dad91f9e1ff54b3e421a",
-              "donations_authenticity_guard": "ba858f9c04c51fe45c1fd06900375e9e",
+              "donations_authenticity_guard": "64b2726391ad6f9ed5425a3e1baabb6e",
               "order_lookup_delete_guard": "b1b46b0801d4ec1759dec52e48e31086"},
         fn_acls={"order_lookup_delete_guard": frozenset()},
         # order_lookup is scoped from this head: the verifier checks its ACL and trigger (not its rows: data False).
