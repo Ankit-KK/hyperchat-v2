@@ -4300,7 +4300,8 @@ def test_0056_rate_fresh_days_matches_the_checkout_constant():
             and "WHERE n.id > er.id" in m.GUARD_NEW)  # superseded = a newer row by id, the order checkout reads
     # the guard measures freshness by the UTC transaction clock with the shared value, never by the caller's
     # created_at, and pins a runtime row's created_at to now()
-    assert f"(pg_catalog.now() AT TIME ZONE 'UTC')::date - {RATE_FRESH_DAYS})" in m.GUARD_NEW
+    # the bound ends its line now (the supersede clause follows); the newline keeps it exact, as the ")" did
+    assert f"AND er.rate_date >= (pg_catalog.now() AT TIME ZONE 'UTC')::date - {RATE_FRESH_DAYS}\n" in m.GUARD_NEW
     assert "NEW.created_at::date" not in m.GUARD_NEW and "NEW.created_at := pg_catalog.now();" in m.GUARD_NEW
 
 
