@@ -2284,7 +2284,7 @@ export interface paths {
         put?: never;
         /**
          * Stripe Webhook
-         * @description Migration 0057, as the Razorpay webhook: server to server, the raw body capped, then verified inside
+         * @description Migration 0058, as the Razorpay webhook: server to server, the raw body capped, then verified inside
          *     PostgreSQL (Stripe-Signature) before anything is parsed or written.
          */
         post: operations["stripe_webhook_api_v1_webhooks_stripe_post"];
