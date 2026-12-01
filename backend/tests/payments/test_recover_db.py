@@ -128,6 +128,39 @@ def test_the_api_role_cannot_recover_or_read_the_audit(client):
             conn.execute("SELECT 1 FROM public.payment_recovery_events")
 
 
+def test_a_late_recovery_skips_the_event_and_notification_but_stays_in_the_moderation_queue(client):
+    """T37 (coordinator 2026-12-02): a donation recovered 30+ days after checkout gets no new-donation event and no
+    moderator_notify job (the writers' retention rules, as for a late webhook). The CLI result and the payment_recovered
+    alert say both were skipped, and a donation held for moderation still sits in the dashboard's moderation queue
+    and its pending count, which have no age bound."""
+    from app.cli import connection_factory
+    from app.dashboard.repository import DashboardRepository
+
+    sid = make_streamer("authtest-rec-late")
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.streamers SET text_approval_required = true WHERE id = %s", (sid,))
+    out = checkout(client, "authtest-rec-late")
+    client.fake.captured(out["razorpay_order_id"], 10000)
+    aged(out["order_id"], 31 * 24 * 60)
+    code, printed = recover_cli(client, out["order_id"], [out["order_id"]])
+    assert code == 0 and printed[-1]["result"] == "recovered"
+    assert (printed[-1]["new_donation_event"], printed[-1]["moderator_notify"]) == ("skipped_retention",
+                                                                                 "skipped_retention")
+    row = donation(out["order_id"])
+    assert (row["payment_status"], row["moderation_status"]) == ("success", "pending")
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.realtime_outbox WHERE subject_id = %s",
+                            (row["id"],)).fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM public.jobs WHERE dedupe_key = %s", (row["id"],)).fetchone()[0] == 0
+        (alert,) = conn.execute("SELECT context FROM public.system_alerts WHERE context->>'kind' = 'payment_recovered' "
+                                "AND context->>'order_id' = %s", (out["order_id"],)).fetchone()
+    assert (alert["new_donation_event"], alert["moderator_notify"]) == ("skipped_retention", "skipped_retention")
+    repo = DashboardRepository(connection_factory(Settings()))
+    queue = asyncio.run(repo.donations(sid, statuses=("pending",), limit=50, after=None, queue=True))
+    assert [d["donation_id"] for d in queue] == [row["id"]]
+    assert asyncio.run(repo.pending_count(sid)) == 1
+
+
 def _follow_ups(sid: str, did: str) -> dict:
     """The realtime and job rows a completion wrote, ids and times normalised (the app path vs the recovery SQL)."""
     with fixture_db() as conn:
@@ -142,8 +175,9 @@ def _follow_ups(sid: str, did: str) -> dict:
 
 
 def test_recovery_writes_the_same_follow_ups_as_a_webhook_completion(client):
-    """Coordinator Q2: until 0054's shared writers, the recovery definer's inline outbox and job SQL must equal what
-    the API writes after a signed completion (an auto-approved text donation of an identically configured creator)."""
+    """Coordinator Q2 / T37: the recovery definer's follow-ups (through 0054's realtime_emit and job_enqueue since
+    0060) equal what the API writes after a signed completion (an auto-approved text donation of an identically
+    configured creator)."""
     hook_sid, rec_sid = make_streamer("authtest-rec-eqw"), make_streamer("authtest-rec-eqr")
     hook, rec = checkout(client, "authtest-rec-eqw"), checkout(client, "authtest-rec-eqr")
     for out in (hook, rec):

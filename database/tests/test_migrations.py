@@ -4818,6 +4818,116 @@ def test_0057_order_mismatch_and_not_a_v2_checkout_are_recorded_and_block_the_do
     assert state() == (True, True, "65f7731225e6eddd8c432bd9a7d1679b")
 
 
+# ── 0060 (T37): recovery writes its realtime and job follow-ups through 0054's realtime_emit / job_enqueue ──
+PIN_RECOVER_53, PIN_RECOVER_60 = "21843971b091d74b2c8ed0d79f8b3da7", "c0e60ef5751916406bacd8a85ca7af2c"
+
+
+def _recover_pin60() -> str:
+    with _owner() as conn:
+        return conn.execute("SELECT md5(prosrc) FROM pg_proc WHERE oid = %s::regprocedure", (RECOVER_53,)).fetchone()[0]
+
+
+def _recovered60(n: str, slug: str, approval: bool, age_minutes: int = 20) -> tuple:
+    """Recover one pending donation of creator `slug` (text approval switch `approval`): (result, follow-ups), the
+    follow-ups normalised as the outbox and job rows this recovery wrote (ids and times stripped)."""
+    sid = _creator53(slug)
+    with _owner() as conn:
+        conn.execute("UPDATE public.streamers SET text_approval_required = %s WHERE id = %s", (approval, sid))
+    did, order, rzp = _pending53(n, age_minutes=age_minutes, slug=slug)
+    got = _recover53(order, _evidence53(rzp, f"pay_MIG60{n}"))
+    with _owner() as conn:
+        outbox = conn.execute(
+            "SELECT channel, event, subject_id = %s, facts, replace(coalesce_key, streamer_id::text, '<sid>'), "
+            "max_attempts, status, attempts FROM public.realtime_outbox WHERE streamer_id = %s ORDER BY event",
+            (did, sid)).fetchall()
+        jobs = conn.execute(
+            "SELECT kind, payload = jsonb_build_object('donation_id', %s::text), max_attempts, status, attempts, "
+            "round(extract(epoch FROM available_at - created_at)) FROM public.jobs WHERE dedupe_key = %s ORDER BY kind",
+            (did, did)).fetchall()
+    return got["result"], {"outbox": outbox, "jobs": jobs}
+
+
+def test_0060_recovery_follow_ups_equal_0053s_and_go_through_the_writers(head53):
+    """T37: at 0059 (0053's inline INSERTs) and at 0060 (realtime_emit / job_enqueue) a recovery writes the same
+    outbox and job rows, auto-approved and pending moderation alike; at 0060 the live body inserts into neither table
+    and calls both writers. Head-agnostic: steps to 0059 and 0060 explicitly, the pins round-trip."""
+    cfg = _cfg()
+    seen = {}
+    try:
+        command.downgrade(cfg, "0059")
+        assert _recover_pin60() == PIN_RECOVER_53
+        seen["0059"] = (_recovered60("oa", "migtest53-t37oa", False), _recovered60("op", "migtest53-t37op", True))
+        command.upgrade(cfg, "0060")
+        assert _recover_pin60() == PIN_RECOVER_60
+        seen["0060"] = (_recovered60("na", "migtest53-t37na", False), _recovered60("np", "migtest53-t37np", True))
+        command.downgrade(cfg, "0059")
+        assert _recover_pin60() == PIN_RECOVER_53
+        command.upgrade(cfg, "0060")
+        assert _recover_pin60() == PIN_RECOVER_60
+    finally:
+        command.upgrade(cfg, "head")
+    assert seen["0059"] == seen["0060"]
+    (auto_result, auto), (pending_result, pending) = seen["0060"]
+    assert auto_result == pending_result == "recovered"
+    assert [o[1] for o in auto["outbox"]] == ["goal-progress", "leaderboard-updated", "new-donation"]
+    assert [(j[0], j[-1]) for j in auto["jobs"]] == [("donation_audio", 0), ("moderator_notify", 10)]
+    assert [o[1] for o in pending["outbox"]] == ["new-donation"]
+    assert [(j[0], j[-1]) for j in pending["jobs"]] == [("moderator_notify", 0)]
+    if _version() >= "0060":  # a later head may re-render recovery again; it must keep using the writers
+        with _owner() as conn:
+            src = conn.execute("SELECT prosrc FROM pg_proc WHERE oid = %s::regprocedure", (RECOVER_53,)).fetchone()[0]
+        assert not re.search(r"insert\s+into\s+(public\.)?(realtime_outbox|jobs)\b", src, re.I)
+        assert "public.realtime_emit(" in src and "public.job_enqueue(" in src
+
+
+def test_0060_the_recovery_role_writes_no_outbox_job_or_alert_row_directly(head53):
+    """T37: hyperchat_payrecovery holds EXECUTE on payment_recover_captured only. A direct INSERT into the outbox,
+    the jobs or the alerts, and a direct call of either writer, are refused (the definer calls them as the owner)."""
+    did, _, _ = _pending53("t37r")
+    sid = _creator53()
+    refused = (
+        ("INSERT INTO public.realtime_outbox (streamer_id, channel, event, subject_id, max_attempts) "
+         "VALUES (%s::uuid, 'dashboard', 'new-donation', %s::uuid, 6)", (sid, did)),
+        ("INSERT INTO public.jobs (kind, dedupe_key, payload, max_attempts) VALUES ('moderator_notify', %s, "
+         "jsonb_build_object('donation_id', %s::text), 5)", (did, did)),
+        ("INSERT INTO public.system_alerts (source, severity, message, context) VALUES ('payments', 'warning', "
+         "'payment_recovered', '{\"kind\": \"payment_recovered\"}'::jsonb)", ()),
+        ("SELECT public.realtime_emit(%s::uuid, 'new-donation', %s::uuid, '{}'::jsonb)", (sid, did)),
+        ("SELECT public.job_enqueue('moderator_notify', %s, jsonb_build_object('donation_id', %s::text), 0)",
+         (did, did)),
+    )
+    for sql, args in refused:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with _as(PAYREC_53) as conn:
+                conn.execute(sql, args)
+    with _owner() as conn:
+        for fn in ("public.realtime_emit(uuid, text, uuid, jsonb)",
+                   "public.job_enqueue(text, text, jsonb, double precision)"):
+            assert conn.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')", (PAYREC_53, fn)).fetchone() == (
+                False,), fn
+        assert not conn.execute("SELECT count(*) FROM public.realtime_outbox WHERE subject_id = %s", (did,)).fetchone()[0]
+
+
+def test_0060_the_writers_retention_rules_now_bound_a_late_recovery(head53):
+    """The writers' rules apply to recovery as to a late webhook: a donation created 7 or more days ago gets no
+    new-donation event (once-per-donation is provable only while the outbox keeps it), one created 30 or more days ago
+    no moderator_notify job either. It is still recovered, credited, audited and alerted."""
+    if _version() < "0060":
+        pytest.skip("the writers' rules reach recovery from 0060")
+    day = 24 * 60
+    for n, days, events, jobs in (("w6", 6, ["new-donation"], ["moderator_notify"]), ("w8", 8, [], ["moderator_notify"]),
+                                  ("w31", 31, [], [])):
+        result, rows = _recovered60(n, f"migtest53-t37{n}", True, age_minutes=days * day)
+        assert result == "recovered", n
+        assert ([o[1] for o in rows["outbox"]], [j[0] for j in rows["jobs"]]) == (events, jobs), n
+        assert _d53(f"migtest53-{n}")[0] == "success"
+        with _owner() as conn:  # the operator's record says what retention skipped (no OBS alert, no moderator ping)
+            (ctx,) = conn.execute("SELECT context FROM public.system_alerts WHERE context->>'kind' = "
+                                  "'payment_recovered' AND context->>'order_id' = %s", (f"migtest53-{n}",)).fetchone()
+        assert (ctx["new_donation_event"], ctx["moderator_notify"]) == (
+            "written" if events else "skipped_retention", "queued" if jobs else "skipped_retention"), n
+
+
 # ── 0054: payment authenticity P5, the launch gate (SEC-03, SEC-06): ACLs exact, guards bound, round trip ──
 TABLES_54 = ("realtime_outbox", "jobs", "system_alerts", "moderation_actions", "payment_monitor_runs")
 FUNCTIONS_54 = {  # function -> its exact EXECUTE holders among the HyperChat roles
