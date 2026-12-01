@@ -905,6 +905,16 @@ def test_the_foreign_database_audit_covers_every_login_role_not_a_fixed_list():
     gate = acl.split("reach() {", 1)[1].split("\n}", 1)[0]
     assert "roles_sql" in gate  # the R2 commit gate stays on the runtime roles (R2 keeps hyperchat's CONNECT)
     assert "login_reach" in acl and "rolcanlogin AND NOT rolsuper" in acl  # R0 reports every login role
+    # N7 (behaviour: tests/e2e/narrow_database_acl_check.sh): R2b revokes the legacy role's own CONNECT and commits only
+    # when check_isolation.sh's rule holds (no non-superuser login role but the migrator reaches the database).
+    r2b = acl.split("--apply-r2b)", 1)[1].split(";;", 1)[0]
+    assert "REVOKE CONNECT, TEMPORARY ON DATABASE" in r2b and "FROM hyperchat'" in r2b
+    assert "$LOGIN_REACH_SQL INTO r" in r2b and "RAISE EXCEPTION" in r2b and r2b.index("BEGIN;") < r2b.index("COMMIT;")
+    reach_sql = acl.split('LOGIN_REACH_SQL="', 1)[1].split('"', 1)[0]
+    assert "rolcanlogin AND NOT rolsuper" in reach_sql and "rolname <> 'hyperchat_migrator'" in reach_sql
+    assert reach_sql.count("<>") == 1  # the same single exemption as check_isolation.sh
+    # The runtime roles come from roles.sql (the copied list had lost hyperchat_payrecovery).
+    assert 'RUNTIME="hyperchat_' not in acl and 'ROLES_SQL="$(dirname "$0")/roles.sql"' in acl
 
 
 @needs_bash
