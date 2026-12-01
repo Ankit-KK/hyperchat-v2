@@ -475,6 +475,65 @@ def test_money_captured_with_no_v2_donation_is_recorded_alerted_once_and_resolve
     assert pid not in {c["payment_id"] for c in client.get(A).json()["captured_without_donation"]}
 
 
+def test_a_redirected_order_is_recorded_as_order_mismatch_alerted_once_and_never_credited(client):
+    """0057 (FU-1), the order_lookup redirect end to end: a genuine signed capture of A's order, whose lookup row was
+    repointed at a forged donation B (as a runtime role could before 0056), credits neither donation. The event is
+    recorded as order_mismatch against B, ONE refund alert names the payment (deduplicated across redeliveries), and
+    the route answers 200 so Razorpay stops redelivering. Before 0057 the outcome CHECK refused order_mismatch, so
+    the whole call rolled back: no event, no alert, and an error answer Razorpay retried forever."""
+    sid = make_streamer("authtest-pay-redir")
+    a, b = checkout(client, "authtest-pay-redir"), checkout(client, "authtest-pay-redir")
+    with fixture_db() as conn:  # the repoint (owner: 0056 revoked UPDATE on order_lookup from the runtime roles)
+        conn.execute("UPDATE public.order_lookup SET donation_id = (SELECT id FROM public.donations WHERE order_id = %s) "
+                     "WHERE razorpay_order_id = %s", (b["order_id"], a["razorpay_order_id"]))
+    payment = client.fake.captured(a["razorpay_order_id"], 10000)
+    for n in range(2):  # a delivery and a redelivery under a new event id (a different signed body)
+        r = webhook(client, "payment.captured", a, payment.id, event_id=f"authtest-redir-{n}",
+                    created_at=1_800_000_000 + n)
+        assert (r.status_code, r.json()) == (200, {"status": "order_mismatch"})
+    b_id = donation(b["order_id"])["id"]
+    assert [e[3:] for e in events("authtest-redir-")] == [
+        ("order_mismatch", a["razorpay_order_id"], payment.id, True)] * 2
+    with db() as conn:
+        assert conn.execute("SELECT DISTINCT donation_id::text FROM public.payment_webhook_events "
+                            "WHERE event_id LIKE 'authtest-redir-%%'").fetchall() == [(b_id,)]
+    (alert,) = capture_alerts(payment.id)
+    assert {k: alert[k] for k in ("order_id", "donation_id", "amount_paise", "event_type", "severity", "code")} == {
+        "order_id": a["razorpay_order_id"], "donation_id": b_id, "amount_paise": 10000,
+        "event_type": "payment.captured", "severity": "critical", "code": "refund_required"}
+    for out in (a, b):
+        row = donation(out["order_id"])
+        assert (row["payment_status"], row["provider_payment_id"]) == ("pending", None)
+    assert totals(sid) == []
+    assert [r for r in client.app_state.log_capture.records if "'reason': 'order_mismatch'" in r]
+
+
+def test_a_second_capture_on_a_paid_donation_raises_the_refund_alert_once_and_credits_nothing(client):
+    """0057 (F8): a different captured payment for an already-paid donation credits nothing (already_paid, the
+    donation keeps its first payment) and raises ONE refund alert naming it, deduplicated across redeliveries. A
+    redelivery of the payment that paid the donation is not a second capture and raises nothing."""
+    sid = make_streamer("authtest-pay-2nd")
+    out = checkout(client, "authtest-pay-2nd")
+    first = client.fake.captured(out["razorpay_order_id"], 10000)
+    assert webhook(client, "payment.captured", out, first.id, event_id="authtest-2nd-0").json() == {
+        "status": "completed"}
+    second = "pay_TEST2nd" + secrets.token_hex(4)
+    for n in (1, 2):
+        r = webhook(client, "payment.captured", out, second, event_id=f"authtest-2nd-{n}", created_at=1_800_000_000 + n)
+        assert (r.status_code, r.json()) == (200, {"status": "already_paid"})
+    r = webhook(client, "payment.captured", out, first.id, event_id="authtest-2nd-3", created_at=1_800_000_003)
+    assert r.json() == {"status": "already_paid"}
+    row = donation(out["order_id"])
+    assert (row["payment_status"], row["provider_payment_id"]) == ("success", first.id)
+    assert totals(sid) == [("Ravi", 100, 1)]  # credited exactly once
+    assert [e[3] for e in events("authtest-2nd-")] == ["completed", "already_paid", "already_paid", "already_paid"]
+    (alert,) = capture_alerts(second)
+    assert {k: alert[k] for k in ("order_id", "donation_id", "amount_paise", "severity", "code")} == {
+        "order_id": out["razorpay_order_id"], "donation_id": row["id"], "amount_paise": 10000,
+        "severity": "critical", "code": "refund_required"}
+    assert capture_alerts(first.id) == []
+
+
 def test_a_legacy_order_id_can_never_be_presented_in_a_v2_confirm(client):
     """V2 checkout creates its own Razorpay order (CheckoutRequest has no order id); confirm is keyed by the V2 order
     and its status token, and the Checkout signature is checked against THAT donation's own provider order id. A

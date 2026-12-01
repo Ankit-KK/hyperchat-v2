@@ -3685,7 +3685,8 @@ def _clean53() -> None:
         conn.execute(f"DELETE FROM public.donation_credit_events WHERE streamer_id IN {creators}")
         conn.execute(f"DELETE FROM public.jobs WHERE dedupe_key IN (SELECT id::text FROM public.donations "
                      f"WHERE streamer_id IN {creators})")
-        conn.execute("DELETE FROM public.system_alerts WHERE context->>'order_id' LIKE 'migtest53%%'")
+        conn.execute("DELETE FROM public.system_alerts WHERE context->>'order_id' LIKE 'migtest53%%' "
+                     "OR context->>'order_id' LIKE 'order_MIG53%%'")  # recovery alerts name ours, receive Razorpay's
         for table in ("donation_reversals", "donation_accounting_evaluations"):
             conn.execute(f"DELETE FROM public.{table} WHERE donation_id IN {donations}")
         conn.execute(f"DELETE FROM public.streamer_donator_totals WHERE streamer_id IN {creators}")
@@ -4406,6 +4407,112 @@ def test_0056_a_repointed_order_lookup_row_has_no_effect_on_recovery(head53):
     assert got["result"] == "recovered", got
     assert _d53(order_a)[:2] == ("success", "pay_MIG56rl")  # A, by its own order_id
     assert _d53(order_b)[:2] == ("pending", None)  # B, which the repointed lookup row names, is untouched
+
+
+# ── 0057: the webhook outcome vocabulary (FU-1) and the second-capture refund alert (F8) ──
+RECEIVE_OUTCOMES_57 = {"completed", "failed", "already_paid", "already_failed", "ignored", "no_order", "unknown_order",
+                       "account_mismatch", "amount_mismatch", "currency_mismatch", "payment_mismatch",
+                       "payment_not_found", "integrity_recorded", "integrity_unknown_payment", "integrity_mismatch",
+                       "order_mismatch"}
+
+
+def _assigned_literals57(src: str, variable: str) -> set:
+    """Every string literal a PL/pgSQL body can assign to `variable`: its declared default, a literal right after
+    :=, THEN or ELSE in an assignment, and the IN list guarding `THEN v_check` (the mismatch codes it passes through)."""
+    out = set(re.findall(rf"\b{variable}\s+text\s*:=\s*'(\w+)'", src))
+    for expr in re.findall(rf"\b{variable}\s*:=\s*(.*?);", src, re.S):
+        out |= set(re.findall(r"(?:^|\bTHEN|\bELSE)\s*'(\w+)'", expr.strip()))
+        for listed in re.findall(r"\bIN\s*\(([^)]*)\)\s*THEN\s+v_check\b", expr):
+            out |= set(re.findall(r"'(\w+)'", listed))
+    return out
+
+
+def _refused_by_checks57(conn, table: str, columns: tuple, rows) -> list:
+    """The rows (values of `columns`) that the live CHECK constraints of public.<table> on those columns only refuse:
+    each such constraint is copied, as pg_get_constraintdef renders it, onto a temporary table of just those columns."""
+    defs = [d for (d,) in conn.execute(
+        "SELECT pg_get_constraintdef(c.oid) FROM pg_constraint c WHERE c.conrelid = %s::regclass AND c.contype = 'c' "
+        "AND c.conkey <@ (SELECT array_agg(a.attnum) FROM pg_attribute a WHERE a.attrelid = c.conrelid "
+        "AND a.attname = ANY(%s))", (f"public.{table}", list(columns))).fetchall()]
+    assert defs, table
+    refused = []
+    with conn.transaction(force_rollback=True):
+        conn.execute(f"CREATE TEMP TABLE t57 ({', '.join(c + ' text' for c in columns)})")
+        for d in defs:
+            conn.execute(f"ALTER TABLE t57 ADD {d}")
+        for row in rows:
+            try:
+                with conn.transaction():
+                    conn.execute(f"INSERT INTO t57 VALUES ({', '.join(['%s'] * len(columns))})", row)
+            except psycopg.errors.CheckViolation:
+                refused.append(row)
+    return refused
+
+
+def test_0057_every_outcome_the_definers_write_is_accepted_by_its_check(monkeypatch):
+    """The class guard FU-1 lacked: every outcome value razorpay_webhook_receive can write (read from its live
+    source) is accepted by payment_webhook_events' live CHECK, and every result / refusal payment_recover_captured
+    can write by payment_recovery_events' CHECKs. A new outcome added to a definer without widening the CHECK fails
+    here instead of rolling back that webhook in production (0056's order_mismatch did)."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    command.upgrade(_cfg(), "head")
+    with _owner() as conn:
+        src = dict(conn.execute("SELECT proname::text, prosrc FROM pg_proc WHERE oid IN (%s::regprocedure, "
+                                "%s::regprocedure)", (RECEIVE_53, RECOVER_53)).fetchall())
+        outcomes = _assigned_literals57(src["razorpay_webhook_receive"], "v_outcome") | _assigned_literals57(
+            src["razorpay_webhook_receive"], "v_result")
+        assert outcomes == RECEIVE_OUTCOMES_57  # the inventory (the parse is complete; any change is reviewed here)
+        assert _refused_by_checks57(conn, "payment_webhook_events", ("outcome",),
+                                    [(o,) for o in sorted(outcomes)]) == []
+        assert _refused_by_checks57(conn, "payment_webhook_events", ("outcome",), [("not_an_outcome",)]) == [
+            ("not_an_outcome",)]  # the copied CHECK is live
+        results = _assigned_literals57(src["payment_recover_captured"], "v_result")
+        refusals = _assigned_literals57(src["payment_recover_captured"], "v_refusal")
+        assert results == {"recovered", "already_paid", "refused"} and {"not_found", "order_mismatch",
+                                                                        "rate_limited"} <= refusals
+        rows = [(r, None) for r in sorted(results - {"refused"})] + [("refused", c) for c in sorted(refusals)]
+        assert _refused_by_checks57(conn, "payment_recovery_events", ("result", "refusal"), rows) == []
+
+
+def test_0057_order_mismatch_and_not_a_v2_checkout_are_recorded_and_block_the_downgrade(head53):
+    """A redirected capture is recorded as order_mismatch (the receive definer no longer aborts), and a recovery of a
+    donation that is not a V2 checkout writes its audited not_a_v2_checkout refusal (it raised check_violation before
+    0057). The downgrade then refuses: the earlier CHECKs have no room for that evidence. Once it is gone the round
+    trip works: 0056's receive body and both earlier CHECKs come back, and the upgrade restores 0057's."""
+    _, order_a, rzp_a = _pending53("dgA")
+    did_b, order_b, _ = _pending53("dgB")
+    with _owner() as conn:  # the repoint as before 0056 (owner)
+        conn.execute("UPDATE public.order_lookup SET donation_id = %s WHERE razorpay_order_id = %s", (did_b, rzp_a))
+    got = _receive53(_body53("payment.captured", rzp_a, "pay_MIG57dg"), "migtest53-57dg")
+    assert (got["result"], got["outcome"], got["donation_id"], got["alerted"]) == (
+        "order_mismatch", "order_mismatch", did_b, True)
+    assert _d53(order_a)[0] == _d53(order_b)[0] == "pending"
+    did_c, order_c, rzp_c = _pending53("dgC", age_minutes=20)
+    with _owner() as conn:  # no payment account: not a V2 checkout
+        conn.execute("UPDATE public.donations SET payment_account = NULL WHERE id = %s", (did_c,))
+    got = _recover53(order_c, _evidence53(rzp_c, "pay_MIG57dc"))
+    assert (got["result"], got["refusal"]) == ("refused", "not_a_v2_checkout"), got
+    assert _count53("SELECT count(*) FROM public.payment_recovery_events WHERE order_id = %s AND "
+                    "refusal = 'not_a_v2_checkout'", order_c) == 1 and _d53(order_c)[0] == "pending"
+    cfg = _cfg()
+    with pytest.raises(Exception, match="downgrade of 0057 stopped"):
+        command.downgrade(cfg, "0056")
+    assert _version() == HEAD
+    _clean53()
+
+    def state():
+        with _owner() as conn:
+            return conn.execute(
+                "SELECT pg_get_constraintdef(c.oid) LIKE '%%order_mismatch%%', (SELECT pg_get_constraintdef(r.oid) "
+                "LIKE '%%a-z0-9_%%' FROM pg_constraint r WHERE r.conname = 'payment_recovery_events_refusal_check'), "
+                "(SELECT md5(prosrc) FROM pg_proc WHERE oid = %s::regprocedure) FROM pg_constraint c "
+                "WHERE c.conname = 'payment_webhook_events_outcome_check'", (RECEIVE_53,)).fetchone()
+    try:
+        command.downgrade(cfg, "0056")
+        assert state() == (False, False, "e29f554da325dad91f9e1ff54b3e421a")  # 0056's pin (verify.HEAD_DELTAS["0056"])
+    finally:
+        command.upgrade(cfg, "head")
+    assert state() == (True, True, "65f7731225e6eddd8c432bd9a7d1679b")
 
 
 # ── 0054: payment authenticity P5, the launch gate (SEC-03, SEC-06): ACLs exact, guards bound, round trip ──
