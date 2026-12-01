@@ -4500,6 +4500,49 @@ def test_0058_every_outcome_the_stripe_definer_writes_is_accepted_by_its_check(m
                                     [(o,) for o in sorted(outcomes)]) == []
 
 
+@pytest.mark.parametrize("evidence", ["secret", "donation", "event"])
+def test_0058_downgrade_refuses_while_stripe_evidence_exists(monkeypatch, evidence):
+    """0058's downgrade stops, changing nothing, while a Stripe webhook secret, a Stripe donation or a signed Stripe
+    webhook event exists (the CHECKs it would restore have no room for them). Head-agnostic: later heads are stepped
+    down first; once the evidence is gone the round trip works."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0058")
+    assert _version() == "0058"
+    did, order, _ = _pending53(f"st58{evidence}")
+    with _owner() as conn:
+        conn.execute("SELECT set_config('hyperchat.operator', 'migtest58', false)")
+        if evidence == "secret":
+            conn.execute("INSERT INTO public.stripe_webhook_secrets (account, slot, secret, environment, created_by) "
+                         "VALUES ('stripe', 'current', %s, 'test', 'migtest58')", ("wh" + "sec_" + "TESTONLY" * 3,))
+        elif evidence == "donation":
+            conn.execute("DELETE FROM public.order_lookup WHERE donation_id = %s", (did,))
+            conn.execute("UPDATE public.donations SET payment_provider = 'stripe', payment_account = 'stripe', "
+                         "provider_order_id = 'cs_test_MIG58' WHERE id = %s", (did,))
+        else:
+            conn.execute("INSERT INTO public.payment_webhook_events (provider, event_id, event_type, account, outcome, "
+                         "received_at, body_sha256, signed_account) VALUES ('stripe', 'evt_MIG58', "
+                         "'checkout.session.expired', 'stripe', 'ignored', now(), sha256('mig58'), 'stripe')")
+    try:
+        with pytest.raises(Exception, match="downgrade of 0058 stopped"):
+            command.downgrade(cfg, "0057")
+        assert _version() == "0058"  # refused, nothing changed
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("SELECT set_config('hyperchat.operator', 'migtest58', true)")
+            conn.execute("DELETE FROM public.stripe_webhook_secrets")
+            conn.execute("ALTER TABLE public.payment_webhook_events DISABLE TRIGGER payment_webhook_events_guard")
+            conn.execute("DELETE FROM public.payment_webhook_events WHERE event_id = 'evt_MIG58'")
+            conn.execute("ALTER TABLE public.payment_webhook_events ENABLE TRIGGER payment_webhook_events_guard")
+            conn.execute("DELETE FROM public.order_lookup WHERE donation_id = %s", (did,))
+            conn.execute("DELETE FROM public.donations WHERE id = %s", (did,))
+    command.downgrade(cfg, "0057")
+    assert _version() == "0057"
+    command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
 def test_0057_order_mismatch_and_not_a_v2_checkout_are_recorded_and_block_the_downgrade(head53):
     """A redirected capture is recorded as order_mismatch (the receive definer no longer aborts), and a recovery of a
     donation that is not a V2 checkout writes its audited not_a_v2_checkout refusal (it raised check_violation before
@@ -4522,6 +4565,7 @@ def test_0057_order_mismatch_and_not_a_v2_checkout_are_recorded_and_block_the_do
                     "refusal = 'not_a_v2_checkout'", order_c) == 1 and _d53(order_c)[0] == "pending"
     cfg = _cfg()
     command.downgrade(cfg, "0057")  # the later heads first (0058 holds no Stripe row here), so 0057's refusal is tested
+    assert _version() == "0057"
     with pytest.raises(Exception, match="downgrade of 0057 stopped"):
         command.downgrade(cfg, "0056")
     assert _version() == "0057"  # refused, nothing changed
