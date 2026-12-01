@@ -1,6 +1,7 @@
 """The CI workflow (.github/workflows/ci.yml): triggers, concurrency, stable check names, and the PostgreSQL 15 job's
 scope rule. Pins what the Actions-minutes optimization must not lose."""
 
+import re
 import shutil
 import subprocess
 import sys
@@ -206,3 +207,49 @@ def test_the_scope_rule(repo, path, expected):
 def test_the_scope_rule_fails_open_without_a_usable_base(repo, base):
     d, _ = repo
     assert _scope(d, base) == "run=true"  # manual runs, a first push, an unknown base: run
+
+
+# ── external fetches: every image pull and apt-get goes through the bounded retry (owner 2026-12-01) ────────────────
+RETRY = ".github/scripts/retry.sh"
+_IMAGE = re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)+/[\w./-]+:[\w.-]+")  # a registry-qualified image reference
+
+
+def _runs():
+    for job, spec in WORKFLOW["jobs"].items():
+        for step in spec.get("steps", []):
+            if "run" in step:
+                yield job, step.get("name", ""), step["run"]
+
+
+def test_every_external_image_and_apt_fetch_in_ci_goes_through_the_retry_helper():
+    """A transient registry quota or apt outage turned main red twice on 2026-12-01: every `docker pull` is
+    `bash .github/scripts/retry.sh docker pull <image>`, every image a step runs is pulled that way first in the same
+    step, and every apt-get update / install runs under the helper. A new unretried fetch fails here. (Job `services`
+    images are pulled by the runner itself, outside any step.)"""
+    images_seen = 0
+    for job, name, run in _runs():
+        pulled = set(re.findall(rf"bash (?:/repo/)?{re.escape(RETRY)} docker pull (\S+)", run))
+        for line in run.splitlines():
+            if re.search(r"\bdocker\s+pull\b", line):
+                assert RETRY in line, (job, name, line)
+            if re.search(r"\bapt-get\b.*\b(update|install)\b", line):
+                assert f"/repo/{RETRY} apt-get -o Acquire::Retries=" in line, (job, name, line)
+            if re.search(r"\bdocker\s+run\b", line):
+                for image in _IMAGE.findall(line):
+                    images_seen += 1
+                    assert image in pulled, (job, name, image)
+    assert images_seen >= 3  # nginx, ubuntu, postgres 15: the check is not vacuous
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="needs bash")
+def test_the_retry_helper_retries_a_bounded_number_of_times_and_fails_loudly(tmp_path):
+    script, counter = str(REPO / RETRY), tmp_path / "n"
+    flaky = f'n=$(cat {counter} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {counter}; [ $n -ge 3 ]'
+    env = {"PATH": "/usr/bin:/bin", "RETRY_DELAYS": "0 0 0 0"}
+    ok = subprocess.run(["bash", script, "bash", "-c", flaky], env=env, capture_output=True, text=True)
+    assert ok.returncode == 0 and counter.read_text().strip() == "3" and ok.stderr.count("retrying") == 2
+    counter.unlink()
+    bad = subprocess.run(["bash", script, "bash", "-c", flaky.replace("-ge 3", "-ge 99") + " || exit 7"], env=env,
+                         capture_output=True, text=True)
+    assert bad.returncode == 7 and counter.read_text().strip() == "5" and "FAILED after 5 attempts" in bad.stderr
+    assert subprocess.run(["bash", script], env=env, capture_output=True).returncode == 2  # no command
