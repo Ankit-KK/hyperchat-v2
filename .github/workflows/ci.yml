@@ -131,10 +131,12 @@ jobs:
         # Official nginx image (>= 1.25 for "http2 on;", as on the VPS); nothing is installed on a server.
         # Official images come through Google's public Docker Hub mirror (no credentials): Docker Hub refuses
         # unauthenticated pulls from the shared runner IPs (toomanyrequests). A tag the mirror lacks fails the job.
-        run: >-
-          docker run --rm -v "$PWD:/repo:ro" -w /repo mirror.gcr.io/library/nginx:1.28
-          bash -c "apt-get update -qq >/dev/null && apt-get install -y -qq curl openssl >/dev/null
-          && bash tests/e2e/nginx_ratelimit_check.sh"
+        # Every external fetch goes through .github/scripts: the pull through retry.sh (5 attempts, 10-80 s backoff), apt
+        # through apt-install.sh (retried, then one official-mirror fallback); a lasting outage still fails the job.
+        run: |
+          bash .github/scripts/retry.sh docker pull mirror.gcr.io/library/nginx:1.28
+          docker run --rm -v "$PWD:/repo:ro" -w /repo mirror.gcr.io/library/nginx:1.28 bash -c "
+            bash /repo/.github/scripts/apt-install.sh curl openssl && bash tests/e2e/nginx_ratelimit_check.sh"
       - name: Harness leaves the host nginx untouched (Ubuntu 26.04 nginx build, as on the VPS, run as root)
         # Ubuntu's package ships only /var/lib/nginx and /var/log/nginx. nginx itself creates its temp
         # directories (body, proxy, fastcgi, uwsgi, scgi) the first time it initialises its configuration, as
@@ -144,9 +146,10 @@ jobs:
         # control proves this environment catches the old bug (an un-isolated `nginx -t` as root hands
         # /var/lib/nginx/body to nginx's default user).
         run: |
+          bash .github/scripts/retry.sh docker pull mirror.gcr.io/library/ubuntu:26.04
           docker run --rm -v "$PWD:/repo:ro" -w /repo mirror.gcr.io/library/ubuntu:26.04 bash -euo pipefail -c '
             export DEBIAN_FRONTEND=noninteractive
-            apt-get update -qq >/dev/null && apt-get install -y -qq nginx curl openssl >/dev/null
+            bash /repo/.github/scripts/apt-install.sh nginx curl openssl
             echo "nginx $(nginx -v 2>&1 | cut -d/ -f2); /var/lib/nginx after install: [$(ls -A /var/lib/nginx | tr "\n" " ")]"
             nginx -t -q  # system config, as on the service first start: creates the temp directories
             for t in body proxy fastcgi uwsgi scgi; do
@@ -197,6 +200,7 @@ jobs:
       - name: Start PostgreSQL 15 (throwaway container, trust auth)
         if: steps.scope.outputs.run == 'true'
         run: |
+          bash .github/scripts/retry.sh docker pull mirror.gcr.io/library/postgres:15
           docker run -d --name pg15 -e POSTGRES_HOST_AUTH_METHOD=trust -p 5432:5432 mirror.gcr.io/library/postgres:15
           for i in $(seq 1 60); do docker exec pg15 pg_isready -U postgres -q && break; sleep 1; done
           docker exec pg15 psql -U postgres -tAc "SHOW server_version" | grep -q '^15\.'
