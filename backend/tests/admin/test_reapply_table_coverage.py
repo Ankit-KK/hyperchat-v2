@@ -21,6 +21,7 @@ REMOVES = {
     ("POST", "/api/v1/admin/partner-keys/{key_id}/revoke"): "Partner-key revocations",
     ("POST", "/api/v1/admin/creators/{streamer_id}/kyc/restrictions"): "The KYC witness catches only restrictions",
     ("POST", "/api/v1/admin/creators/{streamer_id}/kyc/grace/revoke"): "The KYC witness catches only restrictions, grace",
+    ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/resolve"): "Agency affiliation refusals",
 }
 GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/creators"): "creates a creator",

@@ -77,3 +77,38 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
 
 Not built yet: agency password reset (an admin can re-issue nothing once the owner exists), suspension and closure
 routes, a second agency user.
+
+## Creator invitations, affiliations and existing-creator protection (G03; G04's email/account half)
+
+Agency side (agency session, agency origin, CSRF):
+
+| Route | Effect |
+|---|---|
+| `POST /api/v1/agency/invitations` `{email}` | an invitation for one creator, **bound to that email** (OD-P6's recommendation), 14 days, single use. The link `<public site>/apply?agency_invite=<token>` is returned once and never stored (SHA-256 only). One open invitation per address; 50 per agency per day. Active agencies only |
+| `GET /api/v1/agency/invitations` | this agency's invitations: the address it entered, dates and a status: `active`, `redeemed`, `expired`, `revoked` or `closed` |
+| `POST /api/v1/agency/invitations/{id}/revoke` | revoke an open invitation |
+
+An agency never learns why an invitation closed or anything about another person: a redemption the protection refused
+shows `closed`; one waiting for admin review shows `redeemed`.
+
+Redemption (`agency_invitation_redeem`, a database function): locks the invitation, refuses a used, revoked or expired
+one, an inactive agency, an application whose address differs from the invitation's, or one already affiliated; then
+records the affiliation with the creator's accepted agreement (version and SHA-256) and the protection outcome, in
+one transaction (concurrent redemptions of one link: exactly one wins). **POST /api/v1/public/signups does not call it
+yet**: the CR-07 wiring waits for owner decisions OD-P1, P2, P3 and P6.
+
+Existing-creator protection, email/account half (`agency_creator_match`, owner only):
+
+| Outcome | When | Affiliation |
+|---|---|---|
+| `exact` | the address is a HyperChat account's, or another creator application's | `refused` (the affiliation only; OD-P2) |
+| `ambiguous` | only a folded form of the address (case, Unicode compatibility forms, dots and `+tags` of the local part), the mobile number (last 10 digits), YouTube channel or Instagram handle matches an account or application | `needs_admin_review` |
+| `none` | no match | `pending_identity` |
+
+The KYC identity half (CR-07..CR-11 "plus verified KYC identity") needs G7 evidence and is not built: no affiliation
+state beyond `pending_identity` exists, so no affiliation can take effect.
+
+Admin: `GET /api/v1/admin/agency-affiliations?state=needs_admin_review|pending_identity|refused|all`, `GET .../{id}`
+(with events), `POST .../{id}/resolve` `{decision: clear|refuse, note}`. Clearing needs step-up
+`agency.affiliation.clear` on `agency-affiliation:{id}` with `{}` and moves it to `pending_identity`; refusing closes it.
+A refusal is re-applied after a whole-database restore (docs/backup-recovery.md).

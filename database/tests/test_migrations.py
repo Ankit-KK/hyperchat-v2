@@ -55,6 +55,7 @@ EXPECTED_TABLES = {
     "streamer_name_changes",  # 0061 (T19)
     "agencies", "agency_applications", "agency_application_events",  # 0062
     "agency_accounts", "agency_owner_invites", "agency_sessions",  # 0063
+    "agency_invitations", "agency_affiliations", "agency_affiliation_events",  # 0064
 }
 
 
@@ -788,7 +789,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0063 (agency accounts): its tables' grants and the owner-invite definers; test_agency_accounts_*
                 "agency_accounts", "agency_owner_invites", "agency_sessions",
                 "agency_owner_invite_issue(uuid,uuid,text,integer)", "agency_owner_invite_accept(text,text)",
-                "agency_owner_invite_withdraw(uuid)")
+                "agency_owner_invite_withdraw(uuid)",
+                # 0064 (agency invitations): its tables' grants and four functions' EXECUTE for app
+                "agency_invitations", "agency_affiliations", "agency_affiliation_events",
+                "agency_invitation_create(uuid,text,text,integer)", "agency_invitation_revoke(uuid,uuid)",
+                "agency_invitation_redeem(text,uuid,text,text)", "agency_affiliation_resolve(uuid,uuid,text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -5159,3 +5164,56 @@ def test_agency_accounts_privileges_are_exact(monkeypatch):
     assert rows == {("hyperchat_auth", "agency_sessions", "INSERT"), ("hyperchat_auth", "agency_sessions", "UPDATE"),
                     ("hyperchat_auth", "agency_accounts", "UPDATE")}
     assert {r for r, _ in secrets} == {"hyperchat_auth"}
+
+
+# ── 0064, Partner Program G03: agency invitations ──
+AGENCY_C = "0064"
+
+
+def _agency_c_objects() -> int:
+    with _owner() as conn:
+        return conn.execute("SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname "
+                            "IN ('agency_invitations', 'agency_affiliations', 'agency_affiliation_events')").fetchone()[0]
+
+
+def test_agency_invitations_round_trip_and_the_downgrade_refuses_while_an_invitation_exists(monkeypatch):
+    """Head-agnostic: steps to the accounts revision and to the invitations revision explicitly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, AGENCY_B)
+        assert _agency_c_objects() == 0
+        command.upgrade(cfg, AGENCY_C)
+        assert _agency_c_objects() == 3
+        with _owner() as conn:
+            agency = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Mig C', 'IN') "
+                                  "RETURNING id").fetchone()[0]
+            account = conn.execute("INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES "
+                                   "(%s, 'mig-c@authtest.invalid', %s) RETURNING id", (agency, "h" * 40)).fetchone()[0]
+            conn.execute("INSERT INTO public.agency_invitations (agency_id, email, token_hash, created_by, expires_at) "
+                         "VALUES (%s, 'mig-c2@authtest.invalid', %s, %s, now() + interval '1 day')",
+                         (agency, "d" * 64, account))
+        with pytest.raises(Exception, match="downgrade of 0064 stopped"):
+            command.downgrade(cfg, AGENCY_B)
+        assert _version() == AGENCY_C and _agency_c_objects() == 3
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.agency_invitations WHERE agency_id = %s", (agency,))
+            conn.execute("DELETE FROM public.agency_accounts WHERE agency_id = %s", (agency,))
+            conn.execute("DELETE FROM public.agencies WHERE id = %s", (agency,))
+        command.downgrade(cfg, AGENCY_B)
+        assert _agency_c_objects() == 0
+    finally:
+        command.upgrade(cfg, "head")
+
+
+def test_agency_email_fold_and_match(monkeypatch):
+    """The email half of the existing-creator check: the fold ignores case, Unicode compatibility forms, dots and
+    +tags of the local part."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    command.upgrade(_cfg(), "head")
+    with _owner() as conn:
+        fold = lambda e: conn.execute("SELECT public.agency_email_fold(%s)", (e,)).fetchone()[0]  # noqa: E731
+        assert fold(" A.Sha+agency@Example.COM ") == fold("asha@example.com") == "asha@example.com"
+        assert fold("ａsha@example.com") == "asha@example.com"  # fullwidth a (NFKC)
+        assert fold("asha@ex.ample.com") == "asha@ex.ample.com"  # the domain keeps its dots

@@ -1573,6 +1573,10 @@ HEAD_DELTAS = {
                              "tables, not TRIGGER_RELS; agency_sessions_guard on agency_sessions), the owner-invite "
                              "issue / accept / withdraw definers (not pinned), the step-up action CHECK widened; no "
                              "payment object"),
+    "0064": no_payment_delta("Partner Program G03 / G04 email half: agency_invitations, agency_affiliations and "
+                             "agency_affiliation_events (new tables, not TRIGGER_RELS), the invitation, redemption, "
+                             "match and resolve functions (not pinned), the step-up action CHECK widened; no payment "
+                             "object, no commission"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

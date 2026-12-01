@@ -55,6 +55,8 @@ ACTIONS = {
     "agency.application.approve": "action",
     # Partner Program (migration 0063): the agency owner's invitation
     "agency.owner.invite": "action",
+    # Partner Program (migration 0064): an admin clears an ambiguous existing-creator match
+    "agency.affiliation.clear": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}$")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}$")
