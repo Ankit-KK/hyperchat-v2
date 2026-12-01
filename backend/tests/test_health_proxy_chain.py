@@ -121,7 +121,7 @@ def test_every_location_that_proxies_to_the_socket_sets_x_forwarded_for_itself(c
 def test_the_location_check_catches_a_missing_or_overridden_header():
     site = PROD_SITE.read_text(encoding="utf-8")
     proxied = [h for h, body in location_blocks(site) if "proxy_pass http://unix:" in body]
-    assert len(proxied) == 3  # public|metrics, obs|realtime, / : every proxied location is checked
+    assert len(proxied) == 4  # public|metrics, obs|realtime, webhooks (T22), / : every proxied location is checked
     assert unsafe_socket_locations(site.replace(XFF, "", 1)) == [proxied[0]]
     assert unsafe_socket_locations(site.replace(XFF, XFF + "\n        proxy_set_header X-Forwarded-For 127.0.0.1;", 1))
     assert unsafe_socket_locations(site.replace(XFF, "# " + XFF, 1)) == [proxied[0]]  # a comment is not a directive
