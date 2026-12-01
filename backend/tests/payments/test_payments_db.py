@@ -883,7 +883,7 @@ def test_a_banned_names_hypersound_does_not_play_until_a_moderator_approves_it(c
                      hypersound_url=client.store.public_url("hypersounds/Horn.mp3"))
     base = client.store.public_url("").rstrip("/")
     assert run(AudioQueue(factory()).claim(sid, slug, base)).item is None  # nothing to play
-    with db() as conn:  # a moderator approves it (dashboard D-M2 'approve': approved, audio due now)
+    with fixture_db() as conn:  # a moderator approves it (owner fixture; the audit path is tested in dashboard tests)
         conn.execute("UPDATE public.donations d SET moderation_status = 'approved', approved_at = now(), "
                      "approved_by_label = 'Dashboard', audio_scheduled_at = now() - interval '1 second' "
                      "WHERE d.order_id = %s", (out["order_id"],))

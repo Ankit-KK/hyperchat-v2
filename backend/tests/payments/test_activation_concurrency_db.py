@@ -404,7 +404,13 @@ def test_c5_moderation_never_waits_for_the_state_row(record_property):
             _wait_blocked(freezer.info.backend_pid)  # a freeze is queued behind a share holder
             with db() as mod:
                 mod.execute("SET lock_timeout = '3s'")  # moderation must not queue behind it
-                mod.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (did,))
+                with mod.transaction():  # 0055: the runtime status change carries its audit row, in one transaction
+                    mod.execute(
+                        "INSERT INTO public.moderation_actions (streamer_id, moderator_name, donation_id, action_type, "
+                        "action_source, previous_status, new_status, created_at) SELECT d.streamer_id, 'test', d.id, "
+                        "'reject', 'dashboard', d.moderation_status, 'rejected', clock_timestamp() "
+                        "FROM public.donations d WHERE d.id = %s", (did,))
+                    mod.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (did,))
             assert _blocked(freezer.info.backend_pid)  # the moderation went through while the freeze still waits
             holder.commit()
             _join(thread)

@@ -16,7 +16,7 @@ import psycopg
 import pytest
 
 from app.payments.repository import PaymentRepository
-from tests.integration import db, fixture_db, requires_db, set_accounting
+from tests.integration import db, fixture_db, moderate, requires_db, set_accounting
 from tests.jobs.test_jobs_db import factory
 from tests.jobs.test_jobs_db import run as run_async
 from tests.payments.test_accounting_db import _apply, _creator, _evidence, _ledger, _paid, _ref, _settle, _state, _total
@@ -568,9 +568,8 @@ def test_revert_restores_the_no_reversal_world_through_the_writer():
     with pytest.raises(REFUSED):
         _revert(did, run)                                             # never while active
     set_accounting("frozen")
-    with db() as conn:  # moderation in between: reject then approve (the writer keeps using the frozen 4000)
-        conn.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (did,))
-        conn.execute("UPDATE public.donations SET moderation_status = 'approved' WHERE id = %s", (did,))
+    moderate(did, "rejected")  # moderation in between: reject then approve (the writer keeps using the frozen 4000)
+    moderate(did, "approved")
     assert _total(sid) == Decimal("60.00")
     assert _revert(did, run) == "reverted"
     assert _state(did) == (0, None, [], Decimal("100.00")) and _total(sid) == Decimal("100.00")  # counterfactual

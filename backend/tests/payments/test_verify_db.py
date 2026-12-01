@@ -602,7 +602,7 @@ def _erratum_start(vdb):
     sid = vdb.creator()
     d1, _ = vdb.donation(sid, 100, name="Fan")
     d2, _ = vdb.donation(sid, 50, name="Fan")
-    with vdb.conn() as c:
+    with vdb.owner() as c:  # fixture setup as the owner (exempt from 0055's moderation audit guard)
         c.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (d1,))
     return sid, d1, d2
 

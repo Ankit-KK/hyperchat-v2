@@ -14,7 +14,7 @@ from psycopg.rows import dict_row
 from app.payments import operator
 from app.payments.repository import PaymentRepository
 from app.payments.switch import WRITER_MIGRATION, require_hardening
-from tests.integration import PG_HOST, db, requires_db, set_accounting, target
+from tests.integration import PG_HOST, db, moderate, requires_db, set_accounting, target
 from tests.jobs.test_jobs_db import factory, run
 from tests.payments.test_accounting_db import _creator, _evidence, _ledger, _paid, _ref, _state, _total
 from tests.payments.test_operator_db import cli  # noqa: F401 (fixture)
@@ -32,9 +32,8 @@ def _evaluate(did: str, enabled: bool) -> str | None:
 
 
 def _moderate(did: str, *statuses: str) -> None:
-    with db() as conn:
-        for status in statuses:
-            conn.execute("UPDATE public.donations SET moderation_status = %s WHERE id = %s", (status, did))
+    for status in statuses:  # 0055: moderate() writes each change's audit row as the real path does
+        moderate(did, status)
 
 
 def test_the_0035_precondition_passes_on_this_database():

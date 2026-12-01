@@ -53,6 +53,7 @@ from tests.integration import (
     make_donation,
     make_streamer,
     make_user,
+    moderate,
     requires_db,
     update_streamer,
 )
@@ -205,8 +206,7 @@ def test_audio_job_for_a_rejected_donation_announces_nothing(clean):
     sid = make_streamer("authtest-p9-audio2")
     did = make_donation(sid, 100, payment="success", moderation="auto_approved", message=MESSAGE)
     run(JobQueue(factory()).enqueue("donation_audio", did, {"donation_id": did}))
-    with db() as conn:
-        conn.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (did,))
+    moderate(did, "rejected")
     store = InMemoryObjectStore()
     handler, _ = audio_handler(store, enabled=False)
     work(handler, did)

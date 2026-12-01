@@ -1466,6 +1466,20 @@ HEAD_DELTAS = {
             "donations": frozenset((c, "hyperchat_paymonitor", "SELECT") for c in _P5_MONITOR_COLUMNS)},
         schema_usage=frozenset({"hyperchat_paymonitor", "hyperchat_alertdelivery"}),
     ),
+    "0055": _delta(
+        "security audit (owner 2026-12-01): donations_moderation_audit_guard (BEFORE UPDATE on donations, keyed on the "
+        "runtime roles like 0053's guard): a runtime-role moderation_status change needs a matching moderation_actions "
+        "audit row, so no runtime flip is silent (the 0031 credit writer keys on moderation_status); the receive and "
+        "recovery definers write as the owner and are exempt. No new table, grant or role; moderation_actions and the "
+        "donations ACLs are unchanged",
+        functions={"donations_moderation_audit_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        # md5(prosrc) of donations_moderation_audit_guard, derived from the rendered body text (verify.py:1193), the
+        # same way the 0034-0054 pins were; validated by reproducing 0053's pin from its text (test to be run on PG).
+        pins={"donations_moderation_audit_guard": "f734031b9603d562dd796a3c153c67a1"},
+        triggers={("donations", "donations_moderation_audit_guard"):
+                  ("donations_moderation_audit_guard", "BEFORE", "ROW", frozenset({"UPDATE"}))},
+        fn_acls={"donations_moderation_audit_guard": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

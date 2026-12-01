@@ -220,6 +220,25 @@ def test_0054_an_injected_runtime_write_on_the_outbox_jobs_or_alerts_is_drift():
     assert "column_acl_missing:realtime_outbox.status:hyperchat_app:UPDATE" in found(cat, "0054")
 
 
+FIXTURE_0055 = json.loads((Path(__file__).with_name("verify_head_snapshot_0055.json")).read_text(encoding="utf-8"))
+
+
+def test_0055_is_0054_plus_exactly_its_delta_and_is_pinned():
+    """Head 0055: the moderation-status audit guard adds exactly one BEFORE UPDATE trigger on donations and its pinned
+    function, nothing else; pinned by the 0055 fixture (generated from this verifier)."""
+    snap = snapshot.canonical(after_fields("0055"))
+    assert list(FIXTURE_0055["heads"]) == ["0055"] and snapshot.digest(snap) == FIXTURE_0055["heads"]["0055"]
+    assert snap == FIXTURE_0055["snapshots"][FIXTURE_0055["heads"]["0055"]]
+    assert snapshot.behaviour(i10_problems, snap, "0055") == FIXTURE_0055["behaviours"][
+        FIXTURE_0055["behaviour_heads"]["0055"]]
+    before, d = snapshot.canonical(after_fields("0054")), verify.HEAD_DELTAS["0055"]
+    assert {k: v for k, v in snap["functions"].items() if k in before["functions"]} == before["functions"]
+    assert {k: v for k, v in snap["pins"].items() if k in before["pins"]} == before["pins"]  # no body re-pinned
+    assert set(snap["functions"]) - set(before["functions"]) == set(d["functions"])
+    assert set(snap["triggers"]) - set(before["triggers"]) == {"donations.donations_moderation_audit_guard"}
+    assert found(at("0055"), "0055") == []
+
+
 # ── fixture heads ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture
