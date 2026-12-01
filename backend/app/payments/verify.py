@@ -33,7 +33,7 @@ from psycopg.rows import dict_row
 from app.payments import accounting, figures
 from app.public.pricing import EXCHANGE_RATES_TO_INR
 
-VERIFIER_VERSION = "6a-2.15"
+VERIFIER_VERSION = "6a-2.16"  # 6a-2.16: each finding carries its severity and rank; REF_FORMAT ends at \Z
 EXPECTED_HEAD = "0034"  # the base the I10 pins below describe; EXPECTED_HEADS is derived from HEAD_DELTAS
 MIN_SERVER = 150000
 READONLY_ROLE = "hyperchat_readonly"
@@ -171,8 +171,10 @@ class Finding:
     detail: dict = field(default_factory=dict, compare=False)
 
     def as_dict(self) -> dict:
+        # severity and rank let a host script compare only rank >= 1 findings without importing this module
         return {"invariant": self.invariant, "class": self.cls, "entity_kind": self.entity_kind,
-                "entity_id": self.entity_id, "detail": self.detail}
+                "entity_id": self.entity_id, "detail": self.detail, "severity": SEVERITY[self.cls],
+                "rank": RANK[SEVERITY[self.cls]]}
 
 
 # ── the SQL (every statement a SELECT / WITH; checked by _select) ─────────────────────────────────────────────────
@@ -820,7 +822,7 @@ def refused_report(reason: str, scope: dict | None = None) -> dict:
 
 
 # ── revision 7 §3.2 / §4.2: closed finding variants and the write-blocker predicate ──────────────────────────────────
-REF_FORMAT = re.compile(r"^(disp|rfnd)_[A-Za-z0-9]{1,40}$")  # 0029's provider_ref CHECK
+REF_FORMAT = re.compile(r"^(disp|rfnd)_[A-Za-z0-9]{1,40}\Z")  # 0029's provider_ref CHECK; \Z refuses a trailing "\n"
 PRODUCER_CURRENCIES = frozenset(EXCHANGE_RATES_TO_INR)        # integrity._refund_snapshot's two-decimal set
 UNIT_STATUSES = frozenset({"comparable", "currency_unknown", "unsupported_currency", "currency_mismatch"})
 VARIANT_CLASSES = frozenset({"historical_ambiguous", "evidence_attribution", "refund_snapshot_mismatch"})
