@@ -52,7 +52,7 @@ EXPECTED_TABLES = {
     "payment_recovery_events",  # 0053
     "payment_monitor_runs",  # 0054
     "stripe_webhook_secrets",  # 0058
-    "streamer_name_changes",  # 9999 (T19)
+    "streamer_name_changes",  # 0061 (T19)
 }
 
 
@@ -777,7 +777,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0058 (Stripe): the signer and receive definer EXECUTE for app (0058 self-check, HEAD_DELTAS)
                 "stripe_webhook_signer(bytea,text)",
                 "stripe_webhook_receive(bytea,text,timestamp with time zone,jsonb)",
-                # 9999 (T19 display-name audit): app's SELECT, INSERT and readonly's SELECT; test_9999 pins them
+                # 0061 (T19 display-name audit): app's SELECT, INSERT and readonly's SELECT; test_0061 pins them
                 "streamer_name_changes")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
@@ -4950,8 +4950,8 @@ def test_0054_readiness_names_a_restored_runtime_write_right(monkeypatch):
             conn.execute("REVOKE DELETE ON public.jobs FROM hyperchat_worker")
 
 
-# ── 9999 (T19): the creator display-name audit, append-only for the runtime roles ───────────────────────────────────
-def _name_changes_9999() -> dict:
+# ── 0061 (T19): the creator display-name audit, append-only for the runtime roles ───────────────────────────────────
+def _name_changes_0061() -> dict:
     """Each runtime role's privileges on streamer_name_changes (None: the table does not exist)."""
     with _owner() as conn:
         if not conn.execute("SELECT to_regclass('public.streamer_name_changes') IS NOT NULL").fetchone()[0]:
@@ -4964,25 +4964,25 @@ def _name_changes_9999() -> dict:
                           "hyperchat_alertdelivery")}
 
 
-def test_9999_name_changes_are_append_only_and_the_downgrade_refuses_while_any_exists(monkeypatch):
-    """9999 adds streamer_name_changes only: the API may SELECT and INSERT (never UPDATE, DELETE or TRUNCATE), readonly
+def test_0061_name_changes_are_append_only_and_the_downgrade_refuses_while_any_exists(monkeypatch):
+    """0061 adds streamer_name_changes only: the API may SELECT and INSERT (never UPDATE, DELETE or TRUNCATE), readonly
     SELECT, every other runtime role nothing; the downgrade refuses while a row exists and otherwise drops it.
-    Head-agnostic: steps to 0059 and 9999 explicitly."""
+    Head-agnostic: steps to 0060 and 0061 explicitly."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
     sid = None
     try:
-        command.downgrade(cfg, "0059")
-        assert _name_changes_9999() == {}
-        command.upgrade(cfg, "9999")
-        assert _name_changes_9999() == {"hyperchat_app": ["SELECT", "INSERT"], "hyperchat_worker": [],
+        command.downgrade(cfg, "0060")
+        assert _name_changes_0061() == {}
+        command.upgrade(cfg, "0061")
+        assert _name_changes_0061() == {"hyperchat_app": ["SELECT", "INSERT"], "hyperchat_worker": [],
                                         "hyperchat_auth": [], "hyperchat_lifecycle": [], "hyperchat_stepup": [],
                                         "hyperchat_readonly": ["SELECT"], "hyperchat_payrecovery": [],
                                         "hyperchat_paymonitor": [], "hyperchat_alertdelivery": []}
         with _owner() as conn:
             sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, razorpay_account) VALUES "
-                               "('migtest-9999', 'M99', 'primary') RETURNING id::text").fetchone()[0]
+                               "('migtest-0061', 'M99', 'primary') RETURNING id::text").fetchone()[0]
         with _as("hyperchat_app") as conn:
             conn.execute("INSERT INTO public.streamer_name_changes (streamer_id, old_name, new_name, actor_user_id, "
                          "actor_via) VALUES (%s, 'M99', 'M99b', gen_random_uuid(), 'owner')", (sid,))
@@ -4995,15 +4995,15 @@ def test_9999_name_changes_are_append_only_and_the_downgrade_refuses_while_any_e
                     conn.execute("INSERT INTO public.streamer_name_changes (streamer_id, old_name, new_name, "
                                  "actor_user_id, actor_via) VALUES (%s, %s, %s, gen_random_uuid(), 'owner')",
                                  (sid, *bad))
-        with pytest.raises(Exception, match="downgrade of 9999 stopped"):
-            command.downgrade(cfg, "0059")
-        assert _version() == "9999"
+        with pytest.raises(Exception, match="downgrade of 0061 stopped"):
+            command.downgrade(cfg, "0060")
+        assert _version() == "0061"
         with _owner() as conn:
             conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))  # the creator's rows cascade
             assert conn.execute("SELECT count(*) FROM public.streamer_name_changes").fetchone()[0] == 0
         sid = None
-        command.downgrade(cfg, "0059")
-        assert _name_changes_9999() == {}
+        command.downgrade(cfg, "0060")
+        assert _name_changes_0061() == {}
     finally:
         if sid is not None:
             with _owner() as conn:

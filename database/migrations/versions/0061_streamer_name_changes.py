@@ -1,8 +1,8 @@
 """T19 creator display-name edits (owner decision D-M2a, 2026-10-29): streamer_name_changes, the audit trail of every
 display-name change made through the dashboard, and the history behind its limit of 3 changes per rolling 30 days.
 
-Revision ID: 9999
-Revises: 0059
+Revision ID: 0061
+Revises: 0060 (T37, granted before this head)
 
 One row per APPLIED change (an unchanged name writes none): the creator, the old and new name, the acting user (an
 audit id, no foreign key, as 0039) and how they acted ('owner' or 'admin'), stamped by the database clock. The API's
@@ -18,8 +18,8 @@ Downgrade refuses while any row exists (the history would be lost and the limit 
 
 from alembic import op
 
-revision = "9999"
-down_revision = "0059"
+revision = "0061"
+down_revision = "0060"
 branch_labels = None
 depends_on = None
 
@@ -50,7 +50,7 @@ def downgrade() -> None:
         BEGIN
             SELECT count(*) INTO n FROM public.streamer_name_changes;
             IF n > 0 THEN
-                RAISE EXCEPTION 'downgrade of 9999 stopped: % display-name change record(s) would be lost (nothing '
+                RAISE EXCEPTION 'downgrade of 0061 stopped: % display-name change record(s) would be lost (nothing '
                                 'was changed); the operational rollback is the previous release', n;
             END IF;
         END $$

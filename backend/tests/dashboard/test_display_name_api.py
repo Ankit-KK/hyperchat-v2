@@ -108,7 +108,7 @@ def test_csrf_and_sign_in_are_required(app):
 @pytest.mark.parametrize("body", [
     {"name": ""}, {"name": "   "}, {"name": "x" * 101}, {"name": 5}, {"name": None}, {},
     {"name": "Ok", "slug": "other"},                       # unknown field: the slug is never changeable here
-    {"name": "Zero​Width"}, {"name": "Bidi‮flip"}, {"name": "Ctrl\x07"}, {"name": "Private"},
+    {"name": "Zero\u200bWidth"}, {"name": "Bidi\u202eflip"}, {"name": "Ctrl\x07"}, {"name": "Private\ue000"},
 ])
 def test_invalid_names_are_422_and_change_nothing(app, body):
     slug = f"authtest-name6-{abs(hash(repr(body))) % 10**6}"

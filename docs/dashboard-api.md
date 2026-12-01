@@ -167,7 +167,7 @@ names as owner-only). Rules, in order:
   `unchanged` (already that name) writes nothing and uses no quota. `changes_remaining` is what is left in the window.
   Audited as `streamer_name_changed` (ids and `owner`/`admin`, never the name). The public page and overlays pick the
   new name up through their 30 s cache.
-- **Audit table** (migration 9999): append-only for the API (SELECT, INSERT), nothing for the worker, SELECT for
+- **Audit table** (migration 0061): append-only for the API (SELECT, INSERT), nothing for the worker, SELECT for
   readonly; rows go with the creator (ON DELETE CASCADE). Its downgrade refuses while any row exists.
 
 ## G2 donations
