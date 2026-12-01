@@ -19,7 +19,10 @@ def skip(message: str) -> str:
 def test_database_skips_fail(tmp_path):
     for reason in ("HYPERCHAT_TEST_AUTH_DB not set", "HYPERCHAT_TEST_MIGRATION_DSN not set",
                    "HYPERCHAT_TEST_VERIFY_ADMIN not set", "HYPERCHAT_TEST_ROLE_DB not set",
-                   "needs the throwaway CI PostgreSQL (HYPERCHAT_CI_DB_SETUP=1)"):
+                   "needs the throwaway CI PostgreSQL (HYPERCHAT_CI_DB_SETUP=1)",
+                   # the backup / restore tests' own texts (tests/backup): CI installs matching tools (pgdg-install.sh)
+                   "needs PostgreSQL 17 client tools matching the test server, and flock",
+                   "no PostgreSQL 15 binaries matching the test server"):
         assert main([report(tmp_path, "", skip(reason))]) == 1, reason
 
 
@@ -38,3 +41,17 @@ def test_unusable_reports_fail_closed(tmp_path):
     (tmp_path / "bad.xml").write_text("<testsuites", encoding="utf-8")
     assert main([str(tmp_path / "bad.xml")]) == 1
     assert main([]) == 2
+
+
+def test_the_guard_matches_the_backup_tests_own_skip_texts():
+    """A reworded skip in tests/backup must not slip past the guard (the tools are required in CI)."""
+    import re
+    from pathlib import Path
+
+    from tests.ci_guard import DB_SKIP
+    backup = Path(__file__).resolve().parent / "backup"
+    texts = [m for f in ("test_backup_schemas.py", "test_restore_check.py")
+             for m in re.findall(r'pytest\.skip\(f"([^"]*PostgreSQL[^"]*)"\)', (backup / f).read_text(encoding="utf-8"))]
+    assert len(texts) == 2
+    for text in texts:
+        assert DB_SKIP.search(text.replace("{major}", "17")), text

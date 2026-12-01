@@ -12,7 +12,10 @@ import xml.etree.ElementTree as ET
 # gates, the verifier's admin DSN (tests/payments/test_verify_db.py) and the db_only CI-PostgreSQL gates. By-design
 # skips (e.g. the verifier's DB-X rows, HYPERCHAT_TEST_EXCLUSIVE_CLUSTER) are not a missing database.
 DB_SKIP = re.compile(r"HYPERCHAT_TEST_(AUTH_DB|ROLE_DB|MIGRATION_DSN|VERIFY_ADMIN) not set"
-                     r"|requires_db|throwaway CI PostgreSQL")
+                     r"|requires_db|throwaway CI PostgreSQL"
+                     # the backup / restore tests without PostgreSQL tools matching the server (CI installs them with
+                     # .github/scripts/pgdg-install.sh): tests/backup/test_backup_schemas.py, test_restore_check.py
+                     r"|PostgreSQL [0-9]+ client tools matching the test server|no PostgreSQL [0-9]+ binaries matching")
 
 
 def db_skips(path: str) -> list[str]:

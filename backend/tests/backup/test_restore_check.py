@@ -301,7 +301,7 @@ def test_a_restore_at_another_head_or_on_another_major_is_not_valid(real_set):
     assert out["invariants"]["alembic_matches_expected_head"] is False
     m = tmp / "backups" / f"{base}.manifest.json"
     data = json.loads(m.read_text())
-    data["server_version_num"] = 150019  # claims a 15 source
+    data["server_version_num"] = 140019  # claims a 14 source (the test servers are 15 and 17, never 14)
     m.write_text(json.dumps(data))
     code, out = check("--dir", str(tmp / "backups"), "--set", base, "--pg-bin", str(pg_bin), "--server", dsn,
                       "--disposable-server")
