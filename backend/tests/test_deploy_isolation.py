@@ -313,7 +313,7 @@ def audit(root: Path, pgroup: str | None = None) -> subprocess.CompletedProcess:
     import pwd
     group = grp.getgrgid(os.getgid()).gr_name
     env = {**os.environ, "HYPERCHAT_CHECK_PREFIX": str(root),
-           "HYPERCHAT_CHECK_OWNER": pwd.getpwuid(os.getuid()).pw_name,
+           "HYPERCHAT_CHECK_OWNER": pwd.getpwuid(os.getuid()).pw_name, "HYPERCHAT_CHECK_ROOTGROUP": group,
            "HYPERCHAT_CHECK_GROUP": group, "HYPERCHAT_CHECK_VGROUP": group, "HYPERCHAT_CHECK_PGROUP": pgroup or group,
            "HYPERCHAT_CHECK_MOUNTINFO": str(root / "mountinfo")}
     return subprocess.run(["bash", str(DEPLOY / "check_isolation.sh"), "dev"], capture_output=True, text=True, env=env,
@@ -520,6 +520,74 @@ def _alerts_env_missing(root):
 def test_the_audit_fails_each_broken_0054_process_boundary(tmp_path, break_it, expected):
     fake_dev(tmp_path)
     fake_processes(tmp_path)
+    break_it(tmp_path)
+    out = audit(tmp_path)
+    assert out.returncode == 1
+    fails = [line for line in out.stdout.splitlines() if line.startswith("FAIL")]
+    assert any(expected in line for line in fails), out.stdout
+
+
+TOKEN_FILE = "etc/hyperchat-alerts/payment-alert-bot.token"
+DROPIN = "etc/systemd/system/hyperchat-alert-delivery.service.d/payment-alert-bot.conf"
+
+
+def fake_credential(root: Path) -> None:
+    """The DEV alert bot's token as a systemd credential, installed correctly: the repo's drop-in (0644) and a
+    root-only token file (0600; a placeholder, the audit only stats it)."""
+    (root / DROPIN).parent.mkdir(parents=True)
+    shutil.copy(DEPLOY / "systemd/hyperchat-alert-delivery.service.d/payment-alert-bot.conf", root / DROPIN)
+    (root / DROPIN).chmod(0o644)
+    (root / DROPIN).parent.chmod(0o755)
+    (root / TOKEN_FILE).write_text("TEST-ONLY-not-a-token\n")
+    (root / TOKEN_FILE).chmod(0o600)
+
+
+@needs_bash
+def test_the_audit_passes_a_root_only_alert_bot_credential(tmp_path):
+    fake_dev(tmp_path)
+    fake_processes(tmp_path)
+    fake_credential(tmp_path)
+    out = audit(tmp_path)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert any(line.startswith("OK    credential file /etc/hyperchat-alerts/payment-alert-bot.token is ")
+               for line in out.stdout.splitlines()), out.stdout
+    assert "OK    no writable directory on the way to /etc/hyperchat-alerts/payment-alert-bot.token" in out.stdout
+    assert "TEST-ONLY-not-a-token" not in out.stdout + out.stderr
+
+
+def _credential_group_readable(root):
+    (root / TOKEN_FILE).chmod(0o640)
+
+
+def _credential_missing(root):
+    (root / TOKEN_FILE).unlink()
+
+
+def _credential_a_symlink(root):
+    (root / TOKEN_FILE).rename(root / "etc/hyperchat-alerts/elsewhere.token")
+    (root / TOKEN_FILE).symlink_to("elsewhere.token")
+
+
+def _credential_in_a_writable_directory(root):
+    (root / "etc/hyperchat-alerts").chmod(0o770)
+
+
+def _dropin_group_writable(root):
+    (root / DROPIN).chmod(0o664)
+
+
+@needs_bash
+@pytest.mark.parametrize("break_it,expected", [
+    (_credential_group_readable, "credential file /etc/hyperchat-alerts/payment-alert-bot.token is"),
+    (_credential_missing, "missing or not a regular file"),
+    (_credential_a_symlink, "missing or not a regular file"),
+    (_credential_in_a_writable_directory, "no writable directory on the way to /etc/hyperchat-alerts/payment-alert"),
+    (_dropin_group_writable, "hyperchat-alert-delivery.service.d drop-ins owned by"),
+])
+def test_the_audit_fails_each_broken_alert_bot_credential(tmp_path, break_it, expected):
+    fake_dev(tmp_path)
+    fake_processes(tmp_path)
+    fake_credential(tmp_path)
     break_it(tmp_path)
     out = audit(tmp_path)
     assert out.returncode == 1

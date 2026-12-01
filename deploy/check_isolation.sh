@@ -12,8 +12,9 @@
 # as isolated under its own OS user, with no secrets, no network and a socket only the API's user can reach; the API
 # itself listens only on its systemd socket, root:www-data 0660, and no HyperChat user is in group www-data (NV5-2);
 # alert delivery and the payment monitor (0054, RG-1) each run from their own root-owned tree in their own group only.
+# A systemd credential of alert delivery (its LoadCredential= drop-in) is a root:root 0600 file its user cannot read.
 #
-# HYPERCHAT_CHECK_PREFIX / _OWNER / _GROUP / _VGROUP / _PGROUP / _MOUNTINFO exist only for tests/test_deploy_isolation.py (a fake
+# HYPERCHAT_CHECK_PREFIX / _OWNER / _ROOTGROUP / _GROUP / _VGROUP / _PGROUP / _MOUNTINFO exist only for tests/test_deploy_isolation.py (a fake
 # root owned by the test user; there, symlinks must be relative: an absolute one leaves the fake root and fails).
 # On a server they stay unset. Needs namei (util-linux).
 set -uo pipefail
@@ -31,6 +32,7 @@ case "${1:-}" in
 esac
 P="${HYPERCHAT_CHECK_PREFIX:-}"
 OWNER="${HYPERCHAT_CHECK_OWNER:-root}"
+ROOTGROUP="${HYPERCHAT_CHECK_ROOTGROUP:-root}"  # the group of root-only files (credentials)
 GROUP="${HYPERCHAT_CHECK_GROUP:-$SVC}"
 MOUNTINFO="${HYPERCHAT_CHECK_MOUNTINFO:-/proc/self/mountinfo}"
 # The service user's database roles (pg_ident.conf / pg_ident.production.conf) and every login role (roles.sql).
@@ -394,6 +396,26 @@ for PROC in "alerts alert-delivery alert-delivery.env alert_delivery paymonitor 
     check "$SVC-$UNITNAME has no supplementary group" supplementary_groups "$PUNIT"
   else
     fail "${PUNIT#"$P"} missing"
+  fi
+  # The alert bot's token as a systemd credential (DEV drop-in payment-alert-bot.conf): its file is root:root 0600, so
+  # only systemd reads it (the process gets a private copy) and the OS user cannot. Only stat, never the content.
+  if [ -d "$PUNIT.d" ]; then
+    check "${PUNIT#"$P"}.d drop-ins owned by $OWNER, not writable by group/other" \
+      find "$PUNIT.d" \( ! -user "$OWNER" -o -perm /0022 \) -print
+    while IFS= read -r SRC; do
+      [ -n "$SRC" ] || continue
+      if [ -f "$P$SRC" ] && [ ! -L "$P$SRC" ]; then
+        MODE="$(stat -c '%U:%G %a' "$P$SRC")"
+        [ "$MODE" = "$OWNER:$ROOTGROUP 600" ] && ok "credential file $SRC is $MODE" \
+          || fail "credential file $SRC is $MODE (want $OWNER:$ROOTGROUP 600)"
+        check "no writable directory on the way to $SRC" unsafe_hops "$P$SRC"
+        if [ -z "$P" ]; then
+          ! runuser -u "$PU" -- /usr/bin/test -r "$SRC" && ok "$PU cannot read $SRC" || fail "$PU can read $SRC"
+        fi
+      else
+        fail "credential file $SRC missing or not a regular file"
+      fi
+    done < <(cat "$PUNIT.d"/*.conf 2>/dev/null | sed -n 's/^[[:space:]]*LoadCredential[[:space:]]*=[^:]*://p')
   fi
   if [ -z "$P" ]; then
     SHELL_="$(getent passwd "$PU" | cut -d: -f7)"
