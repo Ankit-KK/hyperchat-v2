@@ -53,6 +53,7 @@ EXPECTED_TABLES = {
     "payment_monitor_runs",  # 0054
     "stripe_webhook_secrets",  # 0058
     "streamer_name_changes",  # 0061 (T19)
+    "agencies", "agency_applications", "agency_application_events",  # 0062
 }
 
 
@@ -778,7 +779,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "stripe_webhook_signer(bytea,text)",
                 "stripe_webhook_receive(bytea,text,timestamp with time zone,jsonb)",
                 # 0061 (T19 display-name audit): app's SELECT, INSERT and readonly's SELECT; test_0061 pins them
-                "streamer_name_changes")
+                "streamer_name_changes",
+                # 0062 (agency applications): app and readonly SELECT, the two definers' EXECUTE for app;
+                # test_agency_runtime_privileges_are_exact pins them
+                "agencies", "agency_applications", "agency_application_events",
+                "agency_application_approve(uuid,uuid)", "agency_application_reject(uuid,uuid,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -5010,3 +5015,75 @@ def test_0061_name_changes_are_append_only_and_the_downgrade_refuses_while_any_e
                 conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+# ── 0062, Partner Program G01: agency applications ──
+AGENCY_A, AGENCY_A_DOWN = "0062", "0061"
+
+
+def _agency_application(conn, email: str) -> str:
+    return conn.execute(
+        "INSERT INTO public.agency_applications (organization_name, organization_type, country_code, "
+        "representative_name, contact_email, description, terms_version, terms_sha256) "
+        "VALUES ('Mig Agency', 'agency', 'IN', 'Rep', %s, 'd', 'v1', %s) RETURNING id::text",
+        (email, "a" * 64)).fetchone()[0]
+
+
+def _agency_objects() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname "
+                             "IN ('agencies', 'agency_applications', 'agency_application_events')").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%agency.application.approve%' FROM pg_constraint "
+                             "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0])
+
+
+def test_agency_applications_round_trip_and_the_downgrade_refuses_while_an_application_exists(monkeypatch):
+    """Head-agnostic: steps to the revision before and to the agency revision explicitly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, AGENCY_A_DOWN)
+        assert _agency_objects() == (0, False)
+        command.upgrade(cfg, AGENCY_A)
+        assert _agency_objects() == (3, True)
+        with _as("hyperchat_app") as conn:
+            aid = _agency_application(conn, "mig-agency@authtest.invalid")
+        with pytest.raises(Exception, match="downgrade of 0062 stopped"):
+            command.downgrade(cfg, AGENCY_A_DOWN)
+        assert _version() == AGENCY_A and _agency_objects() == (3, True)  # nothing changed
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.agency_applications WHERE id = %s", (aid,))
+        command.downgrade(cfg, AGENCY_A_DOWN)
+        assert _agency_objects() == (0, False)
+    finally:
+        command.upgrade(cfg, "head")
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.agency_applications WHERE contact_email LIKE '%@authtest.invalid'")
+
+
+def test_agency_runtime_privileges_are_exact(monkeypatch):
+    """hyperchat_app: SELECT on the three tables, INSERT on the applicant's columns only, EXECUTE on the two
+    definers; worker, auth, lifecycle, stepup: nothing; readonly: SELECT."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    command.upgrade(_cfg(), "head")
+    with _owner() as conn:
+        rows = conn.execute("""
+            SELECT r.rolname, c.relname, p.priv FROM pg_roles r
+            CROSS JOIN (VALUES ('agencies'), ('agency_applications'), ('agency_application_events')) AS c(relname)
+            CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')) AS p(priv)
+            WHERE r.rolname LIKE 'hyperchat\_%' AND r.rolname NOT IN ('hyperchat_owner', 'hyperchat_migrator')
+              AND has_table_privilege(r.rolname, 'public.' || c.relname, p.priv)
+        """).fetchall()
+        insert_cols = {r[0] for r in conn.execute(
+            "SELECT attname FROM pg_attribute WHERE attrelid = 'public.agency_applications'::regclass AND attnum > 0 "
+            "AND has_column_privilege('hyperchat_app', attrelid, attnum, 'INSERT')")}
+        execs = {r[0] for r in conn.execute(
+            "SELECT r.rolname FROM pg_roles r, pg_proc f WHERE f.proname IN ('agency_application_approve', "
+            "'agency_application_reject') AND has_function_privilege(r.rolname, f.oid, 'EXECUTE') "
+            "AND r.rolname NOT IN ('hyperchat_owner', 'hyperchat_migrator') AND NOT r.rolsuper")}
+    tables = ("agencies", "agency_applications", "agency_application_events")
+    assert set(rows) == {(role, t, "SELECT") for role in ("hyperchat_app", "hyperchat_readonly") for t in tables}
+    assert insert_cols == {"organization_name", "organization_type", "country_code", "representative_name",
+                           "contact_email", "website", "social_links", "description", "terms_version", "terms_sha256"}
+    assert execs == {"hyperchat_app"}

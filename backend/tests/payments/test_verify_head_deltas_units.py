@@ -327,6 +327,21 @@ def test_0059_drops_the_runtime_delete_and_adds_only_the_order_claim_guard():
     assert found(at("0059"), "0059") == []
 
 
+FIXTURE_0062 = json.loads((Path(__file__).with_name("verify_head_snapshot_0062.json")).read_text(encoding="utf-8"))
+
+
+def test_agency_applications_head_moves_no_payment_expectation():
+    """Head 0062: the agency applications migration adds no payment
+    object; its expectations are 0061's exactly; pinned by its fixture."""
+    snap = snapshot.canonical(after_fields("0062"))
+    assert list(FIXTURE_0062["heads"]) == ["0062"] and snapshot.digest(snap) == FIXTURE_0062["heads"]["0062"]
+    assert snap == FIXTURE_0062["snapshots"][FIXTURE_0062["heads"]["0062"]]
+    assert snapshot.behaviour(i10_problems, snap, "0062") == FIXTURE_0062["behaviours"][
+        FIXTURE_0062["behaviour_heads"]["0062"]]
+    assert snap == snapshot.canonical(after_fields("0061"))
+    assert found(at("0062"), "0062") == []
+
+
 @pytest.mark.parametrize("role", ("hyperchat_app", "hyperchat_worker"))
 def test_a_runtime_delete_on_donations_is_flagged_from_0059_only(role):
     """The donations write rule follows the head's ACL: DELETE was a writer's right through 0058, never from 0059."""

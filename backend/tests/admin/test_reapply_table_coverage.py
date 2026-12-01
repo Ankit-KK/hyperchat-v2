@@ -35,7 +35,9 @@ GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/payments/captured-without-donation/{payment_id}/resolve"): "payment reconciliation",
     ("POST", "/api/v1/admin/partner-keys"): "grants (a key)",
     ("POST", "/api/v1/admin/users/{user_id}/kyc/payout-hold/clear"): "lifts a hold",
-    ("POST", "/api/v1/admin/users/{user_id}/kyc/refresh"): "reconciles with Didit; the KYC witness covers its result",
+    ("POST", "/api/v1/admin/agency-applications/{application_id}/approve"): "creates an agency",
+    ("POST", "/api/v1/admin/agency-applications/{application_id}/reject"): "an application holds no authority",
+    ("POST", "/api/v1/admin/users/{user_id}/kyc/refresh"):"reconciles with Didit; the KYC witness covers its result",
 }
 
 

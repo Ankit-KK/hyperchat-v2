@@ -254,6 +254,114 @@
         "title": "AdminDonationPage",
         "type": "object"
       },
+      "AgencyApplicationReject": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "AgencyApplicationReject",
+        "type": "object"
+      },
+      "AgencyApplicationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "accept_terms": {
+            "title": "Accept Terms",
+            "type": "boolean"
+          },
+          "contact_email": {
+            "maxLength": 254,
+            "minLength": 5,
+            "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+            "title": "Contact Email",
+            "type": "string"
+          },
+          "country_code": {
+            "pattern": "^[A-Za-z]{2}$",
+            "title": "Country Code",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "organization_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Organization Name",
+            "type": "string"
+          },
+          "organization_type": {
+            "enum": [
+              "agency",
+              "esports_organization",
+              "talent_manager",
+              "creator_network",
+              "other"
+            ],
+            "title": "Organization Type",
+            "type": "string"
+          },
+          "representative_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Representative Name",
+            "type": "string"
+          },
+          "social_links": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Social Links",
+            "type": "array"
+          },
+          "terms_sha256": {
+            "maxLength": 64,
+            "title": "Terms Sha256",
+            "type": "string"
+          },
+          "terms_version": {
+            "maxLength": 64,
+            "title": "Terms Version",
+            "type": "string"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
+          }
+        },
+        "required": [
+          "organization_name",
+          "organization_type",
+          "country_code",
+          "representative_name",
+          "contact_email",
+          "description",
+          "terms_version",
+          "terms_sha256",
+          "accept_terms"
+        ],
+        "title": "AgencyApplicationRequest",
+        "type": "object"
+      },
       "AmountTier": {
         "additionalProperties": false,
         "properties": {
@@ -4181,6 +4289,220 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/agency-applications": {
+      "get": {
+        "description": "Agency applications, newest first; status: submitted (default), approved, rejected or all.",
+        "operationId": "list_agency_applications_api_v1_admin_agency_applications_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "submitted",
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Agency Applications Api V1 Admin Agency Applications Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agency Applications",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-applications/{application_id}": {
+      "get": {
+        "description": "One application with its review history and, once approved, its agency.",
+        "operationId": "get_agency_application_api_v1_admin_agency_applications__application_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "title": "Application Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Agency Application Api V1 Admin Agency Applications  Application Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agency Application",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-applications/{application_id}/approve": {
+      "post": {
+        "description": "Approve: one active agency is created in the same transaction. Grants no payout, rate or invoice right.",
+        "operationId": "approve_agency_application_api_v1_admin_agency_applications__application_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "title": "Application Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Approve Agency Application Api V1 Admin Agency Applications  Application Id  Approve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Agency Application",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-applications/{application_id}/reject": {
+      "post": {
+        "operationId": "reject_agency_application_api_v1_admin_agency_applications__application_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "title": "Application Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyApplicationReject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reject Agency Application Api V1 Admin Agency Applications  Application Id  Reject Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Agency Application",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
     "/api/v1/admin/alerts": {
       "get": {
         "description": "Operator failure alerts (docs/alerting.md), newest first: source, severity, kind, reason code, entity ids,\ncreated_at and notified_at (null = not delivered); optionally one kind and/or one delivery state.",
@@ -9202,6 +9524,46 @@
         "summary": "Partner Check Streamer",
         "tags": [
           "partner"
+        ]
+      }
+    },
+    "/api/v1/public/agency-applications": {
+      "post": {
+        "description": "Apply to the Partner Program. The terms accepted must be exactly the configured version and text hash. A\nrepeat for an address with an open or approved application gets the same answer and stores nothing.",
+        "operationId": "create_agency_application_api_v1_public_agency_applications_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyApplicationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Agency Application",
+        "tags": [
+          "agency"
         ]
       }
     },

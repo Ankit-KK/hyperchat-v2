@@ -51,6 +51,8 @@ ACTIONS = {
     "application.reopen": "action",
     # migration 0041: an administrator lifts a payout hold (owner decision 2026-11-27, option C)
     "kyc.payout_hold.clear": "action",
+    # Partner Program (migration 0062): approving an agency application creates the agency
+    "agency.application.approve": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}$")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}$")
