@@ -257,6 +257,24 @@ def test_0056_re_pins_the_receive_definer_and_guard_and_adds_the_order_lookup_gu
     assert found(at("0056"), "0056") == []
 
 
+
+FIXTURE_0057 = json.loads((Path(__file__).with_name("verify_head_snapshot_0057.json")).read_text(encoding="utf-8"))
+
+
+def test_0057_re_pins_only_the_receive_definer():
+    """Head 0057 (FU-1 / F8): razorpay_webhook_receive is re-pinned (the second-capture refund alert); every other
+    expectation is 0056's exactly (the outcome CHECK it widens is outside I10's scope); pinned by the 0057 fixture."""
+    snap = snapshot.canonical(after_fields("0057"))
+    assert list(FIXTURE_0057["heads"]) == ["0057"] and snapshot.digest(snap) == FIXTURE_0057["heads"]["0057"]
+    assert snap == FIXTURE_0057["snapshots"][FIXTURE_0057["heads"]["0057"]]
+    assert snapshot.behaviour(i10_problems, snap, "0057") == FIXTURE_0057["behaviours"][
+        FIXTURE_0057["behaviour_heads"]["0057"]]
+    before, d = snapshot.canonical(after_fields("0056")), verify.HEAD_DELTAS["0057"]
+    n = "razorpay_webhook_receive"
+    assert snap["pins"][n] == d["pins"][n] != before["pins"][n]
+    assert {**snap, "pins": {**snap["pins"], n: before["pins"][n]}} == before  # nothing else moved
+    assert found(at("0057"), "0057") == []
+
 # ── fixture heads ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture

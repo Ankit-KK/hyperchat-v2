@@ -420,14 +420,14 @@ class PaymentService:
         if outcome == "unknown_order" and result.get("imported"):
             security_event("webhook_rejected", reason="imported_order", order_id=result.get("order_id"),
                            account=account)
-        elif outcome == "account_mismatch":
-            security_event("webhook_rejected", reason="account_mismatch", order_id=result.get("order_id"),
-                           account=account)
+        elif outcome in ("account_mismatch", "order_mismatch"):  # order_mismatch: the order_lookup redirect (0056)
+            security_event("webhook_rejected", reason=outcome, order_id=result.get("order_id"), account=account)
         elif outcome in rules.MISMATCHES:
             security_event("payment_mismatch", reason=outcome, order_id=result.get("order_id"), account=account)
         if code == "already_paid" and result.get("event_type") == "payment.captured" \
                 and result.get("paid_with") != result.get("provider_payment_id"):
-            # G3: a second captured payment for one paid donation: nothing changes, logged for investigation
+            # G3: a second captured payment for one paid donation: nothing changes, logged for investigation (0057:
+            # the definer also records the refund alert for it, logged below as payment_without_donation)
             security_event("payment_duplicate_capture", order_id=result.get("order_id"), account=account)
         if result.get("alerted"):
             # the definer recorded the one refund alert for this payment (an order V2 has no donation for, an imported

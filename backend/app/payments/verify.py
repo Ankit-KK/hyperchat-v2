@@ -1506,6 +1506,19 @@ HEAD_DELTAS = {
         triggers={("order_lookup", "order_lookup_delete_guard"):
                   ("order_lookup_delete_guard", "BEFORE", "ROW", frozenset({"DELETE"}))},
     ),
+    "0057": _delta(
+        "GP v1.2 Phase 0 refresh FU-1 + F8 (owner 2026-12-01): payment_webhook_events_outcome_check gains "
+        "'order_mismatch' (0056's receive wrote it, the CHECK refused it, so the redirect path rolled back its event "
+        "and refund alert), and razorpay_webhook_receive is re-created (CREATE OR REPLACE, new pin): a second, "
+        "different captured payment on an already-paid donation raises the captured_without_donation refund alert. "
+        "The body is 0056's with that one line changed. payment_recovery_events_refusal_check also allows digits "
+        "(recovery's not_a_v2_checkout refusal raised check_violation). Neither CHECK is in I10's scope; no grant, "
+        "trigger or relation changes.",
+        functions={"razorpay_webhook_receive": _fn("p_raw bytea, p_signature text, p_header_event_id text, "
+                                                   "p_received_at timestamp with time zone, p_moderation jsonb",
+                                                   "jsonb", "plpgsql", _SPT_ONLY)},
+        pins={"razorpay_webhook_receive": "65f7731225e6eddd8c432bd9a7d1679b"},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
