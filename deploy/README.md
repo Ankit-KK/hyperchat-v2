@@ -25,6 +25,8 @@ systemd/hyperchat-prod-api.service, hyperchat-prod-cleanup.{service,timer}  PROD
 systemd/hyperchat-prod-worker.service  PRODUCTION background worker (jobs, realtime outbox, notifications; not installed yet)
 systemd/hyperchat[-prod]-alert-delivery.service  operator alerts -> Discord as hyperchat_alertdelivery (migration 0054;
                                 its own OS user and env file, deploy/alert-delivery.env.example; not installed yet)
+systemd/hyperchat-alert-delivery.service.d/payment-alert-bot.conf  DEV: the alert bot's token as a systemd credential
+                                ("Alert bot token as a systemd credential (DEV)")
 systemd/hyperchat[-prod]-paymonitor.{service,timer}  SEC-06 payment monitor every 5 min as hyperchat_paymonitor
                                 (migration 0054; deploy/paymonitor.env.example; not installed yet)
                                 Install steps and the roles.sql prerequisite: docs/operations/launch-gate-0054.md
@@ -198,6 +200,26 @@ a root-owned copy of the same release from its own tree:
   "import app.alert_delivery"` (and `hyperchat-paymonitor` with `app.paymonitor`) must exit 0.
 - **Rollback:** `copy` the previous release if the trees never held it, then `switch` to it: the three `current`
   links always move together.
+
+### Alert bot token as a systemd credential (DEV)
+DEV alert delivery posts as its own payment-alert bot, never the API's bot. Its token is not in an env file.
+- **Files:** the raw one-line token file `/etc/hyperchat-alerts/payment-alert-bot.token`, `root:root 0600`, which
+  `hyperchat-alerts` cannot read. The drop-in `systemd/hyperchat-alert-delivery.service.d/payment-alert-bot.conf` goes
+  to `/etc/systemd/system/hyperchat-alert-delivery.service.d/`, `root:root 0644`. Its `LoadCredential=` hands the
+  process a private copy (`$CREDENTIALS_DIRECTORY/discord-bot-token`).
+- **The env file** `alert-delivery.env` must then have **no** `HYPERCHAT_DISCORD_BOT_TOKEN` line. It sets
+  `HYPERCHAT_ALERT_DISCORD_BOT_ID` (the payment-alert bot's id), the channel and its allow-list entry.
+- **The process refuses to start (exit 2, a reason code in the journal, never the value) when:**
+  - the credential is missing, not a regular file, empty, more than one line or not token-shaped;
+  - an environment token is set beside it (`credential_and_env_token`);
+  - Discord says the token belongs to another bot (`wrong_bot`), or that check cannot complete after 3 tries.
+- **Checks:** `check-alert-delivery.sh pre dev <commit>` requires the file to be `root:root 0600` and no environment
+  token once the drop-in is installed. `check_isolation.sh dev` audits the file's owner and mode and the path to it,
+  and that `hyperchat-alerts` cannot read it.
+- **Install** (its own owner go; needs a release containing this code): back up and edit `alert-delivery.env`, install
+  the drop-in, `systemctl daemon-reload`, `systemd-analyze verify hyperchat-alert-delivery.service`, run
+  `check-alert-delivery.sh pre`, then restart only `hyperchat-alert-delivery`.
+- **Production** has no drop-in yet and keeps the environment token until its own switch.
 
 ## Production API (`api.hyperchat.space`)
 Reserved for the final cutover phase: V2 is developed and tested against DEV only. Production runs

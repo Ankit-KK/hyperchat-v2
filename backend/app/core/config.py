@@ -372,6 +372,8 @@ class Settings(BaseSettings):
     # Operator failure alerts (docs/alerting.md): the Discord channel that receives them, posted with the bot token
     # above. Unset (default) = alerts are only recorded in system_alerts; nothing is sent.
     alert_discord_channel_id: str | None = None
+    # Set: app.alert_delivery refuses to start (wrong_bot) unless its token is this bot's (Discord GET /users/@me).
+    alert_discord_bot_id: str | None = None
     alert_poll_seconds: float = Field(30.0, ge=5, le=3600)  # the worker's alert loop interval (and retry backoff base)
 
     # G7 (PDP v2.0 section 5.6): the worker asks the Next.js app to revalidate a creator's page when its data changes
@@ -406,12 +408,12 @@ class Settings(BaseSettings):
     def frontend_revalidate_configured(self) -> bool:
         return bool(self.frontend_revalidate_url and _secret_value(self.frontend_revalidate_secret))
 
-    @field_validator("alert_discord_channel_id")
+    @field_validator("alert_discord_channel_id", "alert_discord_bot_id")
     @classmethod
-    def _alert_channel(cls, value: str | None) -> str | None:
+    def _alert_channel(cls, value: str | None, info) -> str | None:
         value = (value or "").strip()
         if value and not re.fullmatch(r"[0-9]{15,21}", value):
-            raise ValueError("HYPERCHAT_ALERT_DISCORD_CHANNEL_ID must be a Discord channel id (15-21 digits)")
+            raise ValueError(f"HYPERCHAT_{info.field_name.upper()} must be a Discord id (15-21 digits)")
         return value or None
 
     @property

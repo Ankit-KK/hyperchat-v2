@@ -12,8 +12,9 @@
 # as isolated under its own OS user, with no secrets, no network and a socket only the API's user can reach; the API
 # itself listens only on its systemd socket, root:www-data 0660, and no HyperChat user is in group www-data (NV5-2);
 # alert delivery and the payment monitor (0054, RG-1) each run from their own root-owned tree in their own group only.
+# A systemd credential of alert delivery (its LoadCredential= drop-in) is a root:root 0600 file its user cannot read.
 #
-# HYPERCHAT_CHECK_PREFIX / _OWNER / _GROUP / _VGROUP / _PGROUP / _MOUNTINFO exist only for tests/test_deploy_isolation.py (a fake
+# HYPERCHAT_CHECK_PREFIX / _OWNER / _ROOTGROUP / _GROUP / _VGROUP / _PGROUP / _MOUNTINFO exist only for tests/test_deploy_isolation.py (a fake
 # root owned by the test user; there, symlinks must be relative: an absolute one leaves the fake root and fails).
 # On a server they stay unset. Needs namei (util-linux).
 set -uo pipefail
@@ -31,6 +32,7 @@ case "${1:-}" in
 esac
 P="${HYPERCHAT_CHECK_PREFIX:-}"
 OWNER="${HYPERCHAT_CHECK_OWNER:-root}"
+ROOTGROUP="${HYPERCHAT_CHECK_ROOTGROUP:-root}"  # the group of root-only files (credentials)
 GROUP="${HYPERCHAT_CHECK_GROUP:-$SVC}"
 MOUNTINFO="${HYPERCHAT_CHECK_MOUNTINFO:-/proc/self/mountinfo}"
 # The service user's database roles (pg_ident.conf / pg_ident.production.conf) and every login role (roles.sql).
@@ -354,7 +356,8 @@ reach_problems() {  # reach_problems USER: what USER can reach that it must not,
   # systemd reads EnvironmentFile as root, so the user never needs its env file; reading its own release is what
   # makes a broken runuser fail closed here
   runuser -u "$u" -- /usr/bin/test -r "$PAPP/current/backend/RELEASE" || echo "$u cannot read its own release"
-  for path in "$ETC/api.env" "$APP/current/backend/RELEASE" "$OAPP/current/backend/RELEASE" "$OENV"; do
+  # $CREDS: its own systemd credential files (root-only; systemd hands the process a private copy)
+  for path in "$ETC/api.env" "$APP/current/backend/RELEASE" "$OAPP/current/backend/RELEASE" "$OENV" $CREDS; do
     ! runuser -u "$u" -- /usr/bin/test -r "$path" || echo "$u can read $path"
   done
   ! runuser -u "$u" -- /usr/bin/test -x "$APP" || echo "$u can enter $APP"
@@ -395,6 +398,28 @@ for PROC in "alerts alert-delivery alert-delivery.env alert_delivery paymonitor 
   else
     fail "${PUNIT#"$P"} missing"
   fi
+  # The alert bot's token as a systemd credential (DEV drop-in payment-alert-bot.conf): its file is root:root 0600, so
+  # only systemd reads it (the process gets a private copy) and the OS user cannot. Only stat, never the content.
+  # The token file at its known path is audited whenever it exists, drop-in or not (it is on the host before one).
+  CREDS=""
+  [ "$SUFFIX" != alerts ] || [ ! -e "$P/etc/$PU/payment-alert-bot.token" ] || CREDS="/etc/$PU/payment-alert-bot.token"
+  if [ -d "$PUNIT.d" ]; then
+    check "${PUNIT#"$P"}.d drop-ins owned by $OWNER, not writable by group/other" \
+      find "$PUNIT.d" \( ! -user "$OWNER" -o -perm /0022 \) -print
+    CREDS="$(printf '%s\n' "$CREDS" $(cat "$PUNIT.d"/*.conf 2>/dev/null \
+      | sed -n 's/^[[:space:]]*LoadCredential[[:space:]]*=[^:]*://p') | sort -u)"
+  fi
+  while IFS= read -r SRC; do
+    [ -n "$SRC" ] || continue
+    if [ -f "$P$SRC" ] && [ ! -L "$P$SRC" ]; then
+      CMODE="$(stat -c '%U:%G %a' "$P$SRC")"
+      [ "$CMODE" = "$OWNER:$ROOTGROUP 600" ] && ok "credential file $SRC is $CMODE" \
+        || fail "credential file $SRC is $CMODE (want $OWNER:$ROOTGROUP 600)"
+      check "no writable directory on the way to $SRC" unsafe_hops "$P$SRC"
+    else
+      fail "credential file $SRC missing or not a regular file"
+    fi
+  done <<<"$CREDS"
   if [ -z "$P" ]; then
     SHELL_="$(getent passwd "$PU" | cut -d: -f7)"
     case "$SHELL_" in

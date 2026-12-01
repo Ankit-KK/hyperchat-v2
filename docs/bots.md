@@ -89,7 +89,7 @@ python -m app.cli --env-file /etc/hyperchat/api.env bots-set-discord-endpoint \
     --url https://<api host>/api/v1/webhooks/discord --expect-application-id <test application id>
 ```
 
-Operator failure alerts reuse `HYPERCHAT_DISCORD_BOT_TOKEN` to post to an operator channel; see [`alerting.md`](alerting.md).
+Operator failure alerts post to an operator channel. On DEV they use a dedicated payment-alert bot whose token is a systemd credential, never this setting; production still uses `HYPERCHAT_DISCORD_BOT_TOKEN` until its own switch. See [`alerting.md`](alerting.md).
 
 Both refuse if the configured token belongs to another bot or application, so the legacy production bot can never be re-pointed by mistake.
 

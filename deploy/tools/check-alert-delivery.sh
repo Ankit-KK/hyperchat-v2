@@ -6,13 +6,15 @@
 #   bash deploy/tools/check-alert-delivery.sh pre  dev|prod <release-id>   before `alembic upgrade` to 0054 or later:
 #        the delivery unit and its environment file are installed (enabled or not), so it starts in the same window,
 #        and the release being deployed is already copied, intact, into the alert delivery and payment monitor trees
-#        (RG-1, deploy/tools/release-trees.sh verify <env> <release-id>)
+#        (RG-1, deploy/tools/release-trees.sh verify <env> <release-id>). When the unit takes its bot token as the
+#        systemd credential discord-bot-token (DEV drop-in payment-alert-bot.conf), that file is root:root 0600 and
+#        neither the env file nor the unit sets HYPERCHAT_DISCORD_BOT_TOKEN
 #   bash deploy/tools/check-alert-delivery.sh post dev|prod   after the upgrade (and at any time): the database head is
 #        below 0054, or the API, alert delivery and payment monitor run the same, intact release and the delivery
 #        unit is active
 #
 # The release steps (deploy/README.md, docs/operations/launch-gate-0054.md) run `pre` before migrating and `post`
-# after starting the unit; a FAIL stops the release. HYPERCHAT_CHECK_SYSTEMCTL / _PSQL / _PREFIX exist only for
+# after starting the unit; a FAIL stops the release. HYPERCHAT_CHECK_SYSTEMCTL / _PSQL / _PREFIX / _OWNER / _ROOTGROUP exist only for
 # tests/test_deploy_alert_delivery.py.
 set -uo pipefail
 
@@ -27,6 +29,8 @@ esac
 SYSTEMCTL="${HYPERCHAT_CHECK_SYSTEMCTL:-systemctl}"
 PSQL="${HYPERCHAT_CHECK_PSQL:-psql}"
 P="${HYPERCHAT_CHECK_PREFIX:-}"
+OWNER="${HYPERCHAT_CHECK_OWNER:-root}"
+ROOTGROUP="${HYPERCHAT_CHECK_ROOTGROUP:-root}"
 
 fail() { echo "FAIL  $1"; exit 1; }  # every check fails closed: "could not check" is never OK
 if [ "$MODE" = pre ] || [ "$MODE" = post ]; then
@@ -44,6 +48,22 @@ case "$MODE" in
     fi
     grep -qx 'HYPERCHAT_DB_USER=hyperchat_alertdelivery' "$P$ENVFILE" \
       || fail "$ENVFILE does not set HYPERCHAT_DB_USER=hyperchat_alertdelivery: the delivery unit refuses any other role"
+    # The bot token as a systemd credential (DEV drop-in payment-alert-bot.conf): its file is root-only and no
+    # environment token is left beside it (the process would refuse to start). Only stat, never the file's content.
+    CREDS="$(printf '%s\n' "$OUT" | sed -n 's/^[[:space:]]*LoadCredential[[:space:]]*=[[:space:]]*discord-bot-token://p')"
+    if [ -n "$CREDS" ]; then
+      while IFS= read -r SRC; do
+        case "$SRC" in /*) ;; *) fail "LoadCredential discord-bot-token is not an absolute file path" ;; esac
+        { [ -f "$P$SRC" ] && [ ! -L "$P$SRC" ]; } || fail "$SRC (the discord-bot-token credential) is missing or not a regular file"
+        CMODE="$(stat -c '%U:%G %a' "$P$SRC")"
+        [ "$CMODE" = "$OWNER:$ROOTGROUP 600" ] || fail "$SRC is $CMODE (want $OWNER:$ROOTGROUP 600)"
+      done <<<"$CREDS"
+      ! grep -Eiq '^[[:space:]]*(export[[:space:]]+)?HYPERCHAT_DISCORD_BOT_TOKEN[[:space:]]*=' "$P$ENVFILE" \
+        || fail "$ENVFILE sets HYPERCHAT_DISCORD_BOT_TOKEN beside the discord-bot-token credential: remove that line (the unit refuses to start with both)"
+      ! printf '%s\n' "$OUT" | grep -Eiq '^[[:space:]]*Environment[[:space:]]*=.*HYPERCHAT_DISCORD_BOT_TOKEN' \
+        || fail "$UNIT.service sets HYPERCHAT_DISCORD_BOT_TOKEN in Environment= beside the discord-bot-token credential"
+      echo "OK    discord-bot-token credential: root-only file, no environment token"
+    fi
     # RG-1: the units run from their own trees; a release missing there is a unit that cannot start
     OUT="$(bash "$TREES_TOOL" verify "$ENV_" "$RELEASE_ID" 2>&1)"; RC=$?
     [ "$RC" -eq 0 ] || fail "release $RELEASE_ID is not ready in the alert delivery / payment monitor trees: ${OUT#FAIL  }"

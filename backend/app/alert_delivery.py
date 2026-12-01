@@ -7,11 +7,20 @@ recording alerts (app.alerts.AlertNotifier with scan=True, no delivery).
 
 Delivered only with a channel and the Discord bot token; outside production only to a channel on
 HYPERCHAT_BOT_RECIPIENT_ALLOWLIST (D13). Without them it exits 1: there is nothing for it to do.
+
+The bot token: under systemd LoadCredential= (CREDENTIALS_DIRECTORY set; the DEV drop-in
+deploy/systemd/hyperchat-alert-delivery.service.d/payment-alert-bot.conf) ONLY from the credential discord-bot-token,
+and HYPERCHAT_DISCORD_BOT_TOKEN must then be absent, so a leftover copy of the API bot's token can never post alerts.
+Otherwise HYPERCHAT_DISCORD_BOT_TOKEN, as before. With HYPERCHAT_ALERT_DISCORD_BOT_ID set, startup asks Discord
+(GET /users/@me) whose token it is and refuses any other bot. Every refusal exits 2 with a reason code, never the value.
 """
 
 import asyncio
 import logging
+import os
+import re
 import signal
+import stat
 
 from app.alerts import AlertNotifier, Alerts
 from app.bots.clients import DiscordClient
@@ -19,14 +28,84 @@ from app.bots.notify import allowed
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.pool import Database
+from app.jobs.retry import Permanent, Retryable
 
 log = logging.getLogger("hyperchat.alerts")
 ROLE = "hyperchat_alertdelivery"
+CREDENTIAL = "discord-bot-token"  # the name in LoadCredential=discord-bot-token:<file>
+ENV_TOKEN = "HYPERCHAT_DISCORD_BOT_TOKEN"
+TOKEN_SHAPE = re.compile(r"[A-Za-z0-9._-]{20,200}")  # one word in Discord's token alphabet; never echoed
+BOT_CHECK_TRIES = 3
+BOT_CHECK_MAX_WAIT = 8.0  # per 429 wait: all of them stay under the unit's TimeoutStopSec=30
 
 
-def build_delivery(settings: Settings, connection_factory) -> AlertNotifier | None:
-    channel, token = settings.alert_discord_channel_id, settings.discord_bot_token
-    token = token.get_secret_value().strip() if token is not None else ""
+class Refused(Exception):
+    """Startup refused (exit 2). Carries a reason code only: never a token, a file's content or a response body."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def bot_token(settings: Settings, environ=os.environ) -> str:
+    """The bot token: from the systemd credential when CREDENTIALS_DIRECTORY is set, otherwise from the setting."""
+    directory = environ.get("CREDENTIALS_DIRECTORY")
+    if directory is None:
+        token = settings.discord_bot_token
+        return token.get_secret_value().strip() if token is not None else ""
+    # fail closed: with the credential, any environment copy (e.g. the API bot's, left in the env file) is an error
+    if settings.discord_bot_token is not None or any(key.upper() == ENV_TOKEN for key in environ):
+        raise Refused("credential_and_env_token")
+    if not os.path.isabs(directory):
+        raise Refused("credential_directory_invalid")
+    path = os.path.join(directory, CREDENTIAL)
+    try:
+        info = os.stat(path)
+    except FileNotFoundError:
+        raise Refused("credential_missing") from None
+    except OSError:
+        raise Refused("credential_unreadable") from None
+    if not stat.S_ISREG(info.st_mode):
+        raise Refused("credential_not_regular")
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(4097)
+    except OSError:
+        raise Refused("credential_unreadable") from None
+    try:
+        value = raw.decode("ascii")
+    except UnicodeDecodeError:
+        raise Refused("credential_malformed") from None
+    value = value.removesuffix("\n")  # exactly one trailing newline, as the owner's file has
+    if not value:
+        raise Refused("credential_empty")
+    if "\n" in value or "\r" in value:
+        raise Refused("credential_multiline")
+    if len(raw) > 4096 or not TOKEN_SHAPE.fullmatch(value):
+        raise Refused("credential_malformed")
+    return value
+
+
+async def check_bot(discord: DiscordClient, expected_id: str, sleep=asyncio.sleep) -> None:
+    """Refuse (wrong_bot) unless the token belongs to bot expected_id: one GET /users/@me, retried only on 429 and
+    other transient errors, a bounded number of times; anything else, or running out of tries, refuses too."""
+    for attempt in range(1, BOT_CHECK_TRIES + 1):
+        try:
+            me = await discord.call("GET", "/users/@me")
+            break
+        except Retryable as exc:
+            if attempt == BOT_CHECK_TRIES:
+                raise Refused("bot_check_unavailable") from None
+            await sleep(min(BOT_CHECK_MAX_WAIT, max(1.0, exc.retry_after or 1.0)))
+        except Permanent:
+            raise Refused("bot_check_rejected") from None
+    if not isinstance(me, dict) or str(me.get("id", "")) != expected_id:
+        raise Refused("wrong_bot")
+
+
+def build_delivery(settings: Settings, connection_factory, environ=os.environ) -> AlertNotifier | None:
+    token = bot_token(settings, environ)  # first: a refused credential exits 2 whatever else is configured
+    channel = settings.alert_discord_channel_id
     if channel and not allowed(settings.bot_recipients, channel):
         log.warning("alert channel not allow-listed: nothing is delivered", extra={"reason": "not_allowlisted"})
         return None
@@ -57,7 +136,12 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
         if delivery is None:
             log.error("alert delivery not configured", extra={"reason": "no_channel_or_token"})
             return 1
+        if settings.alert_discord_bot_id:
+            await check_bot(delivery.discord, settings.alert_discord_bot_id)
         await delivery.run(stop)
+    except Refused as exc:
+        log.error("alert delivery refused to start", extra={"reason": exc.reason})
+        return 2
     finally:
         await db.close()
     return 0
