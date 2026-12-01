@@ -38,6 +38,8 @@ from app.payments.razorpay import (
     webhook_json,
 )
 from app.payments.repository import PaymentRepository
+from app.payments.stripe import ACCOUNT as STRIPE_ACCOUNT
+from app.payments.stripe import SESSION_ID, StaticCountry, StripeClient, StripeError, gateways, minor_units
 from app.public import pricing
 from app.public.exchange_rates import RATE_FRESH_DAYS
 from app.public.service import PublicService, donations_unavailable
@@ -59,6 +61,9 @@ RATE_RULES = {  # per client IP: (bucket, limit, window seconds)
 }
 POLL_COOLDOWN_SECONDS = 5  # at most one Razorpay lookup per order per 5 s, whoever polls
 WEBHOOK_MAX_BYTES = 64 * 1024
+STRIPE_WEBHOOK_MAX_BYTES = 256 * 1024  # migration 0058's cap (Stripe events carry the whole session object)
+STRIPE_COMPLETIONS = ("checkout.session.completed", "checkout.session.async_payment_succeeded")  # as 0058
+GATEWAY_UNAVAILABLE = "This payment method isn't available for you. Please choose another."
 _EVENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")  # \Z: $ would also match before a trailing "\n"
 
 
@@ -91,8 +96,13 @@ class PaymentService:
     def __init__(self, *, public: PublicService, repo: PaymentRepository, accounts: PaymentAccounts,
                  client: RazorpayClient, health: AccountHealth, library: HypersoundLibrary,
                  store: ObjectStore | None, limiter, alerts, now_ms=None, db_shadow: bool = False,
-                 launch_gate=None) -> None:
+                 launch_gate=None, stripe: StripeClient | None = None, countries=None,
+                 frontend_url: str = "") -> None:
         self.public, self.repo, self.accounts, self.client, self.health = public, repo, accounts, client, health
+        # migration 0058: the Stripe client (None: Stripe not configured) and the trusted country resolver (never a
+        # request value; app.payments.stripe.StaticCountry until a geo-IP vendor is chosen)
+        self.stripe, self.countries = stripe, countries or StaticCountry()
+        self.frontend_url = frontend_url.rstrip("/")
         self.alerts = alerts  # app.alerts.Alerts: the shadow comparison's divergence alerts (0053: the definer writes refund alerts)
         self.library, self.store, self.limiter = library, store, limiter
         self._now_ms = now_ms or (lambda: int(time.time() * 1000))
@@ -107,8 +117,14 @@ class PaymentService:
             raise ApiError(429, "Too many requests. Please try again shortly.", "payment_rate_limited")
 
     # ── POST /api/v1/public/streamers/{slug}/donations ──────────────────────
-    async def checkout(self, slug: str, body: CheckoutRequest) -> dict:
+    async def checkout(self, slug: str, body: CheckoutRequest, client_ip: str | None = None) -> dict:
         creator = await self.public.donation_creator(slug)
+        if body.gateway == "stripe":  # migration 0058: routing decides, from a trusted country only
+            if "stripe" not in gateways(await self.countries.country(client_ip)):
+                security_event("payment_rejected", reason="gateway_not_allowed", streamer_slug=creator["streamer_slug"])
+                raise ApiError(403, GATEWAY_UNAVAILABLE, "gateway_unavailable")
+            if self.stripe is None:
+                raise ApiError(503, GATEWAY_UNAVAILABLE, "stripe_not_configured")
         try:
             currency = pricing.normalize_currency(body.currency)
         except pricing.UnsupportedCurrency:
@@ -146,7 +162,8 @@ class PaymentService:
         attachment = await self._attachment(creator, kind, body, amount_inr, name)
 
         settings = await self.repo.payment_settings(creator["id"])
-        account = await self._checkout_account(creator, settings)
+        stripe = body.gateway == "stripe"
+        account = None if stripe else await self._checkout_account(creator, settings)
         if not settings["order_prefix"]:  # never expected since migration 0049; the payout system could not match it
             security_event("payment_on_hold", reason="order_prefix_missing", streamer_slug=creator["streamer_slug"])
             raise ApiError(503, ON_HOLD, "payments_on_hold")
@@ -154,6 +171,11 @@ class PaymentService:
             security_event("payment_on_hold", reason="checkout_not_ready", streamer_slug=creator["streamer_slug"])
             raise ApiError(503, ON_HOLD, "checkout_not_ready")
         order_id = rules.new_order_id(settings["order_prefix"], self._now_ms())
+        if stripe:
+            return await self._stripe_checkout(creator, order_id, amount, currency, {
+                "streamer_id": creator["id"], "order_id": order_id, "donor_name": name, "amount": amount,
+                "currency": currency, "amount_inr": amount_inr, "message": message, **self._attached(attachment),
+                "exchange_rate_inr": rate, "exchange_rate_id": rates.id})
         try:
             order = await self.client.create_order(account, amount=rules.subunits(amount), currency=currency,
                                                    receipt=rules.receipt(order_id))
@@ -167,25 +189,59 @@ class PaymentService:
             if exc.reason == "rejected":
                 raise rules.bad_request("This amount or currency cannot be paid", "razorpay_rejected") from None
             raise ApiError(502, UNAVAILABLE, "razorpay_unavailable") from None
+        token = await self._create_donation(creator, {
+            "streamer_id": creator["id"], "order_id": order_id, "provider_order_id": order.id,
+            "payment_account": account.name, "donor_name": name, "amount": amount, "currency": currency,
+            "amount_inr": amount_inr, "message": message, **self._attached(attachment),
+            "exchange_rate_inr": rate, "exchange_rate_id": rates.id})
+        return {"order_id": order_id, "razorpay_order_id": order.id, "razorpay_key_id": account.key_id,
+                "amount": float(amount), "amount_subunits": order.amount, "currency": currency,
+                "status_token": token}
+
+    @staticmethod
+    def _attached(attachment: dict) -> dict:
+        return {k: attachment.get(k) for k in ("voice_message_url", "hypersound_url", "media_url", "media_type",
+                                               "ai_kind", "ai_prompt", "ai_seconds")}
+
+    async def _create_donation(self, creator: dict, row: dict) -> str:
+        """The pending donation (one insert path for both gateways, so 0053's guard and 0056's rate and timestamp
+        binding apply unchanged); returns the donor's status token."""
         token, token_hash = rules.new_status_token()
         try:
-            await self.repo.create_donation({
-                "streamer_id": creator["id"], "order_id": order_id, "provider_order_id": order.id,
-                "payment_account": account.name, "donor_name": name, "amount": amount, "currency": currency,
-                "amount_inr": amount_inr, "message": message, "voice_message_url": attachment.get("voice_message_url"),
-                "hypersound_url": attachment.get("hypersound_url"), "media_url": attachment.get("media_url"),
-                "media_type": attachment.get("media_type"), "ai_kind": attachment.get("ai_kind"),
-                "ai_prompt": attachment.get("ai_prompt"), "ai_seconds": attachment.get("ai_seconds"),
-                "status_token_hash": token_hash, "exchange_rate_inr": rate, "exchange_rate_id": rates.id})
+            await self.repo.create_donation({**row, "status_token_hash": token_hash})
         except psycopg.Error as exc:
             if exc.sqlstate != INELIGIBLE:
                 raise
             # Became ineligible after the check above (status change, owner transfer): the unpaid order expires.
             security_event("payment_rejected", reason="creator_ineligible", streamer_slug=creator["streamer_slug"])
             raise donations_unavailable() from None
-        return {"order_id": order_id, "razorpay_order_id": order.id, "razorpay_key_id": account.key_id,
-                "amount": float(amount), "amount_subunits": order.amount, "currency": currency,
-                "status_token": token}
+        return token
+
+    async def _stripe_checkout(self, creator: dict, order_id: str, amount: Decimal, currency: str, row: dict) -> dict:
+        """Migration 0058: a hosted Checkout Session bound to our order id, then the pending Stripe donation (its
+        session id in provider_order_id and order_lookup). Only the signed webhook completes it. The return pages carry
+        the order id only, never the status token (the page already holds it)."""
+        try:
+            subunits = minor_units(amount, currency)
+        except ValueError:
+            raise rules.bad_request("This currency cannot be paid with Stripe", "stripe_currency") from None
+        page = f"{self.frontend_url}/{creator['streamer_slug']}?order_id={order_id}"
+        try:
+            session = await self.stripe.create_session(
+                order_id=order_id, amount=subunits, currency=currency,
+                description=f"Donation to {creator.get('streamer_name') or creator['streamer_slug']}"[:200],
+                success_url=f"{page}&payment=stripe", cancel_url=f"{page}&payment=cancelled")
+        except StripeError as exc:
+            log.warning("stripe session failed", extra={"reason": str(exc), "streamer_slug": creator["streamer_slug"]})
+            if exc.reason == "auth":
+                raise ApiError(503, ON_HOLD, "payments_on_hold") from None
+            if exc.reason == "rejected":
+                raise rules.bad_request("This amount or currency cannot be paid", "stripe_rejected") from None
+            raise ApiError(502, UNAVAILABLE, "stripe_unavailable") from None
+        token = await self._create_donation(creator, {
+            **row, "payment_provider": "stripe", "provider_order_id": session.id, "payment_account": STRIPE_ACCOUNT})
+        return {"order_id": order_id, "gateway": "stripe", "checkout_url": session.url, "amount": float(amount),
+                "amount_subunits": session.amount_total, "currency": currency, "status_token": token}
 
     @staticmethod
     def _refuse_offensive(creator: dict, name: str, text: str | None) -> None:
@@ -310,8 +366,8 @@ class PaymentService:
         """Status only (0053): the database first; at most one Razorpay look per order per 5 s decides whether money
         may exist for the order, which only changes what the donor is told, never the donation."""
         row = await self._donation(order_id, token, client_ip)
-        if row["payment_status"] == "success":
-            return self._status(row, None)
+        if row["payment_status"] == "success" or row["payment_provider"] != "razorpay":
+            return self._status(row, None)  # 0058: a Stripe donation has no Razorpay order to look at
         if not await self.limiter.hit_rate_limit(f"order:{order_id}", "payment:poll", 1, POLL_COOLDOWN_SECONDS):
             return self._status(row, None)  # someone looked at Razorpay for this order less than 5 s ago
         account = self.accounts.for_payments(row["account"])
@@ -331,6 +387,8 @@ class PaymentService:
         """Status only (0053): a valid checkout signature says Razorpay's checkout reported success to the browser, so
         the donor is told it is being confirmed; the signed webhook completes it. No Razorpay call, no write."""
         row = await self._donation(order_id, token, client_ip)
+        if row["payment_provider"] != "razorpay":  # 0058: Stripe Checkout has no browser-side confirmation
+            raise rules.bad_request("This order is confirmed by its payment provider", "confirm_not_applicable")
         account = self.accounts.for_payments(row["account"])
         if account is None:
             raise ApiError(503, "Payment verification unavailable", "razorpay_not_configured")
@@ -401,6 +459,41 @@ class PaymentService:
         hint = moderation_hint(facts, self.repo.vaani_creators) if facts else {}
         return {**hint, **({"app_check": check} if check else {})}
 
+    # ── POST /api/v1/webhooks/stripe (migration 0058) ──────────────────────
+    async def stripe_webhook(self, body: bytes, header: str | None, received_at: datetime) -> dict:
+        """Verified by the database's secrets first (503 / 401 as Razorpay's), then the moderation hint, then the
+        receive definer, which re-verifies and binds everything from the signed body."""
+        signed = await self.repo.stripe_signers(body, header)
+        if signed is None:
+            security_event("webhook_rejected", reason="stripe_webhook_secret_missing")
+            raise ApiError(503, "Webhook verification unavailable", "webhook_secret_missing")
+        if not signed["signers"]:
+            security_event("webhook_rejected", reason=f"stripe_{signed['reason'] if header else 'no_signature'}")
+            raise ApiError(401, "Invalid signature", "webhook_bad_signature")
+        try:
+            payload = webhook_json(body)
+        except (ValueError, UnicodeDecodeError):
+            raise ApiError(400, "Malformed payload", "webhook_malformed") from None
+        if not isinstance(payload, dict):
+            raise ApiError(400, "Malformed payload", "webhook_malformed")
+        result = await self.repo.stripe_receive(body, header, received_at, await self._stripe_hint(payload))
+        return self._answer(result)
+
+    async def _stripe_hint(self, payload: dict) -> dict:
+        """For a paid completion of a known, unpaid Stripe donation: the moderation hint (OD-8; the database adds the
+        ban hold and binds everything else). It can only shape moderation, never complete anything."""
+        data = payload.get("data")
+        session = data.get("object") if isinstance(data, dict) else None
+        if payload.get("type") not in STRIPE_COMPLETIONS or not isinstance(session, dict) \
+                or session.get("payment_status") != "paid":
+            return {}
+        sid = session.get("id")
+        row = await self.repo.by_provider_order(sid) if isinstance(sid, str) and SESSION_ID.match(sid) else None
+        if row is None or row["payment_provider"] != "stripe" or row["payment_status"] == "success":
+            return {}
+        facts = await self.repo.moderation_facts(row["id"])
+        return moderation_hint(facts, self.repo.vaani_creators) if facts else {}
+
     @staticmethod
     def _mismatch(row: dict, payment: Payment) -> str | None:
         return rules.payment_mismatch(payment, provider_order_id=row["provider_order_id"], amount=row["amount"],
@@ -412,7 +505,7 @@ class PaymentService:
         code = result["result"]
         if code == "no_secret":  # a secret was removed between the two checks: never 401, Razorpay retries
             raise ApiError(503, "Webhook verification unavailable", "webhook_secret_missing")
-        if code == "bad_signature":
+        if code == "bad_signature":  # e.g. the timestamp went stale, or a secret was retired, between the two checks
             raise ApiError(401, "Invalid signature", "webhook_bad_signature")
         if code == "malformed":
             raise ApiError(400, "Malformed payload", "webhook_malformed")

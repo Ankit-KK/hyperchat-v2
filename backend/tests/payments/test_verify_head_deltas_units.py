@@ -41,7 +41,7 @@ def found(cat, head, version=170000, admins=frozenset()) -> list:
 # ── item 1: the snapshot ──────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_snapshot_was_generated_before_6a_2_11_and_covers_heads_0034_to_0051():
-    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-2.14"
+    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-2.15"
     assert list(FIXTURE["heads"]) == SNAPSHOT_HEADS == list(FIXTURE["behaviour_heads"])
     assert set(FIXTURE["heads"]) <= set(verify.EXPECTED_HEADS)  # a later head is simply not covered
 
@@ -257,7 +257,6 @@ def test_0056_re_pins_the_receive_definer_and_guard_and_adds_the_order_lookup_gu
     assert found(at("0056"), "0056") == []
 
 
-
 FIXTURE_0057 = json.loads((Path(__file__).with_name("verify_head_snapshot_0057.json")).read_text(encoding="utf-8"))
 
 
@@ -274,6 +273,32 @@ def test_0057_re_pins_only_the_receive_definer():
     assert snap["pins"][n] == d["pins"][n] != before["pins"][n]
     assert {**snap, "pins": {**snap["pins"], n: before["pins"][n]}} == before  # nothing else moved
     assert found(at("0057"), "0057") == []
+
+
+FIXTURE_0058 = json.loads((Path(__file__).with_name("verify_head_snapshot_0058.json")).read_text(encoding="utf-8"))
+
+
+def test_0058_adds_the_stripe_objects_and_changes_no_earlier_head():
+    """Head 0058 (Stripe): the owner-only secrets table, its audit trigger, the Stripe signer and receive definers;
+    pinned by the 0058 fixture (generated from this verifier). No earlier function, pin, trigger or relation moves,
+    and every earlier head's fixture above stays byte-identical."""
+    snap = snapshot.canonical(after_fields("0058"))
+    assert list(FIXTURE_0058["heads"]) == ["0058"] and snapshot.digest(snap) == FIXTURE_0058["heads"]["0058"]
+    assert snap == FIXTURE_0058["snapshots"][FIXTURE_0058["heads"]["0058"]]
+    assert snapshot.behaviour(i10_problems, snap, "0058") == FIXTURE_0058["behaviours"][
+        FIXTURE_0058["behaviour_heads"]["0058"]]
+    before, d = snapshot.canonical(after_fields("0057")), verify.HEAD_DELTAS["0058"]
+    assert {k: v for k, v in snap["functions"].items() if k in before["functions"]} == before["functions"]
+    assert {k: v for k, v in snap["pins"].items() if k in before["pins"]} == before["pins"]  # no body re-pinned
+    assert set(snap["functions"]) - set(before["functions"]) == set(d["functions"])
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        "stripe_webhook_secrets.stripe_webhook_secrets_audit",
+        "stripe_webhook_secrets.stripe_webhook_secrets_audit_truncate"}
+    assert set(snap["no_data_relations"]) - set(before["no_data_relations"]) == {"stripe_webhook_secrets"}
+    assert set(snap["definers"]) - set(before["definers"]) == {"stripe_webhook_signer", "stripe_webhook_receive"}
+    assert snap["roles"] == before["roles"]
+    assert found(at("0058"), "0058") == []
+
 
 # ── fixture heads ─────────────────────────────────────────────────────────────────────────────────────────────────
 

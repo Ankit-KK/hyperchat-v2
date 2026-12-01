@@ -226,6 +226,28 @@ class Settings(BaseSettings):
     razorpay_primary_key_secret: SecretStr | None = None
     razorpay_primary_webhook_secret: SecretStr | None = None
 
+    # ── Stripe (migration 0058, app.payments.stripe): Checkout for donors outside India; off until the key is
+    #    set. Startup refuses a live key (sk_live_ / rk_live_) outside production and a test key in production. The
+    #    webhook secret is NOT here: it lives only in the database (stripe_webhook_secrets, owner only).
+    stripe_secret_key: SecretStr | None = None
+    # The trusted donor country until a geo-IP vendor is chosen: one fixed ISO 3166 alpha-2 code for every request,
+    # for DEV testing only (refused in production). Unset = unknown = Stripe is never offered. Never a request value.
+    payment_static_country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+
+    @model_validator(mode="after")
+    def _refuse_stripe_keys_of_the_wrong_mode(self) -> "Settings":
+        """As Razorpay's: live keys only in production, test keys never there; a fixed country never in production
+        (it would route every donor, Indian ones included, as that country). Variable names only, never values."""
+        from app.payments.stripe import key_mode
+        key = _secret_value(self.stripe_secret_key)
+        expected = "live" if self.app_env == "production" else "test"
+        if key and key_mode(key) != expected:
+            raise ValueError(f"Refusing to start: HYPERCHAT_STRIPE_SECRET_KEY must be a {expected}-mode Stripe "
+                             "secret or restricted key here")
+        if self.payment_static_country and self.app_env == "production":
+            raise ValueError("Refusing to start: HYPERCHAT_PAYMENT_STATIC_COUNTRY is for DEV and test only")
+        return self
+
     # ── Didit identity verification (KYC PR3, app.kyc). Creator OWNERS verify their identity; starting one is
     #    unavailable (503) until the API key and workflow id are set. The webhook secret is NOT here: it lives only in
     #    the database (public.kyc_provider_config, unreadable by the API's role), which verifies every webhook itself.

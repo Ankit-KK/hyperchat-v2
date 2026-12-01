@@ -51,6 +51,7 @@ EXPECTED_TABLES = {
     "payment_webhook_secrets", "payment_security_events",  # 0052
     "payment_recovery_events",  # 0053
     "payment_monitor_runs",  # 0054
+    "stripe_webhook_secrets",  # 0058
 }
 
 
@@ -771,7 +772,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 *TABLES_54, *(f.replace("public.", "").replace(", ", ",") for f in FUNCTIONS_54),
                 # 0056 (order_lookup redirect): app loses UPDATE and worker loses all its order_lookup grants;
                 # app keeps SELECT/INSERT/DELETE and readonly SELECT; test_0056 pins them
-                "order_lookup")
+                "order_lookup",
+                # 0058 (Stripe): the signer and receive definer EXECUTE for app (0058 self-check, HEAD_DELTAS)
+                "stripe_webhook_signer(bytea,text)",
+                "stripe_webhook_receive(bytea,text,timestamp with time zone,jsonb)")
     with_guards = {p for p in _api_role_privileges() if p[1] not in evidence}
     at_head = _api_role_privileges()  # each exclusion names a real head privilege (not a typo that hides nothing)
     assert ("hyperchat_lifecycle", "onboarding_issue_invite(uuid,text,integer,uuid,boolean)", "EXECUTE") in at_head
@@ -798,6 +802,8 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     assert ("hyperchat_app", "razorpay_webhook_receive(bytea,text,text,timestamp with time zone,jsonb)",
             "EXECUTE") in at_head
     assert ("hyperchat_payrecovery", "payment_recover_captured(text,jsonb,text,text,text)", "EXECUTE") in at_head
+    assert ("hyperchat_app", "stripe_webhook_signer(bytea,text)", "EXECUTE") in at_head
+    assert ("hyperchat_app", "stripe_webhook_receive(bytea,text,timestamp with time zone,jsonb)", "EXECUTE") in at_head
     assert ("hyperchat_app", "realtime_emit(uuid,text,uuid,jsonb)", "EXECUTE") in at_head
     assert ("hyperchat_alertdelivery", "system_alert_claim(integer,double precision)", "EXECUTE") in at_head
     for priv in ("SELECT", "INSERT", "DELETE"):  # 0056: order_lookup re-scoped; worker and UPDATE are gone
@@ -4182,6 +4188,7 @@ def test_0053_the_upgrade_refuses_a_nan_amount_changing_nothing(head53):
 # current_user, so a definer is trusted by construction; this inventory makes any new one a deliberate change).
 DONATION_DEFINERS_53 = {
     "razorpay_webhook_receive": "completion", "payment_recover_captured": "completion",
+    "stripe_webhook_receive": "completion",  # 0058: the Stripe receive definer
     # existing ones: the credit backfill (credit columns only) and the PAY-15 accounting functions (updated_at only)
     "donations_credit_backfill": "other", "donation_accounting_apply": "other", "donation_accounting_core": "other",
     "payment_accounting_reconcile": "other", "payment_accounting_keep": "other",
@@ -4192,10 +4199,10 @@ DONATION_DEFINERS_53 = {
 
 def test_0053_inventory_of_definers_that_write_donations(head53):
     """Every SECURITY DEFINER function in public that INSERTs, UPDATEs or DELETEs public.donations is in the pinned
-    inventory; only the named completion definers (0053 COMPLETION_DEFINERS) set payment_status, provider_payment_id
-    or status_token_hash; no definer deletes a donation or inserts one."""
+    inventory; only the named completion definers (COMPLETION_DEFINERS: 0053's, extended by 0058) set payment_status,
+    provider_payment_id or status_token_hash; no definer deletes a donation or inserts one."""
     import importlib.util
-    (path,) = (DATABASE / "migrations" / "versions").glob("0053_*.py")
+    (path,) = (DATABASE / "migrations" / "versions").glob("0058_*.py")
     spec = importlib.util.spec_from_file_location("_m0053i", path)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -4474,6 +4481,68 @@ def test_0057_every_outcome_the_definers_write_is_accepted_by_its_check(monkeypa
         assert _refused_by_checks57(conn, "payment_recovery_events", ("result", "refusal"), rows) == []
 
 
+def test_0058_every_outcome_the_stripe_definer_writes_is_accepted_by_its_check(monkeypatch):
+    """0057's class guard, extended to 0058's stripe_webhook_receive (read from its live source): every v_outcome /
+    v_result literal, plus the mismatch codes it copies from v_check, is accepted by payment_webhook_events' live
+    outcome CHECK, so no signed Stripe event can roll back its own record. 0058 adds no outcome value."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    command.upgrade(_cfg(), "head")
+    with _owner() as conn:
+        (src,) = conn.execute("SELECT prosrc FROM pg_proc WHERE oid = 'public.stripe_webhook_receive(bytea, text, "
+                              "timestamp with time zone, jsonb)'::regprocedure").fetchone()
+        checks = _assigned_literals57(src, "v_check")
+        outcomes = (_assigned_literals57(src, "v_outcome") | _assigned_literals57(src, "v_result")
+                    | (checks - {"captured", "failed"}))
+        assert outcomes == {"completed", "failed", "already_paid", "already_failed", "ignored", "no_order",
+                            "unknown_order", "account_mismatch", "payment_mismatch", "amount_mismatch",
+                            "currency_mismatch"}  # the inventory: any change is reviewed here
+        assert _refused_by_checks57(conn, "payment_webhook_events", ("outcome",),
+                                    [(o,) for o in sorted(outcomes)]) == []
+
+
+@pytest.mark.parametrize("evidence", ["secret", "donation", "event"])
+def test_0058_downgrade_refuses_while_stripe_evidence_exists(monkeypatch, evidence):
+    """0058's downgrade stops, changing nothing, while a Stripe webhook secret, a Stripe donation or a signed Stripe
+    webhook event exists (the CHECKs it would restore have no room for them). Head-agnostic: later heads are stepped
+    down first; once the evidence is gone the round trip works."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0058")
+    assert _version() == "0058"
+    did, order, _ = _pending53(f"st58{evidence}")
+    with _owner() as conn:
+        conn.execute("SELECT set_config('hyperchat.operator', 'migtest58', false)")
+        if evidence == "secret":
+            conn.execute("INSERT INTO public.stripe_webhook_secrets (account, slot, secret, environment, created_by) "
+                         "VALUES ('stripe', 'current', %s, 'test', 'migtest58')", ("wh" + "sec_" + "TESTONLY" * 3,))
+        elif evidence == "donation":
+            conn.execute("DELETE FROM public.order_lookup WHERE donation_id = %s", (did,))
+            conn.execute("UPDATE public.donations SET payment_provider = 'stripe', payment_account = 'stripe', "
+                         "provider_order_id = 'cs_test_MIG58' WHERE id = %s", (did,))
+        else:
+            conn.execute("INSERT INTO public.payment_webhook_events (provider, event_id, event_type, account, outcome, "
+                         "received_at, body_sha256, signed_account) VALUES ('stripe', 'evt_MIG58', "
+                         "'checkout.session.expired', 'stripe', 'ignored', now(), sha256('mig58'), 'stripe')")
+    try:
+        with pytest.raises(Exception, match="downgrade of 0058 stopped"):
+            command.downgrade(cfg, "0057")
+        assert _version() == "0058"  # refused, nothing changed
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("SELECT set_config('hyperchat.operator', 'migtest58', true)")
+            conn.execute("DELETE FROM public.stripe_webhook_secrets")
+            conn.execute("ALTER TABLE public.payment_webhook_events DISABLE TRIGGER payment_webhook_events_guard")
+            conn.execute("DELETE FROM public.payment_webhook_events WHERE event_id = 'evt_MIG58'")
+            conn.execute("ALTER TABLE public.payment_webhook_events ENABLE TRIGGER payment_webhook_events_guard")
+            conn.execute("DELETE FROM public.order_lookup WHERE donation_id = %s", (did,))
+            conn.execute("DELETE FROM public.donations WHERE id = %s", (did,))
+    command.downgrade(cfg, "0057")
+    assert _version() == "0057"
+    command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
 def test_0057_order_mismatch_and_not_a_v2_checkout_are_recorded_and_block_the_downgrade(head53):
     """A redirected capture is recorded as order_mismatch (the receive definer no longer aborts), and a recovery of a
     donation that is not a V2 checkout writes its audited not_a_v2_checkout refusal (it raised check_violation before
@@ -4495,9 +4564,11 @@ def test_0057_order_mismatch_and_not_a_v2_checkout_are_recorded_and_block_the_do
     assert _count53("SELECT count(*) FROM public.payment_recovery_events WHERE order_id = %s AND "
                     "refusal = 'not_a_v2_checkout'", order_c) == 1 and _d53(order_c)[0] == "pending"
     cfg = _cfg()
+    command.downgrade(cfg, "0057")  # the later heads first (0058 holds no Stripe row here), so 0057's refusal is tested
+    assert _version() == "0057"
     with pytest.raises(Exception, match="downgrade of 0057 stopped"):
         command.downgrade(cfg, "0056")
-    assert _version() == HEAD
+    assert _version() == "0057"  # refused, nothing changed
     _clean53()
 
     def state():

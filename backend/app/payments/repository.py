@@ -30,7 +30,7 @@ V2_PROVENANCE = "d.legacy_source_table IS NULL AND d.payment_account IS NOT NULL
 LEGACY_PROVENANCE = "d.legacy_source_table IS NOT NULL AND d.payment_account IS NULL"
 
 _DONATION = """d.id::text AS id, d.order_id, d.provider_order_id, d.amount, d.currency::text AS currency,
-    d.payment_status, d.status_token_hash, d.provider_payment_id,
+    d.payment_status, d.status_token_hash, d.provider_payment_id, d.payment_provider,
     COALESCE(d.payment_account, s.razorpay_account) AS account, s.streamer_slug,
     d.legacy_source_table IS NOT NULL AS imported, d.created_at, d.moderation_status"""
 
@@ -80,14 +80,17 @@ class PaymentRepository:
         """, {"sid": streamer_id, "status": status, "message": HEALTH_MESSAGES[status], "hold": status != "ok"})
 
     async def create_donation(self, row: dict) -> str:
-        """The pending donation and its order_lookup row, together or not at all."""
+        """The pending donation and its order_lookup row, together or not at all. order_lookup maps the provider's order
+        (a Razorpay order or, migration 0058, a Stripe Checkout Session) to the donation: insert-only for the API
+        (0056), it is how both receive definers find the donation."""
+        row = {"payment_provider": "razorpay", **row}
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("""
                 INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id,
                     payment_account, donor_name, amount, currency, amount_inr, message, payment_status,
                     moderation_status, voice_message_url, hypersound_url, media_url, media_type,
                     ai_kind, ai_prompt, ai_seconds, status_token_hash, exchange_rate_inr, exchange_rate_id)
-                VALUES (%(streamer_id)s, %(order_id)s, 'razorpay', %(provider_order_id)s, %(payment_account)s,
+                VALUES (%(streamer_id)s, %(order_id)s, %(payment_provider)s, %(provider_order_id)s, %(payment_account)s,
                     %(donor_name)s, %(amount)s, %(currency)s, %(amount_inr)s, %(message)s, 'pending', 'pending',
                     %(voice_message_url)s, %(hypersound_url)s, %(media_url)s, %(media_type)s,
                     %(ai_kind)s, %(ai_prompt)s, %(ai_seconds)s, %(status_token_hash)s, %(exchange_rate_inr)s,
@@ -124,7 +127,9 @@ class PaymentRepository:
         and the counts of everything NOT examined, in one read-only snapshot. V2 means created by the checkout
         API: payment_account set (create_donation always writes it) AND no legacy_source_table (the ETL writes
         that and never payment_account). A row matching neither or both is ambiguous: never eligible, counted."""
-        v2, legacy = V2_PROVENANCE, LEGACY_PROVENANCE
+        # Razorpay orders only: a Stripe donation (0058) has no Razorpay order to look up; it is counted apart
+        v2, legacy = f"{V2_PROVENANCE} AND d.payment_provider = 'razorpay'", LEGACY_PROVENANCE
+        stripe = f"{V2_PROVENANCE} AND d.payment_provider = 'stripe'"
         window = ("d.created_at <= now() - make_interval(secs => %(min)s) "
                   "AND d.created_at >= now() - make_interval(secs => %(max)s)")
         params = {"min": min_age_seconds, "max": max_age_seconds, "limit": limit}
@@ -142,7 +147,8 @@ class PaymentRepository:
                        count(*) FILTER (WHERE {v2} AND d.created_at > now() - make_interval(secs => %(min)s)) AS too_recent,
                        count(*) FILTER (WHERE {v2} AND d.created_at < now() - make_interval(secs => %(max)s)) AS too_old,
                        count(*) FILTER (WHERE {legacy}) AS legacy_excluded,
-                       count(*) FILTER (WHERE NOT ({v2}) AND NOT ({legacy})) AS ambiguous_provenance
+                       count(*) FILTER (WHERE {stripe}) AS stripe_excluded,
+                       count(*) FILTER (WHERE NOT ({v2}) AND NOT ({legacy}) AND NOT ({stripe})) AS ambiguous_provenance
                 FROM public.donations d WHERE d.payment_status IN ('pending', 'failed')
             """, params)
             counts = await cur.fetchone()
@@ -179,9 +185,22 @@ class PaymentRepository:
                       moderation: dict) -> dict:
         """One signed webhook through public.razorpay_webhook_receive and its follow-ups, in one transaction. A capture
         nothing can be credited for gets its refund alert from the definer itself (once per payment id)."""
+        return await self._receive("SELECT public.razorpay_webhook_receive(%s, %s, %s, %s, %s) AS r",
+                                   (body, signature, event_id, received_at, Jsonb(moderation)))
+
+    async def stripe_signers(self, body: bytes, header: str | None) -> dict | None:
+        """Migration 0058's signer over one raw Stripe webhook: {"signers": [...], "reason"}; None: no secret is
+        configured (the route answers 503, never 401)."""
+        return (await self._one("SELECT public.stripe_webhook_signer(%s, %s) AS s", (body, header)))["s"]
+
+    async def stripe_receive(self, body: bytes, header: str | None, received_at: datetime, moderation: dict) -> dict:
+        """One signed Stripe webhook through public.stripe_webhook_receive and the same follow-ups as Razorpay's."""
+        return await self._receive("SELECT public.stripe_webhook_receive(%s, %s, %s, %s) AS r",
+                                   (body, header, received_at, Jsonb(moderation)))
+
+    async def _receive(self, sql: str, params: tuple) -> dict:
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute("SELECT public.razorpay_webhook_receive(%s, %s, %s, %s, %s) AS r",
-                              (body, signature, event_id, received_at, Jsonb(moderation)))
+            await cur.execute(sql, params)
             result = (await cur.fetchone())["r"]
             donation_id, streamer_id = result.get("donation_id"), result.get("streamer_id")
             if result["result"] == "completed":

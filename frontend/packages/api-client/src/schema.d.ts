@@ -2273,6 +2273,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/webhooks/stripe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stripe Webhook
+         * @description Migration 0058, as the Razorpay webhook: server to server, the raw body capped, then verified inside
+         *     PostgreSQL (Stripe-Signature) before anything is parsed or written.
+         */
+        post: operations["stripe_webhook_api_v1_webhooks_stripe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/webhooks/telegram": {
         parameters: {
             query?: never;
@@ -2589,6 +2610,12 @@ export interface components {
              * @default INR
              */
             currency: string;
+            /**
+             * Gateway
+             * @default razorpay
+             * @enum {string}
+             */
+            gateway: "razorpay" | "stripe";
             /** Hypersound Url */
             hypersound_url?: string | null;
             /** Media Url */
@@ -7680,6 +7707,26 @@ export interface operations {
         };
     };
     razorpay_webhook_api_v1_webhooks_razorpay_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    stripe_webhook_api_v1_webhooks_stripe_post: {
         parameters: {
             query?: never;
             header?: never;

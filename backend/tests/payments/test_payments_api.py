@@ -116,7 +116,7 @@ class FakePaymentRepo:
             "amount": row["amount"], "currency": row["currency"], "payment_status": "pending",
             "status_token_hash": row["status_token_hash"], "provider_payment_id": None,
             "account": row["payment_account"], "streamer_slug": "creator-a", "created_at": datetime.now(UTC),
-            "moderation_status": "pending"}
+            "moderation_status": "pending", "payment_provider": row.get("payment_provider", "razorpay")}
         return self.rows[row["order_id"]]["id"]
 
     async def by_order_id(self, order_id):
