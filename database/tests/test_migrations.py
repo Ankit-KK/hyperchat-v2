@@ -4246,22 +4246,37 @@ def test_0055_runtime_role_cannot_flip_moderation_status_without_its_audit_row(h
 
 
 # ── 0056: order_lookup redirect (Strix finding 5): the rate guard, the order_lookup lock-down ──
-def _rate_row56(usd="83.000000", days_old=0) -> int:
-    """An exchange_rates row (owner), rate_date `days_old` days back; returns its id. usd is the INR-per-USD rate."""
+DAY56 = "2001-06-01"  # the synthetic donations' day: rate rows are ECB-dated before 2002, like every test rate row
+
+
+def _rate_row56(usd="83.000000", on=DAY56) -> int:
+    """A synthetic exchange_rates row (owner), dated `on` (before 2002, fetched then too, so it can never look like
+    a fresh fetch to another suite, and the owner sweep `rate_date < '2002-01-01'` removes it); returns its id."""
     with _owner() as conn:
         return conn.execute(
-            "INSERT INTO public.exchange_rates (rate_date, source, usd, eur, gbp, aed, aud, cad, php) VALUES "
-            "(current_date - %s, 'owner_override', %s, 90, 105, 22.6, 55, 61, 1.5) RETURNING id",
-            (days_old, Decimal(usd))).fetchone()[0]
+            "INSERT INTO public.exchange_rates (fetched_at, rate_date, source, usd, eur, gbp, aed, aud, cad, php) "
+            "VALUES (%s::date, %s::date, 'owner_override', %s, 90, 105, 22.6, 55, 61, 1.5) RETURNING id",
+            (on, on, Decimal(usd))).fetchone()[0]
+
+
+def _clean56() -> None:
+    """Owner: remove everything the 0056 rate test writes, in FK order (donations reference exchange_rates): its
+    pending, never-credited donations, its creator, then the synthetic rate rows. The database is left as it was."""
+    with _owner() as conn, conn.transaction():
+        conn.execute("DELETE FROM public.donations WHERE streamer_id IN "
+                     "(SELECT id FROM public.streamers WHERE streamer_slug = 'migtest56')")
+        conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest56'")
+        conn.execute("DELETE FROM public.exchange_rates WHERE rate_date < '2002-01-01'")
 
 
 def _ins56(conn, sid, n, **over):
-    """Attempt a pending donation INSERT as the connection's role (the 0056 rate guard fires here)."""
+    """Attempt a pending donation INSERT as the connection's role (the 0056 rate guard fires here); it is dated
+    DAY56 so the synthetic rate rows' freshness is judged against it."""
     cols = {"streamer_id": sid, "order_id": f"migtest56-{n}", "payment_provider": "razorpay",
             "provider_order_id": f"order_MIG56{n}", "payment_account": "primary", "donor_name": "D56",
             "amount": Decimal("100.00"), "currency": "INR", "amount_inr": Decimal("100.00"),
             "payment_status": "pending", "moderation_status": "pending", "status_token_hash": "c" * 64,
-            "exchange_rate_inr": None, "exchange_rate_id": None}
+            "exchange_rate_inr": None, "exchange_rate_id": None, "created_at": f"{DAY56} 12:00:00+00"}
     cols.update(over)
     conn.execute(f"INSERT INTO public.donations ({', '.join(cols)}) "
                  f"VALUES ({', '.join('%(' + k + ')s' for k in cols)})", cols)
@@ -4281,27 +4296,37 @@ def test_0056_rate_fresh_days_matches_the_checkout_constant():
 def test_0056_runtime_insert_binds_amount_inr_to_a_fresh_fetched_rate(head53):
     """A runtime role may not forge amount_inr: INR credits its own amount; a non-INR donation needs a fetched
     exchange_rates row whose rate for the currency equals exchange_rate_inr and is at most 7 days old."""
-    sid = _creator53("migtest56")
-    fresh, stale = _rate_row56(days_old=0), _rate_row56(days_old=8)
-    with _as("hyperchat_app") as conn:
-        conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
-        refused = [
-            dict(n="inr-bad", currency="INR", amount=Decimal("100.00"), amount_inr=Decimal("50.00")),  # INR != amount
-            dict(n="usd-noid", currency="USD", amount_inr=Decimal("8300.00")),                          # no rate id
-            dict(n="usd-forged", currency="USD", exchange_rate_inr=Decimal("1000.000000"),              # forged rate
-                 exchange_rate_id=fresh, amount_inr=Decimal("100000.00")),
-            dict(n="usd-stale", currency="USD", exchange_rate_inr=Decimal("83.000000"),                 # stale row
-                 exchange_rate_id=stale, amount_inr=Decimal("8300.00")),
-        ]
-        for over in refused:
-            with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction(force_rollback=True):
-                _ins56(conn, sid, **over)
-        # the legitimate cases pass: INR 1:1, and a correct fresh non-INR rate
-        _ins56(conn, sid, n="inr-ok", currency="INR", amount=Decimal("100.00"), amount_inr=Decimal("100.00"))
-        _ins56(conn, sid, n="usd-ok", currency="USD", exchange_rate_inr=Decimal("83.000000"),
-               exchange_rate_id=fresh, amount_inr=Decimal("8300.00"))
-    with _owner() as conn:
-        assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s", (sid,)).fetchone()[0] == 2
+    _clean56()  # nothing left over from an interrupted run
+    try:
+        sid = _creator53("migtest56")
+        fresh, stale = _rate_row56(on=DAY56), _rate_row56(on="2001-05-24")  # stale: 8 days before the donation
+        with _as("hyperchat_app") as conn:
+            conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
+            refused = [
+                dict(n="inr-bad", currency="INR", amount=Decimal("100.00"), amount_inr=Decimal("50.00")),  # INR !=
+                dict(n="usd-noid", currency="USD", amount_inr=Decimal("8300.00")),                         # no rate id
+                dict(n="usd-forged", currency="USD", exchange_rate_inr=Decimal("1000.000000"),             # forged
+                     exchange_rate_id=fresh, amount_inr=Decimal("100000.00")),
+                dict(n="usd-stale", currency="USD", exchange_rate_inr=Decimal("83.000000"),                # stale row
+                     exchange_rate_id=stale, amount_inr=Decimal("8300.00")),
+            ]
+            for over in refused:
+                with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction(force_rollback=True):
+                    _ins56(conn, sid, **over)
+            # the legitimate cases pass: INR 1:1, and a correct fresh non-INR rate
+            _ins56(conn, sid, n="inr-ok", currency="INR", amount=Decimal("100.00"), amount_inr=Decimal("100.00"))
+            _ins56(conn, sid, n="usd-ok", currency="USD", exchange_rate_inr=Decimal("83.000000"),
+                   exchange_rate_id=fresh, amount_inr=Decimal("8300.00"))
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s",
+                                (sid,)).fetchone()[0] == 2
+    finally:
+        _clean56()
+    with _owner() as conn:  # the shared scratch database is exactly as it was (later suites need it so)
+        assert conn.execute("SELECT (SELECT count(*) FROM public.streamers WHERE streamer_slug = 'migtest56') + "
+                            "(SELECT count(*) FROM public.donations WHERE order_id LIKE 'migtest56%%') + "
+                            "(SELECT count(*) FROM public.exchange_rates WHERE rate_date < '2002-01-01')"
+                            ).fetchone()[0] == 0
 
 
 def test_0056_order_lookup_is_locked_down_but_retention_still_works(head53):
