@@ -18,6 +18,8 @@ class CheckoutRequest(BaseModel):
     # migration 0047: an AI sound effect or AI music inside the HyperSound option, with the donor's prompt
     ai_kind: Literal["sfx", "music"] | None = None
     ai_prompt: str | None = Field(default=None, max_length=5000)  # sanitised; at most 500 characters after that
+    # migration 0058: which gateway the donor picked; routing (app.payments.stripe.gateways) decides if it is allowed
+    gateway: Literal["razorpay", "stripe"] = "razorpay"
 
 
 class ConfirmRequest(BaseModel):

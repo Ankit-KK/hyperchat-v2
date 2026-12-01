@@ -51,6 +51,7 @@ EXPECTED_TABLES = {
     "payment_webhook_secrets", "payment_security_events",  # 0052
     "payment_recovery_events",  # 0053
     "payment_monitor_runs",  # 0054
+    "stripe_webhook_secrets",  # 0058
 }
 
 
@@ -771,7 +772,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 *TABLES_54, *(f.replace("public.", "").replace(", ", ",") for f in FUNCTIONS_54),
                 # 0056 (order_lookup redirect): app loses UPDATE and worker loses all its order_lookup grants;
                 # app keeps SELECT/INSERT/DELETE and readonly SELECT; test_0056 pins them
-                "order_lookup")
+                "order_lookup",
+                # 0058 (Stripe): the signer and receive definer EXECUTE for app (0058 self-check, HEAD_DELTAS)
+                "stripe_webhook_signer(bytea,text)",
+                "stripe_webhook_receive(bytea,text,timestamp with time zone,jsonb)")
     with_guards = {p for p in _api_role_privileges() if p[1] not in evidence}
     at_head = _api_role_privileges()  # each exclusion names a real head privilege (not a typo that hides nothing)
     assert ("hyperchat_lifecycle", "onboarding_issue_invite(uuid,text,integer,uuid,boolean)", "EXECUTE") in at_head
@@ -798,6 +802,8 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     assert ("hyperchat_app", "razorpay_webhook_receive(bytea,text,text,timestamp with time zone,jsonb)",
             "EXECUTE") in at_head
     assert ("hyperchat_payrecovery", "payment_recover_captured(text,jsonb,text,text,text)", "EXECUTE") in at_head
+    assert ("hyperchat_app", "stripe_webhook_signer(bytea,text)", "EXECUTE") in at_head
+    assert ("hyperchat_app", "stripe_webhook_receive(bytea,text,timestamp with time zone,jsonb)", "EXECUTE") in at_head
     assert ("hyperchat_app", "realtime_emit(uuid,text,uuid,jsonb)", "EXECUTE") in at_head
     assert ("hyperchat_alertdelivery", "system_alert_claim(integer,double precision)", "EXECUTE") in at_head
     for priv in ("SELECT", "INSERT", "DELETE"):  # 0056: order_lookup re-scoped; worker and UPDATE are gone
@@ -4182,6 +4188,7 @@ def test_0053_the_upgrade_refuses_a_nan_amount_changing_nothing(head53):
 # current_user, so a definer is trusted by construction; this inventory makes any new one a deliberate change).
 DONATION_DEFINERS_53 = {
     "razorpay_webhook_receive": "completion", "payment_recover_captured": "completion",
+    "stripe_webhook_receive": "completion",  # 0058: the Stripe receive definer
     # existing ones: the credit backfill (credit columns only) and the PAY-15 accounting functions (updated_at only)
     "donations_credit_backfill": "other", "donation_accounting_apply": "other", "donation_accounting_core": "other",
     "payment_accounting_reconcile": "other", "payment_accounting_keep": "other",
@@ -4192,10 +4199,10 @@ DONATION_DEFINERS_53 = {
 
 def test_0053_inventory_of_definers_that_write_donations(head53):
     """Every SECURITY DEFINER function in public that INSERTs, UPDATEs or DELETEs public.donations is in the pinned
-    inventory; only the named completion definers (0053 COMPLETION_DEFINERS) set payment_status, provider_payment_id
-    or status_token_hash; no definer deletes a donation or inserts one."""
+    inventory; only the named completion definers (COMPLETION_DEFINERS: 0053's, extended by 0058) set payment_status,
+    provider_payment_id or status_token_hash; no definer deletes a donation or inserts one."""
     import importlib.util
-    (path,) = (DATABASE / "migrations" / "versions").glob("0053_*.py")
+    (path,) = (DATABASE / "migrations" / "versions").glob("0058_*.py")
     spec = importlib.util.spec_from_file_location("_m0053i", path)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)

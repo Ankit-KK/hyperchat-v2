@@ -38,6 +38,7 @@ LOCAL = "SELECT provider_order_id, payment_status FROM public.donations WHERE pr
 PENDING = """SELECT provider_order_id, payment_account FROM public.donations
     WHERE payment_status IN ('pending', 'failed') AND legacy_source_table IS NULL AND payment_account IS NOT NULL
       AND provider_order_id IS NOT NULL
+      AND payment_account = ANY(%(accounts)s)  -- Razorpay orders only (a Stripe donation's account is 'stripe', 0058)
       AND created_at <= now() - make_interval(secs => %(threshold)s)
       AND created_at >= now() - make_interval(secs => %(lookback)s)
     ORDER BY created_at, id LIMIT %(limit)s"""
@@ -87,7 +88,7 @@ class Monitor:
                 if order_id not in paid and await self._alert(cur, order_id, payment_id, name):
                     summary["alerted"] += 1
             await cur.execute(PENDING, {"threshold": THRESHOLD_SECONDS, "lookback": LOOKBACK_SECONDS,
-                                        "limit": MAX_ORDER_LOOKUPS})
+                                        "limit": MAX_ORDER_LOOKUPS, "accounts": list(RAZORPAY_ACCOUNTS)})
             pending = [(o, a) for o, a in await cur.fetchall() if o not in {x for x, _ in captured.values()}]
         for order_id, name in pending:  # orders the list did not show captured: asked one by one
             account = self.accounts.for_payments(name)

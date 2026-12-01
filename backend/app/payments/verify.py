@@ -33,7 +33,7 @@ from psycopg.rows import dict_row
 from app.payments import accounting, figures
 from app.public.pricing import EXCHANGE_RATES_TO_INR
 
-VERIFIER_VERSION = "6a-2.14"
+VERIFIER_VERSION = "6a-2.15"
 EXPECTED_HEAD = "0034"  # the base the I10 pins below describe; EXPECTED_HEADS is derived from HEAD_DELTAS
 MIN_SERVER = 150000
 READONLY_ROLE = "hyperchat_readonly"
@@ -1518,6 +1518,33 @@ HEAD_DELTAS = {
                                                    "p_received_at timestamp with time zone, p_moderation jsonb",
                                                    "jsonb", "plpgsql", _SPT_ONLY)},
         pins={"razorpay_webhook_receive": "65f7731225e6eddd8c432bd9a7d1679b"},
+    ),
+    "0058": _delta(
+        "Stripe payments (owner 2026-12-01): the owner-only stripe_webhook_secrets and its audit trigger, the Stripe "
+        "signer and the Stripe receive definer (the second completion definer for the API; EXECUTE app only). "
+        "Provider-aware CHECKs on donations and payment_webhook_events (no trigger, no grant change on a scoped "
+        "table). No earlier pin changes: razorpay_webhook_receive, payment_recover_captured and the donations guard "
+        "are unchanged; kyc_hmac_sha256 is already adopted (0052).",
+        functions={"stripe_webhook_signer": _fn("p_raw bytea, p_header text", "jsonb", "plpgsql", _SPT_ONLY),
+                   "stripe_webhook_receive": _fn("p_raw bytea, p_header text, p_received_at timestamp with time "
+                                                 "zone, p_moderation jsonb", "jsonb", "plpgsql", _SPT_ONLY),
+                   "stripe_webhook_secrets_audit": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        # md5(prosrc), derived from the rendered body text as the 0052-0056 pins (backend/.pins57.py is not kept)
+        pins={"stripe_webhook_signer": "7f07c71ef76ceb9c6bd8d45581750467",
+              "stripe_webhook_receive": "f77ca654632a5bb59546123ccc5a9193",
+              "stripe_webhook_secrets_audit": "8289418c64224b89761f6d464290a431"},
+        triggers={("stripe_webhook_secrets", "stripe_webhook_secrets_audit"):
+                  ("stripe_webhook_secrets_audit", "AFTER", "ROW", frozenset({"INSERT", "UPDATE", "DELETE"})),
+                  ("stripe_webhook_secrets", "stripe_webhook_secrets_audit_truncate"):
+                  ("stripe_webhook_secrets_audit", "AFTER", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset({"stripe_webhook_signer", "stripe_webhook_receive"}),
+        fn_acls={"stripe_webhook_signer": frozenset({"hyperchat_app"}),
+                 "stripe_webhook_receive": frozenset({"hyperchat_app"}),
+                 "stripe_webhook_secrets_audit": frozenset()},
+        # catalog only: the verifier runs as readonly, which may never read a secret (0052's precedent)
+        relations={"stripe_webhook_secrets": {"data": False}},
+        table_acls={"stripe_webhook_secrets": OWNER_ONLY},
+        runtime_rights={"stripe_webhook_secrets": frozenset()},
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order

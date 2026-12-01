@@ -36,6 +36,7 @@ from app.payments.accounts import AccountHealth, PaymentAccounts
 from app.payments.razorpay import RazorpayClient
 from app.payments.repository import PaymentRepository
 from app.payments.service import PaymentService
+from app.payments.stripe import StaticCountry, StripeClient
 from app.payments.switch import PreconditionError, require_hardening
 from app.bots.clients import TelegramClient
 from app.bots.discord import DiscordBot
@@ -152,7 +153,11 @@ async def lifespan(app: FastAPI):
             alerts=Alerts(app.state.db.connection), db_shadow=settings.payment_db_shadow_enabled,
             # migration 0054 (SEC-03 / SEC-06): production checkout opens only while payment_launch_readiness is ready
             launch_gate=(lambda: checkout_readiness(app.state.db.connection))
-            if settings.app_env == "production" else None)
+            if settings.app_env == "production" else None,
+            # migration 0058: Stripe Checkout (off without a key) and the trusted-country stub (unset: unknown)
+            stripe=StripeClient(settings.stripe_secret_key.get_secret_value())
+            if settings.stripe_secret_key and settings.stripe_secret_key.get_secret_value() else None,
+            countries=StaticCountry(settings.payment_static_country), frontend_url=settings.frontend_url)
         # Phase 9: channel authorization and client config; events are published by the worker.
         app.state.realtime = RealtimeService(
             enabled=settings.realtime_enabled, apps=PusherApps.from_settings(settings), repo=RealtimeRepository(conn),

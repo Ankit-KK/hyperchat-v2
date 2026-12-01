@@ -1,0 +1,127 @@
+"""Stripe Checkout (migration 0058): one Checkout Session per donation, over plain HTTPS (no SDK), and the gateway
+routing rule.
+
+The secret key is only ever handed to httpx as a bearer token: never logged, never in an exception or a repr. Every
+call has a 10 second timeout and is never retried here; the Idempotency-Key is our order id, so a client-side retry
+could never open a second session for one donation. Failures raise StripeError with one secret-free reason:
+
+    auth          401/403: the key was refused
+    rejected      400/402: Stripe refused the request (e.g. an amount below its minimum)
+    network       timeout, connection error, 409 (idempotency conflict in flight), 429 or 5xx
+    bad_response  any other status, or a body that is not the session requested
+
+Completion never comes from here: only a signed webhook verified inside PostgreSQL (public.stripe_webhook_receive)
+marks a Stripe donation paid.
+"""
+
+import re
+from dataclasses import dataclass
+
+import httpx
+
+API_BASE = "https://api.stripe.com/v1"
+TIMEOUT_SECONDS = 10.0
+ACCOUNT = "stripe"  # donations.payment_account of every Stripe donation (migration 0058's provider-aware CHECK)
+TOLERANCE_SECONDS = 300  # migration 0058's signature tolerance (Stripe's libraries' default)
+# Two-decimal currencies only (pricing.EXCHANGE_RATES_TO_INR's keys; none is a Stripe zero- or three-decimal
+# currency, https://docs.stripe.com/currencies): amount_total = amount * 100 exactly. Anything else is refused.
+TWO_DECIMAL = frozenset({"INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "PHP"})
+# Id formats from Stripe's examples (UNCONFIRMED as rules): a prefix and a generous charset, as migration 0058 checks
+SESSION_ID = re.compile(r"^cs_[A-Za-z0-9_]{1,250}\Z")
+_KEY = re.compile(r"^(sk|rk)_(test|live)_[A-Za-z0-9]{8,250}\Z")
+
+
+class StripeError(Exception):
+    def __init__(self, reason: str, status: int | None = None) -> None:
+        super().__init__(reason)
+        self.reason, self.status = reason, status
+
+
+def key_mode(key: str) -> str | None:
+    """'test' or 'live' for a well-formed secret or restricted key, else None."""
+    m = _KEY.match(key or "")
+    return m.group(2) if m else None
+
+
+def minor_units(amount, currency: str) -> int:
+    """Stripe's integer amount for a two-decimal currency; ValueError for any other (never scaled blindly)."""
+    if currency not in TWO_DECIMAL:
+        raise ValueError("currency")
+    return int((amount * 100).to_integral_exact())
+
+
+@dataclass(frozen=True)
+class Session:
+    id: str
+    url: str
+    amount_total: int
+    currency: str  # upper case, as donations.currency
+
+
+def gateways(country: str | None, preferred: str | None = None) -> tuple[str, ...]:
+    """The gateways a donor may use, best first. India: Razorpay only. Unknown country: Razorpay only (Stripe is never
+    offered without a trusted country). Anywhere else: Stripe, then Razorpay. A preference only reorders what is
+    allowed; it never adds a gateway."""
+    allowed = ("razorpay",) if country is None or country == "IN" else ("stripe", "razorpay")
+    return tuple(sorted(allowed, key=lambda g: g != preferred)) if preferred in allowed else allowed
+
+
+class StaticCountry:
+    """The country resolver until a geo-IP vendor is chosen: a fixed, server-configured country (never the request's).
+    None (the default) means unknown, so Stripe is never offered. Startup refuses a fixed country in production."""
+
+    def __init__(self, country: str | None = None) -> None:
+        self.value = country
+
+    async def country(self, client_ip: str | None) -> str | None:
+        return self.value
+
+
+class StripeClient:
+    def __init__(self, secret_key: str, *, transport: httpx.AsyncBaseTransport | None = None,
+                 base_url: str = API_BASE, timeout: float = TIMEOUT_SECONDS) -> None:
+        self._key, self._transport, self._base_url, self._timeout = secret_key, transport, base_url, timeout
+
+    def __repr__(self) -> str:
+        return "StripeClient(<redacted>)"
+
+    async def create_session(self, *, order_id: str, amount: int, currency: str, description: str,
+                             success_url: str, cancel_url: str) -> Session:
+        """POST /checkout/sessions: a hosted, card-only, one-line payment session bound to our order id
+        (client_reference_id, which the webhook definer checks). Never retried; the returned session must be exactly
+        the one requested."""
+        form = {
+            "mode": "payment", "client_reference_id": order_id, "payment_method_types[0]": "card",
+            "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": currency.lower(),
+            "line_items[0][price_data][unit_amount]": str(amount),
+            "line_items[0][price_data][product_data][name]": description,
+            "metadata[order_id]": order_id, "success_url": success_url, "cancel_url": cancel_url,
+        }
+        try:
+            async with httpx.AsyncClient(base_url=self._base_url, transport=self._transport, timeout=self._timeout,
+                                         follow_redirects=False) as client:
+                response = await client.post("/checkout/sessions", data=form, headers={
+                    "Authorization": f"Bearer {self._key}", "Idempotency-Key": f"hyperchat-{order_id}"})
+        except httpx.HTTPError:
+            raise StripeError("network") from None
+        status = response.status_code
+        if status in (401, 403):
+            raise StripeError("auth", status)
+        if status in (400, 402):
+            raise StripeError("rejected", status)
+        if status in (409, 429) or status >= 500:
+            raise StripeError("network", status)
+        if not 200 <= status < 300:
+            raise StripeError("bad_response", status)
+        try:
+            data = response.json()
+        except ValueError:
+            raise StripeError("bad_response", status) from None
+        if not isinstance(data, dict):
+            raise StripeError("bad_response", status)
+        sid, url, total, cur = data.get("id"), data.get("url"), data.get("amount_total"), data.get("currency")
+        if (not isinstance(sid, str) or not SESSION_ID.match(sid) or not isinstance(url, str)
+                or not url.startswith("https://") or type(total) is not int or total != amount
+                or cur != currency.lower() or data.get("client_reference_id") != order_id):
+            raise StripeError("bad_response", status)
+        return Session(sid, url, total, currency)

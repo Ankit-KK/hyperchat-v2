@@ -178,6 +178,7 @@ def make_donation(streamer_id: str, amount_inr=100, *, payment: str = "success",
 
 
 TEST_WEBHOOK_SECRET = "TEST-ONLY-integration-webhook-secret"  # never a real secret: scratch databases only
+STRIPE_TEST_EVENT_PREFIX = "evt_authtest"  # synthetic Stripe event ids (Stripe's ids must start evt_; 0058)
 
 
 def provision_webhook_secret(secret: str = TEST_WEBHOOK_SECRET) -> None:
@@ -264,8 +265,8 @@ def drop_synthetic_payment_evidence() -> None:
     other session can see them off), and ONLY on a scratch database: never production, the restore source or the
     dev API's database (there, existing synthetic evidence stops the cleanup instead)."""
     synthetic_events = (f"(SELECT id FROM public.payment_webhook_events WHERE event_id LIKE %(slug)s "
-                        f"OR donation_id IN {SYNTHETIC_DONATIONS})")
-    params = {"slug": SLUG_PREFIX + "%"}
+                        f"OR event_id LIKE %(stripe)s OR donation_id IN {SYNTHETIC_DONATIONS})")
+    params = {"slug": SLUG_PREFIX + "%", "stripe": STRIPE_TEST_EVENT_PREFIX + "%"}
     with fixture_db() as owner:
         name = owner.execute("SELECT current_database()").fetchone()[0]
         found = owner.execute(f"SELECT EXISTS {synthetic_events} OR EXISTS (SELECT 1 FROM public.payment_integrity_events "

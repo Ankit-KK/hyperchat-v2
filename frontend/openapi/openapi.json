@@ -718,6 +718,15 @@
             "title": "Currency",
             "type": "string"
           },
+          "gateway": {
+            "default": "razorpay",
+            "enum": [
+              "razorpay",
+              "stripe"
+            ],
+            "title": "Gateway",
+            "type": "string"
+          },
           "hypersound_url": {
             "anyOf": [
               {
@@ -10137,6 +10146,26 @@
           }
         },
         "summary": "Razorpay Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/api/v1/webhooks/stripe": {
+      "post": {
+        "description": "Migration 0057, as the Razorpay webhook: server to server, the raw body capped, then verified inside\nPostgreSQL (Stripe-Signature) before anything is parsed or written.",
+        "operationId": "stripe_webhook_api_v1_webhooks_stripe_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Stripe Webhook",
         "tags": [
           "webhooks"
         ]
