@@ -194,7 +194,7 @@ a root-owned copy of the same release from its own tree:
   `check-alert-delivery.sh pre <env> <commit>` before migrating, `release-trees.sh switch <env> <commit>` in place of
   `ln -sfn` (step 5). `release-trees.sh verify <env> [<commit>]` is the read-only check (also run by
   `check-alert-delivery.sh` and covered by `check_isolation.sh`).
-- **Import probe as each user:** `sudo -u hyperchat-alerts /opt/hyperchat-alerts/current/venv/bin/python -I -B -c
+- **Import probe as each user:** `cd /opt/hyperchat-alerts/current/backend && sudo -u hyperchat-alerts ../venv/bin/python -B -c
   "import app.alert_delivery"` (and `hyperchat-paymonitor` with `app.paymonitor`) must exit 0.
 - **Rollback:** `copy` the previous release if the trees never held it, then `switch` to it: the three `current`
   links always move together.

@@ -427,7 +427,7 @@ def fake_processes(root: Path) -> None:
         (release / "venv/bin/python").write_text("")
         link(root / f"opt/{user}/current", release)
         (root / f"etc/{user}").mkdir(parents=True)
-        shutil.copy(DEPLOY / env_name, root / f"etc/{user}/{env_name}")
+        shutil.copy(DEPLOY / f"{env_name}.example", root / f"etc/{user}/{env_name}")
         shutil.copy(DEPLOY / f"systemd/{unit_name}.service", root / f"etc/systemd/system/{unit_name}.service")
         for path in [root / f"opt/{user}", *(root / f"opt/{user}").rglob("*"), root / f"etc/{user}",
                      root / f"etc/{user}/{env_name}", root / f"etc/systemd/system/{unit_name}.service"]:

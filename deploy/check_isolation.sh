@@ -347,11 +347,12 @@ fi
 #    tree (/opt/<user>, root:<user> 0750: a copy of the API's release, deploy/tools/release-trees.sh) and its own env
 #    file (root:<user> 0640). Its code is audited like the API's (section 1) and must also be in its own group
 #    throughout; its unit runs as that user, from that tree, with no supplementary group. On the server the user is in
-#    no group but its own and cannot reach api.env, the API's release, the step-up socket or the other process's tree
+#    no group but its own, reads its own release and cannot reach api.env, the API's release, the step-up socket or the other process's tree
 #    and env file (checked with runuser, as that user). Skipped while neither the unit nor the tree is installed.
-reach_problems() {  # reach_problems USER: what USER can reach that it must not, and its own files it cannot read
+reach_problems() {  # reach_problems USER: what USER can reach that it must not, and its own release if it cannot read it
   local u="$1" path
-  runuser -u "$u" -- /usr/bin/test -r "$PENV" || echo "$u cannot read its own $PENV"
+  # systemd reads EnvironmentFile as root, so the user never needs its env file; reading its own release is what
+  # makes a broken runuser fail closed here
   runuser -u "$u" -- /usr/bin/test -r "$PAPP/current/backend/RELEASE" || echo "$u cannot read its own release"
   for path in "$ETC/api.env" "$APP/current/backend/RELEASE" "$OAPP/current/backend/RELEASE" "$OENV"; do
     ! runuser -u "$u" -- /usr/bin/test -r "$path" || echo "$u can read $path"
