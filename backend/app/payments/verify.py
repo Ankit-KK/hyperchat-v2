@@ -1529,7 +1529,7 @@ HEAD_DELTAS = {
                    "stripe_webhook_receive": _fn("p_raw bytea, p_header text, p_received_at timestamp with time "
                                                  "zone, p_moderation jsonb", "jsonb", "plpgsql", _SPT_ONLY),
                    "stripe_webhook_secrets_audit": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
-        # md5(prosrc), derived from the rendered body text as the 0052-0056 pins (backend/.pins57.py is not kept)
+        # md5(prosrc), derived from the rendered body text as the 0052-0057 pins
         pins={"stripe_webhook_signer": "7f07c71ef76ceb9c6bd8d45581750467",
               "stripe_webhook_receive": "f77ca654632a5bb59546123ccc5a9193",
               "stripe_webhook_secrets_audit": "8289418c64224b89761f6d464290a431"},
