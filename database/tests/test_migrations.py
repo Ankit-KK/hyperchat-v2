@@ -4521,9 +4521,10 @@ def test_0057_order_mismatch_and_not_a_v2_checkout_are_recorded_and_block_the_do
     assert _count53("SELECT count(*) FROM public.payment_recovery_events WHERE order_id = %s AND "
                     "refusal = 'not_a_v2_checkout'", order_c) == 1 and _d53(order_c)[0] == "pending"
     cfg = _cfg()
+    command.downgrade(cfg, "0057")  # the later heads first (0058 holds no Stripe row here), so 0057's refusal is tested
     with pytest.raises(Exception, match="downgrade of 0057 stopped"):
         command.downgrade(cfg, "0056")
-    assert _version() == HEAD
+    assert _version() == "0057"  # refused, nothing changed
     _clean53()
 
     def state():
