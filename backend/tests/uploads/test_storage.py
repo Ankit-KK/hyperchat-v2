@@ -215,3 +215,34 @@ def test_delete_upload_refuses_everything_else(key):
     with stub, pytest.raises(ValueError):
         asyncio.run(store.delete_upload(key))
     stub.assert_no_pending_responses()
+
+
+# T24: every key pattern ends at \Z (``$`` also matches before a trailing newline) and its digits are ASCII only
+# (``\d`` also matches other scripts' digits, e.g. Devanagari).
+_SB = "soundboards/a/12345678-1234-1234-1234-123456789abc.mp3"
+_VOICE = "voice-messages/a_1800000000000_" + "a" * 32 + ".webm"
+_GEN = "tts-audio/12345678-1234-1234-1234-123456789abc/12345678-1234-1234-1234-123456789abc-" + "a" * 32 + ".mp3"
+_LEGACY = "tts-audio/12345678-1234-1234-1234-123456789abc/12345678-1234-1234-1234-123456789abc.mp3"
+_ASSET = "creator-assets/12345678-1234-1234-1234-123456789abc/logo/" + "a" * 64 + ".webp"
+
+
+@pytest.mark.parametrize("pattern,key", [
+    ("WRITABLE_KEY", _VOICE), ("WRITABLE_KEY", _SB), ("WRITABLE_KEY", _GEN), ("WRITABLE_KEY", _ASSET),
+    ("SOUNDBOARD_KEY", _SB), ("UPLOAD_KEY", _VOICE), ("VOICE_KEY", _VOICE), ("GENERATED_KEY", _GEN),
+    ("GENERATED_KEY", "system/silence.mp3"), ("LEGACY_TTS_KEY", _LEGACY), ("CREATOR_ASSET_KEY", _ASSET),
+    ("CREATOR_ASSET_DELETABLE_KEY", _ASSET),
+])
+def test_key_patterns_refuse_a_trailing_newline_and_non_ascii_digits(pattern, key):
+    from app.storage import r2
+    rx = getattr(r2, pattern)
+    assert rx.match(key) and rx.fullmatch(key)  # the control: the plain key is accepted
+    assert not rx.match(key + "\n")
+    assert not rx.match(key + "\r\n")
+    if "1800000000000" in key:
+        assert not rx.match(key.replace("1800000000000", "१" * 13))  # Devanagari one
+
+
+def test_writable_key_check_refuses_a_trailing_newline():
+    check_writable_key(_VOICE)
+    with pytest.raises(ValueError):
+        check_writable_key(_VOICE + "\n")
