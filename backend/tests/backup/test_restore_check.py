@@ -142,7 +142,7 @@ def test_the_runtime_roles_are_every_login_role_of_roles_sql_but_the_migrator():
 def test_the_protected_objects_reach_0059_with_their_from_revisions():
     """T26 (the file is regenerated and compared in test_the_protected_objects_file_matches_a_clean_migration)."""
     spec = restore_check.protected_objects()
-    assert spec["through"] == restore_check.PROTECTED_THROUGH == "0059"
+    assert spec["through"] == restore_check.PROTECTED_THROUGH >= "0059"
     t, f = spec["tables"], spec["functions"]
     assert t["streamer_donator_totals"]["UPDATE"] == {"roles": [], "from": "0031"}  # FU-3: older sets wrote them
     assert t["donations"]["DELETE"] == {"roles": [], "from": "0059"}  # 0059: no runtime role deletes a donation
@@ -153,7 +153,7 @@ def test_the_protected_objects_reach_0059_with_their_from_revisions():
     dedicated = {"hyperchat_payrecovery": "public.payment_recover_captured(", "hyperchat_paymonitor":
                  "public.payment_monitor_alert(", "hyperchat_alertdelivery": "public.system_alert_claim("}
     for role, prefix in dedicated.items():  # each dedicated role is allowed its own function and nothing else
-        allowed = sorted(sig for sig, e in f.items() if role in e["roles"])
+        allowed = sorted(sig for sig, e in f.items() if role in e["roles"] and not e.get("public"))  # not via PUBLIC
         assert allowed and all(sig.split("(")[0] in {"public.payment_recover_captured", "public.payment_monitor_alert",
                                                         "public.payment_monitor_heartbeat", "public.system_alert_claim",
                                                         "public.system_alert_delivered"} for sig in allowed), allowed
@@ -454,3 +454,39 @@ def test_every_restore_runbook_runs_the_mandatory_authority_step():
                 "D11 email recoveries (the old address and the old Google identities are back)",
                 "The auto-activation switch (migration 0042)"):
         assert f"| {row} |" in text, row
+
+
+def test_the_protected_objects_reach_the_newest_migration():
+    """The rule for every migration PR: set PROTECTED_THROUGH to the new revision and regenerate the file
+    (python -m tests.backup.protected_objects_gen "<dsn>"); restore_check otherwise fails on every set at that head."""
+    assert restore_check.PROTECTED_THROUGH == restore_check.expected_head()
+    assert restore_check.protected_objects()["through"] == restore_check.PROTECTED_THROUGH
+
+
+@requires_db
+def test_an_object_the_file_does_not_know_or_a_newer_set_fails_never_passes_silently(env):
+    """Asked in review: an object added after PROTECTED_THROUGH (a new definer, a new table) is never ignored."""
+    from tests.integration import fixture_db
+    with fixture_db() as conn:
+        version = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()[0]
+        kyc_generation = conn.execute("SELECT generation FROM public.kyc_enforcement").fetchone()[0]
+        bset = BackupSet(Path("/nonexistent"), "hc_backuptest_x_20260101T000000Z",
+                         {"alembic_version": version, "kyc_enforcement": {"generation": kyc_generation}})
+        conn.execute("BEGIN")
+        try:
+            clean = restore_check.invariants(conn, bset, version)
+            assert clean["ok"] is True and clean["unknown_objects"] == [] and clean["protected_objects_cover_the_set"]
+            conn.execute("CREATE FUNCTION public.hc_restorecheck_new() RETURNS int LANGUAGE sql AS 'SELECT 1'")
+            conn.execute("CREATE TABLE public.hc_restorecheck_new (id int)")
+            unknown = restore_check.invariants(conn, bset, version)
+            assert unknown["ok"] is False
+            assert unknown["unknown_objects"] == ["function public.hc_restorecheck_new()", "table hc_restorecheck_new"]
+            conn.execute("DROP FUNCTION public.hc_restorecheck_new()")
+            conn.execute("DROP TABLE public.hc_restorecheck_new")
+            conn.execute("UPDATE public.alembic_version SET version_num = '9998'")  # a set newer than the file
+            newer = restore_check.invariants(conn, BackupSet(Path("/nonexistent"), "hc_backuptest_x_20260101T000000Z",
+                                                             {"alembic_version": "9998", "kyc_enforcement":
+                                                              {"generation": kyc_generation}}), None)
+            assert newer["ok"] is False and newer["protected_objects_cover_the_set"] is False
+        finally:
+            conn.execute("ROLLBACK")

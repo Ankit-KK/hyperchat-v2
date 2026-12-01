@@ -115,10 +115,15 @@ sudo PYTHONDONTWRITEBYTECODE=1 ../venv/bin/python -m app.backup.restore_check --
   - no privileges for `PUBLIC`;
   - every guard trigger (`aaa_`/`aab_`/`aac_`) is enabled;
   - every runtime role (all nine `roles.sql` login roles but the migrator) exists, and none holds a privilege beyond
-    `backend/app/backup/protected_objects.json` (T26): per protected function (EXECUTE) and per table and privilege,
-    the roles allowed through 0059 and the revision from which that holds, so an older set's wider grant is not a
-    leak. The file is generated from a clean step-by-step migration (`tests/backup/protected_objects_gen.py`) and a
-    database test requires it to match;
+    `backend/app/backup/protected_objects.json` (T26): per function (EXECUTE) and per table and privilege, the roles
+    allowed and the revision from which that holds, so an older set's wider grant is not a leak. The file is
+    generated from a clean step-by-step migration (`tests/backup/protected_objects_gen.py`) and a database test
+    requires it to match;
+  - every public function and table is known to that file, and the set is not newer than it (`unknown_objects`,
+    `protected_objects_cover_the_set`): an object added by a later migration is never passed unchecked. **Every
+    migration PR** sets `PROTECTED_THROUGH` in `restore_check.py` to its revision and regenerates the file
+    (`python -m tests.backup.protected_objects_gen "<dsn of a throwaway server with roles.sql>"`); a unit test fails
+    until it does;
   - the enforcement rows are sane;
   - the KYC generation is not behind the manifest.
 - **`kyc_witness`:** how the restored database compares with the newest witness given, exactly as the API would judge

@@ -96,6 +96,21 @@
    "from": "0001",
    "roles": []
   },
+  "public.donations_require_eligible_creator()": {
+   "from": "0001",
+   "public": true,
+   "roles": [
+    "hyperchat_alertdelivery",
+    "hyperchat_app",
+    "hyperchat_auth",
+    "hyperchat_lifecycle",
+    "hyperchat_paymonitor",
+    "hyperchat_payrecovery",
+    "hyperchat_readonly",
+    "hyperchat_stepup",
+    "hyperchat_worker"
+   ]
+  },
   "public.enforce_payout_account_immutable()": {
    "from": "0007",
    "roles": []
@@ -685,6 +700,21 @@
    "from": "0001",
    "roles": []
   },
+  "public.streamers_protect_kyc_columns()": {
+   "from": "0001",
+   "public": true,
+   "roles": [
+    "hyperchat_alertdelivery",
+    "hyperchat_app",
+    "hyperchat_auth",
+    "hyperchat_lifecycle",
+    "hyperchat_paymonitor",
+    "hyperchat_payrecovery",
+    "hyperchat_readonly",
+    "hyperchat_stepup",
+    "hyperchat_worker"
+   ]
+  },
   "public.stripe_webhook_receive(bytea,text,timestamp with time zone,jsonb)": {
    "from": "0001",
    "roles": [
@@ -721,6 +751,21 @@
    "from": "0001",
    "roles": [
     "hyperchat_app",
+    "hyperchat_worker"
+   ]
+  },
+  "public.user_invites_signup_immutable()": {
+   "from": "0001",
+   "public": true,
+   "roles": [
+    "hyperchat_alertdelivery",
+    "hyperchat_app",
+    "hyperchat_auth",
+    "hyperchat_lifecycle",
+    "hyperchat_paymonitor",
+    "hyperchat_payrecovery",
+    "hyperchat_readonly",
+    "hyperchat_stepup",
     "hyperchat_worker"
    ]
   },

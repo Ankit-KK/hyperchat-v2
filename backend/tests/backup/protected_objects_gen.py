@@ -4,10 +4,12 @@ database is migrated from base one revision at a time and the runtime roles' pri
 
     python -m tests.backup.protected_objects_gen "host=localhost port=5432 user=postgres"   (from backend/; writes)
 
-An object is in the file when it exists at PROTECTED_THROUGH: every public function PUBLIC may not execute (the owner-only
-and dedicated-role definers, guards and helpers) and every public table, per privilege. "roles" is the set of runtime
-roles allowed at PROTECTED_THROUGH; "from" the first revision from which no runtime role outside it held the privilege
-at any later step (an older set legitimately shows the wider grant: FU-3, donor totals before 0031)."""
+Every public function and every public table (per privilege) that existed at any revision up to PROTECTED_THROUGH is
+in the file: restore_check fails on an object the file does not know (a new definer that never had its REVOKE included).
+"roles" is the set of runtime roles allowed at the last revision the object existed in; "from" the first revision from
+which no runtime role outside it held the privilege at any later step (an older set legitimately shows the wider grant:
+FU-3, donor totals before 0031). Rule for every migration PR: set PROTECTED_THROUGH to the new revision and rerun this
+(test_the_protected_objects_reach_the_newest_migration fails until it is done)."""
 
 import json
 import os
@@ -79,16 +81,22 @@ def generate(server: str, through: str = PROTECTED_THROUGH) -> dict:
     finally:
         with psycopg.connect(server, dbname="postgres", autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{db}" WITH (FORCE)')
-    _, final_functions, final_tables = steps[-1]
     out: dict = {"through": through, "functions": {}, "tables": {}}
-    for sig, (public, roles) in sorted(final_functions.items()):
-        if public:
-            continue  # executable by everyone: not a protected object
+    # Every object that existed at ANY step (dropped ones too, so an older set has no unknown object): its allowed roles
+    # are those of the last step it existed in, its history the steps up to there.
+    for sig in sorted({s for _, f, _ in steps for s in f}):
         history = [(rev, f[sig][1] if sig in f else None) for rev, f, _ in steps]
-        out["functions"][sig] = {"roles": sorted(roles), "from": _since(history, roles)}
-    for (table, priv), roles in sorted(final_tables.items()):
+        last = max(i for i, (_, roles) in enumerate(history) if roles is not None)
+        public, roles = steps[last][1][sig]
+        entry = {"roles": sorted(roles), "from": _since(history[:last + 1], roles)}
+        if public:
+            entry["public"] = True  # executable by everyone (never revoked): no runtime-role leak is possible
+        out["functions"][sig] = entry
+    for table, priv in sorted({k for _, _, t in steps for k in t}):
         history = [(rev, t.get((table, priv))) for rev, _, t in steps]
-        out["tables"].setdefault(table, {})[priv] = {"roles": sorted(roles), "from": _since(history, roles)}
+        last = max(i for i, (_, roles) in enumerate(history) if roles is not None)
+        roles = history[last][1]
+        out["tables"].setdefault(table, {})[priv] = {"roles": sorted(roles), "from": _since(history[:last + 1], roles)}
     return out
 
 

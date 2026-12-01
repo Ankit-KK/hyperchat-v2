@@ -50,10 +50,11 @@ LIVE_SOCKET_DIRS = ("/var/run/postgresql", "/run/postgresql")
 LIVE_DATABASES = {"hyperchat", "hyperchat_dev", "hyperchat_restore_test", "postgres", "template0", "template1"}
 RUNTIME_ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_readonly",
                  "hyperchat_stepup", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery")
-# T26: what each runtime role may do on every protected object (public functions PUBLIC may not execute, and every
-# public table per privilege) as of PROTECTED_THROUGH, and the revision from which that holds (an older set legitimately
+# T26: what each runtime role may do on every public function and table (per privilege) that existed at any revision
+# up to PROTECTED_THROUGH, and the revision from which that holds (an older set legitimately
 # shows a wider grant: FU-3). Generated from a clean step-by-step migration (tests/backup/protected_objects_gen.py),
-# never from the database being checked; an object absent from a restored set is skipped.
+# never from the database being checked. An object the file does not know, or a set newer than PROTECTED_THROUGH, fails
+# the check (unknown_objects); a listed object absent from an older set is simply not there.
 PROTECTED_OBJECTS = Path(__file__).with_name("protected_objects.json")
 PROTECTED_THROUGH = "0059"
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
@@ -88,6 +89,24 @@ def privilege_leaks(conn: psycopg.Connection, version: str, roles: set[str]) -> 
     finally:
         conn.execute("RESET search_path")
     return sorted(f"{r} {p} {o}" for r, p, o in held)
+
+
+def unknown_objects(conn: psycopg.Connection) -> list[str]:
+    """Every public function or table of the restored database that protected_objects.json does not know: a newer
+    migration's object, or one never revoked from PUBLIC, would otherwise pass unchecked. Never silently ignored."""
+    spec = protected_objects()
+    conn.execute("SET search_path = ''")
+    try:
+        functions = [r[0] for r in conn.execute("""
+            SELECT p.oid::regprocedure::text FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+              AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')""")]
+        tables = [r[0] for r in conn.execute("""
+            SELECT c.relname FROM pg_catalog.pg_class c
+            WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')""")]
+    finally:
+        conn.execute("RESET search_path")
+    return sorted([f"function {f}" for f in functions if f not in spec["functions"]]
+                  + [f"table {t}" for t in tables if t not in spec["tables"]])
 
 
 class CheckError(Exception):
@@ -200,6 +219,10 @@ def invariants(conn: psycopg.Connection, bset: BackupSet, head: str | None) -> d
     out["runtime_role_privilege_leaks"] = leaks
     out["runtime_roles_present"] = sorted(roles)
     out["runtime_roles_missing"] = sorted(set(RUNTIME_ROLES) - roles)  # their privileges could not be checked
+    # A set newer than the expectations, or an object they do not know, cannot be judged: fail, never pass silently.
+    out["protected_objects_through"] = PROTECTED_THROUGH
+    out["protected_objects_cover_the_set"] = version <= PROTECTED_THROUGH
+    out["unknown_objects"] = unknown_objects(conn)
     if q("SELECT to_regclass('public.stepup_enforcement') IS NOT NULL"):
         out["stepup_enforcement"] = q("SELECT state FROM public.stepup_enforcement")
         recorded_stepup = bset.manifest.get("stepup_enforcement") or None
@@ -216,6 +239,7 @@ def invariants(conn: psycopg.Connection, bset: BackupSet, head: str | None) -> d
     out["ok"] = (out["alembic_matches_manifest"] and out["alembic_matches_expected_head"]
                  and out["objects_not_owned_by_hyperchat_owner"] == 0 and out["public_table_privileges"] == 0
                  and out["guard_triggers_disabled"] == 0 and not leaks and not out["runtime_roles_missing"]
+                 and out["protected_objects_cover_the_set"] and not out["unknown_objects"]
                  and out.get("kyc_generation_not_behind_manifest", True) and out.get("stepup_matches_manifest", True)
                  and out.get("stepup_enforcement", "draft") in ("draft", "active"))
     return out
