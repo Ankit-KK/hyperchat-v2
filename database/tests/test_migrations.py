@@ -4310,10 +4310,11 @@ def test_0056_runtime_insert_binds_amount_inr_to_a_fresh_fetched_rate(head53):
         sid = _creator53("migtest56")
         for days_ago in (0, 7, 8):  # fresh, exactly at the 7-day bound, one day past it
             rate_ids.append(_rate_row56(days_ago))
-        fresh, edge, stale = rate_ids
+        rate_ids.append(_rate_row56(30, usd="120.000000"))  # a historical row with a far better rate for the forger
+        fresh, edge, stale, high = rate_ids
         with _owner() as conn:
-            stale_day = conn.execute("SELECT rate_date FROM public.exchange_rates WHERE id = %s",
-                                     (stale,)).fetchone()[0]
+            stale_day, high_day = (conn.execute("SELECT rate_date FROM public.exchange_rates WHERE id = %s",
+                                                (i,)).fetchone()[0] for i in (stale, high))
         usd = dict(currency="USD", exchange_rate_inr=Decimal("83.000000"), amount_inr=Decimal("8300.00"))
         with _as("hyperchat_app") as conn:
             conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
@@ -4325,6 +4326,9 @@ def test_0056_runtime_insert_binds_amount_inr_to_a_fresh_fetched_rate(head53):
                 dict(usd, n="usd-stale", exchange_rate_id=stale),                                           # stale row
                 # backdating created_at to the stale row's own day does not make that row fresh
                 dict(usd, n="usd-backdated", exchange_rate_id=stale, created_at=f"{stale_day} 12:00:00+00"),
+                # the attack itself: pair a 30-day-old, higher real rate with a created_at backdated to its day
+                dict(n="usd-high", currency="USD", exchange_rate_id=high, exchange_rate_inr=Decimal("120.000000"),
+                     amount_inr=Decimal("12000.00"), created_at=f"{high_day} 12:00:00+00"),
             ]
             for over in refused:
                 with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction(force_rollback=True):
