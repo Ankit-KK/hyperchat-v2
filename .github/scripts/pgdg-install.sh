@@ -31,11 +31,21 @@ Components: main
 Signed-By: $KEYRING
 EOF
 # postgresql-common would create and start a cluster on install: never on the runner (the job's server owns 5432).
+# The check compares before and after: GitHub's ubuntu image already ships PostgreSQL with a cluster of its own.
+clusters() {  # every cluster postgresql-common knows (configuration and data directories), one per line
+  { pg_lsclusters -h 2>/dev/null | awk '{print "cluster " $1 "/" $2 " port " $3 " " $4}'
+    ls -d /etc/postgresql/*/* /var/lib/postgresql/*/* 2>/dev/null; } | sort
+}
+before=$(clusters)
 mkdir -p /etc/postgresql-common
 echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.conf
 bash "$HERE/apt-install.sh" "postgresql-$MAJOR"
 bin="/usr/lib/postgresql/$MAJOR/bin"
 for tool in pg_dump pg_restore psql initdb pg_ctl; do [ -x "$bin/$tool" ] || { echo "missing $bin/$tool" >&2; exit 1; }; done
 "$bin/pg_dump" --version | grep -q "(PostgreSQL) $MAJOR\." || { echo "pgdg-install.sh: wrong pg_dump major" >&2; exit 1; }
-! pg_lsclusters -h 2>/dev/null | grep -q . || { echo "pgdg-install.sh: a cluster was created" >&2; exit 1; }
-echo "pgdg-install.sh: PostgreSQL $MAJOR binaries in $bin ($("$bin/pg_dump" --version)), no cluster created"
+after=$(clusters)
+if [ "$after" != "$before" ]; then
+  echo "pgdg-install.sh: the install created or changed a cluster:" >&2; diff <(echo "$before") <(echo "$after") >&2 || true
+  exit 1
+fi
+echo "pgdg-install.sh: PostgreSQL $MAJOR binaries in $bin ($("$bin/pg_dump" --version)), no new cluster"
