@@ -16,15 +16,18 @@ Three closes (payment_recover_captured already checks the order both ways and re
    is an order_mismatch - the donation is not touched, the event is recorded, and the refund alert fires (money was
    captured, nothing credited). A legitimate webhook never trips it: checkout writes order_lookup.razorpay_order_id =
    the donation's provider_order_id.
-2. order_lookup: UPDATE revoked from the runtime roles; a BEFORE DELETE guard lets a runtime role delete only rows past
-   30 days (maintenance.py's retention), so a fresh row cannot be repointed by DELETE + re-INSERT.
+2. order_lookup becomes a scoped relation (I10 verifies its ACL and trigger): REVOKE ALL from every non-owner role and
+   PUBLIC, then exactly hyperchat_app SELECT / INSERT / DELETE (repository.py's INSERT and SELECT, maintenance's
+   30-day DELETE, which runs as hyperchat_app) and hyperchat_readonly SELECT. No runtime role may UPDATE it (no repoint),
+   worker holds nothing, and a BEFORE DELETE guard lets a runtime role delete only rows past 30 days, so a fresh row
+   cannot be repointed by DELETE + re-INSERT either.
 3. donations_authenticity_guard, runtime INSERT: INR credits its own amount (amount_inr = amount); a non-INR donation
    must carry a fetched exchange_rates row (exchange_rate_id) whose rate for the currency equals exchange_rate_inr and
    is at most RATE_FRESH_DAYS old. 0050's CHECK then ties amount_inr to it. Checkout refuses a non-INR donation without
    a fresh fetched rate (payments/service.py), so the built-in rate table can no longer back one.
 
-Owner, ETL and legacy rows are unaffected (the guards key on current_user). Downgrade restores the 0053 bodies and
-drops the order_lookup guard and REVOKE.
+Owner, ETL and legacy rows are unaffected (the guards key on current_user). Downgrade restores the 0053 bodies, drops
+the order_lookup guard and restores 0007's order_lookup grants.
 """
 
 from alembic import op
@@ -751,13 +754,19 @@ def upgrade() -> None:
     op.execute(ORDER_LOOKUP_GUARD)
     op.execute("CREATE TRIGGER order_lookup_delete_guard BEFORE DELETE ON public.order_lookup "
                "FOR EACH ROW EXECUTE FUNCTION public.order_lookup_delete_guard()")
-    op.execute("REVOKE UPDATE ON public.order_lookup FROM hyperchat_app, hyperchat_worker")
+    # order_lookup becomes a scoped relation: its exact ACL is re-stated here so I10 verifies it. Only the app writes
+    # it (repository.py INSERT/SELECT, maintenance's 30-day DELETE as hyperchat_app); readonly reports on it. UPDATE is
+    # gone from every runtime role, and DELETE is gated by the guard above.
+    op.execute(f"REVOKE ALL ON public.order_lookup FROM {EVERYONE}")
+    op.execute("GRANT SELECT, INSERT, DELETE ON public.order_lookup TO hyperchat_app")
+    op.execute("GRANT SELECT ON public.order_lookup TO hyperchat_readonly")
     op.execute(f"REVOKE ALL ON FUNCTION public.order_lookup_delete_guard() FROM {EVERYONE}")
 
 
 def downgrade() -> None:
     op.execute("DROP TRIGGER order_lookup_delete_guard ON public.order_lookup")
     op.execute("DROP FUNCTION public.order_lookup_delete_guard()")
-    op.execute("GRANT UPDATE ON public.order_lookup TO hyperchat_app, hyperchat_worker")
+    op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.order_lookup TO hyperchat_app, hyperchat_worker")
+    op.execute("GRANT SELECT ON public.order_lookup TO hyperchat_readonly")  # restore 0007's blanket grants
     op.execute(GUARD_OLD)          # restore the 0053 guard body
     op.execute(RECEIVE_OLD)        # restore the 0053 receive body

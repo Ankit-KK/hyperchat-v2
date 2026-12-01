@@ -768,7 +768,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "payment_recover_captured(text,jsonb,text,text,text)",
                 # 0054 (SEC-03): app and worker lose INSERT / UPDATE / DELETE on the outbox, jobs and alerts and
                 # UPDATE / DELETE on moderation_actions; the writers' and the two new roles' EXECUTE; test_0054 pins them
-                *TABLES_54, *(f.replace("public.", "").replace(", ", ",") for f in FUNCTIONS_54))
+                *TABLES_54, *(f.replace("public.", "").replace(", ", ",") for f in FUNCTIONS_54),
+                # 0056 (order_lookup redirect): app loses UPDATE and worker loses all its order_lookup grants;
+                # app keeps SELECT/INSERT/DELETE and readonly SELECT; test_0056 pins them
+                "order_lookup")
     with_guards = {p for p in _api_role_privileges() if p[1] not in evidence}
     at_head = _api_role_privileges()  # each exclusion names a real head privilege (not a typo that hides nothing)
     assert ("hyperchat_lifecycle", "onboarding_issue_invite(uuid,text,integer,uuid,boolean)", "EXECUTE") in at_head
@@ -797,6 +800,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     assert ("hyperchat_payrecovery", "payment_recover_captured(text,jsonb,text,text,text)", "EXECUTE") in at_head
     assert ("hyperchat_app", "realtime_emit(uuid,text,uuid,jsonb)", "EXECUTE") in at_head
     assert ("hyperchat_alertdelivery", "system_alert_claim(integer,double precision)", "EXECUTE") in at_head
+    for priv in ("SELECT", "INSERT", "DELETE"):  # 0056: order_lookup re-scoped; worker and UPDATE are gone
+        assert ("hyperchat_app", "order_lookup", priv) in at_head
+    assert ("hyperchat_readonly", "order_lookup", "SELECT") in at_head
+    assert ("hyperchat_worker", "order_lookup", "SELECT") not in at_head
     command.downgrade(cfg, "0026")
     try:
         assert _stepup_guards() == (0, 0)
@@ -3941,8 +3948,9 @@ def test_0053_a_runtime_role_cannot_delete_a_paid_donation_but_unpaid_cleanup_st
         with _as(role) as conn:
             with pytest.raises(psycopg.errors.InsufficientPrivilege, match="paid donation"):
                 conn.execute("DELETE FROM public.donations WHERE id = %s", (did,))
-    with _as("hyperchat_worker") as conn:
-        conn.execute("DELETE FROM public.order_lookup WHERE order_id IN (%s, %s)", (pend, fail))
+    with _owner() as conn:  # 0056: worker holds no order_lookup right and a fresh row is delete-guarded; the lookup
+        conn.execute("DELETE FROM public.order_lookup WHERE order_id IN (%s, %s)", (pend, fail))  # rows are incidental
+    with _as("hyperchat_worker") as conn:  # what this test proves: a runtime role still deletes an unpaid donation
         assert conn.execute("DELETE FROM public.donations WHERE order_id IN (%s, %s)", (pend, fail)).rowcount == 2
     assert _d53(order)[0] == "success"
 
@@ -4135,6 +4143,8 @@ def test_0053_amounts_must_be_finite_for_every_role(head53, column):
         with conn:
             for bad in ("NaN", "Infinity", "-Infinity"):
                 values = {**cols, column: bad}
+                if column in ("amount", "amount_inr"):  # 0056: an INR row credits its own amount (NaN = NaN in numeric),
+                    values["amount"] = values["amount_inr"] = bad  # so the finite CHECK is what refuses it
                 with pytest.raises(refused):
                     conn.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, "
                                  "amount_inr, exchange_rate_inr, status_token_hash) VALUES (%s, %s, 'X', %s::numeric, "
@@ -4314,6 +4324,20 @@ def test_0056_order_lookup_is_locked_down_but_retention_still_works(head53):
     with _owner() as conn:
         assert conn.execute("SELECT count(*) FROM public.order_lookup WHERE razorpay_order_id = %s",
                             (rzp,)).fetchone()[0] == 0
+
+
+def test_0056_a_repointed_order_lookup_row_has_no_effect_on_recovery(head53):
+    """payment_recover_captured resolves the donation by its own order_id and checks the provider order both ways
+    (0053), never through order_lookup, so a repointed lookup row cannot redirect a recovery. Pinned here so a later
+    change cannot silently reintroduce Strix finding 5 on this path."""
+    did_a, order_a, rzp_a = _pending53("rlA", age_minutes=20)
+    did_b, order_b, _ = _pending53("rlB", age_minutes=20)
+    with _owner() as conn:  # a repoint as one could have happened before 0056: A's real order now points at B
+        conn.execute("UPDATE public.order_lookup SET donation_id = %s WHERE razorpay_order_id = %s", (did_b, rzp_a))
+    got = _recover53(order_a, _evidence53(rzp_a, "pay_MIG56rl"))
+    assert got["result"] == "recovered", got
+    assert _d53(order_a)[:2] == ("success", "pay_MIG56rl")  # A, by its own order_id
+    assert _d53(order_b)[:2] == ("pending", None)  # B, which the repointed lookup row names, is untouched
 
 
 # ── 0054: payment authenticity P5, the launch gate (SEC-03, SEC-06): ACLs exact, guards bound, round trip ──

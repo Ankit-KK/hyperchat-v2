@@ -285,7 +285,7 @@ def test_webhook_still_completes_after_the_order_lookup_row_was_cleaned_up(clien
     order still finds its donation through donations.provider_order_id."""
     make_streamer("authtest-pay-oldlookup")
     out = checkout(client, "authtest-pay-oldlookup")
-    with db() as conn:
+    with fixture_db() as conn:  # age the row (owner fixture: 0056 revoked UPDATE on order_lookup from the runtime roles)
         conn.execute("UPDATE public.order_lookup SET created_at = now() - interval '31 days' "
                      "WHERE razorpay_order_id = %s", (out["razorpay_order_id"],))
     assert asyncio.run(cleanup(connection_factory(Settings()), dry_run=False))["order_lookup"] >= 1

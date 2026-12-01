@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0056": "75d45d3331b53adb5cb18442dba09e11d8108164b7ff6f078b9140a61371d3d5"
+  "0056": "0cd2cbcb08d69e980874056b1d9da0d188b744108587ffa8167a57310a0365f5"
  },
  "behaviours": {
-  "75d45d3331b53adb5cb18442dba09e11d8108164b7ff6f078b9140a61371d3d5": {
+  "0cd2cbcb08d69e980874056b1d9da0d188b744108587ffa8167a57310a0365f5": {
    "150000": {
     "probes": {
      "cols:donation_accounting_evaluations": [
@@ -176,6 +176,40 @@
       "table|jobs|column_update_granted:c:hyperchat_readonly",
       "table|jobs|column_update_granted:c:hyperchat_stepup",
       "table|jobs|column_update_granted:c:hyperchat_worker"
+     ],
+     "cols:order_lookup": [
+      "table|order_lookup|column_insert_granted:c:PUBLIC",
+      "table|order_lookup|column_insert_granted:c:hyperchat_alertdelivery",
+      "table|order_lookup|column_insert_granted:c:hyperchat_auth",
+      "table|order_lookup|column_insert_granted:c:hyperchat_lifecycle",
+      "table|order_lookup|column_insert_granted:c:hyperchat_migrator",
+      "table|order_lookup|column_insert_granted:c:hyperchat_paymonitor",
+      "table|order_lookup|column_insert_granted:c:hyperchat_payrecovery",
+      "table|order_lookup|column_insert_granted:c:hyperchat_readonly",
+      "table|order_lookup|column_insert_granted:c:hyperchat_stepup",
+      "table|order_lookup|column_insert_granted:c:hyperchat_worker",
+      "table|order_lookup|column_references_granted:c:PUBLIC",
+      "table|order_lookup|column_references_granted:c:hyperchat_alertdelivery",
+      "table|order_lookup|column_references_granted:c:hyperchat_app",
+      "table|order_lookup|column_references_granted:c:hyperchat_auth",
+      "table|order_lookup|column_references_granted:c:hyperchat_lifecycle",
+      "table|order_lookup|column_references_granted:c:hyperchat_migrator",
+      "table|order_lookup|column_references_granted:c:hyperchat_paymonitor",
+      "table|order_lookup|column_references_granted:c:hyperchat_payrecovery",
+      "table|order_lookup|column_references_granted:c:hyperchat_readonly",
+      "table|order_lookup|column_references_granted:c:hyperchat_stepup",
+      "table|order_lookup|column_references_granted:c:hyperchat_worker",
+      "table|order_lookup|column_update_granted:c:PUBLIC",
+      "table|order_lookup|column_update_granted:c:hyperchat_alertdelivery",
+      "table|order_lookup|column_update_granted:c:hyperchat_app",
+      "table|order_lookup|column_update_granted:c:hyperchat_auth",
+      "table|order_lookup|column_update_granted:c:hyperchat_lifecycle",
+      "table|order_lookup|column_update_granted:c:hyperchat_migrator",
+      "table|order_lookup|column_update_granted:c:hyperchat_paymonitor",
+      "table|order_lookup|column_update_granted:c:hyperchat_payrecovery",
+      "table|order_lookup|column_update_granted:c:hyperchat_readonly",
+      "table|order_lookup|column_update_granted:c:hyperchat_stepup",
+      "table|order_lookup|column_update_granted:c:hyperchat_worker"
      ],
      "cols:payment_accounting_events": [
       "table|payment_accounting_events|column_insert_granted:c:PUBLIC",
@@ -1260,6 +1294,9 @@
      "owner:jobs": [
       "relation|jobs|ownership:jobs"
      ],
+     "owner:order_lookup": [
+      "relation|order_lookup|ownership:order_lookup"
+     ],
      "owner:payment_accounting_events": [
       "relation|payment_accounting_events|ownership:payment_accounting_events"
      ],
@@ -1906,6 +1943,72 @@
       "table|jobs|table_update_granted:hyperchat_readonly",
       "table|jobs|table_update_granted:hyperchat_stepup",
       "table|jobs|table_update_granted:hyperchat_worker"
+     ],
+     "rights:order_lookup": [
+      "table|order_lookup|table_delete_granted:PUBLIC",
+      "table|order_lookup|table_delete_granted:hyperchat_alertdelivery",
+      "table|order_lookup|table_delete_granted:hyperchat_auth",
+      "table|order_lookup|table_delete_granted:hyperchat_lifecycle",
+      "table|order_lookup|table_delete_granted:hyperchat_migrator",
+      "table|order_lookup|table_delete_granted:hyperchat_paymonitor",
+      "table|order_lookup|table_delete_granted:hyperchat_payrecovery",
+      "table|order_lookup|table_delete_granted:hyperchat_readonly",
+      "table|order_lookup|table_delete_granted:hyperchat_stepup",
+      "table|order_lookup|table_delete_granted:hyperchat_worker",
+      "table|order_lookup|table_insert_granted:PUBLIC",
+      "table|order_lookup|table_insert_granted:hyperchat_alertdelivery",
+      "table|order_lookup|table_insert_granted:hyperchat_auth",
+      "table|order_lookup|table_insert_granted:hyperchat_lifecycle",
+      "table|order_lookup|table_insert_granted:hyperchat_migrator",
+      "table|order_lookup|table_insert_granted:hyperchat_paymonitor",
+      "table|order_lookup|table_insert_granted:hyperchat_payrecovery",
+      "table|order_lookup|table_insert_granted:hyperchat_readonly",
+      "table|order_lookup|table_insert_granted:hyperchat_stepup",
+      "table|order_lookup|table_insert_granted:hyperchat_worker",
+      "table|order_lookup|table_references_granted:PUBLIC",
+      "table|order_lookup|table_references_granted:hyperchat_alertdelivery",
+      "table|order_lookup|table_references_granted:hyperchat_app",
+      "table|order_lookup|table_references_granted:hyperchat_auth",
+      "table|order_lookup|table_references_granted:hyperchat_lifecycle",
+      "table|order_lookup|table_references_granted:hyperchat_migrator",
+      "table|order_lookup|table_references_granted:hyperchat_paymonitor",
+      "table|order_lookup|table_references_granted:hyperchat_payrecovery",
+      "table|order_lookup|table_references_granted:hyperchat_readonly",
+      "table|order_lookup|table_references_granted:hyperchat_stepup",
+      "table|order_lookup|table_references_granted:hyperchat_worker",
+      "table|order_lookup|table_trigger_granted:PUBLIC",
+      "table|order_lookup|table_trigger_granted:hyperchat_alertdelivery",
+      "table|order_lookup|table_trigger_granted:hyperchat_app",
+      "table|order_lookup|table_trigger_granted:hyperchat_auth",
+      "table|order_lookup|table_trigger_granted:hyperchat_lifecycle",
+      "table|order_lookup|table_trigger_granted:hyperchat_migrator",
+      "table|order_lookup|table_trigger_granted:hyperchat_paymonitor",
+      "table|order_lookup|table_trigger_granted:hyperchat_payrecovery",
+      "table|order_lookup|table_trigger_granted:hyperchat_readonly",
+      "table|order_lookup|table_trigger_granted:hyperchat_stepup",
+      "table|order_lookup|table_trigger_granted:hyperchat_worker",
+      "table|order_lookup|table_truncate_granted:PUBLIC",
+      "table|order_lookup|table_truncate_granted:hyperchat_alertdelivery",
+      "table|order_lookup|table_truncate_granted:hyperchat_app",
+      "table|order_lookup|table_truncate_granted:hyperchat_auth",
+      "table|order_lookup|table_truncate_granted:hyperchat_lifecycle",
+      "table|order_lookup|table_truncate_granted:hyperchat_migrator",
+      "table|order_lookup|table_truncate_granted:hyperchat_paymonitor",
+      "table|order_lookup|table_truncate_granted:hyperchat_payrecovery",
+      "table|order_lookup|table_truncate_granted:hyperchat_readonly",
+      "table|order_lookup|table_truncate_granted:hyperchat_stepup",
+      "table|order_lookup|table_truncate_granted:hyperchat_worker",
+      "table|order_lookup|table_update_granted:PUBLIC",
+      "table|order_lookup|table_update_granted:hyperchat_alertdelivery",
+      "table|order_lookup|table_update_granted:hyperchat_app",
+      "table|order_lookup|table_update_granted:hyperchat_auth",
+      "table|order_lookup|table_update_granted:hyperchat_lifecycle",
+      "table|order_lookup|table_update_granted:hyperchat_migrator",
+      "table|order_lookup|table_update_granted:hyperchat_paymonitor",
+      "table|order_lookup|table_update_granted:hyperchat_payrecovery",
+      "table|order_lookup|table_update_granted:hyperchat_readonly",
+      "table|order_lookup|table_update_granted:hyperchat_stepup",
+      "table|order_lookup|table_update_granted:hyperchat_worker"
      ],
      "rights:payment_accounting_events": [
       "table|payment_accounting_events|table_delete_granted:PUBLIC",
@@ -2911,6 +3014,44 @@
       "table|jobs|table_acl:jobs:hyperchat_worker:DELETE",
       "table|jobs|table_acl:jobs:hyperchat_worker:INSERT",
       "table|jobs|table_acl:jobs:hyperchat_worker:UPDATE"
+     ],
+     "tacl:order_lookup": [
+      "table|order_lookup|table_acl:order_lookup:hyperchat_alertdelivery:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_alertdelivery:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_alertdelivery:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_alertdelivery:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_app:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_auth:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_auth:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_auth:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_auth:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_lifecycle:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_lifecycle:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_lifecycle:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_lifecycle:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_migrator:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_migrator:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_migrator:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_migrator:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_paymonitor:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_paymonitor:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_paymonitor:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_paymonitor:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_payrecovery:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_payrecovery:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_payrecovery:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_payrecovery:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_readonly:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_readonly:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_readonly:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_stepup:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_stepup:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_stepup:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_stepup:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_worker:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_worker:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_worker:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_worker:UPDATE"
      ],
      "tacl:payment_accounting_events": [
       "table|payment_accounting_events|table_acl:payment_accounting_events:hyperchat_alertdelivery:DELETE",
@@ -3576,6 +3717,40 @@
       "table|jobs|column_update_granted:c:hyperchat_stepup",
       "table|jobs|column_update_granted:c:hyperchat_worker"
      ],
+     "cols:order_lookup": [
+      "table|order_lookup|column_insert_granted:c:PUBLIC",
+      "table|order_lookup|column_insert_granted:c:hyperchat_alertdelivery",
+      "table|order_lookup|column_insert_granted:c:hyperchat_auth",
+      "table|order_lookup|column_insert_granted:c:hyperchat_lifecycle",
+      "table|order_lookup|column_insert_granted:c:hyperchat_migrator",
+      "table|order_lookup|column_insert_granted:c:hyperchat_paymonitor",
+      "table|order_lookup|column_insert_granted:c:hyperchat_payrecovery",
+      "table|order_lookup|column_insert_granted:c:hyperchat_readonly",
+      "table|order_lookup|column_insert_granted:c:hyperchat_stepup",
+      "table|order_lookup|column_insert_granted:c:hyperchat_worker",
+      "table|order_lookup|column_references_granted:c:PUBLIC",
+      "table|order_lookup|column_references_granted:c:hyperchat_alertdelivery",
+      "table|order_lookup|column_references_granted:c:hyperchat_app",
+      "table|order_lookup|column_references_granted:c:hyperchat_auth",
+      "table|order_lookup|column_references_granted:c:hyperchat_lifecycle",
+      "table|order_lookup|column_references_granted:c:hyperchat_migrator",
+      "table|order_lookup|column_references_granted:c:hyperchat_paymonitor",
+      "table|order_lookup|column_references_granted:c:hyperchat_payrecovery",
+      "table|order_lookup|column_references_granted:c:hyperchat_readonly",
+      "table|order_lookup|column_references_granted:c:hyperchat_stepup",
+      "table|order_lookup|column_references_granted:c:hyperchat_worker",
+      "table|order_lookup|column_update_granted:c:PUBLIC",
+      "table|order_lookup|column_update_granted:c:hyperchat_alertdelivery",
+      "table|order_lookup|column_update_granted:c:hyperchat_app",
+      "table|order_lookup|column_update_granted:c:hyperchat_auth",
+      "table|order_lookup|column_update_granted:c:hyperchat_lifecycle",
+      "table|order_lookup|column_update_granted:c:hyperchat_migrator",
+      "table|order_lookup|column_update_granted:c:hyperchat_paymonitor",
+      "table|order_lookup|column_update_granted:c:hyperchat_payrecovery",
+      "table|order_lookup|column_update_granted:c:hyperchat_readonly",
+      "table|order_lookup|column_update_granted:c:hyperchat_stepup",
+      "table|order_lookup|column_update_granted:c:hyperchat_worker"
+     ],
      "cols:payment_accounting_events": [
       "table|payment_accounting_events|column_insert_granted:c:PUBLIC",
       "table|payment_accounting_events|column_insert_granted:c:hyperchat_alertdelivery",
@@ -4659,6 +4834,9 @@
      "owner:jobs": [
       "relation|jobs|ownership:jobs"
      ],
+     "owner:order_lookup": [
+      "relation|order_lookup|ownership:order_lookup"
+     ],
      "owner:payment_accounting_events": [
       "relation|payment_accounting_events|ownership:payment_accounting_events"
      ],
@@ -5305,6 +5483,72 @@
       "table|jobs|table_update_granted:hyperchat_readonly",
       "table|jobs|table_update_granted:hyperchat_stepup",
       "table|jobs|table_update_granted:hyperchat_worker"
+     ],
+     "rights:order_lookup": [
+      "table|order_lookup|table_delete_granted:PUBLIC",
+      "table|order_lookup|table_delete_granted:hyperchat_alertdelivery",
+      "table|order_lookup|table_delete_granted:hyperchat_auth",
+      "table|order_lookup|table_delete_granted:hyperchat_lifecycle",
+      "table|order_lookup|table_delete_granted:hyperchat_migrator",
+      "table|order_lookup|table_delete_granted:hyperchat_paymonitor",
+      "table|order_lookup|table_delete_granted:hyperchat_payrecovery",
+      "table|order_lookup|table_delete_granted:hyperchat_readonly",
+      "table|order_lookup|table_delete_granted:hyperchat_stepup",
+      "table|order_lookup|table_delete_granted:hyperchat_worker",
+      "table|order_lookup|table_insert_granted:PUBLIC",
+      "table|order_lookup|table_insert_granted:hyperchat_alertdelivery",
+      "table|order_lookup|table_insert_granted:hyperchat_auth",
+      "table|order_lookup|table_insert_granted:hyperchat_lifecycle",
+      "table|order_lookup|table_insert_granted:hyperchat_migrator",
+      "table|order_lookup|table_insert_granted:hyperchat_paymonitor",
+      "table|order_lookup|table_insert_granted:hyperchat_payrecovery",
+      "table|order_lookup|table_insert_granted:hyperchat_readonly",
+      "table|order_lookup|table_insert_granted:hyperchat_stepup",
+      "table|order_lookup|table_insert_granted:hyperchat_worker",
+      "table|order_lookup|table_references_granted:PUBLIC",
+      "table|order_lookup|table_references_granted:hyperchat_alertdelivery",
+      "table|order_lookup|table_references_granted:hyperchat_app",
+      "table|order_lookup|table_references_granted:hyperchat_auth",
+      "table|order_lookup|table_references_granted:hyperchat_lifecycle",
+      "table|order_lookup|table_references_granted:hyperchat_migrator",
+      "table|order_lookup|table_references_granted:hyperchat_paymonitor",
+      "table|order_lookup|table_references_granted:hyperchat_payrecovery",
+      "table|order_lookup|table_references_granted:hyperchat_readonly",
+      "table|order_lookup|table_references_granted:hyperchat_stepup",
+      "table|order_lookup|table_references_granted:hyperchat_worker",
+      "table|order_lookup|table_trigger_granted:PUBLIC",
+      "table|order_lookup|table_trigger_granted:hyperchat_alertdelivery",
+      "table|order_lookup|table_trigger_granted:hyperchat_app",
+      "table|order_lookup|table_trigger_granted:hyperchat_auth",
+      "table|order_lookup|table_trigger_granted:hyperchat_lifecycle",
+      "table|order_lookup|table_trigger_granted:hyperchat_migrator",
+      "table|order_lookup|table_trigger_granted:hyperchat_paymonitor",
+      "table|order_lookup|table_trigger_granted:hyperchat_payrecovery",
+      "table|order_lookup|table_trigger_granted:hyperchat_readonly",
+      "table|order_lookup|table_trigger_granted:hyperchat_stepup",
+      "table|order_lookup|table_trigger_granted:hyperchat_worker",
+      "table|order_lookup|table_truncate_granted:PUBLIC",
+      "table|order_lookup|table_truncate_granted:hyperchat_alertdelivery",
+      "table|order_lookup|table_truncate_granted:hyperchat_app",
+      "table|order_lookup|table_truncate_granted:hyperchat_auth",
+      "table|order_lookup|table_truncate_granted:hyperchat_lifecycle",
+      "table|order_lookup|table_truncate_granted:hyperchat_migrator",
+      "table|order_lookup|table_truncate_granted:hyperchat_paymonitor",
+      "table|order_lookup|table_truncate_granted:hyperchat_payrecovery",
+      "table|order_lookup|table_truncate_granted:hyperchat_readonly",
+      "table|order_lookup|table_truncate_granted:hyperchat_stepup",
+      "table|order_lookup|table_truncate_granted:hyperchat_worker",
+      "table|order_lookup|table_update_granted:PUBLIC",
+      "table|order_lookup|table_update_granted:hyperchat_alertdelivery",
+      "table|order_lookup|table_update_granted:hyperchat_app",
+      "table|order_lookup|table_update_granted:hyperchat_auth",
+      "table|order_lookup|table_update_granted:hyperchat_lifecycle",
+      "table|order_lookup|table_update_granted:hyperchat_migrator",
+      "table|order_lookup|table_update_granted:hyperchat_paymonitor",
+      "table|order_lookup|table_update_granted:hyperchat_payrecovery",
+      "table|order_lookup|table_update_granted:hyperchat_readonly",
+      "table|order_lookup|table_update_granted:hyperchat_stepup",
+      "table|order_lookup|table_update_granted:hyperchat_worker"
      ],
      "rights:payment_accounting_events": [
       "table|payment_accounting_events|table_delete_granted:PUBLIC",
@@ -6311,6 +6555,44 @@
       "table|jobs|table_acl:jobs:hyperchat_worker:INSERT",
       "table|jobs|table_acl:jobs:hyperchat_worker:UPDATE"
      ],
+     "tacl:order_lookup": [
+      "table|order_lookup|table_acl:order_lookup:hyperchat_alertdelivery:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_alertdelivery:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_alertdelivery:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_alertdelivery:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_app:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_auth:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_auth:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_auth:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_auth:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_lifecycle:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_lifecycle:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_lifecycle:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_lifecycle:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_migrator:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_migrator:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_migrator:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_migrator:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_paymonitor:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_paymonitor:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_paymonitor:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_paymonitor:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_payrecovery:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_payrecovery:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_payrecovery:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_payrecovery:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_readonly:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_readonly:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_readonly:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_stepup:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_stepup:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_stepup:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_stepup:UPDATE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_worker:DELETE",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_worker:INSERT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_worker:SELECT",
+      "table|order_lookup|table_acl:order_lookup:hyperchat_worker:UPDATE"
+     ],
      "tacl:payment_accounting_events": [
       "table|payment_accounting_events|table_acl:payment_accounting_events:hyperchat_alertdelivery:DELETE",
       "table|payment_accounting_events|table_acl:payment_accounting_events:hyperchat_alertdelivery:INSERT",
@@ -6805,10 +7087,10 @@
   }
  },
  "heads": {
-  "0056": "0f6a6ef2e6d9adcedaa22c330dc9ce998edad6fbfe808f9dc6031edd49894b3d"
+  "0056": "fa8cd577315669bef32aaa6538f706d717f8cdd9cab412744e31b7239154ab0a"
  },
  "snapshots": {
-  "0f6a6ef2e6d9adcedaa22c330dc9ce998edad6fbfe808f9dc6031edd49894b3d": {
+  "fa8cd577315669bef32aaa6538f706d717f8cdd9cab412744e31b7239154ab0a": {
    "column_acl": [
     [
      "donations",
@@ -7618,6 +7900,7 @@
    },
    "no_data_relations": [
     "jobs",
+    "order_lookup",
     "payment_monitor_runs",
     "payment_webhook_secrets",
     "realtime_outbox",
@@ -7629,6 +7912,7 @@
     "donation_reversals",
     "donations",
     "jobs",
+    "order_lookup",
     "payment_accounting_events",
     "payment_accounting_runs",
     "payment_accounting_state",
@@ -7698,6 +7982,7 @@
     "donation_reversals",
     "donations",
     "jobs",
+    "order_lookup",
     "payment_accounting_events",
     "payment_accounting_runs",
     "payment_accounting_state",
@@ -7719,6 +8004,7 @@
     "donation_reversals",
     "donations",
     "jobs",
+    "order_lookup",
     "payment_accounting_events",
     "payment_accounting_runs",
     "payment_accounting_state",
@@ -7783,6 +8069,16 @@
     "donation_credit_events": [],
     "donation_reversals": [],
     "jobs": [],
+    "order_lookup": [
+     [
+      "hyperchat_app",
+      "DELETE"
+     ],
+     [
+      "hyperchat_app",
+      "INSERT"
+     ]
+    ],
     "payment_accounting_events": [],
     "payment_accounting_runs": [],
     "payment_accounting_state": [],
@@ -8087,6 +8383,61 @@
      [
       "jobs",
       "hyperchat_worker",
+      "SELECT"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_app",
+      "DELETE"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_app",
+      "INSERT"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_app",
+      "SELECT"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "DELETE"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "INSERT"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "REFERENCES"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "SELECT"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "TRIGGER"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "TRUNCATE"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "UPDATE"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_readonly",
       "SELECT"
      ],
      [
@@ -8942,6 +9293,66 @@
       "SELECT"
      ],
      [
+      "order_lookup",
+      "hyperchat_app",
+      "DELETE"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_app",
+      "INSERT"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_app",
+      "SELECT"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "DELETE"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "INSERT"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "MAINTAIN"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "REFERENCES"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "SELECT"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "TRIGGER"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "TRUNCATE"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_owner",
+      "UPDATE"
+     ],
+     [
+      "order_lookup",
+      "hyperchat_readonly",
+      "SELECT"
+     ],
+     [
       "payment_accounting_events",
       "hyperchat_app",
       "SELECT"
@@ -9554,6 +9965,7 @@
     "donation_reversals",
     "donations",
     "jobs",
+    "order_lookup",
     "payment_accounting_events",
     "payment_accounting_runs",
     "payment_accounting_state",
@@ -9684,6 +10096,14 @@
      "ROW",
      [
       "UPDATE"
+     ]
+    ],
+    "order_lookup.order_lookup_delete_guard": [
+     "order_lookup_delete_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "DELETE"
      ]
     ],
     "payment_accounting_events.payment_accounting_events_guard": [

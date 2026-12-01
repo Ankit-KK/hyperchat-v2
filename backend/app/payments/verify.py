@@ -1484,11 +1484,11 @@ HEAD_DELTAS = {
         "security audit (Strix finding 5, owner 2026-12-01): the order_lookup redirect. razorpay_webhook_receive and "
         "donations_authenticity_guard are re-created (CREATE OR REPLACE, new pins): the webhook refuses a capture whose "
         "signed order is not the locked donation's provider_order_id, and the guard binds a runtime INSERT's amount_inr "
-        "to a fetched exchange_rates row (INR = its own amount). order_lookup_delete_guard (BEFORE DELETE on "
-        "order_lookup, runtime-only, deletes allowed only past 30 days) plus REVOKE UPDATE lock order_lookup. "
-        "order_lookup stays outside I10's scoped relations (its 0007 grants predate this head), so the guard function "
-        "is pinned but its trigger binding and the REVOKE are enforced, not verified. payment_recover_captured already "
-        "checks the order both ways and is unchanged.",
+        "to a fetched exchange_rates row (INR = its own amount). order_lookup becomes a scoped relation (data False): "
+        "its ACL is re-stated (REVOKE ALL; app SELECT/INSERT/DELETE, readonly SELECT; no runtime UPDATE, worker none) "
+        "and order_lookup_delete_guard (BEFORE DELETE, runtime-only, deletes allowed only past 30 days) is bound, so "
+        "the guard function, its trigger and the ACL are all verified. payment_recover_captured already checks the "
+        "order both ways and is unchanged.",
         functions={"razorpay_webhook_receive": _fn("p_raw bytea, p_signature text, p_header_event_id text, "
                                                    "p_received_at timestamp with time zone, p_moderation jsonb",
                                                    "jsonb", "plpgsql", _SPT_ONLY),
@@ -1498,6 +1498,13 @@ HEAD_DELTAS = {
               "donations_authenticity_guard": "ba858f9c04c51fe45c1fd06900375e9e",
               "order_lookup_delete_guard": "b1b46b0801d4ec1759dec52e48e31086"},
         fn_acls={"order_lookup_delete_guard": frozenset()},
+        # order_lookup is scoped from this head: the verifier checks its ACL and trigger (not its rows: data False).
+        relations={"order_lookup": {"data": False}},
+        table_acls={"order_lookup": {"hyperchat_app": ("SELECT", "INSERT", "DELETE"),
+                                     "hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"order_lookup": frozenset({("hyperchat_app", "INSERT"), ("hyperchat_app", "DELETE")})},
+        triggers={("order_lookup", "order_lookup_delete_guard"):
+                  ("order_lookup_delete_guard", "BEFORE", "ROW", frozenset({"DELETE"}))},
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
