@@ -1551,7 +1551,15 @@ HEAD_DELTAS = {
         "donations are revoked from every runtime role and PUBLIC: a runtime DELETE of a pending donation cascaded "
         "(as the owner) through order_lookup's FK past 0056's order_lookup_delete_guard, so the order or Stripe session "
         "could be re-bound to another donation. The donations write rule follows this ACL: from this head a runtime "
-        "DELETE on donations is flagged (donations_write:DELETE). No function, trigger or other relation changes.",
+        "DELETE on donations is flagged (donations_write:DELETE). The same class without a DELETE (an old pending "
+        "order's lookup row, deletable after 30 days, re-pointed at a new donation claiming the order): "
+        "donations_order_claim_guard (BEFORE INSERT on donations, runtime-only) refuses a provider_order_id another "
+        "donation holds, and a partial UNIQUE index on V2 rows' provider_order_id (indexes are outside I10's scope).",
+        functions={"donations_order_claim_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        pins={"donations_order_claim_guard": "ab10461b6a2980837941592c68328984"},  # md5(prosrc), read on PG17
+        triggers={("donations", "donations_order_claim_guard"):
+                  ("donations_order_claim_guard", "BEFORE", "ROW", frozenset({"INSERT"}))},
+        fn_acls={"donations_order_claim_guard": frozenset()},
         table_acls={"donations": {"hyperchat_app": ("SELECT", "INSERT", "UPDATE"),
                                   "hyperchat_worker": ("SELECT", "INSERT", "UPDATE"),
                                   "hyperchat_readonly": ("SELECT",)}},

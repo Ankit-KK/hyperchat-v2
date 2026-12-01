@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0059": "a9a9d55f6acbdfcb06e870f266af0265260193643e75281007b6062c740bcdf4"
+  "0059": "eabffb4e78bdc8859a069be81692f54f0ca43a44728f0fe49eb84916dae6d53a"
  },
  "behaviours": {
-  "a9a9d55f6acbdfcb06e870f266af0265260193643e75281007b6062c740bcdf4": {
+  "eabffb4e78bdc8859a069be81692f54f0ca43a44728f0fe49eb84916dae6d53a": {
    "150000": {
     "probes": {
      "cols:donation_accounting_evaluations": [
@@ -815,6 +815,19 @@
       "function|donations_moderation_audit_guard|function_acl:donations_moderation_audit_guard():hyperchat_stepup:EXECUTE",
       "function|donations_moderation_audit_guard|function_acl:donations_moderation_audit_guard():hyperchat_worker:EXECUTE"
      ],
+     "exec:donations_order_claim_guard": [
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():PUBLIC:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_alertdelivery:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_app:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_auth:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_lifecycle:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_migrator:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_paymonitor:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_payrecovery:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_readonly:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_stepup:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_worker:EXECUTE"
+     ],
      "exec:donations_protect_history_columns": [
       "function|donations_protect_history_columns|function_acl:donations_protect_history_columns():PUBLIC:EXECUTE",
       "function|donations_protect_history_columns|function_acl:donations_protect_history_columns():hyperchat_alertdelivery:EXECUTE",
@@ -1442,6 +1455,9 @@
      "proisstrict:donations_moderation_audit_guard": [
       "function|donations_moderation_audit_guard|function_attr:proisstrict"
      ],
+     "proisstrict:donations_order_claim_guard": [
+      "function|donations_order_claim_guard|function_attr:proisstrict"
+     ],
      "proisstrict:donations_protect_history_columns": [
       "function|donations_protect_history_columns|function_attr:proisstrict"
      ],
@@ -1585,6 +1601,9 @@
      ],
      "prosecdef:donations_moderation_audit_guard": [
       "function|donations_moderation_audit_guard|security"
+     ],
+     "prosecdef:donations_order_claim_guard": [
+      "function|donations_order_claim_guard|security"
      ],
      "prosecdef:donations_protect_history_columns": [
       "function|donations_protect_history_columns|security"
@@ -4562,6 +4581,19 @@
       "function|donations_moderation_audit_guard|function_acl:donations_moderation_audit_guard():hyperchat_stepup:EXECUTE",
       "function|donations_moderation_audit_guard|function_acl:donations_moderation_audit_guard():hyperchat_worker:EXECUTE"
      ],
+     "exec:donations_order_claim_guard": [
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():PUBLIC:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_alertdelivery:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_app:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_auth:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_lifecycle:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_migrator:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_paymonitor:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_payrecovery:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_readonly:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_stepup:EXECUTE",
+      "function|donations_order_claim_guard|function_acl:donations_order_claim_guard():hyperchat_worker:EXECUTE"
+     ],
      "exec:donations_protect_history_columns": [
       "function|donations_protect_history_columns|function_acl:donations_protect_history_columns():PUBLIC:EXECUTE",
       "function|donations_protect_history_columns|function_acl:donations_protect_history_columns():hyperchat_alertdelivery:EXECUTE",
@@ -5189,6 +5221,9 @@
      "proisstrict:donations_moderation_audit_guard": [
       "function|donations_moderation_audit_guard|function_attr:proisstrict"
      ],
+     "proisstrict:donations_order_claim_guard": [
+      "function|donations_order_claim_guard|function_attr:proisstrict"
+     ],
      "proisstrict:donations_protect_history_columns": [
       "function|donations_protect_history_columns|function_attr:proisstrict"
      ],
@@ -5332,6 +5367,9 @@
      ],
      "prosecdef:donations_moderation_audit_guard": [
       "function|donations_moderation_audit_guard|security"
+     ],
+     "prosecdef:donations_order_claim_guard": [
+      "function|donations_order_claim_guard|security"
      ],
      "prosecdef:donations_protect_history_columns": [
       "function|donations_protect_history_columns|security"
@@ -7501,10 +7539,10 @@
   }
  },
  "heads": {
-  "0059": "02ab8530b01889823bab993d90d71c33372e6effa2fa9346678a39b4ea5e3cb2"
+  "0059": "5dc00dc9efb21dfe4b7dc745ccf7c16422952eaf2de8f9833d7c4c2dfa8bc662"
  },
  "snapshots": {
-  "02ab8530b01889823bab993d90d71c33372e6effa2fa9346678a39b4ea5e3cb2": {
+  "5dc00dc9efb21dfe4b7dc745ccf7c16422952eaf2de8f9833d7c4c2dfa8bc662": {
    "column_acl": [
     [
      "donations",
@@ -7785,6 +7823,7 @@
     "donations_credit_delete_guard": [],
     "donations_credit_writer": [],
     "donations_moderation_audit_guard": [],
+    "donations_order_claim_guard": [],
     "donations_protect_history_columns": [],
     "donations_require_eligible_creator": [
      "PUBLIC"
@@ -7952,6 +7991,16 @@
      "strict": false
     },
     "donations_moderation_audit_guard": {
+     "args": "",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "trigger",
+     "strict": false
+    },
+    "donations_order_claim_guard": {
      "args": "",
      "lanname": "plpgsql",
      "proconfig": [
@@ -8393,6 +8442,7 @@
     "donations_credit_delete_guard": "4ff30aea4df651a5aa6c62489f58b627",
     "donations_credit_writer": "f9402b6992a826412119ccaf2de53e2e",
     "donations_moderation_audit_guard": "f734031b9603d562dd796a3c153c67a1",
+    "donations_order_claim_guard": "ab10461b6a2980837941592c68328984",
     "donations_protect_history_columns": "b77b98e433360b1623936664fe7281df",
     "donations_require_eligible_creator": "dd4165dcb779d3f952d4b66796ea561a",
     "job_enqueue": "817344ea0f8a4195c34455cfaf8ced9f",
@@ -10572,6 +10622,14 @@
      "ROW",
      [
       "UPDATE"
+     ]
+    ],
+    "donations.donations_order_claim_guard": [
+     "donations_order_claim_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "INSERT"
      ]
     ],
     "donations.donations_protect_history_columns": [

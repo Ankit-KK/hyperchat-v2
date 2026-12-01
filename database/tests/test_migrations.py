@@ -4666,6 +4666,115 @@ def test_0059_a_runtime_role_can_no_longer_delete_a_pending_donation_to_rebind_i
         command.upgrade(cfg, "head")
 
 
+def _claim59(order: str, rzp: str, n: str):
+    """As the app: the cleanup-aged lookup row of `rzp` is deleted (allowed past 30 days, 0056), then a new donation
+    claims the same provider_order_id and a fresh lookup row points at it. Returns the new donation's id."""
+    with _as("hyperchat_app") as conn:
+        assert conn.execute("DELETE FROM public.order_lookup WHERE razorpay_order_id = %s", (rzp,)).rowcount == 1
+    with _as("hyperchat_app") as conn, conn.transaction():
+        new = conn.execute(
+            "INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id, payment_account, "
+            "donor_name, amount, currency, amount_inr, payment_status, moderation_status, status_token_hash) "
+            "VALUES (%s, %s, 'razorpay', %s, 'primary', 'Attacker59', 100.00, 'INR', 100.00, 'pending', 'pending', "
+            "%s) RETURNING id", (_creator53(), f"migtest53-claim{n}", rzp, HASH_53)).fetchone()[0]
+        conn.execute("INSERT INTO public.order_lookup (razorpay_order_id, order_id, donation_id) VALUES (%s, %s, %s)",
+                     (rzp, f"migtest53-claim{n}", new))
+    return str(new)
+
+
+def _age_lookup59(rzp: str) -> None:
+    with _owner() as conn:  # the row the daily cleanup may delete (0056: older than 30 days)
+        conn.execute("UPDATE public.order_lookup SET created_at = now() - interval '31 days' "
+                     "WHERE razorpay_order_id = %s", (rzp,))
+
+
+def test_0059_an_old_pending_order_cannot_be_claimed_by_a_new_donation(head53):
+    """Coordinator review of 0059: at 0058 a runtime role deletes an old pending order's lookup row (past 30 days, as
+    the cleanup may), inserts a donation with the same provider_order_id and a lookup row for it, and the late signed
+    capture completes the attacker's donation. From 0059 the claiming INSERT is refused (insufficient_privilege,
+    donations_order_claim_guard), the original donation keeps the order, and after a legitimate cleanup the late
+    capture still completes the ORIGINAL donation (receive's provider_order_id fallback finds exactly one). An imported
+    order is protected too, and the V2 unique index binds the owner. Head-agnostic: 0058 and 0059 explicitly."""
+    cfg = _cfg()
+    try:
+        command.downgrade(cfg, "0058")  # the control: open before the fix
+        did, order, rzp = _pending53("clA", age_minutes=31 * 24 * 60)
+        _age_lookup59(rzp)
+        new = _claim59(order, rzp, "A")
+        got = _receive53(_body53("payment.captured", rzp, "pay_MIG59clA"), "migtest53-59clA")
+        assert (got["result"], got["donation_id"]) == ("completed", new), got
+        assert _d53(order)[0] == "pending"  # the payer's own donation never completes
+        _clean53()
+        _provision52()
+        command.upgrade(cfg, "0059")
+        did, order, rzp = _pending53("clB", age_minutes=31 * 24 * 60)
+        _age_lookup59(rzp)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="already belongs to a donation"):
+            _claim59(order, rzp, "B")
+        assert _count53("SELECT count(*) FROM public.donations WHERE provider_order_id = %s", rzp) == 1
+        assert _lookup59(rzp) is None  # the cleanup-style delete went through; nothing re-bound
+        got = _receive53(_body53("payment.captured", rzp, "pay_MIG59clB"), "migtest53-59clB")
+        assert (got["result"], got["donation_id"]) == ("completed", did), got  # positive control: the late capture
+        # an imported order (legacy rows are outside the unique index) cannot be claimed by a runtime role either
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id, "
+                         "donor_name, amount, currency, amount_inr, payment_status, moderation_status, "
+                         "legacy_source_table) VALUES (%s, 'migtest53-clL', 'razorpay', 'order_MIG59legacy', 'Old', "
+                         "100.00, 'INR', 100.00, 'failed', 'pending', 'legacy_table')", (_creator53(),))
+        with _as("hyperchat_app") as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id, "
+                         "payment_account, donor_name, amount, currency, amount_inr, payment_status, "
+                         "moderation_status, status_token_hash) VALUES (%s, 'migtest53-clL2', 'razorpay', "
+                         "'order_MIG59legacy', 'primary', 'Attacker59', 100.00, 'INR', 100.00, 'pending', 'pending', "
+                         "%s)", (_creator53(), HASH_53))
+        with _owner() as conn, pytest.raises(psycopg.errors.UniqueViolation):  # the owner: the V2 index
+            conn.execute("INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id, "
+                         "payment_account, donor_name, amount, currency, amount_inr, payment_status, "
+                         "moderation_status, status_token_hash) VALUES (%s, 'migtest53-clO', 'razorpay', %s, "
+                         "'primary', 'Dup', 100.00, 'INR', 100.00, 'pending', 'pending', %s)",
+                         (_creator53(), rzp, HASH_53))
+    finally:
+        command.upgrade(cfg, "head")
+
+
+def test_0059_refuses_while_v2_donations_share_an_order_and_its_downgrade_drops_the_guard(monkeypatch):
+    """0059's upgrade stops, changing nothing, while two V2 donations share a provider_order_id (the unique index
+    would fail); legacy duplicates are allowed. The downgrade removes the guard, its function and the index."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0058")
+
+    def objects():
+        with _owner() as conn:
+            return conn.execute(
+                "SELECT to_regclass('public.donations_provider_order_v2_key') IS NOT NULL, "
+                "to_regprocedure('public.donations_order_claim_guard()') IS NOT NULL, "
+                "EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'donations_order_claim_guard')").fetchone()
+    assert objects() == (False, False, False)
+    sid = _creator53()
+    rows = (("migtest53-dupL1", "order_MIG59dupL", "t"), ("migtest53-dupL2", "order_MIG59dupL", "t"),
+            ("migtest53-dupV1", "order_MIG59dupV", None), ("migtest53-dupV2", "order_MIG59dupV", None))
+    try:
+        with _owner() as conn:
+            for order, rzp, legacy in rows:
+                conn.execute("INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id, "
+                             "donor_name, amount, currency, amount_inr, payment_status, moderation_status, "
+                             "legacy_source_table) VALUES (%s, %s, 'razorpay', %s, 'D', 100.00, 'INR', 100.00, "
+                             "'failed', 'pending', %s)", (sid, order, rzp, legacy))
+        with pytest.raises(Exception, match="0059 stopped: 1 provider_order_id"):
+            command.upgrade(cfg, "0059")
+        assert _version() == "0058" and objects() == (False, False, False)
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.donations WHERE order_id = 'migtest53-dupV2'")
+        command.upgrade(cfg, "0059")  # the legacy duplicate stays: outside the index
+        assert objects() == (True, True, True)
+    finally:
+        command.upgrade(cfg, "head")
+        _clean53()
+    assert _version() == HEAD
+
+
 def test_0057_order_mismatch_and_not_a_v2_checkout_are_recorded_and_block_the_downgrade(head53):
     """A redirected capture is recorded as order_mismatch (the receive definer no longer aborts), and a recovery of a
     donation that is not a V2 checkout writes its audited not_a_v2_checkout refusal (it raised check_violation before

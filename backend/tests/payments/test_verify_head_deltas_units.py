@@ -303,9 +303,10 @@ def test_0058_adds_the_stripe_objects_and_changes_no_earlier_head():
 FIXTURE_0059 = json.loads((Path(__file__).with_name("verify_head_snapshot_0059.json")).read_text(encoding="utf-8"))
 
 
-def test_0059_drops_only_the_runtime_delete_on_donations():
-    """Head 0059: DELETE on donations is gone from app and worker (the order_lookup cascade bypass); every other
-    expectation is 0058's exactly; pinned by the 0059 fixture."""
+def test_0059_drops_the_runtime_delete_and_adds_only_the_order_claim_guard():
+    """Head 0059: DELETE on donations is gone from app and worker (the order_lookup cascade bypass), and the order
+    claim guard (function, pin, BEFORE INSERT trigger, owner-only EXECUTE) is added; every other expectation is
+    0058's exactly; pinned by the 0059 fixture."""
     snap = snapshot.canonical(after_fields("0059"))
     assert list(FIXTURE_0059["heads"]) == ["0059"] and snapshot.digest(snap) == FIXTURE_0059["heads"]["0059"]
     assert snap == FIXTURE_0059["snapshots"][FIXTURE_0059["heads"]["0059"]]
@@ -315,7 +316,14 @@ def test_0059_drops_only_the_runtime_delete_on_donations():
     gone = {("donations", w, "DELETE") for w in ("hyperchat_app", "hyperchat_worker")}
     for major, acl in before["table_acl"].items():
         assert {tuple(e) for e in acl} - {tuple(e) for e in snap["table_acl"][major]} == gone
-    assert {**snap, "table_acl": before["table_acl"]} == before  # nothing else moved
+    g, d = "donations_order_claim_guard", verify.HEAD_DELTAS["0059"]
+    assert snap["pins"][g] == d["pins"][g] and g not in before["functions"]
+    assert snap["triggers"][f"donations.{g}"] == [g, "BEFORE", "ROW", ["INSERT"]] and snap["fn_acls"][g] == []
+    assert g not in snap["definers"]
+    rest = {**snap, "table_acl": before["table_acl"],
+            **{k: {n: v for n, v in snap[k].items() if n != g} for k in ("functions", "pins", "fn_acls")},
+            "triggers": {t: v for t, v in snap["triggers"].items() if t != f"donations.{g}"}}
+    assert rest == before  # nothing else moved
     assert found(at("0059"), "0059") == []
 
 
