@@ -10,3 +10,10 @@ onlyBuiltDependencies: []
 # msw only copies its browser worker on install; the tests use msw/node.
 ignoredBuiltDependencies:
   - msw
+# Exception to the 14-day gate, one exact version only. Reason: GHSA-ghv9-86vm-4v8m (critical, cross-spawn <7.1.0,
+# command injection on Windows when spawning batch files), reached through eslint; no eslint release takes a patched
+# cross-spawn, so package.json overrides it to 7.1.2. Reviewed: the 7.0.6 -> 7.1.2 diff is Windows quoting hardening
+# only, with the same 3 dependencies and no install scripts. Remove this exclude on or after 2026-12-13, when 7.1.2
+# clears the 14-day gate (scripts/release-age-exclude.test.mjs fails from that date while it is still here).
+minimumReleaseAgeExclude:
+  - cross-spawn@7.1.2
