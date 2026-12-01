@@ -768,7 +768,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "payment_recover_captured(text,jsonb,text,text,text)",
                 # 0054 (SEC-03): app and worker lose INSERT / UPDATE / DELETE on the outbox, jobs and alerts and
                 # UPDATE / DELETE on moderation_actions; the writers' and the two new roles' EXECUTE; test_0054 pins them
-                *TABLES_54, *(f.replace("public.", "").replace(", ", ",") for f in FUNCTIONS_54))
+                *TABLES_54, *(f.replace("public.", "").replace(", ", ",") for f in FUNCTIONS_54),
+                # 0056 (order_lookup redirect): app loses UPDATE and worker loses all its order_lookup grants;
+                # app keeps SELECT/INSERT/DELETE and readonly SELECT; test_0056 pins them
+                "order_lookup")
     with_guards = {p for p in _api_role_privileges() if p[1] not in evidence}
     at_head = _api_role_privileges()  # each exclusion names a real head privilege (not a typo that hides nothing)
     assert ("hyperchat_lifecycle", "onboarding_issue_invite(uuid,text,integer,uuid,boolean)", "EXECUTE") in at_head
@@ -797,6 +800,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     assert ("hyperchat_payrecovery", "payment_recover_captured(text,jsonb,text,text,text)", "EXECUTE") in at_head
     assert ("hyperchat_app", "realtime_emit(uuid,text,uuid,jsonb)", "EXECUTE") in at_head
     assert ("hyperchat_alertdelivery", "system_alert_claim(integer,double precision)", "EXECUTE") in at_head
+    for priv in ("SELECT", "INSERT", "DELETE"):  # 0056: order_lookup re-scoped; worker and UPDATE are gone
+        assert ("hyperchat_app", "order_lookup", priv) in at_head
+    assert ("hyperchat_readonly", "order_lookup", "SELECT") in at_head
+    assert ("hyperchat_worker", "order_lookup", "SELECT") not in at_head
     command.downgrade(cfg, "0026")
     try:
         assert _stepup_guards() == (0, 0)
@@ -3941,8 +3948,9 @@ def test_0053_a_runtime_role_cannot_delete_a_paid_donation_but_unpaid_cleanup_st
         with _as(role) as conn:
             with pytest.raises(psycopg.errors.InsufficientPrivilege, match="paid donation"):
                 conn.execute("DELETE FROM public.donations WHERE id = %s", (did,))
-    with _as("hyperchat_worker") as conn:
-        conn.execute("DELETE FROM public.order_lookup WHERE order_id IN (%s, %s)", (pend, fail))
+    with _owner() as conn:  # 0056: worker holds no order_lookup right and a fresh row is delete-guarded; the lookup
+        conn.execute("DELETE FROM public.order_lookup WHERE order_id IN (%s, %s)", (pend, fail))  # rows are incidental
+    with _as("hyperchat_worker") as conn:  # what this test proves: a runtime role still deletes an unpaid donation
         assert conn.execute("DELETE FROM public.donations WHERE order_id IN (%s, %s)", (pend, fail)).rowcount == 2
     assert _d53(order)[0] == "success"
 
@@ -4135,6 +4143,8 @@ def test_0053_amounts_must_be_finite_for_every_role(head53, column):
         with conn:
             for bad in ("NaN", "Infinity", "-Infinity"):
                 values = {**cols, column: bad}
+                if column in ("amount", "amount_inr"):  # 0056: an INR row credits its own amount (NaN = NaN in numeric),
+                    values["amount"] = values["amount_inr"] = bad  # so the finite CHECK is what refuses it
                 with pytest.raises(refused):
                     conn.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, "
                                  "amount_inr, exchange_rate_inr, status_token_hash) VALUES (%s, %s, 'X', %s::numeric, "
@@ -4233,6 +4243,169 @@ def test_0055_runtime_role_cannot_flip_moderation_status_without_its_audit_row(h
     with _owner() as conn:  # the owner is exempt (completion sets auto_approved with no audit row)
         conn.execute("UPDATE public.donations SET moderation_status = 'pending' WHERE id = %s", (did,))
     assert _d53(order)[2] == "pending"
+
+
+# ── 0056: order_lookup redirect (Strix finding 5): the rate guard, the order_lookup lock-down ──
+def _rate_row56(days_ago: int, usd="83.000000", fetched_min_ago: int = 0) -> int:
+    """An exchange_rates row (owner) dated `days_ago` days before today by the UTC transaction clock, which is what
+    0056's guard measures freshness against, fetched `fetched_min_ago` minutes ago (what supersession is measured
+    by); returns its id (the test deletes exactly these rows by id). Rows get increasing ids in call order."""
+    with _owner() as conn:
+        return conn.execute(
+            "INSERT INTO public.exchange_rates (fetched_at, rate_date, source, usd, eur, gbp, aed, aud, cad, php) "
+            "VALUES (now() - make_interval(mins => %s), (now() AT TIME ZONE 'UTC')::date - %s, 'owner_override', "
+            "%s, 90, 105, 22.6, 55, 61, 1.5) RETURNING id",
+            (fetched_min_ago, days_ago, Decimal(usd))).fetchone()[0]
+
+
+def _newest_rate56():
+    with _owner() as conn:
+        return conn.execute("SELECT max(id) FROM public.exchange_rates").fetchone()[0]
+
+
+def _clean56(rate_ids=()) -> None:
+    """Owner: remove everything the 0056 rate test wrote, in FK order (donations reference exchange_rates): its
+    pending, never-credited donations, its creator, then exactly the rate rows it inserted (by id)."""
+    with _owner() as conn, conn.transaction():
+        conn.execute("DELETE FROM public.donations WHERE streamer_id IN "
+                     "(SELECT id FROM public.streamers WHERE streamer_slug = 'migtest56')")
+        conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest56'")
+        if rate_ids:
+            conn.execute("DELETE FROM public.exchange_rates WHERE id = ANY(%s)", (list(rate_ids),))
+
+
+def _ins56(conn, sid, n, **over):
+    """Attempt a pending donation INSERT as the connection's role (the 0056 rate guard fires here). Like the API it
+    names no created_at (the column default); a case may pass one to show the guard ignores it."""
+    cols = {"streamer_id": sid, "order_id": f"migtest56-{n}", "payment_provider": "razorpay",
+            "provider_order_id": f"order_MIG56{n}", "payment_account": "primary", "donor_name": "D56",
+            "amount": Decimal("100.00"), "currency": "INR", "amount_inr": Decimal("100.00"),
+            "payment_status": "pending", "moderation_status": "pending", "status_token_hash": "c" * 64,
+            "exchange_rate_inr": None, "exchange_rate_id": None}
+    cols.update(over)
+    conn.execute(f"INSERT INTO public.donations ({', '.join(cols)}) "
+                 f"VALUES ({', '.join('%(' + k + ')s' for k in cols)})", cols)
+
+
+def test_0056_rate_fresh_days_matches_the_checkout_constant():
+    """The 7-day freshness bound is one shared value: migration 0056's guard SQL and app.public.exchange_rates agree."""
+    import importlib.util
+    from app.public.exchange_rates import RATE_FRESH_DAYS, RATE_SUPERSEDE_GRACE_MINUTES
+    spec = importlib.util.spec_from_file_location(
+        "m0056", DATABASE / "migrations" / "versions" / "0056_order_lookup_redirect.py")
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    assert m.RATE_FRESH_DAYS == RATE_FRESH_DAYS == 7
+    assert m.RATE_SUPERSEDE_GRACE_MINUTES == RATE_SUPERSEDE_GRACE_MINUTES == 10
+    assert (f"n.fetched_at < pg_catalog.now() - interval '{RATE_SUPERSEDE_GRACE_MINUTES} minutes'" in m.GUARD_NEW
+            and "WHERE n.id > er.id" in m.GUARD_NEW)  # superseded = a newer row by id, the order checkout reads
+    # the guard measures freshness by the UTC transaction clock with the shared value, never by the caller's
+    # created_at, and pins a runtime row's created_at to now()
+    # the bound ends its line now (the supersede clause follows); the newline keeps it exact, as the ")" did
+    assert f"AND er.rate_date >= (pg_catalog.now() AT TIME ZONE 'UTC')::date - {RATE_FRESH_DAYS}\n" in m.GUARD_NEW
+    assert "NEW.created_at::date" not in m.GUARD_NEW and "NEW.created_at := pg_catalog.now();" in m.GUARD_NEW
+
+
+def test_0056_runtime_insert_binds_amount_inr_to_a_fresh_fetched_rate(head53):
+    """A runtime role may not forge amount_inr: INR credits its own amount; a non-INR donation needs a fetched
+    exchange_rates row whose rate for the currency equals exchange_rate_inr and is at most 7 days old by the
+    transaction clock, and is the row checkout uses (the newest, or superseded at most 10 minutes ago). A runtime
+    role cannot date its own row either: created_at is forced to now(), so backdating it to match a stale (or
+    historically high) rate row changes nothing."""
+    newest_before, rate_ids = _newest_rate56(), []
+    _clean56()  # nothing left over from an interrupted run
+    try:
+        sid = _creator53("migtest56")
+        # in id order: (rate_date days ago, USD rate, fetched minutes ago)
+        for days_ago, rate, fetched in ((30, "120.000000", 90),  # high: a historical, far better rate (the attack)
+                                        (0, "83.000000", 60),    # superseded: row 3 replaced it 11 minutes ago
+                                        (0, "83.000000", 11),    # graced: row 4 replaced it only 5 minutes ago
+                                        (0, "83.000000", 5),     # recent
+                                        (7, "83.000000", 0),     # edge: exactly at the 7-day bound
+                                        (8, "83.000000", 0),     # stale: one day past it
+                                        (0, "83.000000", 0)):    # fresh: the newest, what checkout reads now
+            rate_ids.append(_rate_row56(days_ago, usd=rate, fetched_min_ago=fetched))
+        high, superseded, graced, recent, edge, stale, fresh = rate_ids
+        with _owner() as conn:
+            stale_day, high_day = (conn.execute("SELECT rate_date FROM public.exchange_rates WHERE id = %s",
+                                                (i,)).fetchone()[0] for i in (stale, high))
+        usd = dict(currency="USD", exchange_rate_inr=Decimal("83.000000"), amount_inr=Decimal("8300.00"))
+        with _as("hyperchat_app") as conn:
+            conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
+            refused = [
+                dict(n="inr-bad", currency="INR", amount=Decimal("100.00"), amount_inr=Decimal("50.00")),  # INR !=
+                dict(n="usd-noid", currency="USD", amount_inr=Decimal("8300.00")),                         # no rate id
+                dict(n="usd-forged", currency="USD", exchange_rate_inr=Decimal("1000.000000"),             # forged
+                     exchange_rate_id=fresh, amount_inr=Decimal("100000.00")),
+                dict(usd, n="usd-stale", exchange_rate_id=stale),                                           # stale row
+                # a real, fresh-dated row that checkout stopped using more than 10 minutes ago
+                dict(usd, n="usd-superseded", exchange_rate_id=superseded),
+                # backdating created_at to the stale row's own day does not make that row fresh
+                dict(usd, n="usd-backdated", exchange_rate_id=stale, created_at=f"{stale_day} 12:00:00+00"),
+                # the attack itself: pair a 30-day-old, higher real rate with a created_at backdated to its day
+                dict(n="usd-high", currency="USD", exchange_rate_id=high, exchange_rate_inr=Decimal("120.000000"),
+                     amount_inr=Decimal("12000.00"), created_at=f"{high_day} 12:00:00+00"),
+            ]
+            for over in refused:
+                with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction(force_rollback=True):
+                    _ins56(conn, sid, **over)
+            # the legitimate cases pass: INR 1:1, the newest rate, rows superseded within the 10-minute grace
+            # (a fetch landing between checkout's read and its INSERT), a rate exactly at the 7-day bound
+            _ins56(conn, sid, n="inr-ok", currency="INR", amount=Decimal("100.00"), amount_inr=Decimal("100.00"))
+            _ins56(conn, sid, **dict(usd, n="usd-ok", exchange_rate_id=fresh))
+            _ins56(conn, sid, **dict(usd, n="usd-graced", exchange_rate_id=graced))
+            _ins56(conn, sid, **dict(usd, n="usd-recent", exchange_rate_id=recent))
+            _ins56(conn, sid, **dict(usd, n="usd-edge", exchange_rate_id=edge))
+            # a backdated created_at is accepted but replaced by the transaction clock
+            _ins56(conn, sid, n="inr-backdated", created_at="2001-06-01 12:00:00+00")
+        with _owner() as conn:
+            dated_now = dict(conn.execute("SELECT order_id, created_at > now() - interval '5 minutes' "
+                                          "FROM public.donations WHERE streamer_id = %s", (sid,)).fetchall())
+        assert dated_now == {f"migtest56-{n}": True for n in
+                             ("inr-ok", "usd-ok", "usd-graced", "usd-recent", "usd-edge", "inr-backdated")}
+    finally:
+        _clean56(rate_ids)
+    with _owner() as conn:  # the shared scratch database is exactly as it was (later suites need it so)
+        assert conn.execute("SELECT (SELECT count(*) FROM public.streamers WHERE streamer_slug = 'migtest56') + "
+                            "(SELECT count(*) FROM public.donations WHERE order_id LIKE 'migtest56%%') + "
+                            "(SELECT count(*) FROM public.exchange_rates WHERE id = ANY(%s))",
+                            (rate_ids,)).fetchone()[0] == 0
+    assert _newest_rate56() == newest_before  # exchange_rates' newest row is the one that was newest before
+
+
+def test_0056_order_lookup_is_locked_down_but_retention_still_works(head53):
+    """order_lookup: a runtime role cannot UPDATE (repoint) a row, nor DELETE a fresh one; maintenance's 30-day
+    retention delete still works."""
+    did, order, rzp = _pending53("olredir")  # a donation and its fresh order_lookup row, as owner
+    with _as("hyperchat_app") as conn:
+        conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction(force_rollback=True):
+            conn.execute("UPDATE public.order_lookup SET donation_id = %s WHERE razorpay_order_id = %s", (did, rzp))
+        with pytest.raises(psycopg.errors.InsufficientPrivilege) as caught, conn.transaction(force_rollback=True):
+            conn.execute("DELETE FROM public.order_lookup WHERE razorpay_order_id = %s", (rzp,))
+        assert "30 days" in str(caught.value)
+    with _owner() as conn:  # age the row past the retention window
+        conn.execute("UPDATE public.order_lookup SET created_at = now() - interval '31 days' "
+                     "WHERE razorpay_order_id = %s", (rzp,))
+    with _as("hyperchat_app") as conn:  # now the runtime role (maintenance) may delete it
+        conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE")
+        conn.execute("DELETE FROM public.order_lookup WHERE razorpay_order_id = %s", (rzp,))
+    with _owner() as conn:
+        assert conn.execute("SELECT count(*) FROM public.order_lookup WHERE razorpay_order_id = %s",
+                            (rzp,)).fetchone()[0] == 0
+
+
+def test_0056_a_repointed_order_lookup_row_has_no_effect_on_recovery(head53):
+    """payment_recover_captured resolves the donation by its own order_id and checks the provider order both ways
+    (0053), never through order_lookup, so a repointed lookup row cannot redirect a recovery. Pinned here so a later
+    change cannot silently reintroduce Strix finding 5 on this path."""
+    did_a, order_a, rzp_a = _pending53("rlA", age_minutes=20)
+    did_b, order_b, _ = _pending53("rlB", age_minutes=20)
+    with _owner() as conn:  # a repoint as one could have happened before 0056: A's real order now points at B
+        conn.execute("UPDATE public.order_lookup SET donation_id = %s WHERE razorpay_order_id = %s", (did_b, rzp_a))
+    got = _recover53(order_a, _evidence53(rzp_a, "pay_MIG56rl"))
+    assert got["result"] == "recovered", got
+    assert _d53(order_a)[:2] == ("success", "pay_MIG56rl")  # A, by its own order_id
+    assert _d53(order_b)[:2] == ("pending", None)  # B, which the repointed lookup row names, is untouched
 
 
 # ── 0054: payment authenticity P5, the launch gate (SEC-03, SEC-06): ACLs exact, guards bound, round trip ──

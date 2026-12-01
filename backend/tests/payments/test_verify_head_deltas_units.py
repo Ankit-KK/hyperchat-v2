@@ -239,6 +239,24 @@ def test_0055_is_0054_plus_exactly_its_delta_and_is_pinned():
     assert found(at("0055"), "0055") == []
 
 
+FIXTURE_0056 = json.loads((Path(__file__).with_name("verify_head_snapshot_0056.json")).read_text(encoding="utf-8"))
+
+
+def test_0056_re_pins_the_receive_definer_and_guard_and_adds_the_order_lookup_guard():
+    """Head 0056 (order_lookup redirect): razorpay_webhook_receive and donations_authenticity_guard are re-pinned (new
+    bodies), order_lookup_delete_guard is added; pinned by the 0056 fixture (generated from this verifier)."""
+    snap = snapshot.canonical(after_fields("0056"))
+    assert list(FIXTURE_0056["heads"]) == ["0056"] and snapshot.digest(snap) == FIXTURE_0056["heads"]["0056"]
+    assert snap == FIXTURE_0056["snapshots"][FIXTURE_0056["heads"]["0056"]]
+    assert snapshot.behaviour(i10_problems, snap, "0056") == FIXTURE_0056["behaviours"][
+        FIXTURE_0056["behaviour_heads"]["0056"]]
+    before, d = snapshot.canonical(after_fields("0055")), verify.HEAD_DELTAS["0056"]
+    assert set(snap["functions"]) - set(before["functions"]) == {"order_lookup_delete_guard"}  # only genuinely new
+    for n in ("razorpay_webhook_receive", "donations_authenticity_guard"):  # re-pinned: body changed, pin replaced
+        assert snap["pins"][n] == d["pins"][n] and snap["pins"][n] != before["pins"][n]
+    assert found(at("0056"), "0056") == []
+
+
 # ── fixture heads ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture

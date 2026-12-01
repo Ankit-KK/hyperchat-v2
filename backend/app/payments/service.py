@@ -39,6 +39,7 @@ from app.payments.razorpay import (
 )
 from app.payments.repository import PaymentRepository
 from app.public import pricing
+from app.public.exchange_rates import RATE_FRESH_DAYS
 from app.public.service import PublicService, donations_unavailable
 from app.security.audit import security_event
 from app.soundboard.library import HypersoundLibrary
@@ -115,6 +116,14 @@ class PaymentService:
         name = rules.donor_name(body.name)
         # migration 0050: one read of the newest rates prices this whole checkout, and the donation keeps that rate
         rates = await self.public.repo.exchange_rates()
+        # SEC (finding 5): a non-INR donation needs a real, fresh fetched rate (not the built-in table): the webhook
+        # credits amount_inr, and migration 0056's guard refuses a forged one, so checkout must not create one it would
+        # reject. INR is 1:1 and unaffected.
+        if currency != "INR" and (rates.id is None or rates.rate_date is None
+                                  or rates.rate_date < datetime.now(UTC).date() - timedelta(days=RATE_FRESH_DAYS)):
+            security_event("payment_rejected", reason="exchange_rate_stale", streamer_slug=creator["streamer_slug"])
+            raise ApiError(503, "This currency isn't available right now. Please try again later or donate in INR.",
+                           "exchange_rate_unavailable")
         rate = rates.to_inr[currency]
         amount, amount_inr = rules.checked_amount(body.amount, rate)
         if body.ai_prompt is not None and body.ai_kind is None:

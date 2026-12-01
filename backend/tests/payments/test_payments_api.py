@@ -7,7 +7,7 @@ import hashlib
 import logging
 import re
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import psycopg
@@ -63,7 +63,8 @@ class FakePublicRepo:
         self.blocks: dict[str, str] = {}
         self.kyc_state = "draft"
         self.tiers = {"id-a": [(150, 10), (300, 20)]}
-        self.rates = BUILT_IN  # migration 0050: the newest stored rates (none yet = the built-in table)
+        # a fetched, fresh rate row by default (id + today); tests that need the pre-first-fetch built-in set BUILT_IN
+        self.rates = Rates({**BUILT_IN.to_inr}, id=1, rate_date=date.today())
         self.rate_reads = 0
 
     async def exchange_rates(self):
@@ -600,7 +601,7 @@ def test_a_creator_without_an_order_prefix_is_on_hold_never_the_slug_fallback(cl
 def test_checkout_prices_with_the_newest_stored_rates_once_and_the_donation_keeps_that_rate(client, world):
     """Migration 0050: one read of the newest rates prices the minimum and the INR amount, Razorpay charges the donor's
     currency, and the donation snapshots the rate and its row (amount_inr = round(amount x rate, 2), the 0050 CHECK)."""
-    world.public_repo.rates = Rates({**BUILT_IN.to_inr, "USD": Decimal("93.003500")}, id=9)
+    world.public_repo.rates = Rates({**BUILT_IN.to_inr, "USD": Decimal("93.003500")}, id=9, rate_date=date.today())
     r = checkout(client, amount="10", currency="USD")
     assert r.status_code == 201, r.text
     row = world.repo.donations[-1]
@@ -609,18 +610,23 @@ def test_checkout_prices_with_the_newest_stored_rates_once_and_the_donation_keep
     assert row["amount_inr"] == (row["amount"] * row["exchange_rate_inr"]).quantize(Decimal("0.01"), "ROUND_HALF_UP")
     assert (world.razorpay.orders[-1]["amount"], world.razorpay.orders[-1]["currency"]) == (1000, "USD")
     assert world.public_repo.rate_reads == 1
-    world.public_repo.rates = Rates({**BUILT_IN.to_inr, "USD": Decimal("200")}, id=10)  # 40 INR = 0.20 -> 0.5 USD
+    world.public_repo.rates = Rates({**BUILT_IN.to_inr, "USD": Decimal("200")}, id=10,  # 40 INR = 0.20 -> 0.5 USD
+                                    rate_date=date.today())
     assert checkout(client, amount="0.5", currency="USD").status_code == 201
-    world.public_repo.rates = Rates({**BUILT_IN.to_inr, "USD": Decimal("40")}, id=11)  # 40 INR = 1 USD
+    world.public_repo.rates = Rates({**BUILT_IN.to_inr, "USD": Decimal("40")}, id=11, rate_date=date.today())  # 1 USD
     assert checkout(client, amount="0.5", currency="USD").json() == {"error": "Text messages require minimum USD 1"}
 
 
-def test_before_the_first_fetch_checkout_snapshots_the_built_in_rate_without_a_row(client, world):
-    assert checkout(client, amount="10", currency="USD").status_code == 201
-    row = world.repo.donations[-1]
-    assert (row["amount_inr"], row["exchange_rate_inr"], row["exchange_rate_id"]) == (Decimal("890.00"), Decimal("89"),
-                                                                                      None)
-    assert checkout(client, amount=100).status_code == 201  # INR: rate 1
+def test_before_the_first_fetch_a_non_inr_checkout_is_refused_and_inr_still_works(client, world, caplog):
+    """SEC (finding 5): with no fetched rate yet (the built-in table, id None), a non-INR checkout is refused with a
+    neutral 503 and writes nothing; INR still checks out at rate 1."""
+    world.public_repo.rates = BUILT_IN  # id None: no successful rate fetch yet
+    r = checkout(client, amount="10", currency="USD")
+    assert (r.status_code, r.json()) == (
+        503, {"error": "This currency isn't available right now. Please try again later or donate in INR."})
+    assert world.razorpay.calls == [] and world.repo.donations == []  # nothing written
+    assert _security_reasons(caplog) == ["exchange_rate_stale"]
+    assert checkout(client, amount=100).status_code == 201  # INR still checks out (rate 1)
     assert (world.repo.donations[-1]["exchange_rate_inr"], world.repo.donations[-1]["amount_inr"]) == (
         Decimal("1"), Decimal("100.00"))
 
