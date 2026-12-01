@@ -210,7 +210,7 @@ def test_the_scope_rule_fails_open_without_a_usable_base(repo, base):
 
 
 # ── external fetches: every image pull and apt-get goes through the bounded retry (owner 2026-12-01) ────────────────
-RETRY = ".github/scripts/retry.sh"
+RETRY, APT = ".github/scripts/retry.sh", ".github/scripts/apt-install.sh"
 _IMAGE = re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)+/[\w./-]+:[\w.-]+")  # a registry-qualified image reference
 
 
@@ -224,21 +224,61 @@ def _runs():
 def test_every_external_image_and_apt_fetch_in_ci_goes_through_the_retry_helper():
     """A transient registry quota or apt outage turned main red twice on 2026-12-01: every `docker pull` is
     `bash .github/scripts/retry.sh docker pull <image>`, every image a step runs is pulled that way first in the same
-    step, and every apt-get update / install runs under the helper. A new unretried fetch fails here. (Job `services`
-    images are pulled by the runner itself, outside any step.)"""
-    images_seen = 0
+    step, and apt runs only through apt-install.sh (retried, then a mirror fallback). A new unretried fetch fails
+    here. (Job `services` images are pulled by the runner itself, outside any step.)"""
+    images_seen, apt_installs = 0, 0
     for job, name, run in _runs():
         pulled = set(re.findall(rf"bash (?:/repo/)?{re.escape(RETRY)} docker pull (\S+)", run))
         for line in run.splitlines():
             if re.search(r"\bdocker\s+pull\b", line):
                 assert RETRY in line, (job, name, line)
-            if re.search(r"\bapt-get\b.*\b(update|install)\b", line):
-                assert f"/repo/{RETRY} apt-get -o Acquire::Retries=" in line, (job, name, line)
+            assert not re.search(r"\bapt(-get)?\s+(update|install)\b", line), (job, name, line)  # apt-install.sh only
+            apt_installs += f"bash /repo/{APT} " in line
             if re.search(r"\bdocker\s+run\b", line):
                 for image in _IMAGE.findall(line):
                     images_seen += 1
                     assert image in pulled, (job, name, image)
-    assert images_seen >= 3  # nginx, ubuntu, postgres 15: the check is not vacuous
+    assert images_seen >= 3 and apt_installs == 2  # nginx, ubuntu, postgres 15; both apt installs: not vacuous
+    helper = (REPO / APT).read_text(encoding="utf-8")
+    assert "azure.archive.ubuntu.com" in helper and "ftp.debian.org" in helper  # the official-mirror fallbacks
+    assert "--error-on=any" in helper and "trusted=yes" not in helper and "allow-unauthenticated" not in helper
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="needs bash")
+@pytest.mark.parametrize("distro, sources, fallback", [
+    ("ubuntu", "URIs: http://archive.ubuntu.com/ubuntu/\n\nURIs: http://security.ubuntu.com/ubuntu/\n",
+     "azure.archive.ubuntu.com"),
+    ("debian", "URIs: http://deb.debian.org/debian\n\nURIs: http://deb.debian.org/debian-security\n", "ftp.debian.org"),
+])
+def test_apt_install_falls_back_to_an_official_mirror_and_fails_loudly_when_both_are_down(tmp_path, distro, sources,
+                                                                                         fallback):
+    """A fake apt-get fails while the sources name the default mirror and succeeds once they name the fallback; with
+    the fallback down too the helper fails with apt's own code. The rewrite keeps signature checking (URIs only)."""
+    etc, bin_ = tmp_path / "apt", tmp_path / "bin"
+    (etc / "sources.list.d").mkdir(parents=True)
+    (etc / "sources.list.d" / f"{distro}.sources").write_text(sources)
+    (tmp_path / "os-release").write_text(f"ID={distro}\n")
+    bin_.mkdir()
+    (bin_ / "apt-get").write_text(f'#!/bin/bash\necho "$*" >> {tmp_path}/calls\n'
+                                  f'grep -q "${{FALLBACK_UP:-{fallback}}}" {etc}/sources.list.d/* || exit 100\n')
+    (bin_ / "apt-get").chmod(0o755)
+    env = {"PATH": f"{bin_}:/usr/bin:/bin", "APT_ETC": str(etc), "OS_RELEASE": str(tmp_path / "os-release")}
+    retry = (REPO / RETRY).read_text(encoding="utf-8").replace('${RETRY_DELAYS:-10 20 40 80}', '0 0')
+    helper = tmp_path / "scripts"
+    helper.mkdir()
+    (helper / "retry.sh").write_text(retry)
+    (helper / "apt-install.sh").write_text((REPO / APT).read_text(encoding="utf-8"))
+    ok = subprocess.run(["bash", str(helper / "apt-install.sh"), "nginx"], env=env, capture_output=True, text=True)
+    assert ok.returncode == 0, ok.stderr
+    assert f"from the fallback mirror {fallback}" in ok.stderr
+    rewritten = (etc / "sources.list.d" / f"{distro}.sources").read_text()
+    assert not re.search(r"//(archive|security)\.ubuntu\.com|deb\.debian\.org", rewritten) and "trusted" not in rewritten
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert all("--error-on=any" in c for c in calls if " update" in f" {c}") and calls[-1].endswith("nginx")
+    (etc / "sources.list.d" / f"{distro}.sources").write_text(sources)
+    bad = subprocess.run(["bash", str(helper / "apt-install.sh"), "nginx"], env={**env, "FALLBACK_UP": "nowhere"},
+                         capture_output=True, text=True)
+    assert bad.returncode == 100 and "FAILED after" in bad.stderr
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="needs bash")
