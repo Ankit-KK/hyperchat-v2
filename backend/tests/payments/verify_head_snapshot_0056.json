@@ -7087,10 +7087,10 @@
   }
  },
  "heads": {
-  "0056": "376a3dfad7ab213b004006d7de491016faf65e4be6426a1e9ac9592efa53b05e"
+  "0056": "ee4d7491b065d361dea309f2be71551272415cad704e64f1a1720bdbdd150c8d"
  },
  "snapshots": {
-  "376a3dfad7ab213b004006d7de491016faf65e4be6426a1e9ac9592efa53b05e": {
+  "ee4d7491b065d361dea309f2be71551272415cad704e64f1a1720bdbdd150c8d": {
    "column_acl": [
     [
      "donations",
@@ -7934,7 +7934,7 @@
     "donation_audio_replay": "e81609626e8ff018d956da48b93bcd9c",
     "donation_credit_events_guard": "2e3114a00f2445b0d6fabab4c54ceac3",
     "donations_audio_guard": "4c2ce484129530171b6021d430528cd3",
-    "donations_authenticity_guard": "64b2726391ad6f9ed5425a3e1baabb6e",
+    "donations_authenticity_guard": "60df720d16892dda9541dae18e0d3a1a",
     "donations_credit_delete_guard": "4ff30aea4df651a5aa6c62489f58b627",
     "donations_credit_writer": "f9402b6992a826412119ccaf2de53e2e",
     "donations_moderation_audit_guard": "f734031b9603d562dd796a3c153c67a1",

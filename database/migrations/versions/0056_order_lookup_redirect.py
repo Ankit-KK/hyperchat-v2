@@ -24,7 +24,11 @@ Three closes (payment_recover_captured already checks the order both ways and re
 3. donations_authenticity_guard, runtime INSERT: INR credits its own amount (amount_inr = amount); a non-INR donation
    must carry a fetched exchange_rates row (exchange_rate_id) whose rate for the currency equals exchange_rate_inr and
    is at most RATE_FRESH_DAYS old by the transaction clock (UTC date of now(), never the row's own created_at, which
-   the caller supplies). 0050's CHECK then ties amount_inr to it. The same branch sets created_at := now(): a runtime
+   the caller supplies), and that is the row checkout uses: the newest by id, or one superseded at most
+   RATE_SUPERSEDE_GRACE_MINUTES ago (a fetch landing between checkout's read and its INSERT), so a stolen credential
+   cannot pick the most favourable of a week's real rates. Ids follow fetch order: the runtime roles write rates only
+   through exchange_rates_record (one row per 20 hours, identity id, fetched_at = now()). 0050's CHECK then ties
+   amount_inr to it. The same branch sets created_at := now(): a runtime
    role cannot backdate a donation (the API relies on the column default), so time-windowed totals, rate limits,
    moderation windows and 0046's cutoff cannot be shifted either. Checkout refuses a non-INR donation without a fresh
    fetched rate (payments/service.py), so the built-in rate table can no longer back one.
@@ -41,6 +45,7 @@ branch_labels = None
 depends_on = None
 
 RATE_FRESH_DAYS = 7  # app.public.exchange_rates.RATE_FRESH_DAYS; a test asserts they are equal
+RATE_SUPERSEDE_GRACE_MINUTES = 10  # app.public.exchange_rates.RATE_SUPERSEDE_GRACE_MINUTES; same test
 EVERYONE = "hyperchat_app, hyperchat_worker, hyperchat_auth, hyperchat_lifecycle, hyperchat_stepup, hyperchat_readonly, hyperchat_payrecovery, hyperchat_paymonitor, hyperchat_alertdelivery, PUBLIC"
 
 RECEIVE_NEW = r"""
@@ -363,7 +368,8 @@ GUARD_NEW = r"""
                 -- amount_inr may not be forged (Strix finding 5): INR credits its own amount; a non-INR donation must
                 -- carry a fetched exchange_rates row (id) whose rate for the currency equals exchange_rate_inr and is
                 -- at most 7 days old by the transaction clock (UTC, as checkout's RATE_FRESH_DAYS check), never by a
-                -- caller-supplied date. 0050's CHECK then ties amount_inr = round(amount * rate, 2).
+                -- caller-supplied date, and not superseded for more than RATE_SUPERSEDE_GRACE_MINUTES. 0050's CHECK
+                -- then ties amount_inr = round(amount * rate, 2).
                 IF NEW.currency = 'INR' THEN
                     IF NEW.amount_inr IS DISTINCT FROM NEW.amount THEN
                         RAISE EXCEPTION 'an INR donation credits its own amount'
@@ -376,7 +382,13 @@ GUARD_NEW = r"""
                                    WHEN 'PHP' THEN er.php END
                         FROM public.exchange_rates er
                         WHERE er.id = NEW.exchange_rate_id
-                          AND er.rate_date >= (pg_catalog.now() AT TIME ZONE 'UTC')::date - 7) THEN
+                          AND er.rate_date >= (pg_catalog.now() AT TIME ZONE 'UTC')::date - 7
+                          -- and it is the row checkout uses (the newest by id, exchange_rates._LATEST): a row
+                          -- superseded more than 10 minutes ago is refused, so a stolen credential cannot pick the
+                          -- best of a week's rates; the grace covers a fetch landing between checkout's read and INSERT
+                          AND NOT EXISTS (SELECT 1 FROM public.exchange_rates n
+                                          WHERE n.id > er.id
+                                            AND n.fetched_at < pg_catalog.now() - interval '10 minutes')) THEN
                     RAISE EXCEPTION 'a non-INR donation needs a fresh fetched exchange rate'
                         USING ERRCODE = 'insufficient_privilege';
                 END IF;

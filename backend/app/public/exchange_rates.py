@@ -45,6 +45,8 @@ MAX_MOVE = Decimal("0.25")  # database/migrations/versions/0050_exchange_rates.p
 MAX_AGE = timedelta(days=7)  # an ECB date older than this (or in the future) is refused: the source is not current
 RATE_FRESH_DAYS = 7  # SEC (finding 5): a non-INR donation's stored rate must be at most this old; checkout and
 # migration 0056's donations_authenticity_guard share this bound (a test asserts they are equal)
+RATE_SUPERSEDE_GRACE_MINUTES = 10  # 0056's guard also refuses a rate row superseded longer ago than this; checkout
+# always snapshots the newest row (_LATEST), so this only covers a fetch landing between its read and its INSERT
 STALE_AFTER = timedelta(days=3)
 FETCH_EVERY = timedelta(hours=24)
 STORED = ("USD", "EUR", "GBP", "AED", "AUD", "CAD", "PHP")  # the exchange_rates columns; INR is 1

@@ -4246,14 +4246,16 @@ def test_0055_runtime_role_cannot_flip_moderation_status_without_its_audit_row(h
 
 
 # ── 0056: order_lookup redirect (Strix finding 5): the rate guard, the order_lookup lock-down ──
-def _rate_row56(days_ago: int, usd="83.000000") -> int:
+def _rate_row56(days_ago: int, usd="83.000000", fetched_min_ago: int = 0) -> int:
     """An exchange_rates row (owner) dated `days_ago` days before today by the UTC transaction clock, which is what
-    0056's guard measures freshness against; returns its id (the test deletes exactly these rows by id)."""
+    0056's guard measures freshness against, fetched `fetched_min_ago` minutes ago (what supersession is measured
+    by); returns its id (the test deletes exactly these rows by id). Rows get increasing ids in call order."""
     with _owner() as conn:
         return conn.execute(
-            "INSERT INTO public.exchange_rates (rate_date, source, usd, eur, gbp, aed, aud, cad, php) VALUES "
-            "((now() AT TIME ZONE 'UTC')::date - %s, 'owner_override', %s, 90, 105, 22.6, 55, 61, 1.5) RETURNING id",
-            (days_ago, Decimal(usd))).fetchone()[0]
+            "INSERT INTO public.exchange_rates (fetched_at, rate_date, source, usd, eur, gbp, aed, aud, cad, php) "
+            "VALUES (now() - make_interval(mins => %s), (now() AT TIME ZONE 'UTC')::date - %s, 'owner_override', "
+            "%s, 90, 105, 22.6, 55, 61, 1.5) RETURNING id",
+            (fetched_min_ago, days_ago, Decimal(usd))).fetchone()[0]
 
 
 def _newest_rate56():
@@ -4288,11 +4290,14 @@ def _ins56(conn, sid, n, **over):
 def test_0056_rate_fresh_days_matches_the_checkout_constant():
     """The 7-day freshness bound is one shared value: migration 0056's guard SQL and app.public.exchange_rates agree."""
     import importlib.util
-    from app.public.exchange_rates import RATE_FRESH_DAYS
+    from app.public.exchange_rates import RATE_FRESH_DAYS, RATE_SUPERSEDE_GRACE_MINUTES
     spec = importlib.util.spec_from_file_location(
         "m0056", DATABASE / "migrations" / "versions" / "0056_order_lookup_redirect.py")
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     assert m.RATE_FRESH_DAYS == RATE_FRESH_DAYS == 7
+    assert m.RATE_SUPERSEDE_GRACE_MINUTES == RATE_SUPERSEDE_GRACE_MINUTES == 10
+    assert (f"n.fetched_at < pg_catalog.now() - interval '{RATE_SUPERSEDE_GRACE_MINUTES} minutes'" in m.GUARD_NEW
+            and "WHERE n.id > er.id" in m.GUARD_NEW)  # superseded = a newer row by id, the order checkout reads
     # the guard measures freshness by the UTC transaction clock with the shared value, never by the caller's
     # created_at, and pins a runtime row's created_at to now()
     assert f"(pg_catalog.now() AT TIME ZONE 'UTC')::date - {RATE_FRESH_DAYS})" in m.GUARD_NEW
@@ -4302,16 +4307,23 @@ def test_0056_rate_fresh_days_matches_the_checkout_constant():
 def test_0056_runtime_insert_binds_amount_inr_to_a_fresh_fetched_rate(head53):
     """A runtime role may not forge amount_inr: INR credits its own amount; a non-INR donation needs a fetched
     exchange_rates row whose rate for the currency equals exchange_rate_inr and is at most 7 days old by the
-    transaction clock. A runtime role cannot date its own row either: created_at is forced to now(), so backdating
-    it to match a stale (or historically high) rate row changes nothing."""
+    transaction clock, and is the row checkout uses (the newest, or superseded at most 10 minutes ago). A runtime
+    role cannot date its own row either: created_at is forced to now(), so backdating it to match a stale (or
+    historically high) rate row changes nothing."""
     newest_before, rate_ids = _newest_rate56(), []
     _clean56()  # nothing left over from an interrupted run
     try:
         sid = _creator53("migtest56")
-        for days_ago in (0, 7, 8):  # fresh, exactly at the 7-day bound, one day past it
-            rate_ids.append(_rate_row56(days_ago))
-        rate_ids.append(_rate_row56(30, usd="120.000000"))  # a historical row with a far better rate for the forger
-        fresh, edge, stale, high = rate_ids
+        # in id order: (rate_date days ago, USD rate, fetched minutes ago)
+        for days_ago, rate, fetched in ((30, "120.000000", 90),  # high: a historical, far better rate (the attack)
+                                        (0, "83.000000", 60),    # superseded: row 3 replaced it 11 minutes ago
+                                        (0, "83.000000", 11),    # graced: row 4 replaced it only 5 minutes ago
+                                        (0, "83.000000", 5),     # recent
+                                        (7, "83.000000", 0),     # edge: exactly at the 7-day bound
+                                        (8, "83.000000", 0),     # stale: one day past it
+                                        (0, "83.000000", 0)):    # fresh: the newest, what checkout reads now
+            rate_ids.append(_rate_row56(days_ago, usd=rate, fetched_min_ago=fetched))
+        high, superseded, graced, recent, edge, stale, fresh = rate_ids
         with _owner() as conn:
             stale_day, high_day = (conn.execute("SELECT rate_date FROM public.exchange_rates WHERE id = %s",
                                                 (i,)).fetchone()[0] for i in (stale, high))
@@ -4324,6 +4336,8 @@ def test_0056_runtime_insert_binds_amount_inr_to_a_fresh_fetched_rate(head53):
                 dict(n="usd-forged", currency="USD", exchange_rate_inr=Decimal("1000.000000"),             # forged
                      exchange_rate_id=fresh, amount_inr=Decimal("100000.00")),
                 dict(usd, n="usd-stale", exchange_rate_id=stale),                                           # stale row
+                # a real, fresh-dated row that checkout stopped using more than 10 minutes ago
+                dict(usd, n="usd-superseded", exchange_rate_id=superseded),
                 # backdating created_at to the stale row's own day does not make that row fresh
                 dict(usd, n="usd-backdated", exchange_rate_id=stale, created_at=f"{stale_day} 12:00:00+00"),
                 # the attack itself: pair a 30-day-old, higher real rate with a created_at backdated to its day
@@ -4333,16 +4347,20 @@ def test_0056_runtime_insert_binds_amount_inr_to_a_fresh_fetched_rate(head53):
             for over in refused:
                 with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction(force_rollback=True):
                     _ins56(conn, sid, **over)
-            # the legitimate cases pass: INR 1:1, a fresh rate, a rate exactly at the 7-day bound
+            # the legitimate cases pass: INR 1:1, the newest rate, rows superseded within the 10-minute grace
+            # (a fetch landing between checkout's read and its INSERT), a rate exactly at the 7-day bound
             _ins56(conn, sid, n="inr-ok", currency="INR", amount=Decimal("100.00"), amount_inr=Decimal("100.00"))
             _ins56(conn, sid, **dict(usd, n="usd-ok", exchange_rate_id=fresh))
+            _ins56(conn, sid, **dict(usd, n="usd-graced", exchange_rate_id=graced))
+            _ins56(conn, sid, **dict(usd, n="usd-recent", exchange_rate_id=recent))
             _ins56(conn, sid, **dict(usd, n="usd-edge", exchange_rate_id=edge))
             # a backdated created_at is accepted but replaced by the transaction clock
             _ins56(conn, sid, n="inr-backdated", created_at="2001-06-01 12:00:00+00")
         with _owner() as conn:
             dated_now = dict(conn.execute("SELECT order_id, created_at > now() - interval '5 minutes' "
                                           "FROM public.donations WHERE streamer_id = %s", (sid,)).fetchall())
-        assert dated_now == {f"migtest56-{n}": True for n in ("inr-ok", "usd-ok", "usd-edge", "inr-backdated")}
+        assert dated_now == {f"migtest56-{n}": True for n in
+                             ("inr-ok", "usd-ok", "usd-graced", "usd-recent", "usd-edge", "inr-backdated")}
     finally:
         _clean56(rate_ids)
     with _owner() as conn:  # the shared scratch database is exactly as it was (later suites need it so)

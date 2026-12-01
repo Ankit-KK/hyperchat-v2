@@ -80,8 +80,12 @@ def test_the_newest_row_prices_the_donation_page(app):
 
 def test_checkout_snapshots_the_newest_rate_and_its_row_and_the_check_holds_the_identity(client):  # noqa: F811
     sid = make_streamer("authtest-fx-co")
-    rate_id = record(BASE)
-    out = checkout(client, "authtest-fx-co", amount="10", currency="USD")
+    rate_id = record(BASE, day=datetime.now(UTC).date())  # checkout (0056) takes only a rate dated within 7 days
+    try:
+        out = checkout(client, "authtest-fx-co", amount="10", currency="USD")
+    finally:  # back to a synthetic date, so cleanup_synthetic_rows removes the row (with this test's donations)
+        with fixture_db() as owner:
+            owner.execute("UPDATE public.exchange_rates SET rate_date = %s WHERE id = %s", (DAY, rate_id))
     with db() as conn:
         row = conn.execute("SELECT amount, amount_inr, exchange_rate_inr, exchange_rate_id FROM public.donations "
                            "WHERE order_id = %s", (out["order_id"],)).fetchone()
