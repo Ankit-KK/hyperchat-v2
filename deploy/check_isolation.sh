@@ -10,9 +10,10 @@
 # cannot log in; the cluster's pg_hba rule covers every HyperChat login role and takes effect (no earlier rule
 # shadows it); pg_ident maps the service user to exactly its roles; the step-up verifier, once installed, is just
 # as isolated under its own OS user, with no secrets, no network and a socket only the API's user can reach; the API
-# itself listens only on its systemd socket, root:www-data 0660, and no HyperChat user is in group www-data (NV5-2).
+# itself listens only on its systemd socket, root:www-data 0660, and no HyperChat user is in group www-data (NV5-2);
+# alert delivery and the payment monitor (0054, RG-1) each run from their own root-owned tree in their own group only.
 #
-# HYPERCHAT_CHECK_PREFIX / _OWNER / _GROUP / _VGROUP / _MOUNTINFO exist only for tests/test_deploy_isolation.py (a fake
+# HYPERCHAT_CHECK_PREFIX / _OWNER / _GROUP / _VGROUP / _PGROUP / _MOUNTINFO exist only for tests/test_deploy_isolation.py (a fake
 # root owned by the test user; there, symlinks must be relative: an absolute one leaves the fake root and fails).
 # On a server they stay unset. Needs namei (util-linux).
 set -uo pipefail
@@ -341,5 +342,69 @@ if [ -z "$P" ]; then
   }
   check "nobody but nginx is in group www-data or runs as www-data (only nginx reaches the API sockets)" www_data_members
 fi
+
+# 8. Alert delivery and the payment monitor (migration 0054, RG-1): each its own OS user, its own root-owned release
+#    tree (/opt/<user>, root:<user> 0750: a copy of the API's release, deploy/tools/release-trees.sh) and its own env
+#    file (root:<user> 0640). Its code is audited like the API's (section 1) and must also be in its own group
+#    throughout; its unit runs as that user, from that tree, with no supplementary group. On the server the user is in
+#    no group but its own, reads its own release and cannot reach api.env, the API's release, the step-up socket or the other process's tree
+#    and env file (checked with runuser, as that user). Skipped while neither the unit nor the tree is installed.
+reach_problems() {  # reach_problems USER: what USER can reach that it must not, and its own release if it cannot read it
+  local u="$1" path
+  # systemd reads EnvironmentFile as root, so the user never needs its env file; reading its own release is what
+  # makes a broken runuser fail closed here
+  runuser -u "$u" -- /usr/bin/test -r "$PAPP/current/backend/RELEASE" || echo "$u cannot read its own release"
+  for path in "$ETC/api.env" "$APP/current/backend/RELEASE" "$OAPP/current/backend/RELEASE" "$OENV"; do
+    ! runuser -u "$u" -- /usr/bin/test -r "$path" || echo "$u can read $path"
+  done
+  ! runuser -u "$u" -- /usr/bin/test -x "$APP" || echo "$u can enter $APP"
+  ! runuser -u "$u" -- /usr/bin/test -w "/run/$VSVC.sock" || echo "$u can connect to the step-up socket /run/$VSVC.sock"
+  return 0
+}
+supplementary_groups() { grep -E '^[[:space:]]*SupplementaryGroups[[:space:]]*=' "$1"; [ "$?" -le 1 ]; }  # a match is output
+own_group_only() { local g; g="$(id -nG "$1")" || return 1; [ "$g" = "$1" ] || echo "$1 is in: $g (want only $1)"; return 0; }
+for PROC in "alerts alert-delivery alert-delivery.env alert_delivery paymonitor paymonitor.env" \
+            "paymonitor paymonitor paymonitor.env paymonitor alerts alert-delivery.env"; do
+  read -r SUFFIX UNITNAME ENVNAME MODULE OSUFFIX OENVNAME <<<"$PROC"
+  PU="$SVC-$SUFFIX"; PAPP="/opt/$PU"; PENV="/etc/$PU/$ENVNAME"; OAPP="/opt/$SVC-$OSUFFIX"; OENV="/etc/$SVC-$OSUFFIX/$OENVNAME"
+  PUNIT="$P/etc/systemd/system/$SVC-$UNITNAME.service"; PG="${HYPERCHAT_CHECK_PGROUP:-$PU}"
+  if [ ! -f "$PUNIT" ] && [ ! -e "$P$PAPP" ]; then ok "$SVC-$UNITNAME not installed (skipped)"; continue; fi
+  audit_code "$PAPP"
+  if [ -d "$P$PAPP" ]; then
+    MODE="$(stat -c '%U:%G %a' "$P$PAPP")"
+    [ "$MODE" = "$OWNER:$PG 750" ] && ok "$PAPP is $MODE" || fail "$PAPP is $MODE (want $OWNER:$PG 750)"
+    check "release tree $PAPP is group $PG throughout (no other process's group)" \
+      find "$P$PAPP" ! -type l ! -group "$PG" -print
+  fi
+  if [ -f "$P$PENV" ]; then
+    check "no writable directory on the way to $PENV" unsafe_hops "$P$PENV"
+    MODE="$(stat -c '%U:%G %a' "$P$PENV")"
+    case "$MODE" in
+      "$OWNER:$PG 640" | "$OWNER:$OWNER 600") ok "$ENVNAME is $MODE" ;;
+      *) fail "$PENV is $MODE (want $OWNER:$PU 640)" ;;
+    esac
+  else
+    fail "$PENV missing"
+  fi
+  if [ -f "$PUNIT" ]; then
+    check "${PUNIT#"$P"} owned by $OWNER, not writable by group/other" find "$PUNIT" \( ! -user "$OWNER" -o -perm /0022 \) -print
+    WANT="$PU $PU $PAPP/current/backend $PAPP/current/venv/bin/python -m app.$MODULE $PENV"
+    GOT="$(unit_value "$PUNIT" User) $(unit_value "$PUNIT" Group) $(unit_value "$PUNIT" WorkingDirectory) $(unit_value "$PUNIT" ExecStart) $(unit_value "$PUNIT" EnvironmentFile)"
+    [ "$GOT" = "$WANT" ] && ok "$SVC-$UNITNAME runs as $PU from $PAPP" || fail "$SVC-$UNITNAME unit: '$GOT' (want '$WANT')"
+    check "$SVC-$UNITNAME has no supplementary group" supplementary_groups "$PUNIT"
+  else
+    fail "${PUNIT#"$P"} missing"
+  fi
+  if [ -z "$P" ]; then
+    SHELL_="$(getent passwd "$PU" | cut -d: -f7)"
+    case "$SHELL_" in
+      /usr/sbin/nologin | /sbin/nologin | /bin/false | /usr/bin/false) ok "$PU has no login shell" ;;
+      *) fail "$PU login shell is '${SHELL_:-no such user}'" ;;
+    esac
+    check "$PU is in its own group only" own_group_only "$PU"
+    check "$PU reads only its own tree and env file (not api.env, the API release, the step-up socket or $OAPP)" \
+      reach_problems "$PU"
+  fi
+done
 
 exit "$FAILED"

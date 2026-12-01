@@ -23,7 +23,17 @@ UNITS = {"systemd/hyperchat-api.service": "hyperchat", "systemd/hyperchat-worker
          "systemd/hyperchat-prod-cleanup.service": "hyperchat-prod",
          "systemd/hyperchat-prod-worker.service": "hyperchat-prod",
          "systemd/hyperchat-stepup.service": "hyperchat-stepup",
-         "systemd/hyperchat-prod-stepup.service": "hyperchat-prod-stepup"}
+         "systemd/hyperchat-prod-stepup.service": "hyperchat-prod-stepup",
+         # 0054 processes (RG-1): /opt/<user>/ below is their own release tree, never the API's
+         "systemd/hyperchat-alert-delivery.service": "hyperchat-alerts",
+         "systemd/hyperchat-prod-alert-delivery.service": "hyperchat-prod-alerts",
+         "systemd/hyperchat-paymonitor.service": "hyperchat-paymonitor",
+         "systemd/hyperchat-prod-paymonitor.service": "hyperchat-prod-paymonitor"}
+# 0054 unit -> (OS user, module, env file name)
+PROCESS_UNITS = {f"systemd/{svc}-{name}.service": (f"{svc}-{suffix}", module, env)
+                 for svc in ("hyperchat", "hyperchat-prod")
+                 for name, suffix, module, env in (("alert-delivery", "alerts", "alert_delivery", "alert-delivery.env"),
+                                                   ("paymonitor", "paymonitor", "paymonitor", "paymonitor.env"))}
 # environment -> (API user, verifier user, ident map)
 ENVS = {"dev": ("hyperchat", "hyperchat-stepup", "postgres/pg_ident.conf"),
         "prod": ("hyperchat-prod", "hyperchat-prod-stepup", "postgres/pg_ident.production.conf")}
@@ -142,6 +152,36 @@ def test_every_unit_runs_hardened_as_its_own_user(rel, user):
         assert u.get(key) == value, (rel, key)
     root = f"/opt/{user}/"
     assert u["ExecStart"].startswith(root) and u["WorkingDirectory"].startswith(root)
+
+
+@pytest.mark.parametrize("rel,expected", PROCESS_UNITS.items())
+def test_each_0054_process_runs_from_its_own_tree_without_the_api_group(rel, expected):
+    """RG-1: the API's tree is root:<API user> 0750, so these users run a copy in /opt/<user> (release-trees.sh). The
+    API's group would also open api.env and the step-up socket to them: never a supplementary group."""
+    from tests.test_deploy_production import _directives
+    user, module, env = expected
+    u = unit(rel)
+    assert u["WorkingDirectory"] == f"/opt/{user}/current/backend"
+    # the venv's python itself: a copied console script's shebang would still name the API's tree
+    assert u["ExecStart"] == f"/opt/{user}/current/venv/bin/python -m app.{module}"
+    assert u["EnvironmentFile"] == f"/etc/{user}/{env}"
+    text = _directives(rel)
+    assert "SupplementaryGroups" not in text and "DynamicUser" not in text
+    for other in ("/opt/hyperchat/", "/opt/hyperchat-prod/", "/etc/hyperchat/", "/etc/hyperchat-prod/", "stepup"):
+        assert other not in text, (rel, other)
+    for key in ("PrivateDevices", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs",
+                "ProtectControlGroups", "ProtectClock", "ProtectHostname", "RestrictNamespaces", "RestrictRealtime",
+                "RestrictSUIDSGID", "LockPersonality"):
+        assert u[key] == "yes", (rel, key)  # every hardening line kept
+    assert (u["SystemCallArchitectures"], u["MemoryMax"]) == ("native", "256M")
+
+
+def test_the_release_tool_and_the_audit_name_the_same_trees_as_the_units():
+    tool, audit = read("tools/release-trees.sh"), read("check_isolation.sh")
+    assert 'TREES="hyperchat-alerts hyperchat-paymonitor"' in tool
+    assert 'TREES="hyperchat-prod-alerts hyperchat-prod-paymonitor"' in tool
+    assert 'PU="$SVC-$SUFFIX"; PAPP="/opt/$PU"' in audit
+    assert "release-trees.sh" in read("tools/check-alert-delivery.sh")
 
 
 @pytest.mark.parametrize("rel", ["systemd/hyperchat-api.service", "systemd/hyperchat-cleanup.service",
@@ -268,13 +308,13 @@ def fake_dev(root: Path) -> None:
             path.chmod(0o750 if path.is_dir() else 0o640)
 
 
-def audit(root: Path) -> subprocess.CompletedProcess:
+def audit(root: Path, pgroup: str | None = None) -> subprocess.CompletedProcess:
     import grp
     import pwd
     group = grp.getgrgid(os.getgid()).gr_name
     env = {**os.environ, "HYPERCHAT_CHECK_PREFIX": str(root),
            "HYPERCHAT_CHECK_OWNER": pwd.getpwuid(os.getuid()).pw_name,
-           "HYPERCHAT_CHECK_GROUP": group, "HYPERCHAT_CHECK_VGROUP": group,
+           "HYPERCHAT_CHECK_GROUP": group, "HYPERCHAT_CHECK_VGROUP": group, "HYPERCHAT_CHECK_PGROUP": pgroup or group,
            "HYPERCHAT_CHECK_MOUNTINFO": str(root / "mountinfo")}
     return subprocess.run(["bash", str(DEPLOY / "check_isolation.sh"), "dev"], capture_output=True, text=True, env=env,
                           timeout=60)  # a cycle must end the audit, never hang it
@@ -373,6 +413,130 @@ def test_the_audit_fails_each_broken_verifier_boundary(tmp_path, break_it, expec
     fails = [line for line in out.stdout.splitlines() if line.startswith("FAIL")]
     assert any(expected in line for line in fails), out.stdout
     assert "not-a-real-key" not in out.stdout + out.stderr  # names only, never values
+
+
+def fake_processes(root: Path) -> None:
+    """Alert delivery and the payment monitor installed next to the DEV API, correctly (0054, RG-1): each its own tree
+    holding a copy of release abc123, its env file and its unit."""
+    for user, unit_name, env_name in (("hyperchat-alerts", "hyperchat-alert-delivery", "alert-delivery.env"),
+                                      ("hyperchat-paymonitor", "hyperchat-paymonitor", "paymonitor.env")):
+        release = root / f"opt/{user}/releases/abc123"
+        (release / "backend/app").mkdir(parents=True)
+        (release / "backend/RELEASE").write_text("abc123\n")
+        (release / "venv/bin").mkdir(parents=True)
+        (release / "venv/bin/python").write_text("")
+        link(root / f"opt/{user}/current", release)
+        (root / f"etc/{user}").mkdir(parents=True)
+        shutil.copy(DEPLOY / f"{env_name}.example", root / f"etc/{user}/{env_name}")
+        shutil.copy(DEPLOY / f"systemd/{unit_name}.service", root / f"etc/systemd/system/{unit_name}.service")
+        for path in [root / f"opt/{user}", *(root / f"opt/{user}").rglob("*"), root / f"etc/{user}",
+                     root / f"etc/{user}/{env_name}", root / f"etc/systemd/system/{unit_name}.service"]:
+            if not path.is_symlink():
+                path.chmod(0o750 if path.is_dir() else 0o640)
+
+
+@needs_bash
+def test_the_audit_skips_the_0054_processes_until_installed_then_passes_a_correct_install(tmp_path):
+    fake_dev(tmp_path)
+    out = audit(tmp_path)
+    assert "OK    hyperchat-alert-delivery not installed (skipped)" in out.stdout
+    assert "OK    hyperchat-paymonitor not installed (skipped)" in out.stdout
+    fake_processes(tmp_path)
+    out = audit(tmp_path)
+    assert out.returncode == 0, out.stdout + out.stderr
+    for line in ("OK    release tree /opt/hyperchat-alerts", "OK    release tree /opt/hyperchat-paymonitor",
+                 "OK    current -> /opt/hyperchat-alerts/releases/abc123",
+                 "OK    hyperchat-alert-delivery runs as hyperchat-alerts from /opt/hyperchat-alerts",
+                 "OK    hyperchat-paymonitor runs as hyperchat-paymonitor from /opt/hyperchat-paymonitor",
+                 "OK    hyperchat-alert-delivery has no supplementary group", "OK    paymonitor.env is"):
+        assert any(o.startswith(line) for o in out.stdout.splitlines()), (line, out.stdout)
+
+
+def _process_unit(root, name, old, new):
+    path = root / f"etc/systemd/system/{name}.service"
+    path.write_text(path.read_text().replace(old, new))
+
+
+def _alerts_in_the_api_group(root):
+    _process_unit(root, "hyperchat-alert-delivery", "Group=hyperchat-alerts\n",
+                  "Group=hyperchat-alerts\nSupplementaryGroups=hyperchat\n")
+
+
+def _alerts_from_the_api_tree(root):
+    _process_unit(root, "hyperchat-alert-delivery", "/opt/hyperchat-alerts/", "/opt/hyperchat/")
+
+
+def _monitor_as_the_api_user(root):
+    _process_unit(root, "hyperchat-paymonitor", "User=hyperchat-paymonitor", "User=hyperchat")
+
+
+def _monitor_runs_a_console_script(root):
+    _process_unit(root, "hyperchat-paymonitor", "venv/bin/python -m app.paymonitor", "venv/bin/paymonitor")
+
+
+def _alerts_tree_missing(root):
+    shutil.rmtree(root / "opt/hyperchat-alerts")
+
+
+def _alerts_code_open_to_other(root):
+    (root / "opt/hyperchat-alerts/releases/abc123/backend/RELEASE").chmod(0o644)
+
+
+def _monitor_tree_group_writable(root):
+    (root / "opt/hyperchat-paymonitor/releases/abc123/backend").chmod(0o770)
+
+
+def _alerts_tree_open_to_other(root):
+    (root / "opt/hyperchat-alerts").chmod(0o755)
+
+
+def _alerts_current_outside_releases(root):
+    (root / "opt/hyperchat-alerts/current").unlink()
+    link(root / "opt/hyperchat-alerts/current", root / "opt/hyperchat/releases/abc123")  # the API's release
+
+
+def _monitor_env_world_readable(root):
+    (root / "etc/hyperchat-paymonitor/paymonitor.env").chmod(0o644)
+
+
+def _alerts_env_missing(root):
+    (root / "etc/hyperchat-alerts/alert-delivery.env").unlink()
+
+
+@needs_bash
+@pytest.mark.parametrize("break_it,expected", [
+    (_alerts_in_the_api_group, "hyperchat-alert-delivery has no supplementary group"),
+    (_alerts_from_the_api_tree, "hyperchat-alert-delivery unit:"),
+    (_monitor_as_the_api_user, "hyperchat-paymonitor unit:"),
+    (_monitor_runs_a_console_script, "hyperchat-paymonitor unit:"),
+    (_alerts_tree_missing, "/opt/hyperchat-alerts missing"),
+    (_alerts_code_open_to_other, "release tree /opt/hyperchat-alerts"),
+    (_monitor_tree_group_writable, "release tree /opt/hyperchat-paymonitor"),
+    (_alerts_tree_open_to_other, "/opt/hyperchat-alerts is"),
+    (_alerts_current_outside_releases, "current does not point into /opt/hyperchat-alerts/releases/"),
+    (_monitor_env_world_readable, "/etc/hyperchat-paymonitor/paymonitor.env is"),
+    (_alerts_env_missing, "/etc/hyperchat-alerts/alert-delivery.env missing"),
+])
+def test_the_audit_fails_each_broken_0054_process_boundary(tmp_path, break_it, expected):
+    fake_dev(tmp_path)
+    fake_processes(tmp_path)
+    break_it(tmp_path)
+    out = audit(tmp_path)
+    assert out.returncode == 1
+    fails = [line for line in out.stdout.splitlines() if line.startswith("FAIL")]
+    assert any(expected in line for line in fails), out.stdout
+
+
+@needs_bash
+def test_the_audit_refuses_a_process_tree_in_another_group(tmp_path):
+    fake_dev(tmp_path)
+    fake_processes(tmp_path)
+    out = audit(tmp_path, pgroup="hyperchat")  # e.g. the API's group: it would open the API's secrets to them
+    assert out.returncode == 1
+    assert any(line.startswith("FAIL  /opt/hyperchat-alerts is") and ":hyperchat 750)" in line
+               for line in out.stdout.splitlines()), out.stdout
+    assert any(line.startswith("FAIL  release tree /opt/hyperchat-paymonitor is group hyperchat")
+               for line in out.stdout.splitlines()), out.stdout
 
 
 @needs_bash

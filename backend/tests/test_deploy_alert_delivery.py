@@ -1,5 +1,6 @@
 """deploy/tools/check-alert-delivery.sh (migration 0054 deploy coupling). Every case runs in its own directory with a
-fake systemctl / psql and its own fake root, so nothing depends on the runner (no real systemd, unit or server)."""
+fake systemctl / psql and its own fake root, so nothing depends on the runner (no real systemd, unit or server). The
+fake root also holds the API's release and the two process trees (RG-1), built with deploy/tools/release-trees.sh."""
 
 import itertools
 import os
@@ -8,6 +9,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
+
+from tests.test_deploy_release_trees import NEW, OLD, TREES, deployed, fake_api_release, run, tool_env
 
 SCRIPT = Path(__file__).resolve().parents[2] / "deploy" / "tools" / "check-alert-delivery.sh"
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None or os.name == "nt", reason="needs a POSIX bash")
@@ -22,9 +25,11 @@ def fake(path: Path, body: str) -> str:
 
 
 def check(tmp_path, mode, *, installed=True, active=True, head="0054", env_text=GOOD_ENV, env="prod",
-          systemctl="fake"):
+          systemctl="fake", trees="ready", owner=True, pgroup=None):
     """One run of the script in a fresh directory. env_text None = no env file; systemctl 'missing' = no such
-    command; systemctl 'broken' = it fails for every call."""
+    command; systemctl 'broken' = it fails for every call. trees: 'ready' = OLD deployed to the API and both process
+    trees; 'missing' = the API's release only; 'differs' = the monitor's copy was changed; 'stale' = the API and alert
+    delivery run NEW, the monitor still OLD. `pre` always checks release OLD."""
     d = tmp_path / f"case{next(_case)}"
     d.mkdir()
     if systemctl == "fake":
@@ -36,20 +41,35 @@ def check(tmp_path, mode, *, installed=True, active=True, head="0054", env_text=
         cmd = str(d / "no-such-systemctl")
     psql = fake(d / "psql", f'echo "{head}"')
     root = d / "root"
+    if trees == "missing":  # the API runs OLD; the process trees were never created
+        fake_api_release(root, env, OLD)
+        (root / TREES[env][0] / "current").symlink_to(f"releases/{OLD}")
+    else:
+        deployed(root, env, OLD)
+    if trees == "differs":
+        (root / TREES[env][2] / "releases" / OLD / "backend/app/alert_delivery.py").write_text("# tampered\n")
+    if trees == "stale":
+        fake_api_release(root, env, NEW)
+        assert run(root, "copy", env, NEW)[0] == 0
+        for tree in TREES[env][:2]:
+            (root / tree / "current").unlink()
+            (root / tree / "current").symlink_to(f"releases/{NEW}")
     target = root / ("etc/hyperchat-prod-alerts" if env == "prod" else "etc/hyperchat-alerts")
     target.mkdir(parents=True)
     if env_text is not None:
         (target / "alert-delivery.env").write_text(env_text)
-    out = subprocess.run(["bash", str(SCRIPT), mode, env], capture_output=True, text=True,
-                         env={**os.environ, "HYPERCHAT_CHECK_SYSTEMCTL": cmd, "HYPERCHAT_CHECK_PSQL": psql,
-                              "HYPERCHAT_CHECK_PREFIX": str(root)})
+    args = [mode, env, OLD] if mode == "pre" else [mode, env]
+    out = subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True,
+                         env={**tool_env(root, owner=owner, pgroup=pgroup), "HYPERCHAT_CHECK_SYSTEMCTL": cmd,
+                              "HYPERCHAT_CHECK_PSQL": psql})
     return out.returncode, out.stdout
 
 
 @pytest.mark.parametrize("env", ["dev", "prod"])
 def test_pre_allows_only_an_installed_unit_with_its_env(tmp_path, env):
     code, out = check(tmp_path, "pre", env=env)
-    assert code == 0 and out.startswith("OK")
+    assert code == 0 and out.startswith("OK"), out
+    assert check(tmp_path, "pre", env=env, trees="stale")[0] == 0  # before the switch: OLD is in both trees
 
 
 @pytest.mark.parametrize("env", ["dev", "prod"])
@@ -60,6 +80,11 @@ def test_pre_allows_only_an_installed_unit_with_its_env(tmp_path, env):
     ("env file missing", {"env_text": None}, "missing, unreadable or empty"),
     ("env file empty", {"env_text": ""}, "missing, unreadable or empty"),
     ("env file for another role", {"env_text": "HYPERCHAT_DB_USER=hyperchat_app\n"}, "does not set"),
+    # RG-1: the unit runs from its own tree, so a release missing or altered there is a unit that cannot start
+    ("release not in the process trees", {"trees": "missing"}, "is not ready in the alert delivery"),
+    ("monitor copy differs from the API's", {"trees": "differs"}, "differs from"),
+    ("trees not root-owned", {"owner": False}, "(want root:"),
+    ("trees in the API's group", {"pgroup": "hyperchat"}, ":hyperchat 750)"),
 ])
 def test_pre_refuses_a_0054_upgrade_whenever_it_cannot_prove_delivery(tmp_path, env, case, kwargs, says):
     code, out = check(tmp_path, "pre", env=env, **kwargs)
@@ -76,7 +101,7 @@ def test_pre_refuses_an_unreadable_env_file(tmp_path):
     target.mkdir(parents=True)
     (target / "alert-delivery.env").write_text(GOOD_ENV)
     (target / "alert-delivery.env").chmod(0)
-    out = subprocess.run(["bash", str(SCRIPT), "pre", "prod"], capture_output=True, text=True,
+    out = subprocess.run(["bash", str(SCRIPT), "pre", "prod", OLD], capture_output=True, text=True,
                          env={**os.environ, "HYPERCHAT_CHECK_SYSTEMCTL": systemctl,
                               "HYPERCHAT_CHECK_PREFIX": str(d / "root")})
     assert out.returncode == 1 and "unreadable" in out.stdout
@@ -92,6 +117,16 @@ def test_post_fails_at_0054_or_later_unless_delivery_is_active(tmp_path):
     assert check(tmp_path, "post", head="0054", systemctl="broken")[0] == 1
 
 
+@pytest.mark.parametrize("env", ["dev", "prod"])
+@pytest.mark.parametrize("trees, says", [("stale", "the releases differ"), ("differs", "differs from"),
+                                         ("missing", "is none but the API runs")])
+def test_post_refuses_at_0054_unless_all_three_run_the_same_intact_release(tmp_path, env, trees, says):
+    code, out = check(tmp_path, "post", env=env, head="0056", trees=trees)
+    assert code == 1 and "releases do not match" in out and says in out, out
+    assert check(tmp_path, "post", env=env, head="0053", trees=trees)[0] == 0  # below 0054 the worker delivers
+
+
 def test_usage():
     assert subprocess.run(["bash", str(SCRIPT), "deploy", "prod"], capture_output=True).returncode == 2
     assert subprocess.run(["bash", str(SCRIPT), "pre", "staging"], capture_output=True).returncode == 2
+    assert subprocess.run(["bash", str(SCRIPT), "pre", "prod"], capture_output=True).returncode == 2  # no release id

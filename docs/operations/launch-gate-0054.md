@@ -5,8 +5,9 @@ Design of record: the payment-authenticity register (`0052-FINAL-REGISTER.md`: S
 
 > **Hard deploy rule (coordinator 2026-11-30).** Applying 0054 stops the worker from sending operator alerts. DEV and
 > production must never run 0054 without `hyperchat[-prod]-alert-delivery` running: the release that migrates to
-> 0054 installs and starts that unit in the same window. `deploy/tools/check-alert-delivery.sh pre <env>` must pass
-> before the migration and `... post <env>` after the unit starts; a FAIL stops the release (deploy/README.md step 4).
+> 0054 installs and starts that unit in the same window. `deploy/tools/check-alert-delivery.sh pre <env> <commit>`
+> must pass before the migration and `... post <env>` after the unit starts; a FAIL stops the release
+> (deploy/README.md step 4).
 > Readiness also reports `alerts_undelivered` while any critical alert has gone undelivered for more than 15 minutes.
 
 ## What 0054 changes
@@ -57,8 +58,13 @@ checkout readiness reports `monitor_missing`.
 Both are LOGIN NOINHERIT with no memberships, peer-mapped from their own OS user only (`pg_ident.conf`,
 `pg_ident.production.conf`; `deploy/check_isolation.sh` checks it), and each process refuses to run with any other
 database role. Environment files: `deploy/alert-delivery.env.example`, `deploy/paymonitor.env.example`. Installing the
-processes means: create the OS users, add the pg_ident lines, write the env files, enable the units. None of that is
-done by the migration, and none of it is authorized by this change.
+processes means: create the OS users (no supplementary groups), create their release trees
+(`install -d -o root -g <user> -m 750 /opt/<user> /opt/<user>/releases`), copy and switch the release into them with
+`deploy/tools/release-trees.sh` (RG-1, deploy/README.md "Process release trees"), add the pg_ident lines, write the
+env files (`root:<user> 0640`), enable the units, and check that `deploy/check_isolation.sh <env>` prints only `OK`
+for them. Each process runs its own root-owned copy of the API's release, never the API's tree or group (which would
+also open `api.env` and the step-up socket). None of that is done by the migration, and none of it is authorized by
+this change.
 
 ## The SEC-06 monitor
 
@@ -78,3 +84,6 @@ Razorpay needs the provider-contact authorization (P3 on DEV, P7 in production).
 
 `alembic downgrade 0053` restores 0007's grants on the three tables and `moderation_actions` and drops what 0054
 added (the monitor's run history goes with it). The roles stay in the cluster (roles.sql), holding nothing.
+Code: `deploy/tools/release-trees.sh switch <env> <previous>` moves the API's, alert delivery's and the monitor's
+`current` back together (`copy <env> <previous>` first if the process trees never held it); below 0054 stop and
+disable alert delivery and the monitor timer instead of running them.
