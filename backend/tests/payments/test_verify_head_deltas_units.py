@@ -300,6 +300,44 @@ def test_0058_adds_the_stripe_objects_and_changes_no_earlier_head():
     assert found(at("0058"), "0058") == []
 
 
+FIXTURE_0059 = json.loads((Path(__file__).with_name("verify_head_snapshot_0059.json")).read_text(encoding="utf-8"))
+
+
+def test_0059_drops_the_runtime_delete_and_adds_only_the_order_claim_guard():
+    """Head 0059: DELETE on donations is gone from app and worker (the order_lookup cascade bypass), and the order
+    claim guard (function, pin, BEFORE INSERT trigger, owner-only EXECUTE) is added; every other expectation is
+    0058's exactly; pinned by the 0059 fixture."""
+    snap = snapshot.canonical(after_fields("0059"))
+    assert list(FIXTURE_0059["heads"]) == ["0059"] and snapshot.digest(snap) == FIXTURE_0059["heads"]["0059"]
+    assert snap == FIXTURE_0059["snapshots"][FIXTURE_0059["heads"]["0059"]]
+    assert snapshot.behaviour(i10_problems, snap, "0059") == FIXTURE_0059["behaviours"][
+        FIXTURE_0059["behaviour_heads"]["0059"]]
+    before = snapshot.canonical(after_fields("0058"))
+    gone = {("donations", w, "DELETE") for w in ("hyperchat_app", "hyperchat_worker")}
+    for major, acl in before["table_acl"].items():
+        assert {tuple(e) for e in acl} - {tuple(e) for e in snap["table_acl"][major]} == gone
+    g, d = "donations_order_claim_guard", verify.HEAD_DELTAS["0059"]
+    assert snap["pins"][g] == d["pins"][g] and g not in before["functions"]
+    assert snap["triggers"][f"donations.{g}"] == [g, "BEFORE", "ROW", ["INSERT"]] and snap["fn_acls"][g] == []
+    assert g not in snap["definers"]
+    rest = {**snap, "table_acl": before["table_acl"],
+            **{k: {n: v for n, v in snap[k].items() if n != g} for k in ("functions", "pins", "fn_acls")},
+            "triggers": {t: v for t, v in snap["triggers"].items() if t != f"donations.{g}"}}
+    assert rest == before  # nothing else moved
+    assert found(at("0059"), "0059") == []
+
+
+@pytest.mark.parametrize("role", ("hyperchat_app", "hyperchat_worker"))
+def test_a_runtime_delete_on_donations_is_flagged_from_0059_only(role):
+    """The donations write rule follows the head's ACL: DELETE was a writer's right through 0058, never from 0059."""
+    for head, flagged in (("0058", False), ("0059", True)):
+        cat = at(head)
+        cat["table_rights"] = [r for r in cat["table_rights"] if not (r["rel"] == "donations" and r["role"] == role
+                                                                      and r["priv"] == "DELETE")]
+        cat["table_rights"].append({"role": role, "rel": "donations", "priv": "DELETE"})
+        assert (f"donations_write:DELETE:{role}" in found(cat, head)) is flagged, head
+
+
 # ── fixture heads ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture

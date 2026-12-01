@@ -63,6 +63,16 @@ def test_runtime_roles_can_do_dml(role):
         conn.rollback()
 
 
+@pytest.mark.parametrize("role", ["hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle",
+                                  "hyperchat_stepup", "hyperchat_readonly", "hyperchat_payrecovery",
+                                  "hyperchat_paymonitor", "hyperchat_alertdelivery", "public"])
+def test_no_runtime_role_deletes_or_truncates_donations(role):
+    """0059: a runtime DELETE of a donation cascaded (as the owner) past order_lookup's guard; none holds it any more."""
+    with _conn("hyperchat_readonly") as conn:
+        assert [conn.execute("SELECT has_table_privilege(%s, 'public.donations', %s)", (role, p)).fetchone()[0]
+                for p in ("DELETE", "TRUNCATE")] == [False, False]
+
+
 def test_readonly_cannot_write():
     assert _fails("hyperchat_readonly", "INSERT INTO public.contact_submissions (name, email, message) "
                                         "VALUES ('x', 'x@example.invalid', 'x')")
