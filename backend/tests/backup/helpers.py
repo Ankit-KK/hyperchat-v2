@@ -38,6 +38,7 @@ esac
 """
 PG_DUMP = r"""#!/usr/bin/env bash
 [[ "$1" == --version ]] && { echo "pg_dump (PostgreSQL) ${STUB_DUMP_MAJOR:-${STUB_MAJOR:-17}}.4"; exit 0; }
+[[ -n "${STUB_DUMP_ARGS:-}" ]] && printf '%s\n' "$@" > "$STUB_DUMP_ARGS"
 [[ -n "${STUB_DUMP_SLEEP:-}" ]] && sleep "$STUB_DUMP_SLEEP"
 printf 'PGDMP%s' "${STUB_DUMP_BODY:-good archive body}"
 [[ -n "${STUB_DUMP_FAIL:-}" ]] && exit 1
