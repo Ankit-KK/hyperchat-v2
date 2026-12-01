@@ -1197,6 +1197,49 @@
         "title": "DashboardSettings",
         "type": "object"
       },
+      "DisplayNameResult": {
+        "additionalProperties": false,
+        "properties": {
+          "changes_remaining": {
+            "title": "Changes Remaining",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "applied",
+              "unchanged"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result",
+          "name",
+          "changes_remaining"
+        ],
+        "title": "DisplayNameResult",
+        "type": "object"
+      },
+      "DisplayNameUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 1000,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "DisplayNameUpdate",
+        "type": "object"
+      },
       "DonationItem": {
         "additionalProperties": false,
         "properties": {
@@ -7934,6 +7977,58 @@
           }
         },
         "summary": "Update Moderator",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/api/v1/dashboard/streamers/{streamer}/name": {
+      "put": {
+        "operationId": "change_display_name_api_v1_dashboard_streamers__streamer__name_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisplayNameUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayNameResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change Display Name",
         "tags": [
           "dashboard"
         ]

@@ -3,6 +3,7 @@
 import base64
 import binascii
 import re
+import unicodedata
 import uuid
 from datetime import date, datetime, time, timedelta
 
@@ -94,6 +95,23 @@ def goal_name(value: str) -> str:
     value = value.strip()
     if not 1 <= len(value) <= GOAL_NAME_MAX:
         raise ValueError(f"must be 1-{GOAL_NAME_MAX} characters")
+    return value
+
+
+# ── T19 display name (D-M2a, 2026-10-29): owner and admins only, at most 3 changes per rolling 30 days ──
+DISPLAY_NAME_MAX = 100  # admin creation's CREATOR_NAME_MAX; the table's CHECK
+NAME_CHANGES_MAX = 3
+NAME_CHANGE_WINDOW = timedelta(days=30)
+
+
+def display_name(value: str) -> str:
+    """Whitespace runs collapsed to one space (as admin creation), then 1-100 characters with no control, format
+    (zero-width, bidi override), private-use, surrogate or unassigned character: the name is shown publicly."""
+    value = " ".join(value.split())
+    if not 1 <= len(value) <= DISPLAY_NAME_MAX:
+        raise ValueError(f"must be 1-{DISPLAY_NAME_MAX} characters")
+    if any(unicodedata.category(ch) in ("Cc", "Cf", "Co", "Cs", "Cn") for ch in value):
+        raise ValueError("must not contain control or invisible characters")
     return value
 
 

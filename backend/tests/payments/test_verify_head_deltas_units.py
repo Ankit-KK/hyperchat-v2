@@ -1045,3 +1045,18 @@ def test_the_previous_value_is_the_previous_heads_not_the_0034_one(heads):
     grant = [*hmac, f"GRANT EXECUTE ON FUNCTION public.{HMAC}(bytea, bytea) TO hyperchat_app"]
     assert acl_value_problems("9998", grant, _with(adopted=adopted)) == []
     assert acl_value_problems("9998", hmac, _with(adopted=adopted)) == [f"function_acl_value:{HMAC}"]
+
+
+FIXTURE_9999 = json.loads((Path(__file__).with_name("verify_head_snapshot_9999.json")).read_text(encoding="utf-8"))
+
+
+def test_9999_registers_no_payment_delta_and_is_pinned():
+    """Head 9999 (T19 display-name audit table): no payment-object delta, so every I10 expectation is 0059's exactly;
+    pinned by the 9999 fixture (generated from this verifier)."""
+    snap = snapshot.canonical(after_fields("9999"))
+    assert list(FIXTURE_9999["heads"]) == ["9999"] and snapshot.digest(snap) == FIXTURE_9999["heads"]["9999"]
+    assert snap == FIXTURE_9999["snapshots"][FIXTURE_9999["heads"]["9999"]]
+    assert snapshot.behaviour(i10_problems, snap, "9999") == FIXTURE_9999["behaviours"][
+        FIXTURE_9999["behaviour_heads"]["9999"]]
+    assert snap == snapshot.canonical(after_fields("0059"))
+    assert found(at("9999"), "9999") == []

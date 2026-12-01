@@ -175,6 +175,32 @@ class DashboardRepository:
             await cur.execute(f"SELECT {_SETTINGS_COLS} FROM public.streamers WHERE id = %(id)s", params)
             return await cur.fetchone(), changed
 
+    async def change_name(self, streamer_id: str, name: str, *, actor_user_id: str, via: str, max_changes: int,
+                          window_days: int) -> tuple[str, int] | None:
+        """T19: (result, changes remaining in the window) or None when the creator is gone. Under the creator's row
+        lock, so concurrent requests count each other: 'unchanged' (same name, nothing written), 'limited' (the
+        window's changes are used up, nothing written) or 'applied' (streamers and its audit row, one transaction)."""
+        params = {"id": streamer_id, "name": name, "actor": actor_user_id, "via": via, "days": window_days}
+        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SELECT streamer_name FROM public.streamers WHERE id = %(id)s FOR UPDATE", params)
+            row = await cur.fetchone()
+            if row is None:
+                return None
+            await cur.execute("SELECT count(*) AS n FROM public.streamer_name_changes WHERE streamer_id = %(id)s "
+                              "AND created_at > now() - make_interval(days => %(days)s)", params)
+            used = (await cur.fetchone())["n"]
+            if row["streamer_name"] == name:
+                return "unchanged", max(max_changes - used, 0)
+            if used >= max_changes:
+                return "limited", 0
+            # updated_at: the creator's page changed (app.public.revalidate reads it); streamers has no trigger for it
+            await cur.execute("UPDATE public.streamers SET streamer_name = %(name)s, updated_at = now() "
+                              "WHERE id = %(id)s", params)
+            await cur.execute("INSERT INTO public.streamer_name_changes (streamer_id, old_name, new_name, "
+                              "actor_user_id, actor_via) VALUES (%(id)s, %(old)s, %(name)s, %(actor)s, %(via)s)",
+                              {**params, "old": row["streamer_name"]})
+            return "applied", max_changes - used - 1
+
     @staticmethod
     async def _replace_voice_tiers(cur, streamer_id: str, tiers: list[dict]) -> bool:
         """Make the creator's tiers exactly `tiers` (all active); False when the active set already is that."""

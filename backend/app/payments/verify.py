@@ -1564,6 +1564,8 @@ HEAD_DELTAS = {
                                   "hyperchat_worker": ("SELECT", "INSERT", "UPDATE"),
                                   "hyperchat_readonly": ("SELECT",)}},
     ),
+    "9999": no_payment_delta("T19 creator display-name edits: the streamer_name_changes audit table (append-only for "
+                             "the API, nothing for the worker), not a payment relation; no function or trigger"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

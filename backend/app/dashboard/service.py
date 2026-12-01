@@ -4,12 +4,14 @@ import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
+from app.audio.moderation import moderate_for_tts
 from app.auth.repository import User
 from app.authz.dependencies import StreamerAccess
 from app.core.errors import ApiError
 from app.dashboard import validation as v
 from app.dashboard.models import (
     DashboardSettings,
+    DisplayNameResult,
     DonationItem,
     DonationPage,
     DonationStats,
@@ -57,6 +59,27 @@ class DashboardService:
             security_event("streamer_settings_updated", level=logging.INFO, user_id=access.current.user.id,
                            streamer_id=access.streamer.id, reason=",".join(changed))
         return SettingsUpdate(settings=DashboardSettings(**row), changed=changed)
+
+    async def change_display_name(self, access: StreamerAccess, name: str) -> DisplayNameResult:
+        """T19 (D-M2a): the owner or an admin renames the creator; the slug never changes. A linked account is
+        refused (D-M2a names the owner and admins only). The name is screened like donor text at checkout."""
+        if access.via == "linked":
+            raise ApiError(403, "Only the creator's owner or an admin can change the display name", "owner_only")
+        if not moderate_for_tts(name, None, None, at_checkout=True).allowed:  # never logs or stores the name
+            raise ApiError(400, "This display name is not allowed", "name_rejected")
+        found = await self.repo.change_name(access.streamer.id, name, actor_user_id=access.current.user.id,
+                                            via=access.via, max_changes=v.NAME_CHANGES_MAX,
+                                            window_days=v.NAME_CHANGE_WINDOW.days)
+        if found is None:
+            raise streamer_gone()
+        result, remaining = found
+        if result == "limited":
+            raise ApiError(429, f"The display name can change at most {v.NAME_CHANGES_MAX} times in "
+                                f"{v.NAME_CHANGE_WINDOW.days} days", "name_change_limit")
+        if result == "applied":
+            security_event("streamer_name_changed", level=logging.INFO, user_id=access.current.user.id,
+                           streamer_id=access.streamer.id, reason=access.via)
+        return DisplayNameResult(result=result, name=name, changes_remaining=remaining)
 
     # ── G2 donations ───────────────────────────────────────────────────────
     async def donations(self, access: StreamerAccess, *, limit: int, cursor: str | None) -> DonationPage:
