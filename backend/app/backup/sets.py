@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-BASE = re.compile(r"^(?P<db>[a-z_][a-z0-9_]{0,62})_(?P<stamp>\d{8}T\d{6}Z)$")
+BASE = re.compile(r"^(?P<db>[a-z_][a-z0-9_]{0,62})_(?P<stamp>[0-9]{8}T[0-9]{6}Z)\Z")
 ENV_DATABASE = {"prod": "hyperchat", "dev": "hyperchat_dev"}  # test: hc_backuptest_* (disposable only)
 
 
@@ -116,7 +116,7 @@ def load(directory: str | os.PathLike, base: str, *, expect_env: str | None = No
 
 def complete_sets(directory: str | os.PathLike, database: str) -> list[str]:
     """Base names of the complete (manifest present) sets of `database`, newest first. Not yet verified: load()."""
-    pattern = re.compile(rf"^{re.escape(database)}_\d{{8}}T\d{{6}}Z\.manifest\.json$")
+    pattern = re.compile(rf"^{re.escape(database)}_[0-9]{{8}}T[0-9]{{6}}Z\.manifest\.json\Z")
     names = [p.name[: -len(".manifest.json")] for p in Path(directory).iterdir()
              if pattern.match(p.name) and p.is_file() and not p.is_symlink()]
     return sorted(names, reverse=True)

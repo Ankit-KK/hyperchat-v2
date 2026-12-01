@@ -88,7 +88,7 @@ class CheckError(Exception):
 
 
 def _major(text: str) -> int:
-    match = re.search(r"(\d+)(?:\.\d+)?", text)
+    match = re.search(r"([0-9]+)(?:\.[0-9]+)?", text)
     if not match:
         raise CheckError("unknown_version")
     return int(match.group(1))

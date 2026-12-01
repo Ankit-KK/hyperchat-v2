@@ -39,7 +39,7 @@ def _valid(kind: str, key: str | None, d: dict, slug: str) -> bool:
         return bool(_HYPERSOUND.fullmatch(key))
     if kind == "voice":
         return bool(_SLUG.fullmatch(slug)) and bool(
-            re.fullmatch(rf"voice-messages/{re.escape(slug)}_\d{{13}}_[0-9a-f]{{32}}\.webm", key))
+            re.fullmatch(rf"voice-messages/{re.escape(slug)}_[0-9]{{13}}_[0-9a-f]{{32}}\.webm", key))
     # The keyed tag is optional only so audio generated before it existed still plays.
     return key == SILENCE_KEY or bool(
         re.fullmatch(rf"tts-audio/{re.escape(d['streamer_id'])}/{re.escape(d['id'])}(-[0-9a-f]{{32}})?\.mp3", key))
