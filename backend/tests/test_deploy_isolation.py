@@ -576,6 +576,11 @@ def _dropin_group_writable(root):
     (root / DROPIN).chmod(0o664)
 
 
+def _credential_readable_by_its_user_before_any_drop_in(root):
+    shutil.rmtree((root / DROPIN).parent)  # the token file is on the host before the drop-in: still audited
+    (root / TOKEN_FILE).chmod(0o640)
+
+
 @needs_bash
 @pytest.mark.parametrize("break_it,expected", [
     (_credential_group_readable, "credential file /etc/hyperchat-alerts/payment-alert-bot.token is"),
@@ -583,6 +588,8 @@ def _dropin_group_writable(root):
     (_credential_a_symlink, "missing or not a regular file"),
     (_credential_in_a_writable_directory, "no writable directory on the way to /etc/hyperchat-alerts/payment-alert"),
     (_dropin_group_writable, "hyperchat-alert-delivery.service.d drop-ins owned by"),
+    (_credential_readable_by_its_user_before_any_drop_in,
+     "credential file /etc/hyperchat-alerts/payment-alert-bot.token is"),
 ])
 def test_the_audit_fails_each_broken_alert_bot_credential(tmp_path, break_it, expected):
     fake_dev(tmp_path)

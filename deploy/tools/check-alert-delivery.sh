@@ -55,8 +55,8 @@ case "$MODE" in
       while IFS= read -r SRC; do
         case "$SRC" in /*) ;; *) fail "LoadCredential discord-bot-token is not an absolute file path" ;; esac
         { [ -f "$P$SRC" ] && [ ! -L "$P$SRC" ]; } || fail "$SRC (the discord-bot-token credential) is missing or not a regular file"
-        MODE="$(stat -c '%U:%G %a' "$P$SRC")"
-        [ "$MODE" = "$OWNER:$ROOTGROUP 600" ] || fail "$SRC is $MODE (want $OWNER:$ROOTGROUP 600)"
+        CMODE="$(stat -c '%U:%G %a' "$P$SRC")"
+        [ "$CMODE" = "$OWNER:$ROOTGROUP 600" ] || fail "$SRC is $CMODE (want $OWNER:$ROOTGROUP 600)"
       done <<<"$CREDS"
       ! grep -Eiq '^[[:space:]]*(export[[:space:]]+)?HYPERCHAT_DISCORD_BOT_TOKEN[[:space:]]*=' "$P$ENVFILE" \
         || fail "$ENVFILE sets HYPERCHAT_DISCORD_BOT_TOKEN beside the discord-bot-token credential: remove that line (the unit refuses to start with both)"

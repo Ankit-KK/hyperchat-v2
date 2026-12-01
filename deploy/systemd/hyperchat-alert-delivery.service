@@ -1,8 +1,9 @@
 # DEV operator alert delivery (migration 0054): system_alerts -> one Discord channel, as its own OS user
 # (hyperchat-alerts) and database role (hyperchat_alertdelivery, pg_ident.conf), whose only rights are
 # system_alert_claim and system_alert_delivered. The API / worker credential can therefore never mark an alert
-# delivered. Its environment file holds the database settings, HYPERCHAT_DB_USER=hyperchat_alertdelivery, the Discord
-# bot token and the alert channel only (deploy/alert-delivery.env.example). No listening port; outbound HTTPS to
+# delivered. Its environment file holds the database settings, HYPERCHAT_DB_USER=hyperchat_alertdelivery, the alert
+# channel and bot id only (deploy/alert-delivery.env.example); the bot token is a systemd credential (drop-in
+# hyperchat-alert-delivery.service.d/payment-alert-bot.conf), never in that file. No listening port; outbound HTTPS to
 # Discord only. Installing it is a separate owner go (deploy/README.md).
 # Code: its own root-owned release tree /opt/hyperchat-alerts (root:hyperchat-alerts 0750; RG-1), a copy of the API's release that
 # deploy/tools/release-trees.sh switches together with the API's. Never the API's tree, group, env file or sockets.

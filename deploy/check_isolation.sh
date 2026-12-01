@@ -356,7 +356,8 @@ reach_problems() {  # reach_problems USER: what USER can reach that it must not,
   # systemd reads EnvironmentFile as root, so the user never needs its env file; reading its own release is what
   # makes a broken runuser fail closed here
   runuser -u "$u" -- /usr/bin/test -r "$PAPP/current/backend/RELEASE" || echo "$u cannot read its own release"
-  for path in "$ETC/api.env" "$APP/current/backend/RELEASE" "$OAPP/current/backend/RELEASE" "$OENV"; do
+  # $CREDS: its own systemd credential files (root-only; systemd hands the process a private copy)
+  for path in "$ETC/api.env" "$APP/current/backend/RELEASE" "$OAPP/current/backend/RELEASE" "$OENV" $CREDS; do
     ! runuser -u "$u" -- /usr/bin/test -r "$path" || echo "$u can read $path"
   done
   ! runuser -u "$u" -- /usr/bin/test -x "$APP" || echo "$u can enter $APP"
@@ -399,24 +400,26 @@ for PROC in "alerts alert-delivery alert-delivery.env alert_delivery paymonitor 
   fi
   # The alert bot's token as a systemd credential (DEV drop-in payment-alert-bot.conf): its file is root:root 0600, so
   # only systemd reads it (the process gets a private copy) and the OS user cannot. Only stat, never the content.
+  # The token file at its known path is audited whenever it exists, drop-in or not (it is on the host before one).
+  CREDS=""
+  [ "$SUFFIX" != alerts ] || [ ! -e "$P/etc/$PU/payment-alert-bot.token" ] || CREDS="/etc/$PU/payment-alert-bot.token"
   if [ -d "$PUNIT.d" ]; then
     check "${PUNIT#"$P"}.d drop-ins owned by $OWNER, not writable by group/other" \
       find "$PUNIT.d" \( ! -user "$OWNER" -o -perm /0022 \) -print
-    while IFS= read -r SRC; do
-      [ -n "$SRC" ] || continue
-      if [ -f "$P$SRC" ] && [ ! -L "$P$SRC" ]; then
-        MODE="$(stat -c '%U:%G %a' "$P$SRC")"
-        [ "$MODE" = "$OWNER:$ROOTGROUP 600" ] && ok "credential file $SRC is $MODE" \
-          || fail "credential file $SRC is $MODE (want $OWNER:$ROOTGROUP 600)"
-        check "no writable directory on the way to $SRC" unsafe_hops "$P$SRC"
-        if [ -z "$P" ]; then
-          ! runuser -u "$PU" -- /usr/bin/test -r "$SRC" && ok "$PU cannot read $SRC" || fail "$PU can read $SRC"
-        fi
-      else
-        fail "credential file $SRC missing or not a regular file"
-      fi
-    done < <(cat "$PUNIT.d"/*.conf 2>/dev/null | sed -n 's/^[[:space:]]*LoadCredential[[:space:]]*=[^:]*://p')
+    CREDS="$(printf '%s\n' "$CREDS" $(cat "$PUNIT.d"/*.conf 2>/dev/null \
+      | sed -n 's/^[[:space:]]*LoadCredential[[:space:]]*=[^:]*://p') | sort -u)"
   fi
+  while IFS= read -r SRC; do
+    [ -n "$SRC" ] || continue
+    if [ -f "$P$SRC" ] && [ ! -L "$P$SRC" ]; then
+      CMODE="$(stat -c '%U:%G %a' "$P$SRC")"
+      [ "$CMODE" = "$OWNER:$ROOTGROUP 600" ] && ok "credential file $SRC is $CMODE" \
+        || fail "credential file $SRC is $CMODE (want $OWNER:$ROOTGROUP 600)"
+      check "no writable directory on the way to $SRC" unsafe_hops "$P$SRC"
+    else
+      fail "credential file $SRC missing or not a regular file"
+    fi
+  done <<<"$CREDS"
   if [ -z "$P" ]; then
     SHELL_="$(getent passwd "$PU" | cut -d: -f7)"
     case "$SHELL_" in
