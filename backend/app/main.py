@@ -24,6 +24,7 @@ from app.public.repository import PublicRepository
 from app.public.service import PublicService
 from app.partners.repository import PartnerRepository
 from app.agency.applications import AgencyApplicationRepository, AgencyApplicationService
+from app.agency.auth import AgencyAuthRepository, AgencyAuthService
 from app.public.signups import SignupRepository
 from app.audio.repository import AudioRepository
 from app.audio.transcriptions import TranscriptionService
@@ -52,6 +53,7 @@ from app.realtime.pusher import PusherApps
 from app.routers import (
     admin,
     agency,
+    agency_portal,
     admin_reads,
     auth,
     bots,
@@ -130,6 +132,9 @@ async def lifespan(app: FastAPI):
                                          production=settings.app_env == "production")
         app.state.signups = SignupRepository(conn)
         app.state.agency_applications = AgencyApplicationService(AgencyApplicationRepository(conn))
+        # the agency portal (G02): off without its own origin tier and the hyperchat_auth connection
+        app.state.agency_auth = (AgencyAuthService(settings, AgencyAuthRepository(auth_db), app.state.auth.repo)
+                                 if auth_db is not None and settings.agency_tier else None)
         app.state.partners = PartnerRepository(conn)
         app.state.dashboard = DashboardService(DashboardRepository(conn))
         # S2: the isolated passkey verifier, over its Unix socket only (None: the passkey endpoints answer 503).
@@ -287,6 +292,8 @@ def create_app() -> FastAPI:
     app.include_router(partners.admin_router)
     app.include_router(agency.public_router)
     app.include_router(agency.admin_router)
+    app.include_router(agency_portal.portal_router)
+    app.include_router(agency_portal.admin_agencies_router)
     app.include_router(uploads.router)
     app.include_router(soundboard.hypersounds_router)
     app.include_router(payments.checkout_router)
@@ -311,7 +318,8 @@ def create_app() -> FastAPI:
     app.add_middleware(BodyLimit)
     # Outermost: preflights are answered before routing, every response gets CORS headers.
     app.add_middleware(CorsMiddleware, allowed_origins=settings.session_tier | settings.admin_tier,
-                       admin_origins=settings.admin_tier, public_origins=settings.donor_tier | settings.overlay_tier)
+                       admin_origins=settings.admin_tier, public_origins=settings.donor_tier | settings.overlay_tier,
+                       agency_origins=settings.agency_tier)
     # Outside even CORS: the client address (and scheme) of a request that came through nginx's Unix socket (NV5-2).
     app.add_middleware(UnixSocketProxyHeaders)
     return app

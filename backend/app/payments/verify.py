@@ -1569,6 +1569,10 @@ HEAD_DELTAS = {
     "0062": no_payment_delta("Partner Program G01: agency_applications, agencies and agency_application_events (new "
                             "tables, not TRIGGER_RELS), the agency_application_approve / _reject definers (not "
                             "pinned) and the step-up action CHECK widened; no payment object, no money column"),
+    "0063": no_payment_delta("Partner Program G02: agency_accounts, agency_owner_invites and agency_sessions (new "
+                             "tables, not TRIGGER_RELS; agency_sessions_guard on agency_sessions), the owner-invite "
+                             "issue / accept / withdraw definers (not pinned), the step-up action CHECK widened; no "
+                             "payment object"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

@@ -254,6 +254,27 @@
         "title": "AdminDonationPage",
         "type": "object"
       },
+      "AgencyAcceptIn": {
+        "additionalProperties": false,
+        "properties": {
+          "password": {
+            "maxLength": 1024,
+            "title": "Password",
+            "type": "string"
+          },
+          "token": {
+            "maxLength": 256,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "password"
+        ],
+        "title": "AgencyAcceptIn",
+        "type": "object"
+      },
       "AgencyApplicationReject": {
         "additionalProperties": false,
         "properties": {
@@ -360,6 +381,27 @@
           "accept_terms"
         ],
         "title": "AgencyApplicationRequest",
+        "type": "object"
+      },
+      "AgencyLoginIn": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "title": "Email",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 1024,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "AgencyLoginIn",
         "type": "object"
       },
       "AmountTier": {
@@ -4289,6 +4331,154 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/agencies": {
+      "get": {
+        "description": "Agencies, newest first, with their owner account and latest owner invitation state.",
+        "operationId": "list_agencies_api_v1_admin_agencies_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Agencies Api V1 Admin Agencies Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agencies",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}": {
+      "get": {
+        "operationId": "get_agency_api_v1_admin_agencies__agency_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Agency Api V1 Admin Agencies  Agency Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agency",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/owner-invite": {
+      "post": {
+        "description": "Send (or resend: the previous open link is revoked) the agency owner's invitation to the approved\napplication's contact address. Accepting it creates the agency owner account (agency portal only).",
+        "operationId": "invite_agency_owner_api_v1_admin_agencies__agency_id__owner_invite_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Invite Agency Owner Api V1 Admin Agencies  Agency Id  Owner Invite Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Invite Agency Owner",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
     "/api/v1/admin/agency-applications": {
       "get": {
         "description": "Agency applications, newest first; status: submitted (default), approved, rejected or all.",
@@ -6772,6 +6962,164 @@
         "summary": "Revoke User Sessions",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/v1/agency/auth/invites/accept": {
+      "post": {
+        "description": "Accept the owner invitation: creates the agency owner account (a new, separate identity) and signs it in.",
+        "operationId": "agency_accept_invite_api_v1_agency_auth_invites_accept_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyAcceptIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Accept Invite Api V1 Agency Auth Invites Accept Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agency Accept Invite",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/auth/login": {
+      "post": {
+        "operationId": "agency_login_api_v1_agency_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyLoginIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Login Api V1 Agency Auth Login Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agency Login",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/auth/logout": {
+      "post": {
+        "operationId": "agency_logout_api_v1_agency_auth_logout_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Logout Api V1 Agency Auth Logout Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agency Logout",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/auth/session": {
+      "get": {
+        "description": "Who is signed in to the agency portal, and the CSRF token to send with every write.",
+        "operationId": "agency_session_api_v1_agency_auth_session_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Session Api V1 Agency Auth Session Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agency Session",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/me": {
+      "get": {
+        "description": "The signed-in owner's account and agency (its own records only).",
+        "operationId": "agency_me_api_v1_agency_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Me Api V1 Agency Me Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agency Me",
+        "tags": [
+          "agency"
         ]
       }
     },

@@ -300,6 +300,11 @@ def cleanup_synthetic_agencies(owner) -> None:
                   ("%" + DOMAIN,))
     agencies = [r[0] for r in owner.execute("SELECT agency_id FROM public.agency_applications "
                                             "WHERE contact_email LIKE %s AND agency_id IS NOT NULL", ("%" + DOMAIN,))]
+    if owner.execute("SELECT to_regclass('public.agency_accounts')").fetchone()[0] is not None:
+        owner.execute("DELETE FROM public.agency_sessions WHERE account_id IN "
+                      "(SELECT id FROM public.agency_accounts WHERE agency_id = ANY(%s))", (agencies,))
+        owner.execute("DELETE FROM public.agency_owner_invites WHERE agency_id = ANY(%s)", (agencies,))
+        owner.execute("DELETE FROM public.agency_accounts WHERE agency_id = ANY(%s)", (agencies,))
     owner.execute("DELETE FROM public.agency_applications WHERE contact_email LIKE %s", ("%" + DOMAIN,))
     owner.execute("DELETE FROM public.agencies WHERE id = ANY(%s)", (agencies,))
 

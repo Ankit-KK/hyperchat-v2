@@ -1,0 +1,203 @@
+"""The agency portal API (/api/v1/agency/*, Partner Program G02) and the admin agency routes (/api/v1/admin/agencies).
+
+Isolation rules are in app.agency.auth. Nothing here accepts an x-api-key, a main session or an admin session as an
+agency principal; agency routes answer only for an agency session presented from the agency tier.
+"""
+
+import uuid
+
+import psycopg
+from fastapi import APIRouter, Depends, Query, Request, Response
+from psycopg.rows import dict_row
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
+
+from app.agency.auth import (
+    AgencyPrincipal,
+    agency_auth,
+    clear_agency_cookie,
+    public_principal,
+    require_agency,
+    require_agency_origin,
+    set_agency_cookie,
+)
+from app.auth.dependencies import CurrentUser, client_ip, require_admin
+from app.auth.email import render
+from app.auth.service import AuthError
+from app.auth.tokens import new_hex_token, sha256_hex
+from app.security.audit import security_event
+from app.stepup.actions import StepUp, step_up, uid
+from app.stepup.grants import Grant, consume
+
+portal_router = APIRouter(prefix="/api/v1/agency", tags=["agency"])
+admin_agencies_router = APIRouter(prefix="/api/v1/admin/agencies", tags=["agency"])
+OWNER_INVITE_TTL_DAYS = 7
+_ISSUE_REFUSALS = {
+    "not_found": (404, "Agency not found"),
+    "not_authorized": (403, "Only an active administrator can invite"),
+    "agency_not_active": (409, "Only an active agency can be given an owner"),
+    "owner_exists": (409, "This agency already has an owner account"),
+    "account_exists": (409, "An agency account already uses this address"),
+    "bad_ttl": (400, "Invalid invitation lifetime"),
+}
+
+
+class AgencyLoginIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: StrictStr = Field(max_length=254)
+    password: StrictStr = Field(max_length=1024)
+
+
+class AgencyAcceptIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: StrictStr = Field(max_length=256)
+    password: StrictStr = Field(max_length=1024)
+
+
+def _signed_in(response: Response, request: Request, token: str, csrf: str) -> dict:
+    set_agency_cookie(response, agency_auth(request), token)
+    return {"csrf_token": csrf}
+
+
+@portal_router.post("/auth/login")
+async def agency_login(body: AgencyLoginIn, request: Request, response: Response) -> dict:
+    svc = agency_auth(request)
+    require_agency_origin(request, required=True)  # login CSRF
+    token, csrf = await svc.login(body.email, body.password, client_ip(request), request.headers.get("user-agent"))
+    return _signed_in(response, request, token, csrf)
+
+
+@portal_router.post("/auth/invites/accept")
+async def agency_accept_invite(body: AgencyAcceptIn, request: Request, response: Response) -> dict:
+    """Accept the owner invitation: creates the agency owner account (a new, separate identity) and signs it in."""
+    svc = agency_auth(request)
+    require_agency_origin(request, required=True)
+    token, csrf = await svc.accept_invite(body.token, body.password, client_ip(request),
+                                          request.headers.get("user-agent"))
+    return _signed_in(response, request, token, csrf)
+
+
+@portal_router.get("/auth/session")
+async def agency_session(request: Request, principal: AgencyPrincipal = Depends(require_agency)) -> dict:
+    """Who is signed in to the agency portal, and the CSRF token to send with every write."""
+    return {**public_principal(principal), "csrf_token": agency_auth(request).csrf_token(principal.session_id)}
+
+
+@portal_router.post("/auth/logout")
+async def agency_logout(request: Request, response: Response,
+                        principal: AgencyPrincipal = Depends(require_agency)) -> dict:
+    svc = agency_auth(request)
+    await svc.repo.revoke(principal.session_id)
+    clear_agency_cookie(response, svc)
+    return {"success": True}
+
+
+@portal_router.get("/me")
+async def agency_me(principal: AgencyPrincipal = Depends(require_agency)) -> dict:
+    """The signed-in owner's account and agency (its own records only)."""
+    return public_principal(principal)
+
+
+# ── admin: agencies and their owner invitation ───────────────────────────────────────────────────────────────────
+
+def _agency_id(value: str) -> str:
+    try:
+        return str(uuid.UUID(value))
+    except (ValueError, AttributeError, TypeError):
+        raise AuthError(404, "Agency not found", "not_found") from None
+
+
+def _iso(row: dict) -> dict:
+    return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in row.items()}
+
+
+_AGENCY_SQL = """
+    SELECT g.id::text, g.name, g.country_code, g.status, g.created_at, a.id::text AS application_id,
+           a.contact_email, acct.id::text AS owner_account_id, acct.last_login_at AS owner_last_login_at,
+           (SELECT CASE WHEN i.accepted_at IS NOT NULL THEN 'accepted' WHEN i.revoked_at IS NOT NULL THEN 'revoked'
+                        WHEN i.expires_at <= now() THEN 'expired' ELSE 'pending' END
+            FROM public.agency_owner_invites i WHERE i.agency_id = g.id ORDER BY i.created_at DESC, i.id LIMIT 1)
+           AS owner_invite
+    FROM public.agencies g
+    JOIN public.agency_applications a ON a.agency_id = g.id
+    LEFT JOIN public.agency_accounts acct ON acct.agency_id = g.id
+"""
+
+
+async def _agencies(request: Request, where: str, params: tuple, limit: int = 200, offset: int = 0) -> list[dict]:
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(f"{_AGENCY_SQL} WHERE {where} ORDER BY g.created_at DESC, g.id LIMIT %s OFFSET %s",
+                          (*params, limit, offset))
+        return [_iso(r) for r in await cur.fetchall()]
+
+
+@admin_agencies_router.get("")
+async def list_agencies(request: Request, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                        current: CurrentUser = Depends(require_admin)) -> dict:
+    """Agencies, newest first, with their owner account and latest owner invitation state."""
+    return {"agencies": await _agencies(request, "true", (), limit, offset)}
+
+
+@admin_agencies_router.get("/{agency_id}")
+async def get_agency(agency_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    rows = await _agencies(request, "g.id = %s", (_agency_id(agency_id),))
+    if not rows:
+        raise AuthError(404, "Agency not found", "not_found")
+    return {"agency": rows[0]}
+
+
+async def _issue(request: Request, agency_id: str, actor_id: str, token_hash: str, grant: Grant | None) -> dict:
+    class _Refused(Exception):
+        pass
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), \
+                conn.cursor(row_factory=dict_row) as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT * FROM public.agency_owner_invite_issue(%s, %s, %s, %s)",
+                              (agency_id, actor_id, token_hash, OWNER_INVITE_TTL_DAYS))
+            row = await cur.fetchone()
+            if row["o_result"] != "issued":
+                raise _Refused(row["o_result"])  # rolls back: the grant stays unspent
+            return row
+    except _Refused as refused:
+        status, message = _ISSUE_REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused)) from None
+
+
+async def _withdraw(request: Request, invite_id: str) -> None:
+    """A link whose delivery is unknown is revoked (as app.auth.service does for account invitations)."""
+    try:
+        async with request.app.state.db.connection() as conn, conn.cursor() as cur:
+            await cur.execute("SELECT public.agency_owner_invite_withdraw(%s)", (invite_id,))
+    except psycopg.Error as exc:
+        security_event("agency_owner_invite_withdraw_failed", level=40, reason=type(exc).__name__,
+                       invite_id=invite_id)
+
+
+@admin_agencies_router.post("/{agency_id}/owner-invite", status_code=201)
+async def invite_agency_owner(agency_id: str, request: Request, current: CurrentUser = Depends(require_admin),
+                              stepup: StepUp = Depends(step_up("agency.owner.invite"))) -> dict:
+    """Send (or resend: the previous open link is revoked) the agency owner's invitation to the approved
+    application's contact address. Accepting it creates the agency owner account (agency portal only)."""
+    svc = agency_auth(request)
+    agency_id = _agency_id(agency_id)
+    rows = await _agencies(request, "g.id = %s", (agency_id,))
+    if not rows:
+        raise AuthError(404, "Agency not found", "not_found")
+    grant = stepup.bind(f"agency:{uid(agency_id)}", {"email": rows[0]["contact_email"]})
+    token = new_hex_token(32)
+    row = await _issue(request, agency_id, current.user.id, sha256_hex(token), grant)
+    url = f"{svc.settings.agency_link_url}/accept-invite?token={token}"
+    try:
+        await request.app.state.auth.sender.send(render("agency-owner-invite", row["o_email"], url))
+    except Exception as exc:  # noqa: BLE001 - the class only, never the address or link
+        security_event("agency_owner_invite_delivery_unconfirmed", reason=type(exc).__name__, user_id=current.user.id,
+                       invite_id=str(row["o_invite_id"]))
+        await _withdraw(request, str(row["o_invite_id"]))
+        raise AuthError(502, "Invitation delivery could not be confirmed. Please retry.",
+                        "invite_delivery_unconfirmed") from None
+    security_event("agency_owner_invite_created", level=20, user_id=current.user.id, agency_id=agency_id)
+    result = {"invite_id": str(row["o_invite_id"]), "expires_at": row["o_expires_at"].isoformat(),
+              "replaced": row["o_replaced"]}
+    if svc.settings.auth_return_invite_links:
+        result["accept_url"] = url
+    return result

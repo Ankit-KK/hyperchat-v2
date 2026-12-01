@@ -1,0 +1,232 @@
+"""Agency portal authentication (Partner Program G02): owner accounts, owner invitations and sessions, isolated from
+every other identity (PDP v2.1 CR-07..CR-11).
+
+Isolation, by construction:
+* identities: agency_accounts, never users rows. No creator, donor, admin or ClipWave code path reads them, and this
+  module reads no users, sessions or partner_api_keys table to authenticate;
+* session: agency_sessions with its own cookie (HYPERCHAT_AGENCY_SESSION_COOKIE_NAME, default __Host-hc_agency); the
+  main session cookie means nothing here and this cookie means nothing anywhere else;
+* origin: HYPERCHAT_AGENCY_ORIGINS (https://partners.hyperchat.space), disjoint from every other tier (startup
+  check). Unset, the portal answers 503: it never falls back to the shared frontend origins. Every agency request
+  that carries an Origin must carry an agency-tier one; writes need it plus the session's CSRF token;
+* database: every write runs as hyperchat_auth, the accounts only through agency_owner_invite_accept.
+
+No route here accepts an x-api-key (ClipWave) and no ClipWave route accepts an agency session.
+"""
+
+import asyncio
+import ipaddress
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from fastapi import Request, Response
+from psycopg.rows import dict_row
+
+from app.auth.passwords import hash_password, validate_new_password, verify_password
+from app.auth.service import GENERIC_LOGIN_ERROR, TOO_MANY, AuthError
+from app.auth.tokens import constant_time_equal, csrf_token_for, email_throttle_key, new_token, sha256_hex
+from app.security.audit import security_event
+
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# (key kind, bucket, attempts, window seconds); counted before the password check, as app.auth.service.LOGIN_LIMITS
+LOGIN_LIMITS = (("ip", "agency-auth:login", 20, 15 * 60), ("account", "agency-auth:login-account", 10, 15 * 60))
+ACCEPT_LIMIT = ("agency-auth:invite-accept", 20, 3600)
+NOT_CONFIGURED = AuthError(503, "The agency portal is not configured", "agency_portal_not_configured")
+BAD_INVITE = "Invalid or expired invite link"
+
+
+@dataclass(frozen=True)
+class AgencyPrincipal:
+    session_id: str
+    account_id: str
+    agency_id: str
+    email: str
+    agency_name: str
+    agency_status: str
+    absolute_expires_at: datetime
+
+
+def _ip(value: str | None) -> str | None:
+    try:
+        return str(ipaddress.ip_address(value)) if value else None
+    except ValueError:
+        return None
+
+
+class AgencyAuthRepository:
+    """Every query runs as hyperchat_auth (`auth_factory`)."""
+
+    def __init__(self, auth_factory) -> None:
+        self._auth = auth_factory
+
+    async def account_by_email(self, email: str) -> dict | None:
+        async with self._auth() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SELECT a.id::text, a.password_hash, a.is_active, g.status AS agency_status "
+                              "FROM public.agency_accounts a JOIN public.agencies g ON g.id = a.agency_id "
+                              "WHERE a.email = %s", (email,))
+            return await cur.fetchone()
+
+    async def sign_in(self, account_id: str, verified_hash: str, new_hash: str | None, session: tuple) -> bool:
+        """Under the account row lock: still active, agency not closed, the hash still the verified one; then the
+        session. False: nothing was written."""
+        async with self._auth() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("SELECT a.password_hash = %s AND a.is_active AND g.status <> 'closed' "
+                              "FROM public.agency_accounts a JOIN public.agencies g ON g.id = a.agency_id "
+                              "WHERE a.id = %s FOR UPDATE OF a", (verified_hash, account_id))
+            row = await cur.fetchone()
+            if not row or not row[0]:
+                return False
+            await cur.execute("UPDATE public.agency_accounts SET last_login_at = now(), "
+                              "password_hash = COALESCE(%s, password_hash) WHERE id = %s", (new_hash, account_id))
+            await self._insert_session(cur, account_id, session)
+            return True
+
+    async def accept(self, token_hash: str, password_hash: str, session: tuple) -> tuple[str, str | None]:
+        async with self._auth() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("SELECT o_result, o_account_id::text FROM public.agency_owner_invite_accept(%s, %s)",
+                              (token_hash, password_hash))
+            result, account_id = await cur.fetchone()
+            if result == "accepted":
+                await self._insert_session(cur, account_id, session)
+            return result, account_id
+
+    @staticmethod
+    async def _insert_session(cur, account_id: str, session: tuple) -> None:
+        sid, token_hash, csrf_hash, ua_hash, ip, idle_days, absolute_days = session
+        await cur.execute("""
+            INSERT INTO public.agency_sessions (id, account_id, token_hash, csrf_token_hash, ua_hash, ip_address,
+                                                idle_expires_at, absolute_expires_at)
+            VALUES (%s, %s, %s, %s, %s, %s::inet, now() + make_interval(days => %s),
+                    now() + make_interval(days => %s))
+        """, (sid, account_id, token_hash, csrf_hash, ua_hash, ip, idle_days, absolute_days))
+
+    async def resolve(self, token_hash: str, idle_days: int) -> AgencyPrincipal | None:
+        """A live session of an active account whose agency is not closed; slides the idle expiry."""
+        async with self._auth() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("""
+                UPDATE public.agency_sessions s SET last_seen_at = now(),
+                       idle_expires_at = LEAST(now() + make_interval(days => %(idle)s), s.absolute_expires_at)
+                FROM public.agency_accounts a JOIN public.agencies g ON g.id = a.agency_id
+                WHERE a.id = s.account_id AND s.token_hash = %(th)s AND s.revoked_at IS NULL
+                  AND s.idle_expires_at > now() AND s.absolute_expires_at > now()
+                  AND a.is_active AND g.status <> 'closed'
+                RETURNING s.id::text AS session_id, a.id::text AS account_id, g.id::text AS agency_id, a.email,
+                          g.name AS agency_name, g.status AS agency_status, s.absolute_expires_at
+            """, {"idle": idle_days, "th": token_hash})
+            row = await cur.fetchone()
+            return AgencyPrincipal(**row) if row else None
+
+    async def revoke(self, session_id: str) -> None:
+        async with self._auth() as conn, conn.cursor() as cur:
+            await cur.execute("UPDATE public.agency_sessions SET revoked_at = now() "
+                              "WHERE id = %s AND revoked_at IS NULL", (session_id,))
+
+
+class AgencyAuthService:
+    def __init__(self, settings, repo: AgencyAuthRepository, limiter) -> None:
+        self.settings, self.repo, self.limiter = settings, repo, limiter
+
+    @property
+    def secret(self) -> str:
+        if not self.settings.auth_secret:
+            raise NOT_CONFIGURED
+        return self.settings.auth_secret.get_secret_value()
+
+    def csrf_token(self, session_id: str) -> str:
+        return csrf_token_for(self.secret, "agency:" + session_id)  # never equal to a main session's token
+
+    def _new_session(self, ip: str | None, user_agent: str | None) -> tuple[str, str, tuple]:
+        token, session_id = new_token(32), str(uuid.uuid4())
+        csrf = self.csrf_token(session_id)
+        s = self.settings
+        return token, csrf, (session_id, sha256_hex(token), sha256_hex(csrf),
+                             sha256_hex(user_agent) if user_agent else None, _ip(ip), s.session_idle_days,
+                             s.session_absolute_days)
+
+    async def login(self, email: str, password: str, ip: str | None, user_agent: str | None) -> tuple[str, str]:
+        email = (email or "").strip().lower()
+        keys = {"ip": f"ip:{ip}", "account": f"agency:{sha256_hex(email_throttle_key(email))}"}
+        for kind, bucket, limit, window in LOGIN_LIMITS:
+            if not await self.limiter.hit_rate_limit(keys[kind], bucket, limit, window):
+                security_event("agency_login_failed", reason="rate_limited", client_ip=ip)
+                raise AuthError(401, GENERIC_LOGIN_ERROR, "rate_limited")
+        account = await self.repo.account_by_email(email)
+        stored = account["password_hash"] if account else None
+        ok = await asyncio.to_thread(verify_password, password or "", stored)  # runs (dummy hash) for unknown too
+        if not ok or not account or not account["is_active"] or account["agency_status"] == "closed":
+            security_event("agency_login_failed", reason="invalid", client_ip=ip)
+            raise AuthError(401, GENERIC_LOGIN_ERROR, "invalid_credentials")
+        token, csrf, row = self._new_session(ip, user_agent)
+        if not await self.repo.sign_in(account["id"], stored, None, row):
+            raise AuthError(401, GENERIC_LOGIN_ERROR, "invalid_credentials")
+        security_event("agency_login", level=20, agency_account_id=account["id"], client_ip=ip)
+        return token, csrf
+
+    async def accept_invite(self, token: str, password: str, ip: str | None, user_agent: str | None) -> tuple[str, str]:
+        err = validate_new_password(password or "", self.settings.password_min_length,
+                                    self.settings.password_max_length)
+        if err:
+            raise AuthError(400, err, "weak_password")
+        if not await self.limiter.hit_rate_limit(f"ip:{ip}", *ACCEPT_LIMIT):
+            raise AuthError(429, TOO_MANY, "ip_rate_limited")
+        password_hash = await asyncio.to_thread(hash_password, password)
+        session_token, csrf, row = self._new_session(ip, user_agent)
+        result, account_id = await self.repo.accept(sha256_hex(token or ""), password_hash, row)
+        if result == "account_exists":
+            security_event("agency_invite_rejected", reason="account_exists", client_ip=ip)
+            raise AuthError(409, "An agency account already exists for this agency or address. Please sign in.",
+                            "account_exists")
+        if result != "accepted":
+            security_event("agency_invite_rejected", reason=result, client_ip=ip)
+            raise AuthError(400, BAD_INVITE, "bad_invite_token")
+        security_event("agency_invite_accepted", level=20, agency_account_id=account_id, client_ip=ip)
+        return session_token, csrf
+
+
+# ── request plumbing ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def agency_auth(request: Request) -> AgencyAuthService:
+    svc = getattr(request.app.state, "agency_auth", None)
+    if svc is None or not request.app.state.settings.agency_tier:
+        raise NOT_CONFIGURED
+    return svc
+
+
+def require_agency_origin(request: Request, *, required: bool) -> None:
+    """An Origin, when present (always, for writes and sign-in), must be in the agency tier."""
+    origin = request.headers.get("origin")
+    if (origin or required) and origin not in request.app.state.settings.agency_tier:
+        raise AuthError(403, "Request origin not allowed", "bad_origin")
+
+
+async def require_agency(request: Request) -> AgencyPrincipal:
+    svc = agency_auth(request)
+    unsafe = request.method in UNSAFE_METHODS
+    require_agency_origin(request, required=unsafe)
+    token = request.cookies.get(svc.settings.agency_session_cookie_name)
+    principal = await svc.repo.resolve(sha256_hex(token), svc.settings.session_idle_days) if token else None
+    if principal is None:
+        raise AuthError(401, "Not signed in", "no_session")
+    if unsafe:
+        presented = request.headers.get("x-csrf-token") or ""
+        if not presented or not constant_time_equal(presented, svc.csrf_token(principal.session_id)):
+            raise AuthError(403, "Invalid CSRF token", "bad_csrf")
+    return principal
+
+
+def set_agency_cookie(response: Response, svc: AgencyAuthService, token: str) -> None:
+    s = svc.settings
+    response.set_cookie(s.agency_session_cookie_name, token, max_age=s.session_absolute_days * 86400, path="/",
+                        secure=True, httponly=True, samesite="strict")
+
+
+def clear_agency_cookie(response: Response, svc: AgencyAuthService) -> None:
+    response.delete_cookie(svc.settings.agency_session_cookie_name, path="/", secure=True, httponly=True,
+                           samesite="strict")
+
+
+def public_principal(p: AgencyPrincipal) -> dict:
+    return {"account": {"id": p.account_id, "email": p.email, "role": "owner"},
+            "agency": {"id": p.agency_id, "name": p.agency_name, "status": p.agency_status},
+            "session_expires_at": p.absolute_expires_at.astimezone(UTC).isoformat()}

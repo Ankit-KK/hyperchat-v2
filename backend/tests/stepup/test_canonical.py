@@ -81,10 +81,10 @@ def test_unknown_actions_and_malformed_targets_are_refused(action, target):
 
 def test_every_action_has_a_purpose_known_to_the_database():
     from importlib import util
-    # The latest migration that sets stepup_challenges' action CHECK (0025, widened for SEC-A, 0041, 0062).
-    path = Path(__file__).parents[3] / "database/migrations/versions/0062_agency_applications.py"
+    # The latest migration that sets stepup_challenges' action CHECK (0025, widened for SEC-A, 0041, 0062, 0063).
+    path = Path(__file__).parents[3] / "database/migrations/versions/0063_agency_accounts.py"
     spec = util.spec_from_file_location("m_actions", path)
     module = util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    assert set(module.ACTIONS) == set(canonical.ACTIONS)  # 0037 (SEC-A), 0041, agency.application.approve
+    assert set(module.ACTIONS) == set(canonical.ACTIONS)  # 0037 (SEC-A), 0041, the agency actions
     assert set(canonical.ACTIONS.values()) == {"session", "register", "action"}

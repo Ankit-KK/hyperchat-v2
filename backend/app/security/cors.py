@@ -19,8 +19,15 @@ ALLOWED_HEADERS = ", ".join(["content-type", "x-csrf-token", "x-obs-token", "x-u
 ADMIN_PATHS = ("/api/v1/admin", "/api/v1/auth/mfa")
 
 
+AGENCY_PATHS = ("/api/v1/agency",)  # the agency portal: credentialed for the agency tier only (app.agency.auth)
+
+
 def is_admin_path(path: str) -> bool:
     return any(path == p or path.startswith(p + "/") for p in ADMIN_PATHS)
+
+
+def is_agency_path(path: str) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in AGENCY_PATHS)
 
 
 def cors_headers(origin: str, allowed_origins: frozenset[str],
@@ -42,8 +49,9 @@ def cors_headers(origin: str, allowed_origins: frozenset[str],
 
 class CorsMiddleware:
     def __init__(self, app: ASGIApp, allowed_origins: frozenset[str], admin_origins: frozenset[str] | None = None,
-                 public_origins: frozenset[str] = frozenset()) -> None:
+                 public_origins: frozenset[str] = frozenset(), agency_origins: frozenset[str] = frozenset()) -> None:
         self.app = app
+        self.agency_origins = frozenset(agency_origins)
         self.allowed_origins = frozenset(allowed_origins)
         self.admin_origins = self.allowed_origins if admin_origins is None else frozenset(admin_origins)
         self.public_origins = frozenset(public_origins)
@@ -57,7 +65,9 @@ class CorsMiddleware:
             if name == b"origin":
                 origin = value.decode("latin-1")
                 break
-        if is_admin_path(scope.get("path", "")):
+        if is_agency_path(scope.get("path", "")):
+            extra = cors_headers(origin, self.agency_origins)
+        elif is_admin_path(scope.get("path", "")):
             extra = cors_headers(origin, self.admin_origins)
         else:
             extra = cors_headers(origin, self.allowed_origins, self.public_origins)

@@ -37,3 +37,43 @@ The database owns the rules: hyperchat_app may insert only an application's own 
 columns, the agency and the append-only review events are written only by the SECURITY DEFINER functions
 `agency_application_approve` and `agency_application_reject` (EXECUTE hyperchat_app only). Both check for an active
 admin and lock the application, so concurrent decisions serialise; approval claims the step-up grant at its own write.
+
+## Agency accounts and the portal (G02)
+
+An agency's owner is a **separate identity**, not a HyperChat user account: `agency_accounts` (one owner per agency in
+V1), `agency_owner_invites`, `agency_sessions`. Nothing that signs in a creator, donor, admin or ClipWave key reads
+these tables, and the portal reads none of theirs. A person who owns a creator and an agency has two accounts with
+two passwords (OD-P3's recommendation holds by construction). The design input (04 §4) proposed `users` rows plus a
+membership table; separate tables were chosen so the main sign-in, session, Google and admin paths stay untouched.
+
+Configuration:
+
+- `HYPERCHAT_AGENCY_ORIGINS`: the portal's origin, e.g. `https://partners.hyperchat.space`. Startup refuses it if it
+  overlaps any other tier (frontend, admin, session, donor, overlay) or is a development origin in production. Unset,
+  every `/api/v1/agency/*` route answers 503; there is no fallback.
+- `HYPERCHAT_AGENCY_SESSION_COOKIE_NAME` (default `__Host-hc_agency`, SameSite=Strict): must differ from the main
+  session cookie.
+- The portal needs the `hyperchat_auth` connection (`HYPERCHAT_DB_AUTH_USER`).
+
+Routes:
+
+| Route | Who | Effect |
+|---|---|---|
+| `POST /api/v1/admin/agencies/{id}/owner-invite` | admin, step-up `agency.owner.invite` on `agency:{id}` with `{email}` | emails a 7-day single-use link to the approved application's contact address (a resend revokes the open link; refused once the agency has an owner) |
+| `GET /api/v1/admin/agencies[/{id}]` | admin | agencies with their owner account and latest owner invitation state |
+| `POST /api/v1/agency/auth/invites/accept` | agency origin | `{token, password}`: creates the owner account and signs it in |
+| `POST /api/v1/agency/auth/login`, `GET /auth/session`, `POST /auth/logout`, `GET /me` | agency origin | the portal session; writes need the session's CSRF token |
+
+Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
+
+- An agency route answers only an agency session; a request carrying an Origin must carry the agency tier's.
+- CORS: `/api/v1/agency/*` is credentialed for the agency tier only; the agency tier is credentialed nowhere else.
+- A ClipWave `x-api-key` is meaningless on every agency route; an agency session is meaningless on `/api/v1/partner/*`,
+  the creator dashboard and the admin routes; a main session token under the agency cookie's name, or the reverse,
+  resolves nothing.
+- Database: no runtime role inserts an account (only `agency_owner_invite_accept`, EXECUTE `hyperchat_auth`); only
+  `hyperchat_auth` can read a password hash or token hash; a session can only slide while live or be revoked once.
+- A closed agency's or inactive account's sessions stop resolving immediately.
+
+Not built yet: agency password reset (an admin can re-issue nothing once the owner exists), suspension and closure
+routes, a second agency user.
