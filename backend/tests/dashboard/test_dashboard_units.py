@@ -461,3 +461,24 @@ def test_terms_version_is_the_legacy_server_constant():
     for body in ({}, {"version": None}, {"version": 1}, {"version": "x" * 41}, {"version": "v", "is_admin": True}):
         with pytest.raises(ValidationError):
             models.TermsAccept.model_validate(body)
+
+
+# ── T19 display name (D-M2a) ──────────────────────────────────────────────────────
+@pytest.mark.parametrize("raw, want", [("  New \t  Name ", "New Name"), ("y" * 100, "y" * 100),
+                                       ("\u0905\u0902\u0915\u093f\u0924", "\u0905\u0902\u0915\u093f\u0924")])
+def test_display_name_collapses_whitespace_and_keeps_real_names(raw, want):
+    assert v.display_name(raw) == want
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "y" * 101, "Zero\u200bWidth", "Bidi\u202eflip", "Ctrl\x07", "Pua\ue000",
+                                 "Joiner\u2060x", "\ufeffBom"])
+def test_display_name_refuses_empty_long_and_invisible_characters(raw):
+    with pytest.raises(ValueError):
+        v.display_name(raw)
+
+
+def test_display_name_model_refuses_unknown_fields_and_non_strings():
+    for body in ({"name": "Ok", "slug": "x"}, {"name": 5}, {}):
+        with pytest.raises(ValidationError):
+            models.DisplayNameUpdate(**body)
+    assert models.DisplayNameUpdate(name=" Ok ").name == "Ok"

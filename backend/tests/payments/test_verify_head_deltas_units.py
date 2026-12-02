@@ -1,6 +1,6 @@
 """P1 of the payment-authenticity plan (verifier 6a-2.10): the head-aware HEAD_DELTAS keys (design P0 §3, tests §8
 items 1-8). No head and no migration: the snapshot proves every existing head's expectations, derived baselines and
-I10 verdicts are unchanged, and fixture-only heads (9997-9999, never registered) exercise each new key."""
+I10 verdicts are unchanged, and fixture-only heads (9997-0061, never registered) exercise each new key."""
 
 import json
 from pathlib import Path
@@ -17,7 +17,7 @@ from tests.payments.test_verify_rev7_units import (
 FIXTURE = json.loads((Path(__file__).with_name("verify_head_snapshot_0034_0051.json")).read_text(encoding="utf-8"))
 SNAPSHOT_HEADS = [f"{i:04d}" for i in range(34, 52)]  # generated from 6a-2.10 (c1e49a9); 0034-0050 = the 6a-2.9 digests
 HMAC = "fixture_hmac"  # an existing (unpinned) function, adopted from a fixture head (0052 adopts kyc_hmac_sha256)
-# The head the fixture heads 9997-9999 fold onto: 0052, the last head before enforcement (9998 mimics 0053's shape on
+# The head the fixture heads 9997-0061 fold onto: 0052, the last head before enforcement (9998 mimics 0053's shape on
 # it; the real 0053 and any later head are unregistered for these tests by the `heads` fixture)
 LAST = "0052"
 HMAC_EXPECT = _fn("p_key bytea, p_msg bytea", "bytea", "sql", ("search_path=pg_catalog",), volatile="i", strict=True)
@@ -360,7 +360,7 @@ def test_a_runtime_delete_on_donations_is_flagged_from_0059_only(role):
 
 @pytest.fixture
 def heads(monkeypatch):
-    """9997: nothing. 9998: one of each new key. 9999: replaces 9998's values (the per-name / per-relation rule)."""
+    """9997: nothing. 9998: one of each new key. 0061: replaces 9998's values (the per-name / per-relation rule)."""
     hmac_pin = "0" * 32
     d97 = _delta("fixture head before the change")
     d98 = _delta(
@@ -383,7 +383,7 @@ def heads(monkeypatch):
     )
     for h in reversed([h for h in verify.HEAD_DELTAS if h > LAST]):  # newest first: undone in revision order
         monkeypatch.delitem(verify.HEAD_DELTAS, h)
-    for h, d in (("9997", d97), ("9998", d98), ("9999", d99)):
+    for h, d in (("9997", d97), ("9998", d98), ("0061", d99)):
         monkeypatch.setitem(verify.HEAD_DELTAS, h, d)
     verify._check_registry(verify.HEAD_DELTAS)  # the fixture heads are well formed
     return hmac_pin
@@ -409,11 +409,11 @@ def with_payrec(cat, **attrs):
 # ── item 2: cumulative folding, replace semantics ────────────────────────────────────────────────────────────────
 
 def test_each_new_key_folds_cumulatively_and_replaces_per_name_or_relation(heads):
-    x97, x98, x99 = (head_expectations(h) for h in ("9997", "9998", "9999"))
+    x97, x98, x99 = (head_expectations(h) for h in ("9997", "9998", "0061"))
     base = head_expectations(LAST)
     assert snapshot.canonical(after_fields("9997")) == snapshot.canonical(after_fields(LAST))
     assert snapshot.canonical(after_fields("9998"))["no_data_relations"] == sorted(base.no_data | {SECRETS})  # read
-    # definers: added from 9998 on, kept at 9999
+    # definers: added from 9998 on, kept at 0061
     assert "payment_accounting_ack_guard" not in x97.definers
     assert x98.definers == x99.definers == base.definers | {"payment_accounting_ack_guard"}
     # fn_acls: replaced (not merged) per name, the others kept
@@ -471,12 +471,12 @@ def test_each_new_key_folds_cumulatively_and_replaces_per_name_or_relation(heads
     {"roles": {PAYREC: {"login": "yes", "inherit": False}}},           # attributes are booleans
 ])
 def test_a_malformed_entry_is_refused(monkeypatch, bad):
-    monkeypatch.setitem(verify.HEAD_DELTAS, "9999", _delta("fixture", **bad))
+    monkeypatch.setitem(verify.HEAD_DELTAS, "0061", _delta("fixture", **bad))
     with pytest.raises(AssertionError):
         verify._check_registry(verify.HEAD_DELTAS)
     with pytest.raises(AssertionError):
         _delta("fixture", unknown_key={})
-    monkeypatch.setitem(verify.HEAD_DELTAS, "9999", {**_delta("fixture"), "extra": {}})  # an unknown key
+    monkeypatch.setitem(verify.HEAD_DELTAS, "0061", {**_delta("fixture"), "extra": {}})  # an unknown key
     with pytest.raises(AssertionError):
         verify._check_registry(verify.HEAD_DELTAS)
 
@@ -497,9 +497,9 @@ def test_an_owner_only_relation_is_compared_and_an_injected_runtime_select_is_dr
 
 
 def test_a_relation_without_any_table_acl_stays_missing_and_unverified(monkeypatch):
-    monkeypatch.setitem(verify.HEAD_DELTAS, "9999", _delta("fixture", relations={SECRETS: {"data": False}}))
-    cat = with_secrets(at("9999"))
-    found_, unverified = i10_problems(cat, 170000, head="9999")
+    monkeypatch.setitem(verify.HEAD_DELTAS, "0061", _delta("fixture", relations={SECRETS: {"data": False}}))
+    cat = with_secrets(at("0061"))
+    found_, unverified = i10_problems(cat, 170000, head="0061")
     assert f"table ACL baseline missing for {SECRETS}" in unverified
     assert not [p for _, _, p, _ in found_ if p.startswith("table_acl")]
 
@@ -658,14 +658,14 @@ def test_an_early_role_is_tolerated_but_checked_and_its_absence_is_flagged_from_
 
 def test_a_registered_roles_login_and_inherit_are_its_own(monkeypatch):
     """A role registered NOLOGIN / INHERIT is judged by its entry, not by the owner-only NOLOGIN rule."""
-    monkeypatch.setitem(verify.HEAD_DELTAS, "9999", _delta("fixture", roles={PAYREC: {"login": False,
+    monkeypatch.setitem(verify.HEAD_DELTAS, "0061", _delta("fixture", roles={PAYREC: {"login": False,
                                                                                          "inherit": True}}))
-    cat = at("9999")
-    assert [r for r in cat["roles"] if r["name"] == PAYREC][0]["login"] is False and found(cat, "9999") == []
+    cat = at("0061")
+    assert [r for r in cat["roles"] if r["name"] == PAYREC][0]["login"] is False and found(cat, "0061") == []
     for attr, code in (("login", "role_attribute:rolcanlogin"), ("inherit", "role_attribute:rolinherit")):
-        flipped = at("9999")
+        flipped = at("0061")
         [r.update({attr: not r[attr]}) for r in flipped["roles"] if r["name"] == PAYREC]
-        assert found(flipped, "9999") == [code]
+        assert found(flipped, "0061") == [code]
 
 
 def test_a_column_acl_on_a_newly_scoped_relation_is_compared_from_its_head(heads):
@@ -684,7 +684,7 @@ def test_a_marker_cannot_hide_a_new_key(monkeypatch):
     rev7.test_every_migration_from_0034_is_a_registered_head_in_order()
     for key, value in (("roles", {PAYREC: {"login": True, "inherit": False}}), ("definers", frozenset({HMAC})),
                        ("runtime_rights", {"payment_webhook_events": frozenset()})):
-        monkeypatch.setitem(verify.HEAD_DELTAS, "9999", {**verify.no_payment_delta("fixture"), key: value})
+        monkeypatch.setitem(verify.HEAD_DELTAS, "0061", {**verify.no_payment_delta("fixture"), key: value})
         with pytest.raises(AssertionError):
             rev7.test_every_migration_from_0034_is_a_registered_head_in_order()
 
@@ -1039,11 +1039,11 @@ def test_a_dropped_object_starts_unknown_and_its_text_must_decide_its_acl():
 
 
 def test_the_previous_value_is_the_previous_heads_not_the_0034_one(heads):
-    """9998 narrows payment_webhook_events to app SELECT + readonly SELECT; at 9999 a REVOKE from readonly leaves app
+    """9998 narrows payment_webhook_events to app SELECT + readonly SELECT; at 0061 a REVOKE from readonly leaves app
     SELECT only (from 0034's value it would leave app SELECT, INSERT)."""
     sql = [f"REVOKE SELECT ON public.{PWE} FROM hyperchat_readonly"]
-    assert acl_value_problems("9999", sql, _with(table_acls={PWE: {"hyperchat_app": ("SELECT",)}})) == []
-    assert acl_value_problems("9999", sql, _with(table_acls={PWE: {"hyperchat_app": ("SELECT", "INSERT")}})) == [
+    assert acl_value_problems("0061", sql, _with(table_acls={PWE: {"hyperchat_app": ("SELECT",)}})) == []
+    assert acl_value_problems("0061", sql, _with(table_acls={PWE: {"hyperchat_app": ("SELECT", "INSERT")}})) == [
         f"table_acl_value:{PWE}"]
     # a relation new at 9998 (SECRETS) and a function adopted there (HMAC) have no previous value: an entry needs
     # text that decides it (an adopted function's ACL comes from older migrations, so its adopting text must set it)
@@ -1063,3 +1063,18 @@ def test_the_previous_value_is_the_previous_heads_not_the_0034_one(heads):
     grant = [*hmac, f"GRANT EXECUTE ON FUNCTION public.{HMAC}(bytea, bytea) TO hyperchat_app"]
     assert acl_value_problems("9998", grant, _with(adopted=adopted)) == []
     assert acl_value_problems("9998", hmac, _with(adopted=adopted)) == [f"function_acl_value:{HMAC}"]
+
+
+FIXTURE_0061 = json.loads((Path(__file__).with_name("verify_head_snapshot_0061.json")).read_text(encoding="utf-8"))
+
+
+def test_0061_registers_no_payment_delta_and_is_pinned():
+    """Head 0061 (T19 display-name audit table): no payment-object delta, so every I10 expectation is 0060's exactly;
+    pinned by the 0061 fixture (generated from this verifier)."""
+    snap = snapshot.canonical(after_fields("0061"))
+    assert list(FIXTURE_0061["heads"]) == ["0061"] and snapshot.digest(snap) == FIXTURE_0061["heads"]["0061"]
+    assert snap == FIXTURE_0061["snapshots"][FIXTURE_0061["heads"]["0061"]]
+    assert snapshot.behaviour(i10_problems, snap, "0061") == FIXTURE_0061["behaviours"][
+        FIXTURE_0061["behaviour_heads"]["0061"]]
+    assert snap == snapshot.canonical(after_fields("0060"))
+    assert found(at("0061"), "0061") == []

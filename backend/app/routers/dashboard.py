@@ -18,6 +18,8 @@ from app.dashboard import csv_export
 from app.dashboard.models import (
     BannedDonorList,
     DashboardSettings,
+    DisplayNameResult,
+    DisplayNameUpdate,
     DonationPage,
     DonationStats,
     ModerationRequest,
@@ -81,6 +83,12 @@ async def read_settings(request: Request,
 async def update_settings(body: SettingsPatch, request: Request,
                           access: StreamerAccess = Depends(require_streamer_access)) -> SettingsUpdate:
     return await _service(request).update_settings(access, body.changes())
+
+
+@dashboard_router.put("/name", response_model=DisplayNameResult)
+async def change_display_name(body: DisplayNameUpdate, request: Request,
+                              access: StreamerAccess = Depends(require_streamer_access)) -> DisplayNameResult:
+    return await _service(request).change_display_name(access, body.name)
 
 
 # ── G2 donations ────────────────────────────────────────────────────────────────

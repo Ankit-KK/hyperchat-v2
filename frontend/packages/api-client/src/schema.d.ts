@@ -1305,6 +1305,23 @@ export interface paths {
         patch: operations["update_moderator_api_v1_dashboard_streamers__streamer__moderators__moderator_id__patch"];
         trace?: never;
     };
+    "/api/v1/dashboard/streamers/{streamer}/name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change Display Name */
+        put: operations["change_display_name_api_v1_dashboard_streamers__streamer__name_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dashboard/streamers/{streamer}/obs-tokens": {
         parameters: {
             query?: never;
@@ -2750,6 +2767,23 @@ export interface components {
             voice_tiers: {
                 [key: string]: unknown;
             }[];
+        };
+        /** DisplayNameResult */
+        DisplayNameResult: {
+            /** Changes Remaining */
+            changes_remaining: number;
+            /** Name */
+            name: string;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "applied" | "unchanged";
+        };
+        /** DisplayNameUpdate */
+        DisplayNameUpdate: {
+            /** Name */
+            name: string;
         };
         /** DonationItem */
         DonationItem: {
@@ -6074,6 +6108,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModeratorPermissionsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_display_name_api_v1_dashboard_streamers__streamer__name_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisplayNameUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DisplayNameResult"];
                 };
             };
             /** @description Validation Error */
