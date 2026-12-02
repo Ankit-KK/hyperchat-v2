@@ -4055,6 +4055,57 @@ def test_0053_recovery_is_single_operator_checked_audited_and_rate_limited(head5
     assert _d53(capped)[0] == "pending"
 
 
+def _lock_waiters_53() -> int:
+    with _owner() as conn:  # pg_locks is readable by every role
+        return conn.execute("SELECT count(*) FROM pg_locks WHERE NOT granted").fetchone()[0]
+
+
+@pytest.mark.parametrize("first", ["recovery", "receive"])
+def test_0053_28_a_receive_racing_a_recovery_completes_the_donation_exactly_once(head53, first):
+    """Register test 28, the receive-versus-recovery half (two concurrent receives: test_payments_db
+    test_concurrent_duplicate_deliveries_process_once). Whichever of the signed capture and the single-operator
+    recovery takes the donation row first completes it; the other waits on that row lock and, once the first commits,
+    answers already_paid. One success, one credit row, never two."""
+    import threading
+    did, order, rzp = _pending53(f"race{first[:3]}", age_minutes=20)
+    payment = f"pay_MIG53race{first[:3]}"
+    body = _body53("payment.captured", rzp, payment)
+    receive_args = (body, _sig52(SECRET_52, body), f"migtest53-race-{first}", _jsonb({"auto": True}))
+    recover_args = (order, _jsonb(_evidence53(rzp, payment)), "migtest53-op", REASON_53, None)
+    holder = _as(PAYREC_53 if first == "recovery" else "hyperchat_app")
+    holder.autocommit = False
+    later: dict = {}
+
+    def second():
+        try:
+            if first == "recovery":
+                later["r"] = _receive53(body, f"migtest53-race-{first}", {"auto": True})
+            else:
+                later["r"] = _recover53(order, _evidence53(rzp, payment))
+        except Exception as exc:  # surfaced below
+            later["e"] = exc
+    try:
+        call = (RECOVER_CALL_53, recover_args) if first == "recovery" else (RECEIVE_CALL_53, receive_args)
+        got = holder.execute(*call).fetchone()[0]
+        assert got["result"] == ("recovered" if first == "recovery" else "completed"), got
+        before = _lock_waiters_53()
+        t = threading.Thread(target=second)
+        t.start()
+        for _ in range(200):  # the second call is blocked on the first's donation row lock
+            if _lock_waiters_53() > before or not t.is_alive():
+                break
+            t.join(0.05)
+        assert t.is_alive(), later  # it waited: it did not finish before the first committed
+        holder.commit()
+        t.join(30)
+    finally:
+        holder.close()
+    assert "e" not in later, later.get("e")
+    assert later["r"]["result"] == "already_paid", later["r"]
+    assert _d53(order)[:2] == ("success", payment)
+    assert _count53("SELECT count(*) FROM public.donation_credit_events WHERE donation_id = %s", did) == 1
+
+
 def _back_to_head_53(cfg) -> None:
     """A refused 0053 downgrade changed nothing of 0053; any later head (0054) went down in its own transaction."""
     assert _version() == "0053"
