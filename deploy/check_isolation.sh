@@ -231,8 +231,9 @@ fi
 # generic "local all all peer" rule below the HyperChat rule lets the service OS user log in as any role of the same
 # name, such as the legacy role "hyperchat" on DEV, which keeps CONNECT on hyperchat_restore_test after R2. There is
 # no exception for the ETL source: it reads hyperchat_restore_test as postgres (read-only) or a reader role no
-# service user can reach (backend-readiness-plan.md R4), so this check stays FAIL until R4 (ALTER ROLE hyperchat
-# NOLOGIN) is applied. hyperchat_migrator is the only exception: root alone maps to it, and it creates databases.
+# service user can reach (backend-readiness-plan.md R4), so this check stays FAIL until R2b (audit N7: REVOKE that
+# role's own CONNECT, narrow_database_acl.sh --apply-r2b) or R4 (ALTER ROLE hyperchat NOLOGIN) is applied.
+# hyperchat_migrator is the only exception: root alone maps to it, and it creates databases.
 foreign_db_reach() {
   (cd / && sudo -u postgres psql -X -q -At -h /var/run/postgresql -p "$PGPORT" -d postgres -c "
     SELECT d.datname || ': ' || string_agg(r.rolname, ' ' ORDER BY r.rolname)

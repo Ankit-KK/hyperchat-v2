@@ -490,3 +490,54 @@ def test_an_object_the_file_does_not_know_or_a_newer_set_fails_never_passes_sile
             assert newer["ok"] is False and newer["protected_objects_cover_the_set"] is False
         finally:
             conn.execute("ROLLBACK")
+
+
+@pytest.fixture
+def secret_set(env, request):
+    """real_set, taken after the database's webhook secret was provisioned (as on DEV and production)."""
+    from tests.integration import provision_webhook_secret
+    provision_webhook_secret()
+    return request.getfixturevalue("real_set")
+
+
+RUNTIME_29 = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
+              "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery", "public")
+
+
+@requires_db
+@needs_bash
+def test_29_a_restored_set_keeps_the_webhook_secret_owner_only_and_still_verifies_webhooks(secret_set):
+    """Register test 29: a backup set restored into a scratch database still holds the webhook secret rows, owned by
+    the owner and readable by no runtime role or readonly; the database signer still verifies a webhook signed with
+    that secret (and refuses another). check_isolation's database half is restore_check's invariants, asserted in
+    test_a_real_set_restores_at_the_head_with_its_security_invariants."""
+    from tests.integration import TEST_WEBHOOK_SECRET
+    from tests.payments.fakes import sign
+    tmp, pg_bin, base, _ = secret_set
+    bset = load(tmp / "backups", base)
+    name, port = target()
+    user = os.environ.get("PGUSER", "postgres")
+    db = f"hc_restore29_{secrets.token_hex(4)}"
+    with psycopg.connect(host=PG_HOST, port=port, user=user, dbname="postgres", autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{db}" OWNER hyperchat_owner')
+        admin.execute(f'GRANT CONNECT ON DATABASE "{db}" TO hyperchat_app')
+    try:
+        subprocess.run([str(pg_bin / "pg_restore"), "--exit-on-error", "-h", PG_HOST, "-p", str(port), "-U", user,
+                        "-d", db, str(bset.dump)], check=True, capture_output=True)
+        with psycopg.connect(host=PG_HOST, port=port, user=user, dbname=db, autocommit=True) as c:
+            assert c.execute("SELECT count(*) FROM public.payment_webhook_secrets WHERE account = 'primary' "
+                             "AND slot = 'current' AND secret = %s", (TEST_WEBHOOK_SECRET,)).fetchone() == (1,)
+            for table in ("payment_webhook_secrets", "stripe_webhook_secrets"):
+                assert c.execute("SELECT relowner::regrole::text FROM pg_class WHERE oid = %s::regclass",
+                                 (f"public.{table}",)).fetchone() == ("hyperchat_owner",), table
+                held = [(r, p) for r in RUNTIME_29 for p in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
+                        if c.execute("SELECT has_table_privilege(%s, %s, %s)", (r, f"public.{table}", p)).fetchone()[0]]
+                assert held == [], (table, held)
+        body = b'{"event":"payment.captured","payload":{}}'
+        with psycopg.connect(host=PG_HOST, port=port, user="hyperchat_app", dbname=db, autocommit=True) as app:
+            signer = "SELECT public.razorpay_webhook_signer(%s, %s)"
+            assert app.execute(signer, (body, sign(TEST_WEBHOOK_SECRET, body))).fetchone()[0] == ["primary"]
+            assert app.execute(signer, (body, sign("another-secret", body))).fetchone()[0] == []
+    finally:
+        with psycopg.connect(host=PG_HOST, port=port, user=user, dbname="postgres", autocommit=True) as admin:
+            admin.execute(f'DROP DATABASE IF EXISTS "{db}" WITH (FORCE)')

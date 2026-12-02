@@ -96,6 +96,13 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     enable_docs: bool = False
 
+    @model_validator(mode="after")
+    def _refuse_docs_in_production(self) -> "Settings":
+        """T23: /docs and /openapi.json publish every route and schema; production never serves them."""
+        if self.enable_docs and self.app_env == "production":
+            raise ValueError("Refusing to start: HYPERCHAT_ENABLE_DOCS is for DEV and test only")
+        return self
+
     db_enabled: bool = True
     # host may be a Unix-socket directory (e.g. /var/run/postgresql) for peer authentication.
     db_host: str = "/var/run/postgresql"

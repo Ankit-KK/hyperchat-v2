@@ -121,6 +121,20 @@ jobs:
         working-directory: frontend
         run: corepack enable && pnpm audit --audit-level high
 
+  secret-scan:
+    # Audit T25. gitleaks (pinned release, checksum-verified; .github/scripts/secret-scan.sh) over every commit
+    # reachable from the checked-out commit, with .gitleaks.toml (default rules + reviewed allow-lists for test
+    # fixtures and verifier digests). Any finding fails the job; a planted-token control runs first.
+    name: Secret scan (gitleaks, full history)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the whole history, not only the tip
+      - name: gitleaks over the full history
+        run: bash .github/scripts/secret-scan.sh
+
   deploy-config:
     name: Deployment configuration (nginx syntax + rate limits)
     runs-on: ubuntu-24.04

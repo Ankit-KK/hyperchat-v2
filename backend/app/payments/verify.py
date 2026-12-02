@@ -1564,6 +1564,17 @@ HEAD_DELTAS = {
                                   "hyperchat_worker": ("SELECT", "INSERT", "UPDATE"),
                                   "hyperchat_readonly": ("SELECT",)}},
     ),
+    "0060": _delta(
+        "audit task T37 (owner 2026-12-02): payment_recover_captured is re-created (CREATE OR REPLACE, new pin) from "
+        "0053's body with its direct realtime_outbox and jobs INSERTs replaced by calls to 0054's realtime_emit and "
+        "job_enqueue, in the API's webhook-completion order. Checks, refusals, rate and the audit row are 0053's "
+        "text; the payment_recovered alert and the result also say whether the writers' retention rules skipped the "
+        "new-donation event or the moderator_notify job (no new alert kind); owner, search path and ACL (hyperchat_payrecovery EXECUTE only) are unchanged. No grant, "
+        "trigger or relation changes.",
+        functions={"payment_recover_captured": _fn("p_order_id text, p_evidence jsonb, p_operator text, p_reason "
+                                                   "text, p_amount_ack text", "jsonb", "plpgsql", _SPT_ONLY)},
+        pins={"payment_recover_captured": "c0e60ef5751916406bacd8a85ca7af2c"},  # md5(prosrc) of the rendered body
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
