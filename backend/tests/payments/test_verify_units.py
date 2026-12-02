@@ -42,6 +42,22 @@ def test_every_class_has_exactly_one_6a2_severity():
         assert absent not in SEVERITY  # 0035 rows: added by the hardening PR, never emitted by 6a-2
 
 
+def test_a_finding_reports_its_severity_and_rank():
+    """6a-2.16: the report's finding carries severity and rank (RANK[SEVERITY[class]]), so a host script compares
+    only rank >= 1 findings without importing this module; a processed record is rank 0."""
+    for cls, sev in SEVERITY.items():
+        d = verify.Finding("I13", cls, "donation", "x").as_dict()
+        assert (d["severity"], d["rank"]) == (sev, verify.RANK[sev]), cls
+    assert verify.Finding("I13", "processed", "donation", "x").as_dict()["rank"] == 0
+    assert verify.Finding("I10", "structural", "baseline", "i10").as_dict()["rank"] == 2
+
+
+def test_ref_format_refuses_a_trailing_newline():
+    assert verify.REF_FORMAT.match("rfnd_ABC123") and verify.REF_FORMAT.match("disp_X")
+    for bad in ("rfnd_ABC123\n", "disp_X\r\n", "rfnd_\n"):
+        assert not verify.REF_FORMAT.match(bad), repr(bad)
+
+
 CLASS_RETURNING = ("timing", "window_class", "active_class")
 
 

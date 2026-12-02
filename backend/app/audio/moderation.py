@@ -22,13 +22,68 @@ from functools import lru_cache
 from pathlib import Path
 
 _DATA = json.loads((Path(__file__).parent / "data" / "moderation_dictionary.json").read_text(encoding="utf-8"))
-DICTIONARY_VERSION = _DATA["DICTIONARY_VERSION"]
 MODERATION_VERSION = _DATA["MODERATION_VERSION"]
 NORMALIZATION_VERSION = _DATA["NORMALIZATION_VERSION"]
 MAX_INPUT_CHARS = 2000  # UTF-16 code units, as legacy (JavaScript string length)
 BLOCK_CODE = "TTS_CONTENT_BLOCKED"
 RANK = {"SAFE": 0, "LOW_RISK": 1, "MEDIUM_RISK": 2, "HIGH_RISK": 3, "CRITICAL": 4}
 BLOCK_AT = RANK["MEDIUM_RISK"]
+
+# ── T29 extra word lists (owner decision O1 decides their content; none ship yet) ───────────────────────────────
+# Each data/moderation_lists/<name>.json adds TERMS, PHRASES and ALLOWLIST entries to the vendored dictionary, in
+# file-name order, for BOTH the checkout and the audio-time filter (one compiled dictionary). A malformed list, an
+# unknown key or an id another entry already uses fails at import, so a bad list stops the API and worker starting
+# instead of silently blocking every donation. Each loaded list is named in DICTIONARY_VERSION (+<name>-<version>),
+# so a deployed set of lists is identifiable.
+LISTS_DIR = Path(__file__).parent / "data" / "moderation_lists"
+_LIST_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+_LIST_KEYS = {"LIST_VERSION", "TERMS", "PHRASES", "ALLOWLIST"}
+_TERM_KEYS = ({"id", "term", "category", "severity"}, {"highRisk", "substring"})
+_PHRASE_KEYS = ({"id", "phrase", "category", "severity"}, set())
+
+
+def _check_entry(entry, keys: tuple[set, set], text: str, where: str) -> None:
+    required, optional = keys
+    if not isinstance(entry, dict) or not required <= set(entry) or set(entry) - required - optional:
+        raise ValueError(f"moderation list {where}: entry keys must be {sorted(required)} (+ {sorted(optional)})")
+    if not all(isinstance(entry[k], str) and entry[k].strip() for k in ("id", text, "category")):
+        raise ValueError(f"moderation list {where}: id, {text} and category must be non-empty strings")
+    if entry["severity"] not in RANK or not all(isinstance(entry[k], bool) for k in optional & set(entry)):
+        raise ValueError(f"moderation list {where}: bad severity or flag in {entry['id']}")
+
+
+def load_lists(directory: Path, base: dict) -> tuple[list, list, list, str]:
+    """(terms, phrases, allowlist, dictionary version): `base` plus every list file in `directory`, validated."""
+    terms, phrases, allow, version = list(base["TERMS"]), list(base["PHRASES"]), list(base["ALLOWLIST"]), \
+        base["DICTIONARY_VERSION"]
+    ids = {e["id"] for e in terms + phrases}
+    for path in sorted(directory.glob("*.json")) if directory.is_dir() else ():
+        name = path.stem
+        if not _LIST_NAME.fullmatch(name):
+            raise ValueError(f"moderation list file name: {path.name}")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or set(data) - _LIST_KEYS or not isinstance(data.get("LIST_VERSION"), str) \
+                or not re.fullmatch(r"[0-9A-Za-z.]{1,16}", data["LIST_VERSION"]):
+            raise ValueError(f"moderation list {name}: keys {sorted(_LIST_KEYS)}, LIST_VERSION like 1.0")
+        new_terms, new_phrases, new_allow = (data.get(k, []) for k in ("TERMS", "PHRASES", "ALLOWLIST"))
+        if not all(isinstance(x, list) for x in (new_terms, new_phrases, new_allow)):
+            raise ValueError(f"moderation list {name}: TERMS, PHRASES and ALLOWLIST must be lists")
+        for e in new_terms:
+            _check_entry(e, _TERM_KEYS, "term", name)
+        for e in new_phrases:
+            _check_entry(e, _PHRASE_KEYS, "phrase", name)
+        if not all(isinstance(a, str) and a.strip() for a in new_allow):
+            raise ValueError(f"moderation list {name}: ALLOWLIST entries must be non-empty strings")
+        for e in new_terms + new_phrases:
+            if e["id"] in ids:
+                raise ValueError(f"moderation list {name}: duplicate id {e['id']}")
+            ids.add(e["id"])
+        terms, phrases, allow = terms + new_terms, phrases + new_phrases, allow + new_allow
+        version += f"+{name}-{data['LIST_VERSION']}"
+    return terms, phrases, allow, version
+
+
+_TERMS, _PHRASES, _ALLOWLIST, DICTIONARY_VERSION = load_lists(LISTS_DIR, _DATA)
 
 # ── normalization (legacy engine/normalize.ts) ──────────────────────────────
 _INVISIBLE = re.compile("[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E"
@@ -275,7 +330,7 @@ def _inside(word: str, key: str) -> bool:
 
 @lru_cache(maxsize=1)
 def default_compiled() -> Compiled:
-    return compile_dictionaries(_DATA["TERMS"], _DATA["PHRASES"], _DATA["ALLOWLIST"])
+    return compile_dictionaries(_TERMS, _PHRASES, _ALLOWLIST)
 
 
 def _set_of(words: list[str]) -> frozenset:

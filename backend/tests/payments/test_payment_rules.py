@@ -249,6 +249,18 @@ def test_order_ids_follow_legacy_format():
     assert len({rules.new_order_id("p_rp_", 1) for _ in range(200)}) == 200
 
 
+def test_order_refs_and_status_tokens_refuse_a_trailing_newline():
+    """$ also matches before a final newline; the patterns end at \\Z, so "<valid>\\n" is refused."""
+    oid, token = "ankit_rp_1800000000000_abcd1234", "a" * 64
+    assert rules.ORDER_REF.match(oid) and rules.STATUS_TOKEN.match(token)
+    for bad in (oid + "\n", oid + "\r\n", "\n" + oid):
+        assert not rules.ORDER_REF.match(bad), repr(bad)
+    for bad in (token + "\n", token + "\r\n"):
+        assert not rules.STATUS_TOKEN.match(bad), repr(bad)
+    token, stored = rules.new_status_token()
+    assert rules.status_token_matches(stored, token) and not rules.status_token_matches(stored, token + "\n")
+
+
 @pytest.mark.parametrize("prefix", [None, ""])
 def test_an_order_id_never_falls_back_to_the_slug(prefix):  # migration 0049: the payout system matches the prefix
     with pytest.raises(ValueError, match="order_prefix_missing"):
