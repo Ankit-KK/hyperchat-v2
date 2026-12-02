@@ -61,18 +61,30 @@ production still has no off-site copy (interim C3). Details per row in
 | R1 [APPROVAL] (optional) | `ALTER SYSTEM SET log_connections = on` + reload for a few days, to see any client by name | reverse with `ALTER SYSTEM RESET log_connections` + reload |
 | R2 [APPROVAL] | one transaction: `REVOKE CONNECT, TEMPORARY ON DATABASE hyperchat_restore_test FROM PUBLIC`, then check the ACL is exactly `{postgres=CTc/postgres,hyperchat=c/postgres}` before `COMMIT` | otherwise ROLLBACK |
 | R3 verify | `has_database_privilege(<each runtime role>, 'hyperchat_restore_test', 'CONNECT')` false; DEV API healthy; isolation audit OK; `hyperchat_dev` unaffected | |
+| R2b [APPROVAL] (audit N7, proposed) | one transaction: `REVOKE CONNECT, TEMPORARY ON DATABASE hyperchat_restore_test FROM hyperchat`, then `COMMIT` only if no non-superuser login role but `hyperchat_migrator` can CONNECT (the isolation audit's own rule). Role `hyperchat` keeps LOGIN; the ETL source must run as `postgres`, read-only (below) | otherwise ROLLBACK; reverse with `GRANT CONNECT ON DATABASE hyperchat_restore_test TO hyperchat` |
 | R4 [APPROVAL] | `ALTER ROLE hyperchat NOLOGIN` (closes the peer path); an ETL run uses `postgres` read-only, or a dedicated reader role no service user can reach | reverse with `ALTER ROLE hyperchat LOGIN` |
 
 **Script (security audit run-4):** `deploy/postgres/narrow_database_acl.sh 5433 hyperchat_restore_test` runs R0
-read-only; `--apply-r2` and `--apply-r4` are the two approved steps, each printing its undo.
+read-only; `--apply-r2`, `--apply-r2b` and `--apply-r4` are the approved steps, each printing its undo. The runtime
+roles it checks are read from `roles.sql` beside it (its copied list had lost `hyperchat_payrecovery`).
 - **R2:** one transaction, committed only if no runtime role can still connect.
+- **R2b (audit N7):** one transaction, committed only if no non-superuser login role but the migrator can still
+  connect. Run after R2 (before it, the gate fails and nothing changes). Rehearsed end to end on a throwaway
+  15/restoretest cluster by `tests/e2e/narrow_database_acl_check.sh`.
 - **Isolation audit:** `deploy/check_isolation.sh` fails while any non-superuser login role (the HyperChat roles and
   legacy roles such as `hyperchat`, which the service OS user reaches through the generic peer rule) can CONNECT to a
-  database other than its environment's own; only `hyperchat_migrator` is exempt. On DEV it fails until both R2 and
-  R4 are applied (security audit run-5, finding 4.2: before this change it reported OK with the `hyperchat` path open,
+  database other than its environment's own; only `hyperchat_migrator` is exempt. On DEV it fails until R2 and then
+  R2b (or R4) are applied (security audit run-5, finding 4.2: before this change it reported OK with the `hyperchat` path open,
   so R3's "isolation audit OK" did not cover that path). There is no exception for the ETL source: see "R4 vs the ETL".
 - **R2 vs the ETL:** R2 keeps role `hyperchat`'s explicit CONNECT, so it never breaks an ETL source that uses that
   role or `postgres`.
+- **N7, proposed fix: R2b rather than R4.** Gate V (2026-12-01 16:50Z) recorded 64 OK and 1 FAIL: `hyperchat` could
+  connect to `hyperchat_restore_test`. R2b closes exactly that path with one REVOKE on one database. It leaves the
+  legacy role's LOGIN alone, and with it anything else that role still does on the cluster. R4 disables the role
+  everywhere, which stays available if the owner prefers it. Either way, the ETL source must not log in as
+  `hyperchat`. `etl.rehearsal` already refuses a source that is not the read-only `hyperchat_restore_test`, so the
+  source DSN becomes, as root on the server:
+  `host=/var/run/postgresql port=5433 dbname=hyperchat_restore_test user=postgres options='-c default_transaction_read_only=on'`.
 - **R4 vs the ETL:** R4 does break an ETL source that logs in as `hyperchat`. Before R4, the source DSN must use
   `postgres` with `default_transaction_read_only=on`, or a dedicated reader role that no service user can reach.
 
@@ -247,7 +259,7 @@ Production runs `940137070657` at **0009**, with the old `pg_hba` / `pg_ident`, 
 | 1 | Review and merge #100 (restore_check early error) and #101 (redirectable F3–F4) | code / docs review |
 | 2 | D7 payment-health probe and test-mode order on DEV | [APPROVAL] (credentials already present) |
 | 3 | Email: DEV deploy, key installation and onboarding activation **done**, with onboarding delivery verified (2026-10-25/26). Next: Step 4, authentication activation with one owner-inbox reset send; a decision on DEV admin sign-in, so the invitation workflow can be tested end to end | [APPROVAL] at each step |
-| 4 | `hyperchat_restore_test` R0 → R2 (→ R4) | [APPROVAL] |
+| 4 | `hyperchat_restore_test` R0 → R2 → R2b (audit N7; or R4) | [APPROVAL] |
 | 5 | Opt-in smoke sections for Razorpay and email: merged (#103); move the email check onto the onboarding category settings | code |
 | 6 | Disposable F3–F4 rehearsal on the VPS | [APPROVAL] |
 | 7 | Production A3 backup install and off-site (C1); production migration runbook 0010 → 0035 (after the PAY-15 soak, 2026-12-01) | [APPROVAL] / docs |

@@ -303,7 +303,59 @@ def test_payment_auto_approval_enqueues_atomically_and_the_worker_speaks(clean):
     assert store.objects[audio_key(sid, did, MOD_KEY)].data == MP3
 
 
+def test_21_a_signed_auto_approved_donation_is_spoken_and_played_by_the_obs_claim(clean):
+    """Register test 21 (DB + APP), end to end: a signed capture completes an auto-approved text donation; the worker
+    generates its TTS; once due, the OBS claim plays exactly it and writes its audio-now-playing event in the same
+    transaction; a second claim finds nothing (played once)."""
+    from app.obs.queue import AudioQueue
+    slug = "authtest-p8-play" + secrets.token_hex(3)
+    sid = make_streamer(slug)
+    did = make_donation(sid, Decimal("100"), payment="pending", moderation="pending", name="Ravi",
+                        message=SECRET_MESSAGE)
+    assert webhook_complete(factory(), did).auto_approved
+    handler, _ = audio_handler(InMemoryObjectStore())
+    work(handler, did)
+    url = "https://media.example.test/" + audio_key(sid, did, MOD_KEY)
+    assert donation_audio(did) == url
+    with fixture_db() as conn:  # the 10-second audio delay has passed
+        conn.execute("UPDATE public.donations SET audio_scheduled_at = now() - interval '1 minute' WHERE id = %s",
+                     (did,))
+    queue = AudioQueue(factory())
+    r = run(queue.claim(sid, slug, "https://media.example.test"))
+    assert r.item is not None and (r.item.donation["id"], r.item.kind, r.item.audio_url) == (did, "tts", url)
+    with db() as conn:
+        assert conn.execute("SELECT event, facts FROM public.realtime_outbox WHERE subject_id = %s "
+                            "AND event = 'audio-now-playing'", (did,)).fetchall() == [("audio-now-playing",
+                                                                                     {"kind": "tts"})]
+        assert conn.execute("SELECT audio_played_at IS NOT NULL FROM public.donations WHERE id = %s",
+                            (did,)).fetchone() == (True,)
+    assert run(queue.claim(sid, slug, "https://media.example.test")).item is None
+
+
+def test_27_completion_rolls_back_when_the_outbox_write_fails(clean, monkeypatch):
+    """Register test 27 (with the enqueue failure below): an outbox failure after the signed completion, in the same
+    transaction, rolls the whole completion back: no payment, no credit, no job, no event."""
+    sid = make_streamer("authtest-p8-outbox")
+    did = make_donation(sid, Decimal("100"), payment="pending", moderation="pending", name="Ravi",
+                        message=SECRET_MESSAGE)
+
+    async def broken(*a, **k):
+        raise psycopg.errors.CheckViolation("injected")
+    monkeypatch.setattr("app.realtime.outbox.emit", broken)
+    with pytest.raises(psycopg.Error):
+        webhook_complete(factory(), did)
+    with db() as conn:
+        assert conn.execute("SELECT payment_status, moderation_status FROM public.donations WHERE id = %s",
+                            (did,)).fetchone() == ("pending", "pending")
+        assert conn.execute("SELECT count(*) FROM public.donation_credit_events WHERE donation_id = %s",
+                            (did,)).fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM public.realtime_outbox WHERE subject_id = %s",
+                            (did,)).fetchone()[0] == 0
+    assert jobs(did) == []
+
+
 def test_approval_rolls_back_when_the_enqueue_fails(clean, monkeypatch):
+    """Register test 27, the enqueue half (the outbox half is above)."""
     sid = make_streamer("authtest-p8-atomic")
     did = make_donation(sid, Decimal("100"), payment="pending", moderation="pending", name="Ravi",
                         message=SECRET_MESSAGE)  # an unpaid order (paid_donation's inputs)
