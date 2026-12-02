@@ -121,3 +121,16 @@ def test_the_command_line_prints_the_rank_0_records(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "INFO rank-0 records (not compared): 1; not in the expected file: 1" in out
     assert "INFO I13|processed|donation|dec9cf65" in out
+
+
+def test_the_real_verifier_findings_carry_the_rank_this_script_reads():
+    """Contract with app.payments.verify (6a-2.16): every class's as_dict has the verifier's own rank and severity."""
+    from app.payments import verify
+
+    for cls, severity in verify.SEVERITY.items():
+        d = verify.Finding("I1", cls, "donation", "x").as_dict()
+        assert (d["severity"], fc.rank(d)) == (severity, verify.RANK[severity])
+    real = [verify.Finding(*k.split("|")).as_dict() for k in EXPECTED.elements()]
+    assert fc.check(real, EXPECTED, []) == []
+    extra = verify.Finding("I6", "structural", "history", "9").as_dict()
+    assert fc.check(real + [extra], EXPECTED, []) == ["unexpected finding I6|structural|history|9"]
