@@ -1,7 +1,7 @@
 """Regex anchors in backend/app (audit T24 follow-up). A validation pattern used with .match/.search must end at \\Z:
 "$" also matches before a trailing newline, so "abc\\n" passes "^abc$". And it must use [0-9], not \\d, which also
 matches other scripts' digits (int() then accepts them too). This walks every re.compile/match/search/fullmatch call
-with a literal pattern and fails on either shape, outside the allow-list below."""
+with a literal pattern and fails on either shape. There is no allow-list: payments (6a-2.16, #242) was the last."""
 
 import ast
 import re
@@ -10,13 +10,6 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1] / "app"
 RE_CALLS = {"compile", "match", "search", "fullmatch"}
-# (file under backend/app, pattern literal): each entry is a known site still to be fixed by its holder, never a
-# new exception. backend/app/payments is held by other sessions; these three were sent to the coordinator to route.
-ALLOWED = {
-    ("payments/rules.py", r"^[0-9a-f]{64}$"),
-    ("payments/rules.py", r"^[A-Za-z0-9_-]{1,100}$"),
-    ("payments/verify.py", r"^(disp|rfnd)_[A-Za-z0-9]{1,40}$"),
-}
 
 
 def _literal(node: ast.expr) -> str | None:
@@ -43,22 +36,13 @@ def violations() -> list[tuple[str, int, str, str]]:
                 problems.append("ends with $ (use \\Z)")
             if "\\d" in pattern:
                 problems.append("uses \\d (use [0-9])")
-            if problems and (rel, pattern) not in ALLOWED:
+            if problems:
                 found.append((rel, node.lineno, pattern, "; ".join(problems)))
     return found
 
 
 def test_no_regex_in_the_app_ends_with_dollar_or_uses_backslash_d():
     assert violations() == []
-
-
-def test_the_allow_list_holds_only_sites_that_still_exist():
-    seen = set()
-    for path in sorted(APP.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Call) and node.args and (p := _literal(node.args[0])) is not None:
-                seen.add((path.relative_to(APP).as_posix(), p))
-    assert ALLOWED <= seen  # a fixed site leaves the list
 
 
 def test_the_guard_catches_both_shapes(tmp_path, monkeypatch):
