@@ -20,6 +20,7 @@ CHECK_NAMES = {
     "postgres15": "PostgreSQL 15 compatibility (migrations + permissions)",
     "frontend": "Frontend (lint, typecheck, tests, build, guards)",
     "dependency-audit": "Dependency audit (pip-audit + pnpm audit)",
+    "secret-scan": "Secret scan (gitleaks, full history)",
 }
 
 
@@ -293,3 +294,29 @@ def test_the_retry_helper_retries_a_bounded_number_of_times_and_fails_loudly(tmp
                          capture_output=True, text=True)
     assert bad.returncode == 7 and counter.read_text().strip() == "5" and "FAILED after 5 attempts" in bad.stderr
     assert subprocess.run(["bash", script], env=env, capture_output=True).returncode == 2  # no command
+
+
+def test_secret_scan_runs_a_pinned_gitleaks_over_the_full_history_and_fails_on_findings():
+    """Audit T25: a pinned, checksum-verified gitleaks release over every commit reachable from HEAD; findings fail
+    the job (exit code 1); a planted-token control runs first; allow-lists are narrow (a path AND a value shape)."""
+    import tomllib
+
+    job = WORKFLOW["jobs"]["secret-scan"]
+    checkout = job["steps"][0]
+    assert checkout["uses"] == "actions/checkout@v4" and checkout["with"]["fetch-depth"] == 0
+    assert [s["run"] for s in job["steps"] if "run" in s] == ["bash .github/scripts/secret-scan.sh"]
+    script = (REPO / ".github/scripts/secret-scan.sh").read_text(encoding="utf-8")
+    version = re.search(r"^VERSION=(\d+\.\d+\.\d+)  # released (\d{4}-\d{2}-\d{2})$", script, re.M)
+    assert version and re.search(r"^SHA256=[0-9a-f]{64}  # gitleaks_" + re.escape(version[1]) + r"_linux_x64\.tar\.gz$",
+                                 script, re.M)
+    assert "sha256sum -c" in script and f"bash \"$ROOT/{RETRY}\" curl" in script  # verified, fetched with retries
+    assert "--exit-code 1" in script and "--redact" in script and "--log-opts=HEAD" in script
+    assert "rev-parse --is-shallow-repository" in script and "FAIL control" in script
+    config = tomllib.loads((REPO / ".gitleaks.toml").read_text(encoding="utf-8"))
+    assert config["extend"] == {"useDefault": True} and "rules" not in config  # no default rule is replaced
+    assert config["allowlists"]
+    for allow in config["allowlists"]:
+        assert allow["condition"] == "AND" and allow["paths"] and allow["regexes"], allow["description"]
+        assert set(allow) <= {"description", "condition", "paths", "regexTarget", "regexes"}  # no stopwords/commits
+        assert all(p.startswith("^") for p in allow["paths"] + allow["regexes"])
+        assert all(r.endswith("$") for r in allow["regexes"])
