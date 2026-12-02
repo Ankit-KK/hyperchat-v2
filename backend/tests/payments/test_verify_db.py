@@ -3137,8 +3137,10 @@ ACT_DB = [
      "grant_option:schema_public:hyperchat_readonly", True),
     ("I3", "prosrc_set_updated_at", ["__REPLACE_BODY__ set_updated_at"], "body_drift", False),
     ("I4", "prosrc_eligible_creator", ["__REPLACE_BODY__ donations_require_eligible_creator"], "body_drift", False),
-    ("I5", "table_acl_removal", ["REVOKE SELECT ON public.donation_reversals FROM hyperchat_readonly"],
-     "table_acl_missing:donation_reversals:hyperchat_readonly:SELECT", False),  # OD-11
+    # U-6: the removed entry is the worker's (a baseline entry the verifier does not log in as); removing readonly's
+    # own SELECT made the verifier refuse (InsufficientPrivilege) before it could report table_acl_missing
+    ("I5", "table_acl_removal", ["REVOKE SELECT ON public.donation_reversals FROM hyperchat_worker"],
+     "table_acl_missing:donation_reversals:hyperchat_worker:SELECT", False),  # OD-11
     ("I5", "table_acl_alteration", ["REVOKE INSERT ON public.payment_integrity_events FROM hyperchat_app",
                                     "GRANT INSERT ON public.payment_integrity_events TO hyperchat_worker"],
      "table_insert_granted:hyperchat_worker", True),
@@ -3236,13 +3238,8 @@ def test_i10_act_pristine_db(vdb, row, label):
         assert unverified and _list_text(row) in unverified[0], (row, label)
 
 
-U6_XFAIL = pytest.mark.xfail(strict=True, reason="U-6: §6A I5(a) fixture revokes the verifier's own SELECT; "
-                                                "plan/fixture correction pending (Part C report §U-6)")
-
-
 @needs_a5b
-@pytest.mark.parametrize("row, label", [pytest.param(r, lab, marks=U6_XFAIL) if (r, lab) == ("I5", "table_acl_removal")
-                                        else (r, lab) for r, lab in sorted({(r, lab) for r, lab, *_ in ACT_DB})])
+@pytest.mark.parametrize("row, label", sorted({(r, lab) for r, lab, *_ in ACT_DB}))
 def test_i10_act_changed_db(vdb, row, label):
     """§6A negative (rule 2) when active; the comparison-off fail-first (rule 3) while inactive."""
     ((_, _, sql, code, active_now),) = [x for x in ACT_DB if (x[0], x[1]) == (row, label)]
