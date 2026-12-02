@@ -341,3 +341,5 @@ def test_both_database_jobs_install_matching_postgresql_tools_and_fail_on_a_tool
     assert "FPR=B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8" in script and "Signed-By: $KEYRING" in script
     assert "trusted=yes" not in script and "create_main_cluster = false" in script
     assert f'bash "$HERE/retry.sh" curl' in script and 'bash "$HERE/apt-install.sh"' in script
+
+
