@@ -327,6 +327,24 @@ def test_0059_drops_the_runtime_delete_and_adds_only_the_order_claim_guard():
     assert found(at("0059"), "0059") == []
 
 
+FIXTURE_0060 = json.loads((Path(__file__).with_name("verify_head_snapshot_0060.json")).read_text(encoding="utf-8"))
+
+
+def test_0060_re_pins_only_the_recovery_definer():
+    """Head 0060 (T37): payment_recover_captured is re-pinned (its follow-ups through realtime_emit / job_enqueue);
+    every other expectation is 0059's exactly; pinned by the 0060 fixture."""
+    snap = snapshot.canonical(after_fields("0060"))
+    assert list(FIXTURE_0060["heads"]) == ["0060"] and snapshot.digest(snap) == FIXTURE_0060["heads"]["0060"]
+    assert snap == FIXTURE_0060["snapshots"][FIXTURE_0060["heads"]["0060"]]
+    assert snapshot.behaviour(i10_problems, snap, "0060") == FIXTURE_0060["behaviours"][
+        FIXTURE_0060["behaviour_heads"]["0060"]]
+    before, d = snapshot.canonical(after_fields("0059")), verify.HEAD_DELTAS["0060"]
+    n = "payment_recover_captured"
+    assert snap["pins"][n] == d["pins"][n] != before["pins"][n]
+    assert {**snap, "pins": {**snap["pins"], n: before["pins"][n]}} == before  # nothing else moved
+    assert found(at("0060"), "0060") == []
+
+
 @pytest.mark.parametrize("role", ("hyperchat_app", "hyperchat_worker"))
 def test_a_runtime_delete_on_donations_is_flagged_from_0059_only(role):
     """The donations write rule follows the head's ACL: DELETE was a writer's right through 0058, never from 0059."""
