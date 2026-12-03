@@ -5,6 +5,7 @@ binaries of the test server's major version are available. Nothing touches a liv
 import getpass
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -130,10 +131,33 @@ def test_the_expected_head_is_this_checkouts_newest_migration():
     assert restore_check.expected_head() == newest
 
 
-def test_the_runtime_write_rule_for_donor_totals_applies_from_0031():
-    assert "streamer_donator_totals" not in restore_check.no_runtime_writes("0029")
-    assert "streamer_donator_totals" in restore_check.no_runtime_writes("0031")
-    assert restore_check.no_runtime_writes("0035") == restore_check.NO_RUNTIME_WRITES
+def test_the_runtime_roles_are_every_login_role_of_roles_sql_but_the_migrator():
+    """T26: a role added to deploy/postgres/roles.sql is checked by restore_check too (it lacked three roles)."""
+    sql = (REPO / "deploy/postgres/roles.sql").read_text(encoding="utf-8")
+    declared = set(re.findall(r"\('(hyperchat_[a-z]+)',\s*(?:true|false)\)", sql))
+    assert len(declared) == 11
+    assert set(restore_check.RUNTIME_ROLES) == declared - {"hyperchat_owner", "hyperchat_migrator"}
+
+
+def test_the_protected_objects_reach_0059_with_their_from_revisions():
+    """T26 (the file is regenerated and compared in test_the_protected_objects_file_matches_a_clean_migration)."""
+    spec = restore_check.protected_objects()
+    assert spec["through"] == restore_check.PROTECTED_THROUGH >= "0059"
+    t, f = spec["tables"], spec["functions"]
+    assert t["streamer_donator_totals"]["UPDATE"] == {"roles": [], "from": "0031"}  # FU-3: older sets wrote them
+    assert t["donations"]["DELETE"] == {"roles": [], "from": "0059"}  # 0059: no runtime role deletes a donation
+    assert t["donations"]["UPDATE"]["roles"] == ["hyperchat_app", "hyperchat_worker"]
+    assert t["moderation_actions"]["UPDATE"] == {"roles": [], "from": "0054"}
+    assert t["payment_webhook_secrets"]["SELECT"]["roles"] == [] and t["kyc_provider_accounts"]["SELECT"]["roles"] == []
+    assert f["public.stepup_enforcement_draft(text,text)"]["roles"] == []
+    dedicated = {"hyperchat_payrecovery": "public.payment_recover_captured(", "hyperchat_paymonitor":
+                 "public.payment_monitor_alert(", "hyperchat_alertdelivery": "public.system_alert_claim("}
+    for role, prefix in dedicated.items():  # each dedicated role is allowed its own function and nothing else
+        allowed = sorted(sig for sig, e in f.items() if role in e["roles"] and not e.get("public"))  # not via PUBLIC
+        assert allowed and all(sig.split("(")[0] in {"public.payment_recover_captured", "public.payment_monitor_alert",
+                                                        "public.payment_monitor_heartbeat", "public.system_alert_claim",
+                                                        "public.system_alert_delivered"} for sig in allowed), allowed
+        assert any(sig.startswith(prefix) for sig in allowed)
 
 
 @requires_db
@@ -155,7 +179,7 @@ def test_the_invariants_notice_a_disabled_guard_or_a_leaked_privilege(env):
             conn.execute("GRANT EXECUTE ON FUNCTION public.stepup_enforcement_draft(text, text) TO hyperchat_app")
             leaked = restore_check.invariants(conn, bset, version)
             assert leaked["ok"] is False
-            assert "hyperchat_app EXECUTE public.stepup_enforcement_draft(text, text)" in leaked["runtime_role_privilege_leaks"]
+            assert "hyperchat_app EXECUTE public.stepup_enforcement_draft(text,text)" in leaked["runtime_role_privilege_leaks"]
             conn.execute("REVOKE EXECUTE ON FUNCTION public.stepup_enforcement_draft(text, text) FROM hyperchat_app")
             conn.execute("GRANT UPDATE ON public.kyc_enforcement TO hyperchat_worker")
             assert "hyperchat_worker UPDATE kyc_enforcement" in \
@@ -170,6 +194,63 @@ def test_the_invariants_notice_a_disabled_guard_or_a_leaked_privilege(env):
                 restore_check.invariants(conn, bset, None)["runtime_role_privilege_leaks"]
         finally:
             conn.execute("ROLLBACK")
+
+
+@requires_db
+def test_the_invariants_check_every_runtime_role_per_object_privilege_and_revision(env, monkeypatch):
+    """T26: the three roles restore_check used to skip, a privilege allowed to one role but not another, the 0059
+    DELETE rule that an 0058 set legitimately predates, and a runtime role missing from the target (rolled back)."""
+    from tests.integration import fixture_db
+    with fixture_db() as conn:
+        version = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()[0]
+        assert version >= "0059"
+        kyc_generation = conn.execute("SELECT generation FROM public.kyc_enforcement").fetchone()[0]
+        bset = BackupSet(Path("/nonexistent"), "hc_backuptest_x_20260101T000000Z",
+                         {"alembic_version": version, "kyc_enforcement": {"generation": kyc_generation}})
+        leaks = lambda: restore_check.invariants(conn, bset, None)["runtime_role_privilege_leaks"]  # noqa: E731
+        conn.execute("BEGIN")
+        try:
+            clean = restore_check.invariants(conn, bset, version)
+            assert clean["ok"] is True and clean["runtime_roles_missing"] == []
+            assert clean["runtime_roles_present"] == sorted(restore_check.RUNTIME_ROLES)
+            planted = {
+                "GRANT UPDATE ON public.donations TO hyperchat_payrecovery": "hyperchat_payrecovery UPDATE donations",
+                "GRANT EXECUTE ON FUNCTION public.payment_recover_captured(text, jsonb, text, text, text) "
+                "TO hyperchat_paymonitor":
+                    "hyperchat_paymonitor EXECUTE public.payment_recover_captured(text,jsonb,text,text,text)",
+                "GRANT SELECT ON public.payment_webhook_secrets TO hyperchat_alertdelivery":
+                    "hyperchat_alertdelivery SELECT payment_webhook_secrets",
+                "GRANT EXECUTE ON FUNCTION public.system_alert_claim(integer, double precision) TO hyperchat_app":
+                    "hyperchat_app EXECUTE public.system_alert_claim(integer,double precision)",  # allowed to another role
+            }
+            for grant, leak in planted.items():
+                conn.execute("SAVEPOINT s")
+                conn.execute(grant)
+                assert leaks() == [leak], grant
+                conn.execute("ROLLBACK TO SAVEPOINT s")
+            conn.execute("GRANT DELETE ON public.donations TO hyperchat_worker")
+            assert leaks() == ["hyperchat_worker DELETE donations"]
+            conn.execute("UPDATE public.alembic_version SET version_num = '0058'")  # before 0059: a legitimate grant
+            assert leaks() == []
+            conn.execute("UPDATE public.alembic_version SET version_num = %s", (version,))
+            conn.execute("REVOKE DELETE ON public.donations FROM hyperchat_worker")
+            assert restore_check.invariants(conn, bset, version)["ok"] is True
+            # A runtime role the target does not have (roles are cluster-wide: name one that does not exist).
+            monkeypatch.setattr(restore_check, "RUNTIME_ROLES", (*restore_check.RUNTIME_ROLES, "hyperchat_nosuchrole"))
+            gone = restore_check.invariants(conn, bset, version)
+            assert gone["ok"] is False and gone["runtime_roles_missing"] == ["hyperchat_nosuchrole"]
+        finally:
+            conn.execute("ROLLBACK")
+
+
+@requires_db
+def test_the_protected_objects_file_matches_a_clean_migration_through_0059(env):
+    """T26: regenerate from a disposable database migrated step by step to PROTECTED_THROUGH (an explicit revision, not
+    the head, so a later migration never changes this test) and require the committed file to be exactly that."""
+    from tests.backup.protected_objects_gen import generate, render
+    name, port = target()
+    server = f"host={PG_HOST} port={port} user={os.environ.get('PGUSER', 'postgres')}"
+    assert render(generate(server)) == restore_check.PROTECTED_OBJECTS.read_text(encoding="utf-8")
 
 
 # ── real restores (disposable targets only) ─────────────────────────────────────
@@ -301,7 +382,7 @@ def test_a_restore_at_another_head_or_on_another_major_is_not_valid(real_set):
     assert out["invariants"]["alembic_matches_expected_head"] is False
     m = tmp / "backups" / f"{base}.manifest.json"
     data = json.loads(m.read_text())
-    data["server_version_num"] = 150019  # claims a 15 source
+    data["server_version_num"] = 140019  # claims a 14 source (the test servers are 15 and 17, never 14)
     m.write_text(json.dumps(data))
     code, out = check("--dir", str(tmp / "backups"), "--set", base, "--pg-bin", str(pg_bin), "--server", dsn,
                       "--disposable-server")
@@ -373,6 +454,42 @@ def test_every_restore_runbook_runs_the_mandatory_authority_step():
                 "D11 email recoveries (the old address and the old Google identities are back)",
                 "The auto-activation switch (migration 0042)"):
         assert f"| {row} |" in text, row
+
+
+def test_the_protected_objects_reach_the_newest_migration():
+    """The rule for every migration PR: set PROTECTED_THROUGH to the new revision and regenerate the file
+    (python -m tests.backup.protected_objects_gen "<dsn>"); restore_check otherwise fails on every set at that head."""
+    assert restore_check.PROTECTED_THROUGH == restore_check.expected_head()
+    assert restore_check.protected_objects()["through"] == restore_check.PROTECTED_THROUGH
+
+
+@requires_db
+def test_an_object_the_file_does_not_know_or_a_newer_set_fails_never_passes_silently(env):
+    """Asked in review: an object added after PROTECTED_THROUGH (a new definer, a new table) is never ignored."""
+    from tests.integration import fixture_db
+    with fixture_db() as conn:
+        version = conn.execute("SELECT version_num FROM public.alembic_version").fetchone()[0]
+        kyc_generation = conn.execute("SELECT generation FROM public.kyc_enforcement").fetchone()[0]
+        bset = BackupSet(Path("/nonexistent"), "hc_backuptest_x_20260101T000000Z",
+                         {"alembic_version": version, "kyc_enforcement": {"generation": kyc_generation}})
+        conn.execute("BEGIN")
+        try:
+            clean = restore_check.invariants(conn, bset, version)
+            assert clean["ok"] is True and clean["unknown_objects"] == [] and clean["protected_objects_cover_the_set"]
+            conn.execute("CREATE FUNCTION public.hc_restorecheck_new() RETURNS int LANGUAGE sql AS 'SELECT 1'")
+            conn.execute("CREATE TABLE public.hc_restorecheck_new (id int)")
+            unknown = restore_check.invariants(conn, bset, version)
+            assert unknown["ok"] is False
+            assert unknown["unknown_objects"] == ["function public.hc_restorecheck_new()", "table hc_restorecheck_new"]
+            conn.execute("DROP FUNCTION public.hc_restorecheck_new()")
+            conn.execute("DROP TABLE public.hc_restorecheck_new")
+            conn.execute("UPDATE public.alembic_version SET version_num = '9998'")  # a set newer than the file
+            newer = restore_check.invariants(conn, BackupSet(Path("/nonexistent"), "hc_backuptest_x_20260101T000000Z",
+                                                             {"alembic_version": "9998", "kyc_enforcement":
+                                                              {"generation": kyc_generation}}), None)
+            assert newer["ok"] is False and newer["protected_objects_cover_the_set"] is False
+        finally:
+            conn.execute("ROLLBACK")
 
 
 @pytest.fixture
