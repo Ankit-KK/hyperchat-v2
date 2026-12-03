@@ -29,6 +29,7 @@ Creator paths are `/api/v1/dashboard/streamers/{streamer}/…`.
 |---|---|---|---|
 | D-R1 | `GET …/settings` | 200 `DashboardSettings` | 401, 403, 404 |
 | D-M1 | `PATCH …/settings` | 200 `{settings, changed}` | 400 empty, 403 CSRF/access, 404, 422 |
+| D-M8 | `PUT …/name` `{name}` | 200 `{result, name, changes_remaining}` | 400 `name_rejected`, 403 CSRF/access/`owner_only`, 404, 422, 429 `name_change_limit` |
 | D-R2 | `GET …/donations?limit=&cursor=` | 200 `{donations, next_cursor, has_more}` | 400 cursor, 422 limit |
 | D-R3 | `GET …/donations/stats` | 200 `DonationStats` | 401, 403, 404 |
 | D-R4 | `GET …/donations/export.csv?from=&to=` | 200 `text/csv` (attachment, streamed) | 400 range / too many rows |
@@ -150,6 +151,27 @@ whole patch. PostgreSQL compares the new values with the stored ones under a row
 (`IS DISTINCT FROM`): only differing columns are written, `changed` lists them, and an unchanged
 patch writes nothing (`updated_at` is untouched). Changes are logged as
 `streamer_settings_updated` (user id, creator id, changed field names).
+
+**D-M8 display name (T19; owner decisions D-M2a, 2026-10-29, and T19-2, 2026-12-03).** `PUT …/name` `{"name": "..."}`
+renames the creator; the slug and the creator's URL never change (an unknown field such as `slug` is 422). Only the
+**owner or an admin** may do it. A linked account is refused 403 `owner_only`. This is an explicit exception to L7
+(D19, linked accounts keep the owner's full power). The owner decided it on 2026-12-03 (T19-2): "Creator owners and
+HyperChat administrators can change the creator's display name. Linked accounts cannot change the display name.
+Maximum 3 changes per rolling 30 days, including administrator changes. Display-name changes must not affect the
+creator's slug or URL. Preserve moderation, validation and audit logging." Rules, in order:
+- **Validation (422):** whitespace runs collapse to one space and the ends are trimmed (as admin creation); then 1-100
+  characters, with no control, format (zero-width, bidi override), private-use, surrogate or unassigned character.
+- **Moderation (400 `name_rejected`):** the name is screened by the checkout donor-text engine
+  (`moderate_for_tts(name, None, None, at_checkout=True)`, fail closed). A refused name is never stored or logged.
+- **Limit (429 `name_change_limit`):** at most 3 applied changes per creator in any rolling 30 days, counted by the
+  database clock under the creator's row lock, so concurrent requests cannot exceed it. Admin changes count too.
+- **Result:** `applied` writes `streamers.streamer_name` (and `updated_at`, so G7 revalidation sees the page change)
+  and one `streamer_name_changes` row (old and new name, acting user id, `owner` or `admin`) in one transaction;
+  `unchanged` (already that name) writes nothing and uses no quota. `changes_remaining` is what is left in the window.
+  Audited as `streamer_name_changed` (ids and `owner`/`admin`, never the name). The public page and overlays pick the
+  new name up through their 30 s cache.
+- **Audit table** (migration 0061): append-only for the API (SELECT, INSERT), nothing for the worker, SELECT for
+  readonly; rows go with the creator (ON DELETE CASCADE). Its downgrade refuses while any row exists.
 
 ## G2 donations
 - **D-R2 list:** paid (`payment_status = 'success'`) and approved or auto-approved donations, newest

@@ -150,6 +150,16 @@ class SettingsUpdate(_Model):  # D-M1 response
     changed: list[str]
 
 
+class DisplayNameUpdate(_Model):  # D-M8 body (T19)
+    name: Annotated[StrictStr, Field(max_length=1000), AfterValidator(v.display_name)]
+
+
+class DisplayNameResult(_Model):  # D-M8
+    result: Literal["applied", "unchanged"]  # unchanged: already that name (no record, no quota used)
+    name: str
+    changes_remaining: int  # in the rolling window, after this request
+
+
 # ── G2 donations ────────────────────────────────────────────────────────────────
 
 class DonationItem(_Model):  # D-R2 row (hidden messages included: the creator moderates them, D8)

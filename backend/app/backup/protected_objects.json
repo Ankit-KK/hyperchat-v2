@@ -2741,6 +2741,33 @@
     "roles": []
    }
   },
+  "streamer_name_changes": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app"
+    ]
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "streamer_payment_health": {
    "DELETE": {
     "from": "0001",
@@ -3354,5 +3381,5 @@
    }
   }
  },
- "through": "0060"
+ "through": "0061"
 }

@@ -1577,6 +1577,8 @@ HEAD_DELTAS = {
                                                    "text, p_amount_ack text", "jsonb", "plpgsql", _SPT_ONLY)},
         pins={"payment_recover_captured": "c0e60ef5751916406bacd8a85ca7af2c"},  # md5(prosrc) of the rendered body
     ),
+    "0061": no_payment_delta("T19 creator display-name edits: the streamer_name_changes audit table (append-only for "
+                             "the API, nothing for the worker), not a payment relation; no function or trigger"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
