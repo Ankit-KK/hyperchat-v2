@@ -28,12 +28,16 @@ UNITS = {"systemd/hyperchat-api.service": "hyperchat", "systemd/hyperchat-worker
          "systemd/hyperchat-alert-delivery.service": "hyperchat-alerts",
          "systemd/hyperchat-prod-alert-delivery.service": "hyperchat-prod-alerts",
          "systemd/hyperchat-paymonitor.service": "hyperchat-paymonitor",
-         "systemd/hyperchat-prod-paymonitor.service": "hyperchat-prod-paymonitor"}
+         "systemd/hyperchat-prod-paymonitor.service": "hyperchat-prod-paymonitor",
+         # 0065 (F-1): the exchange-rate writer, its own release tree too
+         "systemd/hyperchat-rates.service": "hyperchat-rates",
+         "systemd/hyperchat-prod-rates.service": "hyperchat-prod-rates"}
 # 0054 unit -> (OS user, module, env file name)
 PROCESS_UNITS = {f"systemd/{svc}-{name}.service": (f"{svc}-{suffix}", module, env)
                  for svc in ("hyperchat", "hyperchat-prod")
                  for name, suffix, module, env in (("alert-delivery", "alerts", "alert_delivery", "alert-delivery.env"),
-                                                   ("paymonitor", "paymonitor", "paymonitor", "paymonitor.env"))}
+                                                   ("paymonitor", "paymonitor", "paymonitor", "paymonitor.env"),
+                                                   ("rates", "rates", "public.exchange_rates", "rates.env"))}
 # environment -> (API user, verifier user, ident map)
 ENVS = {"dev": ("hyperchat", "hyperchat-stepup", "postgres/pg_ident.conf"),
         "prod": ("hyperchat-prod", "hyperchat-prod-stepup", "postgres/pg_ident.production.conf")}
@@ -67,7 +71,8 @@ def test_every_login_role_has_a_pg_hba_rule_and_connect():
     assert roles == {"hyperchat_migrator", "hyperchat_app", "hyperchat_worker", "hyperchat_readonly",
                      "hyperchat_lifecycle", "hyperchat_auth", "hyperchat_stepup",
                      "hyperchat_payrecovery",  # 0053: the single-operator payment recovery
-                     "hyperchat_paymonitor", "hyperchat_alertdelivery"}  # 0054
+                     "hyperchat_paymonitor", "hyperchat_alertdelivery",  # 0054
+                     "hyperchat_rates"}  # 0065 (F-1)
     assert hba_roles(read("postgres/pg_hba.conf")) == roles
     for script in (DEPLOY / "postgres/setup_cluster.sh", REPO / ".github/scripts/setup-test-db.sh"):
         grant = re.search(r"GRANT CONNECT ON DATABASE .*? TO ([\w, ]+)", script.read_text()).group(1)
@@ -86,10 +91,11 @@ def test_each_os_user_maps_to_exactly_its_roles(env):
     assert [u for u, roles in maps.items() if "hyperchat_stepup" in roles] == [verifier]  # nobody else, not root
     # 0054: alert delivery and the payment monitor, each its own OS user reaching its own role only
     assert maps[f"{user}-alerts"] == {"hyperchat_alertdelivery"} and maps[f"{user}-paymonitor"] == {
-        "hyperchat_paymonitor"}
-    for role, owner in (("hyperchat_alertdelivery", f"{user}-alerts"), ("hyperchat_paymonitor", f"{user}-paymonitor")):
+        "hyperchat_paymonitor"} and maps[f"{user}-rates"] == {"hyperchat_rates"}  # 0065
+    for role, owner in (("hyperchat_alertdelivery", f"{user}-alerts"), ("hyperchat_paymonitor", f"{user}-paymonitor"),
+                        ("hyperchat_rates", f"{user}-rates")):
         assert [u for u, roles in maps.items() if role in roles] == [owner]  # nobody else, not root
-    assert set(maps) == {"root", user, verifier, f"{user}-alerts", f"{user}-paymonitor"}  # no other OS user
+    assert set(maps) == {"root", user, verifier, f"{user}-alerts", f"{user}-paymonitor", f"{user}-rates"}  # no other
     assert "hyperchat_migrator" not in maps[user] and "hyperchat_readonly" not in maps[user]
     # 0053 (SEC-04, test 16): only root reaches the recovery role; the API and worker OS users never do
     assert [u for u, roles in maps.items() if "hyperchat_payrecovery" in roles] == ["root"]
@@ -178,8 +184,8 @@ def test_each_0054_process_runs_from_its_own_tree_without_the_api_group(rel, exp
 
 def test_the_release_tool_and_the_audit_name_the_same_trees_as_the_units():
     tool, audit = read("tools/release-trees.sh"), read("check_isolation.sh")
-    assert 'TREES="hyperchat-alerts hyperchat-paymonitor"' in tool
-    assert 'TREES="hyperchat-prod-alerts hyperchat-prod-paymonitor"' in tool
+    assert 'TREES="hyperchat-alerts hyperchat-paymonitor hyperchat-rates"' in tool
+    assert 'TREES="hyperchat-prod-alerts hyperchat-prod-paymonitor hyperchat-prod-rates"' in tool
     assert 'PU="$SVC-$SUFFIX"; PAPP="/opt/$PU"' in audit
     assert "release-trees.sh" in read("tools/check-alert-delivery.sh")
 
@@ -419,7 +425,8 @@ def fake_processes(root: Path) -> None:
     """Alert delivery and the payment monitor installed next to the DEV API, correctly (0054, RG-1): each its own tree
     holding a copy of release abc123, its env file and its unit."""
     for user, unit_name, env_name in (("hyperchat-alerts", "hyperchat-alert-delivery", "alert-delivery.env"),
-                                      ("hyperchat-paymonitor", "hyperchat-paymonitor", "paymonitor.env")):
+                                      ("hyperchat-paymonitor", "hyperchat-paymonitor", "paymonitor.env"),
+                                      ("hyperchat-rates", "hyperchat-rates", "rates.env")):
         release = root / f"opt/{user}/releases/abc123"
         (release / "backend/app").mkdir(parents=True)
         (release / "backend/RELEASE").write_text("abc123\n")
@@ -441,6 +448,7 @@ def test_the_audit_skips_the_0054_processes_until_installed_then_passes_a_correc
     out = audit(tmp_path)
     assert "OK    hyperchat-alert-delivery not installed (skipped)" in out.stdout
     assert "OK    hyperchat-paymonitor not installed (skipped)" in out.stdout
+    assert "OK    hyperchat-rates not installed (skipped)" in out.stdout
     fake_processes(tmp_path)
     out = audit(tmp_path)
     assert out.returncode == 0, out.stdout + out.stderr
@@ -448,6 +456,7 @@ def test_the_audit_skips_the_0054_processes_until_installed_then_passes_a_correc
                  "OK    current -> /opt/hyperchat-alerts/releases/abc123",
                  "OK    hyperchat-alert-delivery runs as hyperchat-alerts from /opt/hyperchat-alerts",
                  "OK    hyperchat-paymonitor runs as hyperchat-paymonitor from /opt/hyperchat-paymonitor",
+                 "OK    hyperchat-rates runs as hyperchat-rates from /opt/hyperchat-rates", "OK    rates.env is",
                  "OK    hyperchat-alert-delivery has no supplementary group", "OK    paymonitor.env is"):
         assert any(o.startswith(line) for o in out.stdout.splitlines()), (line, out.stdout)
 

@@ -52,11 +52,6 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          # app.admin.service (owner 2026-11-29, "Yes, alert me"): a creator was created (admin create or application
          # approval); the alert carries its name, slug and order prefix so the owner registers it in the payout system
          "creator_created",
-         # app.public.exchange_rates (migration 0050): a fetched answer was refused (shape, or a move of 25 % or
-         # more), or the newest stored rates are more than 3 days old; donations go on at the last good rates
-         "exchange_rates_rejected", "exchange_rates_stale",
-         # accepted rates that moved 25 % or more in total against the rates stored a week earlier (run-6 hardening)
-         "exchange_rates_moved",
          # app.payments.shadow (migration 0052, off by default): the database signer or integrity parser disagreed
          # with the API's for one webhook (reason codes and the event id only)
          "payment_shadow_divergence",
@@ -67,9 +62,15 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          # migration 0053 (P4), written inline by payment_recover_captured as the owner: a recovery and its refusal
          "payment_recovered", "payment_recovery_refused",
          # migration 0054: an operator re-armed a given-up alert (system_alert_rearm, owner only; who, which, why)
-         "alert_rearmed")
+         "alert_rearmed",
+         # migration 0065 (F-1), written only by its exchange-rate definers as the owner (never system_alert_record): a
+         # recorded or refused move, stale rates, repeated fetch failures, an owner override
+         "exchange_rates_recorded_move", "exchange_rates_refused", "exchange_rates_not_current",
+         "exchange_rates_fetch_failing",
+         "exchange_rates_owner_override")
 DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed", "payment_recovered",
-                 "payment_recovery_refused", "alert_rearmed")
+                 "payment_recovery_refused", "alert_rearmed", "exchange_rates_recorded_move", "exchange_rates_refused",
+                 "exchange_rates_not_current", "exchange_rates_fetch_failing", "exchange_rates_owner_override")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
 # record()'s kinds; the capture kinds have their own methods (one per payment id, a resolution only of an open one)

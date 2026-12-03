@@ -56,6 +56,7 @@ EXPECTED_TABLES = {
     "agencies", "agency_applications", "agency_application_events",  # 0062
     "agency_accounts", "agency_owner_invites", "agency_sessions",  # 0063
     "agency_invitations", "agency_affiliations", "agency_affiliation_events",  # 0064
+    "exchange_rate_fetch_failures",  # 0065
 }
 
 
@@ -793,7 +794,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0064 (agency invitations): its tables' grants and four functions' EXECUTE for app
                 "agency_invitations", "agency_affiliations", "agency_affiliation_events",
                 "agency_invitation_create(uuid,text,text,integer)", "agency_invitation_revoke(uuid,uuid)",
-                "agency_invitation_redeem(text,uuid,text,text)", "agency_affiliation_resolve(uuid,uuid,text,text)")
+                "agency_invitation_redeem(text,uuid,text,text)", "agency_affiliation_resolve(uuid,uuid,text,text)",
+                # 0065 (F-1): the rates unit's failure report and the stale check (rates role; the check also app)
+                "exchange_rates_report_failure(text)", "exchange_rates_check_stale()")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -814,7 +817,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
     assert ("hyperchat_lifecycle", "onboarding_auto_activate(uuid,text)", "EXECUTE") in at_head
     assert ("hyperchat_app", "exchange_rates", "SELECT") in at_head
     record_sig = "exchange_rates_record(date,numeric,numeric,numeric,numeric,numeric,numeric,numeric)"
-    assert ("hyperchat_app", record_sig, "EXECUTE") in at_head, (_version(), _record_acl_0050())
+    writer = _rates_writer65()  # 0065 (F-1) moved the rate writer to hyperchat_rates
+    assert (writer, record_sig, "EXECUTE") in at_head, (_version(), _record_acl_0050())
+    assert (("hyperchat_app", record_sig, "EXECUTE") in at_head) is (writer == "hyperchat_app")
     assert ("hyperchat_auth", "user_email_tokens", "INSERT") in at_head
     assert ("hyperchat_app", "signup_confirm_tokens", "INSERT") in at_head
     assert ("hyperchat_readonly", "payment_security_events", "SELECT") in at_head
@@ -3363,7 +3368,7 @@ def test_0052_exchange_rates_record_refuses_nan_and_infinity(monkeypatch):
     _head52(monkeypatch)
     sql = "SELECT public.exchange_rates_record(%s, %s, %s, %s, %s, %s, %s, %s)"
     rates = list(map(Decimal, ("93", "102", "122", "25.3", "62", "65", "1.46")))
-    with _as("hyperchat_app") as conn:
+    with _as(_rates_writer65()) as conn:  # 0065 (F-1): the writer is hyperchat_rates from then on
         for bad in ("NaN", "Infinity", "-Infinity"):
             for i in (0, 6):
                 args = rates.copy()
@@ -4364,6 +4369,9 @@ def _clean56(rate_ids=()) -> None:
         conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest56'")
         if rate_ids:
             conn.execute("DELETE FROM public.exchange_rates WHERE id = ANY(%s)", (list(rate_ids),))
+            # from 0065 each owner_override row is audited; 0065's downgrade refuses while such alerts exist
+            conn.execute("DELETE FROM public.system_alerts WHERE source = 'exchange_rates' "
+                         "AND context->>'rate_id' = ANY(%s)", ([str(r) for r in rate_ids],))
 
 
 def _ins56(conn, sid, n, **over):
@@ -4995,6 +5003,286 @@ def test_0060_the_writers_retention_rules_now_bound_a_late_recovery(head53):
                                   "'payment_recovered' AND context->>'order_id' = %s", (f"migtest53-{n}",)).fetchone()
         assert (ctx["new_donation_event"], ctx["moderator_notify"]) == (
             "written" if events else "skipped_retention", "queued" if jobs else "skipped_retention"), n
+
+
+# ── 0065 (T04 F-1, owner F1-1): the exchange-rate writer under its own role, bounded and audited by the database ──
+RATES_65 = "hyperchat_rates"
+RECORD_65 = "public.exchange_rates_record(date, numeric, numeric, numeric, numeric, numeric, numeric, numeric)"
+RECORD_CALL_65 = "SELECT public.exchange_rates_record(%s, %s, %s, %s, %s, %s, %s, %s)"
+BASE_65 = tuple(map(Decimal, ("93", "102", "122", "25.3", "62", "65", "1.46")))  # usd eur gbp aed aud cad php
+COLUMNS_65 = "rate_date, source, usd, eur, gbp, aed, aud, cad, php"
+
+
+def _rates_writer65() -> str:
+    """Who may record rates in the database as it is now: hyperchat_rates from 0065, hyperchat_app before."""
+    with _owner() as conn:
+        return conn.execute("SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s) AND "
+                            "has_function_privilege(%s, %s, 'EXECUTE') THEN %s ELSE 'hyperchat_app' END",
+                            (RATES_65, RATES_65, RECORD_65, RATES_65)).fetchone()[0]
+
+
+def _module65():
+    import importlib.util
+    (path,) = (DATABASE / "migrations" / "versions").glob("0065_*.py")
+    spec = importlib.util.spec_from_file_location("_m0065", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _clean65() -> None:
+    """Scratch only: every rate row no donation references, the failed-fetch log and the exchange-rate alerts."""
+    with _owner() as conn:
+        conn.execute("DELETE FROM public.system_alerts WHERE source = 'exchange_rates'")
+        conn.execute("DELETE FROM public.exchange_rates r WHERE NOT EXISTS "
+                     "(SELECT 1 FROM public.donations d WHERE d.exchange_rate_id = r.id)")
+        if conn.execute("SELECT to_regclass('public.exchange_rate_fetch_failures') IS NOT NULL").fetchone()[0]:
+            conn.execute("DELETE FROM public.exchange_rate_fetch_failures")
+
+
+def _rights65() -> dict:
+    with _owner() as conn:
+        def fn(role, sig):
+            return conn.execute("SELECT to_regprocedure(%s) IS NOT NULL AND has_function_privilege(%s, %s, 'EXECUTE')",
+                                (sig, role, sig)).fetchone()[0]
+        return {"writer": {r: fn(r, RECORD_65) for r in ("hyperchat_app", "hyperchat_worker", RATES_65, "public")},
+                "report": fn(RATES_65, "public.exchange_rates_report_failure(text)"),
+                "stale": {r: fn(r, "public.exchange_rates_check_stale()") for r in (RATES_65, "hyperchat_app")},
+                "select": conn.execute("SELECT has_table_privilege(%s, 'public.exchange_rates', 'SELECT')",
+                                       (RATES_65,)).fetchone()[0]}
+
+
+def _rec65(day, rates=BASE_65, role: str = RATES_65):
+    with _as(role) as conn:
+        return conn.execute(RECORD_CALL_65, (day, *rates)).fetchone()[0]
+
+
+def _override65(day, rates=BASE_65) -> int:
+    with _owner() as conn:
+        conn.execute("SELECT set_config('hyperchat.operator', 'migtest65-owner', false)")
+        return conn.execute(f"INSERT INTO public.exchange_rates ({COLUMNS_65}) VALUES (%s, 'owner_override', "
+                            "%s, %s, %s, %s, %s, %s, %s) RETURNING id", (day, *rates)).fetchone()[0]
+
+
+def _age65(rid: int, interval: str) -> None:
+    with _owner() as conn:
+        conn.execute(f"UPDATE public.exchange_rates SET fetched_at = fetched_at - interval '{interval}', "
+                     f"confirmed_at = confirmed_at - interval '{interval}' WHERE id = %s", (rid,))
+
+
+ALERT_RECORD_65 = "public.system_alert_record(text, text, text, jsonb)"
+ALERT_RECORD_0054_PIN = "a4c636b45ea8d0808c8c5fd1b9ba4035"  # verify.py HEAD_DELTAS["0054"]
+
+
+def _md5_65(signature: str) -> str:
+    with _owner() as conn:
+        return conn.execute("SELECT md5(prosrc) FROM pg_proc WHERE oid = %s::regprocedure", (signature,)).fetchone()[0]
+
+
+def _alerts65() -> list:
+    with _owner() as conn:
+        return conn.execute("SELECT context->>'kind', message FROM public.system_alerts WHERE source = "
+                            "'exchange_rates' ORDER BY created_at").fetchall()
+
+
+def _versions65() -> int:
+    with _owner() as conn:
+        return conn.execute("SELECT count(*) FROM public.exchange_rates").fetchone()[0]
+
+
+def test_0065_the_rate_writer_is_hyperchat_rates_alone_and_the_downgrade_restores_the_previous_head(monkeypatch):
+    """F-1 (requirement: a dedicated role; the API and worker lose the writer): from 0065 only hyperchat_rates may
+    record rates and report failed fetches; the stale check is also the worker's (hyperchat_app); the role reads the
+    rates and nothing else. The downgrade hands the writer back to hyperchat_app with 0052's body. Head-agnostic:
+    steps to 0065's own down_revision and to 0065 explicitly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg, prev = _cfg(), _module65().down_revision
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, prev)
+        before = _rights65()
+        assert before["writer"] == {"hyperchat_app": True, "hyperchat_worker": False, RATES_65: False, "public": False}
+        assert not before["report"] and not any(before["stale"].values()) and not before["select"]
+        with _owner() as conn:
+            body = conn.execute("SELECT md5(prosrc) FROM pg_proc WHERE oid = %s::regprocedure", (RECORD_65,)).fetchone()
+        assert _md5_65(ALERT_RECORD_65) == ALERT_RECORD_0054_PIN  # 0054's runtime alert writer
+        command.upgrade(cfg, "0065")
+        assert _md5_65(ALERT_RECORD_65) != ALERT_RECORD_0054_PIN  # re-created without the old fetcher kinds
+        assert _rights65() == {"writer": {"hyperchat_app": False, "hyperchat_worker": False, RATES_65: True,
+                                          "public": False}, "report": True,
+                               "stale": {RATES_65: True, "hyperchat_app": True}, "select": True}
+        # the downgrade refuses while a protected exchange-rate alert exists, changing nothing
+        with _owner() as conn:
+            conn.execute("SELECT public.exchange_rates_alert('exchange_rates_refused', 'migtest65', '{}'::jsonb, false)")
+        with pytest.raises(Exception, match="0065 downgrade refused"):
+            command.downgrade(cfg, prev)
+        assert _version() == "0065" and _rights65()["writer"][RATES_65]
+        _clean65()
+        command.downgrade(cfg, prev)
+        assert _rights65() == before
+        assert _md5_65(ALERT_RECORD_65) == ALERT_RECORD_0054_PIN  # 0054's exact body again
+        with _owner() as conn:
+            assert conn.execute("SELECT md5(prosrc) FROM pg_proc WHERE oid = %s::regprocedure",
+                                (RECORD_65,)).fetchone() == body  # 0052's body again
+        command.upgrade(cfg, "0065")
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0065_the_owners_requirements_reference_bounds_dates_republication_and_protected_alerts(monkeypatch):
+    """Owner F1-1 (2026-12-03), at the database:
+    req 4  the reference: none on an empty table (refused, no_reference; an audited owner override seeds it); the
+           newest version fetched 7+ days ago, else the oldest; an override entered after it takes its place;
+    bounds 10 % against the newest version and 15 % against the reference, at the boundary (>= refuses);
+    req 1  the same publication date and rates confirm the newest version (no new version, no alert); the same date
+           with other rates is refused;
+    req 2  future, historical (8 days) and older-than-newest publication dates refused; NaN raises;
+    req 5  every refusal writes one protected exchange_rates_refused alert a day per reason, a recorded move of 5 %+
+           writes exchange_rates_recorded_move, an override writes exchange_rates_owner_override."""
+    from datetime import date, timedelta
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0065")
+    _clean65()
+    today = date.today()
+    usd = lambda f, base=BASE_65: (base[0] * Decimal(f), *base[1:])  # noqa: E731
+    try:
+        assert _versions65() == 0
+        assert _rec65(today) is None  # req 4: no reference on an empty table
+        assert _alerts65() == [("exchange_rates_refused", "no_reference")]
+        assert _rec65(today) is None and len(_alerts65()) == 1  # once a day per reason
+        with pytest.raises(psycopg.errors.CheckViolation, match="non-finite"):
+            _rec65(today, (Decimal("NaN"), *BASE_65[1:]))
+        seed = _override65(today - timedelta(days=2))  # the audited first version
+        assert _alerts65()[-1] == ("exchange_rates_owner_override", "owner_override")
+        with _owner() as conn:
+            ctx = conn.execute("SELECT context FROM public.system_alerts WHERE context->>'kind' = "
+                               "'exchange_rates_owner_override'").fetchone()[0]
+        assert (ctx["rate_id"], ctx["operator"], ctx["previous_id"]) == (str(seed), "migtest65-owner", None)
+        # req 1: a weekend republication confirms the version, adds none, raises nothing
+        with _owner() as conn:
+            confirmed = conn.execute("SELECT confirmed_at FROM public.exchange_rates WHERE id = %s", (seed,)).fetchone()[0]
+        assert _rec65(today - timedelta(days=2)) == seed and _versions65() == 1
+        with _owner() as conn:
+            assert conn.execute("SELECT confirmed_at > %s FROM public.exchange_rates WHERE id = %s",
+                                (confirmed, seed)).fetchone()[0]
+        n_alerts = len(_alerts65())
+        refusals = ((today + timedelta(days=1), BASE_65, "future_date"),
+                    (today - timedelta(days=8), BASE_65, "historical_date"),
+                    (today - timedelta(days=3), BASE_65, "older_than_newest"),
+                    (today - timedelta(days=2), usd("1.01"), "republished_changed"))
+        for day, rates, code in refusals:
+            assert _rec65(day, rates) is None, code
+        assert _alerts65()[n_alerts:] == [("exchange_rates_refused", c) for *_, c in refusals]
+        with pytest.raises(psycopg.errors.CheckViolation, match="20 hours"):  # a second version too soon
+            _rec65(today - timedelta(days=1), usd("1.01"))
+        _age65(seed, "8 days")  # now the 7-day reference
+        assert _rec65(today - timedelta(days=1), usd("1.10")) is None  # 10 % against the newest: refused
+        second = _rec65(today - timedelta(days=1), usd("1.09"))  # in band; 9 % against the reference: alerted
+        assert second > seed and _alerts65()[-2:] == [("exchange_rates_refused", "moved_usd"),
+                                                       ("exchange_rates_recorded_move", "recorded_move")]
+        _age65(second, "1 day")
+        assert _rec65(today, usd("1.1881")) is None  # +9 % again: 18.81 % against the reference
+        assert _rec65(today, usd("1.15")) is None  # exactly 15 % against the reference: refused (>=)
+        assert _alerts65()[-1] == ("exchange_rates_refused", "anchor_moved_usd")
+        third = _rec65(today, usd("1.1499"))  # 14.99 %: recorded (and alerted: 5 %+)
+        assert third > second
+        # req 4: an owner override entered after the reference becomes the reference (a sanctioned large move)
+        _age65(third, "1 day")
+        big = _override65(today - timedelta(days=1), usd("1.5"))  # 50 % above the 8-day reference: owner-sanctioned
+        _age65(big, "1 day")
+        after = _rec65(today, usd("1.05", usd("1.5")))  # 5 % above the override: within both bounds of the override
+        assert after > big and _alerts65()[-1] == ("exchange_rates_recorded_move", "recorded_move")
+        with _owner() as conn:
+            assert conn.execute("SELECT context->>'reference_id' FROM public.system_alerts WHERE context->>'kind' = "
+                                "'exchange_rates_recorded_move' ORDER BY created_at DESC LIMIT 1").fetchone()[0] == str(big)
+    finally:
+        _clean65()
+        command.upgrade(cfg, "head")
+
+
+def test_0065_concurrency_staleness_failures_and_no_runtime_role_can_forge_or_exhaust_the_protected_alerts(monkeypatch):
+    """Owner F1-1 requirements 5, 6 and 9 at the database: two concurrent passes record one version (the advisory lock
+    serializes them, the second confirms the first); stale rates and three failed fetches since the last confirmed one
+    raise protected alerts once a day, and the worker's role may ask for the stale check (it derives the fact itself);
+    no runtime role can record, report, write or forge an exchange-rate alert, and spending system_alert_record's
+    hourly budget (its exchange_rates_* runtime kinds included) leaves the protected alerts untouched."""
+    import threading
+    from datetime import date, timedelta
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "0065")
+    _clean65()
+    today = date.today()
+    try:
+        seed = _override65(today - timedelta(days=1))
+        _age65(seed, "2 days")
+        args = (today, *(v * Decimal("1.01") for v in BASE_65))
+        first = _as(RATES_65)
+        first.autocommit = False
+        got: dict = {}
+        try:
+            rid = first.execute(RECORD_CALL_65, args).fetchone()[0]
+            t = threading.Thread(target=lambda: got.update(r=_rec65(args[0], args[1:])))
+            t.start()
+            t.join(1.0)
+            assert t.is_alive()  # waiting on the writer's advisory lock
+            first.commit()
+            t.join(30)
+        finally:
+            first.close()
+        assert rid > seed and got["r"] == rid and _versions65() == 2  # one version; the second pass confirmed it
+        # staleness, derived by the database (the worker's role may ask)
+        with _as("hyperchat_app") as conn:
+            assert conn.execute("SELECT public.exchange_rates_check_stale()").fetchone()[0] is False
+        _age65(rid, "4 days")
+        with _as("hyperchat_app") as conn:
+            assert conn.execute("SELECT public.exchange_rates_check_stale()").fetchone()[0] is True
+            assert conn.execute("SELECT public.exchange_rates_check_stale()").fetchone()[0] is False  # once a day
+        # repeated failed fetches: the third since the last confirmed fetch alerts
+        with _as(RATES_65) as conn:
+            outs = [conn.execute("SELECT public.exchange_rates_report_failure('http_503')").fetchone()[0]
+                    for _ in range(3)]
+        assert outs == [False, False, True]
+        assert [k for k, _ in _alerts65()][-2:] == ["exchange_rates_not_current", "exchange_rates_fetch_failing"]
+        # no runtime role records, reports, writes or forges them
+        for role in ("hyperchat_app", "hyperchat_worker", "hyperchat_paymonitor", "hyperchat_alertdelivery"):
+            for sql in (f"SELECT public.exchange_rates_record('{today}', 1, 1, 1, 1, 1, 1, 1)",
+                        "SELECT public.exchange_rates_report_failure('x')",
+                        "SELECT public.exchange_rates_alert('exchange_rates_refused', 'x', '{}'::jsonb, false)",
+                        "SELECT count(*) FROM public.exchange_rate_fetch_failures"):
+                with _as(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    conn.execute(sql)
+        with _as(RATES_65) as conn:
+            for sql in ("SELECT public.exchange_rates_alert('exchange_rates_refused', 'x', '{}'::jsonb, false)",
+                        "SELECT public.system_alert_record('job_failed', 'worker', 'x', '{}'::jsonb)",
+                        "SELECT count(*) FROM public.system_alerts",
+                        "SELECT count(*) FROM public.exchange_rate_fetch_failures",
+                        f"INSERT INTO public.exchange_rates ({COLUMNS_65}) VALUES (current_date, 'frankfurter_ecb', "
+                        "1, 1, 1, 1, 1, 1, 1)"):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    conn.execute(sql)
+        with _as("hyperchat_app") as conn:
+            for kind in _module65().KINDS:  # not on the runtime writer's allow-list
+                with pytest.raises(psycopg.errors.InvalidParameterValue):
+                    conn.execute("SELECT public.system_alert_record(%s, 'exchange_rates', 'x', '{}'::jsonb)", (kind,))
+            for kind in _module65().OLD_KINDS:  # the old fetcher's kinds are off it too
+                with pytest.raises(psycopg.errors.InvalidParameterValue):
+                    conn.execute("SELECT public.system_alert_record(%s, 'worker', 'x', '{}'::jsonb)", (kind,))
+            for _ in range(70):  # spend the runtime writer's hourly budget for a worker kind
+                conn.execute("SELECT public.system_alert_record('job_failed', 'worker', 'spam', '{}'::jsonb)")
+        before = len(_alerts65())
+        assert _rec65(today + timedelta(days=3)) is None  # a protected refusal is still written
+        assert len(_alerts65()) == before + 1 and _alerts65()[-1] == ("exchange_rates_refused", "future_date")
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.system_alerts WHERE (context->>'kind' = 'alerts_rate_limited' OR "
+                         "(context->>'kind' = 'job_failed' AND message = 'spam')) AND created_at > now() - interval '1 hour'")
+        _clean65()
+        command.upgrade(cfg, "head")
 
 
 # ── 0054: payment authenticity P5, the launch gate (SEC-03, SEC-06): ACLs exact, guards bound, round trip ──

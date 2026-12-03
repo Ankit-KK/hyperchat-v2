@@ -18,7 +18,8 @@ BEGIN
       ('hyperchat_stepup',   true),
       ('hyperchat_payrecovery', true),
       ('hyperchat_paymonitor', true),
-      ('hyperchat_alertdelivery', true)) AS t(name, can_login)
+      ('hyperchat_alertdelivery', true),
+      ('hyperchat_rates', true)) AS t(name, can_login)
   LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) THEN
       EXECUTE format('CREATE ROLE %I %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
@@ -55,6 +56,9 @@ ALTER ROLE hyperchat_paymonitor NOINHERIT CONNECTION LIMIT 2;
 ALTER ROLE hyperchat_paymonitor SET statement_timeout = '30s';
 ALTER ROLE hyperchat_alertdelivery NOINHERIT CONNECTION LIMIT 2;
 ALTER ROLE hyperchat_alertdelivery SET statement_timeout = '30s';
+-- F-1 (exchange-rate writer): the daily ECB fetch under its own role; no memberships in either direction.
+ALTER ROLE hyperchat_rates NOINHERIT CONNECTION LIMIT 2;
+ALTER ROLE hyperchat_rates SET statement_timeout = '30s';
 
 COMMENT ON ROLE hyperchat_owner    IS 'Owns all HyperChat schema objects. NOLOGIN.';
 COMMENT ON ROLE hyperchat_migrator IS 'Runs Alembic migrations (SET ROLE hyperchat_owner).';
@@ -67,3 +71,4 @@ COMMENT ON ROLE hyperchat_payrecovery IS 'Single-operator payment recovery only 
 COMMENT ON ROLE hyperchat_paymonitor IS 'SEC-06 captured-but-unfinalized monitor (migration 0054): SELECT on non-PII donations columns, EXECUTE on payment_monitor_alert and payment_monitor_heartbeat only. Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_alertdelivery IS 'Operator alert delivery to Discord (migration 0054): EXECUTE on system_alert_claim and system_alert_delivered only. Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_stepup IS 'Step-up (passkey) verifier only: records verified WebAuthn ceremonies, challenges, grants and session assurance (migration 0025). Mapped only to its own OS user.';
+COMMENT ON ROLE hyperchat_rates IS 'Exchange-rate writer (F-1, migration 0065): EXECUTE on exchange_rates_record, exchange_rates_report_failure and exchange_rates_check_stale, SELECT on exchange_rates; no table write and no alert writer. Mapped only to its own OS user.';

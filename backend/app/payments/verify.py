@@ -1590,6 +1590,20 @@ HEAD_DELTAS = {
                              "agency_affiliation_events (new tables, not TRIGGER_RELS), the invitation, redemption, "
                              "match and resolve functions (not pinned), the step-up action CHECK widened; no payment "
                              "object, no commission"),
+    "0065": _delta(
+        "T04 finding F-1 (exchange-rate writer; owner F1-1 2026-12-03): exchange_rates_record moves from hyperchat_app "
+        "to the new role hyperchat_rates (LOGIN NOINHERIT, no edges, USAGE on schema public, SELECT on exchange_rates) "
+        "and bounds the rates (10 % against the newest version, 15 % against the 7-day reference, publication-date "
+        "rules, an empty table refused); its alerts are written by owner-only definers into system_alerts, never "
+        "through system_alert_record. system_alert_record is re-created (CREATE OR REPLACE, new pin) from 0054's body "
+        "without the old fetcher kinds exchange_rates_rejected / _stale / _moved; owner, search path and ACL are "
+        "unchanged. The rates objects are outside I10's scope; I10 sees the new role.",
+        roles={"hyperchat_rates": {"login": True, "inherit": False}},
+        schema_usage=frozenset({"hyperchat_rates"}),
+        functions={"system_alert_record": _fn("p_kind text, p_source text, p_code text, p_context jsonb", "uuid",
+                                              "plpgsql", _SPT_ONLY)},
+        pins={"system_alert_record": "f3a5ac94b82b570851dd8cfc1955d573"},  # md5(prosrc) of the rendered body
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

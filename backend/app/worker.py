@@ -8,10 +8,11 @@ docs/alerting.md; delivery is app.alert_delivery under its own role, migration 0
 With HYPERCHAT_AUTO_INVITE_ENABLED=true and the `onboarding` email category active, a fourth loop invites
 approved creator applicants (app.onboarding.auto_invite, docs/onboarding.md). With the lifecycle role configured, a
 fifth loop activates creators that meet every onboarding condition, only while the database's operator switch is on
-(app.onboarding.auto_activate, migration 0042). With HYPERCHAT_EXCHANGE_RATES_ENABLED=true a sixth loop fetches the
-ECB's daily exchange rates (app.public.exchange_rates, migration 0050). With HYPERCHAT_FRONTEND_REVALIDATE_URL and
-_SECRET set, a seventh loop asks the Next.js app to revalidate the pages of creators that changed (G7,
-app.public.revalidate).
+(app.onboarding.auto_activate, migration 0042). The ECB exchange rates are no longer fetched here: since migration
+0065 (F-1) only hyperchat_rates may record them, so they run as their own unit (python -m app.public.exchange_rates,
+deploy/systemd/hyperchat-rates.*). With HYPERCHAT_FRONTEND_REVALIDATE_URL and _SECRET set, a sixth loop asks the
+Next.js app to revalidate the pages of creators that changed (G7, app.public.revalidate). A last loop asks the
+database hourly whether the rates are stale (exchange_rates_check_stale, 0065), so a stopped rates unit is noticed.
 Paid providers are only constructed when HYPERCHAT_AUDIO_PROVIDERS_ENABLED=true and their key is set (D7);
 otherwise donation audio resolves to the silent fallback and transcription jobs fail as unavailable.
 SIGTERM/SIGINT stop it gracefully (see app.jobs.runner). Logs carry names and reason codes only.
@@ -41,7 +42,7 @@ from app.jobs.runner import Worker
 from app.onboarding.auto_activate import AutoActivator
 from app.onboarding.auto_invite import AutoInviter
 from app.payments.accounts import PaymentAccounts
-from app.public.exchange_rates import RatesUpdater
+from app.public.exchange_rates import stale_watch
 from app.public.revalidate import Revalidator
 from app.realtime.outbox import OutboxQueue
 from app.realtime.payloads import Renderer, RealtimeRepository
@@ -121,17 +122,6 @@ def build_notifier(settings: Settings, connection_factory) -> AlertNotifier:
                          interval=settings.alert_poll_seconds, scan=True)
 
 
-def build_rates_updater(settings: Settings, connection_factory) -> RatesUpdater | None:
-    """The daily exchange-rate loop (migration 0050), or None while it is off."""
-    if not settings.exchange_rates_enabled:
-        return None
-    # run-6: no proxy or CA settings from the environment, a bound for each phase (exchange_rates caps the body)
-    client = httpx.AsyncClient(timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0), trust_env=False,
-                               headers={"User-Agent": "HyperChat-exchange-rates/1.0"})
-    return RatesUpdater(connection_factory, Alerts(connection_factory), client,
-                        poll_seconds=settings.exchange_rates_poll_seconds)
-
-
 def build_revalidator(settings: Settings, connection_factory) -> Revalidator | None:
     """The frontend revalidation loop (G7), or None while it is not configured."""
     if not settings.frontend_revalidate_configured:
@@ -188,8 +178,6 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
         activator = build_auto_activator(settings, db.connection)
         log.info("onboarding configuration", extra={"auto_invite_enabled": inviter is not None,
                                                     "auto_activation_loop": activator is not None})
-        rates = build_rates_updater(settings, db.connection)
-        log.info("exchange rates configuration", extra={"exchange_rates_enabled": rates is not None})
         revalidator = build_revalidator(settings, db.connection)
         log.info("frontend revalidation configuration", extra={"revalidation_enabled": revalidator is not None})
         try:
@@ -198,13 +186,13 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
                        on_failure=Alerts(db.connection).job_failed).run(stop),
                 publisher.run(stop), build_notifier(settings, db.connection).run(stop),
                 *([inviter.run(stop)] if inviter else []), *([activator.run(stop)] if activator else []),
-                *([rates.run(stop)] if rates else []), *([revalidator.run(stop)] if revalidator else []))
+                *([revalidator.run(stop)] if revalidator else []),
+                stale_watch(db.connection, stop))  # migration 0065: the database alerts stale rates itself
         finally:
             if inviter is not None:
                 await inviter.sender.aclose()
-            for loop_client in (rates, revalidator):
-                if loop_client is not None:
-                    await loop_client.client.aclose()
+            if revalidator is not None:
+                await revalidator.client.aclose()
     finally:
         await db.close()
     return 0

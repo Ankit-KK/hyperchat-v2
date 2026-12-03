@@ -30,6 +30,14 @@ systemd/hyperchat-alert-delivery.service.d/payment-alert-bot.conf  DEV: the aler
 systemd/hyperchat[-prod]-paymonitor.{service,timer}  SEC-06 payment monitor every 5 min as hyperchat_paymonitor
                                 (migration 0054; deploy/paymonitor.env.example; not installed yet)
                                 Install steps and the roles.sql prerequisite: docs/operations/launch-gate-0054.md
+systemd/hyperchat[-prod]-rates.{service,timer}  exchange-rate writer, an hourly pass (records once a day) as
+                                hyperchat_rates (migration 0065, F-1; deploy/rates.env.example; not installed yet).
+                                roles.sql and the pg_ident line go first: 0065 stops while the role is missing.
+                                The unit ships in the same package as 0065 (from 0065 the worker cannot record
+                                rates), and the worker's api.env drops HYPERCHAT_EXCHANGE_RATES_ENABLED. On an
+                                empty exchange_rates table (production's first deploy) the first version is an
+                                audited owner override (docs/payments-api.md, "Exchange rates"); nothing records
+                                before it.
                                 Both run from their own release tree, never the API's ("Process release trees")
 nginx/00-catchall.conf          drops unknown hostnames / bare-IP requests
 nginx/api.quicktestspace.site.conf   v2 development API vhost (TLS via Let's Encrypt)
@@ -86,6 +94,7 @@ without the header is a local deploy check. No OS user but nginx may be in group
 /opt/hyperchat/current -> releases/<commit>
 /opt/hyperchat-alerts/{releases/<commit>/{backend/,venv/}, current}      root:hyperchat-alerts 0750 (RG-1)
 /opt/hyperchat-paymonitor/{releases/<commit>/{backend/,venv/}, current}  root:hyperchat-paymonitor 0750 (RG-1)
+/opt/hyperchat-rates/{releases/<commit>/{backend/,venv/}, current}       root:hyperchat-rates 0750 (RG-1)
 /etc/hyperchat/api.env                      (root:hyperchat 0640, never in Git)
 /etc/systemd/system/hyperchat-api.{socket,service}   (from deploy/systemd)
 /etc/nginx/sites-available/api.quicktestspace.site   (from deploy/nginx)
@@ -186,6 +195,7 @@ a root-owned copy of the same release from its own tree:
 |---|---|---|
 | Alert delivery | `/opt/hyperchat-alerts`, `root:hyperchat-alerts 0750` | `/opt/hyperchat-prod-alerts`, `root:hyperchat-prod-alerts 0750` |
 | Payment monitor | `/opt/hyperchat-paymonitor`, `root:hyperchat-paymonitor 0750` | `/opt/hyperchat-prod-paymonitor`, `root:hyperchat-prod-paymonitor 0750` |
+| Exchange-rate writer (0065) | `/opt/hyperchat-rates`, `root:hyperchat-rates 0750` | `/opt/hyperchat-prod-rates`, `root:hyperchat-prod-rates 0750` |
 
 - **Layout:** `releases/<commit>/{backend/,venv/}` (no `database/`: migrations run from the API's tree only) and
   `current -> releases/<commit>`. Everything is root-owned, group read-only, nothing for "other"; the process user can
