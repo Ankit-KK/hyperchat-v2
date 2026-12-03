@@ -290,12 +290,27 @@ def drop_synthetic_payment_evidence() -> None:
                 owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {guard}")
 
 
+def cleanup_synthetic_agencies(owner) -> None:
+    """Agency applications with a synthetic contact address, their review history and agencies (the runtime roles
+    can delete none of them). A no-op below the agency migration."""
+    if owner.execute("SELECT to_regclass('public.agency_applications')").fetchone()[0] is None:
+        return
+    synthetic = "(SELECT id FROM public.agency_applications WHERE contact_email LIKE %s)"
+    owner.execute(f"DELETE FROM public.agency_application_events WHERE application_id IN {synthetic}",
+                  ("%" + DOMAIN,))
+    agencies = [r[0] for r in owner.execute("SELECT agency_id FROM public.agency_applications "
+                                            "WHERE contact_email LIKE %s AND agency_id IS NOT NULL", ("%" + DOMAIN,))]
+    owner.execute("DELETE FROM public.agency_applications WHERE contact_email LIKE %s", ("%" + DOMAIN,))
+    owner.execute("DELETE FROM public.agencies WHERE id = ANY(%s)", (agencies,))
+
+
 def cleanup_synthetic_rows() -> None:
     with db() as conn:
         conn.execute("DELETE FROM public.user_invites WHERE email::text LIKE %s", ("%" + DOMAIN,))
         with fixture_db() as owner:  # review history is ON DELETE RESTRICT and append-only for the runtime roles
             owner.execute("DELETE FROM public.application_events WHERE signup_id IN "
                           "(SELECT id FROM public.user_signups WHERE email LIKE %s)", ("%" + DOMAIN,))
+            cleanup_synthetic_agencies(owner)
         conn.execute("DELETE FROM public.user_signups WHERE email LIKE %s", ("%" + DOMAIN,))
         conn.execute("DELETE FROM public.tts_moderation_audit WHERE donation_id IN (SELECT d.id FROM public.donations d "
                      "JOIN public.streamers s ON s.id = d.streamer_id WHERE s.streamer_slug LIKE %s) "
@@ -363,7 +378,7 @@ def cleanup_synthetic_rows() -> None:
         conn.execute("DELETE FROM public.rate_limits WHERE endpoint LIKE 'auth:%' OR endpoint LIKE 'admin:%' "
                      "OR endpoint LIKE 'upload:%' OR endpoint LIKE 'soundboard:%' OR endpoint LIKE 'payment:%' "
                      "OR endpoint LIKE 'transcription:%' OR endpoint LIKE 'realtime:%' OR endpoint LIKE 'obs:%' "
-                     "OR endpoint LIKE 'bot:%' OR endpoint LIKE 'signup:%'")
+                     "OR endpoint LIKE 'bot:%' OR endpoint LIKE 'signup:%' OR endpoint LIKE 'agency%'")
 
 
 def login(client, email, password=PASSWORD, headers=ORIGIN):

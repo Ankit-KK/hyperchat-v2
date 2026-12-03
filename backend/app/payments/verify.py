@@ -1579,6 +1579,9 @@ HEAD_DELTAS = {
     ),
     "0061": no_payment_delta("T19 creator display-name edits: the streamer_name_changes audit table (append-only for "
                              "the API, nothing for the worker), not a payment relation; no function or trigger"),
+    "0062": no_payment_delta("Partner Program G01: agency_applications, agencies and agency_application_events (new "
+                            "tables, not TRIGGER_RELS), the agency_application_approve / _reject definers (not "
+                            "pinned) and the step-up action CHECK widened; no payment object, no money column"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

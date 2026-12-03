@@ -151,6 +151,10 @@ class Settings(BaseSettings):
     dashboard_url: str = ""  # Google sign-in success, the KYC return URL, bot dashboard links
     # PDP v2.0 G3: absolute origins the Google sign-in ?redirect= may name. Unset, only the dashboard URL's origin.
     google_redirect_origins: str = ""
+    # Partner Program (agencies, app.agency): the agency terms an applicant must accept, exactly this version and the
+    # SHA-256 (lowercase hex) of the text the frontend shows. Either unset: the agency application form answers 503.
+    agency_terms_version: str = Field("", pattern=r"^([A-Za-z0-9._-]{1,64})?$")
+    agency_terms_sha256: str = Field("", pattern=r"^([0-9a-f]{64})?$")
     # D5: contact details the frontend shows (GET /api/v1/public/config). Intentionally PUBLIC; unset = null / [].
     # Checked at startup: a malformed value refuses to start rather than being shown.
     public_contact_name: str = ""

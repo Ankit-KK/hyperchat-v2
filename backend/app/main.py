@@ -23,6 +23,7 @@ from app.db.pool import Database, single_connection_factory
 from app.public.repository import PublicRepository
 from app.public.service import PublicService
 from app.partners.repository import PartnerRepository
+from app.agency.applications import AgencyApplicationRepository, AgencyApplicationService
 from app.public.signups import SignupRepository
 from app.audio.repository import AudioRepository
 from app.audio.transcriptions import TranscriptionService
@@ -50,6 +51,7 @@ from app.realtime.payloads import RealtimeRepository
 from app.realtime.pusher import PusherApps
 from app.routers import (
     admin,
+    agency,
     admin_reads,
     auth,
     bots,
@@ -127,6 +129,7 @@ async def lifespan(app: FastAPI):
         app.state.public = PublicService(PublicRepository(conn), witness=witness,
                                          production=settings.app_env == "production")
         app.state.signups = SignupRepository(conn)
+        app.state.agency_applications = AgencyApplicationService(AgencyApplicationRepository(conn))
         app.state.partners = PartnerRepository(conn)
         app.state.dashboard = DashboardService(DashboardRepository(conn))
         # S2: the isolated passkey verifier, over its Unix socket only (None: the passkey endpoints answer 503).
@@ -282,6 +285,8 @@ def create_app() -> FastAPI:
     app.include_router(signups.router)
     app.include_router(partners.router)
     app.include_router(partners.admin_router)
+    app.include_router(agency.public_router)
+    app.include_router(agency.admin_router)
     app.include_router(uploads.router)
     app.include_router(soundboard.hypersounds_router)
     app.include_router(payments.checkout_router)
