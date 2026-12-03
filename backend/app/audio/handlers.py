@@ -49,7 +49,7 @@ from app.uploads.media import VOICE_MAX_BYTES
 log = logging.getLogger("hyperchat.audio")
 
 PLATFORM_TTS_FLOOR_INR = Decimal("40")
-_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 
 
 def route_speech(tts_voice_id: str | None, el_voice_id: str | None, emoji_spam: bool,

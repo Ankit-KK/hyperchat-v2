@@ -22,7 +22,7 @@ import httpx
 STATUSES = frozenset({"Not Started", "In Progress", "Awaiting User", "In Review", "Approved", "Declined", "Resubmitted",
                       "Abandoned", "Expired", "Kyc Expired"})
 CHECKS = ("id_verifications", "liveness_checks", "face_matches", "aml_screenings")  # statuses only are kept
-_URL_HOST = re.compile(r"^([a-z0-9-]+\.)*didit\.me$")
+_URL_HOST = re.compile(r"^([a-z0-9-]+\.)*didit\.me\Z")
 
 
 class DiditError(Exception):

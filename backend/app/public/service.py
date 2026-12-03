@@ -25,7 +25,7 @@ from app.public.models import (
 from app.public.repository import PublicRepository
 from app.security.audit import security_event
 
-_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}\Z")
 
 
 def not_found() -> ApiError:

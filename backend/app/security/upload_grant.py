@@ -22,7 +22,7 @@ from app.security.nonce_store import NonceReplayError, NonceStore
 GRANT_TTL_MS = 10 * 60 * 1000
 GRANT_KINDS = frozenset({"voice", "media"})
 MAX_GRANT_LENGTH = 512
-_NONCE = re.compile(r"^[0-9a-f]{32}$")
+_NONCE = re.compile(r"^[0-9a-f]{32}\Z")
 
 
 @dataclass(frozen=True)

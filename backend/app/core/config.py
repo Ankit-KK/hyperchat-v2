@@ -22,8 +22,8 @@ from app.core.origins import OriginError, is_development_origin, normalize_origi
 
 # Written by the deploy step next to the code (see deploy/README in backend/README.md).
 _RELEASE_FILE = Path(__file__).resolve().parents[2] / "RELEASE"
-_R2_ACCOUNT = re.compile(r"^[A-Za-z0-9]{1,64}$")  # becomes part of a host name: no dots, slashes or ports
-_R2_BUCKET = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+_R2_ACCOUNT = re.compile(r"^[A-Za-z0-9]{1,64}\Z")  # becomes part of a host name: no dots, slashes or ports
+_R2_BUCKET = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\Z")
 RAZORPAY_ACCOUNTS = ("primary",)  # values of streamers.razorpay_account (D6: secondary retired)
 PUSHER_GROUPS = (1, 2, 3, 4)  # configurable Pusher apps (streamers.pusher_group 5..10 use group 1)
 # Email category -> its DEV/test sending domain (each verified separately in Resend). Production domains are an
@@ -33,13 +33,13 @@ EMAIL_DEV_DOMAINS = {"onboarding": "onboarding.quicktestspace.site", "authentica
                      "payments": "payments.quicktestspace.site", "support": "support.quicktestspace.site"}
 # One plain ASCII address (no display name, list, wildcard or whitespace): an allowlist entry and an allowed recipient.
 EMAIL_ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
-_PUSHER_APP_ID = re.compile(r"^[0-9]{1,20}$")
-_PUSHER_KEY = re.compile(r"^[A-Za-z0-9]{1,64}$")
-_PUSHER_CLUSTER = re.compile(r"^[a-z0-9]{1,20}$")  # becomes part of a host name (api-<cluster>.pusher.com)
+_PUSHER_APP_ID = re.compile(r"^[0-9]{1,20}\Z")
+_PUSHER_KEY = re.compile(r"^[A-Za-z0-9]{1,64}\Z")
+_PUSHER_CLUSTER = re.compile(r"^[a-z0-9]{1,20}\Z")  # becomes part of a host name (api-<cluster>.pusher.com)
 # D5 public contact details (GET /api/v1/public/config).
-_DISCORD_INVITE = re.compile(r"^https://(?i:discord\.gg|(?:www\.)?discord\.com/invite)/[A-Za-z0-9-]{2,32}$")
-_CONTACT_EMAIL = re.compile(r"^[a-z0-9._%+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$")
-_PHONE = re.compile(r"^\+?[0-9 ()-]{4,24}$")
+_DISCORD_INVITE = re.compile(r"^https://(?i:discord\.gg|(?:www\.)?discord\.com/invite)/[A-Za-z0-9-]{2,32}\Z")
+_CONTACT_EMAIL = re.compile(r"^[a-z0-9._%+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\Z")
+_PHONE = re.compile(r"^\+?[0-9 ()-]{4,24}\Z")
 MAX_CONTACT_PHONES = 5
 
 
@@ -47,7 +47,7 @@ def _secret_value(value: SecretStr | None) -> str:
     return value.get_secret_value().strip() if value is not None else ""
 
 
-DIDIT_ACCOUNT_ID = re.compile(r"^[a-z][a-z0-9-]{1,31}$")  # migration 0040's account ids
+DIDIT_ACCOUNT_ID = re.compile(r"^[a-z][a-z0-9-]{1,31}\Z")  # migration 0040's account ids
 
 
 def _didit_extra_keys(value: SecretStr | None) -> dict[str, str]:

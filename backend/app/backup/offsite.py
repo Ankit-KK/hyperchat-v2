@@ -122,7 +122,7 @@ def read_config(path: str) -> Config:
     if values.get("PREFIX") != env:
         raise Refused("prefix_must_be_the_environment")  # prod and dev never share a namespace
     endpoint = values.get("ENDPOINT", "")
-    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?/?", endpoint):
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]+)?/?", endpoint):
         raise Refused("endpoint_must_be_https")
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", values.get("BUCKET", "")):
         raise Refused("config_bucket")
