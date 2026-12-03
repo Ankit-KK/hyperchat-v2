@@ -58,8 +58,8 @@ ACTIONS = {
     # Partner Program (migration 0064): an admin clears an ambiguous existing-creator match
     "agency.affiliation.clear": "action",
 }
-_KEY = re.compile(r"^[a-z0-9_]{1,32}$")
-_TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}$")
+_KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
+_TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")
 
 
 class CanonicalError(ValueError):

@@ -14,7 +14,7 @@ from app.jobs.queue import JobQueue
 from app.security.audit import security_event
 
 RATE = ("transcription:request", 30, 3600)  # per creator: 30 requests an hour
-_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 
 
 class TranscriptionService:

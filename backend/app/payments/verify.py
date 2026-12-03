@@ -33,7 +33,7 @@ from psycopg.rows import dict_row
 from app.payments import accounting, figures
 from app.public.pricing import EXCHANGE_RATES_TO_INR
 
-VERIFIER_VERSION = "6a-2.15"
+VERIFIER_VERSION = "6a-2.16"  # 6a-2.16: each finding carries its severity and rank; REF_FORMAT ends at \Z
 EXPECTED_HEAD = "0034"  # the base the I10 pins below describe; EXPECTED_HEADS is derived from HEAD_DELTAS
 MIN_SERVER = 150000
 READONLY_ROLE = "hyperchat_readonly"
@@ -171,8 +171,10 @@ class Finding:
     detail: dict = field(default_factory=dict, compare=False)
 
     def as_dict(self) -> dict:
+        # severity and rank let a host script compare only rank >= 1 findings without importing this module
         return {"invariant": self.invariant, "class": self.cls, "entity_kind": self.entity_kind,
-                "entity_id": self.entity_id, "detail": self.detail}
+                "entity_id": self.entity_id, "detail": self.detail, "severity": SEVERITY[self.cls],
+                "rank": RANK[SEVERITY[self.cls]]}
 
 
 # ── the SQL (every statement a SELECT / WITH; checked by _select) ─────────────────────────────────────────────────
@@ -820,7 +822,7 @@ def refused_report(reason: str, scope: dict | None = None) -> dict:
 
 
 # ── revision 7 §3.2 / §4.2: closed finding variants and the write-blocker predicate ──────────────────────────────────
-REF_FORMAT = re.compile(r"^(disp|rfnd)_[A-Za-z0-9]{1,40}$")  # 0029's provider_ref CHECK
+REF_FORMAT = re.compile(r"^(disp|rfnd)_[A-Za-z0-9]{1,40}\Z")  # 0029's provider_ref CHECK; \Z refuses a trailing "\n"
 PRODUCER_CURRENCIES = frozenset(EXCHANGE_RATES_TO_INR)        # integrity._refund_snapshot's two-decimal set
 UNIT_STATUSES = frozenset({"comparable", "currency_unknown", "unsupported_currency", "currency_mismatch"})
 VARIANT_CLASSES = frozenset({"historical_ambiguous", "evidence_attribution", "refund_snapshot_mismatch"})
@@ -1563,6 +1565,17 @@ HEAD_DELTAS = {
         table_acls={"donations": {"hyperchat_app": ("SELECT", "INSERT", "UPDATE"),
                                   "hyperchat_worker": ("SELECT", "INSERT", "UPDATE"),
                                   "hyperchat_readonly": ("SELECT",)}},
+    ),
+    "0060": _delta(
+        "audit task T37 (owner 2026-12-02): payment_recover_captured is re-created (CREATE OR REPLACE, new pin) from "
+        "0053's body with its direct realtime_outbox and jobs INSERTs replaced by calls to 0054's realtime_emit and "
+        "job_enqueue, in the API's webhook-completion order. Checks, refusals, rate and the audit row are 0053's "
+        "text; the payment_recovered alert and the result also say whether the writers' retention rules skipped the "
+        "new-donation event or the moderator_notify job (no new alert kind); owner, search path and ACL (hyperchat_payrecovery EXECUTE only) are unchanged. No grant, "
+        "trigger or relation changes.",
+        functions={"payment_recover_captured": _fn("p_order_id text, p_evidence jsonb, p_operator text, p_reason "
+                                                   "text, p_amount_ack text", "jsonb", "plpgsql", _SPT_ONLY)},
+        pins={"payment_recover_captured": "c0e60ef5751916406bacd8a85ca7af2c"},  # md5(prosrc) of the rendered body
     ),
     "0061": no_payment_delta("T19 creator display-name edits: the streamer_name_changes audit table (append-only for "
                              "the API, nothing for the worker), not a payment relation; no function or trigger"),

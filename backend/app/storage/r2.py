@@ -53,31 +53,31 @@ for _name in ("boto3", "botocore", "s3transfer", "urllib3"):
 _SLUG = r"[a-z0-9][a-z0-9_-]{0,63}"
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # Creator soundboard objects (Phase 6): soundboards/<creator slug>/<uuid>.<ext>
-SOUNDBOARD_KEY = re.compile(rf"^soundboards/(?P<slug>{_SLUG})/{_UUID}\.(?P<ext>mp3|jpg|png|webp|gif)$")
+SOUNDBOARD_KEY = re.compile(rf"^soundboards/(?P<slug>{_SLUG})/{_UUID}\.(?P<ext>mp3|jpg|png|webp|gif)\Z")
 # Donor uploads (Phase 6): <prefix>/<slug>_<epoch ms>_<uuid4 hex>.<ext>
-_UPLOAD = (rf"voice-messages/{_SLUG}_\d{{13}}_[0-9a-f]{{32}}\.webm"
-           rf"|donation-media/{_SLUG}_\d{{13}}_[0-9a-f]{{32}}\.(jpg|png|webp|gif)")
-UPLOAD_KEY = re.compile(rf"^({_UPLOAD})$")
-VOICE_KEY = re.compile(rf"^voice-messages/{_SLUG}_\d{{13}}_[0-9a-f]{{32}}\.webm$")
+_UPLOAD = (rf"voice-messages/{_SLUG}_[0-9]{{13}}_[0-9a-f]{{32}}\.webm"
+           rf"|donation-media/{_SLUG}_[0-9]{{13}}_[0-9a-f]{{32}}\.(jpg|png|webp|gif)")
+UPLOAD_KEY = re.compile(rf"^({_UPLOAD})\Z")
+VOICE_KEY = re.compile(rf"^voice-messages/{_SLUG}_[0-9]{{13}}_[0-9a-f]{{32}}\.webm\Z")
 # Generated donation audio (Phase 8): tts-audio/<creator uuid>/<donation uuid>-<keyed tag>.mp3 (app.audio.handlers
 # audio_key), and the silent fallback. Both are written only by the worker, at keys it derives from database ids.
 SILENCE_KEY = "system/silence.mp3"
 _GENERATED = rf"tts-audio/{_UUID}/{_UUID}-[0-9a-f]{{32}}\.mp3|system/silence\.mp3"
-GENERATED_KEY = re.compile(rf"^({_GENERATED})$")
+GENERATED_KEY = re.compile(rf"^({_GENERATED})\Z")
 # Audio generated before the keyed tag (#183): its name is derivable from the two ids an OBS token holder learns, so
 # the legacy-tts-audio CLI lists and (with approval) deletes exactly these. Nothing writes this shape any more.
-LEGACY_TTS_KEY = re.compile(rf"^tts-audio/{_UUID}/{_UUID}\.mp3$")
+LEGACY_TTS_KEY = re.compile(rf"^tts-audio/{_UUID}/{_UUID}\.mp3\Z")
 TTS_PREFIX = "tts-audio/"
 # Creator images (S6 scheme, docs/operations/legacy-asset-migration-plan.md section 2): content-addressed by the
 # object's own bytes, so a key is never rewritten with other content.
 _CREATOR_ASSET = rf"creator-assets/{_UUID}/(logo|background)/[0-9a-f]{{64}}\.(jpg|png|webp|gif)"
-CREATOR_ASSET_KEY = re.compile(rf"^{_CREATOR_ASSET}$")
+CREATOR_ASSET_KEY = re.compile(rf"^{_CREATOR_ASSET}\Z")
 # Deletable: pipeline output (.webp) only. Legacy copies keep their original extension; the caller additionally
 # deletes only keys its own failed upload created.
-CREATOR_ASSET_DELETABLE_KEY = re.compile(rf"^creator-assets/{_UUID}/(logo|background)/[0-9a-f]{{64}}\.webp$")
+CREATOR_ASSET_DELETABLE_KEY = re.compile(rf"^creator-assets/{_UUID}/(logo|background)/[0-9a-f]{{64}}\.webp\Z")
 # Server-generated keys: donor uploads, soundboard objects, generated audio and creator images.
 WRITABLE_KEY = re.compile(
-    rf"^({_UPLOAD}|soundboards/{_SLUG}/{_UUID}\.(mp3|jpg|png|webp|gif)|{_GENERATED}|{_CREATOR_ASSET})$")
+    rf"^({_UPLOAD}|soundboards/{_SLUG}/{_UUID}\.(mp3|jpg|png|webp|gif)|{_GENERATED}|{_CREATOR_ASSET})\Z")
 LISTABLE_PREFIXES = ("hypersounds/", "hypersound-thumbs/")
 UPLOAD_PREFIXES = ("voice-messages/", "donation-media/")  # D9: listed (and pruned) only by the cleanup CLI
 IMMUTABLE = "public, max-age=31536000, immutable"  # keys are unique and never rewritten

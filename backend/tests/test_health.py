@@ -46,6 +46,30 @@ def test_docs_disabled_by_default(client):
     assert client.get("/openapi.json").status_code == 404
 
 
+def test_production_refuses_the_docs_flag(monkeypatch):
+    """T23: /docs and /openapi.json are never served in production; outside it the flag still works."""
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    assert Settings(_env_file=None, app_env="development", enable_docs=True).enable_docs
+    assert not Settings(_env_file=None, app_env="production", db_label="PRODUCTION").enable_docs
+    with pytest.raises(ValidationError) as exc:
+        Settings(_env_file=None, app_env="production", db_label="PRODUCTION", enable_docs=True)
+    assert "HYPERCHAT_ENABLE_DOCS" in str(exc.value)
+    monkeypatch.setenv("HYPERCHAT_APP_ENV", "production")
+    monkeypatch.setenv("HYPERCHAT_DB_LABEL", "PRODUCTION")
+    monkeypatch.setenv("HYPERCHAT_ENABLE_DOCS", "true")  # the variable as the VPS sets it
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+def test_docs_served_when_enabled_outside_production(app_factory, monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_ENABLE_DOCS", "true")
+    with TestClient(app_factory()) as c:
+        assert c.get("/openapi.json").status_code == 200
+
+
 @pytest.mark.parametrize("label", ["TEST/RESTORE", "DEV hyperchat_dev", "dev"])
 def test_production_refuses_test_or_dev_database(label):
     from app.core.config import Settings

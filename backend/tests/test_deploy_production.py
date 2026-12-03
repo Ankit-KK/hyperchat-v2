@@ -198,6 +198,30 @@ def test_production_rate_limit_zone_is_separate_with_the_same_behaviour():
         assert line in pl and line in dl
 
 
+@pytest.mark.parametrize("site_rel,prefix,zone", [
+    ("nginx/api.quicktestspace.site.conf", "hyperchat-", "hyperchat_webhook"),
+    ("nginx/api.hyperchat.space.conf", "hyperchat-prod-", "hyperchat_webhook_prod"),
+])
+def test_every_webhook_route_is_rate_limited(site_rel, prefix, zone):
+    """T22 (behaviour: tests/e2e/nginx_ratelimit_check.sh): one ^~ location covers /api/v1/webhooks/, every webhook
+    route the app serves lives under it, and each site uses its own zone."""
+    from app.main import create_app
+
+    site = read(site_rel)
+    assert f"include /etc/nginx/snippets/{prefix}webhook-limit-zone.conf;" in site
+    block = site.split("location ^~ /api/v1/webhooks/ {", 1)[1].split("}", 1)[0]
+    assert f"include /etc/nginx/snippets/{prefix}webhook-limit.conf;" in block
+    assert _proxy_targets(block) == _proxy_targets(site) and "X-Forwarded-For" in block
+    other = "hyperchat-prod-" if prefix == "hyperchat-" else "hyperchat-"
+    assert f"{other}webhook-limit" not in site.replace(f"{prefix}webhook-limit", "")  # never the other site's zone
+    zone_file, limit = read(f"nginx/snippets/{prefix}webhook-limit-zone.conf"), read(f"nginx/snippets/{prefix}webhook-limit.conf")
+    assert f"limit_req_zone $binary_remote_addr zone={zone}:10m rate=10r/s;" in zone_file
+    assert f"limit_req zone={zone} burst=50 nodelay;" in limit
+    assert "limit_req_status 429;" in limit and "error_page 429 = @hyperchat_rate_limited;" in limit
+    paths = {p for p in create_app().openapi()["paths"] if "webhook" in p}
+    assert paths == {f"/api/v1/webhooks/{w}" for w in ("razorpay", "stripe", "didit", "telegram", "discord")}
+
+
 def test_dev_site_unchanged_in_meaning():
     dev = read("nginx/api.quicktestspace.site.conf")
     assert set(re.findall(r"server_name\s+([^;]+);", dev)) == {"api.quicktestspace.site"}

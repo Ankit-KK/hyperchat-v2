@@ -43,7 +43,7 @@ Each run writes one set (`<db>_<UTC>`), all or nothing:
 
 | File | Content |
 |---|---|
-| `.dump` | `pg_dump -Fc`, made with the **source cluster's own major version**. The script checks the tools and the answering server against the named cluster. |
+| `.dump` | `pg_dump -Fc`, made with the **source cluster's own major version**. The script checks the tools and the answering server against the named cluster. It waits at most 120 s for each table lock (`--lock-wait-timeout`, T27): a migration holding a table fails that night's backup visibly instead of hanging it, and leaves no set. |
 | `.dump.sha256` | `sha256sum -c` format, as before |
 | `.witness` | A copy of the environment's KYC witness, taken **after** the dump. **Absent** when the witness file does not exist and the database has no KYC history (no enforcement table, or draft at generation 0). The manifest then records `witness_status: "not_applicable"`. That is the API's own untouched state, where `app.kyc.witness` writes nothing yet, as in production before its first enforcement change |
 | `.manifest.json` | Written **last**: environment, database, cluster, server version, Alembic head, KYC and MFA enforcement state before the dump, every file's SHA-256, archive TOC count. No secrets. A schema without an enforcement table (production at 0009, DEV at 0019) records it as `""` (KYC generation `0`). An enforcement table that exists but doesn't hold exactly one row, or any failed query, fails the backup: it is never recorded as absent. |
@@ -114,7 +114,16 @@ sudo PYTHONDONTWRITEBYTECODE=1 ../venv/bin/python -m app.backup.restore_check --
   - every object is owned by `hyperchat_owner`;
   - no privileges for `PUBLIC`;
   - every guard trigger (`aaa_`/`aab_`/`aac_`) is enabled;
-  - no runtime role can execute owner-only functions or rewrite step-up / KYC enforcement tables;
+  - every runtime role (all nine `roles.sql` login roles but the migrator) exists, and none holds a privilege beyond
+    `backend/app/backup/protected_objects.json` (T26): per function (EXECUTE) and per table and privilege, the roles
+    allowed and the revision from which that holds, so an older set's wider grant is not a leak. The file is
+    generated from a clean step-by-step migration (`tests/backup/protected_objects_gen.py`) and a database test
+    requires it to match;
+  - every public function and table is known to that file, and the set is not newer than it (`unknown_objects`,
+    `protected_objects_cover_the_set`): an object added by a later migration is never passed unchecked. **Every
+    migration PR** sets `PROTECTED_THROUGH` in `restore_check.py` to its revision and regenerates the file
+    (`python -m tests.backup.protected_objects_gen "<dsn of a throwaway server with roles.sql>"`); a unit test fails
+    until it does;
   - the enforcement rows are sane;
   - the KYC generation is not behind the manifest.
 - **`kyc_witness`:** how the restored database compares with the newest witness given, exactly as the API would judge

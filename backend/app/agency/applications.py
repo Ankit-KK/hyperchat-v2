@@ -29,7 +29,7 @@ from app.stepup.grants import Grant, consume
 STATUSES = ("submitted", "approved", "rejected")
 ORG_TYPES = ("agency", "esports_organization", "talent_manager", "creator_network", "other")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-_HTTPS = re.compile(r"^https://[^\s]+$")
+_HTTPS = re.compile(r"^https://[^\s]+\Z")
 _COLS = """a.id::text, a.organization_name, a.organization_type, a.country_code, a.representative_name,
     a.contact_email, a.website, a.social_links, a.description, a.terms_version, a.terms_sha256, a.terms_accepted_at,
     a.created_at, a.review_status, a.reviewed_by::text, a.reviewed_at, a.rejection_reason, a.agency_id::text"""

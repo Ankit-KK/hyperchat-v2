@@ -2749,7 +2749,7 @@ def test_c3a_financial_outputs_are_identical_to_correction_3():
         current, reference = build(), build()
         reference.__class__ = c3.Verifier  # the same data and seams, Correction 3's code
         reference.budget = c3._NoBudget()
-        got, want = _pipeline(current), _pipeline(reference)
+        got, want = _strip_derived(_pipeline(current)), _strip_derived(_pipeline(reference))
         assert got == want  # identical findings, amounts, classification, blockers and gates
         assert got["status"] != "refused" and got["findings"]
 
@@ -2761,8 +2761,20 @@ def test_c3a_financial_outputs_are_identical_to_correction_3():
 # The pipeline scenarios cover the history / classification paths; the full-run scenarios go through the real
 # verify() path: load(), I10, I16, I17, view_replica, classify and report construction.
 
+def _strip_derived(r: dict) -> dict:
+    """6a-2.16 added each finding's severity and rank, pure functions of its class (checked here, then removed), so
+    the financial outputs still compare with Correction 3 / 3A exactly."""
+    findings = []
+    for f in r.get("findings", []):
+        if "severity" in f or "rank" in f:
+            assert (f["severity"], f["rank"]) == (verify.SEVERITY[f["class"]], verify.RANK[verify.SEVERITY[f["class"]]])
+            f = {k: x for k, x in f.items() if k not in ("severity", "rank")}
+        findings.append(f)
+    return {**r, "findings": findings} if "findings" in r else r
+
+
 def _report_digest(r: dict) -> str:
-    body = {k: x for k, x in r.items() if k not in ("runtime", "verifier", "digest")}
+    body = {k: x for k, x in _strip_derived(r).items() if k not in ("runtime", "verifier", "digest")}
     return __import__("hashlib").sha256(verify.canonical(body).encode("ascii")).hexdigest()
 
 
