@@ -340,7 +340,7 @@ def test_roles_sql_reasserts_every_declared_role_as_designed():
     declared = dict(re.findall(r"\('(hyperchat_\w+)',\s*(true|false)\)", sql))
     spec = {n: (login, inherit) for n, login, inherit in
             re.findall(r"\('(hyperchat_\w+)',\s*'(LOGIN|NOLOGIN)',\s*'(INHERIT|NOINHERIT)'\)", sql)}
-    assert set(spec) == set(declared) and len(declared) == 11
+    assert set(spec) == set(declared) and len(declared) == 12  # 12 since 0065 (hyperchat_rates)
     assert all((spec[n][0] == "LOGIN") == (declared[n] == "true") for n in declared)
     noinherit = set(re.findall(r"ALTER ROLE (hyperchat_\w+) NOINHERIT", sql))
     assert {n for n, (_, inherit) in spec.items() if inherit == "NOINHERIT"} == noinherit
