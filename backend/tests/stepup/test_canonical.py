@@ -81,8 +81,10 @@ def test_unknown_actions_and_malformed_targets_are_refused(action, target):
 
 def test_every_action_has_a_purpose_known_to_the_database():
     from importlib import util
-    # The latest migration that sets stepup_challenges' action CHECK (0025, widened for SEC-A, 0041, 0062-0064).
-    path = Path(__file__).parents[3] / "database/migrations/versions/0064_agency_invitations.py"
+    # The latest migration that sets stepup_challenges' action CHECK (0025, widened for SEC-A, 0041, 0062-0064, the
+    # ledger's creator.fee_rate.set): found by content, so a later widening needs no edit here.
+    versions = sorted((Path(__file__).parents[3] / "database/migrations/versions").glob("[0-9]*_*.py"), reverse=True)
+    path = next(p for p in versions if "ACTIONS = " in p.read_text(encoding="utf-8"))
     spec = util.spec_from_file_location("m_actions", path)
     module = util.module_from_spec(spec)
     spec.loader.exec_module(module)

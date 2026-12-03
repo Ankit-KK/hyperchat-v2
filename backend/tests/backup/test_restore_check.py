@@ -135,7 +135,7 @@ def test_the_runtime_roles_are_every_login_role_of_roles_sql_but_the_migrator():
     """T26: a role added to deploy/postgres/roles.sql is checked by restore_check too (it lacked three roles)."""
     sql = (REPO / "deploy/postgres/roles.sql").read_text(encoding="utf-8")
     declared = set(re.findall(r"\('(hyperchat_[a-z]+)',\s*(?:true|false)\)", sql))
-    assert len(declared) == 12  # 0065 (F-1): hyperchat_rates
+    assert len(declared) == 13  # 0065 (F-1): hyperchat_rates; 0067: hyperchat_ledger (NOLOGIN)
     assert set(restore_check.RUNTIME_ROLES) == declared - {"hyperchat_owner", "hyperchat_migrator"}
 
 

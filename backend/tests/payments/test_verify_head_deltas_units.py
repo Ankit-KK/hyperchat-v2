@@ -452,6 +452,57 @@ def test_a_runtime_delete_on_donations_is_flagged_from_0059_only(role):
         assert (f"donations_write:DELETE:{role}" in found(cat, head)) is flagged, head
 
 
+LEDGER_HEAD = "0067"  # shared ledger L1
+FIXTURE_LEDGER = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{LEDGER_HEAD}.json")).read_text(
+    encoding="utf-8"))
+LEDGER_FNS = ("ledger_entries_append_only", "ledger_creator_rates_guard", "ledger_rule_creator",
+              "ledger_rule_tds", "ledger_post_donation", "ledger_post_pending", "ledger_creator_rate_set")
+LEDGER_TABLES = ("ledger_entries", "ledger_creator_rates")
+
+
+def test_the_ledger_head_adds_only_new_objects():
+    """Shared ledger L1: two new relations (catalog only), their guard triggers, six functions (two definers for the
+    poster only, the two owner-only OD-L1 rule functions, two guards), one role with schema USAGE and no runtime
+    right; every expectation of
+    the head before it is unchanged (no PAY-15 object, pin, trigger or grant moves); pinned by the ledger fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    previous = heads[heads.index(LEDGER_HEAD) - 1]  # head-agnostic: whatever merged before the ledger
+    snap = snapshot.canonical(after_fields(LEDGER_HEAD))
+    assert list(FIXTURE_LEDGER["heads"]) == [LEDGER_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_LEDGER["heads"][LEDGER_HEAD]
+    assert snap == FIXTURE_LEDGER["snapshots"][FIXTURE_LEDGER["heads"][LEDGER_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, LEDGER_HEAD) == FIXTURE_LEDGER["behaviours"][
+        FIXTURE_LEDGER["behaviour_heads"][LEDGER_HEAD]]
+    before = snapshot.canonical(after_fields(previous))
+    d = verify.HEAD_DELTAS[LEDGER_HEAD]
+    assert set(snap["functions"]) - set(before["functions"]) == set(LEDGER_FNS)
+    assert {n: snap["pins"][n] for n in LEDGER_FNS} == d["pins"]
+    assert set(snap["definers"]) - set(before["definers"]) == {"ledger_post_donation", "ledger_post_pending",
+                                                               "ledger_creator_rate_set"}
+    assert {n: snap["fn_acls"][n] for n in LEDGER_FNS} == {
+        n: (["hyperchat_ledger"] if n.startswith("ledger_post") else ["hyperchat_app"]
+            if n == "ledger_creator_rate_set" else []) for n in LEDGER_FNS}
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        *(f"{t}.{t}_append_only{x}" for t in LEDGER_TABLES for x in ("", "_truncate")),
+        "ledger_creator_rates.ledger_creator_rates_guard"}
+    assert snap["roles"]["hyperchat_ledger"] == {"inherit": False, "login": False}
+    assert "hyperchat_ledger" in snap["schema_usage"] and snap["no_data_relations"] == sorted(
+        {*before["no_data_relations"], *LEDGER_TABLES})
+    for major, acl in snap["table_acl"].items():
+        added = {tuple(e) for e in acl} - {tuple(e) for e in before["table_acl"][major]}
+        assert {e[0] for e in added} == set(LEDGER_TABLES)
+        assert {(g, p) for _, g, p in added if g != "hyperchat_owner"} == {("hyperchat_readonly", "SELECT")}
+    rest = {k: v for k, v in snap.items() if k not in ("functions", "pins", "definers", "fn_acls", "triggers",
+                                                       "roles", "schema_usage", "no_data_relations", "table_acl",
+                                                       "read_relations", "owned_relations", "rights_relations",
+                                                       "trigger_relations", "runtime_rights")}
+    assert rest == {k: v for k, v in before.items() if k in rest}  # nothing else moved
+    for k in ("functions", "pins", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in LEDGER_FNS} == before[k], k
+    assert {n: v for n, v in snap["roles"].items() if n != "hyperchat_ledger"} == before["roles"]
+    assert found(at(LEDGER_HEAD), LEDGER_HEAD) == []
+
+
 # ── fixture heads ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture
