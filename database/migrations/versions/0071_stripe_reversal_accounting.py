@@ -1,7 +1,7 @@
 """Stripe refund and dispute accounting, stage A (reversals plan 03; owner 2026-12-02 and go 2026-12-04).
 
-Revision ID: 0070   (PROVISIONAL: the coordinator grants the number at PR time)
-Revises: 0066                    (PROVISIONAL: the granted predecessor at PR time)
+Revision ID: 0071   (granted by the coordinator 2026-12-04)
+Revises: 0070   (the Partner termination; merges first)
 
 Stage A records every signed Stripe refund and dispute as PAY-15 evidence and lets PAY-15 reverse REFUNDS. Stripe
 disputes are recorded and tracked, but a lost Stripe dispute is always HELD, never applied, whatever
@@ -49,8 +49,8 @@ import types
 
 from alembic import op
 
-revision = "0070"
-down_revision = "0066"
+revision = "0071"
+down_revision = "0070"
 branch_labels = None
 depends_on = None
 

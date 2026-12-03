@@ -1691,8 +1691,8 @@ HEAD_DELTAS = {
         triggers={("order_lookup", "order_lookup_insert_guard"):
                   ("order_lookup_insert_guard", "BEFORE", "ROW", frozenset({"INSERT"}))},
     ),
-    "0070": _delta(
-        "Stripe reversals stage A (owner 2026-12-02, narrowed 2026-12-04; number PROVISIONAL): Stripe refund and "
+    "0071": _delta(
+        "Stripe reversals stage A (owner 2026-12-02, narrowed 2026-12-04; migration 0071): Stripe refund and "
         "dispute evidence in payment_integrity_events (provider-conditional CHECKs, outside I10's scope), the new "
         "IMMUTABLE stripe_integrity_parse (EXECUTE nobody), stripe_webhook_receive re-created with the refund / "
         "dispute branch and pending-evidence adoption, donation_accounting_core re-created (a Stripe donation is "

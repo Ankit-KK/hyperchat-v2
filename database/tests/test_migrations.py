@@ -5818,7 +5818,7 @@ def test_0066_the_downgrade_refuses_while_its_evidence_exists_and_restores_0057(
 
 
 
-# ── 0070 (provisional): Stripe reversals stage A ──────────────────────────────────────────────────────────────────
+# ── 0071: Stripe reversals stage A ──────────────────────────────────────────────────────────────────
 
 STRIPE_A_FUNCTIONS = ("public.donation_accounting_core(uuid, bigint, text, text[], text[], text, bigint)",
                       "public.payment_accounting_revert(uuid, bigint)",

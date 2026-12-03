@@ -441,20 +441,20 @@ def test_0066_re_pins_the_receive_definer_and_adds_only_the_order_lookup_insert_
     assert found(at("0066"), "0066") == []
 
 
-FIXTURE_0070 = json.loads((Path(__file__).with_name("verify_head_snapshot_0070.json")).read_text(encoding="utf-8"))
+FIXTURE_0071 = json.loads((Path(__file__).with_name("verify_head_snapshot_0071.json")).read_text(encoding="utf-8"))
 
 
-def test_0070_adds_the_stripe_parser_and_re_pins_receive_core_and_revert_only():
-    """Head 0070 (Stripe reversals stage A, number provisional): the new IMMUTABLE stripe_integrity_parse (EXECUTE
+def test_0071_adds_the_stripe_parser_and_re_pins_receive_core_and_revert_only():
+    """Head 0071 (Stripe reversals stage A): the new IMMUTABLE stripe_integrity_parse (EXECUTE
     nobody, not a definer); stripe_webhook_receive, donation_accounting_core and payment_accounting_revert re-pinned
     with their signatures, settings and ACLs unchanged. Every other expectation is the previous head's exactly."""
-    snap = snapshot.canonical(after_fields("0070"))
-    assert list(FIXTURE_0070["heads"]) == ["0070"] and snapshot.digest(snap) == FIXTURE_0070["heads"]["0070"]
-    assert snap == FIXTURE_0070["snapshots"][FIXTURE_0070["heads"]["0070"]]
-    assert snapshot.behaviour(i10_problems, snap, "0070") == FIXTURE_0070["behaviours"][
-        FIXTURE_0070["behaviour_heads"]["0070"]]
-    prev = verify.EXPECTED_HEADS[verify.EXPECTED_HEADS.index("0070") - 1]
-    before, d = snapshot.canonical(after_fields(prev)), verify.HEAD_DELTAS["0070"]
+    snap = snapshot.canonical(after_fields("0071"))
+    assert list(FIXTURE_0071["heads"]) == ["0071"] and snapshot.digest(snap) == FIXTURE_0071["heads"]["0071"]
+    assert snap == FIXTURE_0071["snapshots"][FIXTURE_0071["heads"]["0071"]]
+    assert snapshot.behaviour(i10_problems, snap, "0071") == FIXTURE_0071["behaviours"][
+        FIXTURE_0071["behaviour_heads"]["0071"]]
+    prev = verify.EXPECTED_HEADS[verify.EXPECTED_HEADS.index("0071") - 1]
+    before, d = snapshot.canonical(after_fields(prev)), verify.HEAD_DELTAS["0071"]
     new, repinned = "stripe_integrity_parse", {"stripe_webhook_receive", "donation_accounting_core",
                                                "payment_accounting_revert"}
     assert set(d["functions"]) == {new} and set(d["pins"]) == {new} | repinned
@@ -465,7 +465,7 @@ def test_0070_adds_the_stripe_parser_and_re_pins_receive_core_and_revert_only():
         assert snap["functions"][n] == before["functions"][n] and snap["fn_acls"][n] == before["fn_acls"][n]
     rest = {k: v for k, v in snap.items() if k not in ("functions", "pins", "fn_acls")}
     assert rest == {k: v for k, v in before.items() if k not in ("functions", "pins", "fn_acls")}
-    assert found(at("0070"), "0070") == []
+    assert found(at("0071"), "0071") == []
 
 
 @pytest.mark.parametrize("role", ("hyperchat_app", "hyperchat_worker"))
