@@ -21,7 +21,7 @@ an agency owner has two accounts (OD-P3's recommendation holds by construction).
 * agency_sessions: the agency portal's sessions (token and CSRF hashes only). hyperchat_auth inserts them and reads,
   slides and revokes them; a session of an inactive account or a closed agency never resolves (the API's query).
 
-Privileges: hyperchat_auth SELECT on the three tables and agencies (status only matters), INSERT / UPDATE on
+Privileges: hyperchat_auth SELECT on agency_accounts, agency_sessions and agencies (never the invitations), INSERT / UPDATE on
 agency_sessions, UPDATE (password_hash, last_login_at) on agency_accounts; hyperchat_app SELECT on the non-secret
 columns of agency_accounts and agency_owner_invites (the admin view); every other role nothing (readonly: the
 non-secret columns as hyperchat_app).
@@ -45,7 +45,7 @@ EVERYONE = ("hyperchat_app, hyperchat_worker, hyperchat_auth, hyperchat_lifecycl
 TABLES = ("agency_sessions", "agency_owner_invites", "agency_accounts")
 ISSUE = "public.agency_owner_invite_issue(uuid, uuid, text, integer)"
 ACCEPT = "public.agency_owner_invite_accept(text, text)"
-WITHDRAW = "public.agency_owner_invite_withdraw(uuid)"
+WITHDRAW = "public.agency_owner_invite_withdraw(uuid, uuid)"
 ACCOUNT_PUBLIC = ("id", "agency_id", "email", "role", "is_active", "created_at", "last_login_at")
 INVITE_PUBLIC = ("id", "agency_id", "email", "invited_by", "created_at", "expires_at", "accepted_at", "revoked_at",
                  "account_id")
@@ -196,21 +196,27 @@ def upgrade() -> None:
             RETURN QUERY SELECT 'accepted'::text, acct;
         END $$
     """)
-    # The admin route revokes a link whose delivery it could not confirm (as app.auth.service does for invitations).
+    # The admin route revokes a link whose delivery it could not confirm (as app.auth.service does for invitations):
+    # only an active admin, and only an open link that admin issued (coordinator review of #244).
     op.execute(f"""
-        CREATE FUNCTION public.agency_owner_invite_withdraw(p_invite uuid) RETURNS boolean
-        LANGUAGE sql {DEFINER} AS $$
+        CREATE FUNCTION public.agency_owner_invite_withdraw(p_invite uuid, p_actor uuid) RETURNS boolean
+        LANGUAGE plpgsql {DEFINER} AS $$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_actor AND role = 'admin' AND is_active) THEN
+                RETURN false;
+            END IF;
             UPDATE public.agency_owner_invites SET revoked_at = now()
-            WHERE id = p_invite AND accepted_at IS NULL AND revoked_at IS NULL
-            RETURNING true
-        $$
+            WHERE id = p_invite AND invited_by = p_actor AND accepted_at IS NULL AND revoked_at IS NULL;
+            RETURN FOUND;
+        END $$
     """)
     _action_check(ACTIONS)
 
     # ── privileges: 0007's default privileges gave app and worker full DML on the new tables; take it back ──────
     all_tables = ", ".join("public." + t for t in TABLES)
     op.execute(f"REVOKE ALL ON {all_tables} FROM hyperchat_app, hyperchat_worker, hyperchat_readonly")
-    op.execute(f"GRANT SELECT ON {all_tables}, public.agencies TO hyperchat_auth")
+    # auth reads accounts and sessions to sign in; it reaches owner invitations only through the accept definer
+    op.execute("GRANT SELECT ON public.agency_accounts, public.agency_sessions, public.agencies TO hyperchat_auth")
     op.execute("GRANT INSERT, UPDATE ON public.agency_sessions TO hyperchat_auth")
     op.execute("GRANT UPDATE (password_hash, password_changed_at, last_login_at) ON public.agency_accounts "
                "TO hyperchat_auth")

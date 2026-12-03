@@ -28,7 +28,7 @@
     "hyperchat_app"
    ]
   },
-  "public.agency_owner_invite_withdraw(uuid)": {
+  "public.agency_owner_invite_withdraw(uuid,uuid)": {
    "from": "0001",
    "roles": [
     "hyperchat_app"
@@ -934,9 +934,7 @@
    },
    "SELECT": {
     "from": "0001",
-    "roles": [
-     "hyperchat_auth"
-    ]
+    "roles": []
    },
    "TRUNCATE": {
     "from": "0001",

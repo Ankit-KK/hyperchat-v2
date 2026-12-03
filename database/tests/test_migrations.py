@@ -788,7 +788,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0063 (agency accounts): its tables' grants and the owner-invite definers; test_agency_accounts_*
                 "agency_accounts", "agency_owner_invites", "agency_sessions",
                 "agency_owner_invite_issue(uuid,uuid,text,integer)", "agency_owner_invite_accept(text,text)",
-                "agency_owner_invite_withdraw(uuid)")
+                "agency_owner_invite_withdraw(uuid,uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -5319,4 +5319,6 @@ def test_agency_accounts_privileges_are_exact(monkeypatch):
         """).fetchall())
     assert rows == {("hyperchat_auth", "agency_sessions", "INSERT"), ("hyperchat_auth", "agency_sessions", "UPDATE"),
                     ("hyperchat_auth", "agency_accounts", "UPDATE")}
-    assert {r for r, _ in secrets} == {"hyperchat_auth"}
+    # auth reads the password and session hashes it signs in with; nobody reads an owner invitation's token hash
+    assert secrets == {("hyperchat_auth", c) for c in ("agency_accounts.password_hash", "agency_sessions.token_hash",
+                                                        "agency_sessions.csrf_token_hash")}
