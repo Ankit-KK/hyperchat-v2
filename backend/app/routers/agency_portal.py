@@ -100,7 +100,8 @@ async def agency_me(principal: AgencyPrincipal = Depends(require_agency)) -> dic
 # What an agency may see of its affiliations (CR-07..CR-11, CR-20): one coarse status. Review and identity-check stages
 # collapse into "pending" (telling them apart would reveal an ambiguous match about another person), a refusal is
 # "closed" with no reason. No creator name, KYC, donation or money figure is ever part of an agency aggregate.
-AFFILIATION_VIEW = {"needs_admin_review": "pending", "pending_identity": "pending", "refused": "closed"}
+AFFILIATION_VIEW = {"needs_admin_review": "pending", "pending_identity": "pending", "refused": "closed",
+                    "active": "active"}  # 0064's state CHECK forbids "active" until the KYC check (G7) adds it
 INVITATION_STATES = ("active", "redeemed", "closed", "expired", "revoked")
 _INVITATION_STATUS = """CASE WHEN i.revoked_at IS NOT NULL THEN 'revoked'
                              WHEN i.redeemed_at IS NOT NULL AND f.state = 'refused' THEN 'closed'
