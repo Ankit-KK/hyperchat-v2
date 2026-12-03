@@ -72,3 +72,74 @@ COMMENT ON ROLE hyperchat_paymonitor IS 'SEC-06 captured-but-unfinalized monitor
 COMMENT ON ROLE hyperchat_alertdelivery IS 'Operator alert delivery to Discord (migration 0054): EXECUTE on system_alert_claim and system_alert_delivered only. Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_stepup IS 'Step-up (passkey) verifier only: records verified WebAuthn ceremonies, challenges, grants and session assurance (migration 0025). Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_rates IS 'Exchange-rate writer (F-1, migration 0065): EXECUTE on exchange_rates_record, exchange_rates_report_failure and exchange_rates_check_stale, SELECT on exchange_rates; no table write and no alert writer. Mapped only to its own OS user.';
+
+-- Re-assert (Strix run 13): every run puts each role's attributes back as designed and revokes any membership that
+-- touches a HyperChat role in either direction, except hyperchat_owner -> hyperchat_migrator (NOINHERIT, SET only,
+-- no ADMIN). One row per role of the list above (tests/test_deploy_isolation.py keeps them equal). Each revoke is a
+-- NOTICE; a membership still present afterwards is an error. deploy/postgres/roles_audit.sh runs this file in a
+-- rolled-back transaction and reports what it would change.
+DO $$
+DECLARE
+  r record;
+  m record;
+  pg16 constant boolean := current_setting('server_version_num')::int >= 160000;
+  hc text[];
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('hyperchat_owner',         'NOLOGIN', 'INHERIT'),
+      ('hyperchat_migrator',      'LOGIN',   'NOINHERIT'),
+      ('hyperchat_app',           'LOGIN',   'INHERIT'),
+      ('hyperchat_worker',        'LOGIN',   'INHERIT'),
+      ('hyperchat_readonly',      'LOGIN',   'INHERIT'),
+      ('hyperchat_lifecycle',     'LOGIN',   'INHERIT'),
+      ('hyperchat_auth',          'LOGIN',   'INHERIT'),
+      ('hyperchat_stepup',        'LOGIN',   'INHERIT'),
+      ('hyperchat_payrecovery',   'LOGIN',   'NOINHERIT'),
+      ('hyperchat_paymonitor',    'LOGIN',   'NOINHERIT'),
+      ('hyperchat_alertdelivery', 'LOGIN',   'NOINHERIT'),
+      ('hyperchat_rates',         'LOGIN',   'NOINHERIT')) AS t(name, login, inherit)
+  LOOP
+    EXECUTE format('ALTER ROLE %I %s %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
+                   r.name, r.login, r.inherit);
+    hc := hc || r.name;
+  END LOOP;
+
+  -- Stray memberships: either side a HyperChat role. On 16+ each grantor's grant is its own row (and the
+  -- owner -> migrator grant must carry INHERIT FALSE, SET TRUE, no ADMIN); before 16 a membership is one row.
+  FOR m IN SELECT a.rolname AS grp, b.rolname AS member, g.rolname AS grantor, am.admin_option,
+                  CASE WHEN pg16 THEN (to_jsonb(am) ->> 'inherit_option')::boolean END AS inh,
+                  CASE WHEN pg16 THEN (to_jsonb(am) ->> 'set_option')::boolean END AS sets
+           FROM pg_auth_members am
+           JOIN pg_roles a ON a.oid = am.roleid JOIN pg_roles b ON b.oid = am.member
+           LEFT JOIN pg_roles g ON g.oid = am.grantor
+           WHERE a.rolname = ANY (hc) OR b.rolname = ANY (hc)
+  LOOP
+    IF m.grp = 'hyperchat_owner' AND m.member = 'hyperchat_migrator'
+       AND NOT m.admin_option AND (NOT pg16 OR (NOT m.inh AND m.sets)) THEN
+      CONTINUE;
+    END IF;
+    RAISE NOTICE 'roles.sql: revoking % from % (granted by %)', m.grp, m.member, coalesce(m.grantor, '?');
+    IF pg16 AND m.grantor IS NOT NULL THEN
+      EXECUTE format('REVOKE %I FROM %I GRANTED BY %I CASCADE', m.grp, m.member, m.grantor);
+    ELSE
+      EXECUTE format('REVOKE %I FROM %I CASCADE', m.grp, m.member);
+    END IF;
+  END LOOP;
+  -- The one designed membership, with its designed options (re-granted when a revoke above removed it).
+  IF NOT pg_has_role('hyperchat_migrator', 'hyperchat_owner', 'MEMBER') THEN
+    IF pg16 THEN
+      EXECUTE 'GRANT hyperchat_owner TO hyperchat_migrator WITH INHERIT FALSE, SET TRUE';
+    ELSE
+      GRANT hyperchat_owner TO hyperchat_migrator;
+    END IF;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_auth_members am
+             JOIN pg_roles a ON a.oid = am.roleid JOIN pg_roles b ON b.oid = am.member
+             WHERE (a.rolname = ANY (hc) OR b.rolname = ANY (hc))
+               AND NOT (a.rolname = 'hyperchat_owner' AND b.rolname = 'hyperchat_migrator' AND NOT am.admin_option
+                        AND (NOT pg16 OR (NOT (to_jsonb(am) ->> 'inherit_option')::boolean
+                                          AND (to_jsonb(am) ->> 'set_option')::boolean)))) THEN
+    RAISE EXCEPTION 'roles.sql: a membership of a HyperChat role remains after the revokes';
+  END IF;
+END $$;

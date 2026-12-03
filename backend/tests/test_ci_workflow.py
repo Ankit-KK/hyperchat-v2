@@ -48,6 +48,10 @@ def test_check_names_are_stable_and_every_suite_still_runs():
         assert WORKFLOW["jobs"][job]["env"]["HYPERCHAT_TEST_VERIFY_ADMIN"] == \
             "host=localhost port=5432 user=postgres dbname=postgres"
     assert "nginx_ratelimit_check.sh" in str(WORKFLOW["jobs"]["deploy-config"]["steps"])
+    # Strix run 13: setup_cluster.sh on throwaway 15 + 17 clusters, PGDG through the pinned-key installer
+    pg = str(WORKFLOW["jobs"]["deploy-config"]["steps"])
+    assert "tests/e2e/postgres_cluster_check.sh" in pg and "HYPERCHAT_THROWAWAY_CONTAINER=1" in pg
+    assert "pgdg-install.sh 15" in pg and "pgdg-install.sh 17" in pg
     audit = str(WORKFLOW["jobs"]["dependency-audit"]["steps"])  # security audit 2026-11-26
     assert "pip-audit --no-deps --disable-pip" in audit and "pnpm audit --audit-level high" in audit
 
@@ -341,3 +345,36 @@ def test_both_database_jobs_install_matching_postgresql_tools_and_fail_on_a_tool
     assert "FPR=B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8" in script and "Signed-By: $KEYRING" in script
     assert "trusted=yes" not in script and "create_main_cluster = false" in script
     assert f'bash "$HERE/retry.sh" curl' in script and 'bash "$HERE/apt-install.sh"' in script
+
+
+def _clusters(tmp_path: Path, lsclusters: str | None) -> subprocess.CompletedProcess:
+    """pgdg-install.sh's clusters() alone, under its own set -euo pipefail, with a PATH holding only the tools it
+    uses (plus a fake pg_lsclusters when given) and an empty fake root for the two directories."""
+    script = (REPO / ".github/scripts/pgdg-install.sh").read_text(encoding="utf-8")
+    func = re.search(r"^clusters\(\) \{.*?^\}$", script, re.S | re.M).group(0)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "ls", "sort", "awk"):
+        (bin_dir / tool).symlink_to(shutil.which(tool))
+    if lsclusters is not None:
+        (bin_dir / "pg_lsclusters").write_text(f"#!{shutil.which('bash')}\nprintf '%s\n' '{lsclusters}'\n")
+        (bin_dir / "pg_lsclusters").chmod(0o755)
+    root = tmp_path / "root"
+    root.mkdir(exist_ok=True)
+    return subprocess.run([str(bin_dir / "bash"), "-c", f"set -euo pipefail\n{func}\nclusters"], capture_output=True,
+                          text=True, env={"PATH": str(bin_dir), "PGDG_TEST_ROOT": str(root)})
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="needs bash (Linux)")
+def test_pgdg_install_sees_no_cluster_on_a_host_without_postgresql_and_still_sees_one_that_exists(tmp_path):
+    """Session 6: on a clean Debian/Ubuntu host neither pg_lsclusters nor /etc/postgresql exist yet; clusters()
+    aborted the install (ls exit 2 under pipefail). Absent means an empty set; a real cluster is still listed, so the
+    before/after comparison keeps catching an install that creates one."""
+    (tmp_path / "a").mkdir()
+    clean = _clusters(tmp_path / "a", None)
+    assert clean.returncode == 0 and clean.stdout == "", clean.stderr
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b/root/etc/postgresql/17/main").mkdir(parents=True)
+    found = _clusters(tmp_path / "b", "17 main 5432 online postgres /var/lib/postgresql/17/main log")
+    assert found.returncode == 0, found.stderr
+    assert found.stdout.splitlines() == sorted(["cluster 17/main port 5432 online", f"{tmp_path}/b/root/etc/postgresql/17/main"])

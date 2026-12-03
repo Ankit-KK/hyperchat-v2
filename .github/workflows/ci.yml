@@ -138,7 +138,7 @@ jobs:
   deploy-config:
     name: Deployment configuration (nginx syntax + rate limits)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: DEV + production sites, snippets and catch-all in a throwaway nginx
@@ -186,6 +186,18 @@ jobs:
             echo "control (un-isolated nginx -t as root): /var/lib/nginx/body -> $control"
             [ "$control" != "www-data 700" ] || { echo "FAIL control did not reproduce the bug"; exit 1; }
             echo "isolation check: PASS"'
+      - name: PostgreSQL clusters (pg_hba terminal rules, ident map sync, role re-assert) in a throwaway container
+        # Strix run 13: deploy/postgres/setup_cluster.sh for real on a DEV-shaped 15 and a production-shaped 17 cluster
+        # first set up the old way, then every legitimate connection (postgres incl. replication, root, each service
+        # user, the backup script, pg_restore) and the denials. PGDG through the pinned-key installer; nothing on a host.
+        run: |
+          bash .github/scripts/retry.sh docker pull mirror.gcr.io/library/debian:trixie
+          docker run --rm -v "$PWD:/repo:ro" mirror.gcr.io/library/debian:trixie bash -euo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            cp -r /repo /tmp/r && cd /tmp/r
+            bash .github/scripts/apt-install.sh curl ca-certificates gnupg sudo python3  # python3: the backup set check
+            bash .github/scripts/pgdg-install.sh 15 && bash .github/scripts/pgdg-install.sh 17
+            HYPERCHAT_THROWAWAY_CONTAINER=1 bash tests/e2e/postgres_cluster_check.sh'
 
   postgres15:
     # DEV runs PostgreSQL 15. Migrations and the role / permission suites run there too, but only when a change can
