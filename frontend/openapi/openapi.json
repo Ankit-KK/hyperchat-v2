@@ -7306,6 +7306,30 @@
         ]
       }
     },
+    "/api/v1/agency/dashboard": {
+      "get": {
+        "description": "The agency's own aggregates: its invitations and affiliations by coarse status. Counts only, filtered by the\nsession's agency in SQL; never another agency's records, a creator's identity or any money figure (commission is\nnot accrued yet).",
+        "operationId": "agency_dashboard_api_v1_agency_dashboard_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Dashboard Api V1 Agency Dashboard Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agency Dashboard",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
     "/api/v1/agency/invitations": {
       "get": {
         "description": "This agency's invitations, newest first: the address it entered, the dates and a status only.",
