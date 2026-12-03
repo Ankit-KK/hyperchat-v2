@@ -1685,6 +1685,11 @@ HEAD_DELTAS = {
                                                 "plpgsql", _SPT_ONLY)},
         pins={"payment_monitor_alert": "d205213f42a1c7a448805b473a3f8e41"},  # md5(prosrc) of the rendered body
     ),
+    "0070": no_payment_delta("Partner Program: partnership termination and agency closure (agency_affiliations "
+                             "state 'terminated' and its columns, agency_status_events, the terminate / close "
+                             "definers, finality triggers on agency_affiliations and agencies and a session-insert "
+                             "guard on agency_sessions (none TRIGGER_RELS, not pinned), agency_commission_rate_at ends "
+                             "at termination, the step-up action CHECK widened); nothing accrues or posts"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

@@ -327,9 +327,12 @@ def test_cr11_only_the_agency_functions_touch_agency_identities(portal):
         triggers = {r[0] for r in conn.execute(
             "SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN ('public.agency_accounts'::regclass, "
             "'public.agency_sessions'::regclass, 'public.agency_owner_invites'::regclass)")}
-    assert touching - {"agency_invitation_create", "agency_invitation_revoke"} == {
+    # the invitation functions read an owner's account; closing an agency revokes its own portal sessions, and the
+    # 0070 session-insert trigger reads the account's agency (a closed agency gets no new session)
+    assert touching - {"agency_invitation_create", "agency_invitation_revoke", "agency_close",
+                       "agency_session_agency_open"} == {
         "agency_owner_invite_issue", "agency_owner_invite_accept", "agency_owner_invite_withdraw"}
-    assert triggers == {"agency_sessions_guard"}
+    assert triggers == {"agency_sessions_guard", "agency_sessions_agency_open"}
 
 
 def test_cr11_the_agency_session_is_its_own_row_cookie_and_origin(portal):
