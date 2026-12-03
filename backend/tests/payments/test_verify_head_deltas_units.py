@@ -41,7 +41,7 @@ def found(cat, head, version=170000, admins=frozenset()) -> list:
 # ── item 1: the snapshot ──────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_snapshot_was_generated_before_6a_2_11_and_covers_heads_0034_to_0051():
-    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-2.16"
+    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-3.0"
     assert list(FIXTURE["heads"]) == SNAPSHOT_HEADS == list(FIXTURE["behaviour_heads"])
     assert set(FIXTURE["heads"]) <= set(verify.EXPECTED_HEADS)  # a later head is simply not covered
 
@@ -439,6 +439,33 @@ def test_0066_re_pins_the_receive_definer_and_adds_only_the_order_lookup_insert_
             if k in added else v for k, v in snap.items()}
     assert back == before  # nothing else moved
     assert found(at("0066"), "0066") == []
+
+
+FIXTURE_0070 = json.loads((Path(__file__).with_name("verify_head_snapshot_0070.json")).read_text(encoding="utf-8"))
+
+
+def test_0070_adds_the_stripe_parser_and_re_pins_receive_core_and_revert_only():
+    """Head 0070 (Stripe reversals stage A, number provisional): the new IMMUTABLE stripe_integrity_parse (EXECUTE
+    nobody, not a definer); stripe_webhook_receive, donation_accounting_core and payment_accounting_revert re-pinned
+    with their signatures, settings and ACLs unchanged. Every other expectation is the previous head's exactly."""
+    snap = snapshot.canonical(after_fields("0070"))
+    assert list(FIXTURE_0070["heads"]) == ["0070"] and snapshot.digest(snap) == FIXTURE_0070["heads"]["0070"]
+    assert snap == FIXTURE_0070["snapshots"][FIXTURE_0070["heads"]["0070"]]
+    assert snapshot.behaviour(i10_problems, snap, "0070") == FIXTURE_0070["behaviours"][
+        FIXTURE_0070["behaviour_heads"]["0070"]]
+    prev = verify.EXPECTED_HEADS[verify.EXPECTED_HEADS.index("0070") - 1]
+    before, d = snapshot.canonical(after_fields(prev)), verify.HEAD_DELTAS["0070"]
+    new, repinned = "stripe_integrity_parse", {"stripe_webhook_receive", "donation_accounting_core",
+                                               "payment_accounting_revert"}
+    assert set(d["functions"]) == {new} and set(d["pins"]) == {new} | repinned
+    assert d["fn_acls"] == {new: frozenset()} and not d["definers"] and d["table_acls"] == {}
+    assert new not in before["functions"] and snap["fn_acls"][new] == []
+    for n in repinned:
+        assert snap["pins"][n] == d["pins"][n] != before["pins"][n]
+        assert snap["functions"][n] == before["functions"][n] and snap["fn_acls"][n] == before["fn_acls"][n]
+    rest = {k: v for k, v in snap.items() if k not in ("functions", "pins", "fn_acls")}
+    assert rest == {k: v for k, v in before.items() if k not in ("functions", "pins", "fn_acls")}
+    assert found(at("0070"), "0070") == []
 
 
 @pytest.mark.parametrize("role", ("hyperchat_app", "hyperchat_worker"))

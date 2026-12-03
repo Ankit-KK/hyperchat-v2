@@ -56,6 +56,7 @@ EXPECTED_TABLES = {
     "agencies", "agency_applications", "agency_application_events",  # 0062
     "agency_accounts", "agency_owner_invites", "agency_sessions",  # 0063
     "agency_invitations", "agency_affiliations", "agency_affiliation_events",  # 0064
+    "payment_integrity_pending",  # Stripe reversals stage A
     "exchange_rate_fetch_failures",  # 0065
 }
 
@@ -796,7 +797,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_invitation_create(uuid,text,text,integer)", "agency_invitation_revoke(uuid,uuid)",
                 "agency_invitation_redeem(text,uuid,text,text)", "agency_affiliation_resolve(uuid,uuid,text,text)",
                 # 0065 (F-1): the rates unit's failure report and the stale check (rates role; the check also app)
-                "exchange_rates_report_failure(text)", "exchange_rates_check_stale()")
+                "exchange_rates_report_failure(text)", "exchange_rates_check_stale()",
+                # Stripe reversals stage A: the pending Stripe evidence (readonly SELECT); test_stripe_a_* pins it
+                "payment_integrity_pending")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -4585,9 +4588,13 @@ def test_0058_every_outcome_the_stripe_definer_writes_is_accepted_by_its_check(m
         checks = _assigned_literals57(src, "v_check")
         outcomes = (_assigned_literals57(src, "v_outcome") | _assigned_literals57(src, "v_result")
                     | (checks - {"captured", "failed"}))
+        stage_a = conn.execute("SELECT to_regprocedure('public.stripe_integrity_parse(bytea)') IS NOT NULL"
+                               ).fetchone()[0]  # Stripe reversals stage A: the refund / dispute branch's outcomes
         assert outcomes == {"completed", "failed", "already_paid", "already_failed", "ignored", "no_order",
                             "unknown_order", "account_mismatch", "payment_mismatch", "amount_mismatch",
-                            "currency_mismatch"}  # the inventory: any change is reviewed here
+                            "currency_mismatch"} | ({"integrity_recorded", "integrity_mismatch",
+                                                     "integrity_unknown_payment", "integrity_pending"}
+                                                    if stage_a else set())  # the inventory: any change is reviewed here
         assert _refused_by_checks57(conn, "payment_webhook_events", ("outcome",),
                                     [(o,) for o in sorted(outcomes)]) == []
 
@@ -5809,3 +5816,108 @@ def test_0066_the_downgrade_refuses_while_its_evidence_exists_and_restores_0057(
         command.upgrade(cfg, "head")
         _provision52()
 
+
+
+# ── 0070 (provisional): Stripe reversals stage A ──────────────────────────────────────────────────────────────────
+
+STRIPE_A_FUNCTIONS = ("public.donation_accounting_core(uuid, bigint, text, text[], text[], text, bigint)",
+                      "public.payment_accounting_revert(uuid, bigint)",
+                      "public.stripe_webhook_receive(bytea, text, timestamp with time zone, jsonb)")
+
+
+def _module70():
+    import importlib.util
+    (path,) = (DATABASE / "migrations" / "versions").glob("*_stripe_reversal_accounting.py")
+    spec = importlib.util.spec_from_file_location("_m_stripe_a", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _stripe_a_state() -> dict:
+    with _owner() as conn:
+        return {
+            "bodies": conn.execute("SELECT array_agg(md5(prosrc) || ' ' || coalesce(proconfig::text, '') "
+                                   "ORDER BY oid::regprocedure::text) FROM pg_proc WHERE oid = ANY(%s::regprocedure[])",
+                                   (list(STRIPE_A_FUNCTIONS),)).fetchone()[0],
+            "view_acl": conn.execute("SELECT relacl::text FROM pg_class WHERE oid = "
+                                     "'public.payment_integrity_current'::regclass").fetchone()[0],
+            "view_columns": conn.execute("SELECT array_agg(attname ORDER BY attnum) FROM pg_attribute WHERE attrelid = "
+                                         "'public.payment_integrity_current'::regclass AND attnum > 0").fetchone()[0],
+            "checks": conn.execute("SELECT array_agg(conname || ':' || pg_get_constraintdef(oid) ORDER BY conname) "
+                                   "FROM pg_constraint WHERE conrelid = 'public.payment_integrity_events'::regclass"
+                                   ).fetchone()[0],
+            "outcomes": conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = "
+                                     "'payment_webhook_events_outcome_check'").fetchone()[0],
+            "pending": conn.execute("SELECT to_regclass('public.payment_integrity_pending') IS NOT NULL").fetchone()[0],
+            "parse": conn.execute("SELECT to_regprocedure('public.stripe_integrity_parse(bytea)') IS NOT NULL"
+                                  ).fetchone()[0],
+        }
+
+
+def test_stripe_a_round_trip_restores_every_earlier_body_and_the_downgrade_refuses_while_stripe_evidence_exists(
+        monkeypatch):
+    """Stripe reversals stage A: the step down gives back the exact earlier bodies (with 0043's pg_temp search path),
+    0029's view with its exact ACL, 0029's CHECKs and 0057's outcome list; the upgrade adds the parser (EXECUTE
+    nobody), the pending table (readonly SELECT only) and the provider-conditional CHECKs; the downgrade refuses while
+    any Stripe evidence exists. Head-agnostic: steps to the module's own down_revision and revision."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    module = _module70()
+    cfg, prev, rev = _cfg(), module.down_revision, module.revision
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, prev)
+        before = _stripe_a_state()
+        assert not before["pending"] and not before["parse"] and "provider" not in before["view_columns"]
+        assert all("pg_temp" in b for b in before["bodies"])
+        command.upgrade(cfg, rev)
+        after = _stripe_a_state()
+        assert after["pending"] and after["parse"] and after["view_acl"] == before["view_acl"]
+        assert after["view_columns"] == before["view_columns"]  # the view's columns never change
+        assert after["bodies"] != before["bodies"] and all("pg_temp" in b for b in after["bodies"])
+        assert "integrity_pending" in after["outcomes"] and "integrity_pending" not in before["outcomes"]
+        with _owner() as conn:
+            for role in ("hyperchat_app", "hyperchat_worker", "hyperchat_readonly", "hyperchat_paymonitor"):
+                assert conn.execute("SELECT has_function_privilege(%s, 'public.stripe_integrity_parse(bytea)', "
+                                    "'EXECUTE')", (role,)).fetchone() == (False,), role
+                rights = conn.execute("SELECT array_agg(p ORDER BY p) FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', "
+                                      "'DELETE', 'TRUNCATE']) p WHERE has_table_privilege(%s, "
+                                      "'public.payment_integrity_pending', p)", (role,)).fetchone()[0]
+                assert rights == (["SELECT"] if role == "hyperchat_readonly" else None), role
+            # Razorpay evidence keeps 0029's rule exactly; a Stripe id on a Razorpay row is refused
+            rid = conn.execute(
+                "INSERT INTO public.payment_webhook_events (event_id, event_type, account, outcome, received_at, "
+                "body_sha256, signed_account) VALUES ('authtest-mig70', 'refund.processed', 'primary', "
+                "'integrity_unknown_payment', now(), sha256('mig70r'::bytea), 'primary') RETURNING id").fetchone()[0]
+            for ref, payment in (("re_TESTmig", "pay_TESTmig"), ("rfnd_TESTmig", "pi_TESTmig")):
+                with pytest.raises(psycopg.errors.CheckViolation):
+                    conn.execute("INSERT INTO public.payment_integrity_events (webhook_event_id, match_type, account, "
+                                 "kind, event_type, provider_ref, provider_payment_id, status, consistent, "
+                                 "received_at) VALUES (%s, 'none', 'primary', 'refund', 'refund.processed', %s, %s, "
+                                 "'processed', true, now())", (rid, ref, payment))
+            wid = conn.execute(
+                "INSERT INTO public.payment_webhook_events (provider, event_id, event_type, account, outcome, "
+                "received_at, body_sha256, signed_account) VALUES ('stripe', 'evt_TESTmig70', 'refund.updated', "
+                "'stripe', 'integrity_pending', now(), sha256('mig70'::bytea), 'stripe') RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO public.payment_integrity_pending (webhook_event_id, kind, event_type, "
+                         "provider_ref, provider_payment_id, provider_status, status, complete, received_at) VALUES "
+                         "(%s, 'refund', 'refund.updated', 're_TESTmig70', 'pi_TESTmig70', 'succeeded', 'processed', "
+                         "true, now())", (wid,))
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):  # append-only for the owner too
+                conn.execute("DELETE FROM public.payment_integrity_pending WHERE webhook_event_id = %s", (wid,))
+        with pytest.raises(Exception, match="downgrade of stripe reversals A stopped"):
+            command.downgrade(cfg, prev)
+        assert _version() == rev
+        with _owner() as conn, conn.transaction():
+            for table in ("payment_integrity_pending", "payment_webhook_events"):
+                conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_guard")
+            conn.execute("DELETE FROM public.payment_integrity_pending WHERE webhook_event_id = %s", (wid,))
+            conn.execute("DELETE FROM public.payment_webhook_events WHERE id IN (%s, %s)", (wid, rid))
+            for table in ("payment_integrity_pending", "payment_webhook_events"):
+                conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_guard")
+        command.downgrade(cfg, prev)
+        assert _stripe_a_state() == before
+        command.upgrade(cfg, rev)
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD

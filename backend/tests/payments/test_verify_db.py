@@ -3287,3 +3287,104 @@ def test_i10_act_migrator_edge_changed_db(vdb, xroles, case):
         expected = "role_attribute:rolinherit"
     report = vrun(vdb)
     assert has_i10(report, expected), (case, i10_problems_of(report))
+
+
+# ── Stripe reversals stage A: Stripe evidence in the current-state replica and the verifier (verifier 6a-3.0) ─────
+
+def _stripe_donation(vdb, sid, amount=100) -> tuple[str, str]:
+    """A paid V2 Stripe donation (as stripe_webhook_receive completes one; fixture as the owner)."""
+    with vdb.owner() as c:
+        did = c.execute(
+            "INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, amount_inr, "
+            "payment_status, moderation_status) VALUES (%s, %s, 'Fan', %s, 'INR', %s, 'pending', 'pending') "
+            "RETURNING id::text", (sid, "authtest-" + secrets.token_hex(6), amount, amount)).fetchone()[0]
+        c.execute("UPDATE public.donations SET payment_provider = 'stripe', payment_account = 'stripe', "
+                  "provider_order_id = %s WHERE id = %s", ("cs_TESTvrf" + secrets.token_hex(5), did))
+    pi = "pi_TESTvrf" + secrets.token_hex(5)
+    with vdb.owner() as c:
+        c.execute("UPDATE public.donations SET payment_status = 'success', provider_payment_id = %s, "
+                  "moderation_status = 'approved' WHERE id = %s", (pi, did))
+    return did, pi
+
+
+def _stripe_evidence(vdb, did, pi, kind, ref, raw_status, amount=2500, *, deducted=None, currency="INR", at=0):
+    """One Stripe evidence row, shaped as stripe_webhook_receive writes it (normalised status and phase)."""
+    from app.payments import stripe_integrity as si
+    if kind == "refund":
+        status, phase = si.REFUND_STATUS.get(raw_status, "pending"), None
+        event_type, bt = "refund.updated", (None, None)
+    else:
+        phase, status = si.DISPUTE_STATUS.get(raw_status, ("chargeback", "open"))
+        event_type, bt = "charge.dispute.updated", (1, 0)
+    with vdb.owner() as c:
+        wid = c.execute(
+            "INSERT INTO public.payment_webhook_events (provider, event_id, event_type, account, provider_payment_id, "
+            "donation_id, outcome, received_at, body_sha256, signed_account) VALUES ('stripe', %s, %s, 'stripe', %s, "
+            "%s, 'integrity_recorded', now(), sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'stripe') "
+            "RETURNING id", ("evt_TESTvrf" + secrets.token_hex(6), event_type, pi, did)).fetchone()[0]
+        c.execute(
+            "INSERT INTO public.payment_integrity_events (webhook_event_id, donation_id, match_type, account, kind, "
+            "event_type, provider_ref, provider_payment_id, phase, status, amount_paise, currency, "
+            "amount_deducted_paise, provider_event_at, consistent, received_at, provider, provider_status, "
+            "bt_withdrawals, bt_reinstatements) VALUES (%s, %s, 'payment', 'stripe', %s, %s, %s, %s, %s, %s, %s, %s, "
+            "%s, to_timestamp(1800000000 + %s), true, now(), 'stripe', %s, %s, %s)",
+            (wid, did, kind, event_type, ref, pi, phase, status, amount, currency, deducted, at, raw_status, *bt))
+
+
+def test_stripe_the_cut_replica_equals_the_view_under_stripes_lattice(vdb):
+    """A Stripe refund that fails after succeeding: the later-created 'succeeded' snapshot does NOT win (the lattice,
+    not the event time, decides); the verifier's SQL replica and its Python ranking agree with the view."""
+    sid = vdb.creator()
+    did, pi = _stripe_donation(vdb, sid)
+    ref = "re_TESTvrf" + secrets.token_hex(4)
+    _stripe_evidence(vdb, did, pi, "refund", ref, "failed", at=1)
+    _stripe_evidence(vdb, did, pi, "refund", ref, "succeeded", at=9)  # delivered later, earlier in Stripe's lifecycle
+    _stripe_evidence(vdb, did, pi, "refund", ref, "pending", at=5)
+    with vdb.conn("hyperchat_readonly") as c, c.cursor(row_factory=dict_row) as cur:
+        now = verify._select(cur, verify.CUT_ROWS, {"d": did, "cut": "infinity"})
+        view = verify._select(cur, verify.CURRENT + " AND donation_id = %(d)s::uuid", {"d": did})
+        events = verify._select(cur, verify.REF_EVENTS, {"d": did})
+    assert [dict(x) for x in now] == [dict(x) for x in view] and now[0]["status"] == "failed"
+    assert not now[0]["conflicting"]
+    w = max(events, key=verify._rank_key)
+    assert (w["provider"], w["provider_status"], w["status"]) == ("stripe", "failed", "failed")
+    states = verify.ref_states(events, did)
+    assert {(s["status"], s["conflicting"]) for s in states if s} == {("failed", False), ("processed", False),
+                                                                      ("pending", False)}
+
+
+def test_stripe_an_unknown_status_and_disagreeing_snapshots_are_conflicting_in_the_view_and_the_replica(vdb):
+    sid = vdb.creator()
+    did, pi = _stripe_donation(vdb, sid)
+    r1, r2 = "re_TESTvrf" + secrets.token_hex(4), "re_TESTvrf" + secrets.token_hex(4)
+    _stripe_evidence(vdb, did, pi, "refund", r1, "succeeded")
+    _stripe_evidence(vdb, did, pi, "refund", r1, "reversed_somehow")  # unknown: above everything, conflicting
+    _stripe_evidence(vdb, did, pi, "refund", r2, "succeeded", amount=1000)
+    _stripe_evidence(vdb, did, pi, "refund", r2, "succeeded", amount=1500)  # same rank, another amount
+    with vdb.conn("hyperchat_readonly") as c, c.cursor(row_factory=dict_row) as cur:
+        now = verify._select(cur, verify.CUT_ROWS, {"d": did, "cut": "infinity"})
+        view = verify._select(cur, verify.CURRENT + " AND donation_id = %(d)s::uuid", {"d": did})
+        events = verify._select(cur, verify.REF_EVENTS, {"d": did})
+    assert [dict(x) for x in now] == [dict(x) for x in view]
+    assert {r["provider_ref"]: r["conflicting"] for r in view} == {r1: True, r2: True}
+    for ref in (r1, r2):
+        evs = [e for e in events if e["provider_ref"] == ref]
+        assert verify._conflicting([e for e in evs if verify._rank_key(e)[:2] == verify._rank_key(
+            max(evs, key=verify._rank_key))[:2]])
+
+
+def test_stripe_refunds_reverse_disputes_stay_held_in_apply_mode_and_the_report_has_no_violation(vdb):
+    """Owner narrowing 2026-12-04 (coordinator condition 4), through the app path and checked by the verifier:
+    with dispute mode 'apply', a lost Stripe dispute is H-DISPUTE-MODE, never an applied reversal."""
+    vdb.go("active", "apply")
+    sid = vdb.creator()
+    did, pi = _stripe_donation(vdb, sid)
+    _stripe_evidence(vdb, did, pi, "refund", "re_TESTvrf" + secrets.token_hex(4), "succeeded", 2500)
+    assert vdb.settle(did) == "evaluation"
+    _stripe_evidence(vdb, did, pi, "dispute", "du_TESTvrf" + secrets.token_hex(4), "lost", 10000, deducted=10000)
+    assert vdb.settle(did) == "hold"
+    with vdb.owner() as c:
+        assert c.execute("SELECT applied_reversed_paise, hold FROM public.donation_reversals WHERE donation_id = %s",
+                         (did,)).fetchone() == (2500, "H-DISPUTE-MODE")
+    report = pre_a5c(vdb.verify())
+    assert _no_violation(report), report["findings"]

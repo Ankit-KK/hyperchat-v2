@@ -1,0 +1,232 @@
+"""Stripe reversals stage A on PostgreSQL: signed refund / dispute events through the real sapp, receive definer and
+PAY-15 (reversals plan 03; owner 2026-12-02, narrowed 2026-12-04).
+
+Every event body is written from Stripe's documentation (UNCONFIRMED until the sandbox capture, OD-10; see
+stripe_integrity_corpus). Accounting is active with dispute mode 'apply' (conftest.accounting_active), the mode in
+which a Razorpay lost dispute WOULD be applied: a Stripe lost dispute must still never become an applied reversal."""
+
+import secrets
+import time
+from decimal import Decimal
+
+import psycopg
+import pytest
+
+from tests.integration import STRIPE_TEST_EVENT_PREFIX, db, fixture_db, requires_db, set_accounting
+from tests.payments.stripe_integrity_corpus import dispute_object, raw, refund_object
+from tests.payments.stripe_integrity_corpus import event as stripe_event
+from tests.payments.test_payments_db import totals
+from tests.payments.test_stripe_db import event, header, new_order, post, state, stripe  # noqa: F401 (fixture)
+
+pytestmark = [requires_db, pytest.mark.usefixtures("accounting_active")]
+
+
+@pytest.fixture
+def sapp(stripe):  # noqa: F811
+    stripe.app_state.payments.repo.accounting = True  # injected: the setting itself refuses to be enabled
+    return stripe
+
+
+def paid(sapp, slug: str, currency: str = "inr") -> tuple[str, str, str]:
+    """A completed Stripe donation of 100.00: (donation id, PaymentIntent, creator id)."""
+    out, session = new_order(sapp, slug)
+    raw_ = event(session, out["order_id"], currency=currency)
+    assert post(sapp, raw_, header(sapp.secret, raw_)).json() == {"status": "completed"}
+    st = state(out["order_id"])
+    with db() as conn:
+        sid = conn.execute("SELECT streamer_id::text FROM public.donations WHERE id = %s", (st[6],)).fetchone()[0]
+    return st[6], st[2], sid
+
+
+def send(sapp, event_type: str, obj: dict, **over) -> dict:
+    body = raw(stripe_event(event_type, obj, id=STRIPE_TEST_EVENT_PREFIX + secrets.token_hex(8),
+                            created=int(time.time()), **over))
+    r = post(sapp, body, header(sapp.secret, body))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def refund(pi: str, ref: str, status: str, amount: int = 2500, currency: str = "inr") -> dict:
+    return refund_object(id=ref, payment_intent=pi, status=status, amount=amount, currency=currency)
+
+
+def dispute(pi: str, ref: str, status: str, amount: int = 10000, bt=None, currency: str = "inr") -> dict:
+    return dispute_object(id=ref, payment_intent=pi, status=status, amount=amount, currency=currency,
+                          balance_transactions=[{"amount": -amount}] if bt is None else bt)
+
+
+def reversal(did: str) -> tuple:
+    """(applied reversal, hold, flags, credited_inr)."""
+    with db() as conn:
+        rev = conn.execute("SELECT applied_reversed_paise, hold, flags FROM public.donation_reversals "
+                           "WHERE donation_id = %s", (did,)).fetchone()
+        credited = conn.execute("SELECT credited_inr FROM public.donations WHERE id = %s", (did,)).fetchone()[0]
+    return (*(rev or (0, None, [])), credited)
+
+
+def ref(prefix: str = "re_") -> str:
+    return prefix + "TEST" + secrets.token_hex(6)
+
+
+# ── refunds are accounted ─────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_succeeded_refund_reverses_pro_rata_once_and_a_redelivery_adds_nothing(sapp):
+    did, pi, sid = paid(sapp, "authtest-sr-ref")
+    r1 = ref()
+    assert send(sapp, "refund.created", refund(pi, r1, "pending")) == {"status": "integrity_recorded"}
+    assert reversal(did) == (0, None, [], Decimal("100.00"))  # pending: money has not left
+    obj = refund(pi, r1, "succeeded")
+    body = raw(stripe_event("refund.updated", obj, id=STRIPE_TEST_EVENT_PREFIX + secrets.token_hex(8),
+                            created=int(time.time())))
+    assert post(sapp, body, header(sapp.secret, body)).json() == {"status": "integrity_recorded"}
+    assert post(sapp, body, header(sapp.secret, body)).json() == {"status": "duplicate"}
+    send(sapp, "refund.updated", obj)  # a second Event object for the same change (Stripe may send one)
+    assert reversal(did) == (2500, None, [], Decimal("75.00")) and totals(sid) == [("Ravi", Decimal("75.00"), 1)]
+    send(sapp, "refund.updated", refund(pi, ref(), "succeeded", amount=7500))  # a second partial refund
+    assert reversal(did) == (10000, None, [], Decimal("0.00"))
+
+
+def test_a_refund_that_fails_after_succeeding_is_restored_in_either_arrival_order(sapp):
+    for order in (("succeeded", "failed"), ("failed", "succeeded")):
+        did, pi, _ = paid(sapp, "authtest-sr-fail-" + order[0][:3])
+        r1 = ref()
+        send(sapp, "refund.updated", refund(pi, r1, order[0]))
+        send(sapp, "refund.failed" if order[1] == "failed" else "refund.updated", refund(pi, r1, order[1]))
+        assert reversal(did)[0] == 0 and reversal(did)[3] == Decimal("100.00"), order
+    did, pi, _ = paid(sapp, "authtest-sr-cancel")
+    r2 = ref()
+    send(sapp, "refund.updated", refund(pi, r2, "canceled"))
+    send(sapp, "refund.created", refund(pi, r2, "pending"))  # late, lower in the lattice: changes nothing
+    assert reversal(did)[0] == 0
+
+
+def test_a_refund_in_another_currency_or_an_unknown_status_is_held(sapp):
+    did, pi, _ = paid(sapp, "authtest-sr-cur")
+    send(sapp, "refund.updated", refund(pi, ref(), "succeeded", currency="usd"))
+    assert reversal(did)[:2] == (0, "H-CURRENCY")
+    did, pi, _ = paid(sapp, "authtest-sr-unk")
+    r1 = ref()
+    send(sapp, "refund.updated", refund(pi, r1, "succeeded"))
+    assert reversal(did)[:2] == (2500, None)
+    send(sapp, "refund.updated", refund(pi, r1, "reversed_somehow"))  # a status this code does not know
+    assert reversal(did)[:2] == (2500, "H-CONFLICT")  # frozen at the applied value, never silently restored
+
+
+# ── disputes are recorded and always held ─────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("mode", ["apply", "hold"])
+def test_a_lost_stripe_dispute_never_becomes_an_applied_reversal_in_either_dispute_mode(sapp, mode):
+    """Owner narrowing 2026-12-04 (coordinator condition 4): refunds-only for Stripe until OD-1 / OD-L5 / OD-11."""
+    set_accounting("active", mode)
+    did, pi, sid = paid(sapp, "authtest-sr-lost-" + mode)
+    d1 = ref("du_")
+    assert send(sapp, "charge.dispute.created", dispute(pi, d1, "needs_response")) == {"status": "integrity_recorded"}
+    assert reversal(did) == (0, None, ["F-OPEN"], Decimal("100.00"))
+    send(sapp, "charge.dispute.funds_withdrawn", dispute(pi, d1, "needs_response"))
+    send(sapp, "charge.dispute.closed", dispute(pi, d1, "lost"))
+    assert reversal(did) == (0, "H-DISPUTE-MODE", [], Decimal("100.00"))
+    assert totals(sid) == [("Ravi", Decimal("100.00"), 1)]
+    # the API role cannot apply it directly either: the core refuses a clear result for a Stripe lost dispute
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), db("hyperchat_app") as conn:
+        conn.execute("SELECT public.donation_accounting_apply(%s, 10000, NULL, '{}', %s)", (did, [d1]))
+    assert reversal(did)[0] == 0
+
+
+def test_a_lost_dispute_in_another_currency_and_a_refund_plus_a_loss_are_held(sapp):
+    did, pi, _ = paid(sapp, "authtest-sr-usd")
+    send(sapp, "charge.dispute.closed", dispute(pi, ref("du_"), "lost", currency="usd"))  # the cardholder's currency
+    assert reversal(did)[:2] == (0, "H-CURRENCY")
+    did, pi, _ = paid(sapp, "authtest-sr-both")
+    send(sapp, "refund.updated", refund(pi, ref(), "succeeded"))
+    assert reversal(did)[:2] == (2500, None)
+    send(sapp, "charge.dispute.closed", dispute(pi, ref("du_"), "lost"))
+    assert reversal(did)[:2] == (2500, "H-DISPUTE-MODE")  # the refund stays applied; the loss is never added
+
+
+def test_a_won_dispute_and_inquiries_move_nothing(sapp):
+    did, pi, _ = paid(sapp, "authtest-sr-won")
+    d1 = ref("du_")
+    send(sapp, "charge.dispute.created", dispute(pi, d1, "warning_needs_response", bt=[]))
+    assert reversal(did) == (0, None, ["F-OPEN"], Decimal("100.00"))
+    send(sapp, "charge.dispute.closed", dispute(pi, d1, "warning_closed", bt=[]))
+    assert reversal(did)[:3] == (0, None, [])
+    d2 = ref("du_")
+    send(sapp, "charge.dispute.created", dispute(pi, d2, "needs_response"))
+    send(sapp, "charge.dispute.closed", dispute(pi, d2, "won", bt=[{"amount": -10000}, {"amount": 10000}]))
+    assert reversal(did)[:3] == (0, None, [])
+
+
+# ── out of order: evidence ahead of its completion, and uncredited captures ───────────────────────────────────────
+
+def test_a_refund_ahead_of_its_completion_is_kept_and_adopted_when_the_completion_commits(sapp):
+    out, session = new_order(sapp, "authtest-sr-early")
+    pi = "pi_" + "TEST" + secrets.token_hex(8)
+    r1 = ref()
+    assert send(sapp, "refund.updated", refund(pi, r1, "succeeded")) == {"status": "integrity_pending"}
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.payment_integrity_pending WHERE provider_payment_id = %s",
+                            (pi,)).fetchone() == (1,)
+        assert conn.execute("SELECT count(*) FROM public.payment_integrity_events WHERE provider_payment_id = %s",
+                            (pi,)).fetchone() == (0,)
+    raw_ = event(session, out["order_id"], intent=pi)
+    assert post(sapp, raw_, header(sapp.secret, raw_)).json() == {"status": "completed"}
+    did = state(out["order_id"])[6]
+    with fixture_db() as conn:
+        assert conn.execute("SELECT match_type, consistent, provider FROM public.payment_integrity_events "
+                            "WHERE provider_payment_id = %s", (pi,)).fetchall() == [("payment", True, "stripe")]
+    assert reversal(did)[:2] == (2500, None)
+    # a redelivery of the early refund is a duplicate (its webhook event is recorded), never a second adoption
+    send(sapp, "refund.updated", refund(pi, r1, "succeeded"))
+    assert reversal(did)[:2] == (2500, None)
+
+
+def test_a_refund_of_an_uncredited_capture_is_recorded_against_no_donation(sapp):
+    out, session = new_order(sapp, "authtest-sr-unc")
+    raw_ = event(session, out["order_id"], amount_total=999)  # an amount mismatch: captured, never credited
+    assert post(sapp, raw_, header(sapp.secret, raw_)).json() == {"status": "amount_mismatch"}
+    with fixture_db() as conn:
+        pi = conn.execute("SELECT context->>'payment_id' FROM public.system_alerts WHERE "
+                          "context->>'kind' = 'captured_without_donation' AND context->>'order_id' = %s",
+                          (session,)).fetchone()[0]
+    assert send(sapp, "refund.updated", refund(pi, ref(), "succeeded", amount=999)) == \
+        {"status": "integrity_unknown_payment"}
+    with fixture_db() as conn:
+        assert conn.execute("SELECT match_type, donation_id FROM public.payment_integrity_events "
+                            "WHERE provider_payment_id = %s", (pi,)).fetchall() == [("none", None)]
+    assert state(out["order_id"])[0] == "pending"
+
+
+# ── signing and binding ───────────────────────────────────────────────────────────────────────────────────────────
+
+def test_a_live_mode_or_connect_event_records_no_evidence(sapp):
+    did, pi, _ = paid(sapp, "authtest-sr-mode")
+    assert send(sapp, "refund.updated", refund(pi, ref(), "succeeded"), livemode=True) == {"status": "account_mismatch"}
+    assert send(sapp, "refund.updated", refund(pi, ref(), "succeeded"), account="acct_TEST1") == \
+        {"status": "account_mismatch"}
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.payment_integrity_events WHERE provider_payment_id = %s",
+                            (pi,)).fetchone() == (0,)
+    assert reversal(did)[0] == 0
+
+
+def test_a_forged_refund_writes_nothing(sapp):
+    did, pi, _ = paid(sapp, "authtest-sr-forge")
+    body = raw(stripe_event("refund.updated", refund(pi, ref(), "succeeded"),
+                            id=STRIPE_TEST_EVENT_PREFIX + secrets.token_hex(8), created=int(time.time())))
+    r = post(sapp, body, header("wh" + "sec_" + "TESTONLY" + secrets.token_hex(16), body))
+    assert r.status_code == 401
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.payment_integrity_events WHERE provider_payment_id = %s",
+                            (pi,)).fetchone() == (0,)
+    assert reversal(did)[0] == 0
+
+
+def test_runtime_roles_cannot_write_stripe_evidence_or_pending_rows(sapp):
+    did, pi, _ = paid(sapp, "authtest-sr-rights")
+    for role in ("hyperchat_app", "hyperchat_worker"):
+        for table in ("payment_integrity_events", "payment_integrity_pending"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), db(role) as conn:
+                conn.execute(f"INSERT INTO public.{table} (webhook_event_id) SELECT id FROM public.payment_webhook_events "
+                             "LIMIT 1")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), db(role) as conn:
+            conn.execute("SELECT public.stripe_integrity_parse('{}'::bytea)")
