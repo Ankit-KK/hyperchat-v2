@@ -56,6 +56,10 @@ def test_the_production_profile_is_unchanged_and_dev_is_separate():
     ({"HYPERCHAT_BACKUP_KEEP_MIN": "0"}, "KEEP_MIN"),
     ({"HYPERCHAT_BACKUP_CLUSTER": "17"}, "invalid cluster"),
     ({"HYPERCHAT_BACKUP_PORT": "54x"}, "invalid port"),
+    ({"HYPERCHAT_BACKUP_LOCK_WAIT": "0s"}, "LOCK_WAIT"),
+    ({"HYPERCHAT_BACKUP_LOCK_WAIT": "120"}, "LOCK_WAIT"),  # a bare number would mean milliseconds
+    ({"HYPERCHAT_BACKUP_LOCK_WAIT": "2min"}, "LOCK_WAIT"),
+    ({"HYPERCHAT_BACKUP_LOCK_WAIT": "1s;x"}, "LOCK_WAIT"),
 ])
 def test_invalid_or_crossed_configurations_are_refused_before_anything_runs(box, over, reason):
     tmp, bin_dir = box
@@ -86,6 +90,22 @@ def test_outside_test_the_owner_host_and_run_as_are_fixed(box):
                            HYPERCHAT_BACKUP_DIR="/var/backups/hyperchat",
                            HYPERCHAT_BACKUP_WITNESS="/var/lib/hyperchat-kyc/prod.witness"))
     assert r.returncode == 2 and "fixed outside test" in r.stderr
+
+
+def test_pg_dump_gets_a_lock_wait_timeout_fixed_outside_test(box):
+    """T27: pg_dump never waits forever for a table lock (120 s outside test; behaviour: test_backup_schemas)."""
+    tmp, bin_dir = box
+    args = tmp / "dump-args"
+    r = run_script(env_for(tmp, bin_dir, STUB_DUMP_ARGS=str(args)))
+    assert r.returncode == 0, r.stderr
+    assert "--lock-wait-timeout=120s" in args.read_text().splitlines()
+    r = run_script(env_for(tmp, bin_dir, HYPERCHAT_BACKUP_ENV="prod", HYPERCHAT_BACKUP_DB="hyperchat",
+                           HYPERCHAT_BACKUP_PORT="5432", HYPERCHAT_BACKUP_CLUSTER="17/hyperchat",
+                           HYPERCHAT_BACKUP_DIR="/var/backups/hyperchat", HYPERCHAT_BACKUP_OWNER="root",
+                           HYPERCHAT_BACKUP_HOST="/var/run/postgresql", HYPERCHAT_BACKUP_RUN_AS="postgres",
+                           HYPERCHAT_BACKUP_WITNESS="/var/lib/hyperchat-kyc/prod.witness",
+                           HYPERCHAT_BACKUP_LOCK_WAIT="1s"))
+    assert r.returncode == 2 and "the lock wait are fixed outside test" in r.stderr, r.stderr
 
 
 @pytest.mark.parametrize("over,reason", [

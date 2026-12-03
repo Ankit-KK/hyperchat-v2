@@ -8,7 +8,7 @@ from typing import Literal
 from app.auth.repository import User
 
 AccessVia = Literal["admin", "owner", "linked"]
-_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}\Z")
 
 
 @dataclass(frozen=True)

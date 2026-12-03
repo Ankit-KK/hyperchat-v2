@@ -44,6 +44,7 @@ def test_the_owner_renames_and_an_audit_row_is_written(app):
         owner = conn.execute("SELECT user_id::text FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0]
         before = conn.execute("SELECT updated_at, streamer_slug FROM public.streamers WHERE id = %s",
                               (sid,)).fetchone()
+        before_path = conn.execute("SELECT custom_page_path FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0]
     r = app.put(f"{S}/authtest-name1/name", json={"name": "  New \t  Name  "}, headers=h)
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store", r.text
     assert r.json() == {"result": "applied", "name": "New Name", "changes_remaining": 2}
@@ -51,8 +52,13 @@ def test_the_owner_renames_and_an_audit_row_is_written(app):
     assert _audit(sid) == [("Auth Test", "New Name", owner, "owner")]
     with db() as conn:
         after = conn.execute("SELECT updated_at, streamer_slug FROM public.streamers WHERE id = %s", (sid,)).fetchone()
+        page_path = conn.execute("SELECT custom_page_path FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0]
     assert after[1] == before[1] and after[0] > before[0]  # the slug never changes; the page's updated_at moves
     assert app.get(f"{S}/{sid}/settings").json()["name"] == "New Name"
+    # T19-2: the creator's URL does not change: the page path is untouched and the public page answers at the same slug
+    assert page_path == before_path
+    public = app.get("/api/v1/public/streamers/authtest-name1")
+    assert public.status_code == 200 and public.json()["name"] == "New Name", public.text
 
     # the same name again: nothing written, no quota used
     r = app.put(f"{S}/{sid}/name", json={"name": "New Name"}, headers=h)
@@ -86,15 +92,34 @@ def test_an_admin_renames_and_counts_toward_the_limit(app):
     assert _audit(sid)[0][0:2] == ("Auth Test", "Admin Fixed") and _audit(sid)[0][3] == "admin"
 
 
+def test_owner_and_admin_changes_share_one_budget_of_three(app):
+    """T19-2 (owner 2026-12-03): "Maximum 3 changes per rolling 30 days, including administrator changes"."""
+    sid = make_streamer("authtest-name11", user_id=make_user("name11-owner" + DOMAIN))
+    owner_b = new_browser(app)
+    owner_h = csrf_headers(login(owner_b, "name11-owner" + DOMAIN))
+    admin_h = signed_in(app, "name11-boss" + DOMAIN, role="admin")
+    assert app.put(f"{S}/{sid}/name", json={"name": "By Admin 1"}, headers=admin_h).json()["changes_remaining"] == 2
+    assert owner_b.put(f"{S}/{sid}/name", json={"name": "By Owner"}, headers=owner_h).json()["changes_remaining"] == 1
+    assert app.put(f"{S}/{sid}/name", json={"name": "By Admin 2"}, headers=admin_h).json()["changes_remaining"] == 0
+    for client, h in ((owner_b, owner_h), (app, admin_h)):  # the window is used up for both
+        r = client.put(f"{S}/{sid}/name", json={"name": "One Too Many"}, headers=h)
+        assert r.status_code == 429, r.text
+    assert _name(sid) == "By Admin 2"
+    assert [a[3] for a in _audit(sid)] == ["admin", "owner", "admin"]
+
+
 def test_a_linked_account_and_a_stranger_are_refused(app):
     sid = make_streamer("authtest-name4", user_id=make_user("name4-owner" + DOMAIN))
     make_user("name4-linked" + DOMAIN, streamer_id=sid)
     make_user("name4-stranger" + DOMAIN)
-    for who, status in (("linked", 403), ("stranger", 403)):
+    for who, error in (("linked", "Only the creator's owner or an admin can change the display name"),
+                       ("stranger", "Forbidden")):
         b = new_browser(app)
         resp = login(b, f"name4-{who}" + DOMAIN)
         r = b.put(f"{S}/{sid}/name", json={"name": "Hijacked"}, headers=csrf_headers(resp))
-        assert r.status_code == status, (who, r.text)
+        assert r.status_code == 403 and r.json()["error"] == error, (who, r.text)
+        if who == "linked":  # T19-2: the exception to L7 is this route only; the linked account still has the dashboard
+            assert b.get(f"{S}/{sid}/settings").status_code == 200
     assert _name(sid) == "Auth Test" and _audit(sid) == []
 
 

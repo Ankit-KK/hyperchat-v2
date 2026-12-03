@@ -146,3 +146,24 @@ def test_an_enforcement_table_without_exactly_one_row_fails_and_leaves_nothing(s
     assert r.returncode == 1 and "public.kyc_enforcement must hold exactly one row" in r.stderr, r.stderr
     d = tmp_path / "backups"
     assert sets_in(d) == [] and not list(d.glob("*.dump")) and not list(d.glob(".partial-*"))
+
+
+def test_a_dump_blocked_by_a_table_lock_fails_within_the_lock_wait_and_leaves_no_set(schema_db, tmp_path):
+    """T27: a migration (or anything else) holding ACCESS EXCLUSIVE on a table makes pg_dump fail after the lock wait
+    instead of hanging the nightly backup; nothing is left behind; once the lock is gone the backup works (control)."""
+    import time
+
+    db, env, _ = schema_db("0019")
+    env = {**env, "HYPERCHAT_BACKUP_LOCK_WAIT": "1s"}
+    with psycopg.connect(host=PG_HOST, port=env["HYPERCHAT_BACKUP_PORT"], dbname=db, user=env["PGUSER"]) as holder:
+        holder.execute("LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE")  # held until the block ends (rollback)
+        started = time.monotonic()
+        r = run_script(env, timeout=120)
+        elapsed = time.monotonic() - started
+    assert r.returncode == 1 and "pg_dump failed" in r.stderr, r.stderr
+    assert elapsed < 60, elapsed  # the 1 s wait, not the 120 s timeout of run_script
+    backups = tmp_path / "backups"
+    assert not sets_in(backups) and not list(backups.glob(".partial-*"))
+    r = run_script(env, timeout=300)
+    assert r.returncode == 0, r.stderr
+    assert len(sets_in(backups)) == 1

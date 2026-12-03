@@ -140,9 +140,19 @@ morning (`docs/backup-recovery.md`), and `HYPERCHAT_SMOKE_R2` still off (the smo
 6. **Verify the creator** (section 5) before the next one. A batch is at most 10 creators per approved window on the
    first DEV run; the owner may widen it after the first window passes.
 
-The copy step itself is a script written in the O-4 PR (Python, boto3 through `R2Store` once `CREATOR_ASSET_KEY`
-exists, or an equivalent reviewed tool). It reads the CSV, never the database for writing, and prints the SQL of step 5
-for review instead of executing it.
+**Steps 1-3 and 5 are tooled (T17, 2026-12-02): `backend/scripts/legacy_asset_copy.py`.** It reads the inventory CSV
+and a LOCAL copy of the legacy files (`--source-dir`, the O-1 source), never a database and never a URL. Per cell it
+reports `planned`, `missing`, `o6_review` (outside D-M2c), `stop` (not an image, or the extension disagrees with the
+bytes; the whole creator is then `creator_stopped`), `bad_row` (a path leaving the source directory) or `not_legacy`.
+It writes a plan CSV (full values: outside the repository) and a SQL file for review: one transaction per creator, each
+UPDATE guarded on the old value and raising unless exactly one row changed (it is never executed by the tool). The
+default is a dry run; `--copy-to <dir>` stages the planned objects at their keys in a **local directory only** (a URL
+or bucket target such as `s3:`/`r2:`/`https:` is refused; an existing object with other bytes stops the run with
+nothing written). The tool has no R2, S3 or network code, so it cannot touch live storage. Fixture tests:
+`backend/tests/ops/test_legacy_asset_copy.py`.
+
+What stays for the O-4 PR: the upload of the staged objects to R2 (boto3 through `R2Store` once `CREATOR_ASSET_KEY`
+exists, with the V-2 check), and the `streamer_asset_migrations` migration (section 3) the reviewed SQL needs.
 
 ## 5. Verification
 
@@ -208,6 +218,6 @@ O-4 window.
 
 ## 9. What this PR does not do
 
-- No migration, no table, no change to `WRITABLE_KEY` or `R2Store`, no R2 write, no database write.
+- No migration, no table, no change to `WRITABLE_KEY` or `R2Store`, no R2 write, no database write (T17 adds the offline planning and local staging tool only; section 4).
 - No upload API, no branding endpoint: the creator onboarding plan (PDP v1.1) owns the upload design.
 - No fetch of any URL: the inventory reads the database only.

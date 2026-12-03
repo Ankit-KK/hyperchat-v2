@@ -220,6 +220,42 @@ grep -q "$CONTROL2" "$T/logs/site-error.log" \
 [ "$(grep -c '" 502 .* us=502 rt=' "$T/logs/site-access.log" || true)" -eq 3 ] \
     || { echo "FAIL the access log should record the 3 failures with their upstream status"; fail=1; }
 
+# Webhook rate limit (T22): the REAL DEV and production site files (upstream = the 200 stub) limit every provider
+# webhook route per IP: 10 r/s, burst 50, then a JSON 429. One keep-alive curl sends each burst, so the bucket
+# barely refills during it. Both sites share one bucket for all five routes, each site its own zone, and a
+# non-webhook path stays unlimited (control).
+{ logsite_checked api.quicktestspace.site.conf && logsite_checked api.hyperchat.space.conf; } > "$T/logtest-sites.conf" || exit 1
+ngx -t -q -c "$T/logtest.conf" && ngx -c "$T/logtest.conf"
+WEBHOOKS="razorpay stripe didit telegram discord"
+wh() {  # $1 = host, $2... = "<count>:<path>" -> per request "<body>" then "<status> <path>", one keep-alive connection
+    local host="$1" urls=() spec i; shift
+    for spec in "$@"; do for i in $(seq 1 "${spec%%:*}"); do urls+=("https://$host:$P443${spec#*:}"); done; done
+    curl -sk --resolve "$host:$P443:127.0.0.1" -X POST -H 'Content-Type: application/json' -d '{}' \
+        -w '\n%{http_code} %{url_effective}\n' "${urls[@]}" | sed "s#https://$host:$P443##"
+}
+codes() { grep -E '^[0-9]{3} /' || true; }  # the status lines of wh's output
+count() { grep -c "$1" || true; }
+for host in api.hyperchat.space api.quicktestspace.site; do
+    # 80 to one route, then 2 to each route: the bucket is empty by then, so every route must answer 429.
+    raw="$(wh "$host" 80:/api/v1/webhooks/razorpay $(for w in $WEBHOOKS; do echo "2:/api/v1/webhooks/$w"; done))"
+    out="$(codes <<<"$raw")"
+    ok=$(head -n 80 <<<"$out" | count '^200 '); limited=$(head -n 80 <<<"$out" | count '^429 ')
+    echo "$host webhooks: $ok x 200, $limited x 429 (80 back-to-back)"
+    { [ "$ok" -ge 51 ] && [ "$ok" -le 56 ] && [ "$limited" -ge 24 ]; } || { echo "FAIL $host webhook burst"; fail=1; }
+    for w in $WEBHOOKS; do
+        [ "$(tail -n 10 <<<"$out" | count "^429 /api/v1/webhooks/$w\$")" -eq 2 ] \
+            || { echo "FAIL $host /api/v1/webhooks/$w not limited"; fail=1; }
+    done
+    all429=$(count '^429 ' <<<"$out")  # every 429 carries the JSON body of @hyperchat_rate_limited
+    [ "$all429" -ge 34 ] && [ "$(count '^{"error":"Too many requests"}$' <<<"$raw")" -eq "$all429" ] \
+        || { echo "FAIL $host webhook 429 bodies"; fail=1; }
+    out="$(wh "$host" 10:/api/v1/auth/session | codes)"
+    [ "$(count '^429 ' <<<"$out")" -eq 0 ] && [ "$(count '^200 ' <<<"$out")" -eq 10 ] \
+        || { echo "FAIL $host: a non-webhook path was limited by the webhook zone"; fail=1; }
+done
+echo "webhook limit: all five routes limited on both sites, own zone per site, other paths untouched"
+ngx -c "$T/logtest.conf" -s quit 2>/dev/null || true; sleep 0.3
+
 ngx -c "$T/nginx.conf" -s quit 2>/dev/null || true; sleep 0.3
 if [ "$(host_state)" = "$HOST_BEFORE" ]; then echo "host nginx state ($(host_dirs | tr '\n' ' ')): unchanged"
 else echo "FAIL host nginx state changed:"; diff <(echo "$HOST_BEFORE") <(host_state) || true; fail=1; fi

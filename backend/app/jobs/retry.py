@@ -11,7 +11,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
+_REASON = re.compile(r"^[a-z0-9_]{1,64}\Z")
 
 
 def reason_code(value: str) -> str:

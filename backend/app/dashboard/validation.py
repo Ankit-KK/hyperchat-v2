@@ -237,7 +237,7 @@ def keyset_page(rows: list[dict], limit: int) -> tuple[list[dict], str | None, b
 TIMEZONE_NAME = "Asia/Kolkata"
 EXPORT_MAX_DAYS = 366
 EXPORT_MAX_ROWS = 10_000
-_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def ist_midnight(day: date) -> datetime:

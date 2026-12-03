@@ -1,0 +1,31 @@
+# CI secret scan (audit T25, .github/scripts/secret-scan.sh): gitleaks' default rules over the full git history,
+# plus two reviewed allow-lists for values that only LOOK like secrets. Each needs a path AND a line shape, so a real
+# key added to one of these files (or any other file) is still reported. Add to an allow-list only a synthetic test
+# value or a non-secret pin, never a real credential; a real one is rotated and then removed from history instead.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "PAY-15 verifier pins: md5 digests of function bodies keyed by function name (not secrets)"
+condition = "AND"
+paths = [
+    '''^backend/app/payments/verify\.py$''',
+    '''^backend/tests/payments/verify_head_snapshot_[0-9A-Z]+\.json$''',
+]
+regexTarget = "line"
+regexes = ['''^\s*"[a-z][a-z0-9_]*": "[0-9a-f]{32}"[,}]*$''']
+
+[[allowlists]]
+description = "Synthetic test credentials and ids, named one by one (test code only)"
+condition = "AND"
+paths = ['''^(backend|database)/tests/''', '''^tests/e2e/''']
+regexTarget = "secret"  # the reported value itself, exactly: another secret on the same line is still reported
+regexes = [
+    '''^(Invited|Second|Synthetic)-Pass-42$''',
+    '''^wrong-pass-123$''',
+    '''^wrong-secret-0123456789$''',
+    '''^whsec_test_0123456789$''',
+    '''^sentinel-secret-d5-0f3a9c$''',
+    '''^123456789012345678$''',
+]
