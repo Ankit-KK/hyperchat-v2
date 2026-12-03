@@ -45,6 +45,9 @@ RUN_AS="${HYPERCHAT_BACKUP_RUN_AS-postgres}"
 OWNER="${HYPERCHAT_BACKUP_OWNER:-root}"
 MAJOR="${CLUSTER%%/*}"
 BIN="${HYPERCHAT_BACKUP_PG_BIN:-/usr/lib/postgresql/$MAJOR/bin}"
+# T27: pg_dump waits at most this long for each table's shared lock, then fails (a migration or another ACCESS
+# EXCLUSIVE holder never leaves the nightly backup hanging). Fixed outside test; a failed dump leaves no set.
+LOCK_WAIT="${HYPERCHAT_BACKUP_LOCK_WAIT:-120s}"
 
 # ── fail closed on anything ambiguous ─────────────────────────────────────────────────────────────────────
 [[ "$DB" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || die "invalid database name"
@@ -52,6 +55,7 @@ BIN="${HYPERCHAT_BACKUP_PG_BIN:-/usr/lib/postgresql/$MAJOR/bin}"
 [[ "$CLUSTER" =~ ^[0-9]{2}/[a-z0-9_-]+$ ]] || die "invalid cluster (want <major>/<name>)"
 [[ "$KEEP_DAYS" =~ ^[0-9]+$ ]] && (( KEEP_DAYS >= 1 )) || die "KEEP_DAYS must be >= 1"
 [[ "$KEEP_MIN" =~ ^[0-9]+$ ]] && (( KEEP_MIN >= 1 )) || die "KEEP_MIN must be >= 1"
+[[ "$LOCK_WAIT" =~ ^[1-9][0-9]{0,5}(ms|s)$ ]] || die "LOCK_WAIT must be <n>ms or <n>s"
 [[ "$DIR" == /* && "$DIR" != / && "$DIR" != *"/./"* && "$DIR" != *"/../"* && "$DIR" != *"/.." && "$DIR" != *"//"* ]] \
   || die "backup directory must be an absolute, normalised path"
 [[ -z "$WITNESS" || "$WITNESS" == /* ]] || die "witness path must be absolute"
@@ -64,8 +68,9 @@ case "$ENV_NAME" in  # an environment backs up its own database into its own dir
         [[ "$DIR" != /var/backups* && "$DIR" != /var/lib/hyperchat* ]] || die "test never writes under /var/backups"
         [[ -z "$WITNESS" || "$WITNESS" != /var/lib/hyperchat-kyc/* ]] || die "test never reads a real witness" ;;
 esac
-[[ "$ENV_NAME" == test || ( "$OWNER" == root && "$HOST" == /var/run/postgresql && "$RUN_AS" == postgres ) ]] \
-  || die "owner, host and run-as are fixed outside test"
+[[ "$ENV_NAME" == test || ( "$OWNER" == root && "$HOST" == /var/run/postgresql && "$RUN_AS" == postgres
+                           && "$LOCK_WAIT" == 120s ) ]] \
+  || die "owner, host, run-as and the lock wait are fixed outside test"
 for tool in pg_dump pg_restore psql; do [[ -x "$BIN/$tool" ]] || die "$BIN/$tool not found"; done
 
 # The PostgreSQL tools run as the cluster's own superuser (peer auth) through runuser, never sudo: the backup units set
@@ -126,7 +131,8 @@ if table_exists alembic_version; then ALEMBIC="$(one_row alembic_version "SELECT
 if table_exists kyc_enforcement; then KYC="$(one_row kyc_enforcement "SELECT state || ' ' || generation FROM public.kyc_enforcement")" || exit 1; fi
 if table_exists stepup_enforcement; then STEPUP="$(one_row stepup_enforcement "SELECT state FROM public.stepup_enforcement")" || exit 1; fi
 
-run_pg "$BIN/pg_dump" -h "$HOST" -p "$PORT" -Fc -Z 9 "$DB" > "$WORK/$BASE.dump" || fail "pg_dump failed"
+run_pg "$BIN/pg_dump" -h "$HOST" -p "$PORT" --lock-wait-timeout="$LOCK_WAIT" -Fc -Z 9 "$DB" > "$WORK/$BASE.dump" \
+  || fail "pg_dump failed (a table lock not granted within $LOCK_WAIT ends here too)"
 ENTRIES="$("$BIN/pg_restore" -l "$WORK/$BASE.dump" | grep -vc '^;')" || fail "pg_restore cannot read the new archive"
 (( ENTRIES > 0 )) || fail "the archive has no entries"
 DUMP_SHA="$(sha256sum "$WORK/$BASE.dump" | cut -d' ' -f1)"

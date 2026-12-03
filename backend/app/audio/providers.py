@@ -24,9 +24,9 @@ MAX_AUDIO_BYTES = 5 * 1024 * 1024
 MAX_AUDIO_SECONDS = 60.0
 MAX_TRANSCRIPT_CHARS = 5000
 RETRY_AFTER_CAP = 60.0
-_EL_VOICE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_MINIMAX_VOICE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
-_HEX = re.compile(r"^(?:[0-9a-fA-F]{2})+$")
+_EL_VOICE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
+_MINIMAX_VOICE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}\Z")
+_HEX = re.compile(r"^(?:[0-9a-fA-F]{2})+\Z")
 
 
 class SpeechProvider(Protocol):

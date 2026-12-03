@@ -152,10 +152,13 @@ whole patch. PostgreSQL compares the new values with the stored ones under a row
 patch writes nothing (`updated_at` is untouched). Changes are logged as
 `streamer_settings_updated` (user id, creator id, changed field names).
 
-**D-M8 display name (T19; owner decision D-M2a, 2026-10-29).** `PUT …/name` `{"name": "..."}` renames the creator;
-the slug never changes (an unknown field such as `slug` is 422). Only the **owner or an admin** may do it: a linked
-account is refused 403 `owner_only` (D-M2a names the owner and admins; D19's full linked power excludes acts a row
-names as owner-only). Rules, in order:
+**D-M8 display name (T19; owner decisions D-M2a, 2026-10-29, and T19-2, 2026-12-03).** `PUT …/name` `{"name": "..."}`
+renames the creator; the slug and the creator's URL never change (an unknown field such as `slug` is 422). Only the
+**owner or an admin** may do it. A linked account is refused 403 `owner_only`. This is an explicit exception to L7
+(D19, linked accounts keep the owner's full power). The owner decided it on 2026-12-03 (T19-2): "Creator owners and
+HyperChat administrators can change the creator's display name. Linked accounts cannot change the display name.
+Maximum 3 changes per rolling 30 days, including administrator changes. Display-name changes must not affect the
+creator's slug or URL. Preserve moderation, validation and audit logging." Rules, in order:
 - **Validation (422):** whitespace runs collapse to one space and the ends are trimmed (as admin creation); then 1-100
   characters, with no control, format (zero-width, bidi override), private-use, surrogate or unassigned character.
 - **Moderation (400 `name_rejected`):** the name is screened by the checkout donor-text engine

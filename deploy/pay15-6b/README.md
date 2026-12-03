@@ -15,7 +15,9 @@ and it runs on the DEV host only, started from a reviewed wrapper file, never an
 
 **The verifier's findings are checked exactly** (R2 and S2, `findings_check.py`). The packet's `release.env` names them:
 - `EXPECTED_FINDINGS`: one `invariant|class|entity_kind|entity_id` per line (for DEV pre-A5c: the I10 baseline and the
-  I13 Gate T refund donation).
+  I13 Gate T refund donation). Only findings of rank >= 1 are compared (T09): rank-0 `processed` records, one per
+  evaluated V2 donation, are printed as INFO (count, and those not listed) and never fail a gate. The rank is the
+  verifier's own `rank` field; a report without it is refused (exit 2).
 - `KNOWN_ORPHANS`: the ids of deleted creators whose append-only credit history remains (earlier DEV smoke runs).
   Their Erratum-1 `excluded_bucket_net_credit` findings are allowed.
 - S also allows them for creators whose whole credit history was written during its own smoke run: the smoke deletes

@@ -29,7 +29,7 @@ from app.storage.r2 import (GENERATED_KEY, LEGACY_TTS_KEY, MAX_LISTED_UPLOADS, U
                             build_object_store)
 
 UPLOAD_RETENTION = timedelta(hours=24)
-_KEY_TIME = re.compile(r"_(\d{13})_[0-9a-f]{32}\.[a-z]+$")
+_KEY_TIME = re.compile(r"_([0-9]{13})_[0-9a-f]{32}\.[a-z]+\Z")
 # The key at the end of a stored donation URL (optional query/fragment), whatever the host.
 _REFERENCED = """
     SELECT k FROM unnest(%s::text[]) AS k

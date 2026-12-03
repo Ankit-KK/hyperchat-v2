@@ -7539,10 +7539,10 @@
   }
  },
  "heads": {
-  "0063": "5dc00dc9efb21dfe4b7dc745ccf7c16422952eaf2de8f9833d7c4c2dfa8bc662"
+  "0063": "0d1aa3364cb83377e6dcff9d4278ddd0de68a02e93ede5c1083b53dac00e8c9a"
  },
  "snapshots": {
-  "5dc00dc9efb21dfe4b7dc745ccf7c16422952eaf2de8f9833d7c4c2dfa8bc662": {
+  "0d1aa3364cb83377e6dcff9d4278ddd0de68a02e93ede5c1083b53dac00e8c9a": {
    "column_acl": [
     [
      "donations",
@@ -8466,7 +8466,7 @@
     "payment_launch_readiness": "635a411292d7a5cb68de8b4ddde4a99f",
     "payment_monitor_alert": "de88116266e0b32279970f8a00118dfe",
     "payment_monitor_heartbeat": "dd70b2098ce65fce2adfd85ebbd22e78",
-    "payment_recover_captured": "21843971b091d74b2c8ed0d79f8b3da7",
+    "payment_recover_captured": "c0e60ef5751916406bacd8a85ca7af2c",
     "payment_webhook_secrets_audit": "7fc398d569f81166a1ac4a5cf3152b63",
     "razorpay_integrity_parse": "ed630ac38aaec84517bb2abc05379a47",
     "razorpay_webhook_receive": "65f7731225e6eddd8c432bd9a7d1679b",
@@ -10856,5 +10856,5 @@
    }
   }
  },
- "verifier_version": "6a-2.15"
+ "verifier_version": "6a-2.16"
 }

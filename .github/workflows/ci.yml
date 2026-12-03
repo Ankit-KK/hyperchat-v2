@@ -121,6 +121,20 @@ jobs:
         working-directory: frontend
         run: corepack enable && pnpm audit --audit-level high
 
+  secret-scan:
+    # Audit T25. gitleaks (pinned release, checksum-verified; .github/scripts/secret-scan.sh) over every commit
+    # reachable from the checked-out commit, with .gitleaks.toml (default rules + reviewed allow-lists for test
+    # fixtures and verifier digests). Any finding fails the job; a planted-token control runs first.
+    name: Secret scan (gitleaks, full history)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the whole history, not only the tip
+      - name: gitleaks over the full history
+        run: bash .github/scripts/secret-scan.sh
+
   deploy-config:
     name: Deployment configuration (nginx syntax + rate limits)
     runs-on: ubuntu-24.04
@@ -190,6 +204,7 @@ jobs:
       HYPERCHAT_TEST_ROLE_DB: hyperchat_ci:5432
       HYPERCHAT_TEST_AUTH_DB: hyperchat_ci:5432
       HYPERCHAT_TEST_VERIFY_ADMIN: host=localhost port=5432 user=postgres dbname=postgres  # 6a-2 per-test template copies
+      HYPERCHAT_TEST_PG_BIN: /usr/lib/postgresql/15/bin  # backup / restore tools matching the server (pgdg-install.sh)
     steps:
       - uses: actions/checkout@v4
       - name: Scope (database, roles, auth, KYC, step-up or CI changes)
@@ -212,6 +227,9 @@ jobs:
           cache-dependency-path: backend/requirements*.txt
       - if: steps.scope.outputs.run == 'true'
         run: pip install -r backend/requirements-dev.txt
+      - name: PostgreSQL 15 client and server binaries for the backup / restore tests (PGDG, signed; no cluster)
+        if: steps.scope.outputs.run == 'true'
+        run: sudo bash .github/scripts/pgdg-install.sh 15
       - name: Create roles and the test database, migrate to head
         if: steps.scope.outputs.run == 'true'
         run: bash .github/scripts/setup-test-db.sh hyperchat_ci python
@@ -229,7 +247,12 @@ jobs:
       - name: Backend permission suites (auth, KYC, step-up, admin, alerts, backup, every payments and integrity suite but the verifier above, suspended-creator and failed-playback OBS checks, moderation)
         if: steps.scope.outputs.run == 'true'
         working-directory: backend
-        run: python -m pytest -q tests/auth tests/kyc tests/stepup tests/admin tests/onboarding tests/alerts tests/backup tests/payments --ignore=tests/payments/test_verify_db.py tests/obs/test_suspended_creator_access_db.py tests/obs/test_player_failed_playback_db.py tests/dashboard/test_moderation_api.py tests/test_launch_hardening_0054_db.py tests/realtime/test_realtime_db.py tests/jobs/test_jobs_db.py
+        run: python -m pytest -q tests/auth tests/kyc tests/stepup tests/admin tests/onboarding tests/alerts tests/backup tests/payments --ignore=tests/payments/test_verify_db.py tests/obs/test_suspended_creator_access_db.py tests/obs/test_player_failed_playback_db.py tests/dashboard/test_moderation_api.py tests/test_launch_hardening_0054_db.py tests/realtime/test_realtime_db.py tests/jobs/test_jobs_db.py --junitxml=junit.xml
+      - name: Skip guard (a backup / restore test skipped for missing PostgreSQL 15 tools, or a database test for a missing
+          database, fails the job)
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
+        working-directory: backend
+        run: python tests/ci_guard.py junit.xml
 
   integration:
     name: Database + integration tests (PostgreSQL 17)
@@ -258,6 +281,7 @@ jobs:
       HYPERCHAT_TEST_ROLE_DB: hyperchat_ci:5432
       HYPERCHAT_TEST_AUTH_DB: hyperchat_ci:5432
       HYPERCHAT_TEST_VERIFY_ADMIN: host=localhost port=5432 user=postgres dbname=postgres  # 6a-2 per-test template copies
+      HYPERCHAT_TEST_PG_BIN: /usr/lib/postgresql/17/bin  # backup / restore tools matching the server (pgdg-install.sh)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -266,6 +290,8 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - run: pip install -r backend/requirements-dev.txt
+      - name: PostgreSQL 17 client and server binaries for the backup / restore tests (PGDG, signed; no cluster)
+        run: sudo bash .github/scripts/pgdg-install.sh 17
       - name: Create roles and the test database, migrate to head
         run: bash .github/scripts/setup-test-db.sh hyperchat_ci python
       - name: Database tests (migration round trip, role privileges, ETL mapping)

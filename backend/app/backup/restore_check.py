@@ -49,38 +49,64 @@ REPO = Path(__file__).resolve().parents[3]
 LIVE_SOCKET_DIRS = ("/var/run/postgresql", "/run/postgresql")
 LIVE_DATABASES = {"hyperchat", "hyperchat_dev", "hyperchat_restore_test", "postgres", "template0", "template1"}
 RUNTIME_ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_readonly",
-                 "hyperchat_stepup")
-# Owner / operator-only functions no runtime role may execute (checked when present in the restored schema).
-OWNER_ONLY_FUNCTIONS = ("public.stepup_enforcement_draft(text, text)",
-                        "public.stepup_approve_credential(text, text, text, text)",
-                        "public.stepup_revoke_credential(text, text, text, text)",
-                        "public.stepup_recover_admin(text, text, text)",
-                        "public.admin_link_google_identity(text, text, text, text, text, jsonb)",
-                        "public.stepup_claim(uuid, uuid, text, text, text, text)",
-                        "public.stepup_authorize(text, text, jsonb, text)",
-                        "public.donations_credit_backfill()",
-                        # PAY-15 6a (0034): the accounting operator functions (the API keeps only apply and the lock)
-                        "public.payment_evidence_fp(uuid)",
-                        "public.donation_accounting_core(uuid, bigint, text, text[], text[], text, bigint)",
-                        "public.payment_accounting_set_state(text, text, text, text, text)",
-                        "public.payment_accounting_open_run(text, text, text, text, jsonb)",
-                        "public.payment_accounting_reconcile(uuid, bigint, text, text[], text[], bigint)",
-                        "public.payment_accounting_keep(uuid, bigint)",
-                        "public.payment_accounting_apply_evaluation(uuid, bigint, text[], text[], bigint)",
-                        "public.payment_accounting_revert(uuid, bigint)")
-# Tables whose writes belong to one dedicated role or the owner only.
-NO_RUNTIME_WRITES = ("stepup_grants", "stepup_events", "stepup_enforcement", "webauthn_credentials",
-                     "kyc_enforcement", "kyc_enforcement_events", "streamer_donator_totals", "donation_credit_events",
-                     "donation_reversals", "payment_accounting_state", "payment_accounting_events",
-                     "payment_accounting_runs", "donation_accounting_evaluations")
-# A table that existed BEFORE the migration that took the runtime roles' writes away: below that revision those writes
-# are legitimate, so an older set is not a leak (FU-3: 0029 sets on DEV were reported as leaking streamer_donator_totals)
-NO_RUNTIME_WRITES_FROM = {"streamer_donator_totals": "0031"}
+                 "hyperchat_stepup", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery")
+# T26: what each runtime role may do on every public function and table (per privilege) that existed at any revision
+# up to PROTECTED_THROUGH, and the revision from which that holds (an older set legitimately
+# shows a wider grant: FU-3). Generated from a clean step-by-step migration (tests/backup/protected_objects_gen.py),
+# never from the database being checked. An object the file does not know, or a set newer than PROTECTED_THROUGH, fails
+# the check (unknown_objects); a listed object absent from an older set is simply not there.
+PROTECTED_OBJECTS = Path(__file__).with_name("protected_objects.json")
+PROTECTED_THROUGH = "0063"
+TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
 
 
-def no_runtime_writes(version: str) -> tuple[str, ...]:
-    """The NO_RUNTIME_WRITES tables that apply to a database at Alembic `version` (4-digit revisions compare as text)."""
-    return tuple(t for t in NO_RUNTIME_WRITES if version >= NO_RUNTIME_WRITES_FROM.get(t, ""))
+def protected_objects() -> dict:
+    spec = json.loads(PROTECTED_OBJECTS.read_text(encoding="utf-8"))
+    if spec.get("through") != PROTECTED_THROUGH:
+        raise CheckError("protected_objects_out_of_date")
+    return spec
+
+
+def privilege_leaks(conn: psycopg.Connection, version: str, roles: set[str]) -> list[str]:
+    """'<role> <PRIVILEGE> <object>' for every privilege a present runtime role holds beyond the expectation."""
+    spec = protected_objects()
+    functions = {sig: set(e["roles"]) for sig, e in spec["functions"].items() if version >= e["from"]}
+    tables = {(t, p): set(e["roles"]) for t, privs in spec["tables"].items() for p, e in privs.items()
+              if version >= e["from"]}
+    conn.execute("SET search_path = ''")  # regprocedure text is schema-qualified, as in the file
+    try:
+        held = [(r, "EXECUTE", sig) for sig, r in conn.execute("""
+                    SELECT p.oid::regprocedure::text, r.rolname FROM pg_catalog.pg_proc p CROSS JOIN pg_catalog.pg_roles r
+                    WHERE p.pronamespace = 'public'::regnamespace AND r.rolname = ANY(%s)
+                      AND has_function_privilege(r.oid, p.oid, 'EXECUTE')""", (sorted(roles),))
+                if sig in functions and r not in functions[sig]]
+        held += [(r, p, t) for t, p, r in conn.execute("""
+                    SELECT c.relname, v.priv, r.rolname FROM pg_catalog.pg_class c CROSS JOIN pg_catalog.pg_roles r
+                    CROSS JOIN unnest(%s::text[]) v(priv)
+                    WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND r.rolname = ANY(%s)
+                      AND has_table_privilege(r.oid, c.oid, v.priv)""", (list(TABLE_PRIVILEGES), sorted(roles)))
+                 if (t, p) in tables and r not in tables[(t, p)]]
+    finally:
+        conn.execute("RESET search_path")
+    return sorted(f"{r} {p} {o}" for r, p, o in held)
+
+
+def unknown_objects(conn: psycopg.Connection) -> list[str]:
+    """Every public function or table of the restored database that protected_objects.json does not know: a newer
+    migration's object, or one never revoked from PUBLIC, would otherwise pass unchecked. Never silently ignored."""
+    spec = protected_objects()
+    conn.execute("SET search_path = ''")
+    try:
+        functions = [r[0] for r in conn.execute("""
+            SELECT p.oid::regprocedure::text FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+              AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')""")]
+        tables = [r[0] for r in conn.execute("""
+            SELECT c.relname FROM pg_catalog.pg_class c
+            WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')""")]
+    finally:
+        conn.execute("RESET search_path")
+    return sorted([f"function {f}" for f in functions if f not in spec["functions"]]
+                  + [f"table {t}" for t in tables if t not in spec["tables"]])
 
 
 class CheckError(Exception):
@@ -88,7 +114,7 @@ class CheckError(Exception):
 
 
 def _major(text: str) -> int:
-    match = re.search(r"(\d+)(?:\.\d+)?", text)
+    match = re.search(r"([0-9]+)(?:\.[0-9]+)?", text)
     if not match:
         raise CheckError("unknown_version")
     return int(match.group(1))
@@ -189,17 +215,14 @@ def invariants(conn: psycopg.Connection, bset: BackupSet, head: str | None) -> d
                              FROM pg_trigger WHERE NOT tgisinternal AND tgname ~ '^aa[abc]_'""").fetchone()
     out["guard_triggers_enabled"], out["guard_triggers_disabled"] = guards
     roles = {r[0] for r in conn.execute("SELECT rolname FROM pg_roles WHERE rolname = ANY(%s)", (list(RUNTIME_ROLES),))}
-    leaks = []
-    for fn in OWNER_ONLY_FUNCTIONS:
-        if q("SELECT to_regprocedure(%s) IS NOT NULL", fn):
-            leaks += [f"{role} EXECUTE {fn}" for role in sorted(roles)
-                      if q("SELECT has_function_privilege(%s, %s, 'EXECUTE')", role, fn)]
-    for table in no_runtime_writes(version):
-        if q("SELECT to_regclass(%s) IS NOT NULL", f"public.{table}"):
-            leaks += [f"{role} {priv} {table}" for role in sorted(roles) for priv in ("UPDATE", "DELETE", "TRUNCATE")
-                      if q("SELECT has_table_privilege(%s, %s, %s)", role, f"public.{table}", priv)]
+    leaks = privilege_leaks(conn, version, roles)
     out["runtime_role_privilege_leaks"] = leaks
     out["runtime_roles_present"] = sorted(roles)
+    out["runtime_roles_missing"] = sorted(set(RUNTIME_ROLES) - roles)  # their privileges could not be checked
+    # A set newer than the expectations, or an object they do not know, cannot be judged: fail, never pass silently.
+    out["protected_objects_through"] = PROTECTED_THROUGH
+    out["protected_objects_cover_the_set"] = version <= PROTECTED_THROUGH
+    out["unknown_objects"] = unknown_objects(conn)
     if q("SELECT to_regclass('public.stepup_enforcement') IS NOT NULL"):
         out["stepup_enforcement"] = q("SELECT state FROM public.stepup_enforcement")
         recorded_stepup = bset.manifest.get("stepup_enforcement") or None
@@ -215,7 +238,8 @@ def invariants(conn: psycopg.Connection, bset: BackupSet, head: str | None) -> d
                          for t in ("users", "streamers", "donations") if q("SELECT to_regclass(%s)", f"public.{t}")}
     out["ok"] = (out["alembic_matches_manifest"] and out["alembic_matches_expected_head"]
                  and out["objects_not_owned_by_hyperchat_owner"] == 0 and out["public_table_privileges"] == 0
-                 and out["guard_triggers_disabled"] == 0 and not leaks
+                 and out["guard_triggers_disabled"] == 0 and not leaks and not out["runtime_roles_missing"]
+                 and out["protected_objects_cover_the_set"] and not out["unknown_objects"]
                  and out.get("kyc_generation_not_behind_manifest", True) and out.get("stepup_matches_manifest", True)
                  and out.get("stepup_enforcement", "draft") in ("draft", "active"))
     return out

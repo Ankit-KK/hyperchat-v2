@@ -41,7 +41,7 @@ def found(cat, head, version=170000, admins=frozenset()) -> list:
 # ── item 1: the snapshot ──────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_snapshot_was_generated_before_6a_2_11_and_covers_heads_0034_to_0051():
-    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-2.15"
+    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-2.16"
     assert list(FIXTURE["heads"]) == SNAPSHOT_HEADS == list(FIXTURE["behaviour_heads"])
     assert set(FIXTURE["heads"]) <= set(verify.EXPECTED_HEADS)  # a later head is simply not covered
 
@@ -325,6 +325,24 @@ def test_0059_drops_the_runtime_delete_and_adds_only_the_order_claim_guard():
             "triggers": {t: v for t, v in snap["triggers"].items() if t != f"donations.{g}"}}
     assert rest == before  # nothing else moved
     assert found(at("0059"), "0059") == []
+
+
+FIXTURE_0060 = json.loads((Path(__file__).with_name("verify_head_snapshot_0060.json")).read_text(encoding="utf-8"))
+
+
+def test_0060_re_pins_only_the_recovery_definer():
+    """Head 0060 (T37): payment_recover_captured is re-pinned (its follow-ups through realtime_emit / job_enqueue);
+    every other expectation is 0059's exactly; pinned by the 0060 fixture."""
+    snap = snapshot.canonical(after_fields("0060"))
+    assert list(FIXTURE_0060["heads"]) == ["0060"] and snapshot.digest(snap) == FIXTURE_0060["heads"]["0060"]
+    assert snap == FIXTURE_0060["snapshots"][FIXTURE_0060["heads"]["0060"]]
+    assert snapshot.behaviour(i10_problems, snap, "0060") == FIXTURE_0060["behaviours"][
+        FIXTURE_0060["behaviour_heads"]["0060"]]
+    before, d = snapshot.canonical(after_fields("0059")), verify.HEAD_DELTAS["0060"]
+    n = "payment_recover_captured"
+    assert snap["pins"][n] == d["pins"][n] != before["pins"][n]
+    assert {**snap, "pins": {**snap["pins"], n: before["pins"][n]}} == before  # nothing else moved
+    assert found(at("0060"), "0060") == []
 
 
 FIXTURE_0062 = json.loads((Path(__file__).with_name("verify_head_snapshot_0062.json")).read_text(encoding="utf-8"))
@@ -1081,12 +1099,12 @@ FIXTURE_0061 = json.loads((Path(__file__).with_name("verify_head_snapshot_0061.j
 
 
 def test_0061_registers_no_payment_delta_and_is_pinned():
-    """Head 0061 (T19 display-name audit table): no payment-object delta, so every I10 expectation is 0059's exactly;
+    """Head 0061 (T19 display-name audit table): no payment-object delta, so every I10 expectation is 0060's exactly;
     pinned by the 0061 fixture (generated from this verifier)."""
     snap = snapshot.canonical(after_fields("0061"))
     assert list(FIXTURE_0061["heads"]) == ["0061"] and snapshot.digest(snap) == FIXTURE_0061["heads"]["0061"]
     assert snap == FIXTURE_0061["snapshots"][FIXTURE_0061["heads"]["0061"]]
     assert snapshot.behaviour(i10_problems, snap, "0061") == FIXTURE_0061["behaviours"][
         FIXTURE_0061["behaviour_heads"]["0061"]]
-    assert snap == snapshot.canonical(after_fields("0059"))
+    assert snap == snapshot.canonical(after_fields("0060"))
     assert found(at("0061"), "0061") == []

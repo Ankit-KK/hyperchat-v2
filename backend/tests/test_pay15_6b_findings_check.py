@@ -16,11 +16,12 @@ NEW = "11111111-2222-3333-4444-555555555555"
 EXPECTED = Counter(["I10|structural|baseline|i10", "I13|awaiting_reconciliation|donation|25fb78ef"])
 
 
-def f(inv, cls, kind, eid):
-    return {"invariant": inv, "class": cls, "entity_kind": kind, "entity_id": eid, "detail": {}}
+def f(inv, cls, kind, eid, rank=1):  # the fields Finding.as_dict emits, severity and rank included (T09)
+    return {"invariant": inv, "class": cls, "entity_kind": kind, "entity_id": eid, "detail": {},
+            "severity": ("processed", "attention", "violation")[rank], "rank": rank}
 
 
-BASE = [f("I10", "structural", "baseline", "i10"), f("I13", "awaiting_reconciliation", "donation", "25fb78ef")]
+BASE = [f("I10", "structural", "baseline", "i10", 2),f("I13", "awaiting_reconciliation", "donation", "25fb78ef")]
 
 
 def orphan(sid):
@@ -71,3 +72,65 @@ def test_the_command_line(tmp_path):
     assert fc.main(args + window + ["--since", "100", "--until", "120"]) == 0
     assert fc.main(args + window) == 2  # files without the window
     assert fc.main([str(tmp_path / "missing.json"), str(tmp_path / "e.txt")]) == 2
+
+
+# ── T09: only rank >= 1 is compared; rank-0 records are INFO; no rank = refused ──────────────────────────────────────
+
+def processed(eid):
+    return f("I13", "processed", "donation", eid, 0)
+
+
+def test_a_new_rank_0_record_never_fails_and_is_listed_as_info():
+    findings = BASE + [processed("dec9cf65"), processed("aaaa0001")]
+    assert fc.check(findings, EXPECTED, []) == []
+    assert fc.records(findings, EXPECTED) == (2, ["I13|processed|donation|aaaa0001", "I13|processed|donation|dec9cf65"])
+
+
+def test_an_expected_line_that_is_a_rank_0_record_now_is_set_aside():
+    expected = EXPECTED + Counter(["I13|processed|donation|25fb78ef"])  # a baseline listing a record
+    assert fc.check(BASE + [processed("25fb78ef")], expected, []) == []
+    assert fc.records(BASE + [processed("25fb78ef")], expected) == (1, [])
+
+
+def test_a_new_or_removed_rank_1_or_2_finding_still_fails():
+    assert fc.check(BASE + [processed("x"), f("I16", "evidence_attribution", "donation", "d1", 1)], EXPECTED, []) == [
+        "unexpected finding I16|evidence_attribution|donation|d1"]
+    assert fc.check(BASE + [f("I6", "structural", "history", "9", 2)], EXPECTED, []) == [
+        "unexpected finding I6|structural|history|9"]
+    assert fc.check(BASE[1:] + [processed("x")], EXPECTED, []) == ["expected finding missing I10|structural|baseline|i10"]
+
+
+def test_a_finding_without_the_verifiers_rank_is_refused(tmp_path):
+    bare = {k: v for k, v in BASE[0].items() if k not in ("rank", "severity")}  # today's as_dict shape
+    for bad in (bare, {**BASE[0], "rank": None}, {**BASE[0], "rank": "1"}, {**BASE[0], "rank": 3},
+                {**BASE[0], "rank": True}, {**BASE[0], "severity": ""}):
+        try:
+            fc.check([bad], EXPECTED, [])
+            raise AssertionError(f"accepted {bad}")
+        except ValueError:
+            pass
+    (tmp_path / "v.json").write_text(json.dumps({"findings": [bare, BASE[1]]}))
+    (tmp_path / "e.txt").write_text("\n".join(EXPECTED) + "\n")
+    assert fc.main([str(tmp_path / "v.json"), str(tmp_path / "e.txt")]) == 2  # refused, never compared
+
+
+def test_the_command_line_prints_the_rank_0_records(tmp_path, capsys):
+    (tmp_path / "v.json").write_text(json.dumps({"findings": BASE + [processed("dec9cf65")]}))
+    (tmp_path / "e.txt").write_text("\n".join(EXPECTED) + "\n")
+    assert fc.main([str(tmp_path / "v.json"), str(tmp_path / "e.txt")]) == 0
+    out = capsys.readouterr().out
+    assert "INFO rank-0 records (not compared): 1; not in the expected file: 1" in out
+    assert "INFO I13|processed|donation|dec9cf65" in out
+
+
+def test_the_real_verifier_findings_carry_the_rank_this_script_reads():
+    """Contract with app.payments.verify (6a-2.16): every class's as_dict has the verifier's own rank and severity."""
+    from app.payments import verify
+
+    for cls, severity in verify.SEVERITY.items():
+        d = verify.Finding("I1", cls, "donation", "x").as_dict()
+        assert (d["severity"], fc.rank(d)) == (severity, verify.RANK[severity])
+    real = [verify.Finding(*k.split("|")).as_dict() for k in EXPECTED.elements()]
+    assert fc.check(real, EXPECTED, []) == []
+    extra = verify.Finding("I6", "structural", "history", "9").as_dict()
+    assert fc.check(real + [extra], EXPECTED, []) == ["unexpected finding I6|structural|history|9"]

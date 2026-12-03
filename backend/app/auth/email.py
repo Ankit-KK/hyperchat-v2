@@ -33,7 +33,7 @@ SUBJECTS = {"reset-password": "Reset your HyperChat password", "invite": "You're
 TEMPLATE_CATEGORY = {"reset-password": "authentication", "invite": "onboarding", "verify-email": "authentication",
                      "confirm-application": "onboarding", "agency-owner-invite": "onboarding"}
 assert TEMPLATE_CATEGORY.keys() == SUBJECTS.keys() and set(TEMPLATE_CATEGORY.values()) <= EMAIL_DEV_DOMAINS.keys()
-_MESSAGE_ID = re.compile(r"^[A-Za-z0-9._-]{1,100}$")  # Resend ids are UUIDs; anything else is not logged
+_MESSAGE_ID = re.compile(r"^[A-Za-z0-9._-]{1,100}\Z")  # Resend ids are UUIDs; anything else is not logged
 
 
 @dataclass(frozen=True)
