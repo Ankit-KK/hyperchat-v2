@@ -1604,6 +1604,23 @@ HEAD_DELTAS = {
                                               "plpgsql", _SPT_ONLY)},
         pins={"system_alert_record": "f3a5ac94b82b570851dd8cfc1955d573"},  # md5(prosrc) of the rendered body
     ),
+    "0066": _delta(
+        "Strix finding (owner go 2026-12-03): razorpay_webhook_receive is re-created (CREATE OR REPLACE, new pin) "
+        "from 0057's body with one branch added: a refund or dispute whose signed order is not the locked donation's "
+        "provider_order_id is recorded as order_mismatch and files no payment_integrity_events row. "
+        "order_lookup_insert_guard (BEFORE INSERT on order_lookup, runtime-only) refuses a row whose donation does not "
+        "hold its order. order_lookup's ACL is unchanged; owner, search path and ACL of the receive definer too.",
+        functions={"razorpay_webhook_receive": _fn("p_raw bytea, p_signature text, p_header_event_id text, "
+                                                   "p_received_at timestamp with time zone, p_moderation jsonb",
+                                                   "jsonb", "plpgsql", _SPT_ONLY),
+                   "order_lookup_insert_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        # md5(prosrc) of the rendered bodies
+        pins={"razorpay_webhook_receive": "8bbc7c0e2ded87f1793a7aea7b6327e3",
+              "order_lookup_insert_guard": "0375b55a8d2b3b7e1d97193e06ec78d6"},
+        fn_acls={"order_lookup_insert_guard": frozenset()},
+        triggers={("order_lookup", "order_lookup_insert_guard"):
+                  ("order_lookup_insert_guard", "BEFORE", "ROW", frozenset({"INSERT"}))},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
