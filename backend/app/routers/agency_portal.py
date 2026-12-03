@@ -163,11 +163,11 @@ async def _issue(request: Request, agency_id: str, actor_id: str, token_hash: st
         raise AuthError(status, message, str(refused)) from None
 
 
-async def _withdraw(request: Request, invite_id: str) -> None:
+async def _withdraw(request: Request, invite_id: str, actor_id: str) -> None:
     """A link whose delivery is unknown is revoked (as app.auth.service does for account invitations)."""
     try:
         async with request.app.state.db.connection() as conn, conn.cursor() as cur:
-            await cur.execute("SELECT public.agency_owner_invite_withdraw(%s)", (invite_id,))
+            await cur.execute("SELECT public.agency_owner_invite_withdraw(%s, %s)", (invite_id, actor_id))
     except psycopg.Error as exc:
         security_event("agency_owner_invite_withdraw_failed", level=40, reason=type(exc).__name__,
                        invite_id=invite_id)
@@ -192,7 +192,7 @@ async def invite_agency_owner(agency_id: str, request: Request, current: Current
     except Exception as exc:  # noqa: BLE001 - the class only, never the address or link
         security_event("agency_owner_invite_delivery_unconfirmed", reason=type(exc).__name__, user_id=current.user.id,
                        invite_id=str(row["o_invite_id"]))
-        await _withdraw(request, str(row["o_invite_id"]))
+        await _withdraw(request, str(row["o_invite_id"]), current.user.id)
         raise AuthError(502, "Invitation delivery could not be confirmed. Please retry.",
                         "invite_delivery_unconfirmed") from None
     security_event("agency_owner_invite_created", level=20, user_id=current.user.id, agency_id=agency_id)

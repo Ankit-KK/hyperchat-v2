@@ -20,6 +20,7 @@ from tests.integration import (
     db,
     fixture_db,
     make_streamer,
+    make_user,
     new_browser,
     requires_db,
     signed_in,
@@ -371,3 +372,28 @@ def test_cr11_admin_step_up_is_never_satisfiable_by_an_agency_session(portal):
     assert b.post("/api/v1/admin/agency-applications/" + ZERO_ID + "/approve", headers=forged).status_code == 401
     for method, path in _routes(portal, lambda p: p.startswith("/api/v1/auth/mfa")):
         assert b.request(method, path, headers=forged, json={}).status_code == 401, path
+
+
+def test_only_the_issuing_admin_withdraws_an_open_owner_invite(portal):
+    """Coordinator review of #244: agency_owner_invite_withdraw needs an active admin, and only the admin who issued
+    the link may withdraw it; anyone else (a non-admin id, another admin, a random id) changes nothing."""
+    agency_id, headers = approved_agency(portal, "ag-withdraw")
+    invite(portal, agency_id, headers)
+    make_user("ag-withdraw-other" + DOMAIN, role="admin")
+    with fixture_db() as conn:
+        boss, other = (conn.execute("SELECT id::text FROM public.users WHERE email = %s", (e + DOMAIN,)).fetchone()[0]
+                       for e in ("ag-withdraw-boss", "ag-withdraw-other"))
+        inv = conn.execute("SELECT id::text FROM public.agency_owner_invites WHERE agency_id = %s AND revoked_at IS NULL",
+                           (agency_id,)).fetchone()[0]
+    with db() as conn:
+        for actor in (other, agency_id, ZERO_ID):  # another admin, a non-user id, nobody
+            assert conn.execute("SELECT public.agency_owner_invite_withdraw(%s, %s)", (inv, actor)).fetchone()[0] is False
+    with fixture_db() as conn:
+        assert conn.execute("SELECT revoked_at FROM public.agency_owner_invites WHERE id = %s", (inv,)).fetchone()[0] \
+            is None
+    with db() as conn:
+        assert conn.execute("SELECT public.agency_owner_invite_withdraw(%s, %s)", (inv, boss)).fetchone()[0] is True
+        assert conn.execute("SELECT public.agency_owner_invite_withdraw(%s, %s)", (inv, boss)).fetchone()[0] is False
+    for role in ("hyperchat_auth", "hyperchat_worker", "hyperchat_readonly", "hyperchat_lifecycle"):
+        with pytest.raises(REFUSED), db(role) as conn:
+            conn.execute("SELECT public.agency_owner_invite_withdraw(%s, %s)", (inv, boss))

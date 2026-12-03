@@ -381,7 +381,7 @@ def test_role_grants_are_exactly_the_boundary(app):
                           "stepup_enforcement": "SELECT",  # 0025: reads the MFA enforcement state, nothing else
                           # agency accounts migration: the agency portal's sign-in and sessions (app.agency.auth); its
                           # UPDATE on agency_accounts is column-level (password_hash, password_changed_at, last_login_at)
-                          "agencies": "SELECT", "agency_accounts": "SELECT", "agency_owner_invites": "SELECT",
+                          "agencies": "SELECT", "agency_accounts": "SELECT",
                           "agency_sessions": "INSERT,SELECT,UPDATE"}
     assert exposed == 0 and guards == 0
 
