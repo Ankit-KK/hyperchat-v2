@@ -4890,9 +4890,10 @@ def test_0057_order_mismatch_and_not_a_v2_checkout_are_recorded_and_block_the_do
     try:
         command.downgrade(cfg, "0056")
         assert state() == (False, False, "e29f554da325dad91f9e1ff54b3e421a")  # 0056's pin (verify.HEAD_DELTAS["0056"])
+        command.upgrade(cfg, "0057")  # head-agnostic: a later head may re-create the receive body (0066 does)
+        assert state() == (True, True, "65f7731225e6eddd8c432bd9a7d1679b")
     finally:
         command.upgrade(cfg, "head")
-    assert state() == (True, True, "65f7731225e6eddd8c432bd9a7d1679b")
 
 
 # ── 0060 (T37): recovery writes its realtime and job follow-ups through 0054's realtime_emit / job_enqueue ──
@@ -5668,3 +5669,143 @@ def test_agency_email_fold_and_match(monkeypatch):
         assert fold(" A.Sha+agency@Example.COM ") == fold("asha@example.com") == "asha@example.com"
         assert fold("ａsha@example.com") == "asha@example.com"  # fullwidth a (NFKC)
         assert fold("asha@ex.ample.com") == "asha@ex.ample.com"  # the domain keeps its dots
+
+
+# ── 0066 (Strix, owner go 2026-12-03): a refund or dispute is filed only under the donation holding its order ──
+RECEIVE_0057_PIN = "65f7731225e6eddd8c432bd9a7d1679b"  # verify.HEAD_DELTAS["0057"]
+LOOKUP_GUARD_66 = "public.order_lookup_insert_guard()"
+
+
+def _module66():
+    import importlib.util
+    (path,) = (DATABASE / "migrations" / "versions").glob("0066_*.py")
+    spec = importlib.util.spec_from_file_location("_m0066", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _dispute66(ref: str, payment: str, order: str, amount=10000, suffix="created") -> bytes:
+    import json
+    status = {"created": "open", "under_review": "under_review", "action_required": "open", "won": "won",
+              "lost": "lost", "closed": "closed"}[suffix]
+    return json.dumps({"event": f"payment.dispute.{suffix}", "payload": {
+        "dispute": {"entity": {"id": ref, "entity": "dispute", "payment_id": payment, "amount": amount,
+                               "currency": "INR", "amount_deducted": 0, "reason_code": "chargeback_fraud",
+                               "respond_by": 1_800_600_000, "status": status, "phase": "chargeback",
+                               "created_at": 1_800_000_000}},
+        "payment": {"entity": {"id": payment, "order_id": order, "amount": amount, "currency": "INR",
+                               "status": "captured"}}}, "created_at": 1_800_000_000}).encode()
+
+
+def _evidence66(ref: str) -> list:
+    with _owner() as conn:
+        return conn.execute("SELECT donation_id::text, match_type FROM public.payment_integrity_events "
+                            "WHERE provider_ref = %s", (ref,)).fetchall()
+
+
+def _event66(event_id: str) -> tuple:
+    with _owner() as conn:
+        return conn.execute("SELECT outcome, donation_id::text FROM public.payment_webhook_events WHERE event_id = %s",
+                            (event_id,)).fetchone()
+
+
+def _paid66(n: str) -> tuple:
+    """A paid V2 donation (completed by a signed capture): (id, razorpay order, payment id)."""
+    did, _, rzp = _pending53(n)
+    payment = f"pay_MIG66{n}"
+    assert _receive53(_body53("payment.captured", rzp, payment), f"migtest53-66c{n}")["result"] == "completed"
+    return did, rzp, payment
+
+
+@pytest.mark.parametrize("kind", ("refund", "dispute"))
+def test_0066_a_refund_or_dispute_names_the_donations_order_or_files_no_evidence(head53, kind):
+    """(a) Matched by payment id: the donation's own order files evidence (integrity_recorded); another signed order
+    is an order_mismatch with no payment_integrity_events row. Matched by order through a forged order_lookup row (the
+    owner writes it here, as a row from before 0066's guard): a payment no donation holds is an order_mismatch and
+    files nothing under that donation; a genuine order match still files its evidence."""
+    body = (lambda ref, pay, order: _refund53(ref, pay, order)) if kind == "refund" else _dispute66
+    pre = "rfnd" if kind == "refund" else "disp"
+    did, rzp, payment = _paid66(f"{kind[0]}m")
+    got = _receive53(body(f"{pre}_MIG53{kind[0]}ok", payment, rzp), f"migtest53-66{kind}-ok")
+    assert (got["result"], got["match_type"], got["donation_id"]) == ("integrity_recorded", "payment", did)
+    assert _evidence66(f"{pre}_MIG53{kind[0]}ok") == [(did, "payment")]
+    got = _receive53(body(f"{pre}_MIG53{kind[0]}x", payment, "order_MIG53elsewhere66"), f"migtest53-66{kind}-x")
+    assert (got["result"], got["outcome"], got.get("integrity")) == ("order_mismatch", "order_mismatch", False), got
+    assert _evidence66(f"{pre}_MIG53{kind[0]}x") == []  # nothing filed under the paid donation
+    assert _event66(f"migtest53-66{kind}-x") == ("order_mismatch", did)  # the event records what was attempted
+    # a forged lookup (pre-0066) binds an order no donation holds to a pending donation
+    victim, _, _ = _pending53(f"{kind[0]}v")
+    with _owner() as conn:
+        conn.execute("INSERT INTO public.order_lookup (razorpay_order_id, order_id, donation_id) "
+                     "VALUES (%s, 'migtest53-forged66', %s)", (f"order_MIG53forged{kind[0]}", victim))
+    got = _receive53(body(f"{pre}_MIG53{kind[0]}f", f"pay_MIG53nobody{kind[0]}", f"order_MIG53forged{kind[0]}"),
+                     f"migtest53-66{kind}-f")
+    assert (got["result"], got.get("integrity")) == ("order_mismatch", False), got
+    assert _evidence66(f"{pre}_MIG53{kind[0]}f") == []
+    # a genuine order match (the pending donation's own order, a payment not stored yet) still files evidence
+    other, _, rzp_o = _pending53(f"{kind[0]}o")
+    got = _receive53(body(f"{pre}_MIG53{kind[0]}o", f"pay_MIG53new{kind[0]}", rzp_o), f"migtest53-66{kind}-o")
+    assert (got["result"], got["match_type"], got["donation_id"]) == ("integrity_mismatch", "order", other), got
+    assert _evidence66(f"{pre}_MIG53{kind[0]}o") == [(other, "order")]
+
+
+def test_0066_a_runtime_order_lookup_row_must_name_the_donation_holding_its_order(head53):
+    """(b) As hyperchat_app (the only runtime role with INSERT): the checkout pair (the donation's own order and
+    order_id) is accepted; an order the donation does not hold, another donation's order, or another order_id is
+    refused. The owner (ETL, legacy import) is not bound by the guard."""
+    sid = _creator53()
+
+    def donation(n):
+        with _owner() as conn:  # a pending V2 donation without its lookup row yet
+            return str(conn.execute(
+                "INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id, "
+                "payment_account, donor_name, amount, currency, amount_inr, payment_status, moderation_status, "
+                "status_token_hash) VALUES (%s, %s, 'razorpay', %s, 'primary', 'D66', 100.00, 'INR', 100.00, "
+                "'pending', 'pending', %s) RETURNING id", (sid, f"migtest53-g{n}", f"order_MIG53g{n}", HASH_53)
+            ).fetchone()[0])
+    a, b = donation("a"), donation("b")
+    ins = "INSERT INTO public.order_lookup (razorpay_order_id, order_id, donation_id) VALUES (%s, %s, %s)"
+    for row in (("order_MIG53free66", "migtest53-ga", a),  # an order no donation holds
+                ("order_MIG53gb", "migtest53-ga", a),  # b's order pointed at a
+                ("order_MIG53ga", "migtest53-gb", a),  # a's order with b's order_id
+                ("order_MIG53ga", "migtest53-ga", b)):  # a's order and order_id, donation b
+        with _as("hyperchat_app") as conn, pytest.raises(psycopg.errors.InsufficientPrivilege,
+                                                         match="must name the donation that holds its order"):
+            conn.execute(ins, row)
+    with _as("hyperchat_app") as conn:
+        conn.execute(ins, ("order_MIG53ga", "migtest53-ga", a))  # checkout's pair
+    with _owner() as conn:
+        conn.execute(ins, ("order_MIG53owner66", "migtest53-gb", b))  # the owner is not bound
+    assert _count53("SELECT count(*) FROM public.order_lookup WHERE donation_id IN (%s, %s)", a, b) == 2
+
+
+def test_0066_the_downgrade_refuses_while_its_evidence_exists_and_restores_0057(head53, monkeypatch):
+    """The downgrade refuses (nothing changed) while a refund or dispute event carries order_mismatch; once it is
+    gone, 0057's receive body comes back (its pin) and the guard is dropped; the upgrade restores both.
+    Head-agnostic: steps to 0066 and to its own down_revision."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg, prev = _cfg(), _module66().down_revision
+
+    def state():
+        with _owner() as conn:
+            return conn.execute("SELECT (SELECT md5(prosrc) FROM pg_proc WHERE oid = %s::regprocedure), "
+                                "to_regprocedure(%s) IS NOT NULL, EXISTS (SELECT 1 FROM pg_trigger "
+                                "WHERE tgname = 'order_lookup_insert_guard')", (RECEIVE_53, LOOKUP_GUARD_66)).fetchone()
+    did, rzp, payment = _paid66("dg")
+    got = _receive53(_refund53("rfnd_MIG53dg66", payment, "order_MIG53elsewheredg"), "migtest53-66dg")
+    assert got["outcome"] == "order_mismatch"
+    try:
+        command.downgrade(cfg, "0066")
+        with pytest.raises(Exception, match="0066 downgrade refused"):
+            command.downgrade(cfg, prev)
+        assert _version() == "0066" and state()[1:] == (True, True)
+        _clean53()
+        command.downgrade(cfg, prev)
+        assert state() == (RECEIVE_0057_PIN, False, False)
+        command.upgrade(cfg, "0066")
+        assert state()[0] != RECEIVE_0057_PIN and state()[1:] == (True, True)
+    finally:
+        command.upgrade(cfg, "head")
+        _provision52()
+

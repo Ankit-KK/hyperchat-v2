@@ -415,6 +415,32 @@ def test_0065_adds_the_rates_role_and_re_pins_only_the_runtime_alert_writer():
     assert found(at("0065"), "0065") == []
 
 
+FIXTURE_0066 = json.loads((Path(__file__).with_name("verify_head_snapshot_0066.json")).read_text(encoding="utf-8"))
+
+
+def test_0066_re_pins_the_receive_definer_and_adds_only_the_order_lookup_insert_guard():
+    """Head 0066 (Strix, owner go 2026-12-03): razorpay_webhook_receive is re-pinned (a refund or dispute for another
+    order is an order_mismatch) and order_lookup_insert_guard (owner-only trigger function, BEFORE INSERT ROW on
+    order_lookup) is added. Every other expectation is the previous head's exactly; pinned by the 0066 fixture."""
+    snap = snapshot.canonical(after_fields("0066"))
+    assert list(FIXTURE_0066["heads"]) == ["0066"] and snapshot.digest(snap) == FIXTURE_0066["heads"]["0066"]
+    assert snap == FIXTURE_0066["snapshots"][FIXTURE_0066["heads"]["0066"]]
+    assert snapshot.behaviour(i10_problems, snap, "0066") == FIXTURE_0066["behaviours"][
+        FIXTURE_0066["behaviour_heads"]["0066"]]
+    prev = verify.EXPECTED_HEADS[verify.EXPECTED_HEADS.index("0066") - 1]
+    before, d = snapshot.canonical(after_fields(prev)), verify.HEAD_DELTAS["0066"]
+    r, g = "razorpay_webhook_receive", "order_lookup_insert_guard"
+    assert set(d["pins"]) == set(d["functions"]) == {r, g} and set(d["fn_acls"]) == {g} and d["fn_acls"][g] == frozenset()
+    assert d["functions"][r] == verify.HEAD_DELTAS["0057"]["functions"][r]  # same signature and settings
+    assert snap["pins"][r] == d["pins"][r] != before["pins"][r] and g not in before["pins"]
+    assert snap["triggers"]["order_lookup.order_lookup_insert_guard"] == [g, "BEFORE", "ROW", ["INSERT"]]
+    added = {"pins": {r: before["pins"][r]}, "functions": {}, "fn_acls": {}, "triggers": {}}
+    back = {k: ({x: v for x, v in snap[k].items() if x not in (g, "order_lookup." + g)} | added.get(k, {}))
+            if k in added else v for k, v in snap.items()}
+    assert back == before  # nothing else moved
+    assert found(at("0066"), "0066") == []
+
+
 @pytest.mark.parametrize("role", ("hyperchat_app", "hyperchat_worker"))
 def test_a_runtime_delete_on_donations_is_flagged_from_0059_only(role):
     """The donations write rule follows the head's ACL: DELETE was a writer's right through 0058, never from 0059."""
