@@ -1225,3 +1225,18 @@ def test_0061_registers_no_payment_delta_and_is_pinned():
         FIXTURE_0061["behaviour_heads"]["0061"]]
     assert snap == snapshot.canonical(after_fields("0060"))
     assert found(at("0061"), "0061") == []
+
+
+FIXTURE_0068 = json.loads((Path(__file__).with_name("verify_head_snapshot_0068.json")).read_text(encoding="utf-8"))
+
+
+def test_0068_agency_commission_rates_move_no_payment_expectation():
+    """Head 0068 (Partner Program commission-rate store): no payment object; its expectations are 0067's exactly;
+    pinned by its fixture."""
+    snap = snapshot.canonical(after_fields("0068"))
+    assert list(FIXTURE_0068["heads"]) == ["0068"] and snapshot.digest(snap) == FIXTURE_0068["heads"]["0068"]
+    assert snap == FIXTURE_0068["snapshots"][FIXTURE_0068["heads"]["0068"]]
+    assert snapshot.behaviour(i10_problems, snap, "0068") == FIXTURE_0068["behaviours"][
+        FIXTURE_0068["behaviour_heads"]["0068"]]
+    assert snap == snapshot.canonical(after_fields("0067"))
+    assert found(at("0068"), "0068") == []

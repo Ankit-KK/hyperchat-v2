@@ -58,6 +58,7 @@ EXPECTED_TABLES = {
     "agency_invitations", "agency_affiliations", "agency_affiliation_events",  # 0064
     "exchange_rate_fetch_failures",  # 0065
     "ledger_entries", "ledger_creator_rates",  # shared ledger L1
+    "agency_commission_rates", "agency_commission_policy",  # 0068
 }
 
 
@@ -803,7 +804,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_entries", "ledger_creator_rates", "ledger_post_donation(uuid)",
                 "ledger_post_pending(integer)",
                 # L-FEE-1: the API role's EXECUTE on the admin rate definer (the definer checks the admin)
-                "ledger_creator_rate_set(uuid,integer,timestamp with time zone,text,uuid)")
+                "ledger_creator_rate_set(uuid,integer,timestamp with time zone,text,uuid)",
+                # 0068 (agency commission rates): app and readonly SELECT, the set definer for app
+                "agency_commission_rates", "agency_commission_policy",
+                "agency_commission_rate_set(uuid,uuid,integer,bigint,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -5934,3 +5938,66 @@ def test_ledger_upgrade_stops_when_the_poster_role_has_a_membership(monkeypatch)
         admin.close()
         command.upgrade(cfg, "head")
     assert _ledger_state() == (True, True, True, 5, True, True)
+# ── 0068, Partner Program: agency commission rates (reads the ledger's L-FEE-1 fee store, 0067) ──
+AGENCY_D, AGENCY_D_DOWN = "0068", "0067"
+
+
+def _agency_d_objects() -> tuple:
+    with _owner() as conn:
+        tables = conn.execute("SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname "
+                              "IN ('agency_commission_rates', 'agency_commission_policy')").fetchone()[0]
+        ceiling = (conn.execute("SELECT ceiling_bp FROM public.agency_commission_policy").fetchone() if tables else None)
+        return tables, ceiling
+
+
+def test_agency_commission_rates_round_trip_starts_with_no_ceiling_and_refuses_its_downgrade(monkeypatch):
+    """Head-agnostic: steps to the revision before and to the rates revision explicitly. The policy starts with NO
+    ceiling (OD-P8 open: every rate refused); the downgrade refuses while a ceiling or any rate exists."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, AGENCY_D_DOWN)
+        assert _agency_d_objects() == (0, None)
+        command.upgrade(cfg, AGENCY_D)
+        assert _agency_d_objects() == (2, (None,))
+        with _owner() as conn:
+            conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = 300")
+        with pytest.raises(Exception, match="downgrade of 0068 stopped"):
+            command.downgrade(cfg, AGENCY_D_DOWN)
+        assert _version() == AGENCY_D
+        with _owner() as conn:
+            conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = NULL")
+        command.downgrade(cfg, AGENCY_D_DOWN)
+        assert _agency_d_objects() == (0, None)
+    finally:
+        command.upgrade(cfg, "head")
+        with _owner() as conn:
+            conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = NULL")
+
+
+def test_agency_commission_rates_privileges_are_exact(monkeypatch):
+    """No runtime role writes a rate or the policy; app and readonly read them; only app executes the set definer;
+    the share and rate-at lookups are owner-only."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    command.upgrade(_cfg(), "head")
+    with _owner() as conn:
+        rows = set(conn.execute("""
+            SELECT r.rolname, c.relname, p.priv FROM pg_roles r
+            CROSS JOIN (VALUES ('agency_commission_rates'), ('agency_commission_policy')) AS c(relname)
+            CROSS JOIN (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')) AS p(priv)
+            WHERE r.rolname LIKE 'hyperchat\_%%' AND r.rolname NOT IN ('hyperchat_owner', 'hyperchat_migrator')
+              AND (has_table_privilege(r.rolname, 'public.' || c.relname, p.priv)
+                   OR (p.priv IN ('INSERT', 'UPDATE')
+                       AND has_any_column_privilege(r.rolname, 'public.' || c.relname, p.priv)))
+        """).fetchall())
+        execs = set(conn.execute("""
+            SELECT f.proname, r.rolname FROM pg_proc f CROSS JOIN pg_roles r
+            WHERE f.proname IN ('agency_commission_rate_set', 'agency_creator_platform_share_bp',
+                                'agency_commission_rate_at')
+              AND r.rolname LIKE 'hyperchat\_%%' AND r.rolname NOT IN ('hyperchat_owner', 'hyperchat_migrator')
+              AND has_function_privilege(r.rolname, f.oid, 'EXECUTE')
+        """).fetchall())
+    assert rows == {(r, t, "SELECT") for r in ("hyperchat_app", "hyperchat_readonly")
+                    for t in ("agency_commission_rates", "agency_commission_policy")}
+    assert execs == {("agency_commission_rate_set", "hyperchat_app")}

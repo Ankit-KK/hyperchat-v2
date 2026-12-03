@@ -1672,6 +1672,10 @@ HEAD_DELTAS = {
         roles={"hyperchat_ledger": {"login": False, "inherit": False}},
         schema_usage=frozenset({"hyperchat_ledger"}),
     ),
+    "0068": no_payment_delta("Partner Program: agency_commission_rates and agency_commission_policy (new tables, not "
+                             "TRIGGER_RELS; an UPDATE-refusing trigger), the rate set / lookup / platform-share "
+                             "functions (not pinned), the step-up action CHECK widened; stores a negotiated rate "
+                             "only, nothing accrues or posts"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
