@@ -15,6 +15,7 @@ The redemption itself (agency_invitation_redeem) is a database function for the 
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from psycopg.rows import dict_row
@@ -36,6 +37,7 @@ CREATE_LIMIT = ("agency:invitation-create", 50, 24 * 3600)  # per agency per day
 # What an agency sees: never the protection's reason.
 _STATUS = """CASE WHEN i.revoked_at IS NOT NULL THEN 'revoked'
                   WHEN i.redeemed_at IS NOT NULL AND f.state = 'refused' THEN 'closed'
+                  WHEN i.redeemed_at IS NOT NULL AND f.state = 'terminated' THEN 'terminated'
                   WHEN i.redeemed_at IS NOT NULL THEN 'redeemed'
                   WHEN i.expires_at <= now() THEN 'expired' ELSE 'active' END"""
 _REFUSALS = {
@@ -136,8 +138,9 @@ async def list_affiliations(request: Request, state: str = "needs_admin_review",
                             limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
                             current: CurrentUser = Depends(require_admin)) -> dict:
     """Affiliation records, newest first; state: needs_admin_review (default), pending_identity, refused or all."""
-    if state not in ("needs_admin_review", "pending_identity", "refused", "all"):
-        raise AuthError(400, "state must be one of: all, needs_admin_review, pending_identity, refused", "bad_state")
+    if state not in ("needs_admin_review", "pending_identity", "refused", "terminated", "all"):
+        raise AuthError(400, "state must be one of: all, needs_admin_review, pending_identity, refused, terminated",
+                        "bad_state")
     cond, params = ("true", ()) if state == "all" else ("f.state = %s", (state,))
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(f"{_AFFILIATION_SQL} WHERE {cond} ORDER BY f.created_at DESC, f.id LIMIT %s OFFSET %s",
@@ -262,3 +265,48 @@ async def set_commission_rate(affiliation_id: str, body: CommissionRateIn, reque
     security_event("agency_commission_rate_set", level=20, user_id=current.user.id, affiliation_id=affiliation_id,
                    rate_id=row["o_rate_id"], client_ip=client_ip(request))
     return await list_commission_rates(affiliation_id, request, current)
+
+
+# ── admin: ending a partnership (invoice effects are owner decision OD-P5; nothing about money here) ──────────────
+
+_TERMINATE_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can end a partnership"),
+    "bad_request": (400, "cause must be creator_request, agency_request, admin_decision or for_cause "
+                         "(note at most 500)"),
+    "not_found": (404, "Affiliation not found"),
+    "not_terminable": (409, "Only an affiliation in review, awaiting its identity check or active can be ended"),
+}
+
+
+class TerminationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cause: Literal["creator_request", "agency_request", "admin_decision", "for_cause"]
+    note: StrictStr | None = Field(None, max_length=500)
+
+
+@affiliations_router.post("/{affiliation_id}/terminate")
+async def terminate_affiliation(affiliation_id: str, body: TerminationIn, request: Request,
+                                current: CurrentUser = Depends(require_admin),
+                                stepup: StepUp = Depends(step_up("agency.affiliation.terminate"))) -> dict:
+    """End a partnership now (step-up agency.affiliation.terminate on agency-affiliation:{id} with {cause}): final,
+    history kept; no commission rate is in force from this moment and none can be set afterwards. for_cause (fraud,
+    breach) is recorded as such. The agency sees the invitation as terminated. Invoice effects: OD-P5, none here."""
+    affiliation_id = _uuid(affiliation_id, "Affiliation not found")
+    grant = stepup.bind(f"agency-affiliation:{uid(affiliation_id)}", {"cause": body.cause})
+
+    class _Refused(Exception):
+        pass
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT public.agency_affiliation_terminate(%s, %s, %s, %s)",
+                              (affiliation_id, current.user.id, body.cause, body.note))
+            result = (await cur.fetchone())[0]
+            if result != "terminated":
+                raise _Refused(result)
+    except _Refused as refused:
+        status, message = _TERMINATE_REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused)) from None
+    security_event("agency_affiliation_terminated", level=20, user_id=current.user.id, affiliation_id=affiliation_id,
+                   reason=body.cause, client_ip=client_ip(request))
+    return await get_affiliation(affiliation_id, request, current)

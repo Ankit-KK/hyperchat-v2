@@ -59,6 +59,7 @@ EXPECTED_TABLES = {
     "exchange_rate_fetch_failures",  # 0065
     "ledger_entries", "ledger_creator_rates",  # shared ledger L1
     "agency_commission_rates", "agency_commission_policy",  # 0068
+    "agency_status_events",  # 0070
 }
 
 
@@ -807,7 +808,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_creator_rate_set(uuid,integer,timestamp with time zone,text,uuid)",
                 # 0068 (agency commission rates): app and readonly SELECT, the set definer for app
                 "agency_commission_rates", "agency_commission_policy",
-                "agency_commission_rate_set(uuid,uuid,integer,bigint,text)")
+                "agency_commission_rate_set(uuid,uuid,integer,bigint,text)",
+                # 0070 (agency termination): the terminate and close definers for app
+                "agency_affiliation_terminate(uuid,uuid,text,text)", "agency_close(uuid,uuid,text,text)",
+                "agency_status_events")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6026,3 +6030,27 @@ def test_agency_commission_rates_privileges_are_exact(monkeypatch):
     assert rows == {(r, t, "SELECT") for r in ("hyperchat_app", "hyperchat_readonly")
                     for t in ("agency_commission_rates", "agency_commission_policy")}
     assert execs == {("agency_commission_rate_set", "hyperchat_app")}
+
+
+# ── Partner Program: termination (migration 0070) ──
+AGENCY_E = "0070"
+
+
+def _terminated_column() -> bool:
+    with _owner() as conn:
+        return conn.execute("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
+                            "AND table_name = 'agency_affiliations' AND column_name = 'terminated_at')").fetchone()[0]
+
+
+def test_agency_termination_round_trip(monkeypatch):
+    """Head-agnostic: steps to the rates revision and to the termination revision explicitly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, AGENCY_D)
+        assert not _terminated_column()
+        command.upgrade(cfg, AGENCY_E)
+        assert _terminated_column()
+    finally:
+        command.upgrade(cfg, "head")

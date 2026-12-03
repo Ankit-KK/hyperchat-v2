@@ -5,6 +5,7 @@ agency principal; agency routes answer only for an agency session presented from
 """
 
 import uuid
+from typing import Literal
 
 import psycopg
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -235,3 +236,48 @@ async def invite_agency_owner(agency_id: str, request: Request, current: Current
     if svc.settings.auth_return_invite_links:
         result["accept_url"] = url
     return result
+
+
+class AgencyCloseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cause: Literal["agency_request", "admin_decision", "for_cause"]
+    note: StrictStr = Field(min_length=1, max_length=500)
+
+
+_CLOSE_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can close an agency"),
+    "bad_request": (400, "cause must be agency_request, admin_decision or for_cause"),
+    "reason_required": (400, "note is required (at most 500 characters)"),
+    "not_found": (404, "Agency not found"),
+    "already_closed": (409, "This agency is already closed"),
+}
+
+
+@admin_agencies_router.post("/{agency_id}/close")
+async def close_agency(agency_id: str, body: AgencyCloseIn, request: Request,
+                       current: CurrentUser = Depends(require_admin),
+                       stepup: StepUp = Depends(step_up("agency.close"))) -> dict:
+    """End the partnership with an agency (step-up agency.close on agency:{id} with {cause}; final): it becomes
+    closed, its open partnerships are terminated, its open invitations and owner invitations revoked and its portal
+    sessions revoked, in one transaction (audited with the cause). No commission, hold or invoice effect (OD-P4, OD-P5
+    open)."""
+    agency_id = _agency_id(agency_id)
+    grant = stepup.bind(f"agency:{uid(agency_id)}", {"cause": body.cause})
+
+    class _Refused(Exception):
+        pass
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT public.agency_close(%s, %s, %s, %s)",
+                              (agency_id, current.user.id, body.cause, body.note))
+            result = (await cur.fetchone())[0]
+            if result != "closed":
+                raise _Refused(result)
+    except _Refused as refused:
+        status, message = _CLOSE_REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused)) from None
+    security_event("agency_closed", level=20, user_id=current.user.id, agency_id=agency_id, reason=body.cause,
+                   client_ip=client_ip(request))
+    rows = await _agencies(request, "g.id = %s", (agency_id,))
+    return {"agency": rows[0]}
