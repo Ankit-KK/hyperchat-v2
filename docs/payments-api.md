@@ -162,7 +162,8 @@ Processing:
 `payment_webhook_events` stores no payload: only the event id, type, account, Razorpay order/payment ids, the
 donation and the outcome:
 - **Completed or not**: `completed`, `failed`, `already_paid`, `already_failed`, `ignored`.
-- **Not ours or unusable**: `no_order`, `unknown_order`, `account_mismatch`.
+- **Not ours or unusable**: `no_order`, `unknown_order`, `account_mismatch`, `order_mismatch` (the signed order is not
+  the matched donation's `provider_order_id`: a capture since 0056, a refund or dispute since 0066).
 - **Mismatches**: `amount_mismatch`, `currency_mismatch`, `payment_mismatch`, `payment_not_found`.
 - **Integrity evidence (section 7)**: `integrity_recorded`, `integrity_unknown_payment`, `integrity_mismatch`.
 
@@ -295,6 +296,10 @@ Exit codes:
 3. **Account.** A matched donation's account (`COALESCE(order account, creator account)`) must have signed the body.
    Otherwise the event is recorded as `account_mismatch`, a security event is logged, and **no evidence row is
    written**. Unknown payments are recorded under the signing account.
+   **Order (migration 0066).** When the signed body names an order and it is not the matched donation's
+   `provider_order_id`, the event is recorded as `order_mismatch` and **no evidence row is written** (a donation matched
+   by payment id without a stored order, imported history, is not compared). Since 0066 a runtime `order_lookup` row
+   must also name the donation that holds its order (`order_lookup_insert_guard`).
 4. **Consistency.** Same currency, an amount within the payment, a paid donation, and no essential field missing.
    Otherwise the outcome is `integrity_mismatch`; the evidence is still recorded, with `consistent = false`.
 5. **Record.** The webhook event and the `payment_integrity_events` row are written in one transaction. A repeated
