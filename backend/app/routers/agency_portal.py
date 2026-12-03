@@ -124,7 +124,7 @@ async def agency_dashboard(request: Request, principal: AgencyPrincipal = Depend
                           (principal.agency_id,))
         affiliations = {"pending": 0, "active": 0, "closed": 0}
         for state, n in await cur.fetchall():
-            affiliations[AFFILIATION_VIEW[state]] += n
+            affiliations[AFFILIATION_VIEW.get(state, "closed")] += n  # a later state (e.g. terminated): closed
     return {"agency": public_principal(principal)["agency"],
             "invitations": {**invitations, "total": sum(invitations.values())},
             "affiliations": {**affiliations, "total": sum(affiliations.values())}}
