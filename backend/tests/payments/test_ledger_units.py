@@ -157,7 +157,7 @@ def test_findings_list_is_capped_but_counted():
 def test_no_module_outside_the_ledger_package_names_a_ledger_object():
     """CR-02 (creators see gross only): the ledger is internal. Its relations and writers are named only by
     app.ledger; no route, repository, dashboard or worker module may read or call them."""
-    pattern = re.compile(r"\bledger_(entries|creator_rates|post_donation|post_pending|rule_\w+)\b")
+    pattern = re.compile(r"\bledger_(entries|creator_rates?\w*|post_donation|post_pending|rule_\w+)\b")
     catalog_only = {"payments/verify.py"}  # the PAY-15 registry names them for catalog checks only (data False)
     offenders = [p.relative_to(APP).as_posix() for p in APP.rglob("*.py")
                  if p.relative_to(APP).parts[0] != "ledger" and pattern.search(p.read_text(encoding="utf-8"))]

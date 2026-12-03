@@ -404,8 +404,8 @@ def test_a_runtime_delete_on_donations_is_flagged_from_0059_only(role):
 LEDGER_HEAD = "0067"  # shared ledger L1
 FIXTURE_LEDGER = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{LEDGER_HEAD}.json")).read_text(
     encoding="utf-8"))
-LEDGER_FNS = ("ledger_entries_append_only", "ledger_creator_rates_no_backdate", "ledger_rule_creator",
-              "ledger_rule_tds", "ledger_post_donation", "ledger_post_pending")
+LEDGER_FNS = ("ledger_entries_append_only", "ledger_creator_rates_guard", "ledger_rule_creator",
+              "ledger_rule_tds", "ledger_post_donation", "ledger_post_pending", "ledger_creator_rate_set")
 LEDGER_TABLES = ("ledger_entries", "ledger_creator_rates")
 
 
@@ -426,12 +426,14 @@ def test_the_ledger_head_adds_only_new_objects():
     d = verify.HEAD_DELTAS[LEDGER_HEAD]
     assert set(snap["functions"]) - set(before["functions"]) == set(LEDGER_FNS)
     assert {n: snap["pins"][n] for n in LEDGER_FNS} == d["pins"]
-    assert set(snap["definers"]) - set(before["definers"]) == {"ledger_post_donation", "ledger_post_pending"}
+    assert set(snap["definers"]) - set(before["definers"]) == {"ledger_post_donation", "ledger_post_pending",
+                                                               "ledger_creator_rate_set"}
     assert {n: snap["fn_acls"][n] for n in LEDGER_FNS} == {
-        n: (["hyperchat_ledger"] if n.startswith("ledger_post") else []) for n in LEDGER_FNS}
+        n: (["hyperchat_ledger"] if n.startswith("ledger_post") else ["hyperchat_app"]
+            if n == "ledger_creator_rate_set" else []) for n in LEDGER_FNS}
     assert set(snap["triggers"]) - set(before["triggers"]) == {
         *(f"{t}.{t}_append_only{x}" for t in LEDGER_TABLES for x in ("", "_truncate")),
-        "ledger_creator_rates.ledger_creator_rates_no_backdate"}
+        "ledger_creator_rates.ledger_creator_rates_guard"}
     assert snap["roles"]["hyperchat_ledger"] == {"inherit": False, "login": False}
     assert "hyperchat_ledger" in snap["schema_usage"] and snap["no_data_relations"] == sorted(
         {*before["no_data_relations"], *LEDGER_TABLES})

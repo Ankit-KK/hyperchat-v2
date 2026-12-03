@@ -798,7 +798,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # shared ledger L1: readonly's SELECT on the entries and the poster role's EXECUTE on its two
                 # writers; test_ledger_* and the migration's self-check pin them exactly
                 "ledger_entries", "ledger_creator_rates", "ledger_post_donation(uuid)",
-                "ledger_post_pending(integer)")
+                "ledger_post_pending(integer)",
+                # L-FEE-1: the API role's EXECUTE on the admin rate definer (the definer checks the admin)
+                "ledger_creator_rate_set(uuid,integer,timestamp with time zone,text,uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -5417,14 +5419,21 @@ def test_ledger_round_trip_and_its_self_check(monkeypatch):
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
-    assert _ledger_state() == (True, True, True, 5, True, True)
+    assert _ledger_state() == (True, True, True, 5, True, True) and _fee_rate_action()
     command.downgrade(cfg, LEDGER_DOWN)
     try:
         assert _version() == LEDGER_DOWN
-        assert _ledger_state() == (False, False, False, 0, False, False)
+        assert _ledger_state() == (False, False, False, 0, False, False) and not _fee_rate_action()
     finally:
         command.upgrade(cfg, "head")
-    assert _ledger_state() == (True, True, True, 5, True, True)
+    assert _ledger_state() == (True, True, True, 5, True, True) and _fee_rate_action()
+
+
+def _fee_rate_action() -> bool:
+    """L-FEE-1: the step-up action CHECK admits creator.fee_rate.set (widened as 0062-0064 did)."""
+    with _owner() as conn:
+        return conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%creator.fee_rate.set%' FROM pg_constraint "
+                            "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0]
 
 
 def test_ledger_downgrade_refuses_while_an_entry_exists(monkeypatch):
@@ -5459,8 +5468,12 @@ def test_ledger_ships_no_rate_and_its_downgrade_refuses_while_a_rate_exists(monk
         sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, status, kyc_track) "
                            "VALUES ('authtest-ledger-mig', 'Ledger migration test', 'active', 'legacy') "
                            "RETURNING id").fetchone()[0]
-        conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, operator, "
-                     "reason) VALUES (%s, 1000, 0, now(), 'test-owner', 'test: a rate blocks downgrade')", (sid,))
+    with _owner() as conn, conn.transaction():  # as the admin definer would (its marker), test-only
+        conn.execute("SELECT set_config('hyperchat.ledger_rate_writer', 'ledger_creator_rate_set', true)")
+        conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, "
+                     "previous_fee_bp, previous_tds_bp, actor_user_id, actor_email, reason) VALUES (%s, 1000, 0, "
+                     "now(), 1100, 0, gen_random_uuid(), 'mig@authtest.invalid', 'test: a rate blocks downgrade')",
+                     (sid,))
     try:
         with pytest.raises(Exception, match="ledger downgrade refused"):
             command.downgrade(cfg, LEDGER_DOWN)

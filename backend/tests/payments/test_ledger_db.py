@@ -18,7 +18,8 @@ import pytest
 
 from app.ledger import check
 from app.payments.figures import REVERSAL_JOIN, REVERSED_INR
-from tests.integration import db, fixture_db, make_donation, moderate, requires_db, target
+from tests.integration import DOMAIN, db, fixture_db, make_donation, make_user, moderate, requires_db, target
+from tests.onboarding.conftest import set_enforcement
 from tests.payments.test_accounting_db import _apply, _creator, _evidence, _paid, _ref
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
@@ -29,11 +30,15 @@ ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifec
          "public")
 TABLE_PRIVS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 TABLES = ("ledger_entries", "ledger_creator_rates")
+RATE_INSERT = ("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, previous_fee_bp, "
+               "previous_tds_bp, actor_user_id, actor_email, reason) VALUES (gen_random_uuid(), 0, 0, now(), 1100, 0, "
+               "gen_random_uuid(), 'x@authtest.invalid', 'a runtime rate change')")
 FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_pending(integer)": {LEDGER},
              "public.ledger_rule_creator(bigint, integer, integer)": set(),
              "public.ledger_rule_tds(bigint, integer)": set(),
              "public.ledger_entries_append_only()": set(),
-             "public.ledger_creator_rates_no_backdate()": set()}
+             "public.ledger_creator_rates_guard()": set(),
+             "public.ledger_creator_rate_set(uuid, integer, timestamp with time zone, text, uuid)": {"hyperchat_app"}}
 
 
 # ── fixtures ────────────────────────────────────────────────────────────────────
@@ -101,13 +106,43 @@ def _pay15_reversed_inr_paise(did: str) -> int:
                                 "WHERE d.id = %s", (did,)).fetchone()[0])
 
 
-def _set_rate(sid: str, fee_bp: int, tds_bp: int) -> tuple[int, datetime]:
-    """The owner's audited rate record (the only path: no role is granted INSERT), effective now (the database's
-    clock); returns (rate id, effective_from). A donation must be created after effective_from to fall under it."""
+SET_RATE = "SELECT o_result, o_rate_id FROM public.ledger_creator_rate_set(%s, %s, %s, %s, %s)"
+
+
+def _admin(active: bool = True, role: str = "admin") -> str:
+    return make_user(f"ledger-{role}-{secrets.token_hex(4)}{DOMAIN}", role=role, is_active=active)
+
+
+def _rate_set(sid: str, fee_bp, actor: str, *, at=None, reason: str = "test: an audited rate change") -> tuple:
+    """The admin path (L-FEE-1): the API role calls the definer with the acting user; (result, rate id)."""
+    with db("hyperchat_app") as conn:
+        return conn.execute(SET_RATE, (sid, fee_bp, at, reason, actor)).fetchone()
+
+
+def _set_rate(sid: str, fee_bp: int, tds_bp: int = 0) -> tuple[int, datetime]:
+    """A rate in force from now (the database's clock); (rate id, effective_from). A donation must be created after
+    effective_from to fall under it. TDS > 0 has no path yet (L-TDS-1: the definer writes 0), so a TDS row is written
+    as the owner with the definer's marker: test-only, to exercise the rule the owner approved for TDS."""
+    if tds_bp == 0:
+        result, rate_id = _rate_set(sid, fee_bp, _admin())
+        assert result == "set", result
+    else:
+        with fixture_db() as conn, conn.transaction():
+            conn.execute("SELECT set_config('hyperchat.ledger_rate_writer', 'ledger_creator_rate_set', true)")
+            rate_id = conn.execute(
+                "INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, previous_fee_bp, "
+                "previous_tds_bp, actor_user_id, actor_email, reason) VALUES (%s, %s, %s, now(), 1100, 0, "
+                "gen_random_uuid(), 'test@authtest.invalid', 'test: a TDS rate (no path before L-TDS-1)') "
+                "RETURNING id", (sid, fee_bp, tds_bp)).fetchone()[0]
     with fixture_db() as conn:
-        return conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, "
-                            "operator, reason) VALUES (%s, %s, %s, now(), 'test-owner', 'test: an audited rate change') "
-                            "RETURNING id, effective_from", (sid, fee_bp, tds_bp)).fetchone()
+        return rate_id, conn.execute("SELECT effective_from FROM public.ledger_creator_rates WHERE id = %s",
+                                     (rate_id,)).fetchone()[0]
+
+
+def _rate_row(rate_id: int) -> dict:
+    with fixture_db() as conn:
+        cur = conn.execute("SELECT * FROM public.ledger_creator_rates WHERE id = %s", (rate_id,))
+        return dict(zip([c.name for c in cur.description], cur.fetchone()))
 
 
 def _alloc(did: str) -> dict:
@@ -180,11 +215,11 @@ def test_the_ledger_role_has_no_memberships_and_no_attributes():
     ("hyperchat_app", "SELECT public.ledger_post_donation(gen_random_uuid())"),
     ("hyperchat_readonly", "SELECT public.ledger_post_donation(gen_random_uuid())"),
     ("hyperchat_readonly", "DELETE FROM public.ledger_entries"),
-    ("hyperchat_app", "INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, operator, "
-                      "reason) VALUES (gen_random_uuid(), 0, 0, now(), 'x', 'a runtime rate change')"),
+    ("hyperchat_app", RATE_INSERT),
+    ("hyperchat_app", "UPDATE public.ledger_creator_rates SET fee_bp = 0"),
+    ("hyperchat_app", "DELETE FROM public.ledger_creator_rates"),
     ("hyperchat_worker", "SELECT count(*) FROM public.ledger_creator_rates"),
-    (LEDGER, "INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, operator, "
-             "reason) VALUES (gen_random_uuid(), 0, 0, now(), 'x', 'a runtime rate change')"),
+    (LEDGER, RATE_INSERT),
 ])
 def test_runtime_roles_are_refused(role, sql):
     with as_role(role) as conn:
@@ -211,11 +246,112 @@ def test_rates_are_append_only_for_the_owner_too(sql):
         conn.execute(sql)
 
 
-def test_a_rate_is_never_backdated_not_even_by_the_owner():
-    with fixture_db() as conn, pytest.raises(psycopg.errors.CheckViolation, match="never retroactively"):
-        conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, operator, "
-                     "reason) VALUES (%s, 1000, 0, now() - interval '1 second', 'test-owner', 'test: a backdated "
+def test_the_owners_direct_insert_is_refused_only_the_admin_definer_writes_a_rate():
+    """L-FEE-1: enforced in the database, for the schema owner too (no grant to any role, and a guard on the marker
+    only ledger_creator_rate_set sets)."""
+    with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="only through"):
+        conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, "
+                     "previous_fee_bp, previous_tds_bp, actor_user_id, actor_email, reason) VALUES (%s, 1000, 0, "
+                     "now(), 1100, 0, gen_random_uuid(), 'x@authtest.invalid', 'a direct owner insert')",
+                     (_creator(),))
+
+
+def test_a_rate_is_never_backdated_not_even_through_the_marker():
+    with fixture_db() as conn, conn.transaction(), pytest.raises(psycopg.errors.CheckViolation,
+                                                                 match="never retroactively"):
+        conn.execute("SELECT set_config('hyperchat.ledger_rate_writer', 'ledger_creator_rate_set', true)")
+        conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, "
+                     "previous_fee_bp, previous_tds_bp, actor_user_id, actor_email, reason) VALUES (%s, 1000, 0, "
+                     "now() - interval '1 second', 1100, 0, gen_random_uuid(), 'x@authtest.invalid', 'a backdated "
                      "rate')", (_creator(),))
+
+
+# ── L-FEE-1 (owner 2026-12-04, Amendment A2): only an active admin, with step-up, prospective, audited ──
+
+def test_an_admin_sets_a_rate_and_the_audit_row_is_complete():
+    sid, admin = _creator(), _admin()
+    with fixture_db() as conn:
+        email = conn.execute("SELECT email::text FROM public.users WHERE id = %s", (admin,)).fetchone()[0]
+    result, first = _rate_set(sid, 1000, admin, reason="  L-FEE-2 verified V1 rate of 10 %  ")
+    assert result == "set"
+    row = _rate_row(first)
+    assert (str(row["streamer_id"]), row["fee_bp"], row["tds_bp"]) == (sid, 1000, 0)
+    assert (row["previous_rate_id"], row["previous_fee_bp"], row["previous_tds_bp"]) == (None, 1100, 0)  # the default
+    assert (str(row["actor_user_id"]), row["actor_email"], row["reason"]) == (admin, email,
+                                                                             "L-FEE-2 verified V1 rate of 10 %")
+    assert row["stepup_grant_id"] is None  # draft enforcement: the legacy path (no grant presented)
+    assert row["effective_from"] <= row["recorded_at"] + timedelta(seconds=1)
+    result, second = _rate_set(sid, 0, admin)
+    assert result == "set"
+    row = _rate_row(second)
+    assert (row["previous_rate_id"], row["previous_fee_bp"], row["fee_bp"]) == (first, 1000, 0)
+
+
+@pytest.mark.parametrize("who", ["creator_owner", "linked_account", "inactive_admin", "unknown"])
+def test_creators_linked_accounts_and_anyone_but_an_active_admin_are_refused(who):
+    sid = _creator()
+    actor = {"creator_owner": lambda: make_user(f"ledger-owner-{secrets.token_hex(4)}{DOMAIN}", role="streamer",
+                                                 streamer_id=sid),
+             "linked_account": lambda: _admin(role="user"),
+             "inactive_admin": lambda: _admin(active=False),
+             "unknown": lambda: "00000000-0000-4000-8000-0000000000ab"}[who]()
+    assert _rate_set(sid, 0, actor) == ("not_authorized", None)
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.ledger_creator_rates WHERE streamer_id = %s",
+                            (sid,)).fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("role", ["hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
+                                  "hyperchat_readonly", LEDGER])
+def test_no_runtime_role_but_the_api_may_call_the_rate_definer(role):
+    with as_role(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute(SET_RATE, (_creator(), 0, None, "a runtime rate change", _admin()))
+
+
+@pytest.mark.parametrize("fee, at, reason, expect", [
+    (10001, None, "a valid reason here", "invalid_rate"),
+    (-1, None, "a valid reason here", "invalid_rate"),
+    (1000, None, "too short", "reason_required"),
+    (1000, None, "   ", "reason_required"),
+    (1000, "past", "a valid reason here", "effective_in_past"),
+    (1100, None, "a valid reason here", "unchanged"),  # the default already applies: no audit noise
+])
+def test_bad_rate_changes_are_refused_and_write_nothing(fee, at, reason, expect):
+    sid = _creator()
+    when = None
+    if at == "past":
+        with fixture_db() as conn:
+            when = conn.execute("SELECT now() - interval '1 minute'").fetchone()[0]
+    assert _rate_set(sid, fee, _admin(), at=when, reason=reason) == (expect, None)
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.ledger_creator_rates WHERE streamer_id = %s",
+                            (sid,)).fetchone()[0] == 0
+
+
+def test_a_schedule_is_never_rewritten_a_new_rate_comes_after_the_newest():
+    sid, admin = _creator(), _admin()
+    with fixture_db() as conn:
+        later, sooner = conn.execute("SELECT now() + interval '2 days', now() + interval '1 day'").fetchone()
+    assert _rate_set(sid, 1000, admin, at=later)[0] == "set"
+    assert _rate_set(sid, 0, admin, at=sooner) == ("not_after_latest", None)
+    assert _rate_set(sid, 1100, admin, at=later + timedelta(days=1))[0] == "set"
+
+
+def test_an_unknown_creator_is_refused():
+    assert _rate_set("00000000-0000-4000-8000-0000000000cd", 1000, _admin()) == ("not_found", None)
+
+
+def test_enforced_step_up_refuses_a_rate_change_without_its_grant():
+    sid, admin = _creator(), _admin()
+    set_enforcement("active")
+    try:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="step-up required"):
+            _rate_set(sid, 1000, admin)
+    finally:
+        set_enforcement("draft")
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.ledger_creator_rates WHERE streamer_id = %s",
+                            (sid,)).fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("column, value", [("mode", "'live'"), ("provider", "'stripe'"), ("account", "'stripe'"),
@@ -401,13 +537,16 @@ def test_a_full_refund_reverses_every_component_exactly():
 # ── snapshotted per-creator rates: the owner's audited rows only, never retroactive ──
 
 @pytest.mark.parametrize("fee, tds, gross, expect", [
+    (1100, 0, "99.99", (8899, 0, 1100)),     # 11 % set explicitly (after a 10 % rate: a real change)
     (1000, 0, "99.99", (8999, 0, 1000)),     # 10 %
     (0, 0, "99.99", (9999, 0, 0)),           # 0 %: the creator keeps everything, no platform share
     (1100, 100, "99.99", (8799, 100, 1100)),  # TDS 1 %, rounded half away from zero (99.99 -> 100)
     (1100, 50, "123.45", (10925, 62, 1358)),  # TDS 0.5 %: 61.725 -> 62
 ])
-def test_a_custom_rate_is_snapshotted_from_the_owners_rate_row(fee, tds, gross, expect):
+def test_a_custom_rate_is_snapshotted_from_the_rate_row(fee, tds, gross, expect):
     sid = _creator()
+    if fee == 1100 and tds == 0:  # 11 % from the default is 'unchanged': go through 10 % first
+        _set_rate(sid, 1000)
     rate_id, since = _set_rate(sid, fee, tds)
     did, _ = _paid_in(sid, gross, gross, "INR", at=since + timedelta(seconds=1))
     assert _post(did) == "recognized"

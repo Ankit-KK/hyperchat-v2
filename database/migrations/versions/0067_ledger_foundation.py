@@ -1,17 +1,20 @@
-"""Shared earnings ledger L1: foundation, Razorpay-only shadow postings, OD-L1 rule (CR-01/05/16/17; owner 2026-12-02/03).
+"""Shared earnings ledger L1: Razorpay-only shadow postings, OD-L1 rule, L-FEE-1 creator rates (owner 2026-12-02..04).
 
 Revision ID: 0067
 Revises: 0064
 
-0066 is granted provisionally by the coordinator (MIGRATION-QUEUE): this merges strictly after 0061 (#234), 0062
-(Partner PR-A), 0063 and 0064 (Partner B and C) and 0065 (F-1 exchange rates). down_revision is main's head at each
-rebase (0060 now; 0065 does not exist on main yet, and a revision chain to it would not resolve).
+0067 is granted provisionally by the coordinator (MIGRATION-QUEUE): this merges strictly after 0065 and 0066.
+down_revision is main's head at each rebase (0064 now; 0066 does not exist on main yet, and a revision chain to it
+would not resolve).
 
 Owner (2026-12-02): "begin the provider-neutral foundation in Razorpay-only shadow mode. No authoritative postings or
 payout execution." Owner (2026-12-03, OD-L1, PDP v1.2 Amendment A1): the V1-equivalent per-donation rule in exact
 integer minor units with deterministic half-away-from-zero rounding; default platform fee 11 % of gross; snapshotted
 per-creator fee and TDS rates, never applied retroactively; cumulative reversals, a full refund reversing every
-component; waivers and adjustments separate from donation entries; shadow-only and Razorpay-only.
+component; waivers and adjustments separate from donation entries; shadow-only and Razorpay-only. Owner (2026-12-04,
+L-FEE-1, PDP v1.2 Amendment A2): only authorized administrators set a creator's rate, never the creator or a linked
+account (enforced in the database); effective-dated and prospective only; an immutable audit record of the previous
+rate, the new rate, the admin, the reason and the effective time; refunds reverse the original snapshot.
 
 Design: 02-SHARED-LEDGER (29 November) as refreshed by GP v1.2 Phase 0 07 (a real scoped verifier delta; definers
 with search_path = pg_catalog, pg_temp). New objects only: nothing of PAY-15 is created, replaced, locked or granted.
@@ -31,13 +34,25 @@ with search_path = pg_catalog, pg_temp). New objects only: nothing of PAY-15 is 
                         for small amounts in the tests); with TDS > 0 the complement can leave a slice, so the writer
                         refuses that posting ('refused_rule_bounds', nothing written) until the owner decides the
                         TDS reversal rule (L-TDS-1). TDS is 0 for every creator by default.
-* ledger_creator_rates  the snapshot source: per-creator fee_bp / tds_bp, effective-dated, append-only for every role
-                        (the owner too), each row carrying its operator and reason (the audit trail). Only the owner
-                        may insert (no grant to any role), never with an effective_from before now (no backdating,
-                        enforced by a trigger for the owner too), so a new rate never reaches a donation created
-                        earlier. Shipped EMPTY: until the owner records a rate (L-FEE-1, L-TDS-1 open) every donation
-                        snapshots fee_bp 1100, tds_bp 0. The rate in force is the newest row with effective_from <=
-                        donations.created_at (checkout time, never posting time).
+* ledger_creator_rates  the rate store AND its audit log (L-FEE-1): one append-only row per change (every role, the
+                        owner too), holding the new rate, the previous rate in force at that moment (its row id, or
+                        NULL with the 1100 / 0 default), the admin's id and email as they were, the reason, the
+                        effective time and the claimed step-up grant (NULL on draft's legacy path). No role is granted
+                        INSERT, and a guard admits an insert only from inside ledger_creator_rate_set (a transaction-
+                        local marker the definer sets), never with an effective_from before now, and only after the
+                        creator's newest rate (a schedule is never rewritten): the owner's direct INSERT is refused too.
+                        Shipped EMPTY, no V1 rate migrated (L-FEE-2): every donation snapshots fee_bp 1100, tds_bp 0
+                        until an admin sets a rate. The rate in force is the newest row with effective_from <=
+                        donations.created_at (checkout time, never posting time; the guard makes every new rate start
+                        after now, so it never reaches an existing donation).
+* ledger_creator_rate_set(streamer, fee_bp, effective_from, reason, actor)
+                        SECURITY DEFINER, EXECUTE hyperchat_app only (an admin route; none is bound yet). An active
+                        admin (users.role = 'admin', is_active) or 'not_authorized': a creator owner, a linked or any
+                        other account, an inactive admin. fee_bp 0..10000; TDS is written as 0 (L-TDS-1 open); a reason
+                        of 10-500 characters; effective_from NULL (now) or not in the past. Then the step-up action
+                        creator.fee_rate.set on target creator:<id> with params {fee_bp, effective_from (UTC ISO or
+                        null), reason} claimed at this write (the action CHECK widened as 0062-0064 did; required once
+                        stepup_enforcement is active), then one row. Serialised per creator on an advisory lock.
 * ledger_entries        append-only (every role, the owner too). Per donation: gross_recognized, platform_allocation,
                         creator_entitlement and tds_withheld (posted even at 0), each carrying the snapshot (fee_bp,
                         tds_bp, rate_id; NULL rate_id = the default); then component_reversal rows (gross, creator,
@@ -84,10 +99,39 @@ POST = "public.ledger_post_donation(uuid)"
 PENDING = "public.ledger_post_pending(integer)"
 RULES = ("public.ledger_rule_creator(bigint, integer, integer)", "public.ledger_rule_tds(bigint, integer)")
 GUARD = "public.ledger_entries_append_only()"
-NO_BACKDATE = "public.ledger_creator_rates_no_backdate()"
+RATE_GUARD = "public.ledger_creator_rates_guard()"
+SET_RATE = "public.ledger_creator_rate_set(uuid, integer, timestamp with time zone, text, uuid)"
+RATE_ACTION = "creator.fee_rate.set"  # app.stepup.canonical.ACTIONS
+RATE_WRITER = "hyperchat.ledger_rate_writer"  # the transaction-local marker only ledger_creator_rate_set sets
 TABLES = ("ledger_entries", "ledger_creator_rates")
 DEFAULT_FEE_BP, DEFAULT_TDS_BP = 1100, 0  # OD-L1: the default platform fee stays 11 % of gross; TDS 0 (L-TDS-1 open)
 LOCK_SPACE = 1818582885  # pg_advisory_xact_lock(int, int) key space of the ledger poster (ASCII 'ledg'); no other user
+
+
+def _previous_actions() -> tuple:
+    """The step-up action list of the newest earlier migration that defines one (0064 today), whatever the chain."""
+    import importlib.util
+    import pathlib
+    here = pathlib.Path(__file__)
+    for path in sorted(here.parent.glob("[0-9]*_*.py"), reverse=True):
+        if path.name[:4] >= revision[:4] or "ACTIONS = " not in path.read_text(encoding="utf-8"):
+            continue
+        spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.name[:4]}_for_{revision}", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return tuple(module.ACTIONS)
+    raise RuntimeError("no earlier step-up action list")
+
+
+OLD_ACTIONS = _previous_actions()
+ACTIONS = OLD_ACTIONS + (RATE_ACTION,)
+
+
+def _action_check(actions, valid: bool = True) -> None:
+    op.execute("ALTER TABLE public.stepup_challenges DROP CONSTRAINT stepup_challenges_action_check")
+    quoted = ", ".join(f"'{a}'" for a in actions)
+    op.execute(f"ALTER TABLE public.stepup_challenges ADD CONSTRAINT stepup_challenges_action_check "
+               f"CHECK (action IN ({quoted})){'' if valid else ' NOT VALID'}")
 
 RATES_SQL = """
     CREATE TABLE public.ledger_creator_rates (
@@ -96,11 +140,17 @@ RATES_SQL = """
         fee_bp integer NOT NULL CHECK (fee_bp BETWEEN 0 AND 10000),
         tds_bp integer NOT NULL CHECK (tds_bp BETWEEN 0 AND 10000),
         effective_from timestamptz NOT NULL,
-        operator text NOT NULL CHECK (char_length(operator) BETWEEN 1 AND 64),
-        reason text NOT NULL CHECK (char_length(reason) BETWEEN 10 AND 500),
+        previous_rate_id bigint REFERENCES public.ledger_creator_rates(id) ON DELETE RESTRICT,
+        previous_fee_bp integer NOT NULL CHECK (previous_fee_bp BETWEEN 0 AND 10000),
+        previous_tds_bp integer NOT NULL CHECK (previous_tds_bp BETWEEN 0 AND 10000),
+        actor_user_id uuid NOT NULL,  -- no FK: the audit keeps the admin's identity even if the account goes
+        actor_email text NOT NULL CHECK (char_length(actor_email) BETWEEN 3 AND 320),
+        reason text NOT NULL CHECK (char_length(reason) BETWEEN 10 AND 500 AND reason = btrim(reason)),
+        stepup_grant_id uuid,  -- the claimed step-up grant; NULL only on draft enforcement's legacy path
         recorded_by text NOT NULL DEFAULT session_user,
         recorded_at timestamptz NOT NULL DEFAULT now(),
         CONSTRAINT ledger_creator_rates_total CHECK (fee_bp + tds_bp <= 10000),
+        CONSTRAINT ledger_creator_rates_changes CHECK ((fee_bp, tds_bp) IS DISTINCT FROM (previous_fee_bp, previous_tds_bp)),
         CONSTRAINT ledger_creator_rates_once UNIQUE (streamer_id, effective_from)
     )
 """
@@ -171,14 +221,75 @@ GUARD_SQL = """
     END $$
 """
 
-NO_BACKDATE_SQL = """
-    CREATE FUNCTION public.ledger_creator_rates_no_backdate() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+RATE_GUARD_SQL = """
+    CREATE FUNCTION public.ledger_creator_rates_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
     BEGIN
-        -- OD-L1 requirement 3: never apply a rate retroactively; the rate in force is read at checkout time
+        -- L-FEE-1: only the admin definer writes a rate (its transaction-local marker), for the owner too
+        IF current_setting('hyperchat.ledger_rate_writer', true) IS DISTINCT FROM 'ledger_creator_rate_set' THEN
+            RAISE EXCEPTION 'a creator rate is set only through ledger_creator_rate_set (an admin, step-up, audited)'
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
+        -- prospective only: never before now, and never before the creator's newest rate (no schedule is rewritten)
         IF NEW.effective_from < now() THEN
             RAISE EXCEPTION 'a creator rate takes effect now or later, never retroactively' USING ERRCODE = 'check_violation';
         END IF;
+        IF EXISTS (SELECT 1 FROM public.ledger_creator_rates r
+                   WHERE r.streamer_id = NEW.streamer_id AND r.effective_from >= NEW.effective_from) THEN
+            RAISE EXCEPTION 'a creator rate takes effect after the creator''s newest rate' USING ERRCODE = 'check_violation';
+        END IF;
         RETURN NEW;
+    END $$
+"""
+
+SET_RATE_SQL = f"""
+    CREATE FUNCTION public.ledger_creator_rate_set(p_streamer uuid, p_fee_bp integer, p_effective_from timestamptz, p_reason text, p_actor uuid)
+    RETURNS TABLE (o_result text, o_rate_id bigint) LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    DECLARE
+        v_email text;
+        v_reason text := btrim(p_reason);
+        v_from timestamptz := COALESCE(p_effective_from, now());
+        v_prev record;
+        v_grant uuid;
+        v_id bigint;
+    BEGIN
+        SELECT u.email::text INTO v_email FROM public.users u WHERE u.id = p_actor AND u.role = 'admin' AND u.is_active;
+        IF NOT FOUND THEN
+            RETURN QUERY SELECT 'not_authorized'::text, NULL::bigint; RETURN;  -- creators, linked accounts, anyone else
+        END IF;
+        IF p_fee_bp IS NULL OR p_fee_bp < 0 OR p_fee_bp > 10000 THEN
+            RETURN QUERY SELECT 'invalid_rate'::text, NULL::bigint; RETURN;
+        END IF;
+        IF v_reason IS NULL OR char_length(v_reason) NOT BETWEEN 10 AND 500 THEN
+            RETURN QUERY SELECT 'reason_required'::text, NULL::bigint; RETURN;
+        END IF;
+        IF v_from < now() THEN
+            RETURN QUERY SELECT 'effective_in_past'::text, NULL::bigint; RETURN;
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM public.streamers s WHERE s.id = p_streamer) THEN
+            RETURN QUERY SELECT 'not_found'::text, NULL::bigint; RETURN;
+        END IF;
+        PERFORM pg_advisory_xact_lock({LOCK_SPACE}, hashtext('rate:' || p_streamer::text));  -- one change per creator at a time
+        SELECT r.id, r.fee_bp, r.tds_bp, r.effective_from INTO v_prev FROM public.ledger_creator_rates r
+            WHERE r.streamer_id = p_streamer ORDER BY r.effective_from DESC, r.id DESC LIMIT 1;
+        IF FOUND AND v_prev.effective_from >= v_from THEN
+            RETURN QUERY SELECT 'not_after_latest'::text, NULL::bigint; RETURN;
+        END IF;
+        IF COALESCE(v_prev.fee_bp, {DEFAULT_FEE_BP}) = p_fee_bp AND COALESCE(v_prev.tds_bp, {DEFAULT_TDS_BP}) = {DEFAULT_TDS_BP} THEN
+            RETURN QUERY SELECT 'unchanged'::text, NULL::bigint; RETURN;
+        END IF;
+        v_grant := public.stepup_authorize('{RATE_ACTION}', 'creator:' || p_streamer,
+            jsonb_build_object('fee_bp', p_fee_bp, 'reason', v_reason, 'effective_from',
+                               CASE WHEN p_effective_from IS NULL THEN NULL
+                                    ELSE to_char(p_effective_from AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END),
+            'ledger_creator_rates.set');
+        PERFORM set_config('{RATE_WRITER}', 'ledger_creator_rate_set', true);
+        INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, previous_rate_id,
+                previous_fee_bp, previous_tds_bp, actor_user_id, actor_email, reason, stepup_grant_id)
+            VALUES (p_streamer, p_fee_bp, {DEFAULT_TDS_BP}, v_from, v_prev.id, COALESCE(v_prev.fee_bp, {DEFAULT_FEE_BP}),
+                    COALESCE(v_prev.tds_bp, {DEFAULT_TDS_BP}), p_actor, v_email, v_reason, v_grant)
+            RETURNING id INTO v_id;
+        PERFORM set_config('{RATE_WRITER}', '', true);
+        RETURN QUERY SELECT 'set'::text, v_id;
     END $$
 """
 
@@ -428,9 +539,11 @@ SELF_CHECK_SQL = f"""
                     bad := bad || format('%s on %s_id_seq', g, t);
                 END IF;
             END LOOP;
-            FOREACH f IN ARRAY ARRAY['{POST}', '{PENDING}', '{RULES[0]}', '{RULES[1]}', '{GUARD}', '{NO_BACKDATE}'] LOOP
+            FOREACH f IN ARRAY ARRAY['{POST}', '{PENDING}', '{RULES[0]}', '{RULES[1]}', '{GUARD}', '{RATE_GUARD}',
+                                     '{SET_RATE}'] LOOP
                 IF has_function_privilege(g, f, 'EXECUTE')
-                   <> (g = 'hyperchat_ledger' AND f IN ('{POST}', '{PENDING}')) THEN
+                   <> ((g = 'hyperchat_ledger' AND f IN ('{POST}', '{PENDING}'))
+                       OR (g = 'hyperchat_app' AND f = '{SET_RATE}')) THEN
                     bad := bad || format('%s EXECUTE %s', g, f);
                 END IF;
             END LOOP;
@@ -449,24 +562,27 @@ def upgrade() -> None:
     op.execute(RATES_SQL)
     op.execute(TABLE_SQL)
     op.execute(GUARD_SQL)
-    op.execute(NO_BACKDATE_SQL)
+    op.execute(RATE_GUARD_SQL)
     for table in TABLES:  # append-only for every role, the owner too
         op.execute(f"CREATE TRIGGER {table}_append_only BEFORE UPDATE OR DELETE ON public.{table} "
                    "FOR EACH ROW EXECUTE FUNCTION public.ledger_entries_append_only()")
         op.execute(f"CREATE TRIGGER {table}_append_only_truncate BEFORE TRUNCATE ON public.{table} "
                    "FOR EACH STATEMENT EXECUTE FUNCTION public.ledger_entries_append_only()")
-    op.execute("CREATE TRIGGER ledger_creator_rates_no_backdate BEFORE INSERT ON public.ledger_creator_rates "
-               "FOR EACH ROW EXECUTE FUNCTION public.ledger_creator_rates_no_backdate()")
-    for sql in (CREATOR_RULE_SQL, TDS_RULE_SQL, POST_SQL, PENDING_SQL):
+    op.execute("CREATE TRIGGER ledger_creator_rates_guard BEFORE INSERT ON public.ledger_creator_rates "
+               "FOR EACH ROW EXECUTE FUNCTION public.ledger_creator_rates_guard()")
+    for sql in (CREATOR_RULE_SQL, TDS_RULE_SQL, POST_SQL, PENDING_SQL, SET_RATE_SQL):
         op.execute(sql)
+    _action_check(ACTIONS)
 
     # privileges: 0007's default privileges gave the runtime roles DML (and the sequences); revoke, then grant exactly
     for table in TABLES:
         op.execute(f"REVOKE ALL ON public.{table} FROM {EVERYONE}")
         op.execute(f"REVOKE ALL ON SEQUENCE public.{table}_id_seq FROM {EVERYONE}")
         op.execute(f"GRANT SELECT ON public.{table} TO hyperchat_readonly")  # the L1-L6 checker and the audit trail
-    op.execute(f"REVOKE ALL ON FUNCTION {POST}, {PENDING}, {', '.join(RULES)}, {GUARD}, {NO_BACKDATE} FROM {EVERYONE}")
+    op.execute(f"REVOKE ALL ON FUNCTION {POST}, {PENDING}, {', '.join(RULES)}, {GUARD}, {RATE_GUARD}, {SET_RATE} "
+               f"FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {POST}, {PENDING} TO hyperchat_ledger")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {SET_RATE} TO hyperchat_app")  # the admin route; the definer checks the admin
     op.execute("GRANT USAGE ON SCHEMA public TO hyperchat_ledger")
     op.execute(SELF_CHECK_SQL)
 
@@ -481,8 +597,9 @@ def downgrade() -> None:
             END IF;
         END $$
     """)
-    op.execute(f"DROP FUNCTION {PENDING}, {POST}, {', '.join(RULES)}")
+    _action_check(OLD_ACTIONS, valid=False)  # challenges already issued for the action stay as audit history
+    op.execute(f"DROP FUNCTION {PENDING}, {POST}, {SET_RATE}, {', '.join(RULES)}")
     op.execute("DROP TABLE public.ledger_entries")
     op.execute("DROP TABLE public.ledger_creator_rates")
-    op.execute(f"DROP FUNCTION {GUARD}, {NO_BACKDATE}")
+    op.execute(f"DROP FUNCTION {GUARD}, {RATE_GUARD}")
     op.execute("REVOKE USAGE ON SCHEMA public FROM hyperchat_ledger")

@@ -1594,15 +1594,20 @@ HEAD_DELTAS = {
     "0067": _delta(
         "shared ledger L1 (owner go 2026-12-02; OD-L1 approved 2026-12-03, PDP v1.2 Amendment A1; CR-01/05/16/17, GP "
         "refresh 07 §2: a real scoped delta): the append-only ledger_entries (no FK to donations, no trigger or grant "
-        "on any PAY-15 relation) and ledger_creator_rates (owner-only inserts, append-only, never backdated; shipped "
-        "empty, so every donation snapshots the 11 % / TDS 0 default), their guards, the two OD-L1 rule functions "
+        "on any PAY-15 relation) and ledger_creator_rates (L-FEE-1, Amendment A2: the rate store and its audit log, "
+        "written only by the admin definer ledger_creator_rate_set (an active admin, step-up creator.fee_rate.set, "
+        "EXECUTE hyperchat_app; the action CHECK widened as 0062-0064), append-only, prospective only; shipped empty, "
+        "so every donation snapshots the 11 % / TDS 0 default), their guards, the two OD-L1 rule functions "
         "(V1-equivalent: creator and TDS rounded half away from zero in integer minor units, the platform the "
         "remainder; owner-only) and the two poster definers (EXECUTE hyperchat_ledger only), which read PAY-15's "
         "settled state and take no PAY-15 lock. The new role hyperchat_ledger (roles.sql, NOLOGIN NOINHERIT, no edges) "
         "holds schema USAGE; readonly SELECTs both tables (the L1-L6 checker, the rate audit trail); the verifier "
         "reads none of their rows (data False).",
         functions={"ledger_entries_append_only": _fn("", "trigger", "plpgsql", _SPT_ONLY),
-                   "ledger_creator_rates_no_backdate": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "ledger_creator_rates_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "ledger_creator_rate_set": _fn("p_streamer uuid, p_fee_bp integer, p_effective_from timestamp "
+                                                  "with time zone, p_reason text, p_actor uuid",
+                                                  "record", "plpgsql", _SPT_ONLY),  # RETURNS TABLE(o_result, o_rate_id)
                    "ledger_rule_creator": _fn("p_gross_minor bigint, p_fee_bp integer, p_tds_bp integer", "bigint",
                                               "plpgsql", _SPT_ONLY, volatile="i"),
                    "ledger_rule_tds": _fn("p_gross_minor bigint, p_tds_bp integer", "bigint", "plpgsql", _SPT_ONLY,
@@ -1610,7 +1615,8 @@ HEAD_DELTAS = {
                    "ledger_post_donation": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
                    "ledger_post_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
         pins={"ledger_entries_append_only": "505d4775cc4212b3465dada2ac70fd95",  # md5(prosrc), read on PG15 and PG17
-              "ledger_creator_rates_no_backdate": "ab0bb5db5fc51f935dc871d6ed3311d0",
+              "ledger_creator_rates_guard": "68e43dcb41c021cd96135e58a13d28b6",
+              "ledger_creator_rate_set": "576aca92204b880a68fdd8b735b09220",
               "ledger_rule_creator": "2e09af70a589cdaa7562087d7bb7c967",
               "ledger_rule_tds": "b7ea05db87380f52bba8ff1e75cd1b05",
               "ledger_post_donation": "7d3f69c50d816b3474b437ee40b401c2",
@@ -1621,11 +1627,12 @@ HEAD_DELTAS = {
                   **{(t, f"{t}_append_only_truncate"): ("ledger_entries_append_only", "BEFORE", "STATEMENT",
                                                          frozenset({"TRUNCATE"}))
                      for t in ("ledger_entries", "ledger_creator_rates")},
-                  ("ledger_creator_rates", "ledger_creator_rates_no_backdate"):
-                  ("ledger_creator_rates_no_backdate", "BEFORE", "ROW", frozenset({"INSERT"}))},
-        definers=frozenset({"ledger_post_donation", "ledger_post_pending"}),
-        fn_acls={**{n: frozenset() for n in ("ledger_entries_append_only", "ledger_creator_rates_no_backdate",
+                  ("ledger_creator_rates", "ledger_creator_rates_guard"):
+                  ("ledger_creator_rates_guard", "BEFORE", "ROW", frozenset({"INSERT"}))},
+        definers=frozenset({"ledger_post_donation", "ledger_post_pending", "ledger_creator_rate_set"}),
+        fn_acls={**{n: frozenset() for n in ("ledger_entries_append_only", "ledger_creator_rates_guard",
                                              "ledger_rule_creator", "ledger_rule_tds")},
+                 "ledger_creator_rate_set": frozenset({"hyperchat_app"}),
                  "ledger_post_donation": frozenset({"hyperchat_ledger"}),
                  "ledger_post_pending": frozenset({"hyperchat_ledger"})},
         relations={t: {"data": False} for t in ("ledger_entries", "ledger_creator_rates")},
