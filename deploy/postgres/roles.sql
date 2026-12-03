@@ -102,7 +102,8 @@ BEGIN
       ('hyperchat_payrecovery',   'LOGIN',   'NOINHERIT'),
       ('hyperchat_paymonitor',    'LOGIN',   'NOINHERIT'),
       ('hyperchat_alertdelivery', 'LOGIN',   'NOINHERIT'),
-      ('hyperchat_rates',         'LOGIN',   'NOINHERIT')) AS t(name, login, inherit)
+      ('hyperchat_rates',         'LOGIN',   'NOINHERIT'),
+      ('hyperchat_ledger',        'NOLOGIN', 'NOINHERIT')) AS t(name, login, inherit)
   LOOP
     EXECUTE format('ALTER ROLE %I %s %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
                    r.name, r.login, r.inherit);
