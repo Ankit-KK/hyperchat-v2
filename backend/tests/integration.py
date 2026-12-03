@@ -349,6 +349,10 @@ def cleanup_synthetic_rows() -> None:
             # 0050: synthetic rate rows carry ECB dates before 2002 (no real one is that old); append-only for the
             # runtime roles, and referenced only by the synthetic donations deleted above
             owner.execute("DELETE FROM public.exchange_rates WHERE rate_date < '2002-01-01'")
+            # 0065: the failed-fetch log and the database's exchange-rate alerts (scratch databases only)
+            owner.execute("DO $$ BEGIN IF to_regclass('public.exchange_rate_fetch_failures') IS NOT NULL THEN "
+                          "DELETE FROM public.exchange_rate_fetch_failures; END IF; END $$")
+            owner.execute("DELETE FROM public.system_alerts WHERE source = 'exchange_rates'")
         with fixture_db() as owner:  # creator audits are RESTRICT / append-only for the runtime roles (0020, 0023)
             synthetic_creators = "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)"
             # 0042: automatic activations (RESTRICT on the creator and its status event), and the test operator's

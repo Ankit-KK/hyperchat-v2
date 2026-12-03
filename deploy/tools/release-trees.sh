@@ -25,8 +25,8 @@ set -uo pipefail
 usage() { echo "usage: $0 copy|switch dev|prod <release-id> | verify dev|prod [<release-id>]" >&2; exit 2; }
 CMD="${1:-}"; ENV_="${2:-}"; ID="${3:-}"
 case "$ENV_" in
-  dev)  API=/opt/hyperchat;      TREES="hyperchat-alerts hyperchat-paymonitor" ;;
-  prod) API=/opt/hyperchat-prod; TREES="hyperchat-prod-alerts hyperchat-prod-paymonitor" ;;
+  dev)  API=/opt/hyperchat;      TREES="hyperchat-alerts hyperchat-paymonitor hyperchat-rates" ;;
+  prod) API=/opt/hyperchat-prod; TREES="hyperchat-prod-alerts hyperchat-prod-paymonitor hyperchat-prod-rates" ;;
   *) usage ;;
 esac
 ID_RE='^[0-9a-f]{7,40}$'  # a commit prefix: never a path
@@ -129,6 +129,6 @@ case "$CMD" in
     fi
     OUT="$(problems "$ID")"
     [ -z "$OUT" ] || fail "$(printf '%s' "$OUT" | head -5 | tr '\n' ' ')"
-    echo "OK    /opt/$(echo $TREES | sed 's/ / and \/opt\//') hold release $ID, identical to $API/releases/$ID, root-owned and closed to other"
+    echo "OK    /opt/$(echo $TREES | sed 's/ / and \/opt\//g') hold release $ID, identical to $API/releases/$ID, root-owned and closed to other"
     ;;
 esac

@@ -12,8 +12,9 @@ import pytest
 TOOL = Path(__file__).resolve().parents[2] / "deploy" / "tools" / "release-trees.sh"
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None or os.name == "nt", reason="needs a POSIX bash")
 # environment -> (API tree, alert delivery tree, payment monitor tree), relative to the fake root
-TREES = {"dev": ("opt/hyperchat", "opt/hyperchat-alerts", "opt/hyperchat-paymonitor"),
-         "prod": ("opt/hyperchat-prod", "opt/hyperchat-prod-alerts", "opt/hyperchat-prod-paymonitor")}
+TREES = {"dev": ("opt/hyperchat", "opt/hyperchat-alerts", "opt/hyperchat-paymonitor", "opt/hyperchat-rates"),
+         "prod": ("opt/hyperchat-prod", "opt/hyperchat-prod-alerts", "opt/hyperchat-prod-paymonitor",
+                  "opt/hyperchat-prod-rates")}
 OLD, NEW, PREV = "0123456789ab", "fedcba987654", "aaaabbbbcccc"
 
 
@@ -84,7 +85,7 @@ def test_copy_makes_root_owned_identical_copies_closed_to_other(tmp_path, env):
     fake_api_release(tmp_path, env, OLD)
     fake_trees(tmp_path, env)
     code, out = run(tmp_path, "copy", env, OLD)
-    assert code == 0 and out.count("OK") == 2, out
+    assert code == 0 and out.count("OK") == len(TREES[env]) - 1, out  # one per process tree
     for tree in TREES[env][1:]:
         copy = tmp_path / tree / "releases" / OLD
         assert (copy / "backend/RELEASE").read_text() == OLD + "\n"
@@ -95,14 +96,14 @@ def test_copy_makes_root_owned_identical_copies_closed_to_other(tmp_path, env):
                 assert path.stat().st_mode & 0o7777 == (0o750 if path.is_dir() else 0o640), path
                 assert path.stat().st_gid == os.getgid()
         assert not list((tmp_path / tree / "releases").glob(".copy-*"))  # no temporary left behind
-    assert currents(tmp_path, env) == [None, None, None]  # copy never switches
-    assert run(tmp_path, "copy", env, OLD)[1].count("already identical") == 2  # idempotent
+    assert currents(tmp_path, env) == [None] * len(TREES[env])  # copy never switches
+    assert run(tmp_path, "copy", env, OLD)[1].count("already identical") == len(TREES[env]) - 1  # idempotent
 
 
 @pytest.mark.parametrize("env", TREES)
 def test_switch_points_all_three_at_one_release(tmp_path, env):
     deployed(tmp_path, env)
-    assert currents(tmp_path, env) == [f"releases/{OLD}"] * 3
+    assert currents(tmp_path, env) == [f"releases/{OLD}"] * len(TREES[env])
     code, out = run(tmp_path, "verify", env)
     assert code == 0 and out.startswith("OK"), out
     assert run(tmp_path, "verify", env, OLD)[0] == 0
@@ -112,10 +113,10 @@ def test_switch_points_all_three_at_one_release(tmp_path, env):
 def test_rollback_switches_all_three_back_together(tmp_path, env):
     deployed(tmp_path, env, OLD)
     deployed(tmp_path, env, NEW)
-    assert currents(tmp_path, env) == [f"releases/{NEW}"] * 3
+    assert currents(tmp_path, env) == [f"releases/{NEW}"] * len(TREES[env])
     code, out = run(tmp_path, "switch", env, OLD)  # the rollback
-    assert code == 0 and out.count("OK") == 3, out
-    assert currents(tmp_path, env) == [f"releases/{OLD}"] * 3
+    assert code == 0 and out.count("OK") == len(TREES[env]), out
+    assert currents(tmp_path, env) == [f"releases/{OLD}"] * len(TREES[env])
     assert run(tmp_path, "verify", env)[0] == 0
 
 
@@ -125,10 +126,10 @@ def test_rollback_to_a_release_the_trees_never_had_needs_a_copy_first(tmp_path, 
     deployed(tmp_path, env, NEW)
     code, out = run(tmp_path, "switch", env, PREV)
     assert code == 1 and "nothing switched" in out and f"copy {env} {PREV}" in out, out
-    assert currents(tmp_path, env) == [f"releases/{NEW}"] * 3  # not even the API's link moved
+    assert currents(tmp_path, env) == [f"releases/{NEW}"] * len(TREES[env])  # not even the API's link moved
     assert run(tmp_path, "copy", env, PREV)[0] == 0
     assert run(tmp_path, "switch", env, PREV)[0] == 0
-    assert currents(tmp_path, env) == [f"releases/{PREV}"] * 3
+    assert currents(tmp_path, env) == [f"releases/{PREV}"] * len(TREES[env])
 
 
 def _alerts_copy_missing(root, env):
@@ -164,7 +165,7 @@ def test_switch_refuses_and_changes_nothing_unless_every_tree_is_ready(tmp_path,
     break_it(tmp_path, env)
     code, out = run(tmp_path, "switch", env, NEW)
     assert code == 1 and "nothing switched" in out and says in out, out
-    assert currents(tmp_path, env) == [f"releases/{OLD}"] * 3
+    assert currents(tmp_path, env) == [f"releases/{OLD}"] * len(TREES[env])
 
 
 @pytest.mark.parametrize("env", TREES)

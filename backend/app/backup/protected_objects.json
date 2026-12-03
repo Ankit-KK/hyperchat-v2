@@ -172,6 +172,7 @@
     "hyperchat_lifecycle",
     "hyperchat_paymonitor",
     "hyperchat_payrecovery",
+    "hyperchat_rates",
     "hyperchat_readonly",
     "hyperchat_stepup",
     "hyperchat_worker"
@@ -185,10 +186,31 @@
    "from": "0007",
    "roles": []
   },
-  "public.exchange_rates_record(date,numeric,numeric,numeric,numeric,numeric,numeric,numeric)": {
+  "public.exchange_rates_alert(text,text,jsonb,boolean)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.exchange_rates_check_stale()": {
    "from": "0001",
    "roles": [
-    "hyperchat_app"
+    "hyperchat_app",
+    "hyperchat_rates"
+   ]
+  },
+  "public.exchange_rates_override_audit()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.exchange_rates_record(date,numeric,numeric,numeric,numeric,numeric,numeric,numeric)": {
+   "from": "0065",
+   "roles": [
+    "hyperchat_rates"
+   ]
+  },
+  "public.exchange_rates_report_failure(text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_rates"
    ]
   },
   "public.job_enqueue(text,text,jsonb,double precision)": {
@@ -776,6 +798,7 @@
     "hyperchat_lifecycle",
     "hyperchat_paymonitor",
     "hyperchat_payrecovery",
+    "hyperchat_rates",
     "hyperchat_readonly",
     "hyperchat_stepup",
     "hyperchat_worker"
@@ -830,6 +853,7 @@
     "hyperchat_lifecycle",
     "hyperchat_paymonitor",
     "hyperchat_payrecovery",
+    "hyperchat_rates",
     "hyperchat_readonly",
     "hyperchat_stepup",
     "hyperchat_worker"
@@ -1496,6 +1520,28 @@
     ]
    }
   },
+  "exchange_rate_fetch_failures": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "exchange_rates": {
    "DELETE": {
     "from": "0001",
@@ -1509,6 +1555,7 @@
     "from": "0001",
     "roles": [
      "hyperchat_app",
+     "hyperchat_rates",
      "hyperchat_readonly"
     ]
    },
@@ -3669,5 +3716,5 @@
    }
   }
  },
- "through": "0064"
+ "through": "0065"
 }

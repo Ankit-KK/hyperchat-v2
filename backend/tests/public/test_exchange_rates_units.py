@@ -1,4 +1,4 @@
-"""Migration 0050 (owner 2026-11-29): the ECB's daily rates through Frankfurter. The fetch is always mocked (an httpx
+"""Migration 0050 (owner 2026-11-29) and 0065 (F-1, owner F1-1): the ECB's daily rates through Frankfurter. The fetch is always mocked (an httpx
 MockTransport); the database steps of the loop are replaced by in-memory fakes (test_exchange_rates_db runs them)."""
 
 import asyncio
@@ -64,77 +64,79 @@ def test_an_answer_that_is_not_exactly_the_six_ecb_quotes_is_refused(payload, co
         fx.parse(decoded(payload))
 
 
-def test_a_move_of_25_percent_or_more_against_the_newest_rates_is_refused():
-    _, rates = fx.parse(decoded())
-    base = Rates({"INR": Decimal(1), **rates}, id=7)
-    fx.check_move(rates, base)
-    fx.check_move({**rates, "GBP": rates["GBP"] * Decimal("1.2499")}, base)
-    with pytest.raises(Rejected, match="^moved_gbp$"):
-        fx.check_move({**rates, "GBP": rates["GBP"] * Decimal("1.25")}, base)
-    with pytest.raises(Rejected, match="^moved_php$"):
-        fx.check_move({**rates, "PHP": rates["PHP"] * Decimal("0.75")}, base)
+def _migration_0065():
+    import importlib.util
+    from pathlib import Path
+    (path,) = (Path(__file__).resolve().parents[3] / "database" / "migrations" / "versions").glob("0065_*.py")
+    spec = importlib.util.spec_from_file_location("_m0065_units", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-def test_todays_live_rates_pass_against_the_built_in_table():
-    """The first fetch after the deploy is compared with the built-in table (about 9 % away today)."""
-    fx.check_move(fx.parse(decoded())[1], BUILT_IN)
+def test_the_bounds_are_the_approved_constants_and_equal_the_databases():
+    """F1-1 (owner 2026-12-03): 10 % against the newest version, 15 % against the 7-day reference, an alert from 5 %;
+    the fetcher's mirrors equal migration 0065's (the database alone enforces them)."""
+    m = _migration_0065()
+    assert (fx.MAX_MOVE, fx.MAX_MOVE_ANCHOR) == (Decimal(m.MAX_MOVE_ROW), Decimal(m.MAX_MOVE_ANCHOR)) == (
+        Decimal("0.10"), Decimal("0.15"))
+    assert m.ALERT_MOVE == "0.05" and fx.ANCHOR_AGE == timedelta(days=m.ANCHOR_DAYS) == timedelta(days=7)
+    assert fx.MAX_AGE == timedelta(days=m.DATE_WINDOW_DAYS) and fx.STALE_AFTER == timedelta(days=m.STALE_DAYS)
 
 
 def test_the_built_in_table_covers_every_supported_currency_and_inr_is_one():
     assert set(BUILT_IN.to_inr) == set(fx.STORED) | {"INR"} and BUILT_IN.to_inr["INR"] == 1 and BUILT_IN.id is None
 
 
-def test_the_alert_kinds_are_registered():
-    assert {"exchange_rates_rejected", "exchange_rates_stale"} <= set(KINDS)
+def test_the_protected_alert_kinds_are_registered_and_only_the_database_writes_them():
+    from app.alerts import DB_ONLY_KINDS, RECORDED_KINDS
+    protected = set(_migration_0065().KINDS)
+    assert protected == {"exchange_rates_recorded_move", "exchange_rates_refused", "exchange_rates_not_current",
+                         "exchange_rates_fetch_failing", "exchange_rates_owner_override"}
+    assert protected <= set(KINDS) and protected <= set(DB_ONLY_KINDS) and not protected & set(RECORDED_KINDS)
 
 
-# ── the loop, with the database replaced ─────────────────────────────────────────────────────────────────────
+def test_the_source_is_pinned_to_the_ecb_through_the_approved_endpoint():
+    """Requirement 3: one constant URL and query (ECB only, no blended providers); no setting or environment variable
+    can point the fetch elsewhere, and redirects are never followed (test_a_redirect_is_never_followed)."""
+    from app.core.config import Settings
+    assert (fx.URL, fx.PARAMS) == ("https://api.frankfurter.dev/v2/rates",
+                                   {"base": "EUR", "quotes": "INR,USD,GBP,AUD,CAD,PHP", "providers": "ecb"})
+    rates_fields = [f for f in Settings.model_fields if f.startswith(("exchange", "rates_", "fx_", "frankfurter"))]
+    assert sorted(rates_fields) == ["exchange_rates_enabled", "exchange_rates_poll_seconds"]
 
-class FakeAlerts:
-    def __init__(self) -> None:
-        self.calls: list[dict] = []
 
-    async def record(self, **kwargs):
-        self.calls.append(kwargs)
-        return "id"
-
+# ── the pass, with the database replaced ─────────────────────────────────────────────────────────────────────
 
 class Updater(fx.RatesUpdater):
-    def __init__(self, handler, newest: Rates, now: datetime = NOW) -> None:
+    def __init__(self, handler, newest: Rates, now: datetime = NOW, recorded_id=42) -> None:
         self.requests: list[httpx.Request] = []
 
         def transport(request):
             self.requests.append(request)
             return handler(request)
-        super().__init__(None, FakeAlerts(), httpx.AsyncClient(transport=httpx.MockTransport(transport)),
-                         poll_seconds=60, clock=lambda: now)
-        self.newest, self.recorded, self.kinds_alerted, self.anchor = newest, [], set(), None
+        super().__init__(None, httpx.AsyncClient(transport=httpx.MockTransport(transport)), clock=lambda: now)
+        self.newest, self.recorded, self.reported, self.recorded_id = newest, [], [], recorded_id
 
     async def _newest(self):
         return self.newest
 
-    async def _anchor(self):
-        return self.anchor
-
-    async def _alerted_since(self, kind, since):
-        return kind in self.kinds_alerted
-
     async def _record(self, day, rates):
         self.recorded.append((day, rates))
-        return 42
+        return self.recorded_id
 
-    async def _alert_once(self, kind, code, newest):
-        await super()._alert_once(kind, code, newest)
-        self.kinds_alerted.add(kind)
+    async def _report_failure(self, code):
+        self.reported.append(code)
 
 
 def ok(request):
     return httpx.Response(200, json=LIVE)
 
 
-def stored(age: timedelta) -> Rates:
+def stored(age: timedelta, confirmed: timedelta | None = None) -> Rates:
     _, rates = fx.parse(decoded())
-    return Rates({"INR": Decimal(1), **rates}, id=7, rate_date=date(2026, 11, 26), fetched_at=NOW - age)
+    return Rates({"INR": Decimal(1), **rates}, id=7, rate_date=date(2026, 11, 26), fetched_at=NOW - age,
+                 confirmed_at=NOW - (age if confirmed is None else confirmed))
 
 
 def test_a_due_fetch_asks_frankfurter_v2_for_the_ecb_only_and_records_the_rates():
@@ -145,58 +147,52 @@ def test_a_due_fetch_asks_frankfurter_v2_for_the_ecb_only_and_records_the_rates(
     assert dict(request.url.params) == {"base": "EUR", "quotes": "INR,USD,GBP,AUD,CAD,PHP", "providers": "ecb"}
     [(day, rates)] = u.recorded
     assert day == date(2026, 11, 27) and set(rates) == set(fx.STORED)
-    assert u.alerts.calls == []
+    assert u.reported == []
 
 
-def test_a_fetch_is_due_once_a_day_by_the_newest_rows_fetch_time():
-    u = Updater(ok, stored(timedelta(hours=23)))
+def test_a_fetch_is_due_once_a_day_by_the_newest_versions_last_confirmed_fetch():
+    """Requirement 1: publication date versus fetch time. A version published days ago but confirmed an hour ago (a
+    weekend or holiday republication) is current: not due, and not stale."""
+    assert asyncio.run(Updater(ok, stored(timedelta(hours=23))).run_once()) == "not_due"
+    u = Updater(ok, stored(timedelta(days=4), confirmed=timedelta(hours=1)))
     assert asyncio.run(u.run_once()) == "not_due" and u.requests == []
-    assert asyncio.run(Updater(ok, BUILT_IN).run_once()) == "recorded"  # no row yet: due at once
+    assert asyncio.run(Updater(ok, BUILT_IN).run_once()) == "recorded"  # no version yet: due at once
+
+
+def test_a_republication_is_no_new_version_and_no_alarm():
+    """Requirement 1: the database answers the newest version's own id for the same publication date and rates."""
+    u = Updater(ok, stored(timedelta(hours=25)), recorded_id=7)
+    assert asyncio.run(u.run_once()) == "republished" and u.reported == []
+
+
+def test_a_refusal_by_the_database_keeps_the_last_good_rates_and_is_reported():
+    """Requirement 5: the database refused (and alerted) a move, a date or an empty table; the pass reports it so the
+    database also counts repeated failures."""
+    u = Updater(ok, stored(timedelta(hours=25)), recorded_id=None)
+    assert asyncio.run(u.run_once()) == "refused_by_database" and u.reported == ["refused_by_database"]
 
 
 @pytest.mark.parametrize("day", ["2026-11-21", "2026-11-30"])  # 8 days old, or tomorrow
-def test_an_answer_for_a_day_not_current_is_refused_and_alerted(day):
+def test_an_answer_for_a_day_not_current_is_refused_and_reported(day):
     u = Updater(lambda r: httpx.Response(200, json=[dict(x, date=day) for x in LIVE]), stored(timedelta(days=1, hours=1)))
-    assert asyncio.run(u.run_once()) == "old_date" and u.recorded == []
-    assert [(c["kind"], c["code"]) for c in u.alerts.calls] == [("exchange_rates_rejected", "old_date")]
+    assert asyncio.run(u.run_once()) == "old_date" and u.recorded == [] and u.reported == ["old_date"]
 
 
 def test_a_redirect_is_never_followed():
     u = Updater(lambda r: httpx.Response(301, headers={"Location": "https://api.frankfurter.dev/v1/latest"}),
                 stored(timedelta(days=1, hours=1)))
     assert asyncio.run(u.run_once()) == "http_301"
-    assert len(u.requests) == 1 and u.recorded == [] and u.alerts.calls == []  # not stale yet: no alert
+    assert len(u.requests) == 1 and u.recorded == [] and u.reported == ["http_301"]
 
 
-def test_a_25_percent_move_keeps_the_last_good_rates_and_alerts_once():
-    moved = [dict(r, rate=r["rate"] * 1.3) if r["quote"] == "USD" else r for r in LIVE]  # USD per EUR +30 %
-    moved = [dict(r, rate=r["rate"] * 1.4) if r["quote"] == "INR" else r for r in moved]  # INR per EUR +40 %: USD +8 %
-    u = Updater(lambda r: httpx.Response(200, json=moved), stored(timedelta(days=1, hours=1)))
-    assert asyncio.run(u.run_once()) == "moved_eur" and u.recorded == []
-    assert [(c["kind"], c["code"]) for c in u.alerts.calls] == [("exchange_rates_rejected", "moved_eur")]
-    assert u.alerts.calls[0]["rate_id"] == "7" and u.alerts.calls[0]["rate_date"] == "2026-11-26"
-    assert asyncio.run(u.run_once()) == "moved_eur" and len(u.alerts.calls) == 1  # once per episode
-
-
-def test_rates_older_than_3_days_alert_stale_once_while_donations_keep_the_last_good_rates():
-    u = Updater(lambda r: httpx.Response(503), stored(timedelta(days=3, hours=1)))
-    assert asyncio.run(u.run_once()) == "http_503"
-    assert [(c["kind"], c["code"]) for c in u.alerts.calls] == [("exchange_rates_stale", "http_503")]
-    assert asyncio.run(u.run_once()) == "http_503" and len(u.alerts.calls) == 1
-    young = Updater(lambda r: httpx.Response(503), stored(timedelta(days=2, hours=23)))
-    assert asyncio.run(young.run_once()) == "http_503" and young.alerts.calls == []
-
-
-def test_a_network_failure_is_unavailable_and_never_raises():
+def test_a_network_failure_is_unavailable_reported_and_never_raises():
     def down(request):
         raise httpx.ConnectError("down", request=request)
     u = Updater(down, BUILT_IN)
-    assert asyncio.run(u.run_once()) == "unavailable"
-    assert [c["kind"] for c in u.alerts.calls] == ["exchange_rates_stale"]  # never fetched at all
-    assert u.alerts.calls[0]["rate_id"] == "built_in"
+    assert asyncio.run(u.run_once()) == "unavailable" and u.reported == ["unavailable"]
 
 
-# ── run-6 hardening: capped, deadline-bound reads; no NaN / Infinity / Overflow; an alert on an accepted walk ─────
+# ── run-6 hardening: capped, deadline-bound reads; no NaN / Infinity / Overflow ────────────────────────────────
 
 def test_an_answer_past_the_size_cap_is_refused_without_reading_it_all():
     sent = []
@@ -208,7 +204,7 @@ def test_an_answer_past_the_size_cap_is_refused_without_reading_it_all():
     u = Updater(lambda r: httpx.Response(200, content=endless()), stored(timedelta(days=1, hours=1)))
     assert asyncio.run(u.run_once()) == "too_large" and u.recorded == []
     assert len(sent) <= fx.MAX_RESPONSE_BYTES // 1024 + 2  # stopped at the cap
-    assert [c["code"] for c in u.alerts.calls] == ["too_large"]
+    assert u.reported == ["too_large"]
 
 
 def test_a_trickling_answer_ends_at_the_overall_deadline(monkeypatch):
@@ -239,36 +235,27 @@ def test_a_decimal_overflow_is_a_refused_rate_not_an_unalerted_crash():
 def test_no_nan_or_infinity_ever_reaches_the_database(monkeypatch):
     day, rates = fx.parse(decoded())
     monkeypatch.setattr(fx, "parse", lambda payload: (day, {**rates, "GBP": Decimal("NaN")}))
-    monkeypatch.setattr(fx, "check_move", lambda new, previous: None)
     u = Updater(ok, stored(timedelta(days=1, hours=1)))
-    assert asyncio.run(u.run_once()) == "bad_rate" and u.recorded == []
-
-
-def test_accepted_moves_that_walk_past_the_band_in_a_week_alert_the_owner():
-    u = Updater(ok, stored(timedelta(days=1, hours=1)))
-    _, live = fx.parse(decoded())
-    u.anchor = Rates({"INR": Decimal(1), **{c: v / Decimal("1.3") for c, v in live.items()}}, id=3,
-                     rate_date=date(2026, 11, 20))  # a week ago every rate was 30 % lower
-    assert asyncio.run(u.run_once()) == "recorded" and len(u.recorded) == 1  # still recorded: an alert only
-    assert [(c["kind"], c["code"], c["anchor_id"], c["rate_id"]) for c in u.alerts.calls] == [
-        ("exchange_rates_moved", "moved_usd", "3", "42")]
-    assert "exchange_rates_moved" in KINDS
-
-
-def test_a_small_walk_raises_no_alert():
-    u = Updater(ok, stored(timedelta(days=1, hours=1)))
-    u.anchor = stored(timedelta(days=8))
-    assert asyncio.run(u.run_once()) == "recorded" and u.alerts.calls == []
+    assert asyncio.run(u.run_once()) == "bad_rate" and u.recorded == [] and u.reported == ["bad_rate"]
 
 
 def test_the_worker_clients_ignore_proxy_settings_and_bound_every_phase(monkeypatch):
     from app.core.config import Settings
-    from app.worker import build_rates_updater, build_revalidator
+    from app.worker import build_revalidator
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
     settings = Settings(exchange_rates_enabled=True, frontend_revalidate_url="https://hyperchat.space/api/revalidate",
                         frontend_revalidate_secret="s" * 40)
-    for loop in (build_rates_updater(settings, None), build_revalidator(settings, None)):
-        client = loop.client
+    for client in (fx.build_client(), build_revalidator(settings, None).client):
         assert client.trust_env is False
         t = client.timeout
         assert None not in (t.connect, t.read, t.write, t.pool)
+
+
+def test_the_rates_unit_refuses_any_role_but_its_own_and_does_nothing_while_disabled(capsys):
+    """Migration 0065 (F-1): python -m app.public.exchange_rates runs only as hyperchat_rates (never the API's
+    credential, which can no longer record), and does nothing while HYPERCHAT_EXCHANGE_RATES_ENABLED is off."""
+    from app.core.config import Settings
+    assert asyncio.run(fx.run_cli(Settings(exchange_rates_enabled=True))) == 2  # db_user hyperchat_app
+    assert "HYPERCHAT_DB_USER must be hyperchat_rates" in capsys.readouterr().err
+    assert asyncio.run(fx.run_cli(Settings(db_user="hyperchat_rates", exchange_rates_enabled=False))) == 0
+    assert "disabled" in capsys.readouterr().out
