@@ -51,6 +51,7 @@ ROUTES = {
     ("POST", "/api/v1/admin/agency-applications/{application_id}/approve"): "agency.application.approve",
     ("POST", "/api/v1/admin/agencies/{agency_id}/owner-invite"): "agency.owner.invite",
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/resolve"): "agency.affiliation.clear",  # clear only
+    ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/commission-rates"): "agency.commission.set",
 }
 UNBOUND = {"mfa.credential.revoke": "passkeys are revoked by the operator only (S1); no API route revokes one yet",
            "creator.fee_rate.set": "L-FEE-1 (0067): the shared ledger's database definer enforces the admin, "

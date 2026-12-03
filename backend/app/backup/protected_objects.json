@@ -22,7 +22,25 @@
     "hyperchat_app"
    ]
   },
+  "public.agency_commission_rate_at(uuid,timestamp with time zone)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_commission_rate_set(uuid,uuid,integer,bigint,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_commission_rates_immutable()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.agency_creator_match(text,text,text,text,uuid)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_creator_platform_share_bp(uuid,timestamp with time zone)": {
    "from": "0001",
    "roles": []
   },
@@ -1046,6 +1064,56 @@
    }
   },
   "agency_applications": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_commission_policy": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_commission_rates": {
    "DELETE": {
     "from": "0001",
     "roles": []
@@ -3805,5 +3873,5 @@
    }
   }
  },
- "through": "0067"
+ "through": "0068"
 }
