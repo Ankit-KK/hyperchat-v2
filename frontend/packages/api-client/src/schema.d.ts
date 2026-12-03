@@ -1052,6 +1052,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agency/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agency Dashboard
+         * @description The agency's own aggregates: its invitations and affiliations by coarse status. Counts only, filtered by the
+         *     session's agency in SQL; never another agency's records, a creator's identity or any money figure (commission is
+         *     not accrued yet).
+         */
+        get: operations["agency_dashboard_api_v1_agency_dashboard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agency/invitations": {
         parameters: {
             query?: never;
@@ -5914,6 +5936,28 @@ export interface operations {
         };
     };
     agency_session_api_v1_agency_auth_session_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    agency_dashboard_api_v1_agency_dashboard_get: {
         parameters: {
             query?: never;
             header?: never;
