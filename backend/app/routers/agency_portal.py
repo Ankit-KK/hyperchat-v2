@@ -97,6 +97,40 @@ async def agency_me(principal: AgencyPrincipal = Depends(require_agency)) -> dic
     return public_principal(principal)
 
 
+# What an agency may see of its affiliations (CR-07..CR-11, CR-20): one coarse status. Review and identity-check stages
+# collapse into "pending" (telling them apart would reveal an ambiguous match about another person), a refusal is
+# "closed" with no reason. No creator name, KYC, donation or money figure is ever part of an agency aggregate.
+AFFILIATION_VIEW = {"needs_admin_review": "pending", "pending_identity": "pending", "refused": "closed",
+                    "active": "active"}  # 0064's state CHECK forbids "active" until the KYC check (G7) adds it
+INVITATION_STATES = ("active", "redeemed", "closed", "expired", "revoked")
+_INVITATION_STATUS = """CASE WHEN i.revoked_at IS NOT NULL THEN 'revoked'
+                             WHEN i.redeemed_at IS NOT NULL AND f.state = 'refused' THEN 'closed'
+                             WHEN i.redeemed_at IS NOT NULL THEN 'redeemed'
+                             WHEN i.expires_at <= now() THEN 'expired' ELSE 'active' END"""
+
+
+@portal_router.get("/dashboard")
+async def agency_dashboard(request: Request, principal: AgencyPrincipal = Depends(require_agency)) -> dict:
+    """The agency's own aggregates: its invitations and affiliations by coarse status. Counts only, filtered by the
+    session's agency in SQL; never another agency's records, a creator's identity or any money figure (commission is
+    not accrued yet)."""
+    async with request.app.state.db.connection() as conn, conn.cursor() as cur:
+        await cur.execute(f"""
+            SELECT {_INVITATION_STATUS} AS status, count(*) FROM public.agency_invitations i
+            LEFT JOIN public.agency_affiliations f ON f.invitation_id = i.id
+            WHERE i.agency_id = %s GROUP BY 1
+        """, (principal.agency_id,))
+        invitations = dict.fromkeys(INVITATION_STATES, 0) | dict(await cur.fetchall())
+        await cur.execute("SELECT state, count(*) FROM public.agency_affiliations WHERE agency_id = %s GROUP BY 1",
+                          (principal.agency_id,))
+        affiliations = {"pending": 0, "active": 0, "closed": 0}
+        for state, n in await cur.fetchall():
+            affiliations[AFFILIATION_VIEW.get(state, "closed")] += n  # a later state (e.g. terminated): closed
+    return {"agency": public_principal(principal)["agency"],
+            "invitations": {**invitations, "total": sum(invitations.values())},
+            "affiliations": {**affiliations, "total": sum(affiliations.values())}}
+
+
 # ── admin: agencies and their owner invitation ───────────────────────────────────────────────────────────────────
 
 def _agency_id(value: str) -> str:

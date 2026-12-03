@@ -26,7 +26,8 @@ pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 LEDGER = "hyperchat_ledger"
 POST = "SELECT public.ledger_post_donation(%s)"
 ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
-         "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery", LEDGER,
+         "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
+         "hyperchat_rates", LEDGER,
          "public")
 TABLE_PRIVS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 TABLES = ("ledger_entries", "ledger_creator_rates")

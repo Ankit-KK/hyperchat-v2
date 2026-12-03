@@ -206,3 +206,45 @@ def test_the_signup_form_is_unchanged(portal):  # noqa: F811
                                                     "mobile_number": "+91 90000 00000", "agency_invite": "x"},
                     headers=ORIGIN)
     assert r.status_code == 422
+
+
+# ── the agency dashboard: own aggregates only ─────────────────────────────────────────────────────────────────────
+
+DASH = "/api/v1/agency/dashboard"
+
+
+def test_the_dashboard_counts_only_this_agencys_records_by_coarse_status(portal):  # noqa: F811
+    b, headers, agency_id = owner(portal, "agd-own")
+    other, other_headers, _ = owner(portal, "agd-other")
+    invite(other, other_headers, "agd-theirs" + DOMAIN)  # another agency's invitation never counts here
+    active, _ = invite(b, headers, "agd-active" + DOMAIN)
+    revoked, _ = invite(b, headers, "agd-revoked" + DOMAIN)
+    b.post(f"{INV}/{revoked}/revoke", headers=headers)
+    _, fresh = invite(b, headers, "agd-fresh" + DOMAIN)
+    assert redeem(fresh, application("agd-fresh", mobile="+91 98123 40001"))[0] == "pending_identity"
+    make_user("agd-known" + DOMAIN)
+    _, known = invite(b, headers, "agd-known" + DOMAIN)
+    assert redeem(known, application("agd-known", mobile="+91 98123 40002"))[0] == "refused"
+    application("agd.twin", mobile="+91 98123 40003")
+    _, twin = invite(b, headers, "agdtwin" + DOMAIN)
+    assert redeem(twin, application("agdtwin", mobile="+91 98123 40004"))[0] == "needs_admin_review"
+    r = b.get(DASH, headers=AGENCY)
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "agency": {"id": agency_id, "name": "Northwind Talent", "status": "active"},
+        "invitations": {"active": 1, "redeemed": 2, "closed": 1, "expired": 0, "revoked": 1, "total": 5},
+        # review and identity stages are both "pending": the agency cannot tell an ambiguous match apart
+        "affiliations": {"pending": 2, "active": 0, "closed": 1, "total": 3},
+    }
+    assert "match" not in r.text and "agd-known" not in r.text and "Applicant" not in r.text
+    assert other.get(DASH, headers=AGENCY).json()["invitations"]["total"] == 1
+    assert active
+
+
+def test_the_dashboard_needs_the_agency_session_and_origin(portal):  # noqa: F811
+    b, _, _ = owner(portal, "agd-auth")
+    assert b.get(DASH, headers=ORIGIN).status_code == 403  # the main site's origin
+    assert new_browser(portal).get(DASH, headers=AGENCY).status_code == 401
+    creator = new_browser(portal)
+    signed_in(creator, "agd-creator" + DOMAIN)
+    assert creator.get(DASH, headers=AGENCY).status_code == 401

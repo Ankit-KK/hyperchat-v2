@@ -388,6 +388,57 @@ def test_agency_invitations_head_moves_no_payment_expectation():
         FIXTURE_0064["behaviour_heads"]["0064"]]
     assert snap == snapshot.canonical(after_fields("0063"))
     assert found(at("0064"), "0064") == []
+FIXTURE_0065 = json.loads((Path(__file__).with_name("verify_head_snapshot_0065.json")).read_text(encoding="utf-8"))
+
+
+def test_0065_adds_the_rates_role_and_re_pins_only_the_runtime_alert_writer():
+    """Head 0065 (F-1, owner F1-1): hyperchat_rates is an application role (LOGIN, NOINHERIT) with USAGE on schema
+    public; it holds no pinned function and no scoped table (its alerts are written by owner-only definers, never
+    through system_alert_record). system_alert_record is re-pinned (the old fetcher kinds dropped), its signature and
+    ACL unchanged. Every other expectation is the previous head's exactly; pinned by the 0065 fixture."""
+    snap = snapshot.canonical(after_fields("0065"))
+    assert list(FIXTURE_0065["heads"]) == ["0065"] and snapshot.digest(snap) == FIXTURE_0065["heads"]["0065"]
+    assert snap == FIXTURE_0065["snapshots"][FIXTURE_0065["heads"]["0065"]]
+    assert snapshot.behaviour(i10_problems, snap, "0065") == FIXTURE_0065["behaviours"][
+        FIXTURE_0065["behaviour_heads"]["0065"]]
+    prev = verify.EXPECTED_HEADS[verify.EXPECTED_HEADS.index("0065") - 1]
+    before, d = snapshot.canonical(after_fields(prev)), verify.HEAD_DELTAS["0065"]
+    assert d["roles"] == {"hyperchat_rates": {"login": True, "inherit": False}}
+    assert d["schema_usage"] == frozenset({"hyperchat_rates"})
+    n = "system_alert_record"
+    assert set(d["functions"]) == set(d["pins"]) == {n} and d["fn_acls"] == d["table_acls"] == {}
+    assert d["functions"][n] == verify.HEAD_DELTAS["0054"]["functions"][n]  # same signature and settings
+    assert snap["pins"][n] == d["pins"][n] != before["pins"][n]
+    moved = {"roles", "schema_usage", "pins"}
+    assert {k: v for k, v in snap.items() if k not in moved} == {k: v for k, v in before.items() if k not in moved}
+    assert {**snap["pins"], n: before["pins"][n]} == before["pins"]
+    assert found(at("0065"), "0065") == []
+
+
+FIXTURE_0066 = json.loads((Path(__file__).with_name("verify_head_snapshot_0066.json")).read_text(encoding="utf-8"))
+
+
+def test_0066_re_pins_the_receive_definer_and_adds_only_the_order_lookup_insert_guard():
+    """Head 0066 (Strix, owner go 2026-12-03): razorpay_webhook_receive is re-pinned (a refund or dispute for another
+    order is an order_mismatch) and order_lookup_insert_guard (owner-only trigger function, BEFORE INSERT ROW on
+    order_lookup) is added. Every other expectation is the previous head's exactly; pinned by the 0066 fixture."""
+    snap = snapshot.canonical(after_fields("0066"))
+    assert list(FIXTURE_0066["heads"]) == ["0066"] and snapshot.digest(snap) == FIXTURE_0066["heads"]["0066"]
+    assert snap == FIXTURE_0066["snapshots"][FIXTURE_0066["heads"]["0066"]]
+    assert snapshot.behaviour(i10_problems, snap, "0066") == FIXTURE_0066["behaviours"][
+        FIXTURE_0066["behaviour_heads"]["0066"]]
+    prev = verify.EXPECTED_HEADS[verify.EXPECTED_HEADS.index("0066") - 1]
+    before, d = snapshot.canonical(after_fields(prev)), verify.HEAD_DELTAS["0066"]
+    r, g = "razorpay_webhook_receive", "order_lookup_insert_guard"
+    assert set(d["pins"]) == set(d["functions"]) == {r, g} and set(d["fn_acls"]) == {g} and d["fn_acls"][g] == frozenset()
+    assert d["functions"][r] == verify.HEAD_DELTAS["0057"]["functions"][r]  # same signature and settings
+    assert snap["pins"][r] == d["pins"][r] != before["pins"][r] and g not in before["pins"]
+    assert snap["triggers"]["order_lookup.order_lookup_insert_guard"] == [g, "BEFORE", "ROW", ["INSERT"]]
+    added = {"pins": {r: before["pins"][r]}, "functions": {}, "fn_acls": {}, "triggers": {}}
+    back = {k: ({x: v for x, v in snap[k].items() if x not in (g, "order_lookup." + g)} | added.get(k, {}))
+            if k in added else v for k, v in snap.items()}
+    assert back == before  # nothing else moved
+    assert found(at("0066"), "0066") == []
 
 
 @pytest.mark.parametrize("role", ("hyperchat_app", "hyperchat_worker"))

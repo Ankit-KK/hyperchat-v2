@@ -72,7 +72,8 @@ SEEDED_TABLES = ("alembic_version", "kyc_enforcement", "stepup_enforcement", "pa
                  "kyc_provider_config", "kyc_provider_accounts", "kyc_account_events",
                  "kyc_document_policy",  # 0041: the PAN policy row the migration seeds
                  "onboarding_settings", "onboarding_settings_events",  # 0042: the switch row and its changes
-                 "exchange_rates")  # 0050: V2-only; a worker with the rates loop on may already have fetched
+                 "exchange_rates",  # 0050: V2-only; a worker with the rates loop on may already have fetched
+                 "agency_commission_policy")  # 0068: the singleton ceiling row the migration seeds (ceiling NULL)
 
 DONATION_COLUMNS = (
     "id", "streamer_id", "order_id", "payment_provider", "provider_order_id", "donor_name", "amount", "currency",

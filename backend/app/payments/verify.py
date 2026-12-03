@@ -1590,7 +1590,38 @@ HEAD_DELTAS = {
                              "agency_affiliation_events (new tables, not TRIGGER_RELS), the invitation, redemption, "
                              "match and resolve functions (not pinned), the step-up action CHECK widened; no payment "
                              "object, no commission"),
-    # 0067: granted provisionally (MIGRATION-QUEUE); merges after 0065-0066
+    "0065": _delta(
+        "T04 finding F-1 (exchange-rate writer; owner F1-1 2026-12-03): exchange_rates_record moves from hyperchat_app "
+        "to the new role hyperchat_rates (LOGIN NOINHERIT, no edges, USAGE on schema public, SELECT on exchange_rates) "
+        "and bounds the rates (10 % against the newest version, 15 % against the 7-day reference, publication-date "
+        "rules, an empty table refused); its alerts are written by owner-only definers into system_alerts, never "
+        "through system_alert_record. system_alert_record is re-created (CREATE OR REPLACE, new pin) from 0054's body "
+        "without the old fetcher kinds exchange_rates_rejected / _stale / _moved; owner, search path and ACL are "
+        "unchanged. The rates objects are outside I10's scope; I10 sees the new role.",
+        roles={"hyperchat_rates": {"login": True, "inherit": False}},
+        schema_usage=frozenset({"hyperchat_rates"}),
+        functions={"system_alert_record": _fn("p_kind text, p_source text, p_code text, p_context jsonb", "uuid",
+                                              "plpgsql", _SPT_ONLY)},
+        pins={"system_alert_record": "f3a5ac94b82b570851dd8cfc1955d573"},  # md5(prosrc) of the rendered body
+    ),
+    "0066": _delta(
+        "Strix finding (owner go 2026-12-03): razorpay_webhook_receive is re-created (CREATE OR REPLACE, new pin) "
+        "from 0057's body with one branch added: a refund or dispute whose signed order is not the locked donation's "
+        "provider_order_id is recorded as order_mismatch and files no payment_integrity_events row. "
+        "order_lookup_insert_guard (BEFORE INSERT on order_lookup, runtime-only) refuses a row whose donation does not "
+        "hold its order. order_lookup's ACL is unchanged; owner, search path and ACL of the receive definer too.",
+        functions={"razorpay_webhook_receive": _fn("p_raw bytea, p_signature text, p_header_event_id text, "
+                                                   "p_received_at timestamp with time zone, p_moderation jsonb",
+                                                   "jsonb", "plpgsql", _SPT_ONLY),
+                   "order_lookup_insert_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        # md5(prosrc) of the rendered bodies
+        pins={"razorpay_webhook_receive": "8bbc7c0e2ded87f1793a7aea7b6327e3",
+              "order_lookup_insert_guard": "0375b55a8d2b3b7e1d97193e06ec78d6"},
+        fn_acls={"order_lookup_insert_guard": frozenset()},
+        triggers={("order_lookup", "order_lookup_insert_guard"):
+                  ("order_lookup_insert_guard", "BEFORE", "ROW", frozenset({"INSERT"}))},
+    ),
+    # 0067: granted provisionally (MIGRATION-QUEUE); after 0066 (on main)
     "0067": _delta(
         "shared ledger L1 (owner go 2026-12-02; OD-L1 approved 2026-12-03, PDP v1.2 Amendment A1; CR-01/05/16/17, GP "
         "refresh 07 §2: a real scoped delta): the append-only ledger_entries (no FK to donations, no trigger or grant "

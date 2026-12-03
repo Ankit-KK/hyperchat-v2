@@ -162,7 +162,8 @@ Processing:
 `payment_webhook_events` stores no payload: only the event id, type, account, Razorpay order/payment ids, the
 donation and the outcome:
 - **Completed or not**: `completed`, `failed`, `already_paid`, `already_failed`, `ignored`.
-- **Not ours or unusable**: `no_order`, `unknown_order`, `account_mismatch`.
+- **Not ours or unusable**: `no_order`, `unknown_order`, `account_mismatch`, `order_mismatch` (the signed order is not
+  the matched donation's `provider_order_id`: a capture since 0056, a refund or dispute since 0066).
 - **Mismatches**: `amount_mismatch`, `currency_mismatch`, `payment_mismatch`, `payment_not_found`.
 - **Integrity evidence (section 7)**: `integrity_recorded`, `integrity_unknown_payment`, `integrity_mismatch`.
 
@@ -295,6 +296,10 @@ Exit codes:
 3. **Account.** A matched donation's account (`COALESCE(order account, creator account)`) must have signed the body.
    Otherwise the event is recorded as `account_mismatch`, a security event is logged, and **no evidence row is
    written**. Unknown payments are recorded under the signing account.
+   **Order (migration 0066).** When the signed body names an order and it is not the matched donation's
+   `provider_order_id`, the event is recorded as `order_mismatch` and **no evidence row is written** (a donation matched
+   by payment id without a stored order, imported history, is not compared). Since 0066 a runtime `order_lookup` row
+   must also name the donation that holds its order (`order_lookup_insert_guard`).
 4. **Consistency.** Same currency, an amount within the payment, a paid donation, and no essential field missing.
    Otherwise the outcome is `integrity_mismatch`; the evidence is still recorded, with `consistent = false`.
 5. **Record.** The webhook event and the `payment_integrity_events` row are written in one transaction. A repeated
@@ -592,29 +597,50 @@ reversal (the switch off), every figure equals the gross figure exactly.
   (docs: https://frankfurter.dev/docs/; `providers=ecb` because v2 blends many providers by default; the old
   `api.frankfurter.app` host redirects to the deprecated v1 API, so redirects are never followed). INR per unit of a
   currency = EUR→INR / EUR→currency, 6 decimals. **AED** is not an ECB currency: USD's rate / 3.6725 (the fixed peg).
-- **When:** with `HYPERCHAT_EXCHANGE_RATES_ENABLED=true` the worker checks every `HYPERCHAT_EXCHANGE_RATES_POLL_SECONDS`
-  (3600) and fetches when the newest row was fetched 24 h ago or more (so a failure retries the next hour). Every
-  successful fetch adds a row, even on a weekend when the ECB date is unchanged.
-- **Refused fetches** (alert `exchange_rates_rejected`, once until the next good fetch): not exactly the six quotes
-  with base EUR and one date, an ECB date in the future or more than 7 days old (`old_date`: the source answers but is
-  not current), a missing / non-positive / non-numeric rate, or a move of **25 % or more** in any currency against the
-  newest row (before the first fetch: against the built-in table). The database function `exchange_rates_record`
-  refuses the same move and a second row within 20 hours (so repeated calls cannot walk the rates in 25 % steps); it
-  is the runtime roles' only write (the table is append-only for them).
-- **A walk inside the band** (security audit run-6): every recorded row is also compared with the rates stored a week
-  earlier (or the oldest row); 25 % or more in total raises `exchange_rates_moved` for the owner to check. The rates
-  are still used. The answer is read at most 64 KiB within 30 s, NaN and Infinity are refused, and the worker's HTTP
-  clients ignore proxy settings from the environment.
-- **Source down:** the last good rates stay in use and donations go on. Once the newest row was **fetched** more than
-  3 days ago (fetch time, not the ECB date) the worker records `exchange_rates_stale`, once until a fetch succeeds.
-- **Before the first fetch** (an empty table) the built-in table `app.public.pricing.EXCHANGE_RATES_TO_INR` prices.
-- **A real move of 25 % or more** (the fetch keeps being refused): the owner enters the new rates after checking them
-  against https://www.ecb.europa.eu, as `hyperchat_owner` (the migration role with `SET ROLE hyperchat_owner`):
+- **Who (migration 0065, T04 finding F-1, owner decision F1-1 2026-12-03):** only the role `hyperchat_rates` may call
+  `exchange_rates_record`; the API and the worker (`hyperchat_app`) can no longer record rates. The fetch runs as its
+  own unit, `python -m app.public.exchange_rates` (`deploy/systemd/hyperchat[-prod]-rates.{service,timer}`, its own OS
+  user and release tree, `deploy/rates.env.example`), and refuses to start under any other role. The source stays
+  pinned: one constant URL and query (ECB only), no setting can change it, and redirects are never followed.
+- **When:** with `HYPERCHAT_EXCHANGE_RATES_ENABLED=true` in `rates.env`, the hourly timer runs one pass. A pass fetches
+  when the newest version was last **confirmed** 24 h ago or more, so a failure retries the next hour.
+- **Publication date versus fetch time:** `rate_date` is the ECB's publication date, `fetched_at` a version's first
+  fetch and `confirmed_at` its last one. The same publication date with the same rates (a weekend, an ECB holiday) is
+  **no new version and no alert**: it confirms the newest one. The same date with other rates is refused.
+- **Refused by the database** (`exchange_rates_record` returns NULL and writes one protected `exchange_rates_refused`
+  alert a day per reason; the last good rates stay in use): a publication date in the future (`future_date`), more
+  than 7 days old (`historical_date`) or before the newest version's (`older_than_newest`); other rates for the newest
+  version's date (`republished_changed`); an empty table (`no_reference`); a move of **10 %** or more in any currency
+  against the newest version (`moved_<cur>`); a move of **15 %** or more against the **reference**
+  (`anchor_moved_<cur>`). Malformed input (missing, zero, negative, NaN, infinite) and a second version within 20 hours
+  of the newest version's first fetch raise `check_violation`. The fetcher refuses a bad answer (shape, date, rates)
+  itself.
+- **The reference:** the newest version first fetched 7 or more days ago; with a shorter history, the oldest version;
+  and if an owner override was entered after that row, the newest override. An empty table has no reference: nothing
+  is recorded until the owner enters the first version (below). The reference is never skipped.
+- **Alerts** (all written by the database itself, as the owner, in kinds that are not on `system_alert_record`'s runtime
+  allow-list, so no runtime role can write, forge, rate-spend or suppress them): `exchange_rates_refused` (above);
+  `exchange_rates_recorded_move` for every recorded version that moved **5 %** or more against the reference;
+  `exchange_rates_fetch_failing` once three failed fetches were reported since the last confirmed one (within a day);
+  `exchange_rates_not_current` once a day while the newest version was last confirmed more than 3 days ago, or no
+  version exists, checked by the rates unit on each failure and by the worker every hour (so a stopped rates unit is
+  noticed); `exchange_rates_owner_override` for every override (who, which row, the move). The bounds and ages are
+  named constants (migration 0065 `MAX_MOVE_ROW`, `MAX_MOVE_ANCHOR`, `ALERT_MOVE`, `ANCHOR_DAYS`; the fetcher mirrors
+  them and a test pins them equal).
+- **Source down:** the last good rates stay in use and donations go on; 0056 refuses a non-INR checkout once the newest
+  rate's publication date is more than 7 days old. INR checkout never needs a rate.
+- **Snapshots are history:** each donation keeps the rate it was priced with (`exchange_rate_inr`,
+  `exchange_rate_id`); a new version or an override never changes an existing donation, credit or balance. These are
+  provisional checkout rates; settlement FX is the shared ledger's (GP PDP v1.2).
+- **The first version, and a real move beyond the bounds** (the fetch keeps being refused): the owner enters the rates
+  after checking them against https://www.ecb.europa.eu, as `hyperchat_owner` (the migration role with
+  `SET ROLE hyperchat_owner`); the insert is audited (`exchange_rates_owner_override`), so name yourself first:
   ```sql
+  SELECT set_config('hyperchat.operator', '<your name>', false);
   INSERT INTO public.exchange_rates (rate_date, source, usd, eur, gbp, aed, aud, cad, php)
   VALUES ('<ECB date>', 'owner_override', <INR per USD>, <EUR>, <GBP>, <USD / 3.6725>, <AUD>, <CAD>, <PHP>);
   ```
-  The next daily fetch is then compared with this row.
+  The override becomes the reference; the next daily fetch is compared with it.
 - **Read the current rates:** `SELECT * FROM public.exchange_rates ORDER BY id DESC LIMIT 1` (as `hyperchat_readonly`).
 
 ## Configuration (`/etc/hyperchat/api.env`, names only; see `deploy/api.env.example`)

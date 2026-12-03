@@ -1,11 +1,9 @@
 """Shared earnings ledger L1: Razorpay-only shadow postings, OD-L1 rule, L-FEE-1 creator rates (owner 2026-12-02..04).
 
 Revision ID: 0067
-Revises: 0064
+Revises: 0066
 
-0067 is granted provisionally by the coordinator (MIGRATION-QUEUE): this merges strictly after 0065 and 0066.
-down_revision is main's head at each rebase (0064 now; 0066 does not exist on main yet, and a revision chain to it
-would not resolve).
+0067 was granted by the coordinator (MIGRATION-QUEUE) and follows 0066 on main.
 
 Owner (2026-12-02): "begin the provider-neutral foundation in Razorpay-only shadow mode. No authoritative postings or
 payout execution." Owner (2026-12-03, OD-L1, PDP v1.2 Amendment A1): the V1-equivalent per-donation rule in exact
@@ -88,13 +86,13 @@ ledger entry or rate row exists.
 from alembic import op
 
 revision = "0067"
-down_revision = "0064"
+down_revision = "0066"
 branch_labels = None
 depends_on = None
 
 EVERYONE = ("hyperchat_app, hyperchat_worker, hyperchat_auth, hyperchat_lifecycle, hyperchat_stepup, "
             "hyperchat_readonly, hyperchat_payrecovery, hyperchat_paymonitor, hyperchat_alertdelivery, "
-            "hyperchat_ledger, PUBLIC")
+            "hyperchat_rates, hyperchat_ledger, PUBLIC")
 POST = "public.ledger_post_donation(uuid)"
 PENDING = "public.ledger_post_pending(integer)"
 RULES = ("public.ledger_rule_creator(bigint, integer, integer)", "public.ledger_rule_tds(bigint, integer)")
@@ -527,7 +525,8 @@ SELF_CHECK_SQL = f"""
         END IF;
         FOREACH g IN ARRAY ARRAY['hyperchat_app', 'hyperchat_worker', 'hyperchat_auth', 'hyperchat_lifecycle',
                                  'hyperchat_stepup', 'hyperchat_readonly', 'hyperchat_payrecovery',
-                                 'hyperchat_paymonitor', 'hyperchat_alertdelivery', 'hyperchat_ledger', 'public'] LOOP
+                                 'hyperchat_paymonitor', 'hyperchat_alertdelivery', 'hyperchat_rates', 'hyperchat_ledger',
+                                 'public'] LOOP
             FOREACH t IN ARRAY ARRAY['ledger_entries', 'ledger_creator_rates'] LOOP
                 FOREACH p IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] LOOP
                     IF has_table_privilege(g, 'public.' || t, p) <> (g = 'hyperchat_readonly' AND p = 'SELECT') THEN

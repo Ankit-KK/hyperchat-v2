@@ -30,6 +30,14 @@ systemd/hyperchat-alert-delivery.service.d/payment-alert-bot.conf  DEV: the aler
 systemd/hyperchat[-prod]-paymonitor.{service,timer}  SEC-06 payment monitor every 5 min as hyperchat_paymonitor
                                 (migration 0054; deploy/paymonitor.env.example; not installed yet)
                                 Install steps and the roles.sql prerequisite: docs/operations/launch-gate-0054.md
+systemd/hyperchat[-prod]-rates.{service,timer}  exchange-rate writer, an hourly pass (records once a day) as
+                                hyperchat_rates (migration 0065, F-1; deploy/rates.env.example; not installed yet).
+                                roles.sql and the pg_ident line go first: 0065 stops while the role is missing.
+                                The unit ships in the same package as 0065 (from 0065 the worker cannot record
+                                rates), and the worker's api.env drops HYPERCHAT_EXCHANGE_RATES_ENABLED. On an
+                                empty exchange_rates table (production's first deploy) the first version is an
+                                audited owner override (docs/payments-api.md, "Exchange rates"); nothing records
+                                before it.
                                 Both run from their own release tree, never the API's ("Process release trees")
 nginx/00-catchall.conf          drops unknown hostnames / bare-IP requests
 nginx/api.quicktestspace.site.conf   v2 development API vhost (TLS via Let's Encrypt)
@@ -47,10 +55,16 @@ postgres/roles.sql              hyperchat_owner / migrator / app / worker / read
 postgres/pg_hba.conf, pg_ident.conf  Unix-socket peer auth only; PostgreSQL is never exposed. pg_hba.conf lists
                                 EVERY login role (a missing one falls through to the generic peer rule and
                                 cannot connect); sync_pg_hba.sh places the HyperChat rule above every local
-                                rule that could match its roles (PostgreSQL uses the first match), or fails closed
+                                rule that could match its roles (PostgreSQL uses the first match), or fails closed;
+                                pg_hba.conf also holds the terminal reject rules, which sync_pg_hba.sh keeps last
+postgres/sync_pg_ident.sh       makes the cluster's "hyperchat" ident map exactly its template (missing lines added,
+                                stale ones removed, never duplicated); setup_cluster.sh picks the template per cluster
+postgres/roles_audit.sh         role drift audit (SQL for psql): what roles.sql would change, plus any password;
+                                check_isolation.sh runs it on the live cluster
 check_isolation.sh              read-only server audit of one environment (dev|prod): file ownership, every
                                 symlink hop and ancestor directory of the code, mount points, units, service
-                                account, pg_hba coverage AND rule order, pg_ident; needs namei (util-linux)
+                                account, pg_hba coverage, rule order and terminal rejects, pg_ident, role drift;
+                                needs namei (util-linux)
 postgres/pg_ident.production.conf    ident map of the PRODUCTION cluster only (hyperchat-prod; no DEV user)
 tools/readonly_lint.py          local lint for scripts meant to be read-only (OPS-2 S3; "Running commands against a server")
 tools/nginx_drift_check.sh, nginx_fingerprints.txt  local nginx drift check vs recorded deployed hashes (OPS-2 S4)
@@ -86,6 +100,7 @@ without the header is a local deploy check. No OS user but nginx may be in group
 /opt/hyperchat/current -> releases/<commit>
 /opt/hyperchat-alerts/{releases/<commit>/{backend/,venv/}, current}      root:hyperchat-alerts 0750 (RG-1)
 /opt/hyperchat-paymonitor/{releases/<commit>/{backend/,venv/}, current}  root:hyperchat-paymonitor 0750 (RG-1)
+/opt/hyperchat-rates/{releases/<commit>/{backend/,venv/}, current}       root:hyperchat-rates 0750 (RG-1)
 /etc/hyperchat/api.env                      (root:hyperchat 0640, never in Git)
 /etc/systemd/system/hyperchat-api.{socket,service}   (from deploy/systemd)
 /etc/nginx/sites-available/api.quicktestspace.site   (from deploy/nginx)
@@ -186,6 +201,7 @@ a root-owned copy of the same release from its own tree:
 |---|---|---|
 | Alert delivery | `/opt/hyperchat-alerts`, `root:hyperchat-alerts 0750` | `/opt/hyperchat-prod-alerts`, `root:hyperchat-prod-alerts 0750` |
 | Payment monitor | `/opt/hyperchat-paymonitor`, `root:hyperchat-paymonitor 0750` | `/opt/hyperchat-prod-paymonitor`, `root:hyperchat-prod-paymonitor 0750` |
+| Exchange-rate writer (0065) | `/opt/hyperchat-rates`, `root:hyperchat-rates 0750` | `/opt/hyperchat-prod-rates`, `root:hyperchat-prod-rates 0750` |
 
 - **Layout:** `releases/<commit>/{backend/,venv/}` (no `database/`: migrations run from the API's tree only) and
   `current -> releases/<commit>`. Everything is root-owned, group read-only, nothing for "other"; the process user can
@@ -268,18 +284,19 @@ are never edited: record their fingerprints first (`sha256sum /etc/hyperchat/api
    Check: it differs from DEV
    (`[ "$(grep -h ^HYPERCHAT_AUTH_SECRET= /etc/hyperchat/api.env)" != "$(grep -h ^HYPERCHAT_AUTH_SECRET= /etc/hyperchat-prod/api.env)" ]`),
    no `localhost` origin, `SAMESITE=lax`, `APP_ENV=production`, `DB_NAME=hyperchat`, `DB_PORT=5432`.
-6. **PostgreSQL isolation, production cluster only [APPROVAL]** — replace the `hyperchat` map lines of
-   `17/hyperchat` with `pg_ident.production.conf` (the DEV cluster is not touched):
-   ```
-   P=/etc/postgresql/17/hyperchat/pg_ident.conf; cp -p $P /root/pg_ident.17.bak-<commit>
-   { grep -v '^hyperchat[[:space:]]' $P; grep -v '^#' deploy/postgres/pg_ident.production.conf | grep -v '^[[:space:]]*$'; } > $P.new
-   install -o postgres -g postgres -m 640 $P.new $P && rm $P.new && pg_ctlcluster 17 hyperchat reload
-   ```
-   Verify: `sudo -u hyperchat psql -h /var/run/postgresql -p 5432 -U hyperchat_app -d hyperchat -c 'select 1'`
+6. **PostgreSQL isolation, production cluster only [APPROVAL]** — `bash deploy/postgres/setup_cluster.sh 17 hyperchat 5432`
+   (from a root-only checkout). For `17/hyperchat` it makes the `hyperchat` map of the cluster's `pg_ident.conf`
+   exactly `pg_ident.production.conf` (`sync_pg_ident.sh`: missing lines added, the DEV user's lines removed,
+   nothing duplicated); for `15/restoretest` exactly `pg_ident.conf`; any other cluster is refused. Preview the
+   change read-only first:
+   `bash deploy/postgres/sync_pg_ident.sh deploy/postgres/pg_ident.production.conf /etc/postgresql/17/hyperchat/pg_ident.conf | diff /etc/postgresql/17/hyperchat/pg_ident.conf -`.
+   Each changed file is backed up to `<file>.bak-<timestamp>` and its diff printed; the server must report no
+   error in the new files (`pg_hba_file_rules`, `pg_ident_file_mappings`) before the reload, and postgres must
+   connect after it, or the backups are put back and the script stops. Re-running it changes nothing.
+   Verify: `bash deploy/check_isolation.sh prod` (pg_ident lines OK); `sudo -u hyperchat psql -h /var/run/postgresql -p 5432 -U hyperchat_app -d hyperchat -c 'select 1'`
    **fails** (DEV user denied); the same as `hyperchat-prod` succeeds; the DEV API still works
    (`curl -fsS --unix-socket /run/hyperchat-api.sock http://localhost/health` → database ok); `/etc/postgresql/15/restoretest/pg_ident.conf`
-   is unchanged. `setup_cluster.sh` does not re-add the DEV lines later (it only appends when no
-   `hyperchat` map line exists); on a rebuilt production cluster repeat this step.
+   is unchanged.
 7. **Backup** — `systemctl start hyperchat-pgbackup.service`; record the new
    `/var/backups/hyperchat/hyperchat_<UTC>.dump`, `sha256sum -c` its `.sha256`, and `pg_restore -l` it. With the
    current script the set also has a `.manifest.json` (written last); verify it by restoring it into a scratch cluster:
@@ -332,7 +349,7 @@ Production rollback (no step is automatic):
 - Nginx: `rm /etc/nginx/sites-enabled/api.hyperchat.space` (and the two production snippets), `nginx -t`, reload;
 - migration: 0009 stays (the previous release ignores the column); `alembic downgrade 0008` only by
   explicit decision; restoring the backup over production only with explicit approval;
-- PostgreSQL map: restore `/root/pg_ident.17.bak-<commit>`, `pg_ctlcluster 17 hyperchat reload`;
+- PostgreSQL map: copy back the `pg_ident.conf.bak-<timestamp>` that step 6 printed, `pg_ctlcluster 17 hyperchat reload`;
 - environment: remove the production units, `/etc/hyperchat-prod`, `/opt/hyperchat-prod` and the user.
 
 ## Production worker (`hyperchat-prod-worker`, not installed; every step needs approval)
@@ -456,8 +473,8 @@ yet; each step below needs approval.**
    continuation lines or two HyperChat rules are refused). To apply it, re-run `deploy/postgres/setup_cluster.sh <ver> <cluster> <port>` (it backs up
    `pg_hba.conf` to `pg_hba.conf.bak-<timestamp>`, installs the synced file and reloads; existing databases and
    the ident map are untouched). Rollback: copy the backup back, `pg_ctlcluster <ver> <cluster> reload`.
-3. **pg_ident:** `setup_cluster.sh` still appends the DEV map only once and production uses
-   `pg_ident.production.conf` (step 6 of the production section); the audit checks that each API user maps to
+3. **pg_ident:** `setup_cluster.sh` syncs the cluster's map to its template on every run (`pg_ident.conf` for
+   DEV, `pg_ident.production.conf` for production; step 6 of the production section); the audit checks that each API user maps to
    exactly `hyperchat_app`, `hyperchat_worker`, `hyperchat_lifecycle` and `hyperchat_auth`.
 4. **Ownership:** a `FAIL` on the release tree or `api.env` is fixed with "Deploy a commit" step 3
    (`chown -R root:<service> …; chmod -R g+rX,g-w,o-rwx …`) and `chown root:<service> api.env; chmod 640`.

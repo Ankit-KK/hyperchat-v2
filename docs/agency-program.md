@@ -113,6 +113,18 @@ Admin: `GET /api/v1/admin/agency-affiliations?state=needs_admin_review|pending_i
 `agency.affiliation.clear` on `agency-affiliation:{id}` with `{}` and moves it to `pending_identity`; refusing closes it.
 A refusal is re-applied after a whole-database restore (docs/backup-recovery.md).
 
+## The agency dashboard
+
+`GET /api/v1/agency/dashboard` (agency session, agency origin) returns the agency's **own aggregates only**, counted in
+SQL for the session's agency:
+
+- `invitations`: `active`, `redeemed`, `closed`, `expired`, `revoked`, `total`;
+- `affiliations`: `pending`, `active`, `closed`, `total`.
+
+Review stages are not visible: an ambiguous match waiting for an admin and a clean one waiting for the KYC check are both
+`pending`, and a refusal is `closed`, so the agency learns nothing about another person. No creator name, KYC detail,
+donation or money figure appears (CR-20); commission figures come with the ledger lane.
+
 ## Commission rates (migration 0068, fail-closed)
 
 An admin sets the negotiated commission rate of one affiliation (one agency, one creator):

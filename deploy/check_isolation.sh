@@ -8,7 +8,8 @@
 # root-owned and not writable by the service user, so a compromised API cannot change code that later runs
 # elsewhere (e.g. a verifier under another user); installed units run as the service user; the service account
 # cannot log in; the cluster's pg_hba rule covers every HyperChat login role and takes effect (no earlier rule
-# shadows it); pg_ident maps the service user to exactly its roles; the step-up verifier, once installed, is just
+# shadows it) and the file ends with the terminal reject rules; on the live cluster the roles show no attribute,
+# membership or password drift (postgres/roles_audit.sh); pg_ident maps the service user to exactly its roles; the step-up verifier, once installed, is just
 # as isolated under its own OS user, with no secrets, no network and a socket only the API's user can reach; the API
 # itself listens only on its systemd socket, root:www-data 0660, and no HyperChat user is in group www-data (NV5-2);
 # alert delivery and the payment monitor (0054, RG-1) each run from their own root-owned tree in their own group only.
@@ -30,6 +31,7 @@ case "${1:-}" in
         VSVC=hyperchat-prod-stepup; VAPP=/opt/hyperchat-prod-stepup; VETC=/etc/hyperchat-prod-stepup ;;
   *) echo "usage: $0 dev|prod" >&2; exit 2 ;;
 esac
+HERE="$(cd "$(dirname "$0")" && pwd)"  # the checkout: the pg_hba template and the role audit
 P="${HYPERCHAT_CHECK_PREFIX:-}"
 OWNER="${HYPERCHAT_CHECK_OWNER:-root}"
 ROOTGROUP="${HYPERCHAT_CHECK_ROOTGROUP:-root}"  # the group of root-only files (credentials)
@@ -38,7 +40,7 @@ MOUNTINFO="${HYPERCHAT_CHECK_MOUNTINFO:-/proc/self/mountinfo}"
 # The service user's database roles (pg_ident.conf / pg_ident.production.conf) and every login role (roles.sql).
 SVC_ROLES="hyperchat_app hyperchat_auth hyperchat_lifecycle hyperchat_worker"
 LOGIN_ROLES="hyperchat_alertdelivery hyperchat_app hyperchat_auth hyperchat_lifecycle hyperchat_migrator
-             hyperchat_paymonitor hyperchat_payrecovery hyperchat_readonly hyperchat_stepup hyperchat_worker"
+             hyperchat_paymonitor hyperchat_payrecovery hyperchat_rates hyperchat_readonly hyperchat_stepup hyperchat_worker"
 # The step-up verifier (S1): its environment may hold only these settings (app.stepup.config.ALLOWED_KEYS).
 STEPUP_KEYS="HYPERCHAT_APP_ENV HYPERCHAT_LOG_LEVEL HYPERCHAT_DB_HOST HYPERCHAT_DB_PORT HYPERCHAT_DB_NAME
              HYPERCHAT_DB_STEPUP_USER HYPERCHAT_DB_LABEL HYPERCHAT_WEBAUTHN_RP_ID HYPERCHAT_WEBAUTHN_RP_NAME
@@ -207,10 +209,19 @@ hba_order() {
       else if (shadow) print "the HyperChat rule is shadowed: " shadow
     }' "$HBA"
 }
+hba_terminal() {  # Strix run 13: the template's terminal reject rules are the last rules of the file, in order
+  local norm='{ sub(/#.*/, "") } NF { $1 = $1; print }'
+  local want got
+  want="$(grep -vE 'map=hyperchat([[:space:]]|$)' "$HERE/postgres/pg_hba.conf" | awk "$norm")"
+  [ -n "$want" ] || { echo "no terminal rules in $HERE/postgres/pg_hba.conf"; return; }
+  got="$(awk "$norm" "$HBA" | tail -n "$(printf '%s\n' "$want" | wc -l)")"
+  [ "$got" = "$want" ] || printf 'the file ends with:\n%s\n' "$got"
+}
 HBA="$P$PGCONF/pg_hba.conf"; IDENT="$P$PGCONF/pg_ident.conf"
 if [ -f "$HBA" ] && [ -f "$IDENT" ]; then
   check "pg_hba HyperChat rule covers every login role" hba_missing_roles
   check "pg_hba HyperChat rule takes effect (no earlier local rule matches its roles)" hba_order
+  check "pg_hba ends with the terminal reject rules (local and host)" hba_terminal
   MAPPED="$(awk -v u="$SVC" '$1 == "hyperchat" && $2 == u {print $3}' "$IDENT" | sort -u | tr '\n' ' ')"
   WANT="$(printf '%s\n' $SVC_ROLES | sort | tr '\n' ' ')"
   [ "$MAPPED" = "$WANT" ] && ok "pg_ident maps $SVC to: $MAPPED" || fail "pg_ident maps $SVC to: '$MAPPED' (want '$WANT')"
@@ -221,6 +232,8 @@ if [ -f "$HBA" ] && [ -f "$IDENT" ]; then
   # migration 0054: alert delivery and the payment monitor, each reachable from its own OS user only
   check "only $SVC-alerts maps to hyperchat_alertdelivery, and it to nothing else" awk -v v="$SVC-alerts" '$1 == "hyperchat" && (($3 == "hyperchat_alertdelivery") != ($2 == v))' "$IDENT"
   check "only $SVC-paymonitor maps to hyperchat_paymonitor, and it to nothing else" awk -v v="$SVC-paymonitor" '$1 == "hyperchat" && (($3 == "hyperchat_paymonitor") != ($2 == v))' "$IDENT"
+  # migration 0065 (F-1): the exchange-rate writer, reachable from its own OS user only
+  check "only $SVC-rates maps to hyperchat_rates, and it to nothing else" awk -v v="$SVC-rates" '$1 == "hyperchat" && (($3 == "hyperchat_rates") != ($2 == v))' "$IDENT"
 else
   fail "$PGCONF/pg_hba.conf or pg_ident.conf missing"
 fi
@@ -243,8 +256,15 @@ foreign_db_reach() {
       AND has_database_privilege(r.rolname, d.datname, 'CONNECT')
     GROUP BY d.datname ORDER BY 1")
 }
+# Strix run 13: the roles are exactly as roles.sql designs them (attributes, connection limits, settings, no
+# membership but hyperchat_owner -> hyperchat_migrator, no password). roles_audit.sh runs roles.sql in a transaction
+# that is rolled back and prints what it would change; nothing is changed. Live cluster only.
+roles_drift() {
+  bash "$HERE/postgres/roles_audit.sh" | (cd / && sudo -u postgres psql -X -q -At -v ON_ERROR_STOP=1     -h /var/run/postgresql -p "$PGPORT" -d postgres -f -)
+}
 if [ -z "$P" ]; then
   check "no non-superuser login role (HyperChat or legacy) can connect to another database on :$PGPORT" foreign_db_reach
+  check "the HyperChat roles are as roles.sql designs them (no attribute, membership or password drift)" roles_drift
 fi
 
 # 6. The step-up verifier (S1): its own OS user, release tree, environment and socket. Its code is audited like the
@@ -368,7 +388,8 @@ reach_problems() {  # reach_problems USER: what USER can reach that it must not,
 supplementary_groups() { grep -E '^[[:space:]]*SupplementaryGroups[[:space:]]*=' "$1"; [ "$?" -le 1 ]; }  # a match is output
 own_group_only() { local g; g="$(id -nG "$1")" || return 1; [ "$g" = "$1" ] || echo "$1 is in: $g (want only $1)"; return 0; }
 for PROC in "alerts alert-delivery alert-delivery.env alert_delivery paymonitor paymonitor.env" \
-            "paymonitor paymonitor paymonitor.env paymonitor alerts alert-delivery.env"; do
+            "paymonitor paymonitor paymonitor.env paymonitor alerts alert-delivery.env" \
+            "rates rates rates.env public.exchange_rates paymonitor paymonitor.env"; do
   read -r SUFFIX UNITNAME ENVNAME MODULE OSUFFIX OENVNAME <<<"$PROC"
   PU="$SVC-$SUFFIX"; PAPP="/opt/$PU"; PENV="/etc/$PU/$ENVNAME"; OAPP="/opt/$SVC-$OSUFFIX"; OENV="/etc/$SVC-$OSUFFIX/$OENVNAME"
   PUNIT="$P/etc/systemd/system/$SVC-$UNITNAME.service"; PG="${HYPERCHAT_CHECK_PGROUP:-$PU}"

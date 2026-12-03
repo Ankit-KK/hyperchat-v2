@@ -17,6 +17,7 @@ ROLES_SQL = frozenset({"hyperchat_owner", "hyperchat_migrator", "hyperchat_app",
                        "hyperchat_readonly", "hyperchat_lifecycle", "hyperchat_auth", "hyperchat_stepup",
                        "hyperchat_payrecovery",  # 0053: deploy/postgres/roles.sql
                        "hyperchat_paymonitor", "hyperchat_alertdelivery",  # 0054
+                       "hyperchat_rates",  # 0065 (F-1): the exchange-rate writer
                        "hyperchat_ledger"})  # shared ledger L1 (0067; NOLOGIN)
 
 # ── CI database execution: AUTHORIZED (OD-14, owner decision 2026-11-22) ─────────────────────────────────────────────
