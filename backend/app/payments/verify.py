@@ -1590,6 +1590,50 @@ HEAD_DELTAS = {
                              "agency_affiliation_events (new tables, not TRIGGER_RELS), the invitation, redemption, "
                              "match and resolve functions (not pinned), the step-up action CHECK widened; no payment "
                              "object, no commission"),
+    # 0067: granted provisionally (MIGRATION-QUEUE); merges after 0065-0066
+    "0067": _delta(
+        "shared ledger L1 (owner go 2026-12-02; OD-L1 approved 2026-12-03, PDP v1.2 Amendment A1; CR-01/05/16/17, GP "
+        "refresh 07 §2: a real scoped delta): the append-only ledger_entries (no FK to donations, no trigger or grant "
+        "on any PAY-15 relation) and ledger_creator_rates (owner-only inserts, append-only, never backdated; shipped "
+        "empty, so every donation snapshots the 11 % / TDS 0 default), their guards, the two OD-L1 rule functions "
+        "(V1-equivalent: creator and TDS rounded half away from zero in integer minor units, the platform the "
+        "remainder; owner-only) and the two poster definers (EXECUTE hyperchat_ledger only), which read PAY-15's "
+        "settled state and take no PAY-15 lock. The new role hyperchat_ledger (roles.sql, NOLOGIN NOINHERIT, no edges) "
+        "holds schema USAGE; readonly SELECTs both tables (the L1-L6 checker, the rate audit trail); the verifier "
+        "reads none of their rows (data False).",
+        functions={"ledger_entries_append_only": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "ledger_creator_rates_no_backdate": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "ledger_rule_creator": _fn("p_gross_minor bigint, p_fee_bp integer, p_tds_bp integer", "bigint",
+                                              "plpgsql", _SPT_ONLY, volatile="i"),
+                   "ledger_rule_tds": _fn("p_gross_minor bigint, p_tds_bp integer", "bigint", "plpgsql", _SPT_ONLY,
+                                          volatile="i"),
+                   "ledger_post_donation": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
+                   "ledger_post_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
+        pins={"ledger_entries_append_only": "505d4775cc4212b3465dada2ac70fd95",  # md5(prosrc), read on PG15 and PG17
+              "ledger_creator_rates_no_backdate": "ab0bb5db5fc51f935dc871d6ed3311d0",
+              "ledger_rule_creator": "2e09af70a589cdaa7562087d7bb7c967",
+              "ledger_rule_tds": "b7ea05db87380f52bba8ff1e75cd1b05",
+              "ledger_post_donation": "7d3f69c50d816b3474b437ee40b401c2",
+              "ledger_post_pending": "8382afe4f18c77b0117367cba5bc7e97"},
+        triggers={**{(t, f"{t}_append_only"): ("ledger_entries_append_only", "BEFORE", "ROW",
+                                                frozenset({"UPDATE", "DELETE"}))
+                     for t in ("ledger_entries", "ledger_creator_rates")},
+                  **{(t, f"{t}_append_only_truncate"): ("ledger_entries_append_only", "BEFORE", "STATEMENT",
+                                                         frozenset({"TRUNCATE"}))
+                     for t in ("ledger_entries", "ledger_creator_rates")},
+                  ("ledger_creator_rates", "ledger_creator_rates_no_backdate"):
+                  ("ledger_creator_rates_no_backdate", "BEFORE", "ROW", frozenset({"INSERT"}))},
+        definers=frozenset({"ledger_post_donation", "ledger_post_pending"}),
+        fn_acls={**{n: frozenset() for n in ("ledger_entries_append_only", "ledger_creator_rates_no_backdate",
+                                             "ledger_rule_creator", "ledger_rule_tds")},
+                 "ledger_post_donation": frozenset({"hyperchat_ledger"}),
+                 "ledger_post_pending": frozenset({"hyperchat_ledger"})},
+        relations={t: {"data": False} for t in ("ledger_entries", "ledger_creator_rates")},
+        table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in ("ledger_entries", "ledger_creator_rates")},
+        runtime_rights={t: frozenset() for t in ("ledger_entries", "ledger_creator_rates")},
+        roles={"hyperchat_ledger": {"login": False, "inherit": False}},
+        schema_usage=frozenset({"hyperchat_ledger"}),
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

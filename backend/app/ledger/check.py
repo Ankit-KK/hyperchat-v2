@@ -1,0 +1,200 @@
+"""The read-only L1-L6 ledger checker (02-SHARED-LEDGER §3), separate from the PAY-15 verifier.
+python -m app.ledger.check
+as hyperchat_readonly: it only reads, prints one canonical JSON report with its sha256 digest, and exits 1 on any
+invariant violation (0 otherwise). A poster that has not caught up yet is reported as `behind`, never as a violation.
+
+  L1  per donation, in the payment currency's minor units and in INR paise: gross = creator + tds + platform at
+      recognition and in the cumulative reversal; one consistent rate snapshot; the allocation is the approved OD-L1
+      rule at that snapshot (creator_share / tds_share below) and the cumulative reversal is the original minus the
+      rule on what remains; no slice goes below zero net of reversals.
+  L2  0 <= commission <= platform, net of reversals (no commission is posted at L1: Partner, G8). A 0 % creator has
+      no platform share, so no commission is possible for one.
+  L3  the ledger's cumulative reversal is PAY-15's: the gross reversal equals the target it was posted to, its INR is
+      exactly PAY-15's figure (app.payments.figures.REVERSED_INR) at that target, and, unless PAY-15 holds the donation
+      or has a newer accounting event than the ledger mirrored (behind), it equals donation_reversals now.
+  L4  every entry's donation exists, is paid, and matches the entry's creator, payment, provider, account and
+      currency; the recognized gross is the donation's captured amount and amount_inr.
+  L5  not applicable at L1: no payout instruction exists (none can: the schema has no payout kind).
+  L6  no entry for an imported legacy donation (PAY15-D8: its history is the cutover opening balance).
+"""
+
+import argparse
+import hashlib
+import json
+import sys
+
+import psycopg
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.rows import dict_row
+
+from app.payments.figures import REVERSED_INR
+
+CHECKER_VERSION = "L1.2"
+ROLE = "hyperchat_readonly"
+MAX_LISTED = 100  # donation ids listed per finding (the count is always complete)
+
+def creator_share(gross: int, fee_bp: int, tds_bp: int) -> int:
+    """OD-L1 (owner 2026-12-03): round half away from zero of gross * (10000 - fee - tds) / 10000, exact integers."""
+    return (2 * gross * (10000 - fee_bp - tds_bp) + 10000) // 20000
+
+
+def tds_share(gross: int, tds_bp: int) -> int:
+    """OD-L1: round half away from zero of gross * tds / 10000, exact integers. The platform gets the remainder."""
+    return (2 * gross * tds_bp + 10000) // 20000
+
+
+def _sums() -> str:
+    """g / p / c / t / k: recognized gross, platform, creator, tds, commission; rg / rp / rc / rt / rk: their cumulative
+    reversals; each in minor units and (suffix _inr) INR paise."""
+    out = []
+    for short, component in (("g", "gross"), ("p", "platform"), ("c", "creator"), ("t", "tds"), ("k", "commission")):
+        for prefix, kind in (("", "<> 'component_reversal'"), ("r", "= 'component_reversal'")):
+            for suffix, column in (("", "amount_minor"), ("_inr", "amount_inr_paise")):
+                out.append(f"COALESCE(sum(l.{column}) FILTER (WHERE l.entry_kind {kind} AND l.component = "
+                           f"'{component}'), 0) AS {prefix}{short}{suffix}")
+    return ",\n               ".join(out)
+
+
+# One row per donation with ledger entries: the ledger's sums, the donation, PAY-15's state and its newest accounting
+# event. REVERSED_INR is evaluated on the donation `d` with `dr` bound to the ledger's own posted target, so L3's INR
+# check is PAY-15's formula verbatim.
+LEDGER_ROWS = f"""
+    WITH s AS (
+        SELECT l.donation_id,
+               count(DISTINCT l.streamer_id) AS streamers, min(l.streamer_id::text) AS streamer_id,
+               count(DISTINCT l.provider_payment_id) AS payments, min(l.provider_payment_id) AS provider_payment_id,
+               count(DISTINCT (l.provider, l.account, l.currency)) AS provenances, min(l.provider) AS provider,
+               min(l.account) AS account, min(l.currency::text) AS currency,
+               count(*) FILTER (WHERE l.entry_kind IN ('gross_recognized', 'platform_allocation',
+                                                       'creator_entitlement', 'tds_withheld')) AS recognitions,
+               count(DISTINCT (l.fee_bp, l.tds_bp)) FILTER (WHERE l.fee_bp IS NOT NULL) AS snapshots,
+               min(l.fee_bp) AS fee_bp, min(l.tds_bp) AS tds_bp,
+               {_sums()},
+               max(l.source_version) AS last_source,
+               (array_agg(l.reversed_target_minor ORDER BY l.source_version DESC)
+                    FILTER (WHERE l.entry_kind = 'component_reversal'))[1] AS target
+        FROM public.ledger_entries l GROUP BY l.donation_id
+    )
+    SELECT s.*, d.id IS NOT NULL AS found, d.streamer_id::text AS d_streamer, d.payment_status, d.payment_provider,
+           d.payment_account, d.provider_payment_id AS d_payment, d.currency::text AS d_currency,
+           d.legacy_source_table IS NOT NULL AS imported,
+           (d.amount * 100)::bigint AS d_gross, (d.amount_inr * 100)::bigint AS d_gross_inr,
+           (SELECT ({REVERSED_INR} * 100)::bigint
+              FROM (SELECT s.target AS applied_reversed_paise) dr) AS want_rg_inr,
+           pr.applied_reversed_paise AS pay15_applied, pr.hold AS pay15_hold,
+           (SELECT max(ce.id) FROM public.donation_credit_events ce
+             WHERE ce.donation_id = s.donation_id AND ce.reversed_after_paise IS NOT NULL) AS pay15_event
+    FROM s
+    LEFT JOIN public.donations d ON d.id = s.donation_id
+    LEFT JOIN public.donation_reversals pr ON pr.donation_id = s.donation_id
+    ORDER BY s.donation_id
+"""
+
+# paid V2 Razorpay donations the poster has not recognized yet (the poster's scope; reported as behind)
+UNRECOGNIZED = """
+    SELECT count(*) FROM public.donations d
+    WHERE d.payment_status = 'success' AND d.legacy_source_table IS NULL AND d.payment_provider = 'razorpay'
+      AND d.payment_account = 'primary' AND d.provider_order_id IS NOT NULL AND d.provider_payment_id <> ''
+      AND NOT EXISTS (SELECT 1 FROM public.ledger_entries l
+                      WHERE l.donation_id = d.id AND l.entry_kind = 'gross_recognized')
+"""
+
+
+def _l1(r) -> bool:
+    if r["recognitions"] != 4 or r["snapshots"] != 1:
+        return False
+    fee, tds = r["fee_bp"], r["tds_bp"]
+    for u, reversed_ in (("", r["target"] or 0), ("_inr", r["want_rg_inr"] or 0)):
+        g, p, c, t, rg, rp, rc, rt = (r[f"{k}{u}"] for k in ("g", "p", "c", "t", "rg", "rp", "rc", "rt"))
+        if not (g == p + c + t and rg == rp + rc + rt and 0 <= rg <= g
+                and min(c - rc, t - rt, p - rp) >= 0):
+            return False
+        if (c, t) != (creator_share(g, fee, tds), tds_share(g, tds)):
+            return False  # the allocation is the approved rule at the snapshot
+        rest = g - reversed_
+        expect = (c - creator_share(rest, fee, tds), t - tds_share(rest, tds))
+        if r["target"] is not None and (rc, rt) != expect:
+            return False  # the cumulative reversal is the original minus the rule on what remains
+    return True
+
+
+def _l2(r) -> bool:
+    return all(0 <= r[f"k{u}"] - r[f"rk{u}"] <= r[f"p{u}"] - r[f"rp{u}"] for u in ("", "_inr"))
+
+
+def _l3(r) -> str | None:
+    """None (holds), 'violation', 'behind' or 'held'."""
+    target = r["target"] or 0
+    if r["rg"] != target or (r["target"] is not None and r["rg_inr"] != r["want_rg_inr"]):
+        return "violation"
+    if (r["pay15_applied"] or 0) == r["rg"]:
+        return None
+    if r["pay15_hold"] is not None:
+        return "held"
+    if r["pay15_event"] is not None and r["pay15_event"] > (r["last_source"] or 0):
+        return "behind"
+    return "violation"
+
+
+def _l4(r) -> bool:
+    return (r["found"] and r["payment_status"] == "success" and r["streamers"] == 1 and r["payments"] == 1
+            and r["provenances"] == 1 and r["d_streamer"] == r["streamer_id"]
+            and r["d_payment"] == r["provider_payment_id"] and r["payment_provider"] == r["provider"]
+            and r["payment_account"] == r["account"] and r["d_currency"] == r["currency"]
+            and r["g"] == r["d_gross"] and r["g_inr"] == r["d_gross_inr"])
+
+
+def evaluate(rows: list[dict], unrecognized: int) -> dict:
+    """The report body from the checker's rows (pure: unit-tested without a database)."""
+    found = {k: [] for k in ("L1", "L2", "L3", "L4", "L6")}
+    behind, held = [], []
+    for r in rows:
+        did = str(r["donation_id"])
+        if not _l1(r):
+            found["L1"].append(did)
+        if not _l2(r):
+            found["L2"].append(did)
+        l3 = _l3(r)
+        {"violation": found["L3"], "behind": behind, "held": held}.get(l3, []).append(did)
+        if not _l4(r):
+            found["L4"].append(did)
+        if r["imported"]:
+            found["L6"].append(did)
+    invariants = {k: {"ok": not v, "count": len(v), "donations": sorted(v)[:MAX_LISTED]} for k, v in found.items()}
+    invariants["L5"] = {"ok": True, "count": 0, "not_applicable": "no payout instruction exists at L1"}
+    return {"checker_version": CHECKER_VERSION, "donations": len(rows),
+            "invariants": dict(sorted(invariants.items())),
+            "behind": {"unrecognized": unrecognized, "reversal_lag": len(behind),
+                       "reversal_lag_donations": sorted(behind)[:MAX_LISTED]},
+            "held": {"count": len(held), "donations": sorted(held)[:MAX_LISTED]},
+            "ok": all(v["ok"] for v in invariants.values())}
+
+
+def with_digest(report: dict) -> dict:
+    body = json.dumps(report, sort_keys=True, separators=(",", ":"))
+    return {**report, "digest": hashlib.sha256(body.encode()).hexdigest()}
+
+
+def run(conn: psycopg.Connection) -> dict:
+    """One read-only check in one REPEATABLE READ snapshot."""
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        rows = cur.execute(LEDGER_ROWS).fetchall()
+        unrecognized = cur.execute(UNRECOGNIZED).fetchone()["count"]
+    return with_digest(evaluate(rows, unrecognized))
+
+
+def main(argv=None) -> int:
+    argparse.ArgumentParser(prog="python -m app.ledger.check", description=__doc__.splitlines()[0]).parse_args(argv)
+    from app.core.config import get_settings
+    params = conninfo_to_dict(get_settings().db_conninfo())
+    params.pop("password", None)  # peer authentication as the read-only role: no password is ever sent
+    params.update(user=ROLE, application_name="hyperchat-ledger-check")
+    with psycopg.connect(make_conninfo(**params)) as conn:
+        report = run(conn)
+    print(json.dumps(report, sort_keys=True, indent=1))
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

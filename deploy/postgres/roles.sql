@@ -18,7 +18,8 @@ BEGIN
       ('hyperchat_stepup',   true),
       ('hyperchat_payrecovery', true),
       ('hyperchat_paymonitor', true),
-      ('hyperchat_alertdelivery', true)) AS t(name, can_login)
+      ('hyperchat_alertdelivery', true),
+      ('hyperchat_ledger', false)) AS t(name, can_login)
   LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) THEN
       EXECUTE format('CREATE ROLE %I %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
@@ -55,6 +56,9 @@ ALTER ROLE hyperchat_paymonitor NOINHERIT CONNECTION LIMIT 2;
 ALTER ROLE hyperchat_paymonitor SET statement_timeout = '30s';
 ALTER ROLE hyperchat_alertdelivery NOINHERIT CONNECTION LIMIT 2;
 ALTER ROLE hyperchat_alertdelivery SET statement_timeout = '30s';
+-- Shared ledger L1 (shadow): NOLOGIN until a ledger process is deployed (then LOGIN, its own OS user and pg_ident).
+-- EXECUTE on the two ledger writers only, no table access, no memberships in either direction.
+ALTER ROLE hyperchat_ledger NOINHERIT NOLOGIN;
 
 COMMENT ON ROLE hyperchat_owner    IS 'Owns all HyperChat schema objects. NOLOGIN.';
 COMMENT ON ROLE hyperchat_migrator IS 'Runs Alembic migrations (SET ROLE hyperchat_owner).';
@@ -66,4 +70,5 @@ COMMENT ON ROLE hyperchat_lifecycle IS 'Creator lifecycle and onboarding transit
 COMMENT ON ROLE hyperchat_payrecovery IS 'Single-operator payment recovery only (migration 0053, SEC-04): EXECUTE on payment_recover_captured, no table access. Mapped only from root.';
 COMMENT ON ROLE hyperchat_paymonitor IS 'SEC-06 captured-but-unfinalized monitor (migration 0054): SELECT on non-PII donations columns, EXECUTE on payment_monitor_alert and payment_monitor_heartbeat only. Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_alertdelivery IS 'Operator alert delivery to Discord (migration 0054): EXECUTE on system_alert_claim and system_alert_delivered only. Mapped only to its own OS user.';
+COMMENT ON ROLE hyperchat_ledger IS 'Shared earnings ledger poster (shadow, Razorpay only): EXECUTE on ledger_post_donation and ledger_post_pending only, no table access. NOLOGIN: nothing logs in as it in shadow mode.';
 COMMENT ON ROLE hyperchat_stepup IS 'Step-up (passkey) verifier only: records verified WebAuthn ceremonies, challenges, grants and session assurance (migration 0025). Mapped only to its own OS user.';

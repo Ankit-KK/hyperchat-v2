@@ -1,0 +1,577 @@
+"""Shared ledger L1 (shadow, Razorpay only) on PostgreSQL: the approved OD-L1 rule (owner 2026-12-03), snapshotted
+per-creator rates, the grants matrix, append-only entries and rates, postings fed from PAY-15's settled state,
+exactly-once, cumulative and full reversals, the L1-L6 checker, and concurrency with PAY-15 settle.
+
+Expected allocations are V1's own figures (G5 findings §1) or app.ledger.check's reference (itself pinned to those
+figures and to an independent Decimal statement in test_ledger_units). Custom rates (10 %, 0 %, TDS) exist only through
+the owner's audited rate rows, as the owner requires: no runtime path sets a rate."""
+
+import os
+import secrets
+import threading
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+import psycopg
+from psycopg.conninfo import make_conninfo
+import pytest
+
+from app.ledger import check
+from app.payments.figures import REVERSAL_JOIN, REVERSED_INR
+from tests.integration import db, fixture_db, make_donation, moderate, requires_db, target
+from tests.payments.test_accounting_db import _apply, _creator, _evidence, _paid, _ref
+
+pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
+LEDGER = "hyperchat_ledger"
+POST = "SELECT public.ledger_post_donation(%s)"
+ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
+         "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery", LEDGER,
+         "public")
+TABLE_PRIVS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+TABLES = ("ledger_entries", "ledger_creator_rates")
+FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_pending(integer)": {LEDGER},
+             "public.ledger_rule_creator(bigint, integer, integer)": set(),
+             "public.ledger_rule_tds(bigint, integer)": set(),
+             "public.ledger_entries_append_only()": set(),
+             "public.ledger_creator_rates_no_backdate()": set()}
+
+
+# ── fixtures ────────────────────────────────────────────────────────────────────
+
+def as_role(role: str) -> psycopg.Connection:
+    """An autocommit connection acting as `role`. hyperchat_ledger is NOLOGIN in shadow mode (coordinator 2026-12-02):
+    it is reached as the test cluster's admin (HYPERCHAT_TEST_VERIFY_ADMIN, the CI superuser) plus SET ROLE, which a
+    superuser may do without any membership, so the role keeps none. Every other role logs in as itself."""
+    if role != LEDGER:
+        return db(role)
+    name, _ = target()
+    conn = psycopg.connect(make_conninfo(os.environ["HYPERCHAT_TEST_VERIFY_ADMIN"], dbname=name), autocommit=True)
+    conn.execute(f"SET ROLE {LEDGER}")
+    assert conn.execute("SELECT current_user, current_database()").fetchone() == (LEDGER, name)
+    return conn
+
+
+def _post(did: str, role: str = LEDGER) -> str:
+    with as_role(role) as conn:
+        return conn.execute(POST, (did,)).fetchone()[0]
+
+
+def _entries(did: str) -> list[tuple]:
+    with fixture_db() as conn:
+        return conn.execute("SELECT entry_kind, component, amount_minor, amount_inr_paise, source_version, "
+                            "reversed_target_minor, mode, provider, account, fee_bp, tds_bp, rate_id "
+                            "FROM public.ledger_entries WHERE donation_id = %s ORDER BY id", (did,)).fetchall()
+
+
+def _sums(did: str) -> dict:
+    """{(kind, component): (minor, inr)}, reversals summed."""
+    out = {}
+    for kind, comp, minor, inr, *_ in _entries(did):
+        m, i = out.get((kind, comp), (0, 0))
+        out[(kind, comp)] = (m + minor, i + inr)
+    return out
+
+
+def _paid_in(sid: str, amount: str, amount_inr: str, currency: str, at=None) -> tuple[str, str]:
+    """A paid V2 Razorpay donation in any supported currency (as _paid, which is INR only), checkout time `at`."""
+    did = make_donation(sid, Decimal(amount_inr), payment="pending", currency=currency, amount=Decimal(amount), at=at)
+    pid = "pay_TESTledg" + secrets.token_hex(5)
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.donations SET payment_account = 'primary', provider_order_id = %s WHERE id = %s",
+                     ("order_TESTledg" + secrets.token_hex(5), did))
+        conn.execute("UPDATE public.donations SET payment_status = 'success', provider_payment_id = %s, "
+                     "moderation_status = 'approved' WHERE id = %s", (pid, did))
+    return did, pid
+
+
+def _refund(did: str, pid: str, cumulative: int, refs: list, currency: str = "INR") -> None:
+    """A processed refund bringing PAY-15's cumulative reversal to `cumulative` (refunds sum), applied by the API
+    role."""
+    already = sum(a for _, a in refs)
+    ref = _ref("refund")
+    _evidence(did, pid, "refund", ref, "processed", cumulative - already, currency=currency)
+    refs.append((ref, cumulative - already))
+    assert _apply(did, cumulative, refs=tuple(r for r, _ in refs)) == "evaluation"
+
+
+def _pay15_reversed_inr_paise(did: str) -> int:
+    """PAY-15's own figure for the donation now (app.payments.figures.REVERSED_INR), in paise."""
+    with db("hyperchat_readonly") as conn:
+        return int(conn.execute(f"SELECT {REVERSED_INR} * 100 FROM public.donations d {REVERSAL_JOIN} "
+                                "WHERE d.id = %s", (did,)).fetchone()[0])
+
+
+def _set_rate(sid: str, fee_bp: int, tds_bp: int) -> tuple[int, datetime]:
+    """The owner's audited rate record (the only path: no role is granted INSERT), effective now (the database's
+    clock); returns (rate id, effective_from). A donation must be created after effective_from to fall under it."""
+    with fixture_db() as conn:
+        return conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, "
+                            "operator, reason) VALUES (%s, %s, %s, now(), 'test-owner', 'test: an audited rate change') "
+                            "RETURNING id, effective_from", (sid, fee_bp, tds_bp)).fetchone()
+
+
+def _alloc(did: str) -> dict:
+    """{component: (minor, inr)} of the four allocation rows, and the snapshot (fee_bp, tds_bp, rate_id)."""
+    rows = [r for r in _entries(did) if r[0] != "component_reversal"]
+    assert {r[9:12] for r in rows} and len({r[9:12] for r in rows}) == 1
+    return {r[1]: (r[2], r[3]) for r in rows} | {"snapshot": rows[0][9:12]}
+
+
+def _check() -> dict:
+    with db("hyperchat_readonly") as conn:
+        return check.run(conn)
+
+
+def _assert_mirrors_pay15(did: str) -> None:
+    """L1 and L3 for one donation, from the entries directly."""
+    s, a = _sums(did), _alloc(did)
+    fee, tds, _ = a["snapshot"]
+    g, p, c, t = (s[("gross_recognized", "gross")], s[("platform_allocation", "platform")],
+                  s[("creator_entitlement", "creator")], s[("tds_withheld", "tds")])
+    rg, rp, rc, rt = (s.get(("component_reversal", k), (0, 0)) for k in ("gross", "platform", "creator", "tds"))
+    for u in (0, 1):
+        assert g[u] == p[u] + c[u] + t[u] and rg[u] == rp[u] + rc[u] + rt[u]
+        assert 0 <= rc[u] <= c[u] and 0 <= rt[u] <= t[u] and 0 <= rp[u] <= p[u]
+        assert (c[u], t[u]) == (check.creator_share(g[u], fee, tds), check.tds_share(g[u], tds))  # the OD-L1 rule
+        rest = g[u] - rg[u]  # cumulative: the original minus the rule on what remains
+        assert (rc[u], rt[u]) == (c[u] - check.creator_share(rest, fee, tds), t[u] - check.tds_share(rest, tds))
+    with db("hyperchat_readonly") as conn:
+        applied = conn.execute("SELECT COALESCE(max(applied_reversed_paise), 0) FROM public.donation_reversals "
+                               "WHERE donation_id = %s", (did,)).fetchone()[0]
+    assert rg == (applied, _pay15_reversed_inr_paise(did))
+
+
+# ── grants matrix: only the poster writes, only the read-only role reads, no creator-facing role sees anything ──
+
+@pytest.mark.parametrize("role", ROLES)
+def test_grants_matrix(role):
+    with fixture_db() as conn:
+        def has(sql, *args):
+            return conn.execute(sql, args).fetchone()[0]
+        for t in TABLES:  # no role writes a rate or an entry directly; only readonly reads (checker, audit trail)
+            table = {p for p in TABLE_PRIVS if has("SELECT has_table_privilege(%s, %s, %s)", role, f"public.{t}", p)}
+            assert table == ({"SELECT"} if role == "hyperchat_readonly" else set()), t
+            assert not any(has("SELECT has_sequence_privilege(%s, %s, %s)", role, f"public.{t}_id_seq", p)
+                           for p in ("USAGE", "SELECT", "UPDATE")), t
+        for fn, holders in FUNCTIONS.items():
+            assert has("SELECT has_function_privilege(%s, %s, 'EXECUTE')", role, fn) == (role in holders), fn
+        if role == LEDGER:  # the poster reads nothing directly: every fact comes through the owner's writer
+            for rel in ("donations", "donation_reversals", "donation_credit_events", "payment_accounting_state"):
+                assert not has("SELECT has_table_privilege(%s, %s, 'SELECT')", role, f"public.{rel}"), rel
+
+
+def test_the_ledger_role_has_no_memberships_and_no_attributes():
+    with fixture_db() as conn:
+        assert conn.execute("SELECT rolinherit, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls, "
+                            "rolcanlogin FROM pg_roles WHERE rolname = %s", (LEDGER,)).fetchone() == (
+            False, False, False, False, False, False, False)  # NOLOGIN, NOINHERIT, no attribute
+        assert conn.execute("SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid IN (m.roleid, m.member) "
+                            "WHERE r.rolname = %s", (LEDGER,)).fetchone()[0] == 0
+    with pytest.raises(psycopg.OperationalError, match="not permitted to log in"):
+        db(LEDGER)
+
+
+@pytest.mark.parametrize("role, sql", [
+    (LEDGER, "SELECT count(*) FROM public.ledger_entries"),
+    (LEDGER, "INSERT INTO public.ledger_entries (donation_id) VALUES (gen_random_uuid())"),
+    (LEDGER, "SELECT count(*) FROM public.donations"),
+    ("hyperchat_app", "SELECT count(*) FROM public.ledger_entries"),
+    ("hyperchat_worker", "SELECT public.ledger_post_pending(1)"),
+    ("hyperchat_app", "SELECT public.ledger_post_donation(gen_random_uuid())"),
+    ("hyperchat_readonly", "SELECT public.ledger_post_donation(gen_random_uuid())"),
+    ("hyperchat_readonly", "DELETE FROM public.ledger_entries"),
+    ("hyperchat_app", "INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, operator, "
+                      "reason) VALUES (gen_random_uuid(), 0, 0, now(), 'x', 'a runtime rate change')"),
+    ("hyperchat_worker", "SELECT count(*) FROM public.ledger_creator_rates"),
+    (LEDGER, "INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, operator, "
+             "reason) VALUES (gen_random_uuid(), 0, 0, now(), 'x', 'a runtime rate change')"),
+])
+def test_runtime_roles_are_refused(role, sql):
+    with as_role(role) as conn:
+        conn.execute("SET default_transaction_read_only = off")  # the privilege is what refuses, not readonly's default
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(sql)
+
+
+@pytest.mark.parametrize("sql", ["UPDATE public.ledger_entries SET amount_minor = 0",
+                                 "DELETE FROM public.ledger_entries", "TRUNCATE public.ledger_entries"])
+def test_entries_are_append_only_for_the_owner_too(sql):
+    did, _ = _paid(_creator())
+    assert _post(did) == "recognized"
+    with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
+        conn.execute(sql)
+    assert len(_entries(did)) == 4
+
+
+@pytest.mark.parametrize("sql", ["UPDATE public.ledger_creator_rates SET fee_bp = 0",
+                                 "DELETE FROM public.ledger_creator_rates", "TRUNCATE public.ledger_creator_rates"])
+def test_rates_are_append_only_for_the_owner_too(sql):
+    _set_rate(_creator(), 1000, 0)
+    with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
+        conn.execute(sql)
+
+
+def test_a_rate_is_never_backdated_not_even_by_the_owner():
+    with fixture_db() as conn, pytest.raises(psycopg.errors.CheckViolation, match="never retroactively"):
+        conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, operator, "
+                     "reason) VALUES (%s, 1000, 0, now() - interval '1 second', 'test-owner', 'test: a backdated "
+                     "rate')", (_creator(),))
+
+
+@pytest.mark.parametrize("column, value", [("mode", "'live'"), ("provider", "'stripe'"), ("account", "'stripe'"),
+                                           ("fee_bp", "NULL"), ("tds_bp", "9000")])
+def test_no_authoritative_or_non_razorpay_entry_can_exist(column, value):
+    """Shadow only and Razorpay only are CHECKs, not conventions: not even the owner can write another row."""
+    did, _ = _paid(_creator())
+    _post(did)
+    cols = {"donation_id": "gen_random_uuid()", "streamer_id": "streamer_id", "entry_kind": "'gross_recognized'",
+            "component": "'gross'", "currency": "currency", "amount_minor": "1", "amount_inr_paise": "1",
+            "provider": "provider", "account": "account", "provider_payment_id": "provider_payment_id",
+            "source_version": "0", "rule_digest": "rule_digest", "mode": "mode", "fee_bp": "1100", "tds_bp": "0"}
+
+    def insert(overrides):
+        c = {**cols, **overrides}
+        conn.execute(f"INSERT INTO public.ledger_entries ({', '.join(c)}) SELECT {', '.join(c.values())} "
+                     "FROM public.ledger_entries WHERE donation_id = %s LIMIT 1", (did,))
+
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        insert({})  # control: the same row with its own values is accepted (rolled back)
+        with pytest.raises(psycopg.errors.CheckViolation):
+            insert({column: value})
+
+
+# ── recognition ─────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("amount, amount_inr, currency", [
+    ("100", "100", "INR"), ("1", "1", "INR"), ("99.99", "99.99", "INR"), ("12345.67", "12345.67", "INR"),
+    ("5", "445.37", "USD"), ("0.01", "0.94", "EUR"), ("19.99", "2258.87", "GBP")])
+def test_recognition_conserves_in_both_units_and_is_posted_once(amount, amount_inr, currency):
+    sid = _creator()
+    did, pid = _paid_in(sid, amount, amount_inr, currency)
+    assert _post(did) == "recognized"
+    assert _post(did) == "unchanged"  # exactly once
+    rows = _entries(did)
+    assert [(r[0], r[1], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11]) for r in rows] == [
+        (k, c, 0, None, "shadow", "razorpay", "primary", 1100, 0, None)  # the OD-L1 default: no rate recorded
+        for k, c in (("gross_recognized", "gross"), ("creator_entitlement", "creator"), ("tds_withheld", "tds"),
+                     ("platform_allocation", "platform"))]
+    a = _alloc(did)
+    gross = (int(Decimal(amount) * 100), int(Decimal(amount_inr) * 100))
+    assert a["gross"] == gross
+    for u in (0, 1):  # the rule applies separately to the payment currency and to INR
+        c = check.creator_share(gross[u], 1100, 0)
+        assert (a["creator"][u], a["tds"][u], a["platform"][u]) == (c, 0, gross[u] - c)
+    if currency == "INR":
+        assert a["creator"][0] == a["creator"][1]  # INR donations: both legs identical
+
+
+@pytest.mark.parametrize("gross, creator, platform", [
+    ("100.00", 8900, 1100), ("99.99", 8899, 1100), ("100.01", 8901, 1100), ("25.50", 2270, 280),
+    ("101.99", 9077, 1122), ("1234.56", 109876, 13580)])
+def test_v1s_published_figures(gross, creator, platform):
+    """G5 findings §1: V1's own per-donation figures at 11 %, reproduced to the paisa (V1's rounding, OD-L1)."""
+    did, _ = _paid_in(_creator(), gross, gross, "INR")
+    assert _post(did) == "recognized"
+    a = _alloc(did)
+    assert a["creator"] == (creator, creator) and a["platform"] == (platform, platform) and a["tds"] == (0, 0)
+
+
+def test_a_foreign_donation_allocates_its_own_inr_not_v1s_converted_net():
+    """V2 allocates amount_inr (PAY-15's checkout conversion) under the rule; it does NOT reproduce V1's currency-first
+    rounding. USD 1.00 at 89.074 (amount_inr 89.07): V1 rounds the net to USD 0.89 and converts it to INR 79.28;
+    V2's creator INR is the rule on 8907 paise = 7927 (INR 79.27). The USD leg is the rule on 100 cents = 89."""
+    did, _ = _paid_in(_creator(), "1.00", "89.07", "USD")
+    assert _post(did) == "recognized"
+    a = _alloc(did)
+    assert a["gross"] == (100, 8907) and a["creator"] == (89, 7927) and a["platform"] == (11, 980)
+    v1_creator_inr = int((Decimal("0.89") * Decimal("89.074")).quantize(Decimal("0.01")) * 100)
+    assert v1_creator_inr == 7928 != a["creator"][1]  # the documented, expected difference (L-FX-1)
+
+
+@pytest.mark.parametrize("kind", ["imported", "unpaid", "ambiguous", "absent"])
+def test_out_of_scope_donations_are_never_posted(kind):
+    sid = _creator()
+    if kind == "imported":
+        did, _ = _paid(sid, provenance="imported")
+    elif kind == "ambiguous":
+        did, _ = _paid(sid, provenance="none")
+    elif kind == "unpaid":
+        did = make_donation(sid, 100, payment="pending")
+    else:
+        did = "00000000-0000-4000-8000-00000000abcd"
+    assert _post(did) == {"imported": "imported", "unpaid": "not_paid", "ambiguous": "out_of_scope",
+                          "absent": "absent"}[kind]
+    assert _entries(did) == []
+
+
+# ── reversals: PAY-15 is the authority; the ledger mirrors its cumulative value ──
+
+@pytest.mark.parametrize("amount, amount_inr, currency, steps", [
+    ("100", "100", "INR", [2500, 2500, 7000, 10000]),
+    ("1234.56", "1234.56", "INR", [1, 50, 61728, 123455, 123456]),
+    ("99.99", "99.99", "INR", [1, 3333, 9999]),
+    ("5", "445.37", "USD", [1, 250, 499, 500]),
+    ("19.99", "2258.87", "GBP", [777, 1999]),
+])
+def test_refunds_post_proportional_component_reversals_matching_pay15(amount, amount_inr, currency, steps):
+    did, pid = _paid_in(_creator(), amount, amount_inr, currency)
+    _post(did)
+    refs = []
+    for target in steps:
+        if target != sum(a for _, a in refs):
+            _refund(did, pid, target, refs, currency)
+        _post(did)
+        assert _post(did) == "unchanged"
+        _assert_mirrors_pay15(did)
+    assert _check()["ok"]
+
+
+def test_a_reversal_that_falls_and_rises_again_is_mirrored_each_time():
+    """lost (2500), won (0), lost again at a later phase (2500): the same cumulative value twice is not a duplicate."""
+    did, pid = _paid(_creator())
+    _post(did)
+    ref = _ref("dispute")
+    _evidence(did, pid, "dispute", ref, "lost", deducted=2500, at=1)
+    assert _apply(did, 2500, refs=(ref,)) == "evaluation" and _post(did) == "reversed"
+    _evidence(did, pid, "dispute", ref, "won", deducted=2500, at=2, phase="pre_arbitration")
+    assert _apply(did, 0) == "evaluation" and _post(did) == "reversed"
+    _assert_mirrors_pay15(did)
+    _evidence(did, pid, "dispute", ref, "lost", deducted=2500, at=3, phase="arbitration")
+    assert _apply(did, 2500, refs=(ref,)) == "evaluation" and _post(did) == "reversed"
+    _assert_mirrors_pay15(did)
+    gross_steps = [(r[2], r[5]) for r in _entries(did) if r[0] == "component_reversal" and r[1] == "gross"]
+    assert gross_steps == [(2500, 2500), (-2500, 0), (2500, 2500)]
+    assert _check()["ok"]
+
+
+def test_a_held_donation_posts_nothing_new_until_resolved():
+    did, pid = _paid(_creator())
+    _post(did)
+    refs = []
+    _refund(did, pid, 2500, refs)
+    assert _apply(did, None, hold="H-CONFLICT") == "hold"
+    assert _post(did) == "held" and not any(r[0] == "component_reversal" for r in _entries(did))
+    report = _check()
+    assert report["ok"] and report["held"]["donations"] == [did]
+    assert _apply(did, 2500, refs=tuple(r for r, _ in refs)) == "resolved"
+    assert _post(did) == "reversed"
+    _assert_mirrors_pay15(did)
+
+
+def test_a_hold_survives_moderation_moving_the_frozen_credit():
+    """PAY-15's worked example C: a refund applied, then held, then the creator rejects and re-approves the donation.
+    The credit writer's own rows (0031) carry the frozen reversal with no hold columns; the poster must still see the
+    hold (donation_reversals is the state) and post nothing until it is resolved."""
+    did, pid = _paid(_creator())
+    _post(did)
+    refs = []
+    _refund(did, pid, 2500, refs)
+    assert _apply(did, None, hold="H-CONFLICT") == "hold"
+    moderate(did, "rejected")
+    moderate(did, "approved")
+    assert _post(did) == "held" and not any(r[0] == "component_reversal" for r in _entries(did))
+    report = _check()
+    assert report["ok"] and report["held"]["donations"] == [did] and report["behind"]["reversal_lag"] == 0
+    assert _apply(did, 2500, refs=tuple(r for r, _ in refs)) == "resolved"
+    assert _post(did) == "reversed"
+    _assert_mirrors_pay15(did)
+
+
+def test_a_reversal_settled_before_recognition_is_posted_with_it():
+    did, pid = _paid(_creator())
+    _refund(did, pid, 4000, [])
+    assert _post(did) == "recognized_reversed"
+    _assert_mirrors_pay15(did)
+
+
+def test_a_full_refund_reverses_every_component_exactly():
+    did, pid = _paid_in(_creator(), "99.99", "99.99", "INR")
+    _post(did)
+    refs = []
+    for target in (3333, 9999):
+        _refund(did, pid, target, refs)
+        _post(did)
+    s, a = _sums(did), _alloc(did)
+    for k in ("gross", "creator", "tds", "platform"):
+        assert s[("component_reversal", k)] == a[k], k  # every component nets to zero, both units
+    _assert_mirrors_pay15(did)
+    assert _check()["ok"]
+
+
+# ── snapshotted per-creator rates: the owner's audited rows only, never retroactive ──
+
+@pytest.mark.parametrize("fee, tds, gross, expect", [
+    (1000, 0, "99.99", (8999, 0, 1000)),     # 10 %
+    (0, 0, "99.99", (9999, 0, 0)),           # 0 %: the creator keeps everything, no platform share
+    (1100, 100, "99.99", (8799, 100, 1100)),  # TDS 1 %, rounded half away from zero (99.99 -> 100)
+    (1100, 50, "123.45", (10925, 62, 1358)),  # TDS 0.5 %: 61.725 -> 62
+])
+def test_a_custom_rate_is_snapshotted_from_the_owners_rate_row(fee, tds, gross, expect):
+    sid = _creator()
+    rate_id, since = _set_rate(sid, fee, tds)
+    did, _ = _paid_in(sid, gross, gross, "INR", at=since + timedelta(seconds=1))
+    assert _post(did) == "recognized"
+    a = _alloc(did)
+    assert (a["creator"][0], a["tds"][0], a["platform"][0]) == expect and a["snapshot"] == (fee, tds, rate_id)
+    assert _check()["ok"]
+
+
+def test_a_later_rate_never_reaches_an_earlier_donation():
+    """Historical rate change: the rate in force at CHECKOUT is snapshotted, whatever the posting time; a later rate
+    changes neither an unposted earlier donation nor a posted one, and a refund after the change uses the snapshot."""
+    sid = _creator()
+    with fixture_db() as conn:
+        db_now = conn.execute("SELECT now()").fetchone()[0]
+    early, epid = _paid_in(sid, "99.99", "99.99", "INR", at=db_now - timedelta(minutes=1))
+    posted, ppid = _paid_in(sid, "100.01", "100.01", "INR", at=db_now - timedelta(minutes=1))
+    assert _post(posted) == "recognized"
+    rate_id, since = _set_rate(sid, 1000, 0)
+    late, _ = _paid_in(sid, "99.99", "99.99", "INR", at=since + timedelta(seconds=1))
+    assert _post(early) == "recognized" and _post(late) == "recognized"  # early is posted AFTER the rate change
+    assert _alloc(early)["snapshot"] == (1100, 0, None) and _alloc(early)["creator"] == (8899, 8899)
+    assert _alloc(late)["snapshot"] == (1000, 0, rate_id) and _alloc(late)["creator"] == (8999, 8999)
+    before = _entries(posted)
+    assert _post(posted) == "unchanged" and _entries(posted) == before
+    _refund(posted, ppid, 5000, [])
+    assert _post(posted) == "reversed"
+    _assert_mirrors_pay15(posted)  # checks the reversal against the 11 % snapshot, not the current 10 %
+    assert _check()["ok"]
+
+
+def test_with_tds_a_partial_refund_that_would_leave_a_slice_is_refused_until_l_tds_1():
+    """TDS 1 % on INR 0.50 allocates (44, 1, 5); a 0.01 refund would make the rule on 0.49 give (43, 0, 6), growing
+    the platform's slice, so the poster refuses that step ('refused_rule_bounds', nothing written) and the checker
+    reports the donation as behind. A full refund is always inside the bounds and reverses everything."""
+    sid = _creator()
+    _, since = _set_rate(sid, 1100, 100)
+    did, pid = _paid_in(sid, "0.50", "0.50", "INR", at=since + timedelta(seconds=1))
+    assert _post(did) == "recognized" and _alloc(did)["creator"] == (44, 44) and _alloc(did)["tds"] == (1, 1)
+    refs = []
+    _refund(did, pid, 1, refs)
+    before = _entries(did)
+    assert _post(did) == "refused_rule_bounds" and _entries(did) == before
+    assert _check()["behind"]["reversal_lag_donations"] == [did]
+    _refund(did, pid, 50, refs)
+    assert _post(did) == "reversed"
+    s, a = _sums(did), _alloc(did)
+    assert all(s[("component_reversal", k)] == a[k] for k in ("gross", "creator", "tds", "platform"))
+    assert _check()["ok"]
+
+
+def test_the_batch_poster_posts_only_what_is_pending():
+    sid = _creator()
+    paid = [_paid(sid)[0] for _ in range(3)]
+    imported, _ = _paid(sid, provenance="imported")
+    with as_role(LEDGER) as conn:
+        assert conn.execute("SELECT public.ledger_post_pending(2)").fetchone()[0] == {"recognized": 2}
+        assert conn.execute("SELECT public.ledger_post_pending(10)").fetchone()[0] == {"recognized": 1}
+        assert conn.execute("SELECT public.ledger_post_pending(10)").fetchone()[0] == {}
+        for bad in (0, 1001, None):
+            with pytest.raises(psycopg.errors.InvalidParameterValue):
+                conn.execute("SELECT public.ledger_post_pending(%s)", (bad,))
+    assert all(len(_entries(d)) == 4 for d in paid) and _entries(imported) == []
+    did, pid = paid[0], None
+    with fixture_db() as conn:
+        pid = conn.execute("SELECT provider_payment_id FROM public.donations WHERE id = %s", (did,)).fetchone()[0]
+    _refund(did, pid, 1000, [])
+    with as_role(LEDGER) as conn:
+        assert conn.execute("SELECT public.ledger_post_pending(10)").fetchone()[0] == {"reversed": 1}
+
+
+# ── the checker against crafted bad rows (written by the owner, as only a defect could) ──
+
+def test_the_checker_flags_l4_and_l6():
+    sid = _creator()
+    good, _ = _paid(sid)
+    imported, ipid = _paid(sid, provenance="imported")
+    _post(good)
+    with fixture_db() as conn:  # an entry for an imported donation (L6) and one naming another creator (L4)
+        conn.execute("INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
+                     "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, "
+                     "rule_digest, fee_bp, tds_bp) SELECT %s, streamer_id, 'gross_recognized', 'gross', 'INR', "
+                     "10000, 10000, 'razorpay', 'primary', %s, 0, md5('x'), 1100, 0 FROM public.donations "
+                     "WHERE id = %s",
+                     (imported, ipid, imported))
+    report = _check()
+    assert not report["ok"]
+    assert report["invariants"]["L6"]["donations"] == [imported]
+    assert imported in report["invariants"]["L4"]["donations"] and good not in report["invariants"]["L4"]["donations"]
+    assert report["invariants"]["L5"]["not_applicable"]
+
+
+# ── concurrency with PAY-15 settle: neither ever waits for the other ────────────
+
+def _open(role: str) -> psycopg.Connection:
+    conn = as_role(role)
+    conn.execute("SET lock_timeout = '3s'")
+    conn.execute("BEGIN")
+    return conn
+
+
+def test_an_open_poster_transaction_never_blocks_pay15_settle():
+    did, pid = _paid(_creator())
+    poster = _open(LEDGER)
+    try:
+        assert poster.execute(POST, (did,)).fetchone()[0] == "recognized"  # uncommitted, transaction still open
+        ref = _ref("refund")
+        _evidence(did, pid, "refund", ref, "processed", 3000)
+        with db("hyperchat_app") as app:
+            app.execute("SET lock_timeout = '3s'")  # a wait on the poster would raise LockNotAvailable
+            assert app.execute("SELECT public.donation_accounting_apply(%s, 3000, NULL, '{}', %s)",
+                               (did, [ref])).fetchone()[0] == "evaluation"
+        poster.execute("COMMIT")
+    finally:
+        poster.close()
+    assert _post(did) == "reversed"
+    _assert_mirrors_pay15(did)
+
+
+def test_an_open_pay15_settle_never_blocks_the_poster():
+    did, pid = _paid(_creator())
+    _post(did)
+    ref = _ref("refund")
+    _evidence(did, pid, "refund", ref, "processed", 3000)
+    settle = _open("hyperchat_app")  # holds the accounting state FOR SHARE and the donation FOR UPDATE
+    try:
+        assert settle.execute("SELECT public.donation_accounting_apply(%s, 3000, NULL, '{}', %s)",
+                              (did, [ref])).fetchone()[0] == "evaluation"
+        with as_role(LEDGER) as conn:
+            conn.execute("SET lock_timeout = '3s'")
+            assert conn.execute(POST, (did,)).fetchone()[0] == "unchanged"  # sees only committed PAY-15 state
+        settle.execute("COMMIT")
+    finally:
+        settle.close()
+    assert _post(did) == "reversed"
+    _assert_mirrors_pay15(did)
+
+
+def test_posters_racing_settles_converge_exactly_once():
+    """Refunds settled one after another while two posters run in a loop: no deadlock, no lock wait, no duplicate,
+    and after a final post the ledger is PAY-15's value exactly."""
+    did, pid = _paid(_creator(), 1000)
+    stop, errors = threading.Event(), []
+
+    def poster():
+        try:
+            with as_role(LEDGER) as conn:
+                conn.execute("SET lock_timeout = '5s'")
+                while not stop.is_set():
+                    conn.execute(POST, (did,))
+        except Exception as exc:  # noqa: BLE001 (reported below)
+            errors.append(exc)
+
+    threads = [threading.Thread(target=poster) for _ in range(2)]
+    for t in threads:
+        t.start()
+    try:
+        refs = []
+        for target in range(5000, 100001, 5000):
+            _refund(did, pid, target, refs)
+    finally:
+        stop.set()
+        for t in threads:
+            t.join(60)
+    assert not errors and not any(t.is_alive() for t in threads)
+    _post(did)
+    _assert_mirrors_pay15(did)
+    assert _check()["ok"]

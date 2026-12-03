@@ -342,6 +342,18 @@ def cleanup_synthetic_rows() -> None:
                           {"slug": SLUG_PREFIX + "%"})
             owner.execute(f"DELETE FROM public.donation_accounting_evaluations WHERE donation_id IN "
                           f"{SYNTHETIC_DONATIONS}", {"slug": SLUG_PREFIX + "%"})  # 0034 metadata (no FK)
+            # the ledger (no FK, append-only for every role): the owner lifts its guard for this transaction only, so
+            # no entry outlives its synthetic donation (the L4 check reads the whole table)
+            if owner.execute("SELECT to_regclass('public.ledger_entries') IS NOT NULL").fetchone()[0]:
+                owner.execute("ALTER TABLE public.ledger_entries DISABLE TRIGGER ledger_entries_append_only")
+                owner.execute(f"DELETE FROM public.ledger_entries WHERE donation_id IN {SYNTHETIC_DONATIONS}",
+                              {"slug": SLUG_PREFIX + "%"})
+                owner.execute("ALTER TABLE public.ledger_entries ENABLE TRIGGER ledger_entries_append_only")
+                # the synthetic creators' rate rows (FK RESTRICT on streamers, append-only like the entries)
+                owner.execute("ALTER TABLE public.ledger_creator_rates DISABLE TRIGGER ledger_creator_rates_append_only")
+                owner.execute("DELETE FROM public.ledger_creator_rates WHERE streamer_id IN "
+                              "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (SLUG_PREFIX + "%",))
+                owner.execute("ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_append_only")
             owner.execute("ALTER TABLE public.donations DISABLE TRIGGER donations_credit_delete_guard")
             owner.execute("DELETE FROM public.donations WHERE streamer_id IN "
                           "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (SLUG_PREFIX + "%",))

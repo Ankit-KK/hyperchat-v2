@@ -56,6 +56,7 @@ EXPECTED_TABLES = {
     "agencies", "agency_applications", "agency_application_events",  # 0062
     "agency_accounts", "agency_owner_invites", "agency_sessions",  # 0063
     "agency_invitations", "agency_affiliations", "agency_affiliation_events",  # 0064
+    "ledger_entries", "ledger_creator_rates",  # shared ledger L1
 }
 
 
@@ -793,7 +794,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0064 (agency invitations): its tables' grants and four functions' EXECUTE for app
                 "agency_invitations", "agency_affiliations", "agency_affiliation_events",
                 "agency_invitation_create(uuid,text,text,integer)", "agency_invitation_revoke(uuid,uuid)",
-                "agency_invitation_redeem(text,uuid,text,text)", "agency_affiliation_resolve(uuid,uuid,text,text)")
+                "agency_invitation_redeem(text,uuid,text,text)", "agency_affiliation_resolve(uuid,uuid,text,text)",
+                # shared ledger L1: readonly's SELECT on the entries and the poster role's EXECUTE on its two
+                # writers; test_ledger_* and the migration's self-check pin them exactly
+                "ledger_entries", "ledger_creator_rates", "ledger_post_donation(uuid)",
+                "ledger_post_pending(integer)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -5380,3 +5385,110 @@ def test_agency_email_fold_and_match(monkeypatch):
         assert fold(" A.Sha+agency@Example.COM ") == fold("asha@example.com") == "asha@example.com"
         assert fold("ａsha@example.com") == "asha@example.com"  # fullwidth a (NFKC)
         assert fold("asha@ex.ample.com") == "asha@ex.ample.com"  # the domain keeps its dots
+
+
+# ── shared ledger L1 (placeholder number until granted): new objects only, shadow, Razorpay only ──
+LEDGER_FILE = next((DATABASE / "migrations" / "versions").glob("[0-9]*_ledger_foundation.py"))
+LEDGER_REV = LEDGER_FILE.name[:4]
+LEDGER_DOWN = re.search(r'^down_revision = "(\d{4})"', LEDGER_FILE.read_text(encoding="utf-8"), re.M).group(1)
+
+
+def _ledger_state() -> tuple:
+    """(both tables, the two writers, the two OD-L1 rule functions, the ledger triggers (append-only on both tables,
+    the rates' no-backdate), ledger's schema USAGE, its EXECUTE on the writer)."""
+    with _owner() as conn:
+        return conn.execute("""
+            SELECT to_regclass('public.ledger_entries') IS NOT NULL
+                       AND to_regclass('public.ledger_creator_rates') IS NOT NULL,
+                   to_regprocedure('public.ledger_post_donation(uuid)') IS NOT NULL
+                       AND to_regprocedure('public.ledger_post_pending(integer)') IS NOT NULL,
+                   to_regprocedure('public.ledger_rule_creator(bigint, integer, integer)') IS NOT NULL
+                       AND to_regprocedure('public.ledger_rule_tds(bigint, integer)') IS NOT NULL,
+                   (SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'ledger%' AND NOT tgisinternal),
+                   has_schema_privilege('hyperchat_ledger', 'public', 'USAGE'),
+                   to_regprocedure('public.ledger_post_donation(uuid)') IS NOT NULL
+                       AND has_function_privilege('hyperchat_ledger', 'public.ledger_post_donation(uuid)', 'EXECUTE')
+        """).fetchone()
+
+
+def test_ledger_round_trip_and_its_self_check(monkeypatch):
+    """Downgrade below the ledger drops exactly its objects and USAGE; the upgrade puts them back and its self-check
+    passes. PostgreSQL 15 and 17 (both CI jobs)."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    assert _ledger_state() == (True, True, True, 5, True, True)
+    command.downgrade(cfg, LEDGER_DOWN)
+    try:
+        assert _version() == LEDGER_DOWN
+        assert _ledger_state() == (False, False, False, 0, False, False)
+    finally:
+        command.upgrade(cfg, "head")
+    assert _ledger_state() == (True, True, True, 5, True, True)
+
+
+def test_ledger_downgrade_refuses_while_an_entry_exists(monkeypatch):
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    with _owner() as conn:
+        conn.execute("INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
+                     "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, "
+                     "rule_digest, fee_bp, tds_bp) VALUES (gen_random_uuid(), gen_random_uuid(), 'gross_recognized', "
+                     "'gross', 'INR', 100, 100, 'razorpay', 'primary', 'pay_TESTmigration', 0, md5('t'), 1100, 0)")
+    try:
+        with pytest.raises(Exception, match="ledger downgrade refused"):
+            command.downgrade(cfg, LEDGER_DOWN)
+        assert _version() == LEDGER_REV and _ledger_state()[0]
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_entries DISABLE TRIGGER ledger_entries_append_only")
+            conn.execute("DELETE FROM public.ledger_entries WHERE provider_payment_id = 'pay_TESTmigration'")
+            conn.execute("ALTER TABLE public.ledger_entries ENABLE TRIGGER ledger_entries_append_only")
+        command.upgrade(cfg, "head")
+
+
+def test_ledger_ships_no_rate_and_its_downgrade_refuses_while_a_rate_exists(monkeypatch):
+    """The rates table ships EMPTY (L-FEE-1 / L-TDS-1 open: every donation snapshots the 11 % / TDS 0 default); one
+    owner-recorded rate row blocks the downgrade like an entry does."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    with _owner() as conn:
+        assert conn.execute("SELECT count(*) FROM public.ledger_creator_rates").fetchone()[0] == 0
+        sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, status, kyc_track) "
+                           "VALUES ('authtest-ledger-mig', 'Ledger migration test', 'active', 'legacy') "
+                           "RETURNING id").fetchone()[0]
+        conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, operator, "
+                     "reason) VALUES (%s, 1000, 0, now(), 'test-owner', 'test: a rate blocks downgrade')", (sid,))
+    try:
+        with pytest.raises(Exception, match="ledger downgrade refused"):
+            command.downgrade(cfg, LEDGER_DOWN)
+        assert _version() == LEDGER_REV
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_creator_rates DISABLE TRIGGER ledger_creator_rates_append_only")
+            conn.execute("DELETE FROM public.ledger_creator_rates WHERE streamer_id = %s", (sid,))
+            conn.execute("ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_append_only")
+            conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
+        command.upgrade(cfg, "head")
+
+
+def test_ledger_upgrade_stops_when_the_poster_role_has_a_membership(monkeypatch):
+    """The self-check: hyperchat_ledger must be a member of nothing (it would inherit nothing, NOINHERIT, but SET ROLE
+    would still reach the other role's rights)."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, LEDGER_DOWN)
+    admin = psycopg.connect(os.environ["HYPERCHAT_TEST_VERIFY_ADMIN"], autocommit=True)
+    try:
+        admin.execute("GRANT hyperchat_readonly TO hyperchat_ledger")
+        with pytest.raises(Exception, match="hyperchat_ledger has a role membership"):
+            command.upgrade(cfg, LEDGER_REV)
+        assert _version() == LEDGER_DOWN
+    finally:
+        admin.execute("REVOKE hyperchat_readonly FROM hyperchat_ledger")
+        admin.close()
+        command.upgrade(cfg, "head")
+    assert _ledger_state() == (True, True, True, 5, True, True)
