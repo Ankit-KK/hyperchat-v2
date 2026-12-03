@@ -375,6 +375,21 @@ def test_agency_accounts_head_moves_no_payment_expectation():
     assert found(at("0063"), "0063") == []
 
 
+FIXTURE_0064 = json.loads((Path(__file__).with_name("verify_head_snapshot_0064.json")).read_text(encoding="utf-8"))
+
+
+def test_agency_invitations_head_moves_no_payment_expectation():
+    """Head 0064: no payment object; its expectations are the
+    agency accounts head's exactly; pinned by its fixture."""
+    snap = snapshot.canonical(after_fields("0064"))
+    assert list(FIXTURE_0064["heads"]) == ["0064"] and snapshot.digest(snap) == FIXTURE_0064["heads"]["0064"]
+    assert snap == FIXTURE_0064["snapshots"][FIXTURE_0064["heads"]["0064"]]
+    assert snapshot.behaviour(i10_problems, snap, "0064") == FIXTURE_0064["behaviours"][
+        FIXTURE_0064["behaviour_heads"]["0064"]]
+    assert snap == snapshot.canonical(after_fields("0063"))
+    assert found(at("0064"), "0064") == []
+
+
 @pytest.mark.parametrize("role", ("hyperchat_app", "hyperchat_worker"))
 def test_a_runtime_delete_on_donations_is_flagged_from_0059_only(role):
     """The donations write rule follows the head's ACL: DELETE was a writer's right through 0058, never from 0059."""

@@ -1,0 +1,185 @@
+"""Agency creator invitations and affiliation review (Partner Program G03, the email/account half of G04).
+
+Agency side (/api/v1/agency/invitations, agency session): create an invitation bound to the creator's email (the
+link is shown once, to the agency, which shares it), list its own invitations with a status only, revoke an open one.
+An agency never learns why an invitation closed or anything about another person: a redemption the protection refused
+shows as "closed", exactly like any other ineligible one.
+
+Admin side (/api/v1/admin/agency-affiliations): the queue of ambiguous matches; clearing one (step-up
+agency.affiliation.clear) moves it to pending_identity, refusing it closes it. No affiliation can become active in this
+revision (the KYC identity check, G7, is not built).
+
+The redemption itself (agency_invitation_redeem) is a database function for the creator application flow; POST
+/api/v1/public/signups does not call it yet (CR-07 integration waits for owner decisions OD-P1, P2, P3, P6).
+"""
+
+import uuid
+
+from fastapi import APIRouter, Depends, Query, Request
+from psycopg.rows import dict_row
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
+
+from app.agency.auth import AgencyPrincipal, agency_auth, require_agency
+from app.auth.dependencies import CurrentUser, client_ip, require_admin
+from app.auth.service import AuthError
+from app.auth.tokens import new_hex_token, sha256_hex
+from app.public.signups import EMAIL
+from app.security.audit import security_event
+from app.stepup.actions import StepUp, step_up, uid
+from app.stepup.grants import consume
+
+invitations_router = APIRouter(prefix="/api/v1/agency/invitations", tags=["agency"])
+affiliations_router = APIRouter(prefix="/api/v1/admin/agency-affiliations", tags=["agency"])
+INVITATION_TTL_DAYS = 14
+CREATE_LIMIT = ("agency:invitation-create", 50, 24 * 3600)  # per agency per day
+# What an agency sees: never the protection's reason.
+_STATUS = """CASE WHEN i.revoked_at IS NOT NULL THEN 'revoked'
+                  WHEN i.redeemed_at IS NOT NULL AND f.state = 'refused' THEN 'closed'
+                  WHEN i.redeemed_at IS NOT NULL THEN 'redeemed'
+                  WHEN i.expires_at <= now() THEN 'expired' ELSE 'active' END"""
+_REFUSALS = {
+    "not_authorized": (403, "Only the owner of an active agency can do this"),
+    "bad_request": (400, "A valid email is required"),
+    "already_open": (409, "An open invitation for this address already exists; revoke it first"),
+    "not_open": (404, "No open invitation with this id"),
+    "not_found": (404, "Affiliation not found"),
+    "not_reviewable": (409, "Only an affiliation waiting for review can be decided"),
+}
+
+
+class InvitationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    email: StrictStr = Field(min_length=5, max_length=254, pattern=EMAIL)
+
+
+class AffiliationDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str = Field(pattern="^(clear|refuse)$")
+    note: StrictStr = Field(min_length=1, max_length=500)
+
+
+def _uuid(value: str, missing: str) -> str:
+    try:
+        return str(uuid.UUID(value))
+    except (ValueError, AttributeError, TypeError):
+        raise AuthError(404, missing, "not_found") from None
+
+
+def _refuse(result: str) -> AuthError:
+    status, message = _REFUSALS[result]
+    return AuthError(status, message, result)
+
+
+def _iso(row: dict) -> dict:
+    return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in row.items()}
+
+
+@invitations_router.post("", status_code=201)
+async def create_invitation(body: InvitationIn, request: Request,
+                            principal: AgencyPrincipal = Depends(require_agency)) -> dict:
+    """An invitation for one creator, bound to their email. The link is returned once and never stored."""
+    svc = agency_auth(request)
+    if not await svc.limiter.hit_rate_limit(f"agency:{principal.agency_id}", *CREATE_LIMIT):
+        raise AuthError(429, "Too many invitations today. Please try again tomorrow.", "rate_limited")
+    token = new_hex_token(32)
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT * FROM public.agency_invitation_create(%s, %s, %s, %s)",
+                          (principal.account_id, body.email.lower(), sha256_hex(token), INVITATION_TTL_DAYS))
+        row = await cur.fetchone()
+    if row["o_result"] != "created":
+        raise _refuse(row["o_result"])
+    security_event("agency_invitation_created", level=20, agency_id=principal.agency_id,
+                   invitation_id=str(row["o_invitation_id"]), client_ip=client_ip(request))
+    return {"id": str(row["o_invitation_id"]), "expires_at": row["o_expires_at"].isoformat(),
+            "url": f"{request.app.state.settings.public_link_url}/apply?agency_invite={token}"}
+
+
+@invitations_router.get("")
+async def list_invitations(request: Request, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                           principal: AgencyPrincipal = Depends(require_agency)) -> dict:
+    """This agency's invitations, newest first: the address it entered, the dates and a status only."""
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(f"""
+            SELECT i.id::text, i.email, i.created_at, i.expires_at, {_STATUS} AS status
+            FROM public.agency_invitations i LEFT JOIN public.agency_affiliations f ON f.invitation_id = i.id
+            WHERE i.agency_id = %s ORDER BY i.created_at DESC, i.id LIMIT %s OFFSET %s
+        """, (principal.agency_id, limit, offset))
+        return {"invitations": [_iso(r) for r in await cur.fetchall()]}
+
+
+@invitations_router.post("/{invitation_id}/revoke")
+async def revoke_invitation(invitation_id: str, request: Request,
+                            principal: AgencyPrincipal = Depends(require_agency)) -> dict:
+    invitation_id = _uuid(invitation_id, "No open invitation with this id")
+    async with request.app.state.db.connection() as conn, conn.cursor() as cur:
+        await cur.execute("SELECT public.agency_invitation_revoke(%s, %s)", (principal.account_id, invitation_id))
+        result = (await cur.fetchone())[0]
+    if result != "revoked":
+        raise _refuse(result)
+    return {"id": invitation_id, "status": "revoked"}
+
+
+# ── admin: affiliations ─────────────────────────────────────────────────────────────────────────────────────────
+
+_AFFILIATION_SQL = """
+    SELECT f.id::text, f.agency_id::text, g.name AS agency_name, f.signup_id::text, s.name AS applicant_name,
+           s.email AS applicant_email, f.state, f.match_result, f.agreement_version, f.agreement_sha256,
+           f.accepted_at, f.created_at, f.decided_by::text, f.decided_at
+    FROM public.agency_affiliations f JOIN public.agencies g ON g.id = f.agency_id
+    JOIN public.user_signups s ON s.id = f.signup_id
+"""
+
+
+@affiliations_router.get("")
+async def list_affiliations(request: Request, state: str = "needs_admin_review",
+                            limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                            current: CurrentUser = Depends(require_admin)) -> dict:
+    """Affiliation records, newest first; state: needs_admin_review (default), pending_identity, refused or all."""
+    if state not in ("needs_admin_review", "pending_identity", "refused", "all"):
+        raise AuthError(400, "state must be one of: all, needs_admin_review, pending_identity, refused", "bad_state")
+    cond, params = ("true", ()) if state == "all" else ("f.state = %s", (state,))
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(f"{_AFFILIATION_SQL} WHERE {cond} ORDER BY f.created_at DESC, f.id LIMIT %s OFFSET %s",
+                          (*params, limit, offset))
+        return {"affiliations": [_iso(r) for r in await cur.fetchall()]}
+
+
+@affiliations_router.get("/{affiliation_id}")
+async def get_affiliation(affiliation_id: str, request: Request,
+                          current: CurrentUser = Depends(require_admin)) -> dict:
+    affiliation_id = _uuid(affiliation_id, "Affiliation not found")
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(f"{_AFFILIATION_SQL} WHERE f.id = %s", (affiliation_id,))
+        row = await cur.fetchone()
+        if row is None:
+            raise AuthError(404, "Affiliation not found", "not_found")
+        await cur.execute("SELECT action, actor_user_id::text, note, created_at FROM public.agency_affiliation_events "
+                          "WHERE affiliation_id = %s ORDER BY created_at, id", (affiliation_id,))
+        return {"affiliation": _iso(row), "events": [_iso(e) for e in await cur.fetchall()]}
+
+
+@affiliations_router.post("/{affiliation_id}/resolve")
+async def resolve_affiliation(affiliation_id: str, body: AffiliationDecision, request: Request,
+                              current: CurrentUser = Depends(require_admin),
+                              stepup: StepUp = Depends(step_up("agency.affiliation.clear"))) -> dict:
+    """An ambiguous match: clear (step-up agency.affiliation.clear; it then waits for the KYC identity check) or
+    refuse (the agency sees the invitation closed, without a reason)."""
+    affiliation_id = _uuid(affiliation_id, "Affiliation not found")
+    grant = stepup.bind(f"agency-affiliation:{uid(affiliation_id)}", {}) if body.decision == "clear" else None
+
+    class _Refused(Exception):
+        pass
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT public.agency_affiliation_resolve(%s, %s, %s, %s)",
+                              (affiliation_id, current.user.id, body.decision, body.note))
+            result = (await cur.fetchone())[0]
+            if result not in ("cleared", "refused"):
+                raise _Refused(result)
+    except _Refused as refused:
+        raise _refuse(str(refused)) from None
+    security_event("agency_affiliation_resolved", level=20, user_id=current.user.id, reason=result,
+                   affiliation_id=affiliation_id,
+                   client_ip=client_ip(request))
+    return await get_affiliation(affiliation_id, request, current)

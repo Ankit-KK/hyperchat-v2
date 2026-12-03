@@ -4,6 +4,12 @@
    "from": "0001",
    "roles": []
   },
+  "public.agency_affiliation_resolve(uuid,uuid,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.agency_application_approve(uuid,uuid)": {
    "from": "0001",
    "roles": [
@@ -11,6 +17,32 @@
    ]
   },
   "public.agency_application_reject(uuid,uuid,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_creator_match(text,text,text,text,uuid)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_email_fold(text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_invitation_create(uuid,text,text,integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_invitation_redeem(text,uuid,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_invitation_revoke(uuid,uuid)": {
    "from": "0001",
    "roles": [
     "hyperchat_app"
@@ -873,6 +905,56 @@
     "roles": []
    }
   },
+  "agency_affiliation_events": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_affiliations": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "agency_application_events": {
    "DELETE": {
     "from": "0001",
@@ -913,6 +995,28 @@
      "hyperchat_app",
      "hyperchat_readonly"
     ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_invitations": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
    },
    "TRUNCATE": {
     "from": "0001",
@@ -3565,5 +3669,5 @@
    }
   }
  },
- "through": "0063"
+ "through": "0064"
 }

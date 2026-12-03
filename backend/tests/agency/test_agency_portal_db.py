@@ -162,7 +162,8 @@ def test_clipwave_keys_never_grant_agency_rights(portal):
     anon = new_browser(portal)
     for method, path in (("GET", "/api/v1/agency/me"), ("GET", "/api/v1/agency/auth/session"),
                          ("POST", "/api/v1/agency/auth/logout"), ("GET", ADMIN_AG),
-                         ("GET", "/api/v1/admin/agency-applications")):
+                         ("GET", "/api/v1/admin/agency-applications"), ("GET", "/api/v1/agency/invitations"),
+                         ("POST", "/api/v1/agency/invitations"), ("GET", "/api/v1/admin/agency-affiliations")):
         r = anon.request(method, path, headers={**AGENCY, "x-api-key": key})
         assert r.status_code in (401, 403), (path, r.status_code)
     ok = anon.post("/api/v1/partner/streamers/check", json={"username": "x"}, headers={"x-api-key": key})

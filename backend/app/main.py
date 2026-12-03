@@ -53,6 +53,7 @@ from app.realtime.pusher import PusherApps
 from app.routers import (
     admin,
     agency,
+    agency_invitations,
     agency_portal,
     admin_reads,
     auth,
@@ -294,6 +295,8 @@ def create_app() -> FastAPI:
     app.include_router(agency.admin_router)
     app.include_router(agency_portal.portal_router)
     app.include_router(agency_portal.admin_agencies_router)
+    app.include_router(agency_invitations.invitations_router)
+    app.include_router(agency_invitations.affiliations_router)
     app.include_router(uploads.router)
     app.include_router(soundboard.hypersounds_router)
     app.include_router(payments.checkout_router)
