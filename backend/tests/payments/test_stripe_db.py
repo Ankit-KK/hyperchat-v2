@@ -233,8 +233,10 @@ def _bad_headers(secret: str, raw: bytes) -> dict:
     return {
         "forged": f"t={now},v1={secrets.token_hex(32)}",
         "wrong_secret": header(new_secret(), raw),
-        "expired": header(secret, raw, now - 301),
-        "future": header(secret, raw, now + 301),
+        # 100 s clear of the 300 s window: the definer measures against the database clock, which may run ahead
+        # of (or behind) this process's time.time(); a 1 s margin let the future case land inside the window
+        "expired": header(secret, raw, now - 400),
+        "future": header(secret, raw, now + 400),
         "uppercase_v1": good.upper().replace("T=", "t=").replace("V1=", "v1="),
         "two_timestamps": f"t={now}," + good,
         "padded": " " + good,
