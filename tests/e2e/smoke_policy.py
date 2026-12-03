@@ -19,7 +19,7 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                "0038", "0039", "0040", "0041", "0042", "0043", "0044", "0045", "0046", "0047", "0048", "0049", "0050",
                "0051", "0052", "0053", "0054", "0055", "0056", "0057", "0058", "0059", "0060",
                "0061", "0062", "0063", "0064",
-               "0067")  # shared ledger L1 (0065-0066 are added by their own PRs)
+               "0067", "0068")  # shared ledger L1, agency commission rates (0065-0066 are added by their own PRs)
 # 0018 D6, 0019 D13, 0020-0023 KYC PR1-PR4, 0024 admin auth boundary, 0025-0028 admin step-up (S1-S3, A5),
 # 0029 payment integrity evidence (C1), 0030 donation history guard (D16), 0036 creator pricing limits (PAY-14),
 # 0037 SEC-A step-up anchors + NV-3 applicant address, 0038 onboarding invite guard exception (PDP v1.1),

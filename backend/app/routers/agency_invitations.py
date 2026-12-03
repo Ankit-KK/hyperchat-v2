@@ -14,10 +14,11 @@ The redemption itself (agency_invitation_redeem) is a database function for the 
 """
 
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query, Request
 from psycopg.rows import dict_row
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from app.agency.auth import AgencyPrincipal, agency_auth, require_agency
 from app.auth.dependencies import CurrentUser, client_ip, require_admin
@@ -183,3 +184,81 @@ async def resolve_affiliation(affiliation_id: str, body: AffiliationDecision, re
                    affiliation_id=affiliation_id,
                    client_ip=client_ip(request))
     return await get_affiliation(affiliation_id, request, current)
+
+
+# ── admin: the negotiated commission rate of an affiliation (fail-closed; nothing accrues here) ──────────────────
+
+DOMESTIC_BREAK_EVEN_BP = 864  # owner 12-04: flag only (OD-P8 pending), never a refusal
+_RATE_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can set a commission rate"),
+    "reason_required": (400, "reason is required (at most 500 characters)"),
+    "bad_request": (400, "rate_bp must be 1-10000 and effective_from a time"),
+    "not_found": (404, "Affiliation not found"),
+    "not_eligible": (409, "This affiliation cannot carry a commission rate"),
+    "not_prospective": (409, "effective_from must be in the future (within 366 days) and after the latest rate"),
+    "no_ceiling": (409, "No commission ceiling is configured yet (owner decision OD-P8): every rate is refused"),
+    "above_ceiling": (409, "The rate is above the configured commission ceiling"),
+    "platform_share_unknown": (409, "The creator's platform fee is not available yet (L-FEE-1): every rate is refused"),
+    "zero_fee_creator": (409, "The creator's platform fee is 0 %: no commission can come from it"),
+    "above_platform_fee": (409, "The rate is above the creator's platform fee"),
+}
+
+
+class CommissionRateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rate_bp: StrictInt = Field(ge=1, le=10000)
+    effective_from: datetime
+    reason: StrictStr = Field(min_length=1, max_length=500)
+
+
+@affiliations_router.get("/{affiliation_id}/commission-rates")
+async def list_commission_rates(affiliation_id: str, request: Request,
+                                current: CurrentUser = Depends(require_admin)) -> dict:
+    """The affiliation's rate history (immutable, newest first), the configured ceiling and the platform share."""
+    affiliation_id = _uuid(affiliation_id, "Affiliation not found")
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT 1 FROM public.agency_affiliations WHERE id = %s", (affiliation_id,))
+        if await cur.fetchone() is None:
+            raise AuthError(404, "Affiliation not found", "not_found")
+        await cur.execute("SELECT id::text, rate_bp, previous_rate_bp, effective_from, set_by::text, reason, "
+                          "created_at FROM public.agency_commission_rates WHERE affiliation_id = %s "
+                          "ORDER BY effective_from DESC", (affiliation_id,))
+        # Non-blocking: above 864 bp HyperChat's margin on a Razorpay domestic donation turns negative (Phase 0 04 §7)
+        rates = [{**_iso(r), "above_domestic_break_even": r["rate_bp"] > DOMESTIC_BREAK_EVEN_BP}
+                 for r in await cur.fetchall()]
+        await cur.execute("SELECT ceiling_bp FROM public.agency_commission_policy")
+        ceiling = (await cur.fetchone())["ceiling_bp"]
+    return {"rates": rates, "ceiling_bp": ceiling}
+
+
+@affiliations_router.post("/{affiliation_id}/commission-rates", status_code=201)
+async def set_commission_rate(affiliation_id: str, body: CommissionRateIn, request: Request,
+                              current: CurrentUser = Depends(require_admin),
+                              stepup: StepUp = Depends(step_up("agency.commission.set"))) -> dict:
+    """Set the negotiated rate from a future time (prospective only; never edits an earlier rate). Step-up
+    agency.commission.set on agency-affiliation:{id} with {rate_bp, effective_from} (epoch seconds). Refused while no
+    ceiling is configured (OD-P8), while the creator's platform fee is unknown (L-FEE-1), on a 0 % creator and above
+    the creator's platform fee (L-AGENCY-1)."""
+    affiliation_id = _uuid(affiliation_id, "Affiliation not found")
+    if body.effective_from.tzinfo is None:
+        raise AuthError(400, "effective_from needs a time zone", "bad_request")
+    epoch = int(body.effective_from.timestamp())
+    grant = stepup.bind(f"agency-affiliation:{uid(affiliation_id)}", {"rate_bp": body.rate_bp, "effective_from": epoch})
+
+    class _Refused(Exception):
+        pass
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), \
+                conn.cursor(row_factory=dict_row) as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT o_result, o_rate_id::text FROM public.agency_commission_rate_set(%s, %s, %s, %s, %s)",
+                              (affiliation_id, current.user.id, body.rate_bp, epoch, body.reason))
+            row = await cur.fetchone()
+            if row["o_result"] != "set":
+                raise _Refused(row["o_result"])
+    except _Refused as refused:
+        status, message = _RATE_REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused)) from None
+    security_event("agency_commission_rate_set", level=20, user_id=current.user.id, affiliation_id=affiliation_id,
+                   rate_id=row["o_rate_id"], client_ip=client_ip(request))
+    return await list_commission_rates(affiliation_id, request, current)

@@ -99,6 +99,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agency-affiliations/{affiliation_id}/commission-rates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Commission Rates
+         * @description The affiliation's rate history (immutable, newest first), the configured ceiling and the platform share.
+         */
+        get: operations["list_commission_rates_api_v1_admin_agency_affiliations__affiliation_id__commission_rates_get"];
+        put?: never;
+        /**
+         * Set Commission Rate
+         * @description Set the negotiated rate from a future time (prospective only; never edits an earlier rate). Step-up
+         *     agency.commission.set on agency-affiliation:{id} with {rate_bp, effective_from} (epoch seconds). Refused while no
+         *     ceiling is configured (OD-P8), while the creator's platform fee is unknown (L-FEE-1), on a 0 % creator and above
+         *     the creator's platform fee (L-AGENCY-1).
+         */
+        post: operations["set_commission_rate_api_v1_admin_agency_affiliations__affiliation_id__commission_rates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agency-affiliations/{affiliation_id}/resolve": {
         parameters: {
             query?: never;
@@ -3047,6 +3074,18 @@ export interface components {
             /** Voice Message Url */
             voice_message_url?: string | null;
         };
+        /** CommissionRateIn */
+        CommissionRateIn: {
+            /**
+             * Effective From
+             * Format: date-time
+             */
+            effective_from: string;
+            /** Rate Bp */
+            rate_bp: number;
+            /** Reason */
+            reason: string;
+        };
         /**
          * ConfirmRequest
          * @description What Razorpay Checkout hands the page after a payment (its handler response).
@@ -4225,6 +4264,76 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_commission_rates_api_v1_admin_agency_affiliations__affiliation_id__commission_rates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                affiliation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_commission_rate_api_v1_admin_agency_affiliations__affiliation_id__commission_rates_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                affiliation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommissionRateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

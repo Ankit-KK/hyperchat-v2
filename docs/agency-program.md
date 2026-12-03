@@ -112,3 +112,20 @@ Admin: `GET /api/v1/admin/agency-affiliations?state=needs_admin_review|pending_i
 (with events), `POST .../{id}/resolve` `{decision: clear|refuse, note}`. Clearing needs step-up
 `agency.affiliation.clear` on `agency-affiliation:{id}` with `{}` and moves it to `pending_identity`; refusing closes it.
 A refusal is re-applied after a whole-database restore (docs/backup-recovery.md).
+
+## Commission rates (migration 0068, fail-closed)
+
+An admin sets the negotiated commission rate of one affiliation (one agency, one creator):
+`GET|POST /api/v1/admin/agency-affiliations/{id}/commission-rates`. The POST needs step-up `agency.commission.set`
+on `agency-affiliation:{id}` with `{rate_bp, effective_from}` (epoch seconds). Rates are effective-dated and prospective
+only (a future start within 366 days, after the latest rate), never edited, and each records the previous rate, the
+admin and the reason. Nothing accrues, posts or pays here: accrual belongs to the ledger lane.
+
+The proposed ceiling rule (owner 12-04, pending OD-P8-1..3): `rate_bp <= min(ceiling_bp, creator fee_bp)`, where the
+creator fee is the shared ledger's per-creator fee (L-FEE-1, migration 0067; 11 % when none is recorded) **in force at
+the rate's effective_from**. Refusals: `no_ceiling` (the ceiling is NULL: shipped that way, so every rate is refused until
+the owner confirms a value), `above_ceiling`, `zero_fee_creator` (a 0 % creator gets no commission, L-AGENCY-1 (a)),
+`above_platform_fee`, and `platform_share_unknown` (no creator exists yet for the affiliation). A later fee cut below a
+configured rate is not refused (OD-P8-3): accrual will clamp per donation to min(rate, snapshotted fee), and
+`agency_commission_rate_at` returns the configured rate **unclamped**. The GET flags (never refuses) a rate above 864 bp,
+the Razorpay domestic break-even.
