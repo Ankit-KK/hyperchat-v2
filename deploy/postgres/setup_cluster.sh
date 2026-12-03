@@ -18,24 +18,50 @@ if ! pg_lsclusters -h | awk '{print $1"/"$2}' | grep -qx "${VER}/${CLUSTER}"; th
   pg_conftool "$VER" "$CLUSTER" set listen_addresses 'localhost'
 fi
 
-# pg_hba: the HyperChat peer line above the generic local rule, replaced when the template changed (e.g. a new role).
-bash "$HERE/sync_pg_hba.sh" "$HERE/pg_hba.conf" "$CONF/pg_hba.conf" > "$CONF/pg_hba.conf.new"
-if ! cmp -s "$CONF/pg_hba.conf.new" "$CONF/pg_hba.conf"; then
-  cp -p "$CONF/pg_hba.conf" "$CONF/pg_hba.conf.bak-$(date +%Y%m%d%H%M%S)"
-  install -o postgres -g postgres -m 640 "$CONF/pg_hba.conf.new" "$CONF/pg_hba.conf"
-fi
-rm -f "$CONF/pg_hba.conf.new"
-# pg_ident: append the map (once).
-if ! grep -q "^hyperchat[[:space:]]" "$CONF/pg_ident.conf"; then
-  grep -v '^#' "$HERE/pg_ident.conf" | grep -v '^\s*$' >> "$CONF/pg_ident.conf"
-fi
+# The ident map of this cluster (Strix run 13): production and DEV differ, and an unknown cluster gets none.
+case "$VER/$CLUSTER" in
+  17/hyperchat)  IDENT="$HERE/pg_ident.production.conf" ;;  # the production API's users; no DEV user
+  15/restoretest) IDENT="$HERE/pg_ident.conf" ;;
+  *) echo "setup_cluster: no ident map for cluster $VER/$CLUSTER (17/hyperchat or 15/restoretest)" >&2; exit 1 ;;
+esac
 
-# "start" also succeeds when the cluster is already running, so always reload afterwards
-# to pick up pg_hba.conf / pg_ident.conf changes.
+# "start" also succeeds when the cluster is already running; it must run before the files change, so the
+# server can check them (pg_hba_file_rules / pg_ident_file_mappings) before a reload uses them.
 if ! pg_lsclusters -h | awk -v v="$VER" -v c="$CLUSTER" '$1==v && $2==c {print $4}' | grep -q online; then
   pg_ctlcluster "$VER" "$CLUSTER" start
 fi
+
+# pg_hba: the HyperChat peer line above the generic local rule (replaced when the template changed, e.g. a new
+# role) and the terminal reject rules at the end. pg_ident: the "hyperchat" map made exactly this cluster's
+# template, missing lines added and stale ones (the DEV user on production) removed. Each changed file is
+# backed up first; a file the server reports an error in, or a reload after which postgres cannot connect,
+# puts every backup back and stops here.
+BACKUPS=()
+sync_file() {  # sync_file <sync script> <template> <installed file>
+  bash "$1" "$2" "$3" > "$3.new" || { rm -f "$3.new"; echo "setup_cluster: $(basename "$1") refused $3" >&2; exit 1; }
+  if ! cmp -s "$3.new" "$3"; then
+    local bak; bak="$3.bak-$(date +%Y%m%d%H%M%S)"
+    cp -p "$3" "$bak" && BACKUPS+=("$bak:$3")
+    install -o postgres -g postgres -m 640 "$3.new" "$3"
+    diff "$bak" "$3" | sed "s|^|$(basename "$3"): |" || true
+  fi
+  rm -f "$3.new"
+}
+restore_backups() {
+  local b
+  for b in "${BACKUPS[@]}"; do install -o postgres -g postgres -m 640 "${b%%:*}" "${b#*:}"; done
+  pg_ctlcluster "$VER" "$CLUSTER" reload
+  echo "setup_cluster: $1; the previous pg_hba.conf / pg_ident.conf are back" >&2
+  exit 1
+}
+sync_file "$HERE/sync_pg_hba.sh" "$HERE/pg_hba.conf" "$CONF/pg_hba.conf"
+sync_file "$HERE/sync_pg_ident.sh" "$IDENT" "$CONF/pg_ident.conf"
+ERRORS="$("${PSQL[@]}" -d postgres -Atc "SELECT (SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL)
+                                              + (SELECT count(*) FROM pg_ident_file_mappings WHERE error IS NOT NULL)")" \
+  || restore_backups "cannot read pg_hba_file_rules"
+[ "$ERRORS" = 0 ] || restore_backups "the server reports $ERRORS error(s) in the new files"
 pg_ctlcluster "$VER" "$CLUSTER" reload
+"${PSQL[@]}" -d postgres -Atc "SELECT 1" >/dev/null || restore_backups "postgres cannot connect after the reload"
 
 # Fed on stdin: the postgres OS user cannot read files in a root-only checkout.
 "${PSQL[@]}" -d postgres -f - < "$HERE/roles.sql" >/dev/null

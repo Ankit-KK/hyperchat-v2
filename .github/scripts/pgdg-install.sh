@@ -33,8 +33,10 @@ EOF
 # postgresql-common would create and start a cluster on install: never on the runner (the job's server owns 5432).
 # The check compares before and after: GitHub's ubuntu image already ships PostgreSQL with a cluster of its own.
 clusters() {  # every cluster postgresql-common knows (configuration and data directories), one per line
-  { pg_lsclusters -h 2>/dev/null | awk '{print "cluster " $1 "/" $2 " port " $3 " " $4}'
-    ls -d /etc/postgresql/*/* /var/lib/postgresql/*/* 2>/dev/null; } | sort
+  # A fresh container has neither pg_lsclusters nor the directories yet: none of either means no cluster.
+  # PGDG_TEST_ROOT: tests only (backend/tests/test_ci_workflow.py), a fake root for the two directories.
+  { if command -v pg_lsclusters >/dev/null; then pg_lsclusters -h | awk '{print "cluster " $1 "/" $2 " port " $3 " " $4}'; fi
+    ls -d "${PGDG_TEST_ROOT:-}"/etc/postgresql/*/* "${PGDG_TEST_ROOT:-}"/var/lib/postgresql/*/* 2>/dev/null || true; } | sort
 }
 before=$(clusters)
 mkdir -p /etc/postgresql-common

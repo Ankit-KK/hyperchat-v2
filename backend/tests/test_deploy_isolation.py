@@ -50,8 +50,10 @@ def login_roles() -> set[str]:
 
 def hba_roles(text: str) -> set[str]:
     rules = [line.split() for line in text.splitlines() if line.strip() and not line.startswith("#")]
-    assert len(rules) == 1 and rules[0][0] == "local" and rules[0][-2:] == ["peer", "map=hyperchat"]
-    return set(rules[0][2].split(","))
+    mapped = [r for r in rules if r[-1] == "map=hyperchat"]
+    assert len(mapped) == 1 and mapped[0][0] == "local" and mapped[0][-2:] == ["peer", "map=hyperchat"]
+    assert all(r[-1] == "reject" for r in rules if r is not mapped[0])  # the rest: terminal rejects (Strix run 13)
+    return set(mapped[0][2].split(","))
 
 
 def ident(rel: str) -> dict[str, set[str]]:
@@ -209,6 +211,8 @@ GENERIC = ("# default\n"
            "local   replication     all                                     peer\n")
 GENERIC_RULE = "local   all             all                                     peer"
 WANT = [line for line in read("postgres/pg_hba.conf").splitlines() if line and not line.startswith("#")][0]
+TERMINAL = [line for line in read("postgres/pg_hba.conf").splitlines()
+            if line and not line.startswith("#") and "map=hyperchat" not in line]
 STALE = "local all hyperchat_migrator,hyperchat_app peer map=hyperchat"
 
 
@@ -219,7 +223,7 @@ def sync(tmp_path: Path, current: str) -> subprocess.CompletedProcess:
 
 
 def without_hyperchat(text: str) -> list[str]:
-    return [line for line in text.splitlines() if "map=hyperchat" not in line]
+    return [line for line in text.splitlines() if "map=hyperchat" not in line and line not in TERMINAL]
 
 
 def placed_first(text: str) -> bool:
@@ -236,7 +240,113 @@ def test_sync_inserts_above_the_generic_rule_and_is_idempotent(tmp_path):
     first = sync(tmp_path, GENERIC)
     assert first.returncode == 0, first.stderr
     assert placed_first(first.stdout) and without_hyperchat(first.stdout) == GENERIC.splitlines()
+    assert first.stdout.splitlines()[-len(TERMINAL):] == TERMINAL  # the terminal rejects end the file
     assert sync(tmp_path, first.stdout).stdout == first.stdout
+
+
+def test_the_template_ends_with_a_local_and_a_host_reject_rule():
+    assert [line.split() for line in TERMINAL] == [["local", "all", "all", "reject"],
+                                                   ["host", "all", "all", "all", "reject"]]
+
+
+@needs_bash
+def test_sync_refuses_to_move_the_terminal_rules_below_a_rule_appended_after_them(tmp_path):
+    """Moving a reject down can only open the rules it passes, so a rule found after the terminal rules is refused
+    (the operator decides), never silently enabled."""
+    first = sync(tmp_path, GENERIC).stdout
+    assert all(first.splitlines().count(rule) == 1 for rule in TERMINAL)
+    out = sync(tmp_path, first + "local   all   bob   trust\n")
+    assert out.returncode == 1 and out.stdout == "" and "not moving it" in out.stderr
+
+
+@needs_bash
+@pytest.mark.parametrize("text,why", [
+    (GENERIC.replace("postgres                                peer", "postgres reject"), "does not admit it"),
+    ("local all +dba peer\n" + GENERIC, "does not admit it"),  # a group: this script cannot tell
+    ("host all all 127.0.0.1/32 md5\nlocal all hyperchat_app peer map=hyperchat\n", "admits user postgres"),
+    ("local all all reject\n" + GENERIC, "not moving it"),  # an operator's own reject above other rules
+])
+def test_sync_never_writes_a_file_that_could_lock_out_postgres_or_open_a_rule(tmp_path, text, why):
+    out = sync(tmp_path, text)
+    assert out.returncode == 1 and out.stdout == "" and why in out.stderr
+
+
+@needs_bash
+def test_sync_refuses_a_template_rule_that_is_neither_the_hyperchat_rule_nor_a_reject(tmp_path):
+    template = tmp_path / "template"
+    template.write_text(read("postgres/pg_hba.conf") + "local all all trust\n")
+    (tmp_path / "pg_hba.conf").write_text(GENERIC)
+    out = subprocess.run(["bash", str(DEPLOY / "postgres/sync_pg_hba.sh"), str(template), str(tmp_path / "pg_hba.conf")],
+                         capture_output=True, text=True)
+    assert out.returncode == 1 and out.stdout == "" and "terminal reject" in out.stderr
+
+
+# ── sync_pg_ident.sh ────────────────────────────────────────────────────────────
+
+def sync_ident(tmp_path: Path, template: str, current: str) -> subprocess.CompletedProcess:
+    (tmp_path / "pg_ident.conf").write_text(current)
+    return subprocess.run(["bash", str(DEPLOY / "postgres/sync_pg_ident.sh"), str(DEPLOY / template),
+                           str(tmp_path / "pg_ident.conf")], capture_output=True, text=True)
+
+
+def map_lines(text: str) -> list[tuple[str, ...]]:
+    return [tuple(line.split()) for line in text.splitlines() if line.split()[:1] == ["hyperchat"]]
+
+
+def template_lines(rel: str) -> list[tuple[str, ...]]:
+    return [tuple(line.split()) for line in read(rel).splitlines() if line.strip() and not line.startswith("#")]
+
+
+@needs_bash
+def test_ident_sync_adds_missing_lines_removes_stale_ones_and_never_duplicates(tmp_path):
+    """The old setup_cluster.sh appended the DEV map once: a production cluster kept the DEV user's lines and
+    an older cluster missed later mappings. The map becomes exactly the cluster's template."""
+    dev = template_lines("postgres/pg_ident.conf")
+    old = "# MAPNAME SYSTEM PG\nother  bob  bob\n" + "".join(" ".join(t) + "\n" for t in dev[:5]) + \
+          "hyperchat   root   hyperchat_app\nother  alice  alice\n"  # the old DEV append (older), a duplicate
+    out = sync_ident(tmp_path, "postgres/pg_ident.production.conf", old)
+    assert out.returncode == 0, out.stderr
+    assert map_lines(out.stdout) == template_lines("postgres/pg_ident.production.conf")
+    assert not any(t[1] == "hyperchat" for t in map_lines(out.stdout))  # the DEV user is gone from production
+    assert [line for line in out.stdout.splitlines() if not line.startswith("hyperchat")] == [
+        "# MAPNAME SYSTEM PG", "other  bob  bob", "other  alice  alice"]  # other maps and comments kept, in place
+    assert sync_ident(tmp_path, "postgres/pg_ident.production.conf", out.stdout).stdout == out.stdout  # idempotent
+    added = sync_ident(tmp_path, "postgres/pg_ident.conf", old)
+    assert map_lines(added.stdout) == dev  # an older DEV cluster gets the later mappings (stepup, alerts, monitor)
+
+
+@needs_bash
+def test_ident_sync_appends_to_a_file_without_the_map_and_refuses_includes(tmp_path):
+    out = sync_ident(tmp_path, "postgres/pg_ident.conf", "# empty\n")
+    assert out.returncode == 0 and map_lines(out.stdout) == template_lines("postgres/pg_ident.conf")
+    bad = sync_ident(tmp_path, "postgres/pg_ident.conf", "include_dir conf.d\n")
+    assert bad.returncode == 1 and bad.stdout == "" and "include" in bad.stderr
+
+
+def test_setup_cluster_syncs_each_clusters_own_map_and_no_longer_appends_once():
+    script = read("postgres/setup_cluster.sh")
+    assert re.search(r'17/hyperchat\)\s+IDENT="\$HERE/pg_ident\.production\.conf"', script)
+    assert re.search(r'15/restoretest\)\s+IDENT="\$HERE/pg_ident\.conf"', script)
+    assert re.search(r"\*\) echo .*no ident map.*exit 1", script)  # any other cluster is refused
+    assert ">> \"$CONF/pg_ident.conf\"" not in script and "sync_pg_ident.sh" in script
+    for check in ("pg_hba_file_rules", "pg_ident_file_mappings", "restore_backups"):
+        assert check in script
+
+
+def test_roles_sql_reasserts_every_declared_role_as_designed():
+    """Strix run 13: the re-assert block names every role of the CREATE list with the same LOGIN, and NOINHERIT
+    exactly where the ALTER lines set it (a role added to the list, e.g. by a migration, must be added there too)."""
+    sql = read("postgres/roles.sql")
+    declared = dict(re.findall(r"\('(hyperchat_\w+)',\s*(true|false)\)", sql))
+    spec = {n: (login, inherit) for n, login, inherit in
+            re.findall(r"\('(hyperchat_\w+)',\s*'(LOGIN|NOLOGIN)',\s*'(INHERIT|NOINHERIT)'\)", sql)}
+    assert set(spec) == set(declared) and len(declared) == 12  # 12 since 0065 (hyperchat_rates)
+    assert all((spec[n][0] == "LOGIN") == (declared[n] == "true") for n in declared)
+    noinherit = set(re.findall(r"ALTER ROLE (hyperchat_\w+) NOINHERIT", sql))
+    assert {n for n, (_, inherit) in spec.items() if inherit == "NOINHERIT"} == noinherit
+    for attr in ("NOSUPERUSER", "NOCREATEDB", "NOCREATEROLE", "NOREPLICATION", "NOBYPASSRLS", "REVOKE", "GRANTED BY",
+                 "RAISE EXCEPTION"):
+        assert attr in sql.split("-- Re-assert")[1]
 
 
 @needs_bash
@@ -244,7 +354,7 @@ def test_sync_replaces_a_stale_rule_that_already_takes_effect_in_place(tmp_path)
     stale = GENERIC.replace("# TYPE", STALE + "\n# TYPE")  # above the generic rule, a comment in between
     out = sync(tmp_path, stale)
     assert out.returncode == 0 and placed_first(out.stdout) and STALE not in out.stdout
-    assert out.stdout.splitlines() == stale.replace(STALE, WANT).splitlines()  # same position, nothing else touched
+    assert out.stdout.splitlines() == stale.replace(STALE, WANT).splitlines() + TERMINAL  # same position
 
 
 @needs_bash
@@ -306,7 +416,7 @@ def fake_dev(root: Path) -> None:
     shutil.copy(DEPLOY / "systemd/hyperchat-api.socket", root / "etc/systemd/system/hyperchat-api.socket")  # NV5-2
     pg = root / "etc/postgresql/15/restoretest"
     pg.mkdir(parents=True)
-    (pg / "pg_hba.conf").write_text(GENERIC.replace("# TYPE", WANT + "\n# TYPE"))
+    (pg / "pg_hba.conf").write_text(GENERIC.replace("# TYPE", WANT + "\n# TYPE") + "\n".join(TERMINAL) + "\n")
     (pg / "pg_ident.conf").write_text(read("postgres/pg_ident.conf"))
     (root / "mountinfo").write_text("22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n")
     for path in [root, *root.rglob("*")]:
@@ -819,6 +929,14 @@ def _hba_include(root):
     _hba(root).write_text("include_dir conf.d\n" + _hba(root).read_text())
 
 
+def _hba_without_terminal_rules(root):
+    _hba(root).write_text("".join(line + "\n" for line in _hba(root).read_text().splitlines() if line not in TERMINAL))
+
+
+def _hba_rule_after_the_terminal_rules(root):
+    _hba(root).write_text(_hba(root).read_text() + "local all all trust\n")
+
+
 def _hba_continuation(root):
     _hba(root).write_text("local all \\\n  all peer\n" + _hba(root).read_text())
 
@@ -875,6 +993,7 @@ TAKES_EFFECT = "pg_hba HyperChat rule takes effect"
     (_hba_missing_auth, "missing: hyperchat_auth"), (_hba_rule_below_generic, TAKES_EFFECT),
     (_hba_shadowed_by_a_role_rule, TAKES_EFFECT), (_hba_two_rules, TAKES_EFFECT), (_hba_include, TAKES_EFFECT),
     (_hba_continuation, TAKES_EFFECT),
+    (_hba_without_terminal_rules, "terminal reject rules"), (_hba_rule_after_the_terminal_rules, "terminal reject rules"),
     (_ident_extra_role, "pg_ident maps hyperchat to"), (_ident_maps_prod_user, "never maps hyperchat-prod"),
     (_api_socket_missing, "still listens on loopback TCP"), (_api_socket_world_connectable, "API socket unit:"),
     (_api_socket_in_service_group, "API socket unit:"), (_api_unit_back_on_tcp, "listens only on its socket"),
