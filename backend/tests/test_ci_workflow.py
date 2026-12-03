@@ -89,7 +89,9 @@ def test_the_postgres15_job_excludes_only_the_postgres17_importer():
         assert any(suite == a or suite.startswith(a + "/") for a in args), suite  # listed, or its directory
     assert "tests/payments" in args  # T-9: the whole directory, not a hand-kept file list
     gated = [s for s in steps if s.get("id") != "scope" and "actions/checkout" not in str(s.get("uses"))]
-    assert all(s.get("if") == "steps.scope.outputs.run == 'true'" for s in gated)
+    scoped = "steps.scope.outputs.run == 'true'"  # the skip guard also runs after a failed suite, still scope-gated
+    assert all(s.get("if") == scoped or (str(s.get("run", "")).startswith("python tests/ci_guard.py")
+                                         and s.get("if") == "${{ !cancelled() && " + scoped + " }}") for s in gated)
 
 
 def test_both_database_jobs_capture_the_ci_identity_right_before_the_backend_suites():
@@ -320,3 +322,22 @@ def test_secret_scan_runs_a_pinned_gitleaks_over_the_full_history_and_fails_on_f
         assert set(allow) <= {"description", "condition", "paths", "regexTarget", "regexes"}  # no stopwords/commits
         assert all(p.startswith("^") for p in allow["paths"] + allow["regexes"])
         assert all(r.endswith("$") for r in allow["regexes"])
+
+
+@pytest.mark.parametrize("job,major", [("postgres15", "15"), ("integration", "17")])
+def test_both_database_jobs_install_matching_postgresql_tools_and_fail_on_a_tools_skip(job, major):
+    """The backup / restore tests skipped in CI for want of PostgreSQL tools matching the server: each database job
+    installs its pinned major from PGDG before the tests, points the tests at it, and its skip guard fails on such a
+    skip (tests/ci_guard.py)."""
+    spec = WORKFLOW["jobs"][job]
+    assert spec["env"]["HYPERCHAT_TEST_PG_BIN"] == f"/usr/lib/postgresql/{major}/bin"
+    runs = [s.get("run", "") for s in spec["steps"]]
+    install = runs.index(f"sudo bash .github/scripts/pgdg-install.sh {major}")
+    assert install < next(i for i, r in enumerate(runs) if "setup-test-db.sh" in r)
+    guard = spec["steps"][-1]
+    assert guard["run"].startswith("python tests/ci_guard.py") and "!cancelled()" in guard["if"]
+    assert sum("--junitxml=junit.xml" in r for r in runs) >= 1
+    script = (REPO / ".github/scripts/pgdg-install.sh").read_text(encoding="utf-8")
+    assert "FPR=B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8" in script and "Signed-By: $KEYRING" in script
+    assert "trusted=yes" not in script and "create_main_cluster = false" in script
+    assert f'bash "$HERE/retry.sh" curl' in script and 'bash "$HERE/apt-install.sh"' in script
