@@ -65,7 +65,8 @@ def sent(request):
 
 def test_every_template_has_exactly_one_known_category():
     assert TEMPLATE_CATEGORY == {"reset-password": "authentication", "invite": "onboarding",
-                                 "verify-email": "authentication", "confirm-application": "onboarding"}
+                                 "verify-email": "authentication", "confirm-application": "onboarding",
+                                 "agency-owner-invite": "onboarding"}
     assert set(TEMPLATE_CATEGORY.values()) <= set(EMAIL_DEV_DOMAINS)
 
 

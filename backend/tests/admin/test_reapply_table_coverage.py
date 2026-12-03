@@ -37,6 +37,7 @@ GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/users/{user_id}/kyc/payout-hold/clear"): "lifts a hold",
     ("POST", "/api/v1/admin/agency-applications/{application_id}/approve"): "creates an agency",
     ("POST", "/api/v1/admin/agency-applications/{application_id}/reject"): "an application holds no authority",
+    ("POST", "/api/v1/admin/agencies/{agency_id}/owner-invite"): "grants (an invite)",
     ("POST", "/api/v1/admin/users/{user_id}/kyc/refresh"):"reconciles with Didit; the KYC witness covers its result",
 }
 

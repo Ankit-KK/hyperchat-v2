@@ -100,3 +100,22 @@ def test_production_refuses_development_origins_in_every_list(kw):
     with pytest.raises(ValueError):
         settings(app_env="production", db_label="PRODUCTION", **kw)
     settings(**kw)  # development accepts them
+
+
+def test_the_agency_tier_is_its_own_and_off_when_unset():
+    """Partner Program G02: unset, the agency tier is empty (never the frontend origin); set, it must not share an
+    origin with any other tier and needs its own __Host- cookie."""
+    plain = settings()
+    assert plain.agency_tier == frozenset() and plain.agency_link_url == ""
+    ok = settings(agency_origins="https://partners.hyperchat.space")
+    assert ok.agency_tier == {"https://partners.hyperchat.space"}
+    assert ok.agency_link_url == "https://partners.hyperchat.space"
+    for kw in ({"agency_origins": "https://hyperchat.space"},  # the frontend origin
+               {"agency_origins": "https://partners.hyperchat.space", "admin_origins": "https://partners.hyperchat.space"},
+               {"agency_origins": "https://partners.hyperchat.space",
+                "donor_origins": "https://hyperchat.space,https://partners.hyperchat.space"},
+               {"agency_origins": "https://partners.hyperchat.space", "agency_session_cookie_name": "__Host-hc_session"},
+               {"agency_origins": "https://partners.hyperchat.space", "agency_session_cookie_name": "hc_agency"},
+               {"agency_origins": "https://*.hyperchat.space"}):
+        with pytest.raises(ValueError):
+            settings(**kw)

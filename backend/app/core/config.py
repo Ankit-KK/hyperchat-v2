@@ -155,6 +155,10 @@ class Settings(BaseSettings):
     # SHA-256 (lowercase hex) of the text the frontend shows. Either unset: the agency application form answers 503.
     agency_terms_version: str = Field("", pattern=r"^([A-Za-z0-9._-]{1,64})?$")
     agency_terms_sha256: str = Field("", pattern=r"^([0-9a-f]{64})?$")
+    # The agency portal (app.agency.auth): its own origin tier (https://partners.hyperchat.space), disjoint from every
+    # other tier. Unset: the portal answers 503; it never falls back to the shared frontend origins.
+    agency_origins: str = ""
+    agency_session_cookie_name: str = "__Host-hc_agency"  # its own cookie, never the main session's
     # D5: contact details the frontend shows (GET /api/v1/public/config). Intentionally PUBLIC; unset = null / [].
     # Checked at startup: a malformed value refuses to start rather than being shown.
     public_contact_name: str = ""
@@ -681,6 +685,18 @@ class Settings(BaseSettings):
                        | {_url_origin(u) for u in (self.public_link_url, self.auth_link_url, self.dashboard_link_url)})
         except OriginError as exc:
             raise ValueError(str(exc)) from None
+        try:
+            agency = self.agency_tier
+        except OriginError as exc:
+            raise ValueError(str(exc)) from None
+        shared = agency & (self.browser_origins | self.admin_tier | self.session_tier | self.donor_tier
+                           | self.overlay_tier)
+        if shared:  # the agency portal's origin is its own (CR-11): never trusted for anything else
+            raise ValueError(f"Refusing to start: HYPERCHAT_AGENCY_ORIGINS overlaps another origin tier: {sorted(shared)}")
+        if agency and (self.agency_session_cookie_name == self.session_cookie_name
+                       or not self.agency_session_cookie_name.startswith("__Host-")):
+            raise ValueError("Refusing to start: HYPERCHAT_AGENCY_SESSION_COOKIE_NAME must be its own __Host- cookie")
+        origins = origins | agency
         if self.app_env == "production":
             dev = sorted(o for o in origins if is_development_origin(o))
             if dev:
@@ -719,6 +735,17 @@ class Settings(BaseSettings):
     @property
     def overlay_tier(self) -> frozenset[str]:
         return self._tier(self.overlay_origins)
+
+    @property
+    def agency_tier(self) -> frozenset[str]:
+        """The agency portal's origins; empty (the portal off) when unset, never widened to the frontend origin."""
+        return frozenset(parse_origins(self.agency_origins))
+
+    @property
+    def agency_link_url(self) -> str:
+        """The first configured agency origin (the portal's links), or "" when unset."""
+        origins = parse_origins(self.agency_origins)
+        return origins[0] if origins else ""
 
     @property
     def public_link_url(self) -> str:

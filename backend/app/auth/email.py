@@ -26,11 +26,12 @@ log = logging.getLogger("hyperchat.email")
 TEMPLATES = Path(__file__).parent / "templates"
 SUBJECTS = {"reset-password": "Reset your HyperChat password", "invite": "You're invited to HyperChat",
             "verify-email": "Confirm your HyperChat email",
-            "confirm-application": "Confirm your HyperChat creator application"}
+            "confirm-application": "Confirm your HyperChat creator application",
+            "agency-owner-invite": "Your HyperChat Partner Program account"}
 # Every invitation, an admin's included, is onboarding; a password reset is authentication (owner decision). An
 # account's address check is authentication; an application's is onboarding (migration 0051).
 TEMPLATE_CATEGORY = {"reset-password": "authentication", "invite": "onboarding", "verify-email": "authentication",
-                     "confirm-application": "onboarding"}
+                     "confirm-application": "onboarding", "agency-owner-invite": "onboarding"}
 assert TEMPLATE_CATEGORY.keys() == SUBJECTS.keys() and set(TEMPLATE_CATEGORY.values()) <= EMAIL_DEV_DOMAINS.keys()
 _MESSAGE_ID = re.compile(r"^[A-Za-z0-9._-]{1,100}\Z")  # Resend ids are UUIDs; anything else is not logged
 
@@ -59,6 +60,10 @@ TEXTS = {
     "confirm-application": ("Open this link to confirm your creator application:",
                             "The link works once and expires in 1 hour. Unconfirmed applications are deleted after "
                             "7 days. If you didn't apply, ignore this email."),
+    "agency-owner-invite": ("Open this link to set your password and open the HyperChat partner portal:",
+                            "This invitation creates the agency owner account for {to}, separate from any other "
+                            "HyperChat account. The link works once and expires in 7 days. If you didn't apply to "
+                            "the Partner Program, ignore this email."),
 }
 
 

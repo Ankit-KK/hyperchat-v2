@@ -16,6 +16,28 @@
     "hyperchat_app"
    ]
   },
+  "public.agency_owner_invite_accept(text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_auth"
+   ]
+  },
+  "public.agency_owner_invite_issue(uuid,uuid,text,integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_owner_invite_withdraw(uuid,uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_sessions_guard()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.auth_guard_admin_identity_link()": {
    "from": "0001",
    "roles": []
@@ -814,7 +836,32 @@
     "from": "0001",
     "roles": [
      "hyperchat_app",
+     "hyperchat_auth",
      "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_accounts": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_auth"
     ]
    },
    "TRUNCATE": {
@@ -874,6 +921,56 @@
    "UPDATE": {
     "from": "0001",
     "roles": []
+   }
+  },
+  "agency_owner_invites": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_sessions": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_auth"
+    ]
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_auth"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_auth"
+    ]
    }
   },
   "alembic_version": {
@@ -3468,5 +3565,5 @@
    }
   }
  },
- "through": "0062"
+ "through": "0063"
 }
