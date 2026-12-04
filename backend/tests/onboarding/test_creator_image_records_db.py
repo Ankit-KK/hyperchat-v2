@@ -14,7 +14,7 @@ from app.onboarding.images import cleanup_images
 from app.routers.creator_images import service_for
 from app.storage.memory import InMemoryObjectStore
 from app.storage.r2 import StorageError
-from tests.integration import db, fixture_db, make_streamer, requires_db
+from tests.integration import identifier, db, fixture_db, make_streamer, requires_db
 from tests.onboarding.test_creator_images_api import BASE, creator, imgs, png, pointers, put  # noqa: F401 (imgs)
 
 pytestmark = requires_db
@@ -55,11 +55,11 @@ def test_an_upload_records_every_variant_and_a_replacement_supersedes_it(imgs):
     [(state, variants, by, cleaned)] = records(sid)
     assert (state, by, cleaned) == ("ready", owner_id(sid), False)
     assert [(v["url"], v["width"], v["height"]) for v in variants] == [
-        (v["url"], v["width"], v["height"]) for v in first["variants"]]  # 1024 px and 256 px, URLs kept (0039)
+        (identifier(v["url"], BASE), v["width"], v["height"]) for v in first["variants"]]  # 1024 px and 256 px, URLs kept (0039)
     assert all(v["key"] == v["url"][len(BASE) + 1:] for v in variants)
     second = put(imgs, sid, "profile", png((900, 900), color=(0, 0, 255)), h).json()
     assert [r[0] for r in records(sid)] == ["superseded", "ready"]
-    assert records(sid)[1][1][0]["url"] == second["url"] == pointers(sid)[0]
+    assert records(sid)[1][1][0]["url"] == identifier(second["url"], BASE) == pointers(sid)[0]
     view = imgs.get(f"/api/v1/streamers/{sid}/images", headers=h).json()
     assert view["profile"]["validated"] is True and view["profile"]["url"] == second["url"]
     assert [v["url"] for v in view["profile"]["variants"]] == [v["url"] for v in second["variants"]]
@@ -71,7 +71,7 @@ def test_a_background_records_its_2560_variant(imgs):
     r = put(imgs, sid, "background", png((2560, 1440)), h).json()
     [(state, variants, _, _)] = records(sid, "background")
     assert state == "ready" and [(v["width"], v["height"]) for v in variants] == [(1920, 1080), (2560, 1440)]
-    assert variants[1]["url"] == r["variants"][1]["url"]
+    assert variants[1]["url"] == identifier(r["variants"][1]["url"], BASE)
 
 
 def test_a_pointer_without_its_record_is_not_validated(imgs):
@@ -209,7 +209,7 @@ def test_a_failed_delete_leaves_the_row_for_the_next_run_and_a_locked_creator_is
 
 def test_a_superseded_key_still_named_by_the_pointer_is_kept(imgs):
     sid, _, h = creator(imgs)
-    first = put(imgs, sid, "profile", png((900, 900)), h).json()["url"]
+    first = identifier(put(imgs, sid, "profile", png((900, 900)), h).json()["url"], BASE)
     put(imgs, sid, "profile", png((900, 900), color=(0, 0, 255)), h)
     with fixture_db() as conn:  # the operator pointed the creator back at the old image (any host)
         conn.execute("UPDATE public.streamers SET brand_logo_url = %s WHERE id = %s",

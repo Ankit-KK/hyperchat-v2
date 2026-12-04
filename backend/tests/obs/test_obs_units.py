@@ -41,7 +41,7 @@ def row(**kw):
 
 # ── media allowlist (P10-D5) and hidden messages (P10-D6) ───────────────────
 
-@pytest.mark.parametrize("cols, expected", [
+SERVABLE = [
     ({"hypersound_url": f"{BASE}/hypersounds/Door_Knock.mp3"}, ("hypersound", f"{BASE}/hypersounds/Door_Knock.mp3")),
     ({"hypersound_url": f"{BASE}/hypersounds/Air%20Horn.mp3"}, ("hypersound", f"{BASE}/hypersounds/Air%20Horn.mp3")),
     ({"voice_message_url": VOICE}, ("voice", VOICE)),
@@ -51,7 +51,10 @@ def row(**kw):
     ({"hypersound_url": f"{BASE}/hypersounds/x.mp3", "voice_message_url": VOICE, "tts_audio_url": TTS},
      ("hypersound", f"{BASE}/hypersounds/x.mp3")),                         # legacy order: hypersound first
     ({"voice_message_url": VOICE, "tts_audio_url": TTS}, ("voice", VOICE)),  # then voice
-])
+]
+
+
+@pytest.mark.parametrize("cols, expected", SERVABLE)
 def test_servable(cols, expected):
     assert choose(row(**cols), BASE, SLUG) == expected
 
@@ -252,6 +255,7 @@ def test_now_playing_expires_after_30_seconds():
 def client(monkeypatch):
     monkeypatch.setenv("HYPERCHAT_DB_ENABLED", "false")
     monkeypatch.setenv("HYPERCHAT_R2_PUBLIC_BASE_URL", BASE)
+    monkeypatch.setenv("HYPERCHAT_R2_ACCOUNT_ID", "acct")
     get_settings.cache_clear()
     from app.main import create_app
     with TestClient(create_app()) as c:
@@ -264,7 +268,7 @@ def test_player_page_headers_and_assets(client):
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     csp = r.headers["content-security-policy"]
     for part in ("default-src 'none'", "script-src 'self'", "connect-src 'self' wss://*.pusher.com",
-                 f"media-src {BASE}/", "frame-ancestors 'none'", "form-action 'none'"):
+                 "media-src https://acct.r2.cloudflarestorage.com/;", "frame-ancestors 'none'", "form-action 'none'"):
         assert part in csp
     assert "<script src=\"/obs/player.js\"></script>" in r.text and "<script>" not in r.text  # no inline script
     js = client.get("/obs/player.js")

@@ -104,9 +104,11 @@ async def replay_donation_audio(donation_id: str, request: Request,
 
 
 def _csp(request: Request) -> str:
-    media = request.app.state.settings.r2_public_base or "'none'"
+    settings = request.app.state.settings
+    # every media URL is a signed one on the S3 endpoint (the bucket has no public address)
+    media = f"{settings.r2_endpoint_url}/" if settings.r2_public_base and settings.r2_endpoint_url else "'none'"
     return ("default-src 'none'; script-src 'self'; connect-src 'self' wss://*.pusher.com; "
-            f"media-src {media}/; style-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; "
+            f"media-src {media}; style-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; "
             "frame-ancestors 'none'")
 
 

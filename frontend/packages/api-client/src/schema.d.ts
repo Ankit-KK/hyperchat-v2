@@ -1588,6 +1588,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dashboard/streamers/{streamer}/donations/{donation_id}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Donation Media
+         * @description Short-lived playable URLs for one donation (the list returns identifiers only).
+         */
+        post: operations["donation_media_api_v1_dashboard_streamers__streamer__donations__donation_id__media_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dashboard/streamers/{streamer}/donations/{donation_id}/moderation": {
         parameters: {
             query?: never;
@@ -1834,6 +1854,23 @@ export interface paths {
         head?: never;
         /** Apply Changes */
         patch: operations["apply_changes_api_v1_dashboard_streamers__streamer__soundboard_patch"];
+        trace?: never;
+    };
+    "/api/v1/dashboard/streamers/{streamer}/soundboard/play": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Play Own Sound */
+        post: operations["play_own_sound_api_v1_dashboard_streamers__streamer__soundboard_play_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/dashboard/streamers/{streamer}/soundboard/restore-defaults": {
@@ -2519,6 +2556,26 @@ export interface paths {
         get: operations["streamer_soundboard_api_v1_public_streamers__slug__soundboard_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/streamers/{slug}/sounds/play": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Play Sound
+         * @description Anonymous preview. The Origin check only keeps other websites' pages out; it authenticates nobody.
+         */
+        post: operations["play_sound_api_v1_public_streamers__slug__sounds_play_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3350,6 +3407,19 @@ export interface components {
             /** Voice Message Url */
             voice_message_url: string | null;
         };
+        /** DonationMedia */
+        DonationMedia: {
+            /** Expires In */
+            expires_in: number;
+            /** Hypersound Url */
+            hypersound_url: string | null;
+            /** Media Url */
+            media_url: string | null;
+            /** Tts Url */
+            tts_url: string | null;
+            /** Voice Url */
+            voice_url: string | null;
+        };
         /** DonationPage */
         DonationPage: {
             /** Donations */
@@ -3617,6 +3687,21 @@ export interface components {
             total_alerts: number;
             /** Total Interactions */
             total_interactions: number;
+        };
+        /**
+         * PlayRequest
+         * @description The stored (identifier) URL of one sound, as a list returned it.
+         */
+        PlayRequest: {
+            /** Sound Url */
+            sound_url: string;
+        };
+        /** PlayUrl */
+        PlayUrl: {
+            /** Expires In */
+            expires_in: number;
+            /** Url */
+            url: string;
         };
         /** Pricing */
         Pricing: {
@@ -7038,6 +7123,38 @@ export interface operations {
             };
         };
     };
+    donation_media_api_v1_dashboard_streamers__streamer__donations__donation_id__media_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                donation_id: string;
+                streamer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DonationMedia"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     moderate_donation_api_v1_dashboard_streamers__streamer__donations__donation_id__moderation_post: {
         parameters: {
             query?: never;
@@ -7681,6 +7798,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChangesApplied"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    play_own_sound_api_v1_dashboard_streamers__streamer__soundboard_play_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlayRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayUrl"];
                 };
             };
             /** @description Validation Error */
@@ -8757,6 +8909,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Soundboard"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    play_sound_api_v1_public_streamers__slug__sounds_play_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlayRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayUrl"];
                 };
             };
             /** @description Validation Error */

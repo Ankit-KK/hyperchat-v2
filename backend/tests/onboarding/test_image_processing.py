@@ -357,7 +357,7 @@ def test_db_failure_deletes_new_objects_but_never_an_existing_one():
     store = InMemoryObjectStore()
     first = asyncio.run(_service(store, _Cur()).upload(SID, "profile", data, "image/png", None))
     live = set(store.objects)
-    assert len(live) == 2 and first["url"].endswith(".webp")
+    assert len(live) == 2 and ".webp?" in first["url"]
     # the same image again, but the pointer update fails: the existing (live) objects stay
     with pytest.raises(RuntimeError):
         asyncio.run(_service(store, _Cur(fail_update=True)).upload(SID, "profile", data, "image/png", None))

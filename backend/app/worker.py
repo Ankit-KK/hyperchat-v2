@@ -79,7 +79,8 @@ def build_handlers(settings: Settings, connection_factory, store) -> dict:
         BotRepository(connection_factory), telegram=telegram, discord=discord,
         enabled=settings.bots_enabled and (telegram is not None or discord is not None),
         recipients=settings.bot_recipients, frontend_url=settings.dashboard_link_url,
-        public_base=settings.r2_public_base if store is not None else None, creators=settings.bot_creators)
+        public_base=settings.r2_public_base if store is not None else None, creators=settings.bot_creators,
+        store=store)
     if store is not None:  # donation audio needs R2 (generated audio and the silence object)
         handlers["donation_audio"] = DonationAudioHandler(
             repo, store, speech=speech, sound_effects=elevenlabs, music=elevenlabs, moderation_key=moderation_key,
@@ -167,7 +168,7 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
         log.info("worker configuration", extra={
             "release": settings.release, "db_label": settings.db_label, "concurrency": settings.worker_concurrency,
             "providers_enabled": settings.audio_providers_enabled, "providers": settings.audio_provider_names(),
-            "r2_configured": store is not None, "moderation_key_set": bool(settings.tts_moderation_hash_key),
+            "r2_configured": store is not None, "r2_signing_configured": settings.r2_signing_configured, "moderation_key_set": bool(settings.tts_moderation_hash_key),
             "kinds": sorted(handlers), "bots_enabled": settings.bots_enabled,
             "telegram_configured": settings.telegram_configured, "discord_configured": settings.discord_configured})
         publisher = build_publisher(settings, db.connection)

@@ -24,7 +24,12 @@ export class CreatorUnavailable extends Error {}
 export const loadCreator = cache(async (slug: string): Promise<Creator> => {
   // A marketing name is forwarded to the website before it gets here; never treat one as a creator either way.
   if (!SLUG.test(slug) || isMarketingName(slug)) notFound();
-  const result = await serverApi().get("/api/v1/public/streamers/{slug}", { params: { slug } });
+  const read = (fresh: boolean) =>
+    serverApi({ fresh }).get("/api/v1/public/streamers/{slug}", { params: { slug } });
+  let result = await read(false);
+  if (result.ok && [result.data.brand_logo_url, result.data.background_url].some((url) => signedUrlExpired(url))) {
+    result = await read(true); // a long-stale cache entry: its signed pictures no longer load
+  }
   if (result.ok) return result.data;
   if (result.error.kind === "http" && result.error.status === 404) notFound();
   throw new CreatorUnavailable(`creator page unavailable: ${result.error.error}`);
@@ -40,6 +45,15 @@ export async function loadExtras(slug: string): Promise<{ pricing: Pricing | nul
   return { pricing: pricing.ok ? pricing.data : null, goal: goal.ok && goal.data.active ? goal.data : null };
 }
 
+/** True for a signed media URL (`X-Amz-Date` + `X-Amz-Expires`) that has expired or expires within a minute. */
+export function signedUrlExpired(url: string | null | undefined, now: number = Date.now()): boolean {
+  const date = /[?&]X-Amz-Date=(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z/.exec(url ?? "");
+  const life = /[?&]X-Amz-Expires=(\d+)/.exec(url ?? "");
+  if (!date || !life) return false;
+  const [, y, mo, d, h, mi, s] = date.map(Number);
+  return now >= Date.UTC(y!, mo! - 1, d!, h!, mi!, s!) + (Number(life[1]) - 60) * 1000;
+}
+
 /**
  * An image the page may load: absolute https only. A legacy `/assets/...` path (the old site's bundle, now the
  * marketing website's) or anything else gets the placeholder instead.
@@ -50,7 +64,8 @@ export function imageSrc(url: string | null | undefined): string | null {
 
 /**
  * The picture the server itself fetches for the share card (next/og): only one under the platform's media base,
- * `HYPERCHAT_MEDIA_BASE_URL` (the R2 public base URL), so a creator-set URL never makes the server fetch another
+ * `HYPERCHAT_MEDIA_BASE_URL` (the bucket's S3 address, `https://<account>.r2.cloudflarestorage.com/<bucket>`, where
+ * the API's signed picture URLs point), so a creator-set URL never makes the server fetch another
  * host (security audit 2026-11-26). Unset or not https: no picture, and the card draws the initial instead.
  */
 export function ogImageSrc(

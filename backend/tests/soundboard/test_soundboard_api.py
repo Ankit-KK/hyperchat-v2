@@ -16,6 +16,7 @@ from tests.integration import (
     csrf_headers,
     db,
     fixture_db,
+    identifier,
     make_streamer,
     make_user,
     new_browser,
@@ -387,11 +388,12 @@ def test_create_custom_sound(sb):
     assert r.status_code == 201 and set(r.json()) == {"slot_id"}
     slot = next(s for s in board(sb, "authtest-sb-create")["hidden"] if s["id"] == r.json()["slot_id"])
     served = stored("authtest-sb-create", r.json()["slot_id"])
-    assert slot | {"id": None} == {
+    assert identifier(slot["image_url"], BASE) == f"{BASE}/{served['image_key']}"  # a signed picture
+    assert slot | {"id": None, "image_url": None} == {
         "id": None, "source": "custom", "is_visible": False, "order_index": None, "is_locked": False,
         "swappable_index": None, "last_swapped_at": None, "display_name": "Horn",
         "audio_url": f"{BASE}/{served['audio_key']}", "audio_duration_s": 3.0,
-        "image_url": f"{BASE}/{served['image_key']}", "image_type": "png", "default_order_index": None}
+        "image_url": None, "image_type": "png", "default_order_index": None}
     # NV-7: the slot serves sealed copies; the ticket objects are gone, so reusing a ticket finds nothing
     assert all(served[k] != keys[k] and keys[k] not in sb.store.objects for k in keys)
     again = sb.post(f"{S}/authtest-sb-create/soundboard/slots", headers=h, json={"display_name": "Dup", **keys})

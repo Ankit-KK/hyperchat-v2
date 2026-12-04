@@ -41,7 +41,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.errors import ApiError
 from app.security.audit import security_event
-from app.storage.r2 import ObjectStore, StorageError
+from app.storage.r2 import ObjectStore, StorageError, image_url
 from app.uploads.media import MB, base_type, sniff_image
 
 MAX_PIXELS = 40_000_000  # decode cap (decompression-bomb guard), checked from the header before any pixel is decoded
@@ -265,8 +265,9 @@ class CreatorImageService:
             pointer, rec = row[spec.column], ready.get(kind)
             primary = rec["variants"][0]["url"] if rec else None
             ok = validated_url(pointer, primary)
-            out[kind] = {"url": pointer, "validated": ok,
-                         "variants": rec["variants"] if ok else [],
+            out[kind] = {"url": image_url(self.store, pointer), "validated": ok,  # validity compares identifiers
+                         "variants": [{**v, "url": image_url(self.store, v["url"])} for v in rec["variants"]]
+                         if ok else [],
                          "quality_warning": rec["quality_warning"] if ok else None,
                          "uploaded_at": rec["created_at"].isoformat() if ok else None}
         return out
@@ -285,9 +286,10 @@ class CreatorImageService:
         security_event("creator_image_stored", level=logging.INFO, reason=kind, streamer_id=streamer_id,
                        count=len(keys))
         return {
-            "kind": kind, "url": variants[0]["url"], "quality_warning": processed.quality_warning,
+            "kind": kind, "url": image_url(store, variants[0]["url"]), "quality_warning": processed.quality_warning,
             "source": {"width": processed.source_width, "height": processed.source_height},
-            "variants": [{k: v[k] for k in ("url", "width", "height", "bytes")} for v in variants],
+            "variants": [{**{k: v[k] for k in ("width", "height", "bytes")}, "url": image_url(store, v["url"])}
+                         for v in variants],
         }
 
     async def _store(self, store: ObjectStore, streamer_id: str, kind: str, processed: Processed,

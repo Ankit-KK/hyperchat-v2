@@ -76,9 +76,9 @@ not burn the grant.
 `HYPERCHAT_R2_ENDPOINT`. Missing or invalid values never stop the API: uploads answer 503 and the startup
 log lists the offending variable names. The R2 client (boto3) writes only keys matching the patterns above.
 
-## Access and retention (owner decision D9, 2026-10-15)
-- **Public, unguessable URLs** (no signed GET, no private bucket, no proxy): the key's uuid4 carries 122 random
-  bits and the bucket is never publicly listable. Anyone holding a URL can fetch the object while it exists.
+## Access and retention
+- **Private bucket, signed URLs** (owner decision 2026-12-05, replacing D9's public URLs of 2026-10-15): the URL in an
+  upload response is an identifier, not a link; docs/media-access.md.
 - **Abandoned uploads are deleted after 24 hours.** The daily `python -m app.cli cleanup` lists only
   `voice-messages/` and `donation-media/` and deletes an object only when its key matches the upload pattern,
   both its LastModified and the time in its key are more than 24 hours old, and no donation's
@@ -86,4 +86,4 @@ log lists the offending variable names. The R2 client (boto3) writes only keys m
   nothing. Use an upload within minutes (the grant lives 10); a checkout naming an upload older than 24 hours
   may find it gone.
 - **Donation media is kept** once a donation references it (paid or not), for replay and history.
-- **Production** serves objects from a configured custom domain (`HYPERCHAT_R2_PUBLIC_BASE_URL`), never `r2.dev`.
+- No public domain or r2.dev URL in any environment; `HYPERCHAT_R2_PUBLIC_BASE_URL` is only the identifier prefix.

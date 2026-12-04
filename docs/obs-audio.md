@@ -36,6 +36,13 @@ OBS Media Source (compatibility):  GET /api/v1/obs/audio/next?token=obs_…  →
 | D14 | Several OBS clients split the queue (legacy): use one player per creator. |
 | D15 | Dashboard replay for paid + approved donations with audio, 30 per hour per creator; Telegram/Discord replay in Phase 11. |
 
+## Media URLs
+
+Stored URLs are identifiers (docs/media-access.md). The claim and `/audio/next` return a signed URL valid 120 s, signed
+inside the claim transaction: a URL that cannot be signed for that item is skipped like any unservable item; if signing
+itself is unavailable the answer is 503 and nothing is marked played. The silent file is signed too. Realtime
+events keep identifiers.
+
 ## The queue
 
 `POST /api/v1/obs/audio/claim` (and `GET /api/v1/obs/audio/next`), one transaction:
@@ -114,7 +121,7 @@ The `Origin` must be absent, allow-listed, or the API's own origin (the player i
 ## Player
 
 `/obs/player` is static HTML with `/obs/player.js` and `/obs/player.css`. It has no third-party code, a strict CSP
-(`script-src 'self'`, `connect-src 'self' wss://*.pusher.com`, `media-src <public base>/`), and is `noindex`.
+(`script-src 'self'`, `connect-src 'self' wss://*.pusher.com`, `media-src <S3 endpoint>/`), and is `noindex`.
 
 1. It reads the token from the fragment and immediately removes it from the address bar.
 2. It loads the session.

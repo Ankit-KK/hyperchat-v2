@@ -50,7 +50,7 @@ from app.soundboard.repository import (
     SoundboardRepository,
     SwapLimited,
 )
-from app.storage.r2 import SOUNDBOARD_KEY, ObjectStore, StorageError
+from app.storage.r2 import SOUNDBOARD_KEY, ObjectStore, StorageError, image_url
 from app.uploads.media import looks_like_video, sniff_image
 
 log = logging.getLogger("hyperchat.soundboard")
@@ -160,6 +160,8 @@ class SoundboardService:
         await self._enabled(access)
         rows, budget = await self.repo.board(access.streamer.id, access.streamer.slug)
         slots = [_resolve(r) for r in rows]
+        for s in slots:  # pictures are private objects too; audio_url stays the identifier (POST /play)
+            s["image_url"] = image_url(self.store, s["image_url"]) or ""
         active = sorted((s for s in slots if s["is_visible"]), key=lambda s: (s["order_index"], s["id"]))
         hidden = sorted((s for s in slots if not s["is_visible"]),
                         key=lambda s: (s["default_order_index"] if s["default_order_index"] is not None else 999, s["id"]))

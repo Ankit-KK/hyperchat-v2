@@ -22,6 +22,7 @@ from tests.integration import webhook_complete
 from app.realtime.outbox import OutboxQueue
 from app.security.crypto import sha256_hex
 from app.security.pg_stores import PostgresObsTokenStore
+from app.storage.memory import InMemoryObjectStore
 from tests.integration import DOMAIN, ORIGIN, db, fixture_db, login, make_donation, make_streamer, make_user, requires_db, update_streamer
 from tests.jobs.test_jobs_db import factory, run
 
@@ -55,8 +56,15 @@ def outbox_rows(sid):
                             "WHERE streamer_id = %s ORDER BY id", (sid,)).fetchall()
 
 
+STORE = InMemoryObjectStore(BASE)
+
+
+def signed(url):
+    return STORE.presign_get(url)
+
+
 def claim(sid, slug):
-    return run(AudioQueue(factory()).claim(sid, slug, BASE))
+    return run(AudioQueue(factory()).claim(sid, slug, BASE, STORE))
 
 
 @pytest.fixture
@@ -71,7 +79,7 @@ def test_claim_order_marking_and_event_in_the_same_transaction(clean):
     sid = make_streamer(slug)
     later, first = queued(sid, minutes_ago=1), queued(sid, minutes_ago=5)
     r = claim(sid, slug)
-    assert r.item.donation["id"] == first and r.item.kind == "tts" and r.item.audio_url == tts(sid, first)
+    assert r.item.donation["id"] == first and r.item.kind == "tts" and r.item.audio_url == signed(tts(sid, first))
     assert played(first) is not None and played(later) is None
     ((event, subject, facts, created),) = outbox_rows(sid)
     assert (event, subject, facts) == ("audio-now-playing", first, {"kind": "tts"}) and created == played(first)
@@ -120,7 +128,7 @@ def test_hidden_message_plays_silence_and_shows_no_message(clean):
     sid = make_streamer(slug)
     queued(sid, visible=False, message="do not say this")
     r = claim(sid, slug)
-    assert r.item.kind == "silence" and r.item.audio_url == f"{BASE}/system/silence.mp3"
+    assert r.item.kind == "silence" and r.item.audio_url == signed(f"{BASE}/system/silence.mp3")
     from app.obs.service import ObsService
     body = ObsService.claim_body(r)
     assert body["display"]["message"] is None and "do not say this" not in str(body)
@@ -155,7 +163,7 @@ def test_concurrent_claimers_never_share_an_item(clean):
 
         async def worker():
             while True:
-                r = await q.claim(sid, slug, BASE)
+                r = await q.claim(sid, slug, BASE, STORE)
                 if r.item is None:
                     return
                 got.append(r.item.donation["id"])
@@ -308,7 +316,8 @@ def test_not_a_vaani_celebration(clean, message, cols, configured):
 
 @pytest.fixture
 def obs(app):
-    app.app_state.obs.public_base = BASE  # the scratch app has no R2; claims only need the public base
+    # the scratch app has no R2; claims need the public base and a signer
+    app.app_state.obs.public_base, app.app_state.obs.store = BASE, STORE
     yield app
 
 
@@ -368,7 +377,8 @@ def test_session_claim_and_media_source(obs):
     hdr = {"x-obs-token": token}
     s = obs.get("/api/v1/obs/session", headers=hdr)
     assert s.status_code == 200 and s.json()["streamer"] == {"slug": slug, "name": "P10 Play"}
-    assert s.json()["realtime"] is None and s.json()["silence_url"] == f"{BASE}/system/silence.mp3"
+    assert s.json()["realtime"] is None
+    assert s.json()["silence_url"] == STORE.presign_get(f"{BASE}/system/silence.mp3", expires_in=86400)
     assert s.headers["cache-control"] == "no-store"
     assert obs.get("/api/v1/obs/session").status_code == 401
     assert obs.get("/api/v1/obs/session", headers={**hdr, "origin": "https://evil.example"}).status_code == 403
@@ -378,7 +388,7 @@ def test_session_claim_and_media_source(obs):
     assert r.status_code == 200 and r.json()["donation_id"] == first and r.json()["kind"] == "tts"
     assert set(r.json()) == {"donation_id", "kind", "audio_url", "display"}
     nxt = obs.get("/api/v1/obs/audio/next", params={"token": token}, follow_redirects=False)
-    assert nxt.status_code == 302 and nxt.headers["location"] == f"{BASE}/system/silence.mp3"  # hidden: silence
+    assert nxt.status_code == 302 and nxt.headers["location"] == signed(f"{BASE}/system/silence.mp3")  # hidden: silence
     assert nxt.headers["cache-control"] == "no-store"
     empty = obs.post("/api/v1/obs/audio/claim", headers=hdr)
     assert empty.status_code == 204 and "retry-after" not in empty.headers

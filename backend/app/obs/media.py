@@ -1,7 +1,7 @@
 """What a claimed donation plays (P10-D5, P10-D6).
 
 Legacy order: the hypersound, else the voice message, else the generated TTS. The chosen URL is served (302 or
-JSON) only when it is EXACTLY an object of this environment's public bucket under a known key pattern:
+JSON, signed by the claim) only when it is EXACTLY an object of this environment's bucket under a known key pattern:
 
   hypersound  <base>/hypersounds/<one path segment>.mp3                (the platform library)
   voice       <base>/voice-messages/<this creator's slug>_<ms>_<hex>.webm   (Phase 6 upload of this creator)
@@ -45,7 +45,7 @@ def _valid(kind: str, key: str | None, d: dict, slug: str) -> bool:
         re.fullmatch(rf"tts-audio/{re.escape(d['streamer_id'])}/{re.escape(d['id'])}(-[0-9a-f]{{32}})?\.mp3", key))
 
 
-def choose(d: dict, base: str | None, slug: str) -> tuple[str, str] | None:
+def choose(d: dict, base: str | None, slug: str, previous: tuple[str, ...] = ()) -> tuple[str, str] | None:
     """(kind, URL) to play, or None when the item must not be served. `d` needs id, streamer_id, hypersound_url,
     voice_message_url, tts_audio_url and message_visible."""
     if not base:
@@ -58,11 +58,12 @@ def choose(d: dict, base: str | None, slug: str) -> tuple[str, str] | None:
         kind, url = "tts", d["tts_audio_url"]
     else:
         return None
-    key = _key(url, base)
+    # `previous`: earlier public bases of the same bucket (an object keeps its key when the base changes)
+    key = next((k for b in (base, *previous) if (k := _key(url, b)) is not None), None)
     if not _valid(kind, key, d, slug):
         return None
     if kind == "tts" and key == SILENCE_KEY:
-        kind = "silence"
+        kind, url = "silence", f"{base.rstrip('/')}/{SILENCE_KEY}"  # always under the current base
     elif kind == "tts" and not d.get("message_visible", True):
         kind, url = "silence", f"{base.rstrip('/')}/{SILENCE_KEY}"  # a hidden message is never spoken
     return kind, url

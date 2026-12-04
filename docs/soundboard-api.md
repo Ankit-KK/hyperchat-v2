@@ -98,3 +98,10 @@ Platform hypersounds, donor uploads and legacy objects are never deleted; the st
 - **Thumbnails:** paired from `hypersound-thumbs/<same stem>`, preferring gif > jpg > jpeg > png, case-insensitive.
 - **URLs:** built from `HYPERCHAT_R2_PUBLIC_BASE_URL`.
 - **Caching:** the listing is cached for 60 s in-process; failures are not cached (502).
+
+## Playing a sound
+
+Audio URLs in these responses are identifiers, not playable links (docs/media-access.md). Ask for one sound at a time:
+anonymous `POST /api/v1/public/streamers/{slug}/sounds/play`, signed-in
+`POST /api/v1/dashboard/streamers/{streamer}/soundboard/play`; body `{"sound_url": "<identifier>"}`, answer
+`{"url": "<signed, 120 s>", "expires_in": 120}`.

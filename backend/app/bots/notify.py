@@ -26,6 +26,7 @@ from app.bots.permissions import BOT_ACTIONS, can
 from app.bots.repository import BotRepository, Target
 from app.jobs.queue import Job
 from app.jobs.retry import Backoff, Done, Effects, Permanent, Retryable
+from app.storage.r2 import ObjectStore
 
 log = logging.getLogger("hyperchat.bots")
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -56,8 +57,9 @@ class ModeratorNotifyHandler:
 
     def __init__(self, repo: BotRepository, *, telegram: TelegramClient | None, discord: DiscordClient | None,
                  enabled: bool, recipients: frozenset[str] | None, frontend_url: str, public_base: str | None,
-                 creators: frozenset[str] | None = None) -> None:
+                 creators: frozenset[str] | None = None, store: ObjectStore | None = None) -> None:
         self.repo, self.telegram, self.discord = repo, telegram, discord
+        self.store = store
         self.enabled, self.recipients, self.creators = enabled, recipients, creators
         self.frontend_url, self.public_base = frontend_url, public_base
 
@@ -144,7 +146,7 @@ class ModeratorNotifyHandler:
         return actions
 
     async def _send(self, d: dict, row: dict, moderator: dict | None, moderators: list[dict]) -> str:
-        link_buttons = fmt.links(d, self.public_base, self.frontend_url)
+        link_buttons = fmt.links(d, self.public_base, self.frontend_url, self.store)
         if row["platform"] == "telegram":
             if moderator is None:
                 raise Permanent("moderator_removed")

@@ -240,8 +240,10 @@ def test_public_hypersound_route(client):
     client.app.state.hypersounds = HypersoundLibrary(store)
     r = client.get("/api/v1/public/hypersounds")
     assert r.status_code == 200 and r.headers["cache-control"] == "public, max-age=60"
-    assert r.json() == {"sounds": [{"id": "drum", "display_name": "Drum", "audio_url": "https://pub-dev.r2.dev/hypersounds/drum.mp3",
-                                    "thumb_url": "https://pub-dev.r2.dev/hypersound-thumbs/drum.gif"}]}
+    [sound] = r.json()["sounds"]
+    thumb = sound.pop("thumb_url")  # signed: the bucket is private; the audio URL stays the identifier
+    assert sound == {"id": "drum", "display_name": "Drum", "audio_url": "https://pub-dev.r2.dev/hypersounds/drum.mp3"}
+    assert "/hypersound-thumbs/drum.gif?" in thumb and "X-Amz-Signature=" in thumb
     assert "set-cookie" not in r.headers
     assert client.post("/api/v1/public/hypersounds").status_code == 405
     assert store.deleted == []

@@ -84,6 +84,7 @@ from app.stepup.grants import StepUpError
 from app.stepup.service import MfaService
 from app.soundboard.repository import SoundboardRepository
 from app.soundboard.service import SoundboardService
+from app.soundboard.playback import PlaybackRepository, PlaybackService
 from app.storage.r2 import build_object_store
 from app.uploads.service import PublicCreators, UploadService
 
@@ -130,7 +131,7 @@ async def lifespan(app: FastAPI):
         app.state.kyc_enforcement = EnforcementService(EnforcementRepository(conn), witness)
         app.state.admin.enforcement = app.state.kyc_enforcement
         app.state.public = PublicService(PublicRepository(conn), witness=witness,
-                                         production=settings.app_env == "production")
+                                         production=settings.app_env == "production", store=store)
         app.state.signups = SignupRepository(conn)
         app.state.agency_applications = AgencyApplicationService(AgencyApplicationRepository(conn))
         # the agency portal (G02): off without its own origin tier and the hyperchat_auth connection
@@ -175,7 +176,11 @@ async def lifespan(app: FastAPI):
         app.state.obs = ObsService(
             tokens=TokenRepository(conn), queue=AudioQueue(conn), realtime=RealtimeRepository(conn),
             apps=PusherApps.from_settings(settings), realtime_enabled=settings.realtime_enabled,
-            public_base=settings.r2_public_base if store is not None else None, limiter=app.state.auth.repo)
+            public_base=settings.r2_public_base if store is not None else None, limiter=app.state.auth.repo,
+            store=store, previous_bases=settings.r2_previous_public_bases)
+        app.state.playback = PlaybackService(
+            public=app.state.public, soundboard=app.state.soundboard, library=app.state.hypersounds, store=store,
+            repo=PlaybackRepository(conn), limiter=app.state.auth.repo)
         # Phase 11: bot webhooks only exist while bots are enabled AND the platform is configured (D13).
         bot_repo, moderation_repo = BotRepository(conn), DashboardRepository(conn)
         public_base = settings.r2_public_base if store is not None else None
@@ -185,7 +190,7 @@ async def lifespan(app: FastAPI):
                 client=TelegramClient(settings.telegram_bot_token.get_secret_value().strip()), repo=bot_repo,
                 moderation=moderation_repo, nonces=app.state.security.nonces, limiter=app.state.auth.repo,
                 recipients=settings.bot_recipients, frontend_url=settings.dashboard_link_url, public_base=public_base,
-                creators=settings.bot_creators)
+                creators=settings.bot_creators, store=store)
         if settings.bots_enabled and settings.discord_configured:
             app.state.discord_bot = DiscordBot(public_key=settings.discord_public_key.strip(), repo=bot_repo,
                                                moderation=moderation_repo, nonces=app.state.security.nonces,
@@ -199,6 +204,7 @@ async def lifespan(app: FastAPI):
     # Variable names only, never values.
     log.info("uploads", extra={"upload_grants_configured": settings.upload_grants_configured,
                                "r2_configured": settings.r2_configured,
+                               "r2_signing_configured": settings.r2_signing_configured,
                                "r2_missing_or_invalid": settings.r2_config_problems()})
     # Account names only, never key ids or secrets.
     log.info("payments", extra={"razorpay_accounts": payment_accounts.summary()})

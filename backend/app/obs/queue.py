@@ -20,7 +20,10 @@ from dataclasses import dataclass
 
 from psycopg.rows import dict_row
 
+from app.core.errors import ApiError
 from app.obs.media import choose
+from app.payments.rules import upload_key
+from app.storage.r2 import NotPlayable
 from app.realtime import outbox
 
 QUEUE_WINDOW_HOURS = 24
@@ -54,11 +57,23 @@ class ReplayRateLimited(Exception):
     """The database's replay rate (migration 0054, the same 30 per hour per creator as the API's) is used up."""
 
 
+def _signed_or_none(store, url: str | None, slug: str, bases: tuple[str | None, ...]) -> str | None:
+    """The donor image of a claimed alert: signed only when it is this creator's upload, else not shown."""
+    for base in bases:
+        try:
+            upload_key(url or "", base or "", slug, "media")
+            return store.presign_get(url)
+        except (ApiError, NotPlayable):
+            continue
+    return None
+
+
 class AudioQueue:
     def __init__(self, connection_factory) -> None:
         self._conn = connection_factory
 
-    async def claim(self, streamer_id: str, slug: str, public_base: str | None) -> ClaimResult:
+    async def claim(self, streamer_id: str, slug: str, public_base: str | None, store,
+                    previous: tuple[str, ...] = ()) -> ClaimResult:
         skipped = 0
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             for _ in range(MAX_SKIPS + 1):
@@ -80,11 +95,19 @@ class AudioQueue:
                 row = await cur.fetchone()
                 if row is None:
                     break
-                chosen = choose(row, public_base, slug)
+                chosen = choose(row, public_base, slug, previous)
                 if chosen is None:
                     skipped += 1  # not servable: stays played, never redirected to
                     continue
                 kind, url = chosen
+                # A refused item is skipped like an unservable one. Any other signing failure raises and rolls the
+                # claim back, so the alert is not consumed.
+                try:
+                    url = store.presign_get(url)
+                except NotPlayable:
+                    skipped += 1
+                    continue
+                row["media_url"] = _signed_or_none(store, row["media_url"], slug, (public_base, *previous))
                 await outbox.emit(cur, streamer_id, "audio-now-playing", subject_id=row["id"], facts={"kind": kind})
                 return ClaimResult(Claimed(row, kind, url), skipped, None)
             await cur.execute("""
