@@ -6180,7 +6180,11 @@ def test_stripe_a_round_trip_restores_every_earlier_body_and_the_downgrade_refus
         assert after["bodies"] != before["bodies"] and all("pg_temp" in b for b in after["bodies"])
         assert "integrity_pending" in after["outcomes"] and "integrity_pending" not in before["outcomes"]
         with _owner() as conn:
-            for role in ("hyperchat_app", "hyperchat_worker", "hyperchat_readonly", "hyperchat_paymonitor"):
+            roles = [r for (r,) in conn.execute(  # every runtime role, so a role added later is covered too
+                r"SELECT rolname FROM pg_roles WHERE rolname LIKE 'hyperchat\_%' "
+                "AND rolname NOT IN ('hyperchat_owner', 'hyperchat_migrator') ORDER BY 1").fetchall()]
+            assert {"hyperchat_app", "hyperchat_ledger", "hyperchat_readonly"} <= set(roles)
+            for role in roles:
                 assert conn.execute("SELECT has_function_privilege(%s, 'public.stripe_integrity_parse(bytea)', "
                                     "'EXECUTE')", (role,)).fetchone() == (False,), role
                 rights = conn.execute("SELECT array_agg(p ORDER BY p) FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', "

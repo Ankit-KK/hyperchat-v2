@@ -56,7 +56,7 @@ depends_on = None
 
 EVERYONE = ("hyperchat_app, hyperchat_worker, hyperchat_auth, hyperchat_lifecycle, hyperchat_stepup, "
             "hyperchat_readonly, hyperchat_payrecovery, hyperchat_paymonitor, hyperchat_alertdelivery, "
-            "hyperchat_rates, PUBLIC")
+            "hyperchat_rates, hyperchat_ledger, PUBLIC")  # every runtime role (0067 added ledger)
 PARSE = "public.stripe_integrity_parse(bytea)"
 EPOCH_MAX = 4102444800  # app.payments.stripe_integrity._EPOCH_MAX (2100-01-01)
 
@@ -562,7 +562,7 @@ def upgrade() -> None:
             END IF;
             FOREACH r IN ARRAY ARRAY['hyperchat_app', 'hyperchat_worker', 'hyperchat_auth', 'hyperchat_lifecycle',
                                      'hyperchat_stepup', 'hyperchat_payrecovery', 'hyperchat_paymonitor',
-                                     'hyperchat_alertdelivery', 'hyperchat_rates', 'public'] LOOP
+                                     'hyperchat_alertdelivery', 'hyperchat_rates', 'hyperchat_ledger', 'public'] LOOP
                 FOREACH p IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES',
                                          'TRIGGER'] LOOP
                     IF has_table_privilege(r, 'public.payment_integrity_pending', p)
