@@ -17,7 +17,7 @@ from app.security.crypto import hmac_sha256_hex
 from app.security.upload_grant import GRANT_TTL_MS, issue_upload_grant
 from app.storage.memory import InMemoryObjectStore
 from app.storage.r2 import IMMUTABLE
-from app.uploads.service import PublicCreators, UploadService
+from app.uploads.service import PublicCreators, UploadLimits, UploadService
 from tests.uploads import webm_builder as b
 from tests.uploads.test_media import GIF, JPEG, MP4, PNG, WEBP
 
@@ -67,11 +67,18 @@ class FakeLimiter:
     def __init__(self) -> None:
         self.counts: Counter = Counter()
         self.calls: list[tuple] = []
+        self.fail_counts = False
 
     async def hit_rate_limit(self, key, bucket, limit, window_seconds):
         self.calls.append((key, bucket, limit, window_seconds))
         self.counts[(key, bucket)] += 1
         return self.counts[(key, bucket)] <= limit
+
+    async def count_rate_limit(self, key, bucket, window_seconds, amount=1):
+        if self.fail_counts:
+            raise RuntimeError("database unavailable")
+        self.counts[(key, bucket)] += amount
+        return self.counts[(key, bucket)]
 
 
 class World:
@@ -82,11 +89,11 @@ class World:
         self.store = InMemoryObjectStore()
         self.repo = FakePublicRepo()
 
-    def service(self, *, secret=GRANT_SECRET, store="default") -> UploadService:
+    def service(self, *, secret=GRANT_SECRET, store="default", limits=UploadLimits()) -> UploadService:
         return UploadService(grant_secret=SecretStr(secret) if secret is not None else None,
                              creators=PublicCreators(PublicService(self.repo)), nonces=self.nonces,
                              limiter=self.limiter, store=self.store if store == "default" else store,
-                             now_ms=lambda: self.clock[0])
+                             now_ms=lambda: self.clock[0], limits=limits)
 
 
 @pytest.fixture
@@ -137,7 +144,8 @@ def test_grant_issued_creator_and_type_bound(client, world):
     assert (slug, kind, int(expiry)) == ("creator-a", "voice", NOW + GRANT_TTL_MS)  # canonical slug
     assert r.json()["expires_at"] == "2027-01-15T08:10:00.000Z"
     assert not world.nonces._seen  # issuing does not burn anything
-    assert world.limiter.calls[-1] == ("ip:testclient", "upload:grant", 10, 60)
+    assert world.limiter.calls == [("ip:testclient", "upload:grant", 10, 60),
+                                   ("ip:testclient", "upload:voice:day", 50, 86400)]
 
 
 @pytest.mark.parametrize("origin", [None, "https://evil.invalid", "https://hyperchat.space", "null",
@@ -474,3 +482,70 @@ def test_cors_preflight_allows_the_grant_header(client):
 def test_get_on_upload_routes_is_405(client):
     assert client.get(f"{P}/creator-a/uploads/voice", headers=ORIGIN).status_code == 405
     assert client.get(f"{P}/creator-a/upload-grant", headers=ORIGIN).status_code == 405
+
+
+# ── daily limits (enforced) and creator / global quotas (report-only) ────────────
+
+def put_voice(client):
+    return upload(client, "voice", REAL_VOICE, "audio/webm", get_grant(client))
+
+
+def put_media(client):
+    return upload(client, "media", JPEG, "image/jpeg", get_grant(client, kind="media"))
+
+
+def ask(client, kind="voice", slug="creator-a"):
+    return client.post(f"{P}/{slug}/upload-grant", json={"kind": kind}, headers=ORIGIN)
+
+
+@pytest.mark.parametrize("kind, other", [("voice", "media"), ("media", "voice")])
+def test_the_daily_limit_counts_issued_grants_used_or_not(client, world, kind, other):
+    client.app.state.uploads = world.service(limits=UploadLimits(**{f"{kind}_daily_per_ip": 2}))
+    assert [ask(client, kind).status_code for _ in range(2)] == [201, 201]  # never used
+    r = ask(client, kind)
+    assert (r.status_code, r.json()) == (429, {"error": "Daily upload limit reached. Please try again tomorrow."})
+    assert ask(client, other).status_code == 201  # the other kind has its own count
+
+
+def test_requests_refused_before_a_grant_is_issued_do_not_count_for_the_day(client, world):
+    assert ask(client, slug="unknown-x").status_code == 404
+    assert ask(client, "media", "no-media").status_code == 403
+    world.repo.blocks["id-a"] = "kyc_required"
+    assert ask(client).status_code == 503
+    world.repo.blocks.clear()
+    assert not any(k[1].endswith(":day") for k in world.limiter.counts)
+    codes = [ask(client).status_code for _ in range(12)]  # the 10 a minute still applies to grant requests
+    assert codes.count(429) >= 2
+    assert world.limiter.counts[("ip:testclient", "upload:voice:day")] == codes.count(201)
+
+
+def test_using_a_grant_counts_nothing_more_for_the_day(client, world):
+    assert put_voice(client).status_code == 201
+    assert upload(client, "voice", b"junk", "audio/webm", get_grant(client)).status_code == 415
+    assert world.limiter.counts[("ip:testclient", "upload:voice:day")] == 2  # the two grants
+
+
+def test_quotas_only_report_once_per_window_and_never_refuse(client, world, caplog):
+    client.app.state.uploads = world.service(limits=UploadLimits(creator_hourly=1, creator_daily_mb=1, global_hourly=1))
+    assert [put_voice(client).status_code for _ in range(3)] == [201, 201, 201]
+    reasons = [r.reason for r in caplog.records if r.getMessage() == "upload_quota_exceeded"]
+    assert reasons == ["creator_hourly", "global_hourly"]  # each crossing once; the files are far below 1 MiB
+    kib = (len(REAL_VOICE) + 1023) // 1024
+    assert world.limiter.counts[("creator:id-a", "upload:creator:day-kib")] == 3 * kib
+
+
+def test_the_byte_quota_is_reported(client, world, caplog):
+    client.app.state.uploads = world.service(limits=UploadLimits(creator_daily_mb=1))
+    world.limiter.counts[("creator:id-a", "upload:creator:day-kib")] = 1024  # at the quota, not over it
+    assert put_voice(client).status_code == 201
+    assert [r.reason for r in caplog.records if r.getMessage() == "upload_quota_exceeded"] == ["creator_daily_bytes"]
+
+
+def test_a_failed_usage_count_never_fails_a_stored_upload(client, world):
+    world.limiter.fail_counts = True
+    assert put_voice(client).status_code == 201 and len(world.store.objects) == 1
+
+
+def test_a_rejected_file_is_not_counted_for_the_creator(client, world):
+    assert upload(client, "voice", b"junk", "audio/webm", get_grant(client)).status_code == 415
+    assert not any(k[1].startswith(("upload:creator:", "upload:all:")) for k in world.limiter.counts)

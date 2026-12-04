@@ -26,6 +26,8 @@ Every operation is limited to the key patterns it needs, so a bug can never touc
                                     upload created (never a legacy copy, never an object that existed before)
   list (list_uploads)               the donor upload prefixes voice-messages/ and donation-media/: keys and
                                     LastModified only (D9 abandoned-upload cleanup, CLI only)
+  list (list_soundboard)            soundboards/: keys, LastModified and sizes (abandoned-soundboard cleanup, CLI
+                                    only; it deletes through delete_object)
   list (list_tts_audio)             tts-audio/: keys, LastModified and sizes (CLI legacy-tts-audio only)
   delete (delete_legacy_tts)        one pre-keyed tts-audio/<uuid>/<uuid>.mp3 object (audit run-4, CLI only, never a
                                     keyed name or anything else)
@@ -71,6 +73,7 @@ GENERATED_KEY = re.compile(rf"^({_GENERATED})\Z")
 # the legacy-tts-audio CLI lists and (with approval) deletes exactly these. Nothing writes this shape any more.
 LEGACY_TTS_KEY = re.compile(rf"^tts-audio/{_UUID}/{_UUID}\.mp3\Z")
 TTS_PREFIX = "tts-audio/"
+SOUNDBOARD_PREFIX = "soundboards/"
 # Creator images (S6 scheme, docs/operations/legacy-asset-migration-plan.md section 2): content-addressed by the
 # object's own bytes, so a key is never rewritten with other content.
 _CREATOR_ASSET = rf"creator-assets/{_UUID}/(logo|background)/[0-9a-f]{{64}}\.(jpg|png|webp|gif)"
@@ -204,6 +207,8 @@ class ObjectStore(Protocol):
     async def list_uploads(self, prefix: str) -> list[ListedObject]: ...
 
     async def delete_upload(self, key: str) -> None: ...
+
+    async def list_soundboard(self) -> list[ListedObject]: ...
 
     async def list_tts_audio(self) -> list[ListedObject]: ...
 
@@ -532,10 +537,17 @@ class R2Store:
     async def list_tts_audio(self) -> list[ListedObject]:
         """Every object under tts-audio/ (key, LastModified, size), at most MAX_LISTED_UPLOADS. A failed page fails
         the whole listing (StorageError): nothing is then deleted."""
+        return await self._list_sized(TTS_PREFIX)
+
+    async def list_soundboard(self) -> list[ListedObject]:
+        """Every object under soundboards/, as list_tts_audio."""
+        return await self._list_sized(SOUNDBOARD_PREFIX)
+
+    async def _list_sized(self, prefix: str) -> list[ListedObject]:
         def list_all():
             found, token = [], None
             while len(found) < MAX_LISTED_UPLOADS:
-                kwargs = {"Bucket": self._config.bucket, "Prefix": TTS_PREFIX, "MaxKeys": 1000}
+                kwargs = {"Bucket": self._config.bucket, "Prefix": prefix, "MaxKeys": 1000}
                 if token:
                     kwargs["ContinuationToken"] = token
                 r = self._s3().list_objects_v2(**kwargs)

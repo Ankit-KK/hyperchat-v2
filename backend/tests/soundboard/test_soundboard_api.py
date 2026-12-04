@@ -17,6 +17,7 @@ from tests.integration import (
     db,
     fixture_db,
     identifier,
+    make_donation,
     make_streamer,
     make_user,
     new_browser,
@@ -794,3 +795,18 @@ def test_reswapping_a_visible_custom_sound_leaves_a_visible_platform_sound_alone
     assert r.status_code == 200 and r.json()["slot_id"] == slot
     active = {s["id"]: s["order_index"] for s in board(sb, slug)["active"]}
     assert active[p0] == 5 and active[slot] == 0  # legacy: the custom sound keeps its place, the platform sound stays
+
+
+def test_deleting_a_sound_a_donation_names_keeps_its_file(sb):
+    slug = "authtest-sb-sold"
+    sid, h = creator(sb, slug)
+    keys = pair(sb, h, slug)
+    slot = sb.post(f"{S}/{slug}/soundboard/slots", headers=h, json={"display_name": "C", **keys}).json()["slot_id"]
+    keys = stored(slug, slot)
+    donation = make_donation(sid, 100, payment="pending")
+    with db() as conn:
+        conn.execute("UPDATE public.donations SET hypersound_url = %s WHERE id = %s",
+                     (sb.store.public_url(keys["audio_key"]), donation))
+    sb.store.deleted.clear()
+    assert sb.delete(f"{S}/{slug}/soundboard/slots/{slot}", headers=h).status_code == 200
+    assert sb.store.deleted == [keys["image_key"]] and keys["audio_key"] in sb.store.objects

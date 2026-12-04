@@ -208,6 +208,9 @@ class PaymentService:
         """The pending donation (one insert path for both gateways, so 0053's guard and 0056's rate and timestamp
         binding apply unchanged); returns the donor's status token."""
         token, token_hash = rules.new_status_token()
+        for kind, column in (("voice", "voice_message_url"), ("media", "media_url")):
+            if row.get(column):  # again, right before the insert: the provider call above may have been slow
+                rules.check_upload_age(row[column], self._now_ms(), kind)
         try:
             await self.repo.create_donation({**row, "status_token_hash": token_hash})
         except psycopg.Error as exc:
@@ -286,6 +289,7 @@ class PaymentService:
         key = rules.upload_key(url, self.store.public_url(""), creator["streamer_slug"], kind)
         if kind == "media" and not creator["media_upload_enabled"]:
             raise ApiError(403, "Media uploads are not enabled for this creator", "media_disabled")
+        rules.check_upload_age(key, self._now_ms(), kind)
         try:
             head = await self.store.head_upload(key)
         except StorageError as exc:

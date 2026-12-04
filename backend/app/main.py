@@ -86,7 +86,7 @@ from app.soundboard.repository import SoundboardRepository
 from app.soundboard.service import SoundboardService
 from app.soundboard.playback import PlaybackRepository, PlaybackService
 from app.storage.r2 import build_object_store
-from app.uploads.service import PublicCreators, UploadService
+from app.uploads.service import PublicCreators, UploadLimits, UploadService
 
 log = logging.getLogger("hyperchat.api")
 
@@ -148,7 +148,8 @@ async def lifespan(app: FastAPI):
         # Donor uploads reuse the public creator lookup, the request_nonces store and the auth rate limiter.
         app.state.uploads = UploadService(
             grant_secret=settings.upload_grant_secret, creators=PublicCreators(app.state.public),
-            nonces=app.state.security.nonces, limiter=app.state.auth.repo, store=store)
+            nonces=app.state.security.nonces, limiter=app.state.auth.repo, store=store,
+            limits=UploadLimits.from_settings(settings))
         app.state.soundboard = SoundboardService(SoundboardRepository(conn), store, limiter=app.state.auth.repo)
         # Phase 8: the API only enqueues transcription jobs; the worker (python -m app.worker) runs them.
         app.state.transcriptions = TranscriptionService(

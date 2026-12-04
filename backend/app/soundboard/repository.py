@@ -29,6 +29,25 @@ _SLOTS = """SELECT s.id::text AS id, s.source::text AS source, s.is_visible, s.o
   LEFT JOIN public.platform_soundboard_slots p ON p.id = s.platform_slot_id"""
 
 
+# THE rule for "something still names this soundboard object": a creator or platform slot (key or URL, any host), a
+# creator logo or background, or a donation of ANY payment status (a pending or failed payment can still succeed).
+# Used by the delete / swap / replace path and by the cleanup sweep; a new kind of purchase records its URL in
+# donations.hypersound_url and is covered without more code. Parameter: the list of keys; returns the named ones.
+REFERENCED_KEYS = """
+    SELECT k FROM unnest(%s::text[]) AS k
+    WHERE k IN (
+        SELECT COALESCE(substring(u FROM '(soundboards/[^/?#]+/[^/?#]+)(?:[?#].*)?$'), u) FROM (
+            SELECT unnest(ARRAY[audio_key, image_key, audio_url, image_url]) AS u FROM public.streamer_soundboard_slots
+            UNION ALL
+            SELECT unnest(ARRAY[audio_key, image_key, audio_url, image_url]) FROM public.platform_soundboard_slots
+            UNION ALL
+            SELECT unnest(ARRAY[brand_logo_url, background_url]) FROM public.streamers
+            UNION ALL
+            SELECT hypersound_url FROM public.donations WHERE hypersound_url IS NOT NULL) refs
+        WHERE u IS NOT NULL)
+"""
+
+
 class SlotNotFound(Exception):
     pass
 
@@ -118,11 +137,7 @@ class SoundboardRepository:
 
     @staticmethod
     async def _keys_in_use(cur, keys: list[str]) -> bool:
-        await cur.execute("""SELECT EXISTS (
-            SELECT 1 FROM public.streamer_soundboard_slots WHERE audio_key = ANY(%(k)s) OR image_key = ANY(%(k)s)
-            UNION ALL
-            SELECT 1 FROM public.platform_soundboard_slots WHERE audio_key = ANY(%(k)s) OR image_key = ANY(%(k)s)
-        ) AS used""", {"k": keys})
+        await cur.execute(f"SELECT EXISTS ({REFERENCED_KEYS}) AS used", (keys,))
         return (await cur.fetchone())["used"]
 
     async def keys_in_use(self, keys: list[str]) -> bool:

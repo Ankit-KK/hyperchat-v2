@@ -184,6 +184,25 @@ bootstrap-admin --email <admin email>`.
 Cleanup timer: `install -m 644 deploy/systemd/hyperchat-cleanup.{service,timer} /etc/systemd/system/`,
 `systemctl daemon-reload && systemctl enable --now hyperchat-cleanup.timer`.
 
+### Media cleanup deployment gates
+The daily cleanup can delete media (donor uploads, soundboard objects, creator images), which is not backed up. It
+deploys **held**: keep `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in `api.env`. Each gate is per environment (DEV first) and
+each release step needs the owner's approval.
+
+1. **Donor address check.** The daily upload limit is per client address. After the deploy, request one upload grant
+   from a known outside connection, then read (as `hyperchat_readonly`)
+   `SELECT ip_address, endpoint, request_count FROM public.rate_limits WHERE endpoint LIKE 'upload:%:day'`.
+   The address must be that connection's public address, not a proxy, loopback or one shared value.
+2. **Bucket isolation.** The environment has its own bucket; its R2 tokens are scoped to that bucket only and cannot
+   list or delete in another environment's bucket; no other environment's database stores this bucket's base.
+3. **Dry run.** `python -m app.cli cleanup --dry-run` (as the cleanup unit runs it). Review the three media lines;
+   for soundboard objects check `eligible`, `eligible_bytes`, `referenced_missing` and `blocked`.
+4. **No recovery.** Copy what must be recoverable, or accept that a wrong delete is permanent.
+5. **Release.** `HYPERCHAT_MEDIA_CLEANUP_HOLD=false`; for soundboard objects also
+   `HYPERCHAT_SOUNDBOARD_CLEANUP_DELETE_BUCKET=<this bucket>`. Check the next run's lines.
+
+Set the hold again before any migration, restore or media preload.
+
 Rollback: point `current` back to the previous release (and restore the previous
 `/etc/hyperchat/api.env` backup if it changed), then restart `hyperchat-api` (and, from Phase 8 on,
 `hyperchat-worker`; a release before Phase 8 has no `app.worker`: `systemctl stop hyperchat-worker` instead).

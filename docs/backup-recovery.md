@@ -391,7 +391,7 @@ existed, or an alert that was never delivered: `GET /api/v1/admin/alerts?deliver
      admin revoke, deactivation) is live again otherwise. Rotating `HYPERCHAT_AUTH_SECRET` does **not** end sessions:
      sessions are found by the hash of their token, and the secret only signs CSRF tokens and the OAuth state.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
-6. **Start the services [APPROVAL]:** verifier first, then API, worker, cleanup.
+6. **Start the services [APPROVAL]:** verifier first, then API, worker, cleanup. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run: a restored database may not name files that exist in the bucket, and media has no backup. Clear it only after the data is checked.
 7. **Check:** `/health`, `check_isolation.sh`, the KYC admin view `witness.problem`, a test donation path (DEV first).
 
 ### VPS failure / restoration to a new VPS
@@ -465,7 +465,7 @@ existed, or an alert that was never delivered: `GET /api/v1/admin/alerts?deliver
 2. Verifier socket (`hyperchat[-prod]-stepup.socket`; admins need it only once MFA is active).
 3. API.
 4. Worker: realtime events older than 10 minutes expire, see `deploy/README.md`.
-5. Cleanup timer.
+5. Cleanup timer. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run after any restore or rebuild (`docs/uploads-api.md`).
 6. Backup and off-site timers.
 
 Stop order is the reverse. The worker can stop at any time.

@@ -10,7 +10,7 @@ R2 with the expected type and a size within the limit, and its bytes must really
 
 R2 deletion only ever happens after the database change committed, best-effort, and only for objects
 that (a) are soundboard keys of the current creator's prefix, (b) were stored by THIS environment (their
-URL is this bucket's public URL: legacy rows point elsewhere) and (c) no slot references any more.
+URL is this bucket's public URL: legacy rows point elsewhere) and (c) no slot or donation references any more.
 Platform hypersounds, donor uploads and legacy objects can therefore never be deleted from here.
 """
 

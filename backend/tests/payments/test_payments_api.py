@@ -1300,3 +1300,37 @@ def test_routes_unavailable_without_service(client):
     del client.app.state.payments
     assert checkout(client).status_code == 503
     assert client.post(W, content=b"{}").json() == {"error": "Payments are not available"}
+
+
+# ── upload age (the cleanup deletes unreferenced uploads at 24 h) ───────────────
+
+HOUR_MS = 3_600_000
+
+
+def aged_key(world, kind: str, age_ms: int) -> str:
+    prefix, ext = ("voice-messages", "webm") if kind == "voice" else ("donation-media", "gif")
+    key = f"{prefix}/creator-a_{world.clock[0] - age_ms}_{HEX}.{ext}"
+    (seed_voice if kind == "voice" else seed_media)(world, key)
+    return f"{BASE}/{key}"
+
+
+@pytest.mark.parametrize("kind, field", [("voice", "voice_message_url"), ("media", "media_url")])
+def test_checkout_refuses_an_upload_older_than_23_hours(client, world, kind, field):
+    r = checkout(client, amount=200, **{field: aged_key(world, kind, 23 * HOUR_MS + 1)})
+    assert (r.status_code, r.json()) == (400, {"error": "This upload has expired. Please upload the file again."})
+    assert world.razorpay.calls == [] and world.repo.donations == []
+    assert checkout(client, amount=200, **{field: aged_key(world, kind, 23 * HOUR_MS)}).status_code == 201
+
+
+def test_an_upload_that_expires_during_a_slow_provider_call_is_not_written(client, world):
+    url = aged_key(world, "voice", 22 * HOUR_MS)
+    real = world.razorpay.create_order
+
+    async def slow(*args, **kwargs):
+        order = await real(*args, **kwargs)
+        world.clock[0] += 2 * HOUR_MS
+        return order
+
+    world.razorpay.create_order = slow
+    r = checkout(client, amount=200, voice_message_url=url)
+    assert r.status_code == 400 and world.repo.donations == []

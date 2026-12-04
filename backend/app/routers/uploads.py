@@ -56,8 +56,10 @@ async def _read_body(request: Request, limit: int, too_large: ApiError) -> bytes
 
 
 @router.post("/{slug}/upload-grant", status_code=201)
-async def upload_grant(slug: str, body: GrantRequest, service: UploadService = Depends(_guard("grant"))):
-    return JSONResponse(await service.issue_grant(slug, body.kind), status_code=201, headers=NO_STORE)
+async def upload_grant(slug: str, body: GrantRequest, request: Request,
+                       service: UploadService = Depends(_guard("grant"))):
+    return JSONResponse(await service.issue_grant(slug, body.kind, client_ip(request)), status_code=201,
+                        headers=NO_STORE)
 
 
 async def _upload(kind: str, slug: str, request: Request, service: UploadService) -> JSONResponse:

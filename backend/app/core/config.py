@@ -131,6 +131,20 @@ class Settings(BaseSettings):
     # ── Server-to-server security (app.security). Optional so the app still boots without
     #    them; every mechanism fails closed when its secret is missing. ──────────────────
     upload_grant_secret: SecretStr | None = None  # signs single-use donor upload grants
+    # Donor upload limits (docs/uploads-api.md). Per-IP daily limits count issued upload grants and are enforced;
+    # the creator and global quotas are REPORT-ONLY (a security event when a window first goes over).
+    upload_voice_daily_per_ip: int = Field(50, ge=1, le=100_000)
+    upload_media_daily_per_ip: int = Field(30, ge=1, le=100_000)
+    upload_creator_hourly_quota: int = Field(120, ge=1, le=1_000_000)
+    upload_creator_daily_mb_quota: int = Field(500, ge=1, le=1_000_000)
+    upload_global_hourly_quota: int = Field(3000, ge=1, le=10_000_000)
+    # Media deletion by `app.cli cleanup` (donor uploads, soundboard objects, creator images). HELD BY DEFAULT: every
+    # media step only reports until HOLD=false, set after the deployment gates (deploy/README.md); set it back
+    # during a migration, a restore or a media preload. Soundboard objects also need
+    # SOUNDBOARD_CLEANUP_DELETE_BUCKET to name exactly HYPERCHAT_R2_BUCKET: the operator's statement that this
+    # bucket belongs to this environment alone.
+    media_cleanup_hold: bool = True
+    soundboard_cleanup_delete_bucket: str = ""
 
     # ── FastAPI-managed authentication (app.auth) ───────────────────────────────────
     # Signs CSRF tokens and the short-lived OAuth state cookie. Without it, no sessions are issued.
