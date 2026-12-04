@@ -401,11 +401,40 @@ def test_43_one_alert_past_the_threshold_with_no_secret_or_donor_data_and_never_
     assert ("order", fresh) not in client.calls
     (_, from_ts, to_ts) = client.calls[0]
     assert to_ts - from_ts == 3 * 86400 - 15 * 60  # the list window ends at the threshold
-    with fixture_db() as conn:  # once the donation is paid nothing is ever alerted for that order
-        conn.execute("UPDATE public.donations SET payment_status = 'success' WHERE provider_order_id = %s", (order,))
-    pid_b = "pay_P54" + secrets.token_hex(5)
-    run(monitor(FakeRazorpay([Payment(pid_b, order, "captured", 10000, "INR")])).run_once())
-    assert len(monitor_alerts()) == 1
+    with fixture_db() as conn:  # once the donation is paid by a payment, that payment is never alerted again
+        conn.execute("UPDATE public.donations SET payment_status = 'success', provider_payment_id = %s "
+                     "WHERE provider_order_id = %s", (pid, order))
+    run(monitor(FakeRazorpay([Payment(pid, order, "captured", 10000, "INR")])).run_once())
+    assert len(monitor_alerts()) == 1  # (a second, different capture on it is: test_t_gp_12 below)
+
+
+def test_t_gp_12_a_second_capture_on_a_paid_order_is_alerted_once_and_the_paying_one_never(quiet_alerts):
+    """F8, monitor half: the receiver is not involved at all (a lost delivery). The definer and the run both compare
+    by payment id, never by "the order is paid"."""
+    did, order, _ = pending_order()
+    paying, second = "pay_P54" + secrets.token_hex(5), "pay_P54" + secrets.token_hex(5)
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.donations SET payment_status = 'success', provider_payment_id = %s "
+                     "WHERE id = %s", (paying, did))
+    client = FakeRazorpay([Payment(paying, order, "captured", 10000, "INR"),
+                           Payment(second, order, "captured", 10000, "INR")])
+    for _ in range(3):  # repeated runs add nothing
+        summary = run(monitor(client).run_once())
+        assert summary["error"] is None
+    alerts = monitor_alerts()
+    assert [a[3]["payment_id"] for a in alerts] == [second]
+    assert alerts[0][3] == {"kind": "payment_capture_unfinalized", "order_id": order, "payment_id": second,
+                            "account": "primary"}
+    # the definer alone (called as the monitor role) applies the same rule
+    with as_role("hyperchat_paymonitor") as conn:
+        assert conn.execute("SELECT public.payment_monitor_alert(%s, %s, 'primary')",
+                            (order, paying)).fetchone()[0] is None
+        third = "pay_P54" + secrets.token_hex(5)
+        assert conn.execute("SELECT public.payment_monitor_alert(%s, %s, 'primary')",
+                            (order, third)).fetchone()[0] is not None
+    with fixture_db() as conn:  # nothing about the donation changed
+        assert conn.execute("SELECT payment_status, provider_payment_id FROM public.donations WHERE id = %s",
+                            (did,)).fetchone() == ("success", paying)
 
 
 def test_44_the_monitor_can_alert_but_never_finalize_credit_or_record_evidence(quiet_alerts):

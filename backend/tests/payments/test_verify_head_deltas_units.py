@@ -441,6 +441,27 @@ def test_0066_re_pins_the_receive_definer_and_adds_only_the_order_lookup_insert_
     assert found(at("0066"), "0066") == []
 
 
+FIXTURE_0069 = json.loads((Path(__file__).with_name("verify_head_snapshot_0069.json")).read_text(encoding="utf-8"))
+
+
+def test_0069_re_pins_only_the_monitor_alert():
+    """Head 0069 (F8, monitor half): payment_monitor_alert is re-pinned (payment-aware suppression), its signature,
+    settings and ACL 0054's; every other expectation is the previous head's exactly; pinned by the 0069 fixture."""
+    snap = snapshot.canonical(after_fields("0069"))
+    assert list(FIXTURE_0069["heads"]) == ["0069"] and snapshot.digest(snap) == FIXTURE_0069["heads"]["0069"]
+    assert snap == FIXTURE_0069["snapshots"][FIXTURE_0069["heads"]["0069"]]
+    assert snapshot.behaviour(i10_problems, snap, "0069") == FIXTURE_0069["behaviours"][
+        FIXTURE_0069["behaviour_heads"]["0069"]]
+    prev = verify.EXPECTED_HEADS[verify.EXPECTED_HEADS.index("0069") - 1]
+    before, d = snapshot.canonical(after_fields(prev)), verify.HEAD_DELTAS["0069"]
+    n = "payment_monitor_alert"
+    assert set(d["functions"]) == set(d["pins"]) == {n} and d["fn_acls"] == d["table_acls"] == {}
+    assert d["functions"][n] == verify.HEAD_DELTAS["0054"]["functions"][n]  # same signature and settings
+    assert snap["pins"][n] == d["pins"][n] != before["pins"][n]
+    assert {**snap, "pins": {**snap["pins"], n: before["pins"][n]}} == before  # nothing else moved
+    assert found(at("0069"), "0069") == []
+
+
 @pytest.mark.parametrize("role", ("hyperchat_app", "hyperchat_worker"))
 def test_a_runtime_delete_on_donations_is_flagged_from_0059_only(role):
     """The donations write rule follows the head's ACL: DELETE was a writer's right through 0058, never from 0059."""
@@ -1246,12 +1267,12 @@ FIXTURE_0070 = json.loads((Path(__file__).with_name("verify_head_snapshot_0070.j
 
 
 def test_0070_agency_termination_moves_no_payment_expectation():
-    """Head 0070 (Partner Program termination and agency closure): no payment object; its expectations are 0068's
+    """Head 0070 (Partner Program termination and agency closure): no payment object; its expectations are 0069's
     exactly; pinned by its fixture."""
     snap = snapshot.canonical(after_fields("0070"))
     assert list(FIXTURE_0070["heads"]) == ["0070"] and snapshot.digest(snap) == FIXTURE_0070["heads"]["0070"]
     assert snap == FIXTURE_0070["snapshots"][FIXTURE_0070["heads"]["0070"]]
     assert snapshot.behaviour(i10_problems, snap, "0070") == FIXTURE_0070["behaviours"][
         FIXTURE_0070["behaviour_heads"]["0070"]]
-    assert snap == snapshot.canonical(after_fields("0068"))
+    assert snap == snapshot.canonical(after_fields("0069"))
     assert found(at("0070"), "0070") == []

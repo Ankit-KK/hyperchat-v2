@@ -2,7 +2,7 @@
 OD-P5 (no invoice exists yet); suspension accrual is OD-P4 and untouched.
 
 Revision ID: 0070
-Revises: 0068  (TODO(coordinator): 0069 once the Stripe I1 monitor fix exists; rebase then)
+Revises: 0069 (the F8 monitor fix; 0068 is the rates store it extends)
 
 * agency_affiliations gains the state 'terminated' with terminated_at, terminated_by (an admin), termination_cause and
   an optional note. The cause is a closed set: creator_request | agency_request | admin_decision (ordinary ends),
@@ -37,7 +37,7 @@ import pathlib
 from alembic import op
 
 revision = "0070"
-down_revision = "0068"  # TODO(coordinator): "0069" once the Stripe I1 monitor fix exists
+down_revision = "0069"
 branch_labels = None
 depends_on = None
 

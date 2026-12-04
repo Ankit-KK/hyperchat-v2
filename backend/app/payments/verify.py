@@ -1676,6 +1676,15 @@ HEAD_DELTAS = {
                              "TRIGGER_RELS; an UPDATE-refusing trigger), the rate set / lookup / platform-share "
                              "functions (not pinned), the step-up action CHECK widened; stores a negotiated rate "
                              "only, nothing accrues or posts"),
+    "0069": _delta(
+        "F8, monitor half (T-GP-12; owner go 2026-12-04): payment_monitor_alert is re-created (CREATE OR REPLACE, new "
+        "pin) from 0054's body with one condition changed: a capture is suppressed only when it IS the success "
+        "payment of a donation (provider_payment_id), never because its order is paid, so a second, different capture "
+        "on a paid order is alerted. Signature, owner, search path and ACL (hyperchat_paymonitor only) unchanged.",
+        functions={"payment_monitor_alert": _fn("p_order_id text, p_payment_id text, p_account text", "uuid",
+                                                "plpgsql", _SPT_ONLY)},
+        pins={"payment_monitor_alert": "d205213f42a1c7a448805b473a3f8e41"},  # md5(prosrc) of the rendered body
+    ),
     "0070": no_payment_delta("Partner Program: partnership termination and agency closure (agency_affiliations "
                              "state 'terminated' and its columns, agency_status_events, the terminate / close "
                              "definers, finality triggers on agency_affiliations and agencies and a session-insert "
