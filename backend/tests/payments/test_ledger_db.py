@@ -18,9 +18,11 @@ import pytest
 
 from app.ledger import check
 from app.payments.figures import REVERSAL_JOIN, REVERSED_INR
-from tests.integration import DOMAIN, db, fixture_db, make_donation, make_user, moderate, requires_db, target
+from tests.integration import (DOMAIN, db, fixture_db, make_donation, make_user, moderate, requires_db,
+                               set_accounting, target)
 from tests.onboarding.conftest import set_enforcement
-from tests.payments.test_accounting_db import _apply, _creator, _evidence, _paid, _ref
+from tests.payments.test_accounting_db import _apply, _creator, _evidence, _paid, _ref, _settle
+from tests.payments.test_activation_db import _revert, _run
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 LEDGER = "hyperchat_ledger"
@@ -39,7 +41,13 @@ FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_
              "public.ledger_rule_tds(bigint, integer)": set(),
              "public.ledger_entries_append_only()": set(),
              "public.ledger_creator_rates_guard()": set(),
-             "public.ledger_creator_rate_set(uuid, integer, timestamp with time zone, text, uuid)": {"hyperchat_app"}}
+             "public.ledger_creator_rate_set(uuid, integer, timestamp with time zone, text, uuid)": {"hyperchat_app"},
+             # 0072 (L2): the commission reversal seam and the refusing seams, owner-only
+             "public.ledger_reversal_state(uuid)": set(),
+             "public.ledger_holdback_apply(uuid, bigint)": set(),
+             "public.ledger_carry_forward(uuid, bigint)": set(),
+             "public.ledger_adjustment_post(uuid, bigint, text)": set(),
+             "public.ledger_settlement_record(uuid, text)": set()}
 
 
 # ── fixtures ────────────────────────────────────────────────────────────────────
@@ -495,6 +503,120 @@ def test_a_held_donation_posts_nothing_new_until_resolved():
     _assert_mirrors_pay15(did)
 
 
+def _pending() -> dict:
+    with as_role(LEDGER) as conn:
+        return conn.execute("SELECT public.ledger_post_pending(1000)").fetchone()[0]
+
+
+def test_pay15s_revert_is_mirrored_back_to_zero_by_the_batch_poster():
+    """payment_accounting_revert (0034, frozen, an operator run) sets PAY-15's reversal back to 0: the ledger posts the
+    negative step, so every component's cumulative reversal returns to 0 and never goes below it."""
+    did, pid = _paid(_creator())
+    refs = []
+    _refund(did, pid, 4000, refs)
+    _post(did)
+    _assert_mirrors_pay15(did)
+    set_accounting("frozen")
+    assert _revert(did, _run("revert", did)) == "reverted"
+    _pending()
+    assert _post(did) == "unchanged"
+    _assert_mirrors_pay15(did)
+    gross_steps = [(r[2], r[5]) for r in _entries(did) if r[0] == "component_reversal" and r[1] == "gross"]
+    assert gross_steps == [(4000, 4000), (-4000, 0)]
+    assert all(v == (0, 0) for (k, _), v in _sums(did).items() if k == "component_reversal")
+    assert _check()["ok"]
+
+
+def test_a_revert_of_a_held_lost_dispute_posts_only_the_return_to_zero():
+    """Refunds-only (dispute_mode hold): a refund is mirrored, a lost dispute is held (H-DISPUTE-MODE, nothing new
+    posted), then the operator reverts: the hold clears with PAY-15's reversal at 0, and the ledger follows."""
+    set_accounting("active", "hold")
+    did, pid = _paid(_creator())
+    _evidence(did, pid, "refund", _ref("refund"), "processed", 4000)
+    assert _settle(did) == "evaluation" and _post(did) == "recognized_reversed"
+    _evidence(did, pid, "dispute", _ref("dispute"), "lost", 10000, deducted=6000)
+    assert _settle(did) == "hold" and _post(did) == "held"
+    assert [r[2] for r in _entries(did) if r[:2] == ("component_reversal", "gross")] == [4000]
+    set_accounting("frozen")
+    assert _revert(did, _run("revert", did)) == "reverted"
+    assert _post(did) == "reversed"
+    _assert_mirrors_pay15(did)
+    assert [r[2] for r in _entries(did) if r[:2] == ("component_reversal", "gross")] == [4000, -4000]
+    assert _check()["ok"]
+
+
+# ── L2 seams (0072): the commission reversal seam and the open decisions' refusing seams ──
+
+STATE = "SELECT * FROM public.ledger_reversal_state(%s)"
+
+
+def test_the_reversal_state_seam_returns_what_the_ledger_mirrored_not_pay15():
+    did, pid = _paid(_creator())
+    with fixture_db() as conn:
+        assert conn.execute(STATE, (did,)).fetchone() is None  # not recognized: no row
+    _post(did)
+    refs = []
+    _refund(did, pid, 2500, refs)
+    with fixture_db() as conn:
+        assert conn.execute(STATE, (did,)).fetchone()[:5] == (0, 10000, 10000, 0, 0)  # PAY-15 moved, not yet posted
+    _post(did)
+    s, source = _sums(did), max(r[4] for r in _entries(did))
+    with fixture_db() as conn:
+        row = conn.execute(STATE, (did,)).fetchone()
+    assert source > 0 and row == (source, *s[("gross_recognized", "gross")], *s[("component_reversal", "gross")],
+                                  *s[("platform_allocation", "platform")], *s[("component_reversal", "platform")])
+
+
+def test_commission_rows_never_move_the_reversal_state():
+    """0073's sibling poster writes commission rows into ledger_entries: an accrual (source 0) and, later, commission
+    reversals keyed on a PAY-15 event. Neither may move any output of the seam (coordinator 2026-12-04)."""
+    did, pid = _paid(_creator())
+    _post(did)
+    _refund(did, pid, 2500, [])
+    _post(did)
+    with fixture_db() as conn:
+        before = conn.execute(STATE, (did,)).fetchone()
+        for kind, minor, source in (("agency_commission_accrued", 500, 0),
+                                    ("component_reversal", 125, before[0] + 10**9)):  # newer than any share row
+            conn.execute(
+                "INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
+                "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, "
+                "reversed_target_minor, agreement_id, rate_bp, rule_digest) SELECT donation_id, streamer_id, %s, "
+                "'commission', currency, %s, %s, provider, account, provider_payment_id, %s, %s, gen_random_uuid(), "
+                "500, rule_digest FROM public.ledger_entries WHERE donation_id = %s AND entry_kind = "
+                "'gross_recognized'", (kind, minor, minor, source, 2500 if source else None, did))
+        assert conn.execute(STATE, (did,)).fetchone() == before
+
+
+def test_the_reversal_state_seam_holds_the_posters_lock_until_its_transaction_ends():
+    """A commission posting that read the seam writes before the poster can post anything for the donation."""
+    did, _ = _paid(_creator())
+    with fixture_db() as seam, seam.transaction():
+        seam.execute(STATE, (did,))
+        with as_role(LEDGER) as poster:
+            poster.execute("SET lock_timeout = '300ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                poster.execute(POST, (did,))
+    assert _post(did) == "recognized"
+
+
+@pytest.mark.parametrize("sql, on, decision", [
+    ("SELECT public.ledger_holdback_apply(%s, 100)", "donation", "OD-L2"),
+    ("SELECT public.ledger_carry_forward(%s, 100)", "creator", "OD-L3"),
+    ("SELECT public.ledger_adjustment_post(%s, 100, 'a test adjustment')", "creator", "L-ADJ-1"),
+    ("SELECT public.ledger_settlement_record(%s, 'setl_TEST')", "donation", "G2"),
+])
+def test_the_open_decisions_seams_refuse_the_owner_too_and_write_nothing(sql, on, decision):
+    sid = _creator()
+    did, _ = _paid(sid)
+    _post(did)
+    before = _entries(did)
+    with fixture_db() as conn:
+        with pytest.raises(psycopg.errors.FeatureNotSupported, match=decision):
+            conn.execute(sql, (did if on == "donation" else sid,))
+    assert _entries(did) == before
+
+
 def test_a_hold_survives_moderation_moving_the_frozen_credit():
     """PAY-15's worked example C: a refund applied, then held, then the creator rejects and re-approves the donation.
     The credit writer's own rows (0031) carry the frozen reversal with no hold columns; the poster must still see the
@@ -715,3 +837,31 @@ def test_posters_racing_settles_converge_exactly_once():
     _post(did)
     _assert_mirrors_pay15(did)
     assert _check()["ok"]
+
+
+# ── the Supabase (V1) shadow comparison's V2 read (app.ledger.shadow) ─────────────
+
+def test_the_shadow_comparison_reads_the_ledger_net_of_reversals_as_the_read_only_role():
+    """V2_ROWS on a real ledger: a 99.99 donation refunded to 66.66 is gross 6666 and creator 5933 (the rule on what
+    remains), on its creator and account, read by hyperchat_readonly; a V1 row with those figures is an exact match."""
+    from app.ledger import shadow
+    sid = _creator()
+    did, pid = _paid_in(sid, "99.99", "99.99", "INR")
+    assert _post(did) == "recognized"
+    _refund(did, pid, 3333, [])
+    _post(did)
+    with fixture_db() as conn:
+        slug = conn.execute("SELECT streamer_slug FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0]
+    v1 = {"creators": [{"id": "c1", "slug": slug, "platform_fee": "11"}],
+          "transactions": [{"id": "t1", "creator_id": "c1", "razorpay_payment_id": pid, "razorpay_account": "A",
+                            "currency": "INR", "amount": "66.66", "net_amount": "59.33", "amount_inr": "66.66",
+                            "net_amount_inr": "59.33", "platform_fee": "11", "status": "pending",
+                            "refunded_amount": "0.00"}],
+          "payouts": [], "payout_payments": [], "payout_deductions": [], "currency_rates": []}
+    with db("hyperchat_readonly") as conn:
+        report = shadow.run(conn, v1, {"A": "primary"})
+    (period,) = [p for p in report["periods"] if p["creator"] == slug and p["period"] == "unpaid"]
+    (row,) = period["donations"]
+    assert (period["class"], row["donation"], row["v2"]) == (
+        "exact_match", did, {"gross": 6666, "gross_inr": 6666, "creator": 5933, "creator_inr": 5933})
+    assert len(report["digest"]) == 64

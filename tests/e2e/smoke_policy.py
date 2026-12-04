@@ -19,7 +19,9 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                "0038", "0039", "0040", "0041", "0042", "0043", "0044", "0045", "0046", "0047", "0048", "0049", "0050",
                "0051", "0052", "0053", "0054", "0055", "0056", "0057", "0058", "0059", "0060",
                "0061", "0062", "0063", "0064", "0065", "0066",
-               "0067", "0068", "0069", "0070", "0073")  # ledger L1, agency rates, F8, termination, accrual
+               "0067", "0068", "0069", "0070",
+               "0071", "0072", "0073")  # ledger L1, agency rates, F8 monitor, termination, Stripe reversals A, ledger L2,
+               # commission accrual
 # 0018 D6, 0019 D13, 0020-0023 KYC PR1-PR4, 0024 admin auth boundary, 0025-0028 admin step-up (S1-S3, A5),
 # 0029 payment integrity evidence (C1), 0030 donation history guard (D16), 0036 creator pricing limits (PAY-14),
 # 0037 SEC-A step-up anchors + NV-3 applicant address, 0038 onboarding invite guard exception (PDP v1.1),
@@ -44,6 +46,7 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
 # 0060 recovery writes its realtime and job follow-ups through 0054's checked writers,
 # 0065 the exchange-rate writer under its own role (hyperchat_rates), bounded against a 7-day reference,
 # 0069 the captured-payment monitor alerts a second capture on a paid order (F8, monitor half)
+# 0071 Stripe reversals stage A: Stripe refund / dispute evidence, refunds-only accounting
 PRODUCTION_DATABASES = ("hyperchat", "hyperchat_restore_test")
 PRODUCTION_HOSTS = ("api.hyperchat.space", "hyperchat.space")
 PRODUCTION_SOCKETS = ("/run/hyperchat-prod-api.sock",)  # the production API's only listener (NV5-2)

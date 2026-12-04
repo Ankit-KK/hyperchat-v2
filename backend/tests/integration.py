@@ -278,15 +278,22 @@ def drop_synthetic_payment_evidence() -> None:
         if name in NEVER_TOUCH or name == "hyperchat_dev":
             raise RuntimeError(f"synthetic payment evidence exists in {name}: the evidence guards are only ever lifted "
                                "on a scratch database")
+        # Stripe reversals stage A: pending Stripe evidence (append-only, RESTRICT on the webhook events); absent below
+        pending = owner.execute("SELECT to_regclass('public.payment_integrity_pending')").fetchone()[0] is not None
+        guards = EVIDENCE_GUARDS + ((("payment_integrity_pending", "payment_integrity_pending_guard"),)
+                                    if pending else ())
         with owner.transaction():
-            for table, guard in EVIDENCE_GUARDS:
+            for table, guard in guards:
                 owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {guard}")
+            if pending:
+                owner.execute(f"DELETE FROM public.payment_integrity_pending WHERE webhook_event_id IN "
+                              f"{synthetic_events}", params)
             owner.execute(f"DELETE FROM public.payment_recovery_events WHERE donation_id IN {SYNTHETIC_DONATIONS} "
                           "OR order_id LIKE %(slug)s", params)  # 0053's audit (RESTRICT on donations)
             owner.execute(f"DELETE FROM public.payment_integrity_events WHERE webhook_event_id IN {synthetic_events} "
                           f"OR donation_id IN {SYNTHETIC_DONATIONS}", params)
             owner.execute(f"DELETE FROM public.payment_webhook_events WHERE id IN {synthetic_events}", params)
-            for table, guard in EVIDENCE_GUARDS:
+            for table, guard in guards:
                 owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {guard}")
 
 

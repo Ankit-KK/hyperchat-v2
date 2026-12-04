@@ -30,10 +30,12 @@ import psycopg
 from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 
-from app.payments import accounting, figures
+from app.payments import accounting, figures, stripe_integrity
 from app.public.pricing import EXCHANGE_RATES_TO_INR
 
-VERIFIER_VERSION = "6a-2.16"  # 6a-2.16: each finding carries its severity and rank; REF_FORMAT ends at \Z
+# 6a-3.0: the current-state replica ranks Stripe evidence by Stripe's lattice (Stripe reversals stage A)
+# 6a-2.16: each finding carries its severity and rank; REF_FORMAT ends at \Z
+VERIFIER_VERSION = "6a-3.0"
 EXPECTED_HEAD = "0034"  # the base the I10 pins below describe; EXPECTED_HEADS is derived from HEAD_DELTAS
 MIN_SERVER = 150000
 READONLY_ROLE = "hyperchat_readonly"
@@ -215,7 +217,11 @@ CURRENT = """SELECT kind, provider_ref, provider_payment_id, donation_id::text A
 EVIDENCE = ("SELECT donation_id::text AS donation_id, provider_ref, kind, recorded_at "
             "FROM public.payment_integrity_events WHERE donation_id IS NOT NULL")
 # revision 7: every evidence event, attributed or not (I12-H raw counts and eligibility, I16, I17)
-ALL_EVENTS = ("SELECT e.id::text AS id, e.kind, e.provider_ref, e.provider_payment_id, "
+# Stripe reversals stage A: the provider and Stripe's raw status, read through to_jsonb so the same statement runs on
+# every registered head (before stage A the columns do not exist: every row is Razorpay's)
+_PROVIDER = ("coalesce(to_jsonb(e) ->> 'provider', 'razorpay') AS provider, "
+             "to_jsonb(e) ->> 'provider_status' AS provider_status, ")
+ALL_EVENTS = ("SELECT e.id::text AS id, e.kind, e.provider_ref, e.provider_payment_id, " + _PROVIDER +
               "e.donation_id::text AS donation_id, "
               "e.account, e.match_type, e.phase, e.status, e.amount_paise, e.currency, e.amount_deducted_paise, "
               "e.payment_amount_refunded_paise AS snapshot, e.provider_event_at, e.received_at, e.recorded_at "
@@ -229,14 +235,31 @@ RUNS = "SELECT id, command, scope, created_at FROM public.payment_accounting_run
 
 # the current-state ranking of migration 0029's view, at an evidence cut (recorded_at <= cut), for one donation's
 # references. At cut = 'infinity' it must equal the view itself (checked: view_replica_mismatch).
+_STRIPE_KNOWN_REFUND = "('pending', 'requires_action', 'succeeded', 'failed', 'canceled')"
+_STRIPE_KNOWN_DISPUTE = ("('warning_needs_response', 'warning_under_review', 'warning_closed', 'prevented', "
+                         "'needs_response', 'under_review', 'won', 'lost', 'appeal_needs_response', "
+                         "'appeal_under_review')")
 _RANKED = """WITH ranked AS (
-        SELECT e.*,
-               CASE e.phase WHEN 'arbitration' THEN 3 WHEN 'pre_arbitration' THEN 2 WHEN 'chargeback' THEN 1
-                            ELSE 0 END AS phase_rank,
-               CASE e.status WHEN 'open' THEN 0 WHEN 'pending' THEN 0
-                             WHEN 'under_review' THEN 1 WHEN 'action_required' THEN 1 WHEN 'failed' THEN 1
-                             ELSE 2 END AS status_rank
+        SELECT e.*, x.pv,
+               CASE WHEN x.pv = 'stripe' AND NOT coalesce((e.kind = 'refund' AND x.pst IN """ + _STRIPE_KNOWN_REFUND + """)
+                                                 OR (e.kind = 'dispute' AND x.pst IN """ + _STRIPE_KNOWN_DISPUTE + """),
+                                                 false) THEN 4
+                    WHEN x.pv = 'stripe' AND e.kind = 'refund' THEN 0
+                    WHEN x.pv = 'stripe' THEN CASE WHEN e.status IN ('won', 'lost', 'closed') THEN 3
+                                                   WHEN e.phase = 'pre_arbitration' THEN 2
+                                                   WHEN e.phase = 'chargeback' THEN 1 ELSE 0 END
+                    ELSE CASE e.phase WHEN 'arbitration' THEN 3 WHEN 'pre_arbitration' THEN 2 WHEN 'chargeback' THEN 1
+                                      ELSE 0 END END AS phase_rank,
+               CASE WHEN x.pv = 'stripe' AND e.kind = 'refund' THEN
+                        CASE e.status WHEN 'pending' THEN 0 WHEN 'processed' THEN 1 ELSE 2 END
+                    WHEN x.pv = 'stripe' THEN
+                        CASE e.status WHEN 'action_required' THEN 0 WHEN 'under_review' THEN 1 ELSE 2 END
+                    ELSE CASE e.status WHEN 'open' THEN 0 WHEN 'pending' THEN 0
+                                       WHEN 'under_review' THEN 1 WHEN 'action_required' THEN 1 WHEN 'failed' THEN 1
+                                       ELSE 2 END END AS status_rank
         FROM public.payment_integrity_events e
+        CROSS JOIN LATERAL (SELECT coalesce(to_jsonb(e) ->> 'provider', 'razorpay') AS pv,
+                                   to_jsonb(e) ->> 'provider_status' AS pst) x
         WHERE e.recorded_at <= %(cut)s
           AND e.provider_ref IN (SELECT x.provider_ref FROM public.payment_integrity_events x
                                  WHERE x.donation_id = %(d)s::uuid)
@@ -244,7 +267,12 @@ _RANKED = """WITH ranked AS (
         SELECT r.*,
                row_number() OVER (PARTITION BY provider_ref ORDER BY phase_rank DESC, status_rank DESC,
                                   provider_event_at DESC NULLS LAST, received_at DESC, recorded_at DESC, id DESC) AS n,
-               min(status) OVER same_rank <> max(status) OVER same_rank AS conflicting
+               (min(status) OVER same_rank <> max(status) OVER same_rank
+                OR (pv = 'stripe' AND (phase_rank = 4
+                    OR min(coalesce(amount_paise, -1)) OVER same_rank <> max(coalesce(amount_paise, -1)) OVER same_rank
+                    OR min(coalesce(currency, '')) OVER same_rank <> max(coalesce(currency, '')) OVER same_rank
+                    OR min(coalesce(amount_deducted_paise, -1)) OVER same_rank
+                       <> max(coalesce(amount_deducted_paise, -1)) OVER same_rank))) AS conflicting
         FROM ranked r
         WINDOW same_rank AS (PARTITION BY provider_ref, phase_rank, status_rank)
     ), cut_rows AS (
@@ -258,7 +286,7 @@ CUT_ROWS = _RANKED + " SELECT * FROM cut_rows ORDER BY provider_ref"
 # bound a case is uncertain, never exact and never forged.
 ENUMERATION_BOUND = 4096
 MAX_REF_EVENTS = 12  # 2^12 subsets per ref
-REF_EVENTS = ("SELECT e.id::text AS id, e.kind, e.provider_ref, e.provider_payment_id, "
+REF_EVENTS = ("SELECT e.id::text AS id, e.kind, e.provider_ref, e.provider_payment_id, " + _PROVIDER +
               "e.donation_id::text AS donation_id, e.match_type, e.phase, e.status, e.amount_paise, e.currency, "
               "e.amount_deducted_paise, e.provider_event_at, e.received_at, e.recorded_at "
               "FROM public.payment_integrity_events e WHERE e.provider_ref IN "
@@ -284,10 +312,43 @@ def _status_rank(status) -> int:
     return 0 if status in ("open", "pending") else 1 if status in ("under_review", "action_required", "failed") else 2
 
 
+STRIPE_KNOWN = {"refund": frozenset(stripe_integrity.REFUND_STATUS), "dispute": frozenset(stripe_integrity.DISPUTE_STATUS)}
+
+
+def _ranks(e) -> tuple:
+    """(phase rank, status rank) of one evidence event, as the view ranks it: 0029's for Razorpay; Stripe's lattice
+    (stage A) for Stripe, an unknown Stripe status above everything (and conflicting: _stripe_conflict)."""
+    if e.get("provider", "razorpay") != "stripe":
+        return PHASE_RANK.get(e["phase"], 0), _status_rank(e["status"])
+    kind, status = e["kind"], e["status"]
+    if e.get("provider_status") not in STRIPE_KNOWN.get(kind, ()):
+        phase = 4
+    elif kind == "refund":
+        phase = 0
+    else:
+        phase = 3 if status in ("won", "lost", "closed") else 2 if e["phase"] == "pre_arbitration" \
+            else 1 if e["phase"] == "chargeback" else 0
+    if kind == "refund":
+        return phase, {"pending": 0, "processed": 1}.get(status, 2)
+    return phase, {"action_required": 0, "under_review": 1}.get(status, 2)
+
+
 def _rank_key(e) -> tuple:
-    """0029's ranking: phase, status, provider_event_at DESC NULLS LAST, received_at, recorded_at, id (max wins)."""
-    return (PHASE_RANK.get(e["phase"], 0), _status_rank(e["status"]), e["provider_event_at"] is not None,
-            e["provider_event_at"], e["received_at"], e["recorded_at"], e["id"])
+    """The view's ranking: phase, status, provider_event_at DESC NULLS LAST, received_at, recorded_at, id (max wins)."""
+    return (*_ranks(e), e["provider_event_at"] is not None, e["provider_event_at"], e["received_at"],
+            e["recorded_at"], e["id"])
+
+
+def _conflicting(group) -> bool:
+    """The view's `conflicting` over one reference's top-ranked events (0029: two statuses; a Stripe reference also
+    an unknown status or a disagreement on amount, currency or deduction)."""
+    group = list(group)
+    if len({e["status"] for e in group}) > 1:
+        return True
+    if not any(e.get("provider", "razorpay") == "stripe" for e in group):
+        return False
+    return (_ranks(group[0])[0] == 4 or any(len({e[f] for e in group}) > 1
+                                           for f in ("amount_paise", "currency", "amount_deducted_paise")))
 
 
 def ref_states(events, did, each=iter, limit: int | None = None) -> list | None:
@@ -305,8 +366,8 @@ def ref_states(events, did, each=iter, limit: int | None = None) -> list | None:
             if w["donation_id"] != did:  # the view shows only this donation's rows
                 continue
             top = _rank_key(w)[:2]
-            group = {e["status"] for e in each(subset) if _rank_key(e)[:2] == top}
-            row = {**{f: w[f] for f in ROW_FIELDS}, "conflicting": len(group) > 1}
+            group = [e for e in each(subset) if _rank_key(e)[:2] == top]
+            row = {**{f: w[f] for f in ROW_FIELDS}, "conflicting": _conflicting(group)}
             out.setdefault(tuple(sorted(row.items(), key=lambda kv: kv[0])), row)
             if limit is not None and len(out) > limit:
                 return [r for r in each(out.values())]  # provably over the bound: the rest is not needed
@@ -823,6 +884,15 @@ def refused_report(reason: str, scope: dict | None = None) -> dict:
 
 # ── revision 7 §3.2 / §4.2: closed finding variants and the write-blocker predicate ──────────────────────────────────
 REF_FORMAT = re.compile(r"^(disp|rfnd)_[A-Za-z0-9]{1,40}\Z")  # 0029's provider_ref CHECK; \Z refuses a trailing "\n"
+# Stripe reversals stage A: Stripe's provider_ref CHECK (permissive: a prefix plus a generous charset, sandbox gate S-1)
+STRIPE_REF_FORMAT = re.compile(r"^(re|pyr|du|dp)_[A-Za-z0-9_]{1,250}\Z")
+
+
+def ref_format_ok(r) -> bool:
+    """A well-formed evidence reference of either provider (the evidence CHECKs admit nothing else)."""
+    return isinstance(r, str) and bool(REF_FORMAT.match(r) or STRIPE_REF_FORMAT.match(r))
+
+
 PRODUCER_CURRENCIES = frozenset(EXCHANGE_RATES_TO_INR)        # integrity._refund_snapshot's two-decimal set
 UNIT_STATUSES = frozenset({"comparable", "currency_unknown", "unsupported_currency", "currency_mismatch"})
 VARIANT_CLASSES = frozenset({"historical_ambiguous", "evidence_attribution", "refund_snapshot_mismatch"})
@@ -865,7 +935,7 @@ def _ids(lo, hi=None):
                                              and all(isinstance(x, str) and _uuid(x) == x for x in each(v))))
 
 
-_REF = lambda v: isinstance(v, str) and bool(REF_FORMAT.match(v))  # noqa: E731
+_REF = ref_format_ok
 _TEXT = lambda v: isinstance(v, str) and v != ""  # noqa: E731
 _UUID1 = lambda v: isinstance(v, str) and _uuid(v) == v  # noqa: E731
 _TS = lambda v: isinstance(v, datetime)  # noqa: E731
@@ -1690,6 +1760,45 @@ HEAD_DELTAS = {
                              "definers, finality triggers on agency_affiliations and agencies and a session-insert "
                              "guard on agency_sessions (none TRIGGER_RELS, not pinned), agency_commission_rate_at ends "
                              "at termination, the step-up action CHECK widened); nothing accrues or posts"),
+    "0071": _delta(
+        "Stripe reversals stage A (owner 2026-12-02, narrowed 2026-12-04; migration 0071): Stripe refund and "
+        "dispute evidence in payment_integrity_events (provider-conditional CHECKs, outside I10's scope), the new "
+        "IMMUTABLE stripe_integrity_parse (EXECUTE nobody), stripe_webhook_receive re-created with the refund / "
+        "dispute branch and pending-evidence adoption, donation_accounting_core re-created (a Stripe donation is "
+        "refunds-only; owner-operation totals events through realtime_emit, T04 F-3) and payment_accounting_revert "
+        "re-created (realtime_emit). Signatures, owners, search paths and ACLs unchanged. payment_integrity_current "
+        "ranks Stripe rows by Stripe's lattice (the verifier's replica follows: _RANKED, _rank_key, ref_states). The "
+        "new payment_integrity_pending (owner, append-only, readonly SELECT) holds no money and is outside I10's scope.",
+        functions={"stripe_integrity_parse": _fn("p_raw bytea", "jsonb", "plpgsql", _SPT_ONLY, volatile="i")},
+        pins={"stripe_integrity_parse": "b99b9e73e317ef8babf1c9cd7eaf63ae",  # md5(prosrc) of the rendered bodies
+              "stripe_webhook_receive": "f31ffb7308f58bf26cffe9cc1c652bfc",
+              "donation_accounting_core": "344c080272fd6ffda754413dcfc4579a",
+              "payment_accounting_revert": "3ba0ab91f3b912b742a1fc88ec0d6b5a"},
+        fn_acls={"stripe_integrity_parse": frozenset()},
+    ),
+    "0072": _delta(
+        "shared ledger L2 (coordinator 2026-12-04): functions only, owner-only, no grant, nothing of PAY-15 or 0067 "
+        "replaced. ledger_reversal_state is the commission reversal seam (it takes the ledger poster's advisory lock "
+        "and reads only the donation-share rows of ledger_entries); ledger_holdback_apply (OD-L2), "
+        "ledger_carry_forward (OD-L3), ledger_adjustment_post (L-ADJ-1) and ledger_settlement_record (G2) refuse "
+        "every call (open owner decisions and gates) and write nothing.",
+        functions={"ledger_reversal_state": _fn("p_donation uuid", "record", "plpgsql", _SPT_ONLY),  # RETURNS TABLE
+                   "ledger_holdback_apply": _fn("p_donation uuid, p_amount_minor bigint", "void", "plpgsql",
+                                                _SPT_ONLY),
+                   "ledger_carry_forward": _fn("p_streamer uuid, p_shortfall_minor bigint", "void", "plpgsql",
+                                               _SPT_ONLY),
+                   "ledger_adjustment_post": _fn("p_streamer uuid, p_amount_minor bigint, p_reason text", "void",
+                                                 "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_record": _fn("p_donation uuid, p_settlement_ref text", "void", "plpgsql",
+                                                   _SPT_ONLY)},
+        pins={"ledger_reversal_state": "3060bfb773e93a2eaf68464675db55db",  # md5(prosrc), read on PG17
+              "ledger_holdback_apply": "cdafa8b677f907cace378198a1e29081",
+              "ledger_carry_forward": "f0660f00735cbe371e692b8f8f05ca1d",
+              "ledger_adjustment_post": "ea7b8b5ee30e534778e0bbb64736aa3a",
+              "ledger_settlement_record": "90bc8ab452def5d3135b7df7c83a6948"},
+        fn_acls={n: frozenset() for n in ("ledger_reversal_state", "ledger_holdback_apply", "ledger_carry_forward",
+                                          "ledger_adjustment_post", "ledger_settlement_record")},
+    ),
     "0073": _delta(
         "Partner Program commission accrual (coordinator go 2026-12-04; shadow, fail-closed): two sibling poster "
         "definers (EXECUTE hyperchat_ledger only, the 0067 poster's advisory lock key, no PAY-15 lock) that write one "
@@ -1699,7 +1808,7 @@ HEAD_DELTAS = {
         "verifier reads none of its rows (data False).",
         functions={"agency_commission_post": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
                    "agency_commission_post_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
-        pins={"agency_commission_post": "20a612873caa16c870752bfc97f007a4",  # md5(prosrc)
+        pins={"agency_commission_post": "a23d63a524eec4b1a8ff75a83956d4a3",  # md5(prosrc)
               "agency_commission_post_pending": "9595d4f6b87bd45c0abb176f6398bfbb"},
         triggers={("agency_commission_accruals", "agency_commission_accruals_append_only"):
                   ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
@@ -2904,7 +3013,7 @@ class Verifier:
                 out.append("null_ref")
             elif len(set(each(refs))) != len(refs):
                 out.append("duplicate_ref")
-            elif not all(isinstance(r, str) and REF_FORMAT.match(r) for r in each(refs)):
+            elif not all(ref_format_ok(r) for r in each(refs)):
                 out.append("ref_format")
         if cause in ("evaluation", "resolved"):
             if not clear:
