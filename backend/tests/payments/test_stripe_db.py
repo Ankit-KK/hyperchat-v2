@@ -22,14 +22,20 @@ from app.cli import connection_factory
 from app.core.config import Settings
 from app.payments.service import GATEWAY_UNAVAILABLE
 from app.payments.stripe import Session, StaticCountry
+from app.soundboard.library import HypersoundLibrary
+from app.storage.memory import InMemoryObjectStore
 from tests.integration import (
     ORIGIN,
+    DOMAIN,
     STRIPE_TEST_EVENT_PREFIX,
+    accept_soundboard_terms,
     db,
     fixture_db,
     make_donation,
     make_streamer,
+    make_user,
     requires_db,
+    update_streamer,
     webhook_complete,
 )
 
@@ -371,3 +377,28 @@ def test_the_razorpay_monitor_never_looks_up_a_stripe_order(stripe):
         rows = conn.execute(PENDING, {"threshold": 60, "lookback": 86400, "limit": 10000,
                                       "accounts": list(RAZORPAY_ACCOUNTS)}).fetchall()
     assert session not in {o for o, _ in rows}
+
+
+def test_stripe_checkout_refuses_a_sound_hidden_on_a_usable_board(stripe):
+    """The same board rule as Razorpay: refused before a session or a donation exists."""
+    sid = make_streamer("authtest-st-board", user_id=make_user("board-st" + DOMAIN))
+    update_streamer(sid, soundboard_enabled=True)
+    accept_soundboard_terms(sid)
+    key, store = "hypersounds/authtest-st-board.mp3", InMemoryObjectStore()
+    store.seed_library(key)
+    stripe.app_state.payments.store, stripe.app_state.payments.library = store, HypersoundLibrary(store)
+    with db() as conn:
+        platform = conn.execute(
+            "INSERT INTO public.platform_soundboard_slots (display_name, audio_key, audio_url, audio_duration_s, "
+            "image_key, image_url, image_type, default_order_index) VALUES ('Board', %s, %s, 1, %s, %s, 'png', 43) "
+            "RETURNING id::text", (key, store.public_url(key), "authtest-st-img", "https://cdn.example.test/b.png")
+        ).fetchone()[0]
+        conn.execute("INSERT INTO public.streamer_soundboard_slots (streamer_slug, platform_slot_id, source, "
+                     "is_visible) VALUES ('authtest-st-board', %s, 'platform', false)", (platform,))
+    r = stripe.post(f"{P}/authtest-st-board/donations", headers=ORIGIN, json={
+        "name": "Ravi", "amount": 100, "gateway": "stripe",
+        "hypersound_url": store.public_url(key)})
+    assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
+    assert stripe.fake_stripe.sessions == []
+    with db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s", (sid,)).fetchone() == (0,)

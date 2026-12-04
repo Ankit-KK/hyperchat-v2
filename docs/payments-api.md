@@ -79,7 +79,7 @@ Checks, in order:
      - The object must exist (an R2 HEAD, metadata only).
      - **Voice** duration (stored at upload) must fit the voice tier for the amount.
      - **Media** needs `media_upload_enabled`; `media_type` is derived by the server from the key.
-   - **Hypersound**: must be one of the current platform library sounds, and the creator's `hypersound_enabled` must be on (403 `HyperSounds are not enabled for this creator`).
+   - **Hypersound**: must be one of the current platform library sounds, and the creator's `hypersound_enabled` must be on (403 `HyperSounds are not enabled for this creator`). When the creator's Custom Soundboard is usable (the public profile's `soundboard_enabled`), the sound must also be on their public board: a hidden sound, a library sound with no board slot, or one whose audio the creator replaced is 400 `Invalid HyperSound`, before any order or donation exists. The creator's own uploaded audio cannot be bought yet. Without a usable board the whole library is sold.
    - **AI sound effect / AI music** (migration 0047, inside the HyperSound option):
      - the creator's `ai_sfx_enabled` / `ai_music_enabled` must be on (403);
      - `ai_prompt` is sanitised like a message and must be 1-500 characters (400 `ai_prompt_required` / `ai_prompt_too_long`); it is stored in its own column, never as the message;

@@ -50,6 +50,7 @@ class FakePublicRepo:
     def __init__(self) -> None:
         base = dict(status="active", media_upload_enabled=True, media_max_file_size_mb=Decimal("10"),
                     hypersound_enabled=True, ai_sfx_enabled=True, ai_music_enabled=True,  # migration 0047
+                    soundboard_enabled=False,  # the Custom Soundboard is not usable unless a test says so
                     ai_sfx_min_amount_inr=None, ai_music_min_amount_inr=None, ai_sfx_seconds=5, ai_music_seconds=10,
                     min_text_amount_inr=None, min_tts_amount_inr=None, min_voice_amount_inr=Decimal("150"),
                     min_hypersound_amount_inr=None, media_min_amount=Decimal("100"),
@@ -61,6 +62,7 @@ class FakePublicRepo:
             "pending-c": dict(base, id="id-p", streamer_slug="pending-c", status="pending"),
         }
         self.blocks: dict[str, str] = {}
+        self.slots: tuple[list[dict], list[dict]] = ([], [])  # (platform slots, the creator's rows)
         self.kyc_state = "draft"
         self.tiers = {"id-a": [(150, 10), (300, 20)]}
         # a fetched, fresh rate row by default (id + today); tests that need the pre-first-fetch built-in set BUILT_IN
@@ -83,6 +85,9 @@ class FakePublicRepo:
 
     async def voice_tiers(self, streamer_id):
         return self.tiers.get(streamer_id, []), []
+
+    async def soundboard_slots(self, slug):
+        return self.slots
 
 
 class FakePaymentRepo:
@@ -500,6 +505,62 @@ def test_hypersound_from_the_library(client, world):
                 url.replace("https", "http")):
         r = checkout(client, amount=30, hypersound_url=bad)
         assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
+
+
+def board_world(world) -> dict:
+    """creator-a with a usable Custom Soundboard over five library sounds; one more (Loose) has no slot."""
+    url = {}
+    for name in ("Shown", "Hidden", "Replaced", "Unplaced", "Loose"):
+        world.store.seed_library(f"hypersounds/{name}.mp3")
+        url[name] = world.store.public_url(f"hypersounds/{name}.mp3")
+    url["custom"] = f"{BASE}/soundboards/creator-a/{HEX}.mp3"
+    url["override"] = f"{BASE}/soundboards/creator-a/{'c' * 32}.mp3"
+
+    def platform(i, name):
+        return {"id": f"p{i}", "display_name": name, "audio_url": url[name], "image_url": None,
+                "default_order_index": i}
+
+    def own(i, platform_slot_id, visible, audio_url=None):
+        return {"id": f"s{i}", "platform_slot_id": platform_slot_id, "is_visible": visible, "order_index": i,
+                "display_name": None, "audio_url": audio_url, "image_url": None}
+
+    world.public_repo.rows["creator-a"]["soundboard_enabled"] = True
+    # Unplaced: a platform slot the creator has no row for is still on the public board (merge's rule)
+    world.public_repo.slots = (
+        [platform(0, "Shown"), platform(1, "Hidden"), platform(2, "Replaced"), platform(3, "Unplaced")],
+        [own(0, "p0", True), own(1, "p1", False), own(2, "p2", True, url["override"]),
+         own(3, None, True, url["custom"])])
+    return url
+
+
+@pytest.mark.parametrize("name", ["Shown", "Unplaced"])
+def test_a_usable_board_sells_its_visible_library_sounds(client, world, name):
+    url = board_world(world)[name]
+    assert checkout(client, amount=30, hypersound_url=url).status_code == 201
+    assert world.repo.donations[-1]["hypersound_url"] == url
+
+
+@pytest.mark.parametrize("name", ["Hidden", "Loose", "Replaced", "override", "custom"])
+def test_a_usable_board_refuses_everything_else_before_any_order(client, world, name):
+    """Hidden, not on the board, or replaced by the creator; and (until Phase B) the creator's own audio, which OBS
+    would not play."""
+    r = checkout(client, amount=30, hypersound_url=board_world(world)[name])
+    assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
+    assert world.razorpay.calls == [] and world.repo.donations == []
+
+
+def test_without_a_usable_board_the_whole_library_is_sold(client, world):
+    url = board_world(world)
+    world.public_repo.rows["creator-a"]["soundboard_enabled"] = False  # old hidden rows do not apply
+    for name in ("Shown", "Hidden", "Loose"):
+        assert checkout(client, amount=30, hypersound_url=url[name]).status_code == 201
+
+
+def test_the_board_does_not_override_the_hypersound_switch(client, world):
+    url = board_world(world)["Shown"]
+    world.public_repo.rows["creator-a"]["hypersound_enabled"] = False
+    r = checkout(client, amount=30, hypersound_url=url)
+    assert (r.status_code, r.json()) == (403, {"error": "HyperSounds are not enabled for this creator"})
 
 
 # ── checkout: AI sound effects and music inside the HyperSound option (migration 0047) ──

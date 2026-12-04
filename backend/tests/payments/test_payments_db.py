@@ -24,6 +24,7 @@ from app.storage.memory import InMemoryObjectStore, StoredObject
 from tests.integration import (
     DOMAIN,
     ORIGIN,
+    accept_soundboard_terms,
     creator_state,
     current_database,
     db,
@@ -1075,3 +1076,37 @@ def test_concurrent_duplicate_deliveries_process_once(rz_env, env):
     assert sorted(r.json()["status"] for r in responses) == ["completed", "duplicate", "duplicate"]
     assert totals(sid) == [("Ravi", 100, 1)]
     assert [e[3] for e in events("authtest-dup-")] == ["completed"]
+
+
+# ── a usable Custom Soundboard limits what can be bought ──────────────────────
+
+def test_a_usable_board_limits_hypersounds_to_its_visible_slots(client):
+    sid = make_streamer("authtest-pay-board", user_id=make_user("board-pay" + DOMAIN))
+    update_streamer(sid, soundboard_enabled=True)
+    accept_soundboard_terms(sid)
+    key, loose = "hypersounds/authtest-board.mp3", "hypersounds/authtest-loose.mp3"
+    for k in (key, loose):
+        client.store.seed_library(k)
+    url = client.store.public_url(key)
+    with db() as conn:
+        platform = conn.execute(
+            "INSERT INTO public.platform_soundboard_slots (display_name, audio_key, audio_url, audio_duration_s, "
+            "image_key, image_url, image_type, default_order_index) VALUES ('Board', %s, %s, 1, %s, %s, 'png', 43) "
+            "RETURNING id::text", (key, url, "authtest-board-img", "https://cdn.example.test/b.png")).fetchone()[0]
+        conn.execute("INSERT INTO public.streamer_soundboard_slots (streamer_slug, platform_slot_id, source, "
+                     "is_visible) VALUES ('authtest-pay-board', %s, 'platform', false)", (platform,))
+
+    def buy(sound: str):
+        return client.post(f"{P}/authtest-pay-board/donations", headers=ORIGIN,
+                           json={"name": "Ravi", "amount": 100, "hypersound_url": sound})
+
+    for refused in (url, client.store.public_url(loose)):  # hidden, then not on the board
+        r = buy(refused)
+        assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
+    with db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s", (sid,)).fetchone() == (0,)
+        conn.execute("UPDATE public.streamer_soundboard_slots SET is_visible = true, order_index = 0 "
+                     "WHERE streamer_slug = 'authtest-pay-board'")
+    assert client.fake.calls == []
+    out = checkout(client, "authtest-pay-board", hypersound_url=url)
+    assert donation(out["order_id"])["payment_status"] == "pending"

@@ -40,7 +40,7 @@ from app.payments.razorpay import (
 from app.payments.repository import PaymentRepository
 from app.payments.stripe import ACCOUNT as STRIPE_ACCOUNT
 from app.payments.stripe import SESSION_ID, StaticCountry, StripeClient, StripeError, gateways, minor_units
-from app.public import pricing
+from app.public import pricing, soundboard
 from app.public.exchange_rates import RATE_FRESH_DAYS
 from app.public.service import PublicService, donations_unavailable
 from app.security.audit import security_event
@@ -274,8 +274,12 @@ class PaymentService:
         if kind == "hypersound":
             if not creator["hypersound_enabled"]:
                 raise ApiError(403, "HyperSounds are not enabled for this creator", "hypersound_disabled")
-            sounds = (await self.library.sounds()).sounds
-            if body.hypersound_url not in {s.audio_url for s in sounds}:
+            allowed = {s.audio_url for s in (await self.library.sounds()).sounds}
+            if creator["soundboard_enabled"]:  # usable board (as the public board): only what it shows is sold
+                platform, own = await self.public.repo.soundboard_slots(creator["streamer_slug"])
+                # intersected with the library: OBS plays nothing else (app.obs.media)
+                allowed &= {s["audio_url"] for s in soundboard.merge(platform, own)}
+            if body.hypersound_url not in allowed:
                 raise rules.bad_request(rules.ATTACHMENT_ERRORS["hypersound"], "hypersound_url_invalid")
             return {"hypersound_url": body.hypersound_url}
         if self.store is None:
