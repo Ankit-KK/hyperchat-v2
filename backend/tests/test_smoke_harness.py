@@ -635,6 +635,42 @@ def test_since_0023_the_suite_never_writes_a_creator_status_as_the_runtime_role(
         assert block.startswith("fixture_db()"), block[:40]
 
 
+def test_the_suite_posts_only_issued_realtime_names_and_untagged_ones_only_as_refusals():
+    """NV-4 / NV-4b: the server signs only per-token (-t<tag>) and per-session (-s<tag>) names, which the suite takes
+    from /obs/session and /dashboard/streamers/<slug>/realtime. An untagged name may appear only in a check that it is
+    refused (gate Z run 2: two FAILs from the stale private-<slug>-dashboard / -alerts names)."""
+    import re
+    src = SUITE.read_text(encoding="utf-8")
+    untagged = list(re.finditer(r'"channel_name": f"private-\{\w+\}-(dashboard|alerts|audio|settings|leaderboard)"',
+                                src))
+    assert {m[1] for m in untagged} == {"dashboard", "alerts"}
+    for m in untagged:
+        label = src[m.end():].split("check(S, ", 1)[1].split("\n", 1)[0]
+        assert "legacy untagged" in label and "refused" in label, label
+    assert 'get(f"{base}/realtime")' in src and '.get("channels")' in src  # the names come from the API
+
+
+def test_every_python_the_e2e_suites_start_writes_no_bytecode():
+    """Gate Z runs the suites as root in the release tree: a child Python without -B wrote 72 root-owned .pyc files
+    into it (run 2). Every Python child runs with -I -B and PYTHONDONTWRITEBYTECODE=1."""
+    import ast
+    calls = 0
+    for path in sorted(SUITE.parent.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not (isinstance(node, ast.Call) and ast.unparse(node.func) in ("subprocess.run", "subprocess.Popen",
+                                                                              "subprocess.check_output")):
+                continue
+            argv = node.args[0]
+            parts = [ast.unparse(e) for e in getattr(argv, "elts", [argv])]
+            if not any("python" in p or "sys.executable" in p for p in parts):
+                continue
+            calls += 1
+            assert "'-I'" in parts and "'-B'" in parts, (path.name, node.lineno)
+            env = next((k.value for k in node.keywords if k.arg == "env"), None)
+            assert env is not None and "'PYTHONDONTWRITEBYTECODE': '1'" in ast.unparse(env), (path.name, node.lineno)
+    assert calls >= 1  # the D7 CLI help check
+
+
 # ── rate limits: only this run's own counters are ever cleared ──────────────────
 
 SUITE_IP, OTHER_IP = "198.51.100.10", "203.0.113.7"

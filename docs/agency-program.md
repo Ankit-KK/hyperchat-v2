@@ -182,8 +182,11 @@ donation the ledger has already recognized:
 - **State, judged at posting time (OD-P4 open):** `on_hold` while the agency is suspended or closed, or the affiliation
   is not active. No affiliation is active until G7 (the identity check) exists, so every accrual is held today.
   Nothing releases a hold.
-- **Refunds:** a donation PAY-15 has reversed or holds is deferred (nothing written). Commission reversal is not built:
-  a refund arriving after an accrual leaves the commission unreversed until the ledger lane posts commission reversals
-  (component `commission`, replaying `rate_bp`).
+- **Refunds, disputes and reverts:** the commission follows the ledger step by step. For each ledger reversal step
+  (one PAY-15 event), exactly once, a `component_reversal` on component `commission` brings the commission net of
+  reversals to the rule replayed on what remains: `min(ledger_rule_tds(gross left, rate_bp), platform left)`, in minor
+  units and INR paise. A revert is a negative step, and a zero step is still posted (the version is the watermark), so
+  L2 holds at every step. A donation PAY-15 holds waits (`held`). A PAY-15 reversal the ledger has not mirrored yet
+  waits (`reversal_pending`) and resolves on the next run.
 
 While OD-P8 is open the ceiling is NULL, no rate can be set and nothing accrues; tests seed rates as the owner.

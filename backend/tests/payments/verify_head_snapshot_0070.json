@@ -9781,10 +9781,10 @@
   }
  },
  "heads": {
-  "0070": "d5e6dcc786590377f78e98e0f620221e20d59426a09af0227c96746cf59d9f52"
+  "0070": "c40a90d47d1b30b5491044a6b3bc04a072bc274c50b5e7c0c2e683b19a729428"
  },
  "snapshots": {
-  "d5e6dcc786590377f78e98e0f620221e20d59426a09af0227c96746cf59d9f52": {
+  "c40a90d47d1b30b5491044a6b3bc04a072bc274c50b5e7c0c2e683b19a729428": {
    "column_acl": [
     [
      "donations",
@@ -10815,7 +10815,7 @@
     "payment_evidence_fp": "5b2e29e7a92e9074a40ea9559791b5d1",
     "payment_evidence_guard": "c3612b809be594eec6a03f210ca2aee2",
     "payment_launch_readiness": "635a411292d7a5cb68de8b4ddde4a99f",
-    "payment_monitor_alert": "de88116266e0b32279970f8a00118dfe",
+    "payment_monitor_alert": "d205213f42a1c7a448805b473a3f8e41",
     "payment_monitor_heartbeat": "dd70b2098ce65fce2adfd85ebbd22e78",
     "payment_recover_captured": "c0e60ef5751916406bacd8a85ca7af2c",
     "payment_webhook_secrets_audit": "7fc398d569f81166a1ac4a5cf3152b63",

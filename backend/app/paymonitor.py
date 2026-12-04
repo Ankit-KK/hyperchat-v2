@@ -6,9 +6,10 @@ Independent of the webhook and of the donor's browser: a webhook outage, a wrong
 hide a payment. Each run:
   1. asks Razorpay (each configured account, its own key) for the payments created between LOOKBACK and THRESHOLD ago,
      page by page (a hard page cap fails the run), and keeps the captured ones;
-  2. compares them with HyperChat's donations by order id: a captured payment whose order has no donation, or whose
-     donation is not 'success', gets one payment_capture_unfinalized alert (payment_monitor_alert: the order id, the
-     payment id and the account only; never again for that payment id, and none once the donation is paid);
+  2. compares them with HyperChat's donations by order id: every captured payment that is not the success payment of
+     its order's donation (no donation, a donation not 'success', or a second, different capture on a paid donation:
+     F8) gets one payment_capture_unfinalized alert (payment_monitor_alert: the order id, the payment id and the
+     account only; never again for that payment id, and none for the payment that paid a donation);
   3. looks up, one order at a time (at most MAX_ORDER_LOOKUPS), the local V2 orders still pending or failed past the
      THRESHOLD that step 1 did not see captured, and alerts the same way when Razorpay lists a captured payment;
   4. records the run (payment_monitor_heartbeat). A failed run (a Razorpay error, the page cap, a database error) is
@@ -34,7 +35,8 @@ THRESHOLD_SECONDS = 15 * 60  # SEC-05 provisional; calibrate against measured vo
 LOOKBACK_SECONDS = 3 * 86400
 MAX_PAGES = 20               # x 100 payments per account and run
 MAX_ORDER_LOOKUPS = 50
-LOCAL = "SELECT provider_order_id, payment_status FROM public.donations WHERE provider_order_id = ANY(%s)"
+LOCAL = ("SELECT provider_order_id, provider_payment_id FROM public.donations "
+         "WHERE provider_order_id = ANY(%s) AND payment_status = 'success'")
 PENDING = """SELECT provider_order_id, payment_account FROM public.donations
     WHERE payment_status IN ('pending', 'failed') AND legacy_source_table IS NULL AND payment_account IS NOT NULL
       AND provider_order_id IS NOT NULL
@@ -82,10 +84,11 @@ class Monitor:
                     captured[p.id] = (p.order_id, name)
         async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
             await cur.execute(LOCAL, (sorted({o for o, _ in captured.values()}),))
-            paid = {order for order, status in await cur.fetchall() if status == "success"}
+            # F8: only the payment that paid its order's donation is finalized; any other capture is alerted
+            paid = {(order, payment) for order, payment in await cur.fetchall()}
             for payment_id, (order_id, name) in sorted(captured.items()):
                 summary["checked"] += 1
-                if order_id not in paid and await self._alert(cur, order_id, payment_id, name):
+                if (order_id, payment_id) not in paid and await self._alert(cur, order_id, payment_id, name):
                     summary["alerted"] += 1
             await cur.execute(PENDING, {"threshold": THRESHOLD_SECONDS, "lookback": LOOKBACK_SECONDS,
                                         "limit": MAX_ORDER_LOOKUPS, "accounts": list(RAZORPAY_ACCOUNTS)})

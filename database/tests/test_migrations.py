@@ -6035,6 +6035,64 @@ def test_agency_commission_rates_privileges_are_exact(monkeypatch):
     assert rows == {(r, t, "SELECT") for r in ("hyperchat_app", "hyperchat_readonly")
                     for t in ("agency_commission_rates", "agency_commission_policy")}
     assert execs == {("agency_commission_rate_set", "hyperchat_app")}
+# ── 0069: the captured-payment monitor alerts a second capture on a paid order (F8, monitor half) ──────────────────
+
+MONITOR_ALERT_69 = "public.payment_monitor_alert(text, text, text)"
+MONITOR_ALERT_0054_PIN = "de88116266e0b32279970f8a00118dfe"  # app.payments.verify HEAD_DELTAS["0054"]
+MONITOR_ALERT_0069_PIN = "d205213f42a1c7a448805b473a3f8e41"  # app.payments.verify HEAD_DELTAS["0069"]
+
+
+def _module69():
+    import importlib.util
+    (path,) = (DATABASE / "migrations" / "versions").glob("0069_*.py")
+    spec = importlib.util.spec_from_file_location("_m0069", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _monitor_alert69() -> tuple:
+    """(md5(prosrc), the runtime roles that may EXECUTE it, PUBLIC may, SECURITY DEFINER, owner, proconfig)."""
+    with _owner() as conn:
+        return conn.execute("""
+            SELECT md5(p.prosrc),
+                   ARRAY(SELECT r.rolname FROM pg_roles r WHERE r.rolname LIKE 'hyperchat\_%%'
+                         AND r.rolname NOT IN ('hyperchat_owner', 'hyperchat_migrator')
+                         AND has_function_privilege(r.oid, p.oid, 'EXECUTE') ORDER BY 1),
+                   EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                           WHERE a.grantee = 0),
+                   p.prosecdef, p.proowner::regrole::text, p.proconfig
+            FROM pg_proc p WHERE p.oid = %s::regprocedure""", (MONITOR_ALERT_69,)).fetchone()
+
+
+def test_0069_the_monitor_alert_is_payment_aware_and_the_downgrade_restores_0054s_body(monkeypatch):
+    """F8 (monitor half): 0069 re-creates payment_monitor_alert with one condition changed (suppressed only for the
+    payment that paid a donation); owner, grants (hyperchat_paymonitor only) and search path stay 0054's. The
+    downgrade loses no data and restores 0054's exact body. Head-agnostic: steps to 0069's own down_revision and to
+    0069 explicitly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg, prev = _cfg(), _module69().down_revision
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, prev)
+        before = _monitor_alert69()
+        assert before[0] == MONITOR_ALERT_0054_PIN
+        command.upgrade(cfg, "0069")
+        after = _monitor_alert69()
+        assert after[0] == MONITOR_ALERT_0069_PIN and after[1:] == before[1:]
+        assert after[1:] == (["hyperchat_paymonitor"], False, True, "hyperchat_owner", ["search_path=pg_catalog, pg_temp"])
+        with _owner() as conn:
+            src = conn.execute("SELECT prosrc FROM pg_proc WHERE oid = %s::regprocedure",
+                               (MONITOR_ALERT_69,)).fetchone()[0]
+        assert "x.provider_payment_id = p_payment_id AND x.payment_status = 'success'" in src
+        assert "x.provider_order_id = p_order_id" not in src
+        command.downgrade(cfg, prev)
+        assert _monitor_alert69() == before
+        command.upgrade(cfg, "0069")
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
 
 
 # ── Partner Program: termination (migration 0070) ──
