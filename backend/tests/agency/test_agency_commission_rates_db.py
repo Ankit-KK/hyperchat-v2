@@ -196,8 +196,13 @@ def test_a_rate_is_prospective_effective_dated_and_never_edited(portal):  # noqa
         at = lambda days: conn.execute("SELECT public.agency_commission_rate_at(%s, now() + make_interval(days => %s))",  # noqa: E731
                                        (aff, days)).fetchone()[0]
         assert (at(0), at(3), at(10)) == (None, 250, 200)
-        with pytest.raises(REFUSED):  # immutable, even for the owner
-            conn.execute("UPDATE public.agency_commission_rates SET rate_bp = 1 WHERE affiliation_id = %s", (aff,))
+        for sql in ("UPDATE public.agency_commission_rates SET rate_bp = 1 WHERE affiliation_id = %s",
+                    "DELETE FROM public.agency_commission_rates WHERE affiliation_id = %s",
+                    "TRUNCATE public.agency_commission_rates"):
+            with pytest.raises(REFUSED):  # immutable, even for the owner: no edit, no removal, no truncation
+                conn.execute(sql, (aff,) if "%s" in sql else None)
+        assert conn.execute("SELECT count(*) FROM public.agency_commission_rates WHERE affiliation_id = %s",
+                            (aff,)).fetchone()[0] == 2
 
 
 def test_a_refused_affiliation_carries_no_rate(portal):  # noqa: F811
