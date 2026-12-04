@@ -886,6 +886,10 @@
     "hyperchat_worker"
    ]
   },
+  "public.stripe_integrity_parse(bytea)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.stripe_webhook_receive(bytea,text,timestamp with time zone,jsonb)": {
    "from": "0001",
    "roles": [
@@ -2585,6 +2589,30 @@
     "roles": []
    }
   },
+  "payment_integrity_pending": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "payment_monitor_runs": {
    "DELETE": {
     "from": "0001",
@@ -3922,5 +3950,5 @@
    }
   }
  },
- "through": "0070"
+ "through": "0071"
 }
