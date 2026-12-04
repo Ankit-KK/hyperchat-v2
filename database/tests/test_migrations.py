@@ -60,6 +60,7 @@ EXPECTED_TABLES = {
     "ledger_entries", "ledger_creator_rates",  # shared ledger L1
     "agency_commission_rates", "agency_commission_policy",  # 0068
     "agency_status_events",  # 0070
+    "agency_commission_accruals",  # 0073
 }
 
 
@@ -811,7 +812,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_commission_rate_set(uuid,uuid,integer,bigint,text)",
                 # 0070 (agency termination): the terminate and close definers for app
                 "agency_affiliation_terminate(uuid,uuid,text,text)", "agency_close(uuid,uuid,text,text)",
-                "agency_status_events")
+                "agency_status_events",
+                # 0073 (commission accrual): readonly SELECT, the poster role's EXECUTE on the two posters; the
+                # migration's self-check pins them exactly
+                "agency_commission_accruals", "agency_commission_post(uuid)",
+                "agency_commission_post_pending(integer)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6110,5 +6115,28 @@ def test_agency_termination_round_trip(monkeypatch):
         assert not _terminated_column()
         command.upgrade(cfg, AGENCY_E)
         assert _terminated_column()
+    finally:
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program: commission accrual (migration 0073) ──
+AGENCY_F = "0073"
+
+
+def _accruals_table() -> bool:
+    with _owner() as conn:
+        return conn.execute("SELECT to_regclass('public.agency_commission_accruals') IS NOT NULL").fetchone()[0]
+
+
+def test_agency_commission_accrual_round_trip(monkeypatch):
+    """Head-agnostic: steps to the termination revision and back to the accrual revision explicitly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, AGENCY_E)
+        assert not _accruals_table()
+        command.upgrade(cfg, AGENCY_F)
+        assert _accruals_table()
     finally:
         command.upgrade(cfg, "head")
