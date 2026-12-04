@@ -116,6 +116,30 @@ def test_the_cli_refuses_without_an_account_list_before_it_reads_anything(tmp_pa
     assert "no live account list" in capsys.readouterr().err
 
 
+def test_a_payment_v1_names_twice_is_a_mismatch_on_every_copy_never_two_clean_matches():
+    """Coordinator review of #259: a duplicated row (or a V1 double-record) must not pass as two exact matches."""
+    report = shadow.compare(_export(_tx("t1", "pay_1"), _tx("t2", " pay_1 "), _tx("t3", "pay_3")),
+                            [_v2("pay_1"), _v2("pay_3")], ACCOUNTS)
+    period = _only(report)
+    assert period["class"] == "mismatch" and not report["ok"]
+    assert [(d["v1_transaction"], d["class"], d.get("differs")) for d in period["donations"]] == [
+        ("t1", "mismatch", ["duplicate_in_v1"]), ("t2", "mismatch", ["duplicate_in_v1"]),
+        ("t3", "exact_match", None)]
+    assert [p["period"] for p in report["periods"]] == [PERIOD]  # pay_1 is named by V1, so it is not v2_only
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_v1_transaction_without_a_payment_id_is_unclassified_and_never_joined(blank):
+    """Two blank ids are not a duplicate of each other, and a blank id never reaches the V2 join."""
+    report = shadow.compare(_export(_tx("t1", blank), _tx("t2", blank), _tx("t3", "pay_3")), [_v2("pay_3")],
+                            ACCOUNTS)
+    period = _only(report)
+    assert [(d["v1_transaction"], d["class"], d.get("reason")) for d in period["donations"]] == [
+        ("t1", "unclassified", "no payment id in V1"), ("t2", "unclassified", "no payment id in V1"),
+        ("t3", "exact_match", None)]
+    assert period["class"] == "unclassified" and "donation" not in period["donations"][0]
+
+
 # ── what an open decision or missing evidence governs is unclassified ──────────────
 
 def test_nothing_matched_is_never_an_exact_match():

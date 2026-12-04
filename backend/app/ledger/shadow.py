@@ -9,10 +9,12 @@ transaction names is in period "v2_only"), each donation is joined on razorpay_p
 lands in one class:
   exact_match   gross and creator share, net of reversals, in the payment currency's minor units and in INR paise
                 are equal, and so are the creator and the account
-  mismatch      an INR donation whose figures, creator or account differ
+  mismatch      an INR donation whose figures, creator or account differ, or a payment id that V1 names on more than
+                one transaction (every copy: duplicate_in_v1)
   unclassified  what an open decision or missing evidence governs, with its reason: a foreign-currency difference
                 (L-FX-1), a partial refund V1 has not settled (G5 3.6 item 3), payout deductions (L-ADJ-1), a payout
-                with no linked transaction (G5 3.6 item 5), or a donation on one side only
+                with no linked transaction (G5 3.6 item 5), a V1 transaction with no payment id (never joined), or a
+                donation on one side only
 A period is a mismatch if any donation is, else unclassified if anything is (or it has no matched donation), else an
 exact match. A creator at a 0 % or 10 % platform fee is flagged "custom rate, awaiting L-FEE-2" on top of its class,
 never instead of it. The live account list is an input (L-ACCT-1): the run is refused when it is empty or a V1
@@ -24,6 +26,7 @@ import csv
 import json
 import pathlib
 import sys
+from collections import Counter
 from decimal import Decimal, InvalidOperation
 
 import psycopg
@@ -185,12 +188,18 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], accounts: dict[str, 
             bucket["notes"].append("payout deductions, awaiting L-ADJ-1")
         if p["id"] not in payout_of.values():
             bucket["notes"].append("payout with no linked transaction (G5 3.6 item 5)")
-    named = set()
+    named = Counter(t["razorpay_payment_id"].strip() for t in v1["transactions"])
     for t in v1["transactions"]:
         slug = slug_of(t["creator_id"])
-        named.add(t["razorpay_payment_id"])
+        payment = t["razorpay_payment_id"].strip()
         bucket = period(slug, payout_of.get(t["id"], "unpaid"))
-        bucket["donations"].append(_classify(t, v2.get(t["razorpay_payment_id"]), slug, accounts, rates))
+        if not payment:  # never joined: a blank id would match nothing or, worse, anything
+            row = {"payment": "", "v1_transaction": t["id"], "class": "unclassified", "reason": "no payment id in V1"}
+        elif named[payment] > 1:  # V1 counted one payment more than once: no copy may pass as a clean match
+            row = {"payment": payment, "v1_transaction": t["id"], "class": "mismatch", "differs": ["duplicate_in_v1"]}
+        else:
+            row = _classify({**t, "razorpay_payment_id": payment}, v2.get(payment), slug, accounts, rates)
+        bucket["donations"].append(row)
     for payment, r in v2.items():
         if payment not in named:
             period(r["slug"] or "?", "v2_only")["donations"].append(
