@@ -549,6 +549,35 @@ def test_the_ledger_head_adds_only_new_objects():
     assert found(at(LEDGER_HEAD), LEDGER_HEAD) == []
 
 
+REVERSALS_HEAD = "0072"  # shared ledger L2 (provisional number)
+FIXTURE_REVERSALS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REVERSALS_HEAD}.json")).read_text(
+    encoding="utf-8"))
+REVERSAL_FNS = ("ledger_reversal_state", "ledger_holdback_apply", "ledger_carry_forward", "ledger_adjustment_post",
+                "ledger_settlement_record")
+
+
+def test_the_ledger_reversals_head_adds_five_owner_only_functions_and_nothing_else():
+    """Shared ledger L2: five new functions, none a definer, none executable by any role; no trigger, relation, role or
+    grant, and every expectation of the head before it unchanged; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    previous = heads[heads.index(REVERSALS_HEAD) - 1]
+    snap = snapshot.canonical(after_fields(REVERSALS_HEAD))
+    assert list(FIXTURE_REVERSALS["heads"]) == [REVERSALS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REVERSALS["heads"][REVERSALS_HEAD]
+    assert snap == FIXTURE_REVERSALS["snapshots"][FIXTURE_REVERSALS["heads"][REVERSALS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REVERSALS_HEAD) == FIXTURE_REVERSALS["behaviours"][
+        FIXTURE_REVERSALS["behaviour_heads"][REVERSALS_HEAD]]
+    before = snapshot.canonical(after_fields(previous))
+    assert set(snap["functions"]) - set(before["functions"]) == set(REVERSAL_FNS)
+    assert {n: snap["pins"][n] for n in REVERSAL_FNS} == verify.HEAD_DELTAS[REVERSALS_HEAD]["pins"]
+    assert {n: snap["fn_acls"][n] for n in REVERSAL_FNS} == {n: [] for n in REVERSAL_FNS}
+    rest = {k: v for k, v in snap.items() if k not in ("functions", "pins", "fn_acls")}
+    assert rest == {k: v for k, v in before.items() if k in rest}  # definers, triggers, relations, roles: unchanged
+    for k in ("functions", "pins", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in REVERSAL_FNS} == before[k], k
+    assert found(at(REVERSALS_HEAD), REVERSALS_HEAD) == []
+
+
 # ── fixture heads ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.fixture
