@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0072": "916c5024a0b5e425414e2482933bc37bc50012216d390127c748f307c8a6dfc1"
+  "0072": "84e89091a89534aa88d40b73134ab5a10d68de093caaf1b302929dd10970c832"
  },
  "behaviours": {
-  "916c5024a0b5e425414e2482933bc37bc50012216d390127c748f307c8a6dfc1": {
+  "84e89091a89534aa88d40b73134ab5a10d68de093caaf1b302929dd10970c832": {
    "150000": {
     "probes": {
      "cols:donation_accounting_evaluations": [
@@ -1702,6 +1702,21 @@
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_readonly:EXECUTE",
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_stepup:EXECUTE"
      ],
+     "exec:stripe_integrity_parse": [
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):PUBLIC:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_alertdelivery:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_app:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_auth:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_ledger:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_lifecycle:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_migrator:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_paymonitor:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_payrecovery:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_rates:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_readonly:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_stepup:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_worker:EXECUTE"
+     ],
      "exec:stripe_webhook_receive": [
       "function|stripe_webhook_receive|function_acl:stripe_webhook_receive(p_raw bytea, p_header text, p_received_at timestamp with time zone, p_moderation jsonb):PUBLIC:EXECUTE",
       "function|stripe_webhook_receive|function_acl:stripe_webhook_receive(p_raw bytea, p_header text, p_received_at timestamp with time zone, p_moderation jsonb):hyperchat_alertdelivery:EXECUTE",
@@ -2103,6 +2118,9 @@
      "proisstrict:set_updated_at": [
       "function|set_updated_at|function_attr:proisstrict"
      ],
+     "proisstrict:stripe_integrity_parse": [
+      "function|stripe_integrity_parse|function_attr:proisstrict"
+     ],
      "proisstrict:stripe_webhook_receive": [
       "function|stripe_webhook_receive|function_attr:proisstrict"
      ],
@@ -2288,6 +2306,9 @@
      ],
      "prosecdef:set_updated_at": [
       "function|set_updated_at|security"
+     ],
+     "prosecdef:stripe_integrity_parse": [
+      "function|stripe_integrity_parse|security"
      ],
      "prosecdef:stripe_webhook_receive": [
       "function|stripe_webhook_receive|security"
@@ -6694,6 +6715,21 @@
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_readonly:EXECUTE",
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_stepup:EXECUTE"
      ],
+     "exec:stripe_integrity_parse": [
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):PUBLIC:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_alertdelivery:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_app:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_auth:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_ledger:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_lifecycle:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_migrator:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_paymonitor:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_payrecovery:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_rates:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_readonly:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_stepup:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_worker:EXECUTE"
+     ],
      "exec:stripe_webhook_receive": [
       "function|stripe_webhook_receive|function_acl:stripe_webhook_receive(p_raw bytea, p_header text, p_received_at timestamp with time zone, p_moderation jsonb):PUBLIC:EXECUTE",
       "function|stripe_webhook_receive|function_acl:stripe_webhook_receive(p_raw bytea, p_header text, p_received_at timestamp with time zone, p_moderation jsonb):hyperchat_alertdelivery:EXECUTE",
@@ -7095,6 +7131,9 @@
      "proisstrict:set_updated_at": [
       "function|set_updated_at|function_attr:proisstrict"
      ],
+     "proisstrict:stripe_integrity_parse": [
+      "function|stripe_integrity_parse|function_attr:proisstrict"
+     ],
      "proisstrict:stripe_webhook_receive": [
       "function|stripe_webhook_receive|function_attr:proisstrict"
      ],
@@ -7280,6 +7319,9 @@
      ],
      "prosecdef:set_updated_at": [
       "function|set_updated_at|security"
+     ],
+     "prosecdef:stripe_integrity_parse": [
+      "function|stripe_integrity_parse|security"
      ],
      "prosecdef:stripe_webhook_receive": [
       "function|stripe_webhook_receive|security"
@@ -9991,10 +10033,10 @@
   }
  },
  "heads": {
-  "0072": "2a4150aa5d6a456a199497d9e6e075ca474e69f72ca41740970438846d489837"
+  "0072": "c7b3d747ac7c0f55bc086873e27557fbce1070fa3b8bff008c04fe4843582224"
  },
  "snapshots": {
-  "2a4150aa5d6a456a199497d9e6e075ca474e69f72ca41740970438846d489837": {
+  "c7b3d747ac7c0f55bc086873e27557fbce1070fa3b8bff008c04fe4843582224": {
    "column_acl": [
     [
      "donations",
@@ -10364,6 +10406,7 @@
      "hyperchat_app",
      "hyperchat_worker"
     ],
+    "stripe_integrity_parse": [],
     "stripe_webhook_receive": [
      "hyperchat_app"
     ],
@@ -10933,6 +10976,16 @@
      "returns": "trigger",
      "strict": false
     },
+    "stripe_integrity_parse": {
+     "args": "p_raw bytea",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "i",
+     "returns": "jsonb",
+     "strict": false
+    },
     "stripe_webhook_receive": {
      "args": "p_raw bytea, p_header text, p_received_at timestamp with time zone, p_moderation jsonb",
      "lanname": "plpgsql",
@@ -11042,7 +11095,7 @@
    ],
    "pins": {
     "donation_accounting_apply": "5193c012c6ae5531d75200b5b60e8f2f",
-    "donation_accounting_core": "b1ff631bb77a2cae673d937fc706529f",
+    "donation_accounting_core": "344c080272fd6ffda754413dcfc4579a",
     "donation_audio_replay": "e81609626e8ff018d956da48b93bcd9c",
     "donation_credit_events_guard": "2e3114a00f2445b0d6fabab4c54ceac3",
     "donations_audio_guard": "4c2ce484129530171b6021d430528cd3",
@@ -11078,7 +11131,7 @@
     "payment_accounting_lock_state": "f05a3d53a49cf64e2431680683308318",
     "payment_accounting_open_run": "085e5844b4da9a2a719d1e1a5b553cbe",
     "payment_accounting_reconcile": "e4bb1de5c6e0e4a85c81e7ac68cc81b4",
-    "payment_accounting_revert": "0b16c1eff5dda4450c1b979277241833",
+    "payment_accounting_revert": "3ba0ab91f3b912b742a1fc88ec0d6b5a",
     "payment_accounting_scope_covers": "5a76bcd9e3fa99a913a78e5c0c3683eb",
     "payment_accounting_set_state": "168bbcbe25cb0a5fcc6f15bfd720dde1",
     "payment_accounting_state_guard": "d248d1851c140236c3035244075d191f",
@@ -11096,7 +11149,8 @@
     "realtime_outbox_purge": "e622a8adc91405976fad7b518ffc729d",
     "realtime_outbox_state_guard": "f38605d7a38bcde8e7d52d12886a8813",
     "set_updated_at": "a09aad262b073272ea783771aa8e40de",
-    "stripe_webhook_receive": "f77ca654632a5bb59546123ccc5a9193",
+    "stripe_integrity_parse": "b99b9e73e317ef8babf1c9cd7eaf63ae",
+    "stripe_webhook_receive": "f31ffb7308f58bf26cffe9cc1c652bfc",
     "stripe_webhook_secrets_audit": "8289418c64224b89761f6d464290a431",
     "stripe_webhook_signer": "7f07c71ef76ceb9c6bd8d45581750467",
     "system_alert_claim": "15acd646c27410ff8518f48c4c718de4",
@@ -13715,5 +13769,5 @@
    }
   }
  },
- "verifier_version": "6a-2.16"
+ "verifier_version": "6a-3.0"
 }

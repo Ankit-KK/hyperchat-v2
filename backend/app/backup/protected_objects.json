@@ -506,6 +506,14 @@
    "from": "0001",
    "roles": []
   },
+  "public.ledger_adjustment_post(uuid,bigint,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_carry_forward(uuid,bigint)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.ledger_creator_rate_set(uuid,integer,timestamp with time zone,text,uuid)": {
    "from": "0001",
    "roles": [
@@ -517,6 +525,10 @@
    "roles": []
   },
   "public.ledger_entries_append_only()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_holdback_apply(uuid,bigint)": {
    "from": "0001",
    "roles": []
   },
@@ -532,11 +544,19 @@
     "hyperchat_ledger"
    ]
   },
+  "public.ledger_reversal_state(uuid)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.ledger_rule_creator(bigint,integer,integer)": {
    "from": "0001",
    "roles": []
   },
   "public.ledger_rule_tds(bigint,integer)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_record(uuid,text)": {
    "from": "0001",
    "roles": []
   },
@@ -3950,5 +3970,5 @@
    }
   }
  },
- "through": "0071"
+ "through": "0072"
 }
