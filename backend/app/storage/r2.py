@@ -29,6 +29,14 @@ Every operation is limited to the key patterns it needs, so a bug can never touc
                                     keyed name or anything else)
   delete (delete_upload)            one donor upload key matching the upload pattern (D9 cleanup, CLI only;
                                     the caller decides it is unreferenced and older than 24 hours)
+
+Agency invoices (Partner Program, migration 0074) live in a SEPARATE PRIVATE store (build_invoice_store: its own
+bucket and credentials, no public base URL). Only a private store answers these, and the public store never does:
+  write (presign_invoice_put)       agency-invoices-quarantine/<agency uuid>/<document uuid>.pdf, application/pdf only
+  metadata (head_invoice_upload)    the same quarantine keys: existence, size and type, never the bytes
+  read (presign_invoice_get)        agency-invoices/<agency uuid>/<document uuid>.pdf (the clean prefix) only, a short
+                                    GET as an attachment; a validator moves documents from quarantine to clean (owner
+                                    decision D2: none exists yet, so nothing is ever clean or served)
 """
 
 import asyncio
@@ -78,6 +86,11 @@ CREATOR_ASSET_DELETABLE_KEY = re.compile(rf"^creator-assets/{_UUID}/(logo|backgr
 # Server-generated keys: donor uploads, soundboard objects, generated audio and creator images.
 WRITABLE_KEY = re.compile(
     rf"^({_UPLOAD}|soundboards/{_SLUG}/{_UUID}\.(mp3|jpg|png|webp|gif)|{_GENERATED}|{_CREATOR_ASSET})\Z")
+# Agency invoice documents (0074): server-generated keys in the private store only.
+INVOICE_QUARANTINE_KEY = re.compile(rf"^agency-invoices-quarantine/{_UUID}/{_UUID}\.pdf\Z")
+INVOICE_CLEAN_KEY = re.compile(rf"^agency-invoices/{_UUID}/{_UUID}\.pdf\Z")
+INVOICE_CONTENT_TYPE = "application/pdf"
+INVOICE_GET_SECONDS = 60
 LISTABLE_PREFIXES = ("hypersounds/", "hypersound-thumbs/")
 UPLOAD_PREFIXES = ("voice-messages/", "donation-media/")  # D9: listed (and pruned) only by the cleanup CLI
 IMMUTABLE = "public, max-age=31536000, immutable"  # keys are unique and never rewritten
@@ -138,6 +151,22 @@ class ObjectStore(Protocol):
     async def list_tts_audio(self) -> list[ListedObject]: ...
 
     async def delete_legacy_tts(self, key: str) -> None: ...
+
+    def presign_invoice_put(self, key: str, *, content_length: int, expires_in: int = PRESIGN_SECONDS) -> str: ...
+
+    async def head_invoice_upload(self, key: str) -> ObjectHead | None: ...
+
+    def presign_invoice_get(self, key: str, *, filename: str, expires_in: int = INVOICE_GET_SECONDS) -> str: ...
+
+
+def check_invoice_quarantine_key(key: str) -> None:
+    if not isinstance(key, str) or not INVOICE_QUARANTINE_KEY.match(key):
+        raise ValueError("refusing an invoice object outside agency-invoices-quarantine/<uuid>/<uuid>.pdf")
+
+
+def check_invoice_clean_key(key: str) -> None:
+    if not isinstance(key, str) or not INVOICE_CLEAN_KEY.match(key):
+        raise ValueError("refusing to serve an invoice object outside agency-invoices/<uuid>/<uuid>.pdf")
 
 
 def check_writable_key(key: str) -> None:
@@ -204,6 +233,7 @@ class R2Config:
     public_base: str
     access_key_id: SecretStr
     secret_access_key: SecretStr
+    private: bool = False  # the invoice store: no public URL, and the only store that answers invoice keys
 
     def __repr__(self) -> str:
         return "R2Config(<redacted>)"
@@ -214,6 +244,13 @@ class R2Config:
             return None
         return cls(settings.r2_endpoint_url, settings.r2_bucket, settings.r2_public_base,
                    settings.r2_access_key_id, settings.r2_secret_access_key)
+
+    @classmethod
+    def invoices_from_settings(cls, settings: Settings) -> "R2Config | None":
+        if not settings.invoice_store_configured:
+            return None
+        return cls(settings.r2_endpoint_url, settings.invoice_store_bucket, "",
+                   settings.invoice_store_access_key_id, settings.invoice_store_secret_access_key, private=True)
 
 
 def _reason(exc: Exception) -> str:
@@ -244,7 +281,13 @@ class R2Store:
         return "R2Store(<redacted>)"
 
     def public_url(self, key: str) -> str:
+        if self._config.private:
+            raise ValueError("the private invoice store has no public URL")
         return public_url_for(self._config.public_base, key)
+
+    def _private(self) -> None:
+        if not self._config.private:
+            raise ValueError("invoice documents are only in the private invoice store")
 
     def _s3(self):
         if self._client is None:
@@ -449,6 +492,53 @@ class R2Store:
         await self._call(lambda: self._s3().delete_object(Bucket=self._config.bucket, Key=key))
 
 
+    def presign_invoice_put(self, key: str, *, content_length: int, expires_in: int = PRESIGN_SECONDS) -> str:
+        """A quarantine PUT URL whose signature covers application/pdf and the exact size. Never log it."""
+        self._private()
+        check_invoice_quarantine_key(key)
+        try:
+            return self._s3().generate_presigned_url(
+                "put_object", ExpiresIn=expires_in, HttpMethod="PUT",
+                Params={"Bucket": self._config.bucket, "Key": key, "ContentType": INVOICE_CONTENT_TYPE,
+                        "ContentLength": content_length})
+        except Exception as exc:  # noqa: BLE001
+            raise StorageError(_reason(exc)) from None
+
+    async def head_invoice_upload(self, key: str) -> ObjectHead | None:
+        self._private()
+        check_invoice_quarantine_key(key)
+
+        def head():
+            try:
+                r = self._s3().head_object(Bucket=self._config.bucket, Key=key)
+            except Exception as exc:  # noqa: BLE001
+                if _not_found(exc):
+                    return None
+                raise
+            return ObjectHead(int(r.get("ContentLength", 0)), str(r.get("ContentType", "")))
+        return await self._call(head)
+
+    def presign_invoice_get(self, key: str, *, filename: str, expires_in: int = INVOICE_GET_SECONDS) -> str:
+        """A short GET of a validated (clean) document, served as an attachment. Never stored, never logged."""
+        self._private()
+        check_invoice_clean_key(key)
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", filename)[:100] or "invoice.pdf"
+        try:
+            return self._s3().generate_presigned_url(
+                "get_object", ExpiresIn=expires_in, HttpMethod="GET",
+                Params={"Bucket": self._config.bucket, "Key": key,
+                        "ResponseContentDisposition": f'attachment; filename="{safe}"',
+                        "ResponseContentType": INVOICE_CONTENT_TYPE})
+        except Exception as exc:  # noqa: BLE001
+            raise StorageError(_reason(exc)) from None
+
+
 def build_object_store(settings: Settings) -> R2Store | None:
     config = R2Config.from_settings(settings)
+    return R2Store(config) if config else None
+
+
+def build_invoice_store(settings: Settings) -> R2Store | None:
+    """The private agency invoice store, or None (invoice routes then answer 503; never the public store)."""
+    config = R2Config.invoices_from_settings(settings)
     return R2Store(config) if config else None

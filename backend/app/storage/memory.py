@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 
 from app.storage.r2 import (
     IMMUTABLE,
+    INVOICE_CONTENT_TYPE,
+    INVOICE_GET_SECONDS,
     LISTABLE_PREFIXES,
     PRESIGN_SECONDS,
     TTS_PREFIX,
@@ -20,6 +22,8 @@ from app.storage.r2 import (
     check_creator_asset_key,
     check_listable_prefix,
     check_generated_key,
+    check_invoice_clean_key,
+    check_invoice_quarantine_key,
     check_legacy_tts_key,
     check_soundboard_key,
     check_upload_key,
@@ -47,8 +51,9 @@ class Presigned:
 
 
 class InMemoryObjectStore:
-    def __init__(self, public_base: str = "https://media.example.test", clock=time.time) -> None:
+    def __init__(self, public_base: str = "https://media.example.test", clock=time.time, private: bool = False) -> None:
         self.public_base = public_base.rstrip("/")
+        self.private = private  # True: the invoice store (as R2Config.private)
         self.objects: dict[str, StoredObject] = {}
         self.presigned: dict[str, Presigned] = {}
         self.deleted: list[str] = []
@@ -61,7 +66,33 @@ class InMemoryObjectStore:
             raise StorageError(self.fail_with)
 
     def public_url(self, key: str) -> str:
+        if self.private:
+            raise ValueError("the private invoice store has no public URL")
         return public_url_for(self.public_base, key)
+
+    def _private(self) -> None:
+        if not self.private:
+            raise ValueError("invoice documents are only in the private invoice store")
+
+    def presign_invoice_put(self, key: str, *, content_length: int, expires_in: int = PRESIGN_SECONDS) -> str:
+        self._private()
+        check_invoice_quarantine_key(key)
+        self._maybe_fail("presign")
+        self.presigned[key] = Presigned(INVOICE_CONTENT_TYPE, content_length, self.clock() + expires_in)
+        return f"https://r2.example.test/private/{key}?X-Amz-Expires={expires_in}&X-Amz-Signature=test"
+
+    async def head_invoice_upload(self, key: str) -> ObjectHead | None:
+        self._private()
+        check_invoice_quarantine_key(key)
+        self._maybe_fail("head")
+        obj = self.objects.get(key)
+        return ObjectHead(len(obj.data), obj.content_type) if obj else None
+
+    def presign_invoice_get(self, key: str, *, filename: str, expires_in: int = INVOICE_GET_SECONDS) -> str:
+        self._private()
+        check_invoice_clean_key(key)
+        self._maybe_fail("presign")
+        return f"https://r2.example.test/private/{key}?X-Amz-Expires={expires_in}&response-content-disposition=attachment"
 
     async def put_object(self, key: str, data: bytes, *, content_type: str, cache_control: str = IMMUTABLE,
                          metadata: dict[str, str] | None = None) -> None:
