@@ -141,3 +141,25 @@ the owner confirms a value), `above_ceiling`, `zero_fee_creator` (a 0 % creator 
 configured rate is not refused (OD-P8-3): accrual will clamp per donation to min(rate, snapshotted fee), and
 `agency_commission_rate_at` returns the configured rate **unclamped**. The GET flags (never refuses) a rate above 864 bp,
 the Razorpay domestic break-even.
+
+## Ending a partnership (termination and agency closure, migration 0070)
+
+- `POST /api/v1/admin/agency-affiliations/{id}/terminate` `{cause, note?}` (admin, step-up
+  `agency.affiliation.terminate` on `agency-affiliation:{id}` with `{cause}`): one partnership ends now, final, history
+  kept. `cause` is a closed set: `creator_request`, `agency_request`, `admin_decision` (ordinary ends) or `for_cause`
+  (fraud, breach: recorded apart because OD-P5 option (c) treats it differently; no effect is applied here). No
+  commission rate is in force from that moment and none can be set afterwards. The agency sees the invitation as
+  `terminated`.
+- `POST /api/v1/admin/agencies/{id}/close` `{cause, note}` (admin, step-up `agency.close` on `agency:{id}` with
+  `{cause}`; cause `agency_request`, `admin_decision` or `for_cause`): the partnership with an agency as a whole. In one
+  audited transaction, after locking the agency's open invitations and then the agency row (the order a redemption
+  takes, so the two never deadlock), the agency becomes `closed`, every open partnership is terminated (cause
+  `agency_closed`; the closure's own cause is on `agency_status_events`), every open creator and owner invitation is
+  revoked, and every live portal session is revoked. A redemption racing the closure either finishes first (and its
+  partnership is terminated with the rest) or finds its invitation revoked; a sign-in racing it writes no session (a
+  trigger on `agency_sessions` takes the agency row FOR SHARE and refuses a closed agency). The owner cannot sign in
+  again. `agency_status_events` records who, when, the cause, why and what was cut; no runtime role writes it.
+- Final: a trigger refuses every change to a terminated affiliation and any status change away from `closed`, whoever
+  writes.
+- Neither touches money: no commission accrual, hold or invoice effect exists here (accrual is not built; OD-P4 and
+  OD-P5 are open). Both are on the post-restore re-apply list (`docs/backup-recovery.md`).

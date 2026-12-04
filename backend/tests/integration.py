@@ -317,6 +317,8 @@ def cleanup_synthetic_agencies(owner) -> None:
         owner.execute("DELETE FROM public.agency_owner_invites WHERE agency_id = ANY(%s)", (agencies,))
         owner.execute("DELETE FROM public.agency_accounts WHERE agency_id = ANY(%s)", (agencies,))
     owner.execute("DELETE FROM public.agency_applications WHERE contact_email LIKE %s", ("%" + DOMAIN,))
+    if owner.execute("SELECT to_regclass('public.agency_status_events')").fetchone()[0] is not None:
+        owner.execute("DELETE FROM public.agency_status_events WHERE agency_id = ANY(%s)", (agencies,))
     owner.execute("DELETE FROM public.agencies WHERE id = ANY(%s)", (agencies,))
 
 

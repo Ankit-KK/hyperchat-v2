@@ -1261,3 +1261,18 @@ def test_0068_agency_commission_rates_move_no_payment_expectation():
         FIXTURE_0068["behaviour_heads"]["0068"]]
     assert snap == snapshot.canonical(after_fields("0067"))
     assert found(at("0068"), "0068") == []
+
+
+FIXTURE_0070 = json.loads((Path(__file__).with_name("verify_head_snapshot_0070.json")).read_text(encoding="utf-8"))
+
+
+def test_0070_agency_termination_moves_no_payment_expectation():
+    """Head 0070 (Partner Program termination and agency closure): no payment object; its expectations are 0069's
+    exactly; pinned by its fixture."""
+    snap = snapshot.canonical(after_fields("0070"))
+    assert list(FIXTURE_0070["heads"]) == ["0070"] and snapshot.digest(snap) == FIXTURE_0070["heads"]["0070"]
+    assert snap == FIXTURE_0070["snapshots"][FIXTURE_0070["heads"]["0070"]]
+    assert snapshot.behaviour(i10_problems, snap, "0070") == FIXTURE_0070["behaviours"][
+        FIXTURE_0070["behaviour_heads"]["0070"]]
+    assert snap == snapshot.canonical(after_fields("0069"))
+    assert found(at("0070"), "0070") == []

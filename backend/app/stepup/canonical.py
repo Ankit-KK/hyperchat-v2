@@ -61,6 +61,9 @@ ACTIONS = {
     "creator.fee_rate.set": "action",
     # Partner Program (migration "agency commission rates"): an admin sets an affiliation's negotiated rate
     "agency.commission.set": "action",
+    # Partner Program (migration 0070): an admin ends one partnership, or closes an agency as a whole
+    "agency.affiliation.terminate": "action",
+    "agency.close": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")

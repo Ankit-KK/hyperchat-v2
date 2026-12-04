@@ -20,6 +20,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+import psycopg
 from fastapi import Request, Response
 from psycopg.rows import dict_row
 
@@ -69,7 +70,13 @@ class AgencyAuthRepository:
 
     async def sign_in(self, account_id: str, verified_hash: str, new_hash: str | None, session: tuple) -> bool:
         """Under the account row lock: still active, agency not closed, the hash still the verified one; then the
-        session. False: nothing was written."""
+        session. False: nothing was written (also when the agency closed meanwhile: the session-insert trigger, 0070)."""
+        try:
+            return await self._sign_in(account_id, verified_hash, new_hash, session)
+        except psycopg.errors.InsufficientPrivilege:
+            return False
+
+    async def _sign_in(self, account_id: str, verified_hash: str, new_hash: str | None, session: tuple) -> bool:
         async with self._auth() as conn, conn.transaction(), conn.cursor() as cur:
             await cur.execute("SELECT a.password_hash = %s AND a.is_active AND g.status <> 'closed' "
                               "FROM public.agency_accounts a JOIN public.agencies g ON g.id = a.agency_id "

@@ -4,7 +4,17 @@
    "from": "0001",
    "roles": []
   },
+  "public.agency_affiliation_final()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.agency_affiliation_resolve(uuid,uuid,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_affiliation_terminate(uuid,uuid,text,text)": {
    "from": "0001",
    "roles": [
     "hyperchat_app"
@@ -21,6 +31,16 @@
    "roles": [
     "hyperchat_app"
    ]
+  },
+  "public.agency_close(uuid,uuid,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_closed_final()": {
+   "from": "0001",
+   "roles": []
   },
   "public.agency_commission_rate_at(uuid,timestamp with time zone)": {
    "from": "0001",
@@ -83,6 +103,10 @@
    "roles": [
     "hyperchat_app"
    ]
+  },
+  "public.agency_session_agency_open()": {
+   "from": "0001",
+   "roles": []
   },
   "public.agency_sessions_guard()": {
    "from": "0001",
@@ -1208,6 +1232,31 @@
     "roles": [
      "hyperchat_auth"
     ]
+   }
+  },
+  "agency_status_events": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
    }
   },
   "alembic_version": {
@@ -3873,5 +3922,5 @@
    }
   }
  },
- "through": "0069"
+ "through": "0070"
 }

@@ -356,6 +356,8 @@ existed, or an alert that was never delivered: `GET /api/v1/admin/alerts?deliver
 | Partner-key revocations | `partner_key_revoked` events | revoke every partner key and issue new ones |
 | Invite revocations | `invite_revoked` events | revoke every unaccepted invite (`accepted_at IS NULL`): they can be sent again |
 | Agency affiliation refusals | `agency_affiliation_resolved` events with `reason=refused` (they name the affiliation) | refuse each again: `POST /api/v1/admin/agency-affiliations/{id}/resolve` with `decision: refuse` |
+| Agency partnership terminations | `agency_affiliation_terminated` events (they name the affiliation and the cause) | terminate each again: `POST /api/v1/admin/agency-affiliations/{id}/terminate` with the recorded cause |
+| Agency closures | `agency_closed` events (they name the agency and the cause) | close each again: `POST /api/v1/admin/agencies/{id}/close` with the recorded cause (the event names it; it re-terminates partnerships and re-revokes invitations and sessions) |
 | Moderator removals | `moderator_removed` events | review each creator's moderators with the creator |
 | Owner transfers | `creator_owner_transferred` events | transfer again from the owner's records |
 | Creator suspensions | `creator_status_changed` events; witness lines once its history started | suspend again |

@@ -41,6 +41,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close Agency
+         * @description End the partnership with an agency (step-up agency.close on agency:{id} with {cause}; final): it becomes
+         *     closed, its open partnerships are terminated, its open invitations and owner invitations revoked and its portal
+         *     sessions revoked, in one transaction (audited with the cause). No commission, hold or invoice effect (OD-P4, OD-P5
+         *     open).
+         */
+        post: operations["close_agency_api_v1_admin_agencies__agency_id__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agencies/{agency_id}/owner-invite": {
         parameters: {
             query?: never;
@@ -141,6 +164,28 @@ export interface paths {
          *     refuse (the agency sees the invitation closed, without a reason).
          */
         post: operations["resolve_affiliation_api_v1_admin_agency_affiliations__affiliation_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-affiliations/{affiliation_id}/terminate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Terminate Affiliation
+         * @description End a partnership now (step-up agency.affiliation.terminate on agency-affiliation:{id} with {cause}): final,
+         *     history kept; no commission rate is in force from this moment and none can be set afterwards. for_cause (fraud,
+         *     breach) is recorded as such. The agency sees the invitation as terminated. Invoice effects: OD-P5, none here.
+         */
+        post: operations["terminate_affiliation_api_v1_admin_agency_affiliations__affiliation_id__terminate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2920,6 +2965,16 @@ export interface components {
             /** Website */
             website?: string | null;
         };
+        /** AgencyCloseIn */
+        AgencyCloseIn: {
+            /**
+             * Cause
+             * @enum {string}
+             */
+            cause: "agency_request" | "admin_decision" | "for_cause";
+            /** Note */
+            note: string;
+        };
         /** AgencyLoginIn */
         AgencyLoginIn: {
             /** Email */
@@ -4010,6 +4065,16 @@ export interface components {
             /** Swaps Used */
             swaps_used: number;
         };
+        /** TerminationIn */
+        TerminationIn: {
+            /**
+             * Cause
+             * @enum {string}
+             */
+            cause: "creator_request" | "agency_request" | "admin_decision" | "for_cause";
+            /** Note */
+            note?: string | null;
+        };
         /** TermsAccept */
         TermsAccept: {
             /** Version */
@@ -4182,6 +4247,43 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_agency_api_v1_admin_agencies__agency_id__close_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyCloseIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -4388,6 +4490,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AffiliationDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    terminate_affiliation_api_v1_admin_agency_affiliations__affiliation_id__terminate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                affiliation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TerminationIn"];
             };
         };
         responses: {

@@ -405,6 +405,32 @@
         "title": "AgencyApplicationRequest",
         "type": "object"
       },
+      "AgencyCloseIn": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "enum": [
+              "agency_request",
+              "admin_decision",
+              "for_cause"
+            ],
+            "title": "Cause",
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cause",
+          "note"
+        ],
+        "title": "AgencyCloseIn",
+        "type": "object"
+      },
       "AgencyLoginIn": {
         "additionalProperties": false,
         "properties": {
@@ -4048,6 +4074,38 @@
         "title": "Swapped",
         "type": "object"
       },
+      "TerminationIn": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "enum": [
+              "creator_request",
+              "agency_request",
+              "admin_decision",
+              "for_cause"
+            ],
+            "title": "Cause",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "cause"
+        ],
+        "title": "TerminationIn",
+        "type": "object"
+      },
       "TermsAccept": {
         "additionalProperties": false,
         "properties": {
@@ -4502,6 +4560,61 @@
         ]
       }
     },
+    "/api/v1/admin/agencies/{agency_id}/close": {
+      "post": {
+        "description": "End the partnership with an agency (step-up agency.close on agency:{id} with {cause}; final): it becomes\nclosed, its open partnerships are terminated, its open invitations and owner invitations revoked and its portal\nsessions revoked, in one transaction (audited with the cause). No commission, hold or invoice effect (OD-P4, OD-P5\nopen).",
+        "operationId": "close_agency_api_v1_admin_agencies__agency_id__close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyCloseIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Close Agency Api V1 Admin Agencies  Agency Id  Close Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Close Agency",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
     "/api/v1/admin/agencies/{agency_id}/owner-invite": {
       "post": {
         "description": "Send (or resend: the previous open link is revoked) the agency owner's invitation to the approved\napplication's contact address. Accepting it creates the agency owner account (agency portal only).",
@@ -4808,6 +4921,61 @@
           }
         },
         "summary": "Resolve Affiliation",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-affiliations/{affiliation_id}/terminate": {
+      "post": {
+        "description": "End a partnership now (step-up agency.affiliation.terminate on agency-affiliation:{id} with {cause}): final,\nhistory kept; no commission rate is in force from this moment and none can be set afterwards. for_cause (fraud,\nbreach) is recorded as such. The agency sees the invitation as terminated. Invoice effects: OD-P5, none here.",
+        "operationId": "terminate_affiliation_api_v1_admin_agency_affiliations__affiliation_id__terminate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "affiliation_id",
+            "required": true,
+            "schema": {
+              "title": "Affiliation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TerminationIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Terminate Affiliation Api V1 Admin Agency Affiliations  Affiliation Id  Terminate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Terminate Affiliation",
         "tags": [
           "agency"
         ]
