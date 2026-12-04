@@ -6,7 +6,8 @@ to HyperChat (PDP v2.1, owner-approved; binding decisions CR-07..CR-11). It is n
 the agency programme accepts a ClipWave key.
 
 Status: **G01 (applications and approval)** is built. Agency accounts and sign-in, invitations and affiliations follow
-in their own migrations. No commission, accrual, invoice or payout exists (owner, 2026-12-02).
+in their own migrations. Commission accrues in shadow only (migration 0073, below); no invoice, payout or
+payment record exists.
 
 ## Applications (G01)
 
@@ -161,5 +162,28 @@ the Razorpay domestic break-even.
   again. `agency_status_events` records who, when, the cause, why and what was cut; no runtime role writes it.
 - Final: a trigger refuses every change to a terminated affiliation and any status change away from `closed`, whoever
   writes.
-- Neither touches money: no commission accrual, hold or invoice effect exists here (accrual is not built; OD-P4 and
-  OD-P5 are open). Both are on the post-restore re-apply list (`docs/backup-recovery.md`).
+- Neither touches money directly: accrual (0073) stops at the termination time and nothing accrued before it is
+  cancelled (OD-P5 open); no invoice effect exists. Both are on the post-restore re-apply list (`docs/backup-recovery.md`).
+
+## Commission accrual (migration 0073, shadow, fail-closed)
+
+The poster role `hyperchat_ledger` runs `agency_commission_post(donation)` / `agency_commission_post_pending(max)`,
+sibling definers of the shared ledger's posters (0067, unchanged), under the same per-donation advisory lock. For a
+donation the ledger has already recognized:
+
+- **Rate:** `agency_commission_rate_at(affiliation, checkout time)` of the creator's one affiliation. None (or a
+  checkout after termination) accrues nothing. Two affiliations with a rate are refused, never guessed.
+- **Clamp (OD-P8-3 option a):** `min(agency rate, the creator fee snapshotted on the donation's gross_recognized row)`.
+  A 0 % creator accrues nothing (L-AGENCY-1 option a).
+- **Amount:** the ledger's own rounding rule (`ledger_rule_tds`, half away from zero) in minor units and INR paise,
+  each capped at that donation's platform allocation, so the L2 check (commission within platform) holds.
+- **Posting:** one `agency_commission_accrued` ledger entry (shadow, `agreement_id` = the affiliation, `rate_bp` = the
+  applied rate) and one append-only `agency_commission_accruals` row (readonly SELECT only).
+- **State, judged at posting time (OD-P4 open):** `on_hold` while the agency is suspended or closed, or the affiliation
+  is not active. No affiliation is active until G7 (the identity check) exists, so every accrual is held today.
+  Nothing releases a hold.
+- **Refunds:** a donation PAY-15 has reversed or holds is deferred (nothing written). Commission reversal is not built:
+  a refund arriving after an accrual leaves the commission unreversed until the ledger lane posts commission reversals
+  (component `commission`, replaying `rate_bp`).
+
+While OD-P8 is open the ceiling is NULL, no rate can be set and nothing accrues; tests seed rates as the owner.

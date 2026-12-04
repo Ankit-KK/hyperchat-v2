@@ -1255,3 +1255,42 @@ def test_0070_agency_termination_moves_no_payment_expectation():
         FIXTURE_0070["behaviour_heads"]["0070"]]
     assert snap == snapshot.canonical(after_fields("0068"))
     assert found(at("0070"), "0070") == []
+
+
+ACCRUAL_HEAD = "0073"  # Partner Program commission accrual
+FIXTURE_ACCRUAL = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{ACCRUAL_HEAD}.json")).read_text(
+    encoding="utf-8"))
+ACCRUAL_FNS = ("agency_commission_post", "agency_commission_post_pending")
+
+
+def test_the_accrual_head_adds_only_its_posters_and_table():
+    """Commission accrual: one new relation (catalog only) guarded by 0067's append-only function, two definers for the
+    poster role only; no PAY-15 or 0067 expectation moves (the 0067 posters keep their pins); pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(ACCRUAL_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(ACCRUAL_HEAD))
+    assert list(FIXTURE_ACCRUAL["heads"]) == [ACCRUAL_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_ACCRUAL["heads"][ACCRUAL_HEAD]
+    assert snap == FIXTURE_ACCRUAL["snapshots"][FIXTURE_ACCRUAL["heads"][ACCRUAL_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, ACCRUAL_HEAD) == FIXTURE_ACCRUAL["behaviours"][
+        FIXTURE_ACCRUAL["behaviour_heads"][ACCRUAL_HEAD]]
+    d = verify.HEAD_DELTAS[ACCRUAL_HEAD]
+    assert set(snap["functions"]) - set(before["functions"]) == set(ACCRUAL_FNS)
+    assert {n: snap["pins"][n] for n in ACCRUAL_FNS} == d["pins"]
+    assert set(snap["definers"]) - set(before["definers"]) == set(ACCRUAL_FNS)
+    assert {n: snap["fn_acls"][n] for n in ACCRUAL_FNS} == {n: ["hyperchat_ledger"] for n in ACCRUAL_FNS}
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        f"agency_commission_accruals.agency_commission_accruals_append_only{x}" for x in ("", "_truncate")}
+    assert snap["no_data_relations"] == sorted({*before["no_data_relations"], "agency_commission_accruals"})
+    for major, acl in snap["table_acl"].items():
+        added = {tuple(e) for e in acl} - {tuple(e) for e in before["table_acl"][major]}
+        assert {e[0] for e in added} == {"agency_commission_accruals"}
+        assert {(g, p) for _, g, p in added if g != "hyperchat_owner"} == {("hyperchat_readonly", "SELECT")}
+    rest = {k: v for k, v in snap.items() if k not in ("functions", "pins", "definers", "fn_acls", "triggers",
+                                                       "no_data_relations", "table_acl", "read_relations",
+                                                       "owned_relations", "rights_relations", "trigger_relations",
+                                                       "runtime_rights")}
+    assert rest == {k: v for k, v in before.items() if k in rest}  # nothing else moved
+    for k in ("functions", "pins", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in ACCRUAL_FNS} == before[k], k
+    assert found(at(ACCRUAL_HEAD), ACCRUAL_HEAD) == []
