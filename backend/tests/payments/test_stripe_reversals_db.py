@@ -156,6 +156,19 @@ def test_a_won_dispute_and_inquiries_move_nothing(sapp):
     assert reversal(did)[:3] == (0, None, [])
 
 
+
+def test_a_lost_dispute_that_stripe_later_turns_into_a_win_stays_held_and_moves_nothing(sapp):
+    """Stripe documents that a dispute's status can, in rare cases, change from lost to won (disputes/how-disputes-work,
+    read 2026-12-04). Both are terminal, so the top-ranked snapshots disagree: conflicting, held and frozen at 0 for
+    the owner's resolution, never a reversal and never a silent release."""
+    did, pi, sid = paid(sapp, "authtest-sr-flip")
+    d1 = ref("du_")
+    send(sapp, "charge.dispute.closed", dispute(pi, d1, "lost"))
+    assert reversal(did) == (0, "H-DISPUTE-MODE", [], Decimal("100.00"))
+    send(sapp, "charge.dispute.closed", dispute(pi, d1, "won", bt=[{"amount": -10000}, {"amount": 10000}]))
+    assert reversal(did)[:2] == (0, "H-CONFLICT") and reversal(did)[3] == Decimal("100.00")
+    assert totals(sid) == [("Ravi", Decimal("100.00"), 1)]
+
 # ── out of order: evidence ahead of its completion, and uncredited captures ───────────────────────────────────────
 
 def test_a_refund_ahead_of_its_completion_is_kept_and_adopted_when_the_completion_commits(sapp):
