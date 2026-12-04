@@ -131,13 +131,13 @@ POST_SQL = f"""
             RETURN 'held';  -- frozen while PAY-15 holds it, as the ledger's poster
         END IF;
         SELECT max(l.source_version) FILTER (WHERE l.component = 'gross') AS v,
-               COALESCE(sum(l.amount_minor) FILTER (WHERE l.component = 'gross'), 0) AS rg,
-               COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = 'gross'), 0) AS rgi,
-               COALESCE(sum(l.amount_minor) FILTER (WHERE l.component = 'platform'), 0) AS rp,
-               COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = 'platform'), 0) AS rpi,
+               COALESCE(sum(l.amount_minor) FILTER (WHERE l.component = 'gross'), 0)::bigint AS rg,
+               COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = 'gross'), 0)::bigint AS rgi,
+               COALESCE(sum(l.amount_minor) FILTER (WHERE l.component = 'platform'), 0)::bigint AS rp,
+               COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = 'platform'), 0)::bigint AS rpi,
                max(l.source_version) FILTER (WHERE l.component = 'commission') AS kv,
-               COALESCE(sum(l.amount_minor) FILTER (WHERE l.component = 'commission'), 0) AS rk,
-               COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = 'commission'), 0) AS rki
+               COALESCE(sum(l.amount_minor) FILTER (WHERE l.component = 'commission'), 0)::bigint AS rk,
+               COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = 'commission'), 0)::bigint AS rki
             INTO r FROM public.ledger_entries l
             WHERE l.donation_id = p_donation AND l.entry_kind = 'component_reversal';
         IF LEAST(GREATEST(COALESCE(d.reversed_after_paise, 0), 0), s.g) <> r.rg THEN

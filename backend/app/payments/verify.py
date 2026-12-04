@@ -1699,8 +1699,8 @@ HEAD_DELTAS = {
         "verifier reads none of its rows (data False).",
         functions={"agency_commission_post": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
                    "agency_commission_post_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
-        pins={"agency_commission_post": "52509820c3410f8b3e386e2978526dbe",  # md5(prosrc)
-              "agency_commission_post_pending": "81f95d498a54023f6299b5a34817b9e3"},
+        pins={"agency_commission_post": "20a612873caa16c870752bfc97f007a4",  # md5(prosrc)
+              "agency_commission_post_pending": "9595d4f6b87bd45c0abb176f6398bfbb"},
         triggers={("agency_commission_accruals", "agency_commission_accruals_append_only"):
                   ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
                   ("agency_commission_accruals", "agency_commission_accruals_append_only_truncate"):
