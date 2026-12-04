@@ -132,6 +132,30 @@ def test_closing_an_agency_ends_its_partnerships_invitations_and_portal_access_a
     assert again.status_code == 409
 
 
+def test_closing_terminates_every_non_final_state_the_check_allows(portal):  # noqa: F811
+    import re
+    with fixture_db() as conn:  # the states come from the CHECK itself, so a state added later is covered too
+        check = conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                             "WHERE conname = 'agency_affiliations_state_check'").fetchone()[0]
+    states = sorted(set(re.findall(r"'([a-z_]+)'", check)) - {"refused", "terminated"})
+    assert "needs_admin_review" in states and "pending_identity" in states
+    b, headers, agency_id = owner(portal, "atm-every")
+    affs = {}
+    for i, state in enumerate(states):
+        _, token = invite(b, headers, f"atm-every-{i}" + DOMAIN)
+        _, affs[state] = redeem(token, application(f"atm-every-{i}", mobile=f"+91 96112 0{i:04d}"))
+        with fixture_db() as conn:  # 'ambiguous' is the one match result every non-refused state accepts
+            conn.execute("UPDATE public.agency_affiliations SET state = %s, match_result = 'ambiguous' WHERE id = %s",
+                         (state, affs[state]))
+    a, h = admin(portal, "atm-every-root")
+    r = a.post(f"{AG}/{agency_id}/close", json={"cause": "agency_request", "note": "every state ends"}, headers=h)
+    assert r.status_code == 200, r.text
+    with fixture_db() as conn:
+        for state, aff in affs.items():
+            assert conn.execute("SELECT state, termination_cause FROM public.agency_affiliations WHERE id = %s",
+                                (aff,)).fetchone() == ("terminated", "agency_closed"), state
+
+
 def test_closing_is_admin_only_and_the_audit_is_never_written_directly(portal):  # noqa: F811
     b, headers, agency_id = owner(portal, "atm-closeguard")
     assert b.post(f"{AG}/{agency_id}/close", json={"cause": "admin_decision", "note": "x"}, headers=headers).status_code == 401  # agency

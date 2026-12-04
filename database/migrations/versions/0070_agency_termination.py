@@ -244,7 +244,7 @@ def upgrade() -> None:
             WITH t AS (
                 UPDATE public.agency_affiliations SET state = 'terminated', terminated_at = now(), terminated_by = p_actor,
                     termination_cause = 'agency_closed', termination_note = note, decided_by = p_actor, decided_at = now()
-                WHERE agency_id = g.id AND state IN ('needs_admin_review', 'pending_identity')
+                WHERE agency_id = g.id AND state NOT IN ('refused', 'terminated')
                 RETURNING id
             ), e AS (
                 INSERT INTO public.agency_affiliation_events (affiliation_id, action, actor_user_id, note)
