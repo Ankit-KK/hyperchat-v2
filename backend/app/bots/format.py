@@ -3,11 +3,13 @@
 Every piece of donor text (name, message) is escaped for its target: Telegram HTML (parse_mode HTML) and Discord
 markdown; Discord messages also carry allowed_mentions limited to the moderators the bot means to ping, so donor
 text can never ping @everyone, a role or a user. Messages are cut to 200 (Telegram) / 1024 (Discord embed) chars.
-Link buttons use only allow-listed objects of this environment's bucket (app.obs.media rules / Phase 6 keys) and the
-dashboard URL built from HYPERCHAT_FRONTEND_URL.
+Link buttons use only allow-listed objects of this environment's bucket (app.obs.media rules / Phase 6 keys), as a
+signed GET valid LINK_SECONDS (never the stored URL, never logged), and the dashboard URL built from
+HYPERCHAT_FRONTEND_URL.
 """
 
 import html
+import logging
 import re
 from datetime import datetime
 from decimal import Decimal
@@ -15,9 +17,12 @@ from decimal import Decimal
 from app.core.errors import ApiError
 from app.core.timezones import IST
 from app.payments import rules as payment_rules
+from app.storage.r2 import LINK_SECONDS, ObjectStore, StorageError
 
 CURRENCY = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£", "AED": "د.إ", "AUD": "A$"}
 TELEGRAM_EXCERPT, DISCORD_EXCERPT = 200, 1024
+log = logging.getLogger("hyperchat.bots")
+MAX_BUTTON_URL = 512  # Discord's link button limit: a longer one would get the whole message refused
 _MD = re.compile(r"([\\*_~`|>#\[\]()<@!:-])")
 LABELS = {"approve": "Approved", "reject": "Rejected", "hide_message": "Message hidden", "ban_donor": "Donor banned"}
 EMOJI = {"approve": "✅", "reject": "❌", "hide_message": "🙈", "ban_donor": "🚫"}
@@ -48,19 +53,26 @@ def when(value: datetime) -> str:
     return value.astimezone(IST).strftime("%d/%m/%Y, %I:%M:%S %p")
 
 
-def links(d: dict, public_base: str | None, frontend_url: str) -> list[tuple[str, str]]:
+def links(d: dict, public_base: str | None, frontend_url: str,
+          store: ObjectStore | None = None) -> list[tuple[str, str]]:
     """(label, url) link buttons: voice / media only when they are this creator's uploads in this environment's
-    bucket; the dashboard always."""
+    bucket and can be signed; the dashboard always."""
     out = []
     for kind, label, column in (("voice", "🎵 Listen Voice", "voice_message_url"),
                                 ("media", "📎 View Media", "media_url")):
         url = d.get(column)
-        if url and public_base:
-            try:
-                payment_rules.upload_key(url, public_base, d["streamer_slug"], kind)
-                out.append((label, url))
-            except ApiError:
-                pass
+        if not (url and public_base and store):
+            continue
+        try:
+            payment_rules.upload_key(url, public_base, d["streamer_slug"], kind)
+            signed = store.presign_get(url, expires_in=LINK_SECONDS)
+        except ApiError:
+            continue
+        except StorageError as exc:
+            log.warning("media button not signed", extra={"reason": str(exc)[:64]})
+            continue
+        if len(signed) <= MAX_BUTTON_URL:
+            out.append((label, signed))
     out.append(("📊 Dashboard", f"{frontend_url.rstrip('/')}/dashboard/{d['streamer_slug']}"))
     return out
 

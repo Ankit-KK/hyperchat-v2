@@ -9,6 +9,7 @@ Environment (defaults = v2 development):
     HYPERCHAT_SMOKE_ORIGIN    https://app.quicktestspace.site
     HYPERCHAT_SMOKE_LOCAL     /run/hyperchat-api.sock     the DEV API's Unix socket (release / environment details;
                                                           root or group www-data, as the suite runs on the server)
+    HYPERCHAT_SMOKE_MEDIA_PROTECTED 1 once the bucket is protected (the stored media URL must then be refused)
     HYPERCHAT_SMOKE_ENV_FILE  /etc/hyperchat/api.env      read only (bots flag, public contact values, R2)
 
 Safety: refuses to run unless the API reports environment "development", the database is not a production or
@@ -744,8 +745,20 @@ try:
     r = owner_a.write("POST", f"{base}/donations/{d_ok}/replay")
     check(S, "replay", r.is_success, r.text)
     r = httpx.get(API + "/api/v1/obs/audio/next", params={"token": obs_token}, timeout=15, follow_redirects=False)
-    check(S, "Media Source next -> 302 to the audio after a replay", r.status_code == 302
-          and r.headers.get("location") == audio, f"{r.status_code}")
+    location = r.headers.get("location", "")  # never printed: a signed URL (docs/media-access.md)
+    # every media object is private; a silent alert is the API's own static file
+    if str(audio).endswith("/system/silence.mp3"):
+        played_ok = location == "/obs/silence.mp3" and httpx.get(API + location, timeout=15).status_code == 200
+    else:
+        played_ok = (urlsplit(location).path.endswith(urlsplit(str(audio)).path)
+                     and "X-Amz-Signature=" in location and httpx.get(location, timeout=15).status_code == 200)
+    if "X-Amz-Signature=" in location:  # joins the log-leak check
+        secrets_seen.append(location.split("X-Amz-Signature=")[1].split("&")[0])
+    if os.environ.get("HYPERCHAT_SMOKE_MEDIA_PROTECTED") == "1":  # after the bucket is closed
+        check(S, "the stored media URL itself is refused",
+              httpx.get(str(audio), timeout=15).status_code in (401, 403, 404))
+    check(S, "Media Source next -> 302 to a playable signed URL after a replay", r.status_code == 302 and played_ok,
+          f"{r.status_code}")
     r = httpx.get(API + "/api/v1/obs/audio/next", params={"token": obs_token}, timeout=15, follow_redirects=False)
     check(S, "next with an empty queue -> 204", r.status_code == 204, str(r.status_code))
     bad = httpx.get(API + "/api/v1/obs/session", headers={"x-obs-token": "obs_" + "0" * 64}, timeout=15)

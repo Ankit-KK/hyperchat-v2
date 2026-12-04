@@ -227,8 +227,12 @@ class Settings(BaseSettings):
     r2_account_id: SecretStr | None = None
     r2_access_key_id: SecretStr | None = None
     r2_secret_access_key: SecretStr | None = None
+    # A second token, "Object Read only" on the same bucket: signs the short-lived media GET URLs (never the write one).
+    # Unset: nothing can be played (OBS, previews and dashboard media answer 503).
+    r2_read_access_key_id: SecretStr | None = None
+    r2_read_secret_access_key: SecretStr | None = None
     r2_bucket: str | None = None
-    # Public read base of the bucket (r2.dev URL or a custom domain); object URLs are built from it.
+    # Identifier prefix of stored object URLs (the bucket is private; it need not resolve: docs/media-access.md).
     r2_public_base_url: str | None = None
     # S3 API endpoint; default https://<account_id>.r2.cloudflarestorage.com
     r2_endpoint: str | None = None
@@ -554,6 +558,12 @@ class Settings(BaseSettings):
     def r2_public_base(self) -> str | None:
         """Public read base for object URLs, without trailing slash; None when invalid or unset."""
         return _https_url(self.r2_public_base_url, allow_path=True) if self.r2_public_base_url else None
+
+    @property
+    def r2_signing_configured(self) -> bool:
+        read = _secret_value(self.r2_read_access_key_id)
+        return bool(read and _secret_value(self.r2_read_secret_access_key)
+                    and read != _secret_value(self.r2_access_key_id))  # never the write credential
 
     def r2_config_problems(self) -> list[str]:
         """Names (never values) of the R2 variables that are missing or invalid."""

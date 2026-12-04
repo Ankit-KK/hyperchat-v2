@@ -17,7 +17,6 @@ import re
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from urllib.parse import unquote
 
 import psycopg
 
@@ -41,10 +40,11 @@ from app.payments.razorpay import (
 from app.payments.repository import PaymentRepository
 from app.payments.stripe import ACCOUNT as STRIPE_ACCOUNT
 from app.payments.stripe import SESSION_ID, StaticCountry, StripeClient, StripeError, gateways, minor_units
-from app.public import pricing, soundboard
+from app.public import pricing
 from app.public.exchange_rates import RATE_FRESH_DAYS
 from app.public.service import PublicService, donations_unavailable
 from app.security.audit import security_event
+from app.soundboard.library import buyable_sounds
 from app.soundboard.library import HypersoundLibrary
 from app.storage.r2 import ObjectStore, StorageError
 
@@ -275,13 +275,7 @@ class PaymentService:
         if kind == "hypersound":
             if not creator["hypersound_enabled"]:
                 raise ApiError(403, "HyperSounds are not enabled for this creator", "hypersound_disabled")
-            sounds = (await self.library.sounds()).sounds
-            base = self.library.store.public_url("")
-            # {URL a donor may send: object key}; only library objects, because OBS plays nothing else (app.obs.media)
-            allowed = {s.audio_url: unquote(s.audio_url.removeprefix(base)) for s in sounds}
-            if creator["soundboard_enabled"]:  # usable board (as the public board): only what it shows is sold
-                platform, own = await self.public.repo.soundboard_slots(creator["streamer_slug"])
-                allowed = soundboard.sellable(allowed, platform, own)
+            allowed = await buyable_sounds(creator, self.library, self.public.repo)  # also what a preview allows
             key = allowed.get(body.hypersound_url)
             if key is None:
                 raise rules.bad_request(rules.ATTACHMENT_ERRORS["hypersound"], "hypersound_url_invalid")

@@ -26,6 +26,7 @@ from app.payments.accounts import PaymentAccounts
 from app.payments.razorpay import Payment, RazorpayAccount, RazorpayError
 from app.paymonitor import Monitor
 from app.realtime import outbox
+from app.storage.memory import InMemoryObjectStore
 from tests.integration import db, fixture_db, make_donation, make_streamer, requires_db
 from tests.jobs.test_jobs_db import factory
 
@@ -195,7 +196,7 @@ def test_audio_now_playing_only_with_the_claim_that_played_it(clean):
     with fixture_db() as conn:  # the creator-and-donation keyed object name
         conn.execute("UPDATE public.donations SET tts_audio_url = %s WHERE id = %s",
                      (f"{BASE}/tts-audio/{sid}/{did}.mp3", did))
-    r = run(AudioQueue(factory()).claim(sid, slug, BASE))
+    r = run(AudioQueue(factory()).claim(sid, slug, BASE, InMemoryObjectStore(BASE)))
     assert r.item is not None and r.item.donation["id"] == did
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.realtime_outbox WHERE subject_id = %s AND "

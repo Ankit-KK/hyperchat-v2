@@ -7,7 +7,7 @@ cases are strict xfails that lock today's behaviour until the owner decides; the
 import pytest
 
 from tests.integration import make_streamer, requires_db, update_streamer
-from tests.obs.test_obs_db import BASE, obs_token, queued
+from tests.obs.test_obs_db import BASE, STORE, obs_token, queued
 from tests.realtime.test_realtime_db import auth, own, rt  # noqa: F401 (fixture: realtime enabled, TEST-ONLY Pusher)
 
 pytestmark = requires_db
@@ -27,7 +27,8 @@ def call(client, endpoint: str, token: str):
 
 @pytest.fixture
 def creator(rt):  # noqa: F811
-    rt.app.state.obs.public_base = BASE  # the scratch app has no R2; claims only need the public base
+    # the scratch app has no R2; claims need the public base and a signer
+    rt.app.state.obs.public_base, rt.app.state.obs.store = BASE, STORE
     sid = make_streamer(SLUG)
     queued(sid)  # something to claim, so a served claim is a 200, not an empty 204
     return rt, sid, obs_token(sid)

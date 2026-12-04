@@ -48,6 +48,25 @@ class UploadRequest(_Model):
     content_length: StrictInt
 
 
+class PlayRequest(BaseModel):
+    """The stored (identifier) URL of one sound, as a list returned it."""
+    model_config = ConfigDict(extra="forbid")
+    sound_url: str = Field(min_length=1, max_length=1000)
+
+
+class PlayUrl(BaseModel):
+    url: str
+    expires_in: int
+
+
+class DonationMedia(BaseModel):
+    voice_url: str | None
+    tts_url: str | None
+    hypersound_url: str | None
+    media_url: str | None
+    expires_in: int
+
+
 class SoundRequest(_Model):
     """Create (POST /slots) and swap (PUT /swappable/{index}): both objects uploaded with presigned URLs.
     The duration is measured by the server; a client-reported one is not accepted."""

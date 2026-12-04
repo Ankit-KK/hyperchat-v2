@@ -4,8 +4,8 @@ that no donation uses (D9).
 Counts only are reported; no row data, key or URL is ever printed or logged. Retention keeps a short grace period
 for investigating recent incidents. Accepted invites are kept (who invited whom is an audit record).
 
-Abandoned donor uploads (owner decision D9, 2026-10-15): media stays public at unguessable URLs, and an upload that
-never became part of a donation is deleted once it is older than 24 hours. Fail-closed: only voice-messages/ and
+Abandoned donor uploads (owner decision D9, 2026-10-15; access since 2026-12-05 is by signed URL, docs/media-access.md):
+an upload that never became part of a donation is deleted once it is older than 24 hours. Fail-closed: only voice-messages/ and
 donation-media/ are listed, only keys matching the server's upload pattern are considered, an object is kept when
 it is younger than 24 hours by EITHER its LastModified or the time in its key, and when ANY donation's
 voice_message_url or media_url ends in its key (whatever the host: a legacy or not-yet-rewritten URL protects its

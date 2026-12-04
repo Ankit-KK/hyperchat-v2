@@ -7,10 +7,12 @@ content-type/content-length, refuses anything else or an expired URL.
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from urllib.parse import quote
 
 from app.storage.r2 import (
     IMMUTABLE,
     LISTABLE_PREFIXES,
+    PLAY_SECONDS,
     PRESIGN_SECONDS,
     TTS_PREFIX,
     ListedObject,
@@ -26,6 +28,7 @@ from app.storage.r2 import (
     check_upload_prefix,
     check_voice_key,
     check_writable_key,
+    playable_key,
     public_url_for,
 )
 
@@ -54,6 +57,8 @@ class InMemoryObjectStore:
         self.deleted: list[str] = []
         self.fail_with: str | None = None  # set to a reason code to simulate an R2 failure (every operation)
         self.fail_ops: set[str] = set()     # or only for these operations ("put", "head", "get", "delete", "list")
+        self.signed_images: dict[str, tuple[str, float]] = {}
+        self.can_sign = True
         self.clock = clock
 
     def _maybe_fail(self, op: str) -> None:
@@ -69,6 +74,14 @@ class InMemoryObjectStore:
         self._maybe_fail("put")
         self.objects[key] = StoredObject(bytes(data), content_type, cache_control, dict(metadata or {}),
                                          self.clock())
+
+    def presign_get(self, url: str, *, expires_in: int = PLAY_SECONDS) -> str:
+        key = playable_key(url, self.public_base)
+        if not self.can_sign:
+            raise StorageError("r2_read_credential_missing")
+        self._maybe_fail("sign")
+        return (f"https://r2.example.test/bucket/{quote(key, safe='/')}?X-Amz-Expires={expires_in}"
+                f"&X-Amz-Signature=test")
 
     def presign_put(self, key: str, *, content_type: str, content_length: int,
                     expires_in: int = PRESIGN_SECONDS) -> str:

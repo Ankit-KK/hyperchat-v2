@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 from app.core.errors import ApiError
 from app.public import pricing, soundboard
+from app.storage.r2 import image_url
 from app.public.models import (
     Goal,
     PlatformMetrics,
@@ -81,7 +82,8 @@ class TTLCache:
 
 class PublicService:
     def __init__(self, repo: PublicRepository, cache: TTLCache | None = None, witness=None,
-                 production: bool = False) -> None:
+                 production: bool = False, store=None) -> None:
+        self.store = store  # signs the pictures in public answers (the bucket is private)
         self.repo = repo
         self.cache = cache or TTLCache()
         self.witness = witness  # app.kyc.witness.KycWitness (always set by app.main; None only in unit tests)
@@ -128,14 +130,17 @@ class PublicService:
         rows = await self.repo.active_streamers(limit + 1, after, q)
         has_more = len(rows) > limit
         rows = rows[:limit]
-        return PublicCreatorPage(creators=[PublicCreator(**r) for r in rows], has_more=has_more,
+        creators = [PublicCreator(**{**r, "brand_logo_url": image_url(self.store, r["brand_logo_url"]),
+                                     "background_url": image_url(self.store, r["background_url"])}) for r in rows]
+        return PublicCreatorPage(creators=creators, has_more=has_more,
                                  next_cursor=encode_slug_cursor(rows[-1]["slug"]) if has_more else None)
 
     async def profile(self, slug: str) -> PublicStreamer:
         s = await self._streamer(slug)
         return PublicStreamer(
             slug=s["streamer_slug"], name=s["streamer_name"], brand_color=s["brand_color"],
-            brand_logo_url=s["brand_logo_url"], background_url=s["background_url"], tts_enabled=s["tts_enabled"],
+            brand_logo_url=image_url(self.store, s["brand_logo_url"]),
+            background_url=image_url(self.store, s["background_url"]), tts_enabled=s["tts_enabled"],
             media_upload_enabled=s["media_upload_enabled"],
             media_max_file_size_mb=s["media_max_file_size_mb"], soundboard_enabled=s["soundboard_enabled"],
             hypersound_enabled=s["hypersound_enabled"], ai_sfx_enabled=s["ai_sfx_enabled"],
@@ -159,7 +164,8 @@ class PublicService:
         if not s["soundboard_enabled"]:
             raise ApiError(404, "Soundboard not enabled", "soundboard_disabled")
         platform, own = await self.repo.soundboard_slots(s["streamer_slug"])
-        return Soundboard(sounds=soundboard.merge(platform, own))
+        return Soundboard(sounds=[{**s, "thumb_url": image_url(self.store, s["thumb_url"])}
+                                  for s in soundboard.merge(platform, own)])
 
     async def goal(self, slug: str) -> Goal:
         s = await self._streamer(slug)

@@ -14,6 +14,7 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from pydantic import SecretStr
 
 from app.bots import format as fmt
 from app.bots.clients import DiscordClient, TelegramClient, verify_discord
@@ -26,6 +27,8 @@ from app.dashboard.moderation import NotPaid, Step
 from app.jobs.queue import Job
 from app.jobs.retry import Permanent, Retryable
 from app.security.nonce_store import NonceReplayError
+from app.storage.memory import InMemoryObjectStore
+from app.storage.r2 import R2Config, R2Store
 
 BASE, FRONT = "https://media.example.test", "https://app.example.test"
 SID, DID = str(uuid.uuid4()), str(uuid.uuid4())
@@ -87,12 +90,53 @@ def test_discord_payload_escapes_and_limits_mentions():
     assert "content" not in approved and approved["allowed_mentions"]["users"] == []
 
 
-def test_links_only_this_creators_uploads():
-    good = f"{BASE}/voice-messages/ankit_1800000000000_{'a' * 32}.webm"
-    bad = f"{BASE}/voice-messages/other_1800000000000_{'a' * 32}.webm"
-    assert fmt.links(donation(voice_message_url=good), BASE, FRONT)[0] == ("🎵 Listen Voice", good)
-    assert fmt.links(donation(voice_message_url=bad), BASE, FRONT) == [("📊 Dashboard", f"{FRONT}/dashboard/ankit")]
-    assert fmt.links(donation(media_url="https://evil.example/x.png"), BASE, FRONT)[0][0] == "📊 Dashboard"
+VOICE_URL = f"{BASE}/voice-messages/ankit_1800000000000_{'a' * 32}.webm"
+DASHBOARD = [("📊 Dashboard", f"{FRONT}/dashboard/ankit")]
+
+
+def media_store(**attrs):
+    store = InMemoryObjectStore(BASE)
+    for name, value in attrs.items():
+        setattr(store, name, value)
+    return store
+
+
+NO_MEDIA = {"no_store": None, "cannot_sign": media_store(can_sign=False),
+            "signer_fails": media_store(fail_with="r2_boom", fail_ops={"sign"}),
+            "too_long": media_store(presign_get=lambda url, expires_in: "https://r2.example.test/" + "x" * 489)}
+
+
+def test_links_sign_only_this_creators_uploads():
+    store = media_store()
+    signed = store.presign_get(VOICE_URL, expires_in=3600)
+    assert signed != VOICE_URL
+    assert fmt.links(donation(voice_message_url=VOICE_URL), BASE, FRONT, store) == [("🎵 Listen Voice", signed),
+                                                                                   *DASHBOARD]
+    bad = VOICE_URL.replace("ankit_", "other_")
+    assert fmt.links(donation(voice_message_url=bad), BASE, FRONT, store) == DASHBOARD
+    assert fmt.links(donation(media_url="https://evil.example/x.png"), BASE, FRONT, store) == DASHBOARD
+
+
+@pytest.mark.parametrize("case", NO_MEDIA)
+def test_no_media_button_and_never_the_stored_url(case):
+    assert fmt.links(donation(voice_message_url=VOICE_URL), BASE, FRONT, NO_MEDIA[case]) == DASHBOARD
+
+
+def test_a_512_character_signed_url_is_kept():
+    url = "https://r2.example.test/" + "x" * 488
+    store = media_store(presign_get=lambda _, expires_in: url)
+    assert len(url) == 512
+    assert fmt.links(donation(voice_message_url=VOICE_URL), BASE, FRONT, store)[0] == ("🎵 Listen Voice", url)
+
+
+def test_longest_real_r2_signed_url_fits_a_discord_button():
+    store = R2Store(R2Config(f"https://{'0' * 32}.r2.cloudflarestorage.com", "hyperchat-prod-media", BASE,
+                             SecretStr("w" * 32), SecretStr("w" * 64), SecretStr("r" * 32), SecretStr("r" * 64)))
+    slug = "s" * 64
+    for column, url in (("voice_message_url", f"{BASE}/voice-messages/{slug}_1800000000000_{'a' * 32}.webm"),
+                        ("media_url", f"{BASE}/donation-media/{slug}_1800000000000_{'a' * 32}.webp")):
+        buttons = fmt.links(donation(streamer_slug=slug, **{column: url}), BASE, FRONT, store)
+        assert len(buttons) == 2 and "X-Amz-Expires=3600" in buttons[0][1] and len(buttons[0][1]) <= 512
 
 
 def test_keyboard_layout():
@@ -239,9 +283,9 @@ def job():
     return Job(str(uuid.uuid4()), "moderator_notify", DID, {"donation_id": DID}, 1, 5, "w1", False)
 
 
-def handler(repo, *, tg=None, dc=None, enabled=True, recipients=None, creators=None):
+def handler(repo, *, tg=None, dc=None, enabled=True, recipients=None, creators=None, store=None):
     return ModeratorNotifyHandler(repo, telegram=tg, discord=dc, enabled=enabled, recipients=recipients,
-                                  frontend_url=FRONT, public_base=BASE, creators=creators)
+                                  frontend_url=FRONT, public_base=BASE, creators=creators, store=store)
 
 
 def sends(results):
@@ -317,6 +361,22 @@ def test_creator_allowlist_outside_production():
     repo3 = FakeRepo(donation(streamer_slug="AuthTest-P11-Bots"), [moderator()])
     tg3, sent3 = sends([])
     assert finish(run(handler(repo3, tg=tg3, creators=frozenset({"authtest-p11-bots"})).run(job())), repo3)["sent"] == 1
+
+
+@pytest.mark.parametrize("case", ["signed", *NO_MEDIA])
+def test_job_sends_the_signed_url_or_no_media_button(case, caplog):
+    caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.WARNING, logger="httpx")
+    store = media_store() if case == "signed" else NO_MEDIA[case]
+    repo = FakeRepo(donation(voice_message_url=VOICE_URL), [moderator()])
+    tg, sent = sends([])
+    assert finish(run(handler(repo, tg=tg, store=store).run(job())), repo)["sent"] == 1
+    buttons = [b for row_ in sent[0]["reply_markup"]["inline_keyboard"] for b in row_]
+    urls = [b["url"] for b in buttons if "url" in b]
+    expected = [store.presign_get(VOICE_URL, expires_in=3600)] if case == "signed" else []
+    assert urls == [*expected, DASHBOARD[0][1]] and VOICE_URL not in json.dumps(sent)
+    assert len([b for b in buttons if "callback_data" in b]) == 3
+    assert "r2.example.test" not in "".join(r.getMessage() + str(r.__dict__) for r in caplog.records)
 
 
 def test_transient_failure_retries_only_the_pending_recipient():
@@ -418,14 +478,14 @@ class BotRepo:
         return "m:" + new_callback_id()
 
 
-def tbot(repo, *, moderation=None, limiter=None, recipients=None, sent=None, creators=None):
+def tbot(repo, *, moderation=None, limiter=None, recipients=None, sent=None, creators=None, store=None):
     def h(request):
         if sent is not None:
             sent.append(json.loads(request.content))
         return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
     return TelegramBot(secret=SECRET, client=TelegramClient(TOKEN, httpx.MockTransport(h)), repo=repo,
                        moderation=moderation or Moderation(), nonces=Nonces(), limiter=limiter or Limiter(),
-                       recipients=recipients, frontend_url=FRONT, public_base=BASE, creators=creators)
+                       recipients=recipients, frontend_url=FRONT, public_base=BASE, creators=creators, store=store)
 
 
 def callback_update(update_id=1, user="111111111", data=None, chat=None):
@@ -581,6 +641,17 @@ def test_commands_escape_and_respect_allowlist_rate_limit_and_private_chats():
         sent.clear()
         run(tbot(BotRepo(), sent=sent, **bot_kwargs).handle(command(text, chat_type=chat_type)))
         assert sent == []
+
+
+def test_pending_command_sends_the_signed_url():
+    class Repo(BotRepo):
+        async def pending_donations(self, sid, limit=5):
+            return [donation(voice_message_url=VOICE_URL)]
+
+    sent, store = [], media_store()
+    run(tbot(Repo(assignments=[moderator()]), sent=sent, store=store).handle(command("/pending")))
+    out = json.dumps(sent)
+    assert store.presign_get(VOICE_URL, expires_in=3600) in out and VOICE_URL not in out
 
 
 def test_telegram_logs_nothing_sensitive(caplog):
