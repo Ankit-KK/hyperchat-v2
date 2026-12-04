@@ -174,6 +174,26 @@ def test_requests_are_limited_per_ip(media, monkeypatch):
     assert [play(media, slug, horn).status_code for _ in range(3)] == [200, 200, 429]
 
 
+def test_a_used_up_creator_budget_does_not_switch_previews_off_for_other_addresses(media, monkeypatch):
+    from app.routers import public
+    from app.soundboard import playback
+    run = secrets.token_hex(4)
+    monkeypatch.setattr(playback, "CREATOR", ("test:creator-" + run, 2, 600))
+    monkeypatch.setattr(playback, "CREATOR_BUSY", ("test:busy-" + run, 1, 600))
+    slug = "authtest-media-busy"
+    buyer(media, slug, board=False)
+    [horn] = library(media, "authtest-busy")
+
+    def from_ip(address):
+        monkeypatch.setattr(public, "client_ip", lambda request: address)
+        return play(media, slug, horn).status_code
+
+    assert [from_ip("192.0.2.1") for _ in range(4)] == [200, 200, 200, 429]  # budget of 2, then its own 1
+    assert [from_ip("192.0.2.2") for _ in range(2)] == [200, 429]
+    refused = [r for r in media.app_state.log_capture.records if "test:busy-" + run in r]
+    assert refused and all("192.0.2." in r for r in refused)
+
+
 def test_signing_unavailable_fails_closed(media):
     slug = "authtest-media-closed"
     buyer(media, slug, board=False)

@@ -19,7 +19,9 @@ setting is a fixed prefix and need not resolve. **Do not change it** on an envir
 | Silent file | `GET /obs/silence.mp3` (served by the API; generated, not from R2) | none: 4 KB of silence | never expires |
 
 Audio and donor media stay identifiers in lists; one request gets one item. Anonymous previews are limited per IP
-(30/min, 200/day, 30 different sounds/hour) and per creator (600/10 min). A signed URL is a bearer URL: until it expires
+(30/min, 200/day, 30 different sounds/hour). Each creator also has a shared budget (600/10 min); once it is used up,
+each IP still gets 5 previews per 10 min for that creator, so a few busy addresses cannot switch previews off for
+everyone (viewers behind one shared address share those 5). A signed URL is a bearer URL: until it expires
 it can be reused or shared, and anything that can be viewed or played can be copied. Signed URLs are never logged or
 stored. A picture or sound that cannot be signed is left out; there is no unsigned fallback.
 
