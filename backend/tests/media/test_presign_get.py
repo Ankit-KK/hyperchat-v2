@@ -12,7 +12,7 @@ from app.storage.r2 import (IMAGE_SECONDS, LINK_SECONDS, PLAY_SECONDS, image_url
                             public_url_for)
 from tests.obs import test_obs_units as obs_cases
 
-BASE, OLD = "https://media.example.test", "https://pub-old.r2.dev"
+BASE = "https://media.example.test"
 SLUG, SID, DID = "creator", "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
 VOICE = f"voice-messages/{SLUG}_1800000000000_{'a' * 32}.webm"
 KEYS = [VOICE, f"donation-media/{SLUG}_1800000000000_{'a' * 32}.gif",
@@ -21,10 +21,10 @@ KEYS = [VOICE, f"donation-media/{SLUG}_1800000000000_{'a' * 32}.gif",
         "hypersounds/Door_Knock.mp3", "hypersounds/Air Horn (2).mp3"]
 
 
-def config(read: bool = True, **kw) -> R2Config:
+def config(read: bool = True) -> R2Config:
     return R2Config("https://" + "a" * 32 + ".r2.cloudflarestorage.com", "media-bucket", BASE,
                     SecretStr("WRITEKEYID"), SecretStr("write-secret"),
-                    SecretStr("READKEYID") if read else None, SecretStr("read-secret") if read else None, **kw)
+                    SecretStr("READKEYID") if read else None, SecretStr("read-secret") if read else None)
 
 
 @pytest.mark.parametrize("key", KEYS)
@@ -48,7 +48,8 @@ def test_link_lifetime_is_one_hour():
     f"{BASE}/{VOICE}?x=1", f"{BASE}/{VOICE}#f", f"{BASE}/{VOICE}/", f"{BASE}//{VOICE}",
     f"{BASE}/hypersounds/../{VOICE}", f"{BASE}/hypersounds/%2e%2e.mp3/..", f"{BASE}/hypersounds/a%2Fb.mp3",
     f"{BASE}/hypersounds/a%5Cb.mp3", f"{BASE}/hypersounds/a/b.mp3", f"{BASE}/voice-messages%2Fx.webm",
-    f"{BASE}/backups/hyperchat.dump", f"{BASE}/hypersounds/x.wav", f"{BASE}/{VOICE.upper()}", f"{OLD}/{VOICE}",
+    f"{BASE}/backups/hyperchat.dump", f"{BASE}/hypersounds/x.wav", f"{BASE}/{VOICE.upper()}",
+    f"https://pub-old.r2.dev/{VOICE}",
     "", None,
 ])
 def test_anything_else_is_refused_and_no_url_comes_back(url):
@@ -56,10 +57,18 @@ def test_anything_else_is_refused_and_no_url_comes_back(url):
         R2Store(config()).presign_get(url)
 
 
-def test_previous_bases_of_the_same_bucket_keep_existing_references():
-    store = R2Store(config(previous_bases=(OLD,)))
-    assert urlsplit(store.presign_get(f"{OLD}/{VOICE}")).path == f"/media-bucket/{VOICE}"
-    assert playable_key(f"{OLD}/system/silence.mp3", (BASE, OLD)) == "system/silence.mp3"
+def test_literal_stored_urls_sign_the_same_object_as_encoded_ones():
+    store = R2Store(config())
+    literal, encoded = f"{BASE}/hypersounds/Jett Revive me.mp3", f"{BASE}/hypersounds/Jett%20Revive%20me.mp3"
+    assert playable_key(literal, BASE) == playable_key(encoded, BASE) == "hypersounds/Jett Revive me.mp3"
+    assert urlsplit(store.presign_get(literal)).path == "/media-bucket/hypersounds/Jett%20Revive%20me.mp3"
+
+
+@pytest.mark.parametrize("rest", ["hypersounds/a?b.mp3", "hypersounds/a#b.mp3", "hypersounds/a b%2Fc.mp3",
+                                  "hypersounds/../x y.mp3", "hypersounds/a b/c.mp3"])
+def test_a_literal_url_cannot_smuggle_a_query_or_a_path(rest):
+    with pytest.raises(NotPlayable):
+        playable_key(f"{BASE}/{rest}", BASE)
 
 
 def test_without_the_read_credential_nothing_is_signed_and_the_write_one_is_never_used():
@@ -98,12 +107,12 @@ def test_the_write_credential_is_never_accepted_as_the_read_one():
     assert s.r2_signing_configured is False
 
 
-def test_obs_allow_list_accepts_previous_bases_and_serves_silence_from_the_current_one():
-    row = {"id": DID, "streamer_id": SID, "tts_audio_url": f"{OLD}/system/silence.mp3"}
-    assert choose(row, BASE, SLUG) is None
-    assert choose(row, BASE, SLUG, (OLD,)) == ("silence", f"{BASE}/system/silence.mp3")
-    voice = {"id": DID, "streamer_id": SID, "voice_message_url": f"{OLD}/{VOICE}"}
-    assert choose(voice, BASE, SLUG, (OLD,)) == ("voice", f"{OLD}/{VOICE}")
+def test_obs_serves_the_silent_file_from_the_api_and_accepts_literal_library_names():
+    row = {"id": DID, "streamer_id": SID, "tts_audio_url": f"{BASE}/system/silence.mp3"}
+    assert choose(row, BASE, SLUG) == ("silence", f"{BASE}/system/silence.mp3")  # the claim swaps in SILENCE_PATH
+    row = {"id": DID, "streamer_id": SID, "hypersound_url": f"{BASE}/hypersounds/Jett Revive me.mp3"}
+    chosen = choose(row, BASE, SLUG)
+    assert chosen is not None and R2Store(config()).presign_get(chosen[1])
 
 
 def test_image_url_signs_pictures_only_and_passes_foreign_urls_through():
@@ -122,8 +131,43 @@ def test_image_url_signs_pictures_only_and_passes_foreign_urls_through():
     assert image_url(R2Store(config(read=False)), logo) is None
 
 
-def test_settings_read_credential_and_previous_bases():
-    s = Settings(db_enabled=False, r2_previous_public_base_urls=f" {OLD}/ , http://not-https.example ,")
-    assert s.r2_previous_public_bases == (OLD,) and s.r2_signing_configured is False
+def test_settings_read_credential():
     s = Settings(db_enabled=False, r2_read_access_key_id="a", r2_read_secret_access_key="b")
     assert s.r2_signing_configured is True
+
+
+def test_a_picture_url_is_replaced_after_half_its_life_so_a_served_one_always_has_twelve_hours_left(monkeypatch):
+    from app.storage import r2
+
+    now = [1000.0]
+    monkeypatch.setattr(r2.time, "monotonic", lambda: now[0])
+    store, signed = R2Store(config()), []
+    monkeypatch.setattr(store, "presign_get", lambda url, expires_in: signed.append(expires_in) or f"{url}?{len(signed)}")
+    url = f"{BASE}/creator-assets/{SID}/logo/{'a' * 64}.webp"
+    first = image_url(store, url)
+    now[0] += IMAGE_SECONDS / 2 - 1
+    assert image_url(store, url) == first
+    now[0] += 2
+    assert image_url(store, url) != first and signed == [IMAGE_SECONDS, IMAGE_SECONDS]
+
+
+def test_audio_is_signed_afresh_every_time_so_long_streams_never_hold_an_old_url():
+    store = R2Store(config())
+    store.presign_get(f"{BASE}/{VOICE}")
+    assert store.signed_images == {}  # only pictures are reused
+
+
+
+def test_the_smoke_report_never_prints_a_signature():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[3] / "tests/e2e/smoke_policy.py"
+    spec = importlib.util.spec_from_file_location("smoke_policy_for_redaction", path)
+    policy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(policy)
+    lines: list[str] = []
+    signed = R2Store(config()).presign_get(f"{BASE}/{VOICE}")
+    policy.Results(strict=False, out=lines.append).check("obs", "x", False, f'{{"audio_url":"{signed}"}}')
+    signature = parse_qs(urlsplit(signed).query)["X-Amz-Signature"][0]
+    assert signature not in lines[0] and "READKEYID" not in lines[0] and "X-Amz-Signature=***" in lines[0]

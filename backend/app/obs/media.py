@@ -20,6 +20,8 @@ import re
 
 from app.storage.r2 import SILENCE_KEY
 
+# The silent file the player and a silent alert get: served by this API (app.routers.obs), so it never expires.
+SILENCE_PATH = "/obs/silence.mp3"
 _SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # One path segment: unreserved/sub-delim characters or percent-escapes, never an encoded "/", "\" or ".".
 _HYPERSOUND = re.compile(r"hypersounds/(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%(?![2][fFeE]|5[cC])[0-9A-Fa-f]{2}){1,200}\.mp3")
@@ -45,7 +47,7 @@ def _valid(kind: str, key: str | None, d: dict, slug: str) -> bool:
         re.fullmatch(rf"tts-audio/{re.escape(d['streamer_id'])}/{re.escape(d['id'])}(-[0-9a-f]{{32}})?\.mp3", key))
 
 
-def choose(d: dict, base: str | None, slug: str, previous: tuple[str, ...] = ()) -> tuple[str, str] | None:
+def choose(d: dict, base: str | None, slug: str) -> tuple[str, str] | None:
     """(kind, URL) to play, or None when the item must not be served. `d` needs id, streamer_id, hypersound_url,
     voice_message_url, tts_audio_url and message_visible."""
     if not base:
@@ -58,12 +60,13 @@ def choose(d: dict, base: str | None, slug: str, previous: tuple[str, ...] = ())
         kind, url = "tts", d["tts_audio_url"]
     else:
         return None
-    # `previous`: earlier public bases of the same bucket (an object keeps its key when the base changes)
-    key = next((k for b in (base, *previous) if (k := _key(url, b)) is not None), None)
+    key = _key(url, base)
+    if key is not None and kind == "hypersound":
+        key = key.replace(" ", "%20")  # older rows hold the library name unencoded
     if not _valid(kind, key, d, slug):
         return None
     if kind == "tts" and key == SILENCE_KEY:
-        kind, url = "silence", f"{base.rstrip('/')}/{SILENCE_KEY}"  # always under the current base
+        kind = "silence"
     elif kind == "tts" and not d.get("message_visible", True):
         kind, url = "silence", f"{base.rstrip('/')}/{SILENCE_KEY}"  # a hidden message is never spoken
     return kind, url

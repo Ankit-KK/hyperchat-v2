@@ -128,7 +128,7 @@ def test_hidden_message_plays_silence_and_shows_no_message(clean):
     sid = make_streamer(slug)
     queued(sid, visible=False, message="do not say this")
     r = claim(sid, slug)
-    assert r.item.kind == "silence" and r.item.audio_url == signed(f"{BASE}/system/silence.mp3")
+    assert r.item.kind == "silence" and r.item.audio_url == "/obs/silence.mp3"
     from app.obs.service import ObsService
     body = ObsService.claim_body(r)
     assert body["display"]["message"] is None and "do not say this" not in str(body)
@@ -378,7 +378,7 @@ def test_session_claim_and_media_source(obs):
     s = obs.get("/api/v1/obs/session", headers=hdr)
     assert s.status_code == 200 and s.json()["streamer"] == {"slug": slug, "name": "P10 Play"}
     assert s.json()["realtime"] is None
-    assert s.json()["silence_url"] == STORE.presign_get(f"{BASE}/system/silence.mp3", expires_in=86400)
+    assert s.json()["silence_url"] == "/obs/silence.mp3"
     assert s.headers["cache-control"] == "no-store"
     assert obs.get("/api/v1/obs/session").status_code == 401
     assert obs.get("/api/v1/obs/session", headers={**hdr, "origin": "https://evil.example"}).status_code == 403
@@ -388,7 +388,7 @@ def test_session_claim_and_media_source(obs):
     assert r.status_code == 200 and r.json()["donation_id"] == first and r.json()["kind"] == "tts"
     assert set(r.json()) == {"donation_id", "kind", "audio_url", "display"}
     nxt = obs.get("/api/v1/obs/audio/next", params={"token": token}, follow_redirects=False)
-    assert nxt.status_code == 302 and nxt.headers["location"] == signed(f"{BASE}/system/silence.mp3")  # hidden: silence
+    assert nxt.status_code == 302 and nxt.headers["location"] == "/obs/silence.mp3"  # hidden: silence
     assert nxt.headers["cache-control"] == "no-store"
     empty = obs.post("/api/v1/obs/audio/claim", headers=hdr)
     assert empty.status_code == 204 and "retry-after" not in empty.headers

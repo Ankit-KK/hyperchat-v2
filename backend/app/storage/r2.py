@@ -17,8 +17,8 @@ Every operation is limited to the key patterns it needs, so a bug can never touc
   delete (delete_object)            creator soundboard keys ONLY (never hypersounds/, hypersound-thumbs/,
                                     voice-messages/, donation-media/ or anything else)
   list (list_keys)                  the platform library prefixes hypersounds/ and hypersound-thumbs/
-  presign GET (presign_get)         one stored media URL of this bucket (current or a previous base), with the
-                                    READ-ONLY credential only; every issuer checks permission first
+  presign GET (presign_get)         one stored media URL of this bucket, with the READ-ONLY credential only; every
+                                    issuer checks permission first
   write (put_object)                + creator images creator-assets/<creator uuid>/<logo|background>/<sha256>.<ext>
                                     (S6 CREATOR_ASSET_KEY; onboarding Stage 4 writes .webp variants)
   metadata (head_creator_asset)     creator image keys: an upload skips a content-addressed object that exists
@@ -87,7 +87,7 @@ IMMUTABLE = "public, max-age=31536000, immutable"  # keys are unique and never r
 PRESIGN_SECONDS = 300
 PLAY_SECONDS = 120  # a signed GET for OBS, previews and the dashboard
 LINK_SECONDS = 3600  # a signed GET in a moderator's Telegram / Discord message
-IMAGE_SECONDS = 86400  # a signed picture or the silent file: pages and OBS sources stay open for hours
+IMAGE_SECONDS = 86400  # a signed picture: pages stay open for hours
 MAX_CACHED_IMAGES = 5000
 # Platform library objects as soundboard/library.py lists them: one segment under hypersounds/, any name.
 _LIBRARY_KEY = re.compile(r"^hypersounds/[^/\\\x00-\x1f]{1,200}\.[mM][pP]3\Z")
@@ -131,11 +131,11 @@ def image_url(store: "ObjectStore | None", url: str | None) -> str | None:
     paths, other hosts) and an unconfigured store pass through unchanged."""
     if store is None or not url:
         return url
-    bases = (store.public_url("").rstrip("/"), *store.previous_bases)
-    if not any(url.startswith(f"{base}/") for base in bases):
+    base = store.public_url("").rstrip("/")
+    if not url.startswith(f"{base}/"):
         return url
     try:
-        if not _IMAGE_KEY.match(playable_key(url, bases)):
+        if not _IMAGE_KEY.match(playable_key(url, base)):
             return None
         cached, now = store.signed_images.get(url), time.monotonic()
         if cached and now - cached[1] < IMAGE_SECONDS / 2:
@@ -149,23 +149,25 @@ def image_url(store: "ObjectStore | None", url: str | None) -> str | None:
     return signed
 
 
-def playable_key(url: str, bases: tuple[str, ...]) -> str:
-    """The object key behind a stored media URL, only when the URL is exactly what this API writes for that key under
-    one of this bucket's bases: no other host, query, fragment, encoded separator or relative segment."""
-    for base in bases:
-        prefix = f"{base}/"
-        if isinstance(url, str) and base and url.startswith(prefix):
-            key = unquote(url[len(prefix):])
-            segments = key.split("/")
-            if (public_url_for(base, key) == url and not any(s in ("", ".", "..") for s in segments)
-                    and (WRITABLE_KEY.match(key) or LEGACY_TTS_KEY.match(key) or _LIBRARY_KEY.match(key)
-                         or _THUMB_KEY.match(key))):
-                return key
+def playable_key(url: str, base: str) -> str:
+    """The object key behind a stored media URL, only when the URL is exactly that key under this bucket's base, either
+    as this API writes it (percent-encoded) or as older rows hold it (the literal key, e.g. with spaces): no other host,
+    query, fragment, encoded separator or relative segment."""
+    prefix = f"{base}/"
+    if isinstance(url, str) and base and url.startswith(prefix):
+        rest = url[len(prefix):]
+        key = unquote(rest)
+        if public_url_for(base, key) != url and ("%" in rest or "?" in rest or "#" in rest):
+            raise NotPlayable("not_playable")
+        segments = key.split("/")
+        if (not any(s in ("", ".", "..") for s in segments)
+                and (WRITABLE_KEY.match(key) or LEGACY_TTS_KEY.match(key) or _LIBRARY_KEY.match(key)
+                     or _THUMB_KEY.match(key))):
+            return key
     raise NotPlayable("not_playable")
 
 
 class ObjectStore(Protocol):
-    previous_bases: tuple[str, ...]
     signed_images: dict[str, tuple[str, float]]  # image_url()'s reuse cache
 
     @property
@@ -274,7 +276,6 @@ class R2Config:
     secret_access_key: SecretStr
     read_access_key_id: SecretStr | None = None
     read_secret_access_key: SecretStr | None = None
-    previous_bases: tuple[str, ...] = ()
 
     def __repr__(self) -> str:
         return "R2Config(<redacted>)"
@@ -287,8 +288,7 @@ class R2Config:
         return cls(settings.r2_endpoint_url, settings.r2_bucket, settings.r2_public_base,
                    settings.r2_access_key_id, settings.r2_secret_access_key,
                    settings.r2_read_access_key_id if read else None,
-                   settings.r2_read_secret_access_key if read else None,
-                   settings.r2_previous_public_bases)
+                   settings.r2_read_secret_access_key if read else None)
 
 
 def _reason(exc: Exception) -> str:
@@ -350,10 +350,6 @@ class R2Store:
         return self._client
 
     @property
-    def previous_bases(self) -> tuple[str, ...]:
-        return self._config.previous_bases
-
-    @property
     def can_sign(self) -> bool:
         return self._read_client is not None or bool(
             self._config.read_access_key_id and self._config.read_secret_access_key)
@@ -361,7 +357,7 @@ class R2Store:
     def presign_get(self, url: str, *, expires_in: int = PLAY_SECONDS) -> str:
         """A GET URL for one stored media URL, valid `expires_in` seconds. Signed with the READ-ONLY credential and
         never with the write credential. Computed locally (no network); never log the result."""
-        key = playable_key(url, (self._config.public_base, *self._config.previous_bases))
+        key = playable_key(url, self._config.public_base)
         if not self.can_sign:
             raise StorageError("r2_read_credential_missing")
         try:

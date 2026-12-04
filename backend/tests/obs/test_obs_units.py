@@ -268,7 +268,7 @@ def test_player_page_headers_and_assets(client):
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     csp = r.headers["content-security-policy"]
     for part in ("default-src 'none'", "script-src 'self'", "connect-src 'self' wss://*.pusher.com",
-                 "media-src https://acct.r2.cloudflarestorage.com/;", "frame-ancestors 'none'", "form-action 'none'"):
+                 "media-src 'self' https://acct.r2.cloudflarestorage.com/;", "frame-ancestors 'none'", "form-action 'none'"):
         assert part in csp
     assert "<script src=\"/obs/player.js\"></script>" in r.text and "<script>" not in r.text  # no inline script
     js = client.get("/obs/player.js")

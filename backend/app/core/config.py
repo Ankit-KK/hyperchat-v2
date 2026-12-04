@@ -231,9 +231,6 @@ class Settings(BaseSettings):
     # Unset: nothing can be played (OBS, previews and dashboard media answer 503).
     r2_read_access_key_id: SecretStr | None = None
     r2_read_secret_access_key: SecretStr | None = None
-    # Earlier public bases of THIS bucket (comma-separated https URLs): media references written under them keep
-    # playing after the base changes, without rewriting rows. Never another bucket's host.
-    r2_previous_public_base_urls: str = ""
     r2_bucket: str | None = None
     # Identifier prefix of stored object URLs (the bucket is private; it need not resolve: docs/media-access.md).
     r2_public_base_url: str | None = None
@@ -561,11 +558,6 @@ class Settings(BaseSettings):
     def r2_public_base(self) -> str | None:
         """Public read base for object URLs, without trailing slash; None when invalid or unset."""
         return _https_url(self.r2_public_base_url, allow_path=True) if self.r2_public_base_url else None
-
-    @property
-    def r2_previous_public_bases(self) -> tuple[str, ...]:
-        parts = (v.strip() for v in self.r2_previous_public_base_urls.split(","))
-        return tuple(b for b in (_https_url(v, allow_path=True) for v in parts if v) if b)
 
     @property
     def r2_signing_configured(self) -> bool:

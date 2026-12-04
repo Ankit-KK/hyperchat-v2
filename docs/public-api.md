@@ -148,6 +148,6 @@ log records rejections and failures by reason and IP, never the submitted values
 ## Playing a sound
 
 Audio URLs in these responses are identifiers, not playable links (docs/media-access.md). Ask for one sound at a time:
-anonymous `POST /api/v1/public/streamers/{slug}/sounds/play`, signed-in
+anonymous `POST /api/v1/public/streamers/{slug}/sounds/play` (only what checkout would sell), signed-in
 `POST /api/v1/dashboard/streamers/{streamer}/soundboard/play`; body `{"sound_url": "<identifier>"}`, answer
 `{"url": "<signed, 120 s>", "expires_in": 120}`.

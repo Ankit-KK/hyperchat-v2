@@ -117,16 +117,6 @@ def test_links_sign_only_this_creators_uploads():
     assert fmt.links(donation(media_url="https://evil.example/x.png"), BASE, FRONT, store) == DASHBOARD
 
 
-def test_links_accept_a_previous_base():
-    old = "https://old.example.test"
-    store = media_store(previous_bases=(old,))
-    url = VOICE_URL.replace(BASE, old)
-    assert fmt.links(donation(voice_message_url=url), BASE, FRONT, store)[0] == (
-        "🎵 Listen Voice", store.presign_get(url, expires_in=3600))
-    bad = url.replace("ankit_", "other_")
-    assert fmt.links(donation(voice_message_url=bad), BASE, FRONT, store) == DASHBOARD
-
-
 @pytest.mark.parametrize("case", NO_MEDIA)
 def test_no_media_button_and_never_the_stored_url(case):
     assert fmt.links(donation(voice_message_url=VOICE_URL), BASE, FRONT, NO_MEDIA[case]) == DASHBOARD

@@ -1,9 +1,11 @@
 """Preview, dashboard media and OBS signing end to end on PostgreSQL (real app; R2 replaced by the in-memory store)."""
 
+import asyncio
 import secrets
 
 import pytest
 
+from app.audio.silence import silent_mp3
 from app.storage.memory import InMemoryObjectStore
 from tests.integration import (ORIGIN, db, make_donation, make_streamer, requires_db, update_streamer)
 from tests.obs.test_obs_db import obs_token, played, queued
@@ -49,87 +51,114 @@ def no_signature_in_logs(app):
     assert not any(SIGNATURE in r for r in app.app_state.log_capture.records)
 
 
-# ── anonymous preview ───────────────────────────────────────────────────────
-def test_a_visible_sound_gets_one_short_lived_url_and_the_lists_keep_identifiers(media):
+# ── anonymous preview: exactly what checkout sells ──────────────────────────
+def buyer(app, slug: str, *, hypersounds: bool = True, board: bool = True) -> str:
+    sid, _ = creator(app, slug, enabled=board)  # board: the Custom Soundboard is usable
+    update_streamer(sid, hypersound_enabled=hypersounds)
+    return sid
+
+
+def on_board(slug: str, name: str, *, order: int, hidden: bool = False) -> None:
+    """A platform slot for the library sound `name`; optionally hidden by this creator."""
+    with db() as conn:
+        platform = conn.execute(
+            "INSERT INTO public.platform_soundboard_slots (display_name, audio_key, audio_url, audio_duration_s, "
+            "image_key, image_url, image_type, default_order_index) VALUES (%s, %s, %s, 2, %s, %s, 'png', %s) "
+            "RETURNING id::text",
+            (name, f"hypersounds/{name}.mp3", f"{BASE}/hypersounds/{name}.mp3", f"authtest-thumbs/{name}.png",
+             f"{BASE}/hypersound-thumbs/{name}.png", order)).fetchone()[0]
+        if hidden:
+            conn.execute("INSERT INTO public.streamer_soundboard_slots (streamer_slug, platform_slot_id, source, "
+                         "is_visible) VALUES (%s, %s, 'platform', false)", (slug, platform))
+
+
+def test_a_buyable_sound_gets_one_short_lived_url_and_lists_keep_identifiers(media):
     slug = "authtest-media-prev"
-    sid, _ = creator(media, slug)
-    url = custom(media, slug)
+    buyer(media, slug)
+    [horn] = library(media, "authtest-prev")
+    on_board(slug, "authtest-prev", order=0)
     listed = media.get(f"/api/v1/public/streamers/{slug}/soundboard")
-    assert url in listed.text and SIGNATURE not in listed.text
-    r = play(media, slug, url)
+    assert horn in listed.text and SIGNATURE not in listed.text
+    r = play(media, slug, horn)
     assert r.status_code == 200, r.text
-    assert r.json()["expires_in"] == 120 and SIGNATURE in r.json()["url"] and r.json()["url"] != url
+    assert r.json()["expires_in"] == 120 and SIGNATURE in r.json()["url"] and r.json()["url"] != horn
     assert r.headers["cache-control"] == "no-store"
     no_signature_in_logs(media)
 
 
-def test_hidden_foreign_disabled_and_unknown_sounds_are_refused(media):
-    slug, other = "authtest-media-hidden", "authtest-media-other"
-    sid, _ = creator(media, slug)
-    hidden = custom(media, slug, visible=False)
-    make_streamer(other)
-    theirs = custom(media, other)
-    [horn] = library(media, "Air Horn")
-    for url in (hidden, theirs, f"{BASE}/hypersounds/Nope.mp3", f"{horn}?x=1", "https://evil.example/a.mp3"):
+def test_with_a_usable_board_only_what_it_shows_can_be_previewed(media):
+    slug = "authtest-media-board"
+    buyer(media, slug)
+    shown, hidden, off = library(media, "authtest-shown", "authtest-hidden", "authtest-off")
+    on_board(slug, "authtest-shown", order=0)
+    on_board(slug, "authtest-hidden", order=1, hidden=True)
+    own = custom(media, slug, order=5)  # a custom sound is not sold yet, so it is not previewed either
+    assert play(media, slug, shown).status_code == 200
+    for url in (hidden, off, own, f"{BASE}/hypersounds/Nope.mp3", f"{shown}?x=1", "https://evil.example/a.mp3"):
         assert play(media, slug, url).status_code == 404, url
-    update_streamer(sid, hypersound_enabled=True)
-    assert play(media, slug, horn).status_code == 200  # a library sound, hypersounds on
+    assert play(media, "authtest-media-nobody", shown).status_code == 404
+
+
+def test_without_a_usable_board_the_library_is_previewable_and_hypersounds_off_means_nothing(media):
+    slug = "authtest-media-noboard"
+    sid = buyer(media, slug, board=False)
+    [horn] = library(media, "authtest-lib")
+    assert play(media, slug, horn).status_code == 200
     update_streamer(sid, hypersound_enabled=False)
     assert play(media, slug, horn).status_code == 404
-    assert play(media, "authtest-media-nobody", horn).status_code == 404
 
 
-def test_a_platform_sound_the_creator_hid_cannot_be_previewed_even_from_the_library(media):
-    slug = "authtest-media-plat"
-    sid, _ = creator(media, slug)
-    update_streamer(sid, hypersound_enabled=True)
-    [horn, bell] = library(media, "Horn", "Bell")
+@pytest.mark.parametrize("board", [True, False])
+def test_preview_allows_exactly_the_checkout_set(media, board):
+    """The same function decides both (library.buyable_sounds): compare it with what /play answers."""
+    from app.soundboard.library import buyable_sounds
+
+    slug = f"authtest-media-same{int(board)}"
+    buyer(media, slug, board=board)
+    urls = library(media, "authtest-a", "authtest-b", "authtest-c")
+    on_board(slug, "authtest-a", order=0)
+    on_board(slug, "authtest-b", order=1, hidden=True)
+    state = media.app_state
+    async def checkout_set():
+        row = await state.public.donation_creator(slug)
+        return set(await buyable_sounds(row, state.hypersounds, state.public.repo))
+
+    sold = media.portal.call(checkout_set)  # on the app's own event loop (its database pool)
+    assert {u for u in urls if play(media, slug, u).status_code == 200} == sold & set(urls)
+    assert sold & set(urls) == ({urls[0]} if board else set(urls))
+
+
+def test_a_slot_stored_unencoded_still_previews_and_signs_the_encoded_object(media):
+    slug = "authtest-media-spaces"
+    buyer(media, slug)
+    [encoded] = library(media, "authtest-Jett Revive me")
+    literal = f"{BASE}/hypersounds/authtest-Jett Revive me.mp3"
     with db() as conn:
-        platform = conn.execute(
+        conn.execute(
             "INSERT INTO public.platform_soundboard_slots (display_name, audio_key, audio_url, audio_duration_s, "
-            "image_key, image_url, image_type, default_order_index) VALUES ('Horn', 'authtest-hypersounds/h.mp3', %s, 2, "
-            "'authtest-hypersound-thumbs/h.png', %s, 'png', 0) RETURNING id::text",
-            (horn, f"{BASE}/hypersound-thumbs/h.png")).fetchone()[0]
-    assert play(media, slug, horn).status_code == 200
-    with db() as conn:
-        conn.execute("DELETE FROM public.streamer_soundboard_slots WHERE streamer_slug = %s", (slug,))
-        conn.execute("INSERT INTO public.streamer_soundboard_slots (streamer_slug, platform_slot_id, source, "
-                     "is_visible) VALUES (%s, %s, 'platform', false)", (slug, platform))
-    assert play(media, slug, horn).status_code == 404
-    assert play(media, slug, bell).status_code == 200
-
-
-def test_a_hidden_platform_slot_stored_under_another_base_still_hides_the_library_sound(media):
-    slug = "authtest-media-oldbase"
-    sid, _ = creator(media, slug)
-    update_streamer(sid, hypersound_enabled=True)
-    [horn] = library(media, "Air Horn")
-    with db() as conn:
-        platform = conn.execute(
-            "INSERT INTO public.platform_soundboard_slots (display_name, audio_key, audio_url, audio_duration_s, "
-            "image_key, image_url, image_type, default_order_index) VALUES ('Horn', 'authtest-hypersounds/o.mp3', "
-            "'https://pub-old.r2.dev/hypersounds/Air%20Horn.mp3', 2, 'authtest-hypersound-thumbs/o.png', "
-            "'https://pub-old.r2.dev/hypersound-thumbs/o.png', 'png', 1) RETURNING id::text").fetchone()[0]
-        conn.execute("INSERT INTO public.streamer_soundboard_slots (streamer_slug, platform_slot_id, source, "
-                     "is_visible) VALUES (%s, %s, 'platform', false)", (slug, platform))
-    assert play(media, slug, horn).status_code == 404
+            "image_key, image_url, image_type, default_order_index) VALUES ('J', 'hypersounds/authtest-Jett Revive "
+            "me.mp3', %s, 2, 'authtest-thumbs/j.png', %s, 'png', 0)", (literal, f"{BASE}/hypersound-thumbs/j.png"))
+    for url in (literal, encoded):
+        r = play(media, slug, url)
+        assert r.status_code == 200 and "authtest-Jett%20Revive%20me.mp3?" in r.json()["url"], (url, r.text)
 
 
 def test_only_a_trusted_origin_and_origin_alone_grants_nothing(media):
     slug = "authtest-media-origin"
-    sid, _ = creator(media, slug)
-    url = custom(media, slug)
-    assert play(media, slug, url, headers={}).status_code == 403
-    assert play(media, slug, url, headers={"origin": "https://evil.example"}).status_code == 403
-    assert play(media, slug, custom(media, slug, visible=False)).status_code == 404  # trusted origin, no access
+    buyer(media, slug)
+    [horn, off] = library(media, "authtest-origin", "authtest-originoff")
+    on_board(slug, "authtest-origin", order=0)
+    assert play(media, slug, horn, headers={}).status_code == 403
+    assert play(media, slug, horn, headers={"origin": "https://evil.example"}).status_code == 403
+    assert play(media, slug, off).status_code == 404  # trusted origin, not on the board
 
 
 def test_bulk_retrieval_is_limited_by_distinct_sounds(media, monkeypatch):
     from app.soundboard import playback
     monkeypatch.setattr(playback, "IP_DISTINCT", ("test:distinct-" + secrets.token_hex(4), 2, 3600))
     slug = "authtest-media-bulk"
-    sid, _ = creator(media, slug)
-    urls = [custom(media, slug, order=i) for i in range(3)]
+    buyer(media, slug, board=False)
+    urls = library(media, "authtest-b1", "authtest-b2", "authtest-b3")
     assert [play(media, slug, u).status_code for u in urls[:2]] == [200, 200]
     assert play(media, slug, urls[0]).status_code == 200  # a repeat is not a new sound
     r = play(media, slug, urls[2])
@@ -140,36 +169,20 @@ def test_requests_are_limited_per_ip(media, monkeypatch):
     from app.soundboard import playback
     monkeypatch.setattr(playback, "IP_MINUTE", ("test:minute-" + secrets.token_hex(4), 2, 60))
     slug = "authtest-media-rate"
-    sid, _ = creator(media, slug)
-    url = custom(media, slug)
-    assert [play(media, slug, url).status_code for _ in range(3)] == [200, 200, 429]
+    buyer(media, slug, board=False)
+    [horn] = library(media, "authtest-rate")
+    assert [play(media, slug, horn).status_code for _ in range(3)] == [200, 200, 429]
 
 
 def test_signing_unavailable_fails_closed(media):
     slug = "authtest-media-closed"
-    sid, _ = creator(media, slug)
-    url = custom(media, slug)
+    buyer(media, slug, board=False)
+    [horn] = library(media, "authtest-closed")
     media.store.can_sign = False
-    r = play(media, slug, url)
-    assert r.status_code == 503 and url not in r.text, r.text
+    r = play(media, slug, horn)
+    assert r.status_code == 503 and horn not in r.text, r.text
     media.store.can_sign, media.store.fail_with, media.store.fail_ops = True, "r2_boom", {"sign"}
-    assert play(media, slug, url).status_code == 503
-
-
-def test_a_board_row_pointing_at_other_protected_media_is_never_signed(media):
-    slug, other = "authtest-media-class", "authtest-media-class2"
-    sid, h = creator(media, slug)
-    for key in (f"voice-messages/{slug}_1800000000000_{'a' * 32}.webm",
-                f"soundboards/{other}/11111111-1111-1111-1111-111111111111.mp3", "system/silence.mp3"):
-        url = media.store.public_url(key)
-        row = custom_row(slug, audio_key=key, audio_url=url, visible=False)
-        with db() as conn:
-            conn.execute("UPDATE public.streamer_soundboard_slots SET is_visible = true, order_index = 0 WHERE id = %s",
-                         (row,))
-        assert play(media, slug, url).status_code == 404, key
-        assert media.post(f"{S}/{slug}/soundboard/play", json={"sound_url": url}, headers=h).status_code == 404, key
-        with db() as conn:
-            conn.execute("DELETE FROM public.streamer_soundboard_slots WHERE id = %s", (row,))
+    assert play(media, slug, horn).status_code == 503
 
 
 # ── creator preview and donation media ──────────────────────────────────────
@@ -265,7 +278,18 @@ def test_the_player_may_load_media_from_the_signed_endpoint(media, monkeypatch):
     monkeypatch.setattr(settings, "r2_public_base_url", BASE)
     monkeypatch.setattr(settings, "r2_endpoint", "https://acct.r2.cloudflarestorage.com")
     csp = media.get("/obs/player").headers["content-security-policy"]
-    assert "media-src https://acct.r2.cloudflarestorage.com/;" in csp and BASE not in csp
+    assert "media-src 'self' https://acct.r2.cloudflarestorage.com/;" in csp and BASE not in csp
+
+
+def test_the_silent_file_is_static_and_needs_neither_token_nor_storage(media):
+    slug = "authtest-media-silence"
+    sid = make_streamer(slug)
+    token = obs_token(sid)
+    session = media.get("/api/v1/obs/session", headers={"x-obs-token": token}).json()
+    assert session["silence_url"] == "/obs/silence.mp3"  # no expiry: a stream may run for days
+    media.store.can_sign = False
+    r = media.get("/obs/silence.mp3")
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and r.content == silent_mp3()
 
 
 def test_public_pictures_are_signed_without_registration_and_stay_the_same_url_for_a_while(media):

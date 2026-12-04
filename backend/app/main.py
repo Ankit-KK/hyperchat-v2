@@ -177,7 +177,7 @@ async def lifespan(app: FastAPI):
             tokens=TokenRepository(conn), queue=AudioQueue(conn), realtime=RealtimeRepository(conn),
             apps=PusherApps.from_settings(settings), realtime_enabled=settings.realtime_enabled,
             public_base=settings.r2_public_base if store is not None else None, limiter=app.state.auth.repo,
-            store=store, previous_bases=settings.r2_previous_public_bases)
+            store=store)
         app.state.playback = PlaybackService(
             public=app.state.public, soundboard=app.state.soundboard, library=app.state.hypersounds, store=store,
             repo=PlaybackRepository(conn), limiter=app.state.auth.repo)

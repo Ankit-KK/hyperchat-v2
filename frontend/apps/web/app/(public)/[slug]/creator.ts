@@ -77,6 +77,23 @@ export function ogImageSrc(
   return src && /^https:\/\/[^/]+\//i.test(prefix) && src.startsWith(prefix) ? src : null;
 }
 
+/**
+ * The share card's picture as a data URL, fetched here and not by next/og: the URL is signed, and next/og logs the
+ * URL of a picture it cannot load. Any failure, or WebP (next/og draws nothing for it): null (the card draws the
+ * initial), and nothing is logged.
+ */
+export async function pictureData(url: string | null, get: typeof fetch = fetch): Promise<string | null> {
+  if (!url) return null;
+  try {
+    const response = await get(url, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5_000) });
+    const type = response.headers.get("content-type") ?? "";
+    if (!response.ok || !/^image\/(png|jpeg|gif)$/.test(type)) return null;
+    return `data:${type};base64,${Buffer.from(await response.arrayBuffer()).toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+
 const COPPER_HUE = 28; // #B8702F, the palette's copper
 
 /**

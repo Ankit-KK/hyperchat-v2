@@ -746,9 +746,12 @@ try:
     check(S, "replay", r.is_success, r.text)
     r = httpx.get(API + "/api/v1/obs/audio/next", params={"token": obs_token}, timeout=15, follow_redirects=False)
     location = r.headers.get("location", "")  # never printed: a signed URL (docs/media-access.md)
-    # every media object is private, the silent file too
-    played_ok = (urlsplit(location).path.endswith(urlsplit(str(audio)).path)
-                 and "X-Amz-Signature=" in location and httpx.get(location, timeout=15).status_code == 200)
+    # every media object is private; a silent alert is the API's own static file
+    if str(audio).endswith("/system/silence.mp3"):
+        played_ok = location == "/obs/silence.mp3" and httpx.get(API + location, timeout=15).status_code == 200
+    else:
+        played_ok = (urlsplit(location).path.endswith(urlsplit(str(audio)).path)
+                     and "X-Amz-Signature=" in location and httpx.get(location, timeout=15).status_code == 200)
     if "X-Amz-Signature=" in location:  # joins the log-leak check
         secrets_seen.append(location.split("X-Amz-Signature=")[1].split("&")[0])
     if os.environ.get("HYPERCHAT_SMOKE_MEDIA_PROTECTED") == "1":  # after the bucket is closed

@@ -11999,6 +11999,26 @@
           "obs"
         ]
       }
+    },
+    "/obs/silence.mp3": {
+      "get": {
+        "description": "The silent file (4 KB, generated; no storage, no token): the autoplay check and silent alerts.",
+        "operationId": "obs_silence_obs_silence_mp3_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Obs Silence",
+        "tags": [
+          "obs"
+        ]
+      }
     }
   }
 }

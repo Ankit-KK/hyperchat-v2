@@ -63,18 +63,16 @@ def links(d: dict, public_base: str | None, frontend_url: str,
         url = d.get(column)
         if not (url and public_base and store):
             continue
-        for base in (public_base, *store.previous_bases):
-            try:
-                payment_rules.upload_key(url, base, d["streamer_slug"], kind)
-                signed = store.presign_get(url, expires_in=LINK_SECONDS)
-            except ApiError:
-                continue
-            except StorageError as exc:
-                log.warning("media button not signed", extra={"reason": str(exc)[:64]})
-                continue
-            if len(signed) <= MAX_BUTTON_URL:
-                out.append((label, signed))
-            break
+        try:
+            payment_rules.upload_key(url, public_base, d["streamer_slug"], kind)
+            signed = store.presign_get(url, expires_in=LINK_SECONDS)
+        except ApiError:
+            continue
+        except StorageError as exc:
+            log.warning("media button not signed", extra={"reason": str(exc)[:64]})
+            continue
+        if len(signed) <= MAX_BUTTON_URL:
+            out.append((label, signed))
     out.append(("📊 Dashboard", f"{frontend_url.rstrip('/')}/dashboard/{d['streamer_slug']}"))
     return out
 

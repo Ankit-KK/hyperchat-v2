@@ -7,8 +7,10 @@ cached in-process for CACHE_SECONDS; URLs use the configured public base. Nothin
 import asyncio
 import re
 import time
+from urllib.parse import unquote
 
 from app.core.errors import ApiError
+from app.public import soundboard
 from app.soundboard.models import Hypersound, Hypersounds
 from app.storage.r2 import ObjectStore, StorageError
 
@@ -68,3 +70,16 @@ class HypersoundLibrary:
             result = Hypersounds(sounds=build(sound_keys, thumb_keys, self.store.public_url))
             self._cached = (self._clock() + CACHE_SECONDS, result)
             return result
+
+
+async def buyable_sounds(creator: dict, library: "HypersoundLibrary", repo) -> dict[str, str]:
+    """{URL a donor may send: object key} for one creator whose HyperSounds are on. Checkout and anonymous previews
+    both use this, so what can be heard is exactly what can be bought."""
+    sounds = (await library.sounds()).sounds
+    base = library.store.public_url("")
+    # only library objects, because OBS plays nothing else (app.obs.media)
+    allowed = {s.audio_url: unquote(s.audio_url.removeprefix(base)) for s in sounds}
+    if creator["soundboard_enabled"]:  # usable board (as the public board): only what it shows
+        platform, own = await repo.soundboard_slots(creator["streamer_slug"])
+        allowed = soundboard.sellable(allowed, platform, own)
+    return allowed

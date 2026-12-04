@@ -11,6 +11,7 @@ import uuid
 
 from app.authz.dependencies import StreamerAccess
 from app.core.errors import ApiError
+from app.obs.media import SILENCE_PATH
 from app.dashboard.moderation import actor_label
 from app.obs.queue import AudioQueue, ClaimResult, NotReplayable, ReplayRateLimited
 from app.obs.tokens import TokenRepository, obs_urls
@@ -22,7 +23,7 @@ from app.realtime.pusher import PusherApps
 from app.security.crypto import sha256_hex
 from app.security.dependencies import ObsCaller
 from app.security.obs_token import obs_channel_allowed
-from app.storage.r2 import IMAGE_SECONDS, SILENCE_KEY, StorageError
+from app.storage.r2 import StorageError
 
 log = logging.getLogger("hyperchat.obs")
 RATE_CLAIM = ("obs:claim", 120, 60)
@@ -45,11 +46,10 @@ def _token_view(row: dict) -> dict:
 
 class ObsService:
     def __init__(self, *, tokens: TokenRepository, queue: AudioQueue, realtime: RealtimeRepository, apps: PusherApps,
-                 realtime_enabled: bool, public_base: str | None, limiter, store=None,
-                 previous_bases: tuple[str, ...] = ()) -> None:
+                 realtime_enabled: bool, public_base: str | None, limiter, store=None) -> None:
         self.tokens, self.queue, self.realtime, self.apps = tokens, queue, realtime, apps
         self.realtime_enabled, self.public_base, self.limiter = realtime_enabled, public_base, limiter
-        self.store, self.previous_bases = store, previous_bases
+        self.store = store
 
     async def _limit(self, key: str, rate: tuple[str, int, int]) -> None:
         bucket, limit, window = rate
@@ -114,16 +114,7 @@ class ObsService:
                         "audio_channel": channels["audio"], "channels": channels}
         return {"streamer": {"slug": caller.info.streamer_slug, "name": caller.info.streamer_name},
                 "realtime": realtime, "claim_endpoint": "/api/v1/obs/audio/claim", "poll_seconds": POLL_SECONDS,
-                "silence_url": self._silence_url()}
-
-    def _silence_url(self) -> str | None:
-        """The silent file, signed for a day: the player keeps it from session start. None: it starts without it."""
-        if not (self.public_base and self.store is not None and self.store.can_sign):
-            return None
-        try:
-            return self.store.presign_get(f"{self.public_base}/{SILENCE_KEY}", expires_in=IMAGE_SECONDS)
-        except StorageError:
-            return None
+                "silence_url": SILENCE_PATH}
 
     # ── OBS: overlay settings and leaderboard (initial state of the private settings / leaderboard channels) ──
     async def _overlay_streamer(self, caller: ObsCaller, obs_tokens, channel: str) -> dict:
@@ -155,7 +146,7 @@ class ObsService:
             raise ApiError(503, "Media playback is not available", "media_signing_unavailable")
         try:
             result = await self.queue.claim(caller.info.streamer_id, caller.info.streamer_slug, self.public_base,
-                                            self.store, self.previous_bases)
+                                            self.store)
         except StorageError as exc:  # the claim rolled back
             log.warning("media signing failed", extra={"reason": str(exc)})
             raise ApiError(503, "Media playback is not available", "media_signing_unavailable") from None

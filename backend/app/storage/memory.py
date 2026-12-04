@@ -57,7 +57,6 @@ class InMemoryObjectStore:
         self.deleted: list[str] = []
         self.fail_with: str | None = None  # set to a reason code to simulate an R2 failure (every operation)
         self.fail_ops: set[str] = set()     # or only for these operations ("put", "head", "get", "delete", "list")
-        self.previous_bases: tuple[str, ...] = ()
         self.signed_images: dict[str, tuple[str, float]] = {}
         self.can_sign = True
         self.clock = clock
@@ -77,7 +76,7 @@ class InMemoryObjectStore:
                                          self.clock())
 
     def presign_get(self, url: str, *, expires_in: int = PLAY_SECONDS) -> str:
-        key = playable_key(url, (self.public_base, *self.previous_bases))
+        key = playable_key(url, self.public_base)
         if not self.can_sign:
             raise StorageError("r2_read_credential_missing")
         self._maybe_fail("sign")

@@ -4,15 +4,13 @@ Stored URLs are identifiers: lists keep returning them, and nothing here issues 
 request. Each method checks permission first, then signs with ObjectStore.presign_get (read-only credential,
 PLAY_SECONDS). Signed URLs are never logged or stored.
 
-  public_preview    anonymous viewer: a sound on this creator's visible board, or a platform library sound the creator
-                    has not hidden while hypersounds are enabled. Limited per IP, per IP's distinct sounds and per
-                    creator.
+  public_preview    anonymous viewer: exactly the sounds checkout would sell for this creator now
+                    (library.buyable_sounds). Limited per IP, per IP's distinct sounds and per creator.
   creator_preview   signed-in owner / linked account / admin: any sound on their own board (also hidden ones)
   donation_media    signed-in owner / linked account / admin: the media of one of that creator's paid donations
 """
 
 import hashlib
-from urllib.parse import unquote
 
 from psycopg.rows import dict_row
 
@@ -20,8 +18,8 @@ from app.core.errors import ApiError
 from app.dashboard.validation import parse_uuid
 from app.obs.media import choose
 from app.payments.rules import upload_key
-from app.public import soundboard as public_board
 from app.security.audit import security_event
+from app.soundboard.library import buyable_sounds
 from app.storage.r2 import PLAY_SECONDS, NotPlayable, StorageError, playable_key
 
 # (bucket, limit, window seconds), on the existing rate_limits table
@@ -31,11 +29,6 @@ IP_DISTINCT = ("media:preview-distinct", 30, 3600)  # different sounds per IP pe
 CREATOR = ("media:preview-creator", 600, 600)
 USER = ("media:play-user", 120, 60)
 UNAVAILABLE = "Media playback is not available"
-
-
-def _library_name(url: str | None) -> str:
-    """A library sound's file name, whatever host or encoding the URL was stored with (the base may have changed)."""
-    return unquote(url or "").rpartition("hypersounds/")[2].lower()
 
 
 def _not_found() -> ApiError:
@@ -75,7 +68,7 @@ class PlaybackService:
         """Only ever a sound: the platform library or this creator's own soundboard MP3, whatever a row stored."""
         store = self._store()
         try:
-            key = playable_key(url, (store.public_url("").rstrip("/"), *store.previous_bases))
+            key = playable_key(url, store.public_url("").rstrip("/"))
             if not (key.startswith("hypersounds/") or (key.startswith(f"soundboards/{slug}/") and key.endswith(".mp3"))):
                 raise NotPlayable("not_a_sound")
             return store.presign_get(url, expires_in=PLAY_SECONDS)
@@ -90,18 +83,11 @@ class PlaybackService:
         ip = f"ip:{client_ip}"
         await self._limit(ip, IP_MINUTE)
         await self._limit(ip, IP_DAY)
-        creator = await self.public.active_creator(slug)
-        platform, own = await self.public.repo.soundboard_slots(creator["streamer_slug"])
-        board = public_board.merge(platform, own) if creator["soundboard_enabled"] else []
-        allowed = {s["audio_url"] for s in board}
-        if sound_url not in allowed and creator["hypersound_enabled"] and self.library is not None:
-            overrides = {s["platform_slot_id"]: s for s in own if s["platform_slot_id"]}
-            # by file name, not by URL: a slot stored under an earlier base must still hide its library sound
-            hidden = {_library_name(url) for p in platform if overrides.get(p["id"], {}).get("is_visible") is False
-                      for url in (p["audio_url"], overrides[p["id"]]["audio_url"]) if url}
-            allowed = {s.audio_url for s in (await self.library.sounds()).sounds
-                       if _library_name(s.audio_url) not in hidden}
-        if sound_url not in allowed:
+        creator = await self.public.donation_creator(slug)  # as checkout: a creator that cannot be paid sells nothing
+        allowed = (await buyable_sounds(creator, self.library, self.public.repo)
+                   if creator["hypersound_enabled"] and self.library is not None else {})
+        key = allowed.get(sound_url)
+        if key is None:
             security_event("media_access_rejected", reason="sound_not_available",
                            streamer_slug=creator["streamer_slug"])
             raise _not_found()
@@ -110,7 +96,8 @@ class PlaybackService:
         if await self.limiter.hit_rate_limit(f"{ip}:{digest}", "media:preview-seen", 1, IP_DISTINCT[2]):
             await self._limit(ip, IP_DISTINCT)
         await self._limit(f"streamer:{creator['id']}", CREATOR)
-        return {"url": self._sign_sound(sound_url, creator["streamer_slug"]), "expires_in": PLAY_SECONDS}
+        url = self._store().public_url(key)  # the stored form checkout would record, always current and encoded
+        return {"url": self._sign_sound(url, creator["streamer_slug"]), "expires_in": PLAY_SECONDS}
 
     # ── signed-in creator side (the router has already run require_streamer_access) ──
     async def creator_preview(self, access, sound_url: str) -> dict:
@@ -129,7 +116,6 @@ class PlaybackService:
         if row is None:
             raise ApiError(404, "Donation not found", "donation_not_found")
         base = store.public_url("").rstrip("/")
-        previous = store.previous_bases
 
         def signed(url: str | None) -> str | None:
             if not url:
@@ -143,16 +129,14 @@ class PlaybackService:
 
         def audio(column: str) -> str | None:  # only this creator's (and this donation's) object of that kind
             only = {"id": row["id"], "streamer_id": row["streamer_id"], column: row[column]}
-            return signed(row[column]) if choose(only, base, access.streamer.slug, previous) else None
+            return signed(row[column]) if choose(only, base, access.streamer.slug) else None
 
         def image() -> str | None:
-            for candidate in (base, *previous):
-                try:
-                    upload_key(row["media_url"] or "", candidate, access.streamer.slug, "media")
-                    return signed(row["media_url"])
-                except ApiError:
-                    continue
-            return None
+            try:
+                upload_key(row["media_url"] or "", base, access.streamer.slug, "media")
+            except ApiError:
+                return None
+            return signed(row["media_url"])
 
         return {"voice_url": audio("voice_message_url"), "tts_url": audio("tts_audio_url"),
                 "hypersound_url": audio("hypersound_url"), "media_url": image(), "expires_in": PLAY_SECONDS}
