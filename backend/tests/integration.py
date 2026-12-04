@@ -304,6 +304,11 @@ def cleanup_synthetic_agencies(owner) -> None:
         affiliations = "(SELECT id FROM public.agency_affiliations WHERE agency_id = ANY(%s))"
         owner.execute(f"DELETE FROM public.agency_affiliation_events WHERE affiliation_id IN {affiliations}",
                       (agencies,))
+        if owner.execute("SELECT to_regclass('public.agency_commission_rates')").fetchone()[0] is not None:
+            owner.execute("ALTER TABLE public.agency_commission_rates DISABLE TRIGGER agency_commission_rates_immutable")
+            owner.execute("DELETE FROM public.agency_commission_rates WHERE agency_id = ANY(%s)", (agencies,))
+            owner.execute("ALTER TABLE public.agency_commission_rates ENABLE TRIGGER agency_commission_rates_immutable")
+            owner.execute("UPDATE public.agency_commission_policy SET ceiling_bp = NULL")  # OD-P8: back to none
         owner.execute("DELETE FROM public.agency_affiliations WHERE agency_id = ANY(%s)", (agencies,))
         owner.execute("DELETE FROM public.agency_invitations WHERE agency_id = ANY(%s)", (agencies,))
     if owner.execute("SELECT to_regclass('public.agency_accounts')").fetchone()[0] is not None:

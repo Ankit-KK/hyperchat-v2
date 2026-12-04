@@ -960,6 +960,35 @@
         "title": "CheckoutRequest",
         "type": "object"
       },
+      "CommissionRateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "effective_from": {
+            "format": "date-time",
+            "title": "Effective From",
+            "type": "string"
+          },
+          "rate_bp": {
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Rate Bp",
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rate_bp",
+          "effective_from",
+          "reason"
+        ],
+        "title": "CommissionRateIn",
+        "type": "object"
+      },
       "ConfirmRequest": {
         "additionalProperties": false,
         "description": "What Razorpay Checkout hands the page after a payment (its handler response).",
@@ -4626,6 +4655,104 @@
           }
         },
         "summary": "Get Affiliation",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-affiliations/{affiliation_id}/commission-rates": {
+      "get": {
+        "description": "The affiliation's rate history (immutable, newest first), the configured ceiling and the platform share.",
+        "operationId": "list_commission_rates_api_v1_admin_agency_affiliations__affiliation_id__commission_rates_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "affiliation_id",
+            "required": true,
+            "schema": {
+              "title": "Affiliation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Commission Rates Api V1 Admin Agency Affiliations  Affiliation Id  Commission Rates Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Commission Rates",
+        "tags": [
+          "agency"
+        ]
+      },
+      "post": {
+        "description": "Set the negotiated rate from a future time (prospective only; never edits an earlier rate). Step-up\nagency.commission.set on agency-affiliation:{id} with {rate_bp, effective_from} (epoch seconds). Refused while no\nceiling is configured (OD-P8), while the creator's platform fee is unknown (L-FEE-1), on a 0 % creator and above\nthe creator's platform fee (L-AGENCY-1).",
+        "operationId": "set_commission_rate_api_v1_admin_agency_affiliations__affiliation_id__commission_rates_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "affiliation_id",
+            "required": true,
+            "schema": {
+              "title": "Affiliation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommissionRateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Commission Rate Api V1 Admin Agency Affiliations  Affiliation Id  Commission Rates Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Commission Rate",
         "tags": [
           "agency"
         ]
