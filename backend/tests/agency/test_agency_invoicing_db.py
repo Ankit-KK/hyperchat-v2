@@ -123,7 +123,6 @@ def test_reservation_limits_duplicates_idempotency_and_release(portal, store):  
     assert submit(b, headers, claim(doc, 5000, "INV-1"), key).json()["code"] == "idempotency_conflict"
     assert balance(b)["reserved_minor"] == 6000 and balance(b)["available_minor"] == 4000
     other = upload(portal, b, headers)
-    assert submit(b, headers, claim(other, 1000, "INV-1")).json()["code"] in ("below_threshold", "duplicate_number")
     r = submit(b, headers, claim(other, 4000, "INV-2"))
     assert (r.json()["code"], r.json()["maximum_eligible_minor"]) == ("below_threshold", 4000)
     missing = (str(uuid.uuid4()), "0" * 64)
@@ -272,3 +271,81 @@ def test_suspension_isolation_and_grants(portal, store):  # noqa: F811
         assert conn.execute("SELECT count(*) FROM public.agency_invoices WHERE agency_id = %s",
                             (agency_id,)).fetchone()[0] == 1
     assert a.get(f"{AG}/{agency_id}/invoice-balance", headers=h).json()["balance"][0]["reserved_minor"] == 2000
+
+
+def test_duplicates_bad_fields_and_the_server_side_document_hash(portal, store):  # noqa: F811
+    b, headers, agency_id, aff = partner(portal, "ainv-dup")
+    eligible(agency_id, aff, 50000)
+    assert threshold(portal, agency_id, 1000).status_code == 201
+    doc = upload(portal, b, headers)
+    assert submit(b, headers, claim(doc, 2000, "D-1")).status_code == 201
+    other = upload(portal, b, headers)
+    assert submit(b, headers, claim(other, 2000, "D-1")).json()["code"] == "duplicate_number"
+    assert submit(b, headers, claim(doc, 2000, "D-2")).json()["code"] == "duplicate_document"
+    for field, value in (("legal_name", "   "), ("billing_address", "  "), ("invoice_number", " "),
+                         ("invoice_date", (date.today() + timedelta(days=5)).isoformat())):
+        r = submit(b, headers, {**claim(other, 2000, "D-3"), field: value})
+        assert (r.status_code, r.json()["code"]) == (400, "bad_request"), field  # refused, never a 500
+    r = submit(b, headers, claim((other[0], "f" * 64), 2000, "D-3"))  # the client's hash is checked, not trusted
+    assert (r.status_code, r.json()["error"]) == (400, "The uploaded document does not match document_sha256")
+    r = b.post(f"{INV}/documents", json={"size": 9}, headers=headers)
+    key = r.json()["upload_url"].split("/private/", 1)[1].split("?", 1)[0]
+    assert store.client_put(key, b"<html>hi", "application/pdf") == 403  # signed for 9 bytes
+    assert store.client_put(key, b"<html>hi!", "application/pdf") == 200
+    r = submit(b, headers, claim((r.json()["document_id"], hashlib.sha256(b"<html>hi!").hexdigest()), 2000, "D-4"))
+    assert (r.status_code, r.json()["error"]) == (400, "The document is not a PDF")
+    assert balance(b)["reserved_minor"] == 2000
+
+
+def test_a_submission_racing_the_closure_sees_it(portal, store):  # noqa: F811
+    b, headers, agency_id, aff = partner(portal, "ainv-closerace")
+    eligible(agency_id, aff, 10000)
+    assert threshold(portal, agency_id, 1000).status_code == 201
+    admin(portal, "ainv-closerace-root")
+    with fixture_db() as conn:
+        actor = conn.execute("SELECT id FROM public.users WHERE email = %s",
+                             ("ainv-closerace-root" + DOMAIN,)).fetchone()[0]
+        account = conn.execute("SELECT id FROM public.agency_accounts WHERE agency_id = %s", (agency_id,)).fetchone()[0]
+    result, done = {}, threading.Event()
+
+    def racing():
+        with db() as conn:
+            result["value"] = conn.execute(
+                "SELECT o_result FROM public.agency_invoice_submit(%s, %s, gen_random_uuid(), 'INR', 2000, 'C-1', "
+                "current_date, 'Legal', NULL, 'Address', %s, 100, 'close-race-key', %s)",
+                (agency_id, account, "a" * 64, "b" * 64)).fetchone()[0]
+        done.set()
+    with db() as conn:
+        conn.execute("BEGIN")
+        assert conn.execute("SELECT public.agency_close(%s, %s, 'admin_decision', 'race')",
+                            (agency_id, actor)).fetchone()[0] == "closed"
+        worker = threading.Thread(target=racing)
+        worker.start()
+        assert not done.wait(1.5), "the submission did not wait for the closure"
+        conn.execute("COMMIT")
+    worker.join(10)
+    assert result == {"value": "agency_inactive"}
+
+
+def test_enforced_step_up_needs_a_grant_for_thresholds_and_decisions(portal, store):  # noqa: F811
+    from tests.onboarding.conftest import set_enforcement
+    b, headers, agency_id, aff = partner(portal, "ainv-su")
+    eligible(agency_id, aff, 10000)
+    assert threshold(portal, agency_id, 1000).status_code == 201
+    invoice = submit(b, headers, claim(upload(portal, b, headers), 2000, "S-1")).json()["id"]
+    a, h = admin(portal, "ainv-su-root")
+    with fixture_db() as conn:
+        actor = conn.execute("SELECT id FROM public.users WHERE email = %s", ("ainv-su-root" + DOMAIN,)).fetchone()[0]
+    set_enforcement("active")
+    try:
+        assert a.post(f"{AG}/{agency_id}/invoice-thresholds",
+                      json={"currency": "INR", "minimum_minor": 1, "reason": "x"}, headers=h).status_code == 403
+        assert a.post(f"{ADMIN_INV}/{invoice}/decision", json={"action": "reject", "reason": "x"},
+                      headers=h).status_code == 403
+        for sql, args in (("SELECT * FROM public.agency_invoice_threshold_set(%s, %s, 'INR', 1, 'x')", (agency_id, actor)),
+                          ("SELECT * FROM public.agency_invoice_decide(%s, %s, 'reject', 'x')", (invoice, actor))):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), db() as conn:  # the definer demands the grant
+                conn.execute(sql, args)
+    finally:
+        set_enforcement("draft")
+    assert balance(b)["threshold_minor"] == 1000 and balance(b)["reserved_minor"] == 2000  # nothing changed

@@ -358,6 +358,7 @@ existed, or an alert that was never delivered: `GET /api/v1/admin/alerts?deliver
 | Agency affiliation refusals | `agency_affiliation_resolved` events with `reason=refused` (they name the affiliation) | refuse each again: `POST /api/v1/admin/agency-affiliations/{id}/resolve` with `decision: refuse` |
 | Agency partnership terminations | `agency_affiliation_terminated` events (they name the affiliation and the cause) | terminate each again: `POST /api/v1/admin/agency-affiliations/{id}/terminate` with the recorded cause |
 | Agency closures | `agency_closed` events (they name the agency and the cause) | close each again: `POST /api/v1/admin/agencies/{id}/close` with the recorded cause (the event names it; it re-terminates partnerships and re-revokes invitations and sessions) |
+| Agency invoice invalidations and threshold raises (an invalidated invoice is `approved` again, a raised threshold is lower again) | `agency_invoice_decided` events with `action=invalidate` and `agency_invoice_threshold_set` events (they name the invoice or agency) | invalidate each again and re-set each threshold from the owner's records; invoice PDFs live in the private invoice bucket, outside the database backup |
 | Moderator removals | `moderator_removed` events | review each creator's moderators with the creator |
 | Owner transfers | `creator_owner_transferred` events | transfer again from the owner's records |
 | Creator suspensions | `creator_status_changed` events; witness lines once its history started | suspend again |

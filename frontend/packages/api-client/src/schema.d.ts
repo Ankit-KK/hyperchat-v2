@@ -64,6 +64,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/invoice-balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Invoice Balance */
+        get: operations["admin_invoice_balance_api_v1_admin_agencies__agency_id__invoice_balance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agencies/{agency_id}/invoice-thresholds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Invoice Threshold
+         * @description The agency's minimum invoice amount in one currency (newest in force; history immutable). Step-up
+         *     agency.invoice_threshold.set on agency:{id} with {currency, minimum_minor}.
+         */
+        post: operations["set_invoice_threshold_api_v1_admin_agencies__agency_id__invoice_thresholds_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agencies/{agency_id}/owner-invite": {
         parameters: {
             query?: never;
@@ -263,6 +301,81 @@ export interface paths {
         put?: never;
         /** Reject Agency Application */
         post: operations["reject_agency_application_api_v1_admin_agency_applications__application_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin List Invoices */
+        get: operations["admin_list_invoices_api_v1_admin_agency_invoices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-invoices/negative-balances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Negative Balances
+         * @description D7 (OD-L3 open): agencies whose balance a reversal took below zero; submission is refused until reviewed.
+         */
+        get: operations["admin_negative_balances_api_v1_admin_agency_invoices_negative_balances_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-invoices/{invoice_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Invoice
+         * @description review | approve | reject | invalidate. Step-up agency.invoice.decide on agency-invoice:{id} with {action}.
+         *     Rejection and invalidation release the reservation exactly once; approval is a reviewed claim, never a payment.
+         */
+        post: operations["decide_invoice_api_v1_admin_agency_invoices__invoice_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-invoices/{invoice_id}/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Invoice Document */
+        get: operations["admin_invoice_document_api_v1_admin_agency_invoices__invoice_id__document_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1181,6 +1294,69 @@ export interface paths {
         put?: never;
         /** Revoke Invitation */
         post: operations["revoke_invitation_api_v1_agency_invitations__invitation_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agency Invoices
+         * @description The agency's aggregate balance per currency and its own invoices. Never a creator or a donation.
+         */
+        get: operations["agency_invoices_api_v1_agency_invoices_get"];
+        put?: never;
+        /**
+         * Submit Invoice
+         * @description Submit an uploaded PDF as an invoice: the amount is reserved atomically (one per-agency lock in the definer)
+         *     or refused with the maximum eligible amount. A replay with the same Idempotency-Key and body answers the first
+         *     result; another body is refused.
+         */
+        post: operations["submit_invoice_api_v1_agency_invoices_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/invoices/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Invoice Document Upload
+         * @description A presigned PUT into the private store's quarantine prefix, for one PDF of exactly `size` bytes.
+         */
+        post: operations["invoice_document_upload_api_v1_agency_invoices_documents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/invoices/{invoice_id}/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agency Invoice Document */
+        get: operations["agency_invoice_document_api_v1_agency_invoices__invoice_id__document_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3287,6 +3463,16 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /** DecisionIn */
+        DecisionIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "review" | "approve" | "reject" | "invalidate";
+            /** Reason */
+            reason?: string | null;
+        };
         /** DisplayNameResult */
         DisplayNameResult: {
             /** Changes Remaining */
@@ -3303,6 +3489,11 @@ export interface components {
         DisplayNameUpdate: {
             /** Name */
             name: string;
+        };
+        /** DocumentIn */
+        DocumentIn: {
+            /** Size */
+            size: number;
         };
         /** DonationItem */
         DonationItem: {
@@ -3468,6 +3659,30 @@ export interface components {
             role: string;
             /** Streamer Id */
             streamer_id?: string | null;
+        };
+        /** InvoiceIn */
+        InvoiceIn: {
+            /** Amount Minor */
+            amount_minor: number;
+            /** Billing Address */
+            billing_address: string;
+            /** Currency */
+            currency: string;
+            /** Document Id */
+            document_id: string;
+            /** Document Sha256 */
+            document_sha256: string;
+            /**
+             * Invoice Date
+             * Format: date
+             */
+            invoice_date: string;
+            /** Invoice Number */
+            invoice_number: string;
+            /** Legal Name */
+            legal_name: string;
+            /** Tax Id */
+            tax_id?: string | null;
         };
         /** KeyCreate */
         KeyCreate: {
@@ -4087,6 +4302,15 @@ export interface components {
             /** Current Version */
             current_version: string;
         };
+        /** ThresholdIn */
+        ThresholdIn: {
+            /** Currency */
+            currency: string;
+            /** Minimum Minor */
+            minimum_minor: number;
+            /** Reason */
+            reason: string;
+        };
         /** UnbanResult */
         UnbanResult: {
             ban: components["schemas"]["BannedDonor"];
@@ -4287,6 +4511,76 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_invoice_balance_api_v1_admin_agencies__agency_id__invoice_balance_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_invoice_threshold_api_v1_admin_agencies__agency_id__invoice_thresholds_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThresholdIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4667,6 +4961,131 @@ export interface operations {
                 "application/json": components["schemas"]["AgencyApplicationReject"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_list_invoices_api_v1_admin_agency_invoices_get: {
+        parameters: {
+            query?: {
+                state?: "submitted" | "under_review" | "approved" | "rejected" | "invalidated" | "all";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_negative_balances_api_v1_admin_agency_invoices_negative_balances_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    decide_invoice_api_v1_admin_agency_invoices__invoice_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_invoice_document_api_v1_admin_agency_invoices__invoice_id__document_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -6302,6 +6721,133 @@ export interface operations {
             header?: never;
             path: {
                 invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agency_invoices_api_v1_agency_invoices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    submit_invoice_api_v1_agency_invoices_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvoiceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    invoice_document_upload_api_v1_agency_invoices_documents_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agency_invoice_document_api_v1_agency_invoices__invoice_id__document_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
             };
             cookie?: never;
         };

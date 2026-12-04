@@ -42,6 +42,8 @@ def test_only_the_private_store_answers_invoice_keys_and_only_the_right_prefix()
     private.presign_invoice_put(QUARANTINE, content_length=3)
     assert private.client_put(QUARANTINE, b"%PD", "application/pdf") == 200
     assert private.client_put(QUARANTINE, b"%PD", "text/html") == 403
+    with pytest.raises(ValueError):
+        public.presign_invoice_get(CLEAN, filename="x.pdf")
 
 
 def test_r2_presigns_a_short_attachment_get_on_the_private_bucket():
@@ -56,6 +58,12 @@ def test_r2_presigns_a_short_attachment_get_on_the_private_bucket():
     assert kwargs["Params"]["ResponseContentDisposition"] == 'attachment; filename="inv__1_.pdf"'
     store.presign_invoice_put(QUARANTINE, content_length=5)
     assert s3.generate_presigned_url.call_args.kwargs["Params"]["ContentType"] == "application/pdf"
+    async def read():
+        return await R2Store(R2Config("https://e", "media", "https://m", "k", "s"), client=s3).read_invoice_upload(
+            QUARANTINE, max_bytes=10)
+    import asyncio
+    with pytest.raises(ValueError):  # the public store never reads an invoice
+        asyncio.run(read())
     with pytest.raises(ValueError):
         R2Store(R2Config("https://e", "media", "https://m", "k", "s"), client=s3).presign_invoice_get(CLEAN,
                                                                                                         filename="x")

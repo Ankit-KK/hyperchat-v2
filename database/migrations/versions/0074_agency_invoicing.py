@@ -267,7 +267,9 @@ SUBMIT_SQL = f"""
     RETURNS TABLE (o_result text, o_invoice_id uuid, o_maximum bigint) LANGUAGE plpgsql {DEFINER} AS $$
     DECLARE g public.agencies%ROWTYPE; prior public.agency_invoices%ROWTYPE; b record; new_id uuid;
     BEGIN
-        SELECT * INTO g FROM public.agencies WHERE id = p_agency;
+        -- the agency row first, FOR SHARE: a closure or suspension committing meanwhile is waited for and then seen
+        -- (the threshold setter's order too: the row, then the advisory lock)
+        SELECT * INTO g FROM public.agencies WHERE id = p_agency FOR SHARE;
         IF NOT FOUND OR NOT EXISTS (SELECT 1 FROM public.agency_accounts
                                     WHERE id = p_account AND agency_id = p_agency AND is_active) THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::uuid, NULL::bigint; RETURN;
@@ -282,7 +284,15 @@ SUBMIT_SQL = f"""
         IF g.status <> 'active' THEN  -- suspension and closure block new invoices (PDP §3.3, D6)
             RETURN QUERY SELECT 'agency_inactive'::text, NULL::uuid, NULL::bigint; RETURN;
         END IF;
-        IF p_currency IS NULL OR p_currency !~ '^[A-Z]{{3}}$' OR p_amount IS NULL OR p_amount <= 0 THEN
+        IF p_currency IS NULL OR p_currency !~ '^[A-Z]{{3}}$' OR p_amount IS NULL OR p_amount <= 0
+           OR p_document IS NULL OR p_date IS NULL OR p_date > (now() AT TIME ZONE 'UTC')::date + 1
+           OR COALESCE(char_length(btrim(p_number)), 0) NOT BETWEEN 1 AND 64
+           OR COALESCE(char_length(btrim(p_legal_name)), 0) NOT BETWEEN 1 AND 200
+           OR COALESCE(char_length(btrim(p_address)), 0) NOT BETWEEN 1 AND 500
+           OR char_length(btrim(p_tax_id)) > 64
+           OR p_sha256 IS NULL OR p_sha256 !~ '^[0-9a-f]{{64}}$' OR p_size IS NULL OR p_size NOT BETWEEN 1 AND 5242880
+           OR COALESCE(char_length(p_idempotency_key), 0) NOT BETWEEN 8 AND 128
+           OR p_request_hash IS NULL OR p_request_hash !~ '^[0-9a-f]{{64}}$' THEN
             RETURN QUERY SELECT 'bad_request'::text, NULL::uuid, NULL::bigint; RETURN;
         END IF;
         SELECT * INTO b FROM public.agency_invoice_balance(g.id) x WHERE x.currency = p_currency;

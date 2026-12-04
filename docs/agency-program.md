@@ -215,7 +215,7 @@ payment record and no payout instruction (OD-P7). `approved` is a reviewed claim
   `submitted -> under_review -> approved -> invalidated`; `submitted | under_review -> rejected`. Rejection and
   invalidation need a reason and release the reservation exactly once; a guard trigger allows only these transitions
   and never changes an invoice's amount, currency or document. `GET /api/v1/admin/agency-invoices?state=` lists them;
-  `GET /api/v1/admin/agency-invoices/negative-balances` lists agencies a reversal took below zero.
+  `GET /api/v1/admin/agency-invoices/negative-balances` lists agencies a reversal took below zero (computed on read, not a stored flag).
 - **Documents**: a separate private store (`HYPERCHAT_INVOICE_STORE_BUCKET`, `..._ACCESS_KEY_ID`,
   `..._SECRET_ACCESS_KEY`; its own bucket, never the public media bucket, through the `ObjectStore` interface only).
   Unset: the document and submission routes answer 503. Uploads land in `agency-invoices-quarantine/`; only a
@@ -227,7 +227,8 @@ Placeholders for open decisions (each refuses, never guesses):
 | Open decision | Shipped behaviour |
 |---|---|
 | Funds-control rule (02 §8; reconciler, OD-L2 holdback) | nothing writes `agency_commission_eligibility`: every balance is 0 |
-| D2: PDF validation library and malware scanner (owner) | nothing marks a document `clean`: no invoice reaches `under_review`, no document is served |
+| D2: PDF validation library and malware scanner (owner) | nothing marks a document `clean`: no invoice reaches `under_review`, no document is served. At submission the server hashes the quarantined bytes itself (the `%PDF-` header and `document_sha256` must match), but the upload URL stays valid up to 5 minutes, so the future validator must re-hash before it marks a document clean |
+| Rejected-invoice corrections (PDP open item) | an invoice number and a document SHA-256 stay used after rejection or invalidation (UNIQUE per agency): a corrected invoice needs a new number and document |
 | G7: agency identity and payment-detail verification | nothing writes `agency_payee_verifications`: approval is refused (`agency_unverified`) |
 | D6 / OD-P5: termination and submitted invoices | `agency_close` (0070) is unchanged; a suspended or closed agency cannot submit; review of submitted invoices continues; a suspended agency's invoice is not approved |
 | D7 / OD-L3: a reversal after a reservation | a negative balance refuses submission and is listed for review; nothing is invalidated automatically |

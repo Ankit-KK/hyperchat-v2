@@ -1424,6 +1424,38 @@
         "title": "DashboardSettings",
         "type": "object"
       },
+      "DecisionIn": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "review",
+              "approve",
+              "reject",
+              "invalidate"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "DecisionIn",
+        "type": "object"
+      },
       "DisplayNameResult": {
         "additionalProperties": false,
         "properties": {
@@ -1465,6 +1497,22 @@
           "name"
         ],
         "title": "DisplayNameUpdate",
+        "type": "object"
+      },
+      "DocumentIn": {
+        "additionalProperties": false,
+        "properties": {
+          "size": {
+            "maximum": 5242880.0,
+            "minimum": 1.0,
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "size"
+        ],
+        "title": "DocumentIn",
         "type": "object"
       },
       "DonationItem": {
@@ -2014,6 +2062,79 @@
           "email"
         ],
         "title": "InviteIn",
+        "type": "object"
+      },
+      "InvoiceIn": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "maximum": 1000000000000000.0,
+            "minimum": 1.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "billing_address": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Billing Address",
+            "type": "string"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "document_id": {
+            "maxLength": 36,
+            "title": "Document Id",
+            "type": "string"
+          },
+          "document_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Document Sha256",
+            "type": "string"
+          },
+          "invoice_date": {
+            "format": "date",
+            "title": "Invoice Date",
+            "type": "string"
+          },
+          "invoice_number": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Invoice Number",
+            "type": "string"
+          },
+          "legal_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Legal Name",
+            "type": "string"
+          },
+          "tax_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Id"
+          }
+        },
+        "required": [
+          "document_id",
+          "document_sha256",
+          "currency",
+          "amount_minor",
+          "invoice_number",
+          "invoice_date",
+          "legal_name",
+          "billing_address"
+        ],
+        "title": "InvoiceIn",
         "type": "object"
       },
       "KeyCreate": {
@@ -4140,6 +4261,35 @@
         "title": "TermsAccepted",
         "type": "object"
       },
+      "ThresholdIn": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "minimum_minor": {
+            "maximum": 1000000000000000.0,
+            "minimum": 1.0,
+            "title": "Minimum Minor",
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "minimum_minor",
+          "reason"
+        ],
+        "title": "ThresholdIn",
+        "type": "object"
+      },
       "UnbanResult": {
         "additionalProperties": false,
         "properties": {
@@ -4610,6 +4760,105 @@
           }
         },
         "summary": "Close Agency",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/invoice-balance": {
+      "get": {
+        "operationId": "admin_invoice_balance_api_v1_admin_agencies__agency_id__invoice_balance_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Invoice Balance Api V1 Admin Agencies  Agency Id  Invoice Balance Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Invoice Balance",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/invoice-thresholds": {
+      "post": {
+        "description": "The agency's minimum invoice amount in one currency (newest in force; history immutable). Step-up\nagency.invoice_threshold.set on agency:{id} with {currency, minimum_minor}.",
+        "operationId": "set_invoice_threshold_api_v1_admin_agencies__agency_id__invoice_thresholds_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThresholdIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Invoice Threshold Api V1 Admin Agencies  Agency Id  Invoice Thresholds Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Invoice Threshold",
         "tags": [
           "agency"
         ]
@@ -5190,6 +5439,182 @@
           }
         },
         "summary": "Reject Agency Application",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-invoices": {
+      "get": {
+        "operationId": "admin_list_invoices_api_v1_admin_agency_invoices_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "submitted",
+              "enum": [
+                "submitted",
+                "under_review",
+                "approved",
+                "rejected",
+                "invalidated",
+                "all"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin List Invoices Api V1 Admin Agency Invoices Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin List Invoices",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-invoices/negative-balances": {
+      "get": {
+        "description": "D7 (OD-L3 open): agencies whose balance a reversal took below zero; submission is refused until reviewed.",
+        "operationId": "admin_negative_balances_api_v1_admin_agency_invoices_negative_balances_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Negative Balances Api V1 Admin Agency Invoices Negative Balances Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Admin Negative Balances",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-invoices/{invoice_id}/decision": {
+      "post": {
+        "description": "review | approve | reject | invalidate. Step-up agency.invoice.decide on agency-invoice:{id} with {action}.\nRejection and invalidation release the reservation exactly once; approval is a reviewed claim, never a payment.",
+        "operationId": "decide_invoice_api_v1_admin_agency_invoices__invoice_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Decide Invoice Api V1 Admin Agency Invoices  Invoice Id  Decision Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Invoice",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-invoices/{invoice_id}/document": {
+      "get": {
+        "operationId": "admin_invoice_document_api_v1_admin_agency_invoices__invoice_id__document_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Invoice Document Api V1 Admin Agency Invoices  Invoice Id  Document Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Invoice Document",
         "tags": [
           "agency"
         ]
@@ -7765,6 +8190,173 @@
           }
         },
         "summary": "Revoke Invitation",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/invoices": {
+      "get": {
+        "description": "The agency's aggregate balance per currency and its own invoices. Never a creator or a donation.",
+        "operationId": "agency_invoices_api_v1_agency_invoices_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Invoices Api V1 Agency Invoices Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agency Invoices",
+        "tags": [
+          "agency"
+        ]
+      },
+      "post": {
+        "description": "Submit an uploaded PDF as an invoice: the amount is reserved atomically (one per-agency lock in the definer)\nor refused with the maximum eligible amount. A replay with the same Idempotency-Key and body answers the first\nresult; another body is refused.",
+        "operationId": "submit_invoice_api_v1_agency_invoices_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Submit Invoice Api V1 Agency Invoices Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Invoice",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/invoices/documents": {
+      "post": {
+        "description": "A presigned PUT into the private store's quarantine prefix, for one PDF of exactly `size` bytes.",
+        "operationId": "invoice_document_upload_api_v1_agency_invoices_documents_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Invoice Document Upload Api V1 Agency Invoices Documents Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Invoice Document Upload",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/invoices/{invoice_id}/document": {
+      "get": {
+        "operationId": "agency_invoice_document_api_v1_agency_invoices__invoice_id__document_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Invoice Document Api V1 Agency Invoices  Invoice Id  Document Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agency Invoice Document",
         "tags": [
           "agency"
         ]

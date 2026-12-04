@@ -88,6 +88,17 @@ class InMemoryObjectStore:
         obj = self.objects.get(key)
         return ObjectHead(len(obj.data), obj.content_type) if obj else None
 
+    async def read_invoice_upload(self, key: str, *, max_bytes: int) -> bytes:
+        self._private()
+        check_invoice_quarantine_key(key)
+        self._maybe_fail("get")
+        obj = self.objects.get(key)
+        if obj is None:
+            raise StorageError("r2_NoSuchKey")
+        if len(obj.data) > max_bytes:
+            raise StorageError("too_large")
+        return obj.data
+
     def presign_invoice_get(self, key: str, *, filename: str, expires_in: int = INVOICE_GET_SECONDS) -> str:
         self._private()
         check_invoice_clean_key(key)

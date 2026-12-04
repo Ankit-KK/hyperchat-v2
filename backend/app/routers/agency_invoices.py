@@ -42,7 +42,7 @@ _INVOICE_COLUMNS = ("id::text, currency, amount_minor, invoice_number, invoice_d
 _SUBMIT_REFUSALS = {
     "not_authorized": (403, "This agency account cannot submit invoices"),
     "agency_inactive": (409, "A suspended or closed agency cannot submit invoices"),
-    "bad_request": (400, "currency must be a 3-letter code and amount_minor positive"),
+    "bad_request": (400, "Check the invoice: names and address not blank, the date at most one day ahead"),
     "no_threshold": (409, "No invoice threshold is configured for this currency yet"),
     "negative_balance": (409, "The balance is below zero after a reversal; HyperChat will review it"),
     "below_threshold": (422, "The eligible balance has not reached this agency's invoice threshold"),
@@ -200,6 +200,15 @@ async def submit_invoice(body: InvoiceIn, request: Request, principal: AgencyPri
         raise AuthError(502, "Invoice documents are not available right now", "storage_error") from None
     if head is None or head.content_type != INVOICE_CONTENT_TYPE or not 1 <= head.size <= MAX_DOCUMENT_BYTES:
         raise AuthError(400, "Upload the PDF first (one PDF, at most 5 MB)", "document_missing")
+    try:  # the duplicate-document guard keys on the server's own hash of the bytes, never only the client's
+        data = await store.read_invoice_upload(quarantine_key(principal.agency_id, document_id),
+                                               max_bytes=MAX_DOCUMENT_BYTES)
+    except StorageError:
+        raise AuthError(400, "Upload the PDF first (one PDF, at most 5 MB)", "document_missing") from None
+    if not data.startswith(b"%PDF-"):
+        raise AuthError(400, "The document is not a PDF", "document_not_pdf")
+    if hashlib.sha256(data).hexdigest() != body.document_sha256:
+        raise AuthError(400, "The uploaded document does not match document_sha256", "document_mismatch")
     request_hash = hashlib.sha256(json.dumps(body.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
     async with request.app.state.db.connection() as conn, conn.transaction(), \
             conn.cursor(row_factory=dict_row) as cur:
@@ -207,7 +216,7 @@ async def submit_invoice(body: InvoiceIn, request: Request, principal: AgencyPri
                           "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                           (principal.agency_id, principal.account_id, document_id, body.currency, body.amount_minor,
                            body.invoice_number, body.invoice_date, body.legal_name, body.tax_id,
-                           body.billing_address, body.document_sha256, head.size, idempotency_key, request_hash))
+                           body.billing_address, body.document_sha256, len(data), idempotency_key, request_hash))
         row = await cur.fetchone()
     result = row["o_result"]
     if result not in ("submitted", "replayed"):

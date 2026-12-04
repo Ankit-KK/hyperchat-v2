@@ -33,7 +33,8 @@ Every operation is limited to the key patterns it needs, so a bug can never touc
 Agency invoices (Partner Program, migration 0074) live in a SEPARATE PRIVATE store (build_invoice_store: its own
 bucket and credentials, no public base URL). Only a private store answers these, and the public store never does:
   write (presign_invoice_put)       agency-invoices-quarantine/<agency uuid>/<document uuid>.pdf, application/pdf only
-  metadata (head_invoice_upload)    the same quarantine keys: existence, size and type, never the bytes
+  metadata (head_invoice_upload)    the same quarantine keys: existence, size and type
+  read (read_invoice_upload)        the same quarantine keys, size-capped: the server hashes the bytes itself
   read (presign_invoice_get)        agency-invoices/<agency uuid>/<document uuid>.pdf (the clean prefix) only, a short
                                     GET as an attachment; a validator moves documents from quarantine to clean (owner
                                     decision D2: none exists yet, so nothing is ever clean or served)
@@ -155,6 +156,8 @@ class ObjectStore(Protocol):
     def presign_invoice_put(self, key: str, *, content_length: int, expires_in: int = PRESIGN_SECONDS) -> str: ...
 
     async def head_invoice_upload(self, key: str) -> ObjectHead | None: ...
+
+    async def read_invoice_upload(self, key: str, *, max_bytes: int) -> bytes: ...
 
     def presign_invoice_get(self, key: str, *, filename: str, expires_in: int = INVOICE_GET_SECONDS) -> str: ...
 
@@ -517,6 +520,12 @@ class R2Store:
                 raise
             return ObjectHead(int(r.get("ContentLength", 0)), str(r.get("ContentType", "")))
         return await self._call(head)
+
+    async def read_invoice_upload(self, key: str, *, max_bytes: int) -> bytes:
+        """A quarantined upload's bytes (StorageError "too_large" above max_bytes, never read past it)."""
+        self._private()
+        check_invoice_quarantine_key(key)
+        return await self._read(key, max_bytes)
 
     def presign_invoice_get(self, key: str, *, filename: str, expires_in: int = INVOICE_GET_SECONDS) -> str:
         """A short GET of a validated (clean) document, served as an attachment. Never stored, never logged."""
