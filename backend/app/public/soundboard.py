@@ -7,6 +7,8 @@ Same rules as the legacy list-streamer-soundboard:
   * sounds without audio are skipped; result ordered by order index (missing order last).
 """
 
+from urllib.parse import unquote
+
 _LAST = 9999
 
 
@@ -36,3 +38,18 @@ def merge(platform_slots: list[dict], streamer_slots: list[dict]) -> list[dict]:
         }))
     items.sort(key=lambda t: (t[0], t[1]))
     return [item for _, _, item in items]
+
+
+def sellable(library: dict[str, str], platform_slots: list[dict], streamer_slots: list[dict]) -> dict[str, str]:
+    """{URL a donor may send: object key} for a creator with a usable board: the library sounds the board shows.
+    Compared by object key (the slot's audio_key), so a changed public base URL does not empty the board; a slot
+    whose URL does not name its own key is not sold. Checkout and anonymous previews must both use this."""
+    stored = {s["audio_url"]: s["audio_key"] for s in (*platform_slots, *streamer_slots) if s["audio_url"]}
+    in_library = set(library.values())
+    board = {}
+    for item in merge(platform_slots, streamer_slots):
+        url, key = item["audio_url"], stored.get(item["audio_url"])
+        if key in in_library and unquote(url).endswith("/" + key):  # stored rows may hold the unencoded form
+            board[url] = key
+    shown = set(board.values())
+    return {url: key for url, key in library.items() if key in shown} | board
