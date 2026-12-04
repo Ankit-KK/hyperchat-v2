@@ -16,7 +16,11 @@ restore database, the API is not api.hyperchat.space, and bots are disabled. It 
 never creates a Razorpay order, never writes to R2 (except the approval-gated upload-cleanup section), never sends
 email and never calls a TTS or transcription provider; checks that would need any of that are reported as BLOCKED with the credential or approval they need.
 Approving a synthetic donation makes the worker publish realtime events to the DEV Pusher app (realtime is on in
-DEV); nothing else leaves the server. Every synthetic row is recognizable by the run's tag (users
+DEV). The admin actions it tests also record operator alerts that the alert-delivery process posts to the DEV
+operator Discord channel, about 7 per full run (ids and codes only, the synthetic run's): authority_changed x4
+(user_updated is_active false and true, soundboard_revoked, email_recovered) and creator_created x3 (admin create,
+application approval, D6 create). They are the off-host record of the action under test, so the suite keeps them;
+nothing else leaves the server. Every synthetic row is recognizable by the run's tag (users
 <TAG>-*@authtest.invalid, creators, orders and partners <TAG>*) and removed at the end, and the cleanup is verified. The login rate-limit counters
 the suite consumes (auth:* rows) are cleared, as smoke_auth.py does. Nothing secret is printed.
 Feature sections (payments-account D6, payment-health D7, admin-email D11, owner-transfer D13, upload-cleanup D9,
