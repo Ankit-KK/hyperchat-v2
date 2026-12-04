@@ -27,9 +27,11 @@ Base: `https://api.quicktestspace.site` (development). All three routes are publ
   at most a day). These events are in the API log only: they raise no Discord alert (a new alert kind needs a
   migration).
 * All five numbers are settings (`HYPERCHAT_UPLOAD_*`, `deploy/api.env.example`); a change needs an API restart.
-* Windows are fixed, so up to twice a limit can pass across a boundary.
+* Windows are fixed (not sliding).
 
 ## 1. Upload grant
+Order: Origin → configuration → per-minute limit → creator (and media switch) → daily limit → grant issued.
+
 Request body: `{"kind": "voice" | "media"}` (no other fields).
 Response 201: `{"grant": "<opaque string>", "expires_at": "2026-10-07T10:20:30.123Z"}`.
 

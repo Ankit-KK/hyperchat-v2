@@ -490,10 +490,6 @@ def put_voice(client):
     return upload(client, "voice", REAL_VOICE, "audio/webm", get_grant(client))
 
 
-def put_media(client):
-    return upload(client, "media", JPEG, "image/jpeg", get_grant(client, kind="media"))
-
-
 def ask(client, kind="voice", slug="creator-a"):
     return client.post(f"{P}/{slug}/upload-grant", json={"kind": kind}, headers=ORIGIN)
 
