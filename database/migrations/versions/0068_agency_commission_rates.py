@@ -50,8 +50,10 @@ branch_labels = None
 depends_on = None
 
 DEFINER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
-EVERYONE = ("hyperchat_app, hyperchat_worker, hyperchat_auth, hyperchat_lifecycle, hyperchat_readonly, "
-            "hyperchat_stepup, hyperchat_payrecovery, hyperchat_paymonitor, hyperchat_alertdelivery, PUBLIC")
+RUNTIME = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_readonly",
+           "hyperchat_stepup", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
+           "hyperchat_rates", "hyperchat_ledger")  # every runtime role (roles.sql), 0065's and 0067's included
+EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
 TABLES = ("agency_commission_rates", "agency_commission_policy")
 SET = "public.agency_commission_rate_set(uuid, uuid, integer, bigint, text)"
 INTERNAL = ("public.agency_creator_platform_share_bp(uuid, timestamptz)", "public.agency_commission_rate_at(uuid, timestamptz)",
@@ -76,6 +78,34 @@ def _action_check(actions, valid: bool = True) -> None:
     quoted = ", ".join(f"'{a}'" for a in actions)
     op.execute(f"ALTER TABLE public.stepup_challenges ADD CONSTRAINT stepup_challenges_action_check "
                f"CHECK (action IN ({quoted})){'' if valid else ' NOT VALID'}")
+
+
+# After the grants: exactly SELECT on both tables for app and readonly, EXECUTE on the setter for app only, nothing
+# else for any runtime role or PUBLIC (0007's default privileges would otherwise leak DML to new roles).
+SELF_CHECK_SQL = f"""
+    DO $$
+    DECLARE g text; p text; t text; f text; bad text[] := '{{}}';
+    BEGIN
+        FOREACH g IN ARRAY ARRAY[{", ".join(f"'{r}'" for r in RUNTIME)}, 'public'] LOOP
+            FOREACH t IN ARRAY ARRAY[{", ".join(f"'{t}'" for t in TABLES)}] LOOP
+                FOREACH p IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] LOOP
+                    IF has_table_privilege(g, 'public.' || t, p)
+                       <> (g IN ('hyperchat_app', 'hyperchat_readonly') AND p = 'SELECT') THEN
+                        bad := bad || format('%s %s on %s', g, p, t);
+                    END IF;
+                END LOOP;
+            END LOOP;
+            FOREACH f IN ARRAY ARRAY['{SET}', {", ".join(f"'{fn}'" for fn in INTERNAL)}] LOOP
+                IF has_function_privilege(g, f, 'EXECUTE') <> (g = 'hyperchat_app' AND f = '{SET}') THEN
+                    bad := bad || format('%s EXECUTE %s', g, f);
+                END IF;
+            END LOOP;
+        END LOOP;
+        IF cardinality(bad) > 0 THEN
+            RAISE EXCEPTION '0068 stopped: unexpected privileges: %', array_to_string(bad, '; ');
+        END IF;
+    END $$
+"""
 
 
 def upgrade() -> None:
@@ -107,12 +137,16 @@ def upgrade() -> None:
     op.execute("""
         CREATE FUNCTION public.agency_commission_rates_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
-            RAISE EXCEPTION 'an agency commission rate is never changed: set a new one, effective later'
+            RAISE EXCEPTION 'an agency commission rate is never changed or removed: set a new one, effective later'
                 USING ERRCODE = 'insufficient_privilege';
         END $$
     """)
-    op.execute("CREATE TRIGGER agency_commission_rates_immutable BEFORE UPDATE ON public.agency_commission_rates "
-               "FOR EACH ROW EXECUTE FUNCTION public.agency_commission_rates_immutable()")
+    # the audit record of a money-relevant setting: no UPDATE, DELETE or TRUNCATE for any role, the owner included
+    op.execute("CREATE TRIGGER agency_commission_rates_immutable BEFORE UPDATE OR DELETE "
+               "ON public.agency_commission_rates FOR EACH ROW EXECUTE FUNCTION public.agency_commission_rates_immutable()")
+    op.execute("CREATE TRIGGER agency_commission_rates_immutable_truncate BEFORE TRUNCATE "
+               "ON public.agency_commission_rates FOR EACH STATEMENT "
+               "EXECUTE FUNCTION public.agency_commission_rates_immutable()")
 
     # L-AGENCY-1: the creator's fee from the ledger's fee store, in force at the commission's start (see above).
     op.execute(f"""
@@ -193,6 +227,7 @@ def upgrade() -> None:
     op.execute(f"GRANT SELECT ON {all_tables} TO hyperchat_app, hyperchat_readonly")
     op.execute(f"REVOKE ALL ON FUNCTION {SET}, {', '.join(INTERNAL)} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {SET} TO hyperchat_app")
+    op.execute(SELF_CHECK_SQL)
 
 
 def downgrade() -> None:

@@ -5976,6 +5976,31 @@ def test_agency_commission_rates_round_trip_starts_with_no_ceiling_and_refuses_i
             conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = NULL")
 
 
+def test_agency_commission_rates_self_check_stops_on_a_leaked_privilege(monkeypatch):
+    """0068's self-check covers every runtime role, 0065's hyperchat_rates and 0067's hyperchat_ledger included: one
+    stray grant stops the migration (checked in a rolled-back transaction)."""
+    import importlib.util
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    command.upgrade(_cfg(), "head")
+    spec = importlib.util.spec_from_file_location(
+        "m0068", DATABASE / "migrations" / "versions" / "0068_agency_commission_rates.py")
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    assert {"hyperchat_rates", "hyperchat_ledger"} <= set(m.RUNTIME)
+    with _owner() as conn:
+        conn.execute(m.SELF_CHECK_SQL)  # the head as migrated passes
+        for grant in ("GRANT INSERT ON public.agency_commission_rates TO hyperchat_rates",
+                      "GRANT SELECT ON public.agency_commission_policy TO hyperchat_ledger",
+                      f"GRANT EXECUTE ON FUNCTION {m.SET} TO hyperchat_worker"):
+            conn.execute("BEGIN")
+            try:
+                conn.execute(grant)
+                with pytest.raises(psycopg.errors.RaiseException, match="0068 stopped"):
+                    conn.execute(m.SELF_CHECK_SQL)
+            finally:
+                conn.execute("ROLLBACK")
+        conn.execute(m.SELF_CHECK_SQL)  # nothing was left behind
+
+
 def test_agency_commission_rates_privileges_are_exact(monkeypatch):
     """No runtime role writes a rate or the policy; app and readonly read them; only app executes the set definer;
     the share and rate-at lookups are owner-only."""
