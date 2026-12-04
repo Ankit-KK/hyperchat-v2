@@ -663,13 +663,29 @@ try:
     cfg = r.json() if r.status_code == 200 else {}
     check(S, "public config (key, cluster, auth endpoint)", r.status_code == 200 and {"key", "cluster"} <= set(cfg),
           r.text[:200])
-    form = {"socket_id": SOCKET, "channel_name": f"private-{slug_a}-dashboard"}
+    # NV-4b: the dashboard channel is per session; the name comes from the API, never built here
+    rt = owner_a.get(f"{base}/realtime")
+    dash_channel = rt.json().get("channel", "") if rt.status_code == 200 else ""
+    check(S, "dashboard realtime config names this session's own channel (NV-4b)",
+          dash_channel.startswith(f"private-{slug_a}-dashboard-s"), rt.text[:200])
+    form = {"socket_id": SOCKET, "channel_name": dash_channel}
     r = owner_a.client.post("/api/v1/realtime/pusher/auth", data=form, headers=owner_a.headers)
     check(S, "dashboard channel auth for the owner", r.status_code == 200 and ":" in r.json().get("auth", ""), r.text)
-    r = owner_b.client.post("/api/v1/realtime/pusher/auth", data=form, headers=owner_b.headers)
-    check(S, "dashboard channel refused for another creator", r.status_code == 403, r.text)
+    r = owner_a.client.post("/api/v1/realtime/pusher/auth", headers=owner_a.headers,
+                            data={"socket_id": SOCKET, "channel_name": f"private-{slug_a}-dashboard"})
+    check(S, "the legacy untagged dashboard name is refused for the owner", r.status_code == 403, r.text)
+    code = owner_b.get(f"{base}/realtime").status_code
+    check(S, "another creator's owner gets no dashboard realtime config", code in (403, 404), str(code))
+    # owner B's own session tag (from the API) on creator A's slug: the tag matches, so only the access rule refuses
+    rt_b = owner_b.get(f"/api/v1/dashboard/streamers/{slug_b}/realtime")
+    b_channel = rt_b.json().get("channel", "") if rt_b.status_code == 200 else ""
+    cross = b_channel.replace(f"private-{slug_b}-", f"private-{slug_a}-", 1)
+    r = owner_b.client.post("/api/v1/realtime/pusher/auth", data={"socket_id": SOCKET, "channel_name": cross},
+                            headers=owner_b.headers)
+    check(S, "dashboard channel refused for another creator (own session tag, creator A's slug)",
+          cross.startswith(f"private-{slug_a}-dashboard-s") and r.status_code == 403, r.text)
     r = owner_a.client.post("/api/v1/realtime/pusher/auth", data=form, headers=ORIGIN)
-    check(S, "dashboard channel auth needs CSRF", r.status_code == 403, r.text)
+    check(S, "dashboard channel auth needs CSRF", bool(dash_channel) and r.status_code == 403, r.text)
     def _outbox_states(sid: str):
         with db() as c:
             rows = c.execute("SELECT status FROM public.realtime_outbox WHERE streamer_id = %s", (sid,)).fetchall()
@@ -693,8 +709,11 @@ try:
     check(S, "token list never contains the token", listing.status_code == 200 and token_id in listing.text
           and obs_token not in listing.text)
     hdr = {"x-obs-token": obs_token}
-    check(S, "OBS session with the token",
-          httpx.get(API + "/api/v1/obs/session", headers=hdr, timeout=15).status_code == 200)
+    obs_session = httpx.get(API + "/api/v1/obs/session", headers=hdr, timeout=15)
+    check(S, "OBS session with the token", obs_session.status_code == 200)
+    # NV-4: the token's own overlay channel names, as the session issues them (never built here)
+    obs_realtime = (obs_session.json() if obs_session.status_code == 200 else {}).get("realtime") or {}
+    obs_channels = obs_realtime.get("channels") or {}
     # Exposure cleanup: overlay settings and the leaderboard are OBS-token data for the TOKEN's creator.
     if httpx.get(API + "/api/v1/obs/overlay-config", timeout=15).status_code == 404:
         blocked(S, "OBS overlay-config / leaderboard (exposure cleanup)", "not deployed on DEV yet")
@@ -727,14 +746,22 @@ try:
     check(S, "next with an empty queue -> 204", r.status_code == 204, str(r.status_code))
     bad = httpx.get(API + "/api/v1/obs/session", headers={"x-obs-token": "obs_" + "0" * 64}, timeout=15)
     check(S, "invalid token -> 401", bad.status_code == 401, str(bad.status_code))
-    form_alerts = {"socket_id": SOCKET, "channel_name": f"private-{slug_a}-alerts"}
+    alerts_channel = obs_channels.get("alerts", "")
+    check(S, "OBS session names this token's own overlay channels (NV-4)",
+          alerts_channel.startswith(f"private-{slug_a}-alerts-t"), str(obs_channels)[:200])
+    form_alerts = {"socket_id": SOCKET, "channel_name": alerts_channel}
     r = httpx.post(API + "/api/v1/realtime/pusher/auth", data=form_alerts, headers=hdr, timeout=15)
     check(S, "OBS token authorizes its own overlay channel", r.status_code == 200, r.text)
-    r = httpx.post(API + "/api/v1/realtime/pusher/auth", data=form, headers=hdr, timeout=15)
-    check(S, "OBS token never authorizes the dashboard channel", r.status_code == 403, r.text)
     r = httpx.post(API + "/api/v1/realtime/pusher/auth",
-                   data={"socket_id": SOCKET, "channel_name": f"private-{slug_b}-alerts"}, headers=hdr, timeout=15)
-    check(S, "OBS token refused for another creator's channel", r.status_code == 403, r.text)
+                   data={"socket_id": SOCKET, "channel_name": f"private-{slug_a}-alerts"}, headers=hdr, timeout=15)
+    check(S, "the legacy untagged overlay name is refused for the OBS token", r.status_code == 403, r.text)
+    r = httpx.post(API + "/api/v1/realtime/pusher/auth", data=form, headers=hdr, timeout=15)
+    check(S, "OBS token never authorizes the dashboard channel (the owner's session channel)",
+          bool(form["channel_name"]) and r.status_code == 403, r.text)
+    r = httpx.post(API + "/api/v1/realtime/pusher/auth", headers=hdr, timeout=15, data={
+        "socket_id": SOCKET, "channel_name": alerts_channel.replace(f"private-{slug_a}-", f"private-{slug_b}-", 1)})
+    check(S, "OBS token refused for another creator's channel (own token tag, creator B's slug)",
+          bool(alerts_channel) and r.status_code == 403, r.text)
     r = owner_a.client.post("/api/v1/realtime/pusher/auth", data=form_alerts, headers={**owner_a.headers, **hdr})
     check(S, "session and OBS token together -> 400", r.status_code == 400, r.text)
     player = httpx.get(API + "/obs/player", timeout=15)
@@ -1027,8 +1054,14 @@ try:
         check(S, "D7 health endpoint needs a session -> 401", anon.status_code == 401, str(anon.status_code))
         r = owner_a.get("/api/v1/admin/payments/health")
         check(S, "D7 health endpoint refused for a non-admin -> 403", r.status_code == 403, str(r.status_code))
-        cli_help = subprocess.run(["/opt/hyperchat/current/venv/bin/python", "-m", "app.cli", "--help"],
-                                  capture_output=True, text=True, cwd="/opt/hyperchat/current/backend")
+        # -I -B: never write bytecode into the root-owned release (gate Z run 2 left 72 .pyc); -I drops cwd from
+        # sys.path, so the backend directory is put back explicitly
+        cli_help = subprocess.run(
+            ["/opt/hyperchat/current/venv/bin/python", "-I", "-B", "-c",
+             "import sys; sys.path.insert(0, '/opt/hyperchat/current/backend'); from app.cli import main; "
+             "sys.exit(main(['--help']))"],
+            capture_output=True, text=True, cwd="/opt/hyperchat/current/backend",
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "PYTHONDONTWRITEBYTECODE": "1"})
         check(S, "D7 CLI command payment-health is installed (help only, no probe)",
               cli_help.returncode == 0 and "payment-health" in cli_help.stdout, cli_help.stderr[-200:])
         blocked(S, "D7 admin health result and CLI probe",
