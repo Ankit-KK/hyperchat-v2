@@ -715,3 +715,31 @@ def test_posters_racing_settles_converge_exactly_once():
     _post(did)
     _assert_mirrors_pay15(did)
     assert _check()["ok"]
+
+
+# ── the Supabase (V1) shadow comparison's V2 read (app.ledger.shadow) ─────────────
+
+def test_the_shadow_comparison_reads_the_ledger_net_of_reversals_as_the_read_only_role():
+    """V2_ROWS on a real ledger: a 99.99 donation refunded to 66.66 is gross 6666 and creator 5933 (the rule on what
+    remains), on its creator and account, read by hyperchat_readonly; a V1 row with those figures is an exact match."""
+    from app.ledger import shadow
+    sid = _creator()
+    did, pid = _paid_in(sid, "99.99", "99.99", "INR")
+    assert _post(did) == "recognized"
+    _refund(did, pid, 3333, [])
+    _post(did)
+    with fixture_db() as conn:
+        slug = conn.execute("SELECT streamer_slug FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0]
+    v1 = {"creators": [{"id": "c1", "slug": slug, "platform_fee": "11"}],
+          "transactions": [{"id": "t1", "creator_id": "c1", "razorpay_payment_id": pid, "razorpay_account": "A",
+                            "currency": "INR", "amount": "66.66", "net_amount": "59.33", "amount_inr": "66.66",
+                            "net_amount_inr": "59.33", "platform_fee": "11", "status": "pending",
+                            "refunded_amount": "0.00"}],
+          "payouts": [], "payout_payments": [], "payout_deductions": [], "currency_rates": []}
+    with db("hyperchat_readonly") as conn:
+        report = shadow.run(conn, v1, {"A": "primary"})
+    (period,) = [p for p in report["periods"] if p["creator"] == slug and p["period"] == "unpaid"]
+    (row,) = period["donations"]
+    assert (period["class"], row["donation"], row["v2"]) == (
+        "exact_match", did, {"gross": 6666, "gross_inr": 6666, "creator": 5933, "creator_inr": 5933})
+    assert len(report["digest"]) == 64
