@@ -1776,6 +1776,29 @@ HEAD_DELTAS = {
               "payment_accounting_revert": "3ba0ab91f3b912b742a1fc88ec0d6b5a"},
         fn_acls={"stripe_integrity_parse": frozenset()},
     ),
+    "0072": _delta(
+        "shared ledger L2 (coordinator 2026-12-04): functions only, owner-only, no grant, nothing of PAY-15 or 0067 "
+        "replaced. ledger_reversal_state is the commission reversal seam (it takes the ledger poster's advisory lock "
+        "and reads only the donation-share rows of ledger_entries); ledger_holdback_apply (OD-L2), "
+        "ledger_carry_forward (OD-L3), ledger_adjustment_post (L-ADJ-1) and ledger_settlement_record (G2) refuse "
+        "every call (open owner decisions and gates) and write nothing.",
+        functions={"ledger_reversal_state": _fn("p_donation uuid", "record", "plpgsql", _SPT_ONLY),  # RETURNS TABLE
+                   "ledger_holdback_apply": _fn("p_donation uuid, p_amount_minor bigint", "void", "plpgsql",
+                                                _SPT_ONLY),
+                   "ledger_carry_forward": _fn("p_streamer uuid, p_shortfall_minor bigint", "void", "plpgsql",
+                                               _SPT_ONLY),
+                   "ledger_adjustment_post": _fn("p_streamer uuid, p_amount_minor bigint, p_reason text", "void",
+                                                 "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_record": _fn("p_donation uuid, p_settlement_ref text", "void", "plpgsql",
+                                                   _SPT_ONLY)},
+        pins={"ledger_reversal_state": "3060bfb773e93a2eaf68464675db55db",  # md5(prosrc), read on PG17
+              "ledger_holdback_apply": "cdafa8b677f907cace378198a1e29081",
+              "ledger_carry_forward": "f0660f00735cbe371e692b8f8f05ca1d",
+              "ledger_adjustment_post": "ea7b8b5ee30e534778e0bbb64736aa3a",
+              "ledger_settlement_record": "90bc8ab452def5d3135b7df7c83a6948"},
+        fn_acls={n: frozenset() for n in ("ledger_reversal_state", "ledger_holdback_apply", "ledger_carry_forward",
+                                          "ledger_adjustment_post", "ledger_settlement_record")},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

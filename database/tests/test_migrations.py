@@ -6228,3 +6228,41 @@ def test_stripe_a_round_trip_restores_every_earlier_body_and_the_downgrade_refus
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+
+# ── shared ledger L2 (provisional number): the reversal seams, functions only ──
+SEAMS_FILE = next((DATABASE / "migrations" / "versions").glob("[0-9]*_ledger_reversal_seams.py"))
+SEAMS_REV = SEAMS_FILE.name[:4]
+SEAMS_DOWN = re.search(r'^down_revision = "(\d{4})"', SEAMS_FILE.read_text(encoding="utf-8"), re.M).group(1)
+SEAMS = ("ledger_reversal_state(uuid)", "ledger_holdback_apply(uuid, bigint)", "ledger_carry_forward(uuid, bigint)",
+         "ledger_adjustment_post(uuid, bigint, text)", "ledger_settlement_record(uuid, text)")
+
+
+def _seams() -> list:
+    """Each seam: (exists, any non-owner role or PUBLIC may execute it)."""
+    sql = r"""
+        SELECT f IS NOT NULL,
+               f IS NOT NULL AND (has_function_privilege('public', f, 'EXECUTE') OR EXISTS (
+                   SELECT 1 FROM pg_roles r WHERE r.rolname LIKE 'hyperchat\_%%'
+                       AND r.rolname NOT IN ('hyperchat_owner', 'hyperchat_migrator')
+                       AND has_function_privilege(r.oid, f, 'EXECUTE')))
+        FROM (SELECT to_regprocedure(%s) AS f) s
+    """
+    with _owner() as conn:
+        return [tuple(conn.execute(sql, (f"public.{s}",)).fetchone()) for s in SEAMS]
+
+
+def test_ledger_seams_round_trip_owner_only(monkeypatch):
+    """The five seams exist owner-only at head; a downgrade below them drops exactly them and leaves the ledger."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    assert _seams() == [(True, False)] * 5
+    command.downgrade(cfg, SEAMS_DOWN)
+    try:
+        assert _version() == SEAMS_DOWN and _seams() == [(False, False)] * 5
+        assert _ledger_state() == (True, True, True, 5, True, True)
+    finally:
+        command.upgrade(cfg, "head")
+    assert _seams() == [(True, False)] * 5
