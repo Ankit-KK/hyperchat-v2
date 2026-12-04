@@ -30,7 +30,8 @@ describe("share card picture", () => {
     expect(ogImageSrc(signed.replace("acct.", "evil."), base)).toBeNull();
   });
   it("is passed inline", async () => {
-    const get = async () => new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } });
+    const get = async () =>
+      new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } });
     expect(await pictureData(signed, get)).toBe("data:image/png;base64,AQID");
   });
   it("is dropped on any failure without logging the URL", async () => {

@@ -27,7 +27,10 @@ export const loadCreator = cache(async (slug: string): Promise<Creator> => {
   const read = (fresh: boolean) =>
     serverApi({ fresh }).get("/api/v1/public/streamers/{slug}", { params: { slug } });
   let result = await read(false);
-  if (result.ok && [result.data.brand_logo_url, result.data.background_url].some((url) => signedUrlExpired(url))) {
+  if (
+    result.ok &&
+    [result.data.brand_logo_url, result.data.background_url].some((url) => signedUrlExpired(url))
+  ) {
     result = await read(true); // a long-stale cache entry: its signed pictures no longer load
   }
   if (result.ok) return result.data;
@@ -85,7 +88,11 @@ export function ogImageSrc(
 export async function pictureData(url: string | null, get: typeof fetch = fetch): Promise<string | null> {
   if (!url) return null;
   try {
-    const response = await get(url, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5_000) });
+    const response = await get(url, {
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    });
     const type = response.headers.get("content-type") ?? "";
     if (!response.ok || !/^image\/(png|jpeg|gif)$/.test(type)) return null;
     return `data:${type};base64,${Buffer.from(await response.arrayBuffer()).toString("base64")}`;
