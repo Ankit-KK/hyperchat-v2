@@ -74,7 +74,7 @@ COMMENT ON ROLE hyperchat_lifecycle IS 'Creator lifecycle and onboarding transit
 COMMENT ON ROLE hyperchat_payrecovery IS 'Single-operator payment recovery only (migration 0053, SEC-04): EXECUTE on payment_recover_captured, no table access. Mapped only from root.';
 COMMENT ON ROLE hyperchat_paymonitor IS 'SEC-06 captured-but-unfinalized monitor (migration 0054): SELECT on non-PII donations columns, EXECUTE on payment_monitor_alert and payment_monitor_heartbeat only. Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_alertdelivery IS 'Operator alert delivery to Discord (migration 0054): EXECUTE on system_alert_claim and system_alert_delivered only. Mapped only to its own OS user.';
-COMMENT ON ROLE hyperchat_ledger IS 'Shared earnings ledger poster (shadow, Razorpay only): EXECUTE on ledger_post_donation and ledger_post_pending only, no table access. NOLOGIN: nothing logs in as it in shadow mode.';
+COMMENT ON ROLE hyperchat_ledger IS 'Shared earnings ledger poster (shadow, Razorpay only): EXECUTE on ledger_post_donation, ledger_post_pending, agency_commission_post and agency_commission_post_pending only (0073), no table access. NOLOGIN: nothing logs in as it in shadow mode.';
 COMMENT ON ROLE hyperchat_stepup IS 'Step-up (passkey) verifier only: records verified WebAuthn ceremonies, challenges, grants and session assurance (migration 0025). Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_rates IS 'Exchange-rate writer (F-1, migration 0065): EXECUTE on exchange_rates_record, exchange_rates_report_failure and exchange_rates_check_stale, SELECT on exchange_rates; no table write and no alert writer. Mapped only to its own OS user.';
 

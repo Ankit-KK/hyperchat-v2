@@ -1799,6 +1799,28 @@ HEAD_DELTAS = {
         fn_acls={n: frozenset() for n in ("ledger_reversal_state", "ledger_holdback_apply", "ledger_carry_forward",
                                           "ledger_adjustment_post", "ledger_settlement_record")},
     ),
+    "0073": _delta(
+        "Partner Program commission accrual (coordinator go 2026-12-04; shadow, fail-closed): two sibling poster "
+        "definers (EXECUTE hyperchat_ledger only, the 0067 poster's advisory lock key, no PAY-15 lock) that write one "
+        "agency_commission_accrued / commission ledger entry per recognized, unreversed donation at min(agency rate, "
+        "snapshotted creator fee), capped at its platform share, and the append-only agency_commission_accruals "
+        "(guarded by 0067's ledger_entries_append_only, readonly SELECT only); the 0067 posters are unchanged; the "
+        "verifier reads none of its rows (data False).",
+        functions={"agency_commission_post": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
+                   "agency_commission_post_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
+        pins={"agency_commission_post": "a23d63a524eec4b1a8ff75a83956d4a3",  # md5(prosrc)
+              "agency_commission_post_pending": "9595d4f6b87bd45c0abb176f6398bfbb"},
+        triggers={("agency_commission_accruals", "agency_commission_accruals_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("agency_commission_accruals", "agency_commission_accruals_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset({"agency_commission_post", "agency_commission_post_pending"}),
+        fn_acls={"agency_commission_post": frozenset({"hyperchat_ledger"}),
+                 "agency_commission_post_pending": frozenset({"hyperchat_ledger"})},
+        relations={"agency_commission_accruals": {"data": False}},
+        table_acls={"agency_commission_accruals": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"agency_commission_accruals": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
