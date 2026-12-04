@@ -57,6 +57,8 @@ ACTIONS = {
     "agency.owner.invite": "action",
     # Partner Program (migration 0064): an admin clears an ambiguous existing-creator match
     "agency.affiliation.clear": "action",
+    # Shared ledger (migration 0067, L-FEE-1): an admin sets a creator's platform fee rate (prospective, audited)
+    "creator.fee_rate.set": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")

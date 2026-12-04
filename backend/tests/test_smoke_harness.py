@@ -548,6 +548,8 @@ BLOCKING_KEYS = {
     ("creator_image_uploads", "streamer_id"): None,
     # 0042: the suite never activates automatically (the operator switch stays off on DEV)
     ("onboarding_activations", "streamer_id"): None,
+    # 0067: only an admin (step-up) records a creator rate (append-only, shipped empty); the suite never does
+    ("ledger_creator_rates", "streamer_id"): None,
 }
 
 

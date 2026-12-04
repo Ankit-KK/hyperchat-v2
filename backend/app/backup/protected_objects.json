@@ -169,6 +169,7 @@
     "hyperchat_alertdelivery",
     "hyperchat_app",
     "hyperchat_auth",
+    "hyperchat_ledger",
     "hyperchat_lifecycle",
     "hyperchat_paymonitor",
     "hyperchat_payrecovery",
@@ -460,6 +461,40 @@
    "roles": []
   },
   "public.kyc_uuid(text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_creator_rate_set(uuid,integer,timestamp with time zone,text,uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_creator_rates_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_entries_append_only()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_post_donation(uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger"
+   ]
+  },
+  "public.ledger_post_pending(integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger"
+   ]
+  },
+  "public.ledger_rule_creator(bigint,integer,integer)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_rule_tds(bigint,integer)": {
    "from": "0001",
    "roles": []
   },
@@ -799,6 +834,7 @@
     "hyperchat_alertdelivery",
     "hyperchat_app",
     "hyperchat_auth",
+    "hyperchat_ledger",
     "hyperchat_lifecycle",
     "hyperchat_paymonitor",
     "hyperchat_payrecovery",
@@ -854,6 +890,7 @@
     "hyperchat_alertdelivery",
     "hyperchat_app",
     "hyperchat_auth",
+    "hyperchat_ledger",
     "hyperchat_lifecycle",
     "hyperchat_paymonitor",
     "hyperchat_payrecovery",
@@ -1958,6 +1995,54 @@
     "from": "0001",
     "roles": [
      "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_creator_rates": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_entries": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
      "hyperchat_readonly"
     ]
    },
@@ -3720,5 +3805,5 @@
    }
   }
  },
- "through": "0066"
+ "through": "0067"
 }

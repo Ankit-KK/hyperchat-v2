@@ -52,7 +52,10 @@ ROUTES = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/owner-invite"): "agency.owner.invite",
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/resolve"): "agency.affiliation.clear",  # clear only
 }
-UNBOUND = {"mfa.credential.revoke": "passkeys are revoked by the operator only (S1); no API route revokes one yet"}
+UNBOUND = {"mfa.credential.revoke": "passkeys are revoked by the operator only (S1); no API route revokes one yet",
+           "creator.fee_rate.set": "L-FEE-1 (0067): the shared ledger's database definer enforces the admin, "
+                                   "the step-up and the audit; the admin route is a later item (no rate is set before "
+                                   "the L-FEE-2 verification)"}
 
 
 @dataclass(frozen=True)
