@@ -91,10 +91,10 @@ class PublicRepository:
         return [], [(r["min_amount_inr"], r["max_duration_seconds"]) for r in platform]
 
     async def soundboard_slots(self, slug: str) -> tuple[list[dict], list[dict]]:
-        platform = await self._all("SELECT id::text AS id, display_name, audio_url, image_url, default_order_index "
+        platform = await self._all("SELECT id::text AS id, display_name, audio_url, audio_key, image_url, default_order_index "
                                    "FROM public.platform_soundboard_slots ORDER BY default_order_index")
         own = await self._all("SELECT id::text AS id, platform_slot_id::text AS platform_slot_id, is_visible, "
-                              "order_index, display_name, audio_url, image_url "
+                              "order_index, display_name, audio_url, audio_key, image_url "
                               "FROM public.streamer_soundboard_slots WHERE streamer_slug = %s", (slug,))
         return platform, own
 

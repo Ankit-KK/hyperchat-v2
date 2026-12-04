@@ -1110,3 +1110,10 @@ def test_a_usable_board_limits_hypersounds_to_its_visible_slots(client):
     assert client.fake.calls == []
     out = checkout(client, "authtest-pay-board", hypersound_url=url)
     assert donation(out["order_id"])["payment_status"] == "pending"
+    old = url.replace(client.store.public_url(""), "https://old-media.example.test/")  # a slot from before a base change
+    with db() as conn:
+        conn.execute("UPDATE public.platform_soundboard_slots SET audio_url = %s WHERE id = %s", (old, platform))
+    out = checkout(client, "authtest-pay-board", hypersound_url=old)
+    with db() as conn:
+        assert conn.execute("SELECT hypersound_url FROM public.donations WHERE order_id = %s",
+                            (out["order_id"],)).fetchone() == (url,)

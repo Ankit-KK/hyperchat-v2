@@ -17,6 +17,7 @@ import re
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from urllib.parse import unquote
 
 import psycopg
 
@@ -274,14 +275,17 @@ class PaymentService:
         if kind == "hypersound":
             if not creator["hypersound_enabled"]:
                 raise ApiError(403, "HyperSounds are not enabled for this creator", "hypersound_disabled")
-            allowed = {s.audio_url for s in (await self.library.sounds()).sounds}
+            sounds = (await self.library.sounds()).sounds
+            base = self.library.store.public_url("")
+            # {URL a donor may send: object key}; only library objects, because OBS plays nothing else (app.obs.media)
+            allowed = {s.audio_url: unquote(s.audio_url.removeprefix(base)) for s in sounds}
             if creator["soundboard_enabled"]:  # usable board (as the public board): only what it shows is sold
                 platform, own = await self.public.repo.soundboard_slots(creator["streamer_slug"])
-                # intersected with the library: OBS plays nothing else (app.obs.media)
-                allowed &= {s["audio_url"] for s in soundboard.merge(platform, own)}
-            if body.hypersound_url not in allowed:
+                allowed = soundboard.sellable(allowed, platform, own)
+            key = allowed.get(body.hypersound_url)
+            if key is None:
                 raise rules.bad_request(rules.ATTACHMENT_ERRORS["hypersound"], "hypersound_url_invalid")
-            return {"hypersound_url": body.hypersound_url}
+            return {"hypersound_url": self.library.store.public_url(key)}  # recorded under the current base
         if self.store is None:
             raise ApiError(503, "Uploads are not available", "uploads_not_configured")
         url = body.voice_message_url if kind == "voice" else body.media_url

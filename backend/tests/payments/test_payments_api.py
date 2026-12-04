@@ -517,12 +517,13 @@ def board_world(world) -> dict:
     url["override"] = f"{BASE}/soundboards/creator-a/{'c' * 32}.mp3"
 
     def platform(i, name):
-        return {"id": f"p{i}", "display_name": name, "audio_url": url[name], "image_url": None,
-                "default_order_index": i}
+        return {"id": f"p{i}", "display_name": name, "audio_url": url[name], "audio_key": f"hypersounds/{name}.mp3",
+                "image_url": None, "default_order_index": i}
 
     def own(i, platform_slot_id, visible, audio_url=None):
         return {"id": f"s{i}", "platform_slot_id": platform_slot_id, "is_visible": visible, "order_index": i,
-                "display_name": None, "audio_url": audio_url, "image_url": None}
+                "display_name": None, "audio_url": audio_url,
+                "audio_key": audio_url and audio_url.removeprefix(BASE + "/"), "image_url": None}
 
     world.public_repo.rows["creator-a"]["soundboard_enabled"] = True
     # Unplaced: a platform slot the creator has no row for is still on the public board (merge's rule)
@@ -554,6 +555,51 @@ def test_without_a_usable_board_the_whole_library_is_sold(client, world):
     world.public_repo.rows["creator-a"]["soundboard_enabled"] = False  # old hidden rows do not apply
     for name in ("Shown", "Hidden", "Loose"):
         assert checkout(client, amount=30, hypersound_url=url[name]).status_code == 201
+
+
+OLD = "https://old-media.example.test"  # the public base the slot rows were stored under
+
+
+def stored_under_the_old_base(world) -> None:
+    for row in (*world.public_repo.slots[0], *world.public_repo.slots[1]):
+        row["audio_url"] = row["audio_url"] and row["audio_url"].replace(BASE, OLD)
+
+
+def test_sounds_are_compared_by_object_key_so_a_base_url_change_keeps_the_board(client, world):
+    """Slot rows keep the old base; the library answers with the new one. Either form of a shown sound is bought and
+    the donation records the current URL; a hidden one is refused in both forms."""
+    url = board_world(world)
+    stored_under_the_old_base(world)
+    for sent in (url["Shown"].replace(BASE, OLD), url["Shown"]):
+        assert checkout(client, amount=30, hypersound_url=sent).status_code == 201
+        assert world.repo.donations[-1]["hypersound_url"] == url["Shown"]
+    for sent in (url["Hidden"].replace(BASE, OLD), url["Hidden"], url["Loose"].replace(BASE, OLD),
+                 url["Shown"].replace(BASE, "https://evil.invalid")):
+        r = checkout(client, amount=30, hypersound_url=sent)
+        assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
+    assert len(world.repo.donations) == 2
+
+
+@pytest.mark.parametrize("key", ["hypersounds/Hidden.mp3", "hypersounds/Gone.mp3", "Shown.mp3", None])
+def test_a_slot_whose_key_is_not_its_own_library_object_is_not_sold(client, world, key):
+    url = board_world(world)["Shown"]
+    world.public_repo.slots[0][0]["audio_key"] = key
+    r = checkout(client, amount=30, hypersound_url=url)
+    assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
+    assert world.repo.donations == []
+
+
+def test_a_slot_url_stored_unencoded_still_names_its_key(client, world):
+    """Seeded and imported rows can hold a literal space where the library answers %20."""
+    sound = "hypersounds/Jett Revive me.mp3"
+    world.store.seed_library(sound)
+    stored, current = f"{OLD}/{sound}", world.store.public_url(sound)
+    world.public_repo.rows["creator-a"]["soundboard_enabled"] = True
+    world.public_repo.slots = ([{"id": "p0", "display_name": "Jett", "audio_url": stored, "audio_key": sound,
+                                 "image_url": None, "default_order_index": 0}], [])
+    for sent in (stored, current):
+        assert checkout(client, amount=30, hypersound_url=sent).status_code == 201
+        assert world.repo.donations[-1]["hypersound_url"] == current and "%20" in current
 
 
 def test_the_board_does_not_override_the_hypersound_switch(client, world):
