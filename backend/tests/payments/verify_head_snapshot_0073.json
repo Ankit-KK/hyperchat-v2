@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0073": "57920e9a548ec0b57cc30b2f3e42315b7b39f6d20e3216b91f78e3de77d2c7d9"
+  "0073": "d8edc212933bcc62343f235ac90d9ba30e559ef6b2885eefe586e1e73e5b6fad"
  },
  "behaviours": {
-  "57920e9a548ec0b57cc30b2f3e42315b7b39f6d20e3216b91f78e3de77d2c7d9": {
+  "d8edc212933bcc62343f235ac90d9ba30e559ef6b2885eefe586e1e73e5b6fad": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -1204,6 +1204,36 @@
       "function|kyc_hmac_sha256|function_acl:kyc_hmac_sha256(p_key bytea, p_message bytea):hyperchat_stepup:EXECUTE",
       "function|kyc_hmac_sha256|function_acl:kyc_hmac_sha256(p_key bytea, p_message bytea):hyperchat_worker:EXECUTE"
      ],
+     "exec:ledger_adjustment_post": [
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):PUBLIC:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_app:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_auth:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_ledger:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_migrator:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_rates:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_readonly:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_stepup:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_worker:EXECUTE"
+     ],
+     "exec:ledger_carry_forward": [
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):PUBLIC:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_app:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_auth:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_ledger:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_migrator:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_rates:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_readonly:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_stepup:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_worker:EXECUTE"
+     ],
      "exec:ledger_creator_rate_set": [
       "function|ledger_creator_rate_set|function_acl:ledger_creator_rate_set(p_streamer uuid, p_fee_bp integer, p_effective_from timestamp with time zone, p_reason text, p_actor uuid):PUBLIC:EXECUTE",
       "function|ledger_creator_rate_set|function_acl:ledger_creator_rate_set(p_streamer uuid, p_fee_bp integer, p_effective_from timestamp with time zone, p_reason text, p_actor uuid):hyperchat_alertdelivery:EXECUTE",
@@ -1248,6 +1278,21 @@
       "function|ledger_entries_append_only|function_acl:ledger_entries_append_only():hyperchat_stepup:EXECUTE",
       "function|ledger_entries_append_only|function_acl:ledger_entries_append_only():hyperchat_worker:EXECUTE"
      ],
+     "exec:ledger_holdback_apply": [
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):PUBLIC:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_app:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_auth:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_ledger:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_migrator:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_rates:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_readonly:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_stepup:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_worker:EXECUTE"
+     ],
      "exec:ledger_post_donation": [
       "function|ledger_post_donation|function_acl:ledger_post_donation(p_donation uuid):PUBLIC:EXECUTE",
       "function|ledger_post_donation|function_acl:ledger_post_donation(p_donation uuid):hyperchat_alertdelivery:EXECUTE",
@@ -1275,6 +1320,21 @@
       "function|ledger_post_pending|function_acl:ledger_post_pending(p_max integer):hyperchat_readonly:EXECUTE",
       "function|ledger_post_pending|function_acl:ledger_post_pending(p_max integer):hyperchat_stepup:EXECUTE",
       "function|ledger_post_pending|function_acl:ledger_post_pending(p_max integer):hyperchat_worker:EXECUTE"
+     ],
+     "exec:ledger_reversal_state": [
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):PUBLIC:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_app:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_auth:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_ledger:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_migrator:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_rates:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_readonly:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_stepup:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_worker:EXECUTE"
      ],
      "exec:ledger_rule_creator": [
       "function|ledger_rule_creator|function_acl:ledger_rule_creator(p_gross_minor bigint, p_fee_bp integer, p_tds_bp integer):PUBLIC:EXECUTE",
@@ -1305,6 +1365,21 @@
       "function|ledger_rule_tds|function_acl:ledger_rule_tds(p_gross_minor bigint, p_tds_bp integer):hyperchat_readonly:EXECUTE",
       "function|ledger_rule_tds|function_acl:ledger_rule_tds(p_gross_minor bigint, p_tds_bp integer):hyperchat_stepup:EXECUTE",
       "function|ledger_rule_tds|function_acl:ledger_rule_tds(p_gross_minor bigint, p_tds_bp integer):hyperchat_worker:EXECUTE"
+     ],
+     "exec:ledger_settlement_record": [
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):PUBLIC:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_app:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_auth:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_ledger:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_migrator:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_rates:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_readonly:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_stepup:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_worker:EXECUTE"
      ],
      "exec:order_lookup_delete_guard": [
       "function|order_lookup_delete_guard|function_acl:order_lookup_delete_guard():PUBLIC:EXECUTE",
@@ -1696,6 +1771,21 @@
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_readonly:EXECUTE",
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_stepup:EXECUTE"
      ],
+     "exec:stripe_integrity_parse": [
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):PUBLIC:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_alertdelivery:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_app:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_auth:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_ledger:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_lifecycle:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_migrator:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_paymonitor:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_payrecovery:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_rates:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_readonly:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_stepup:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_worker:EXECUTE"
+     ],
      "exec:stripe_webhook_receive": [
       "function|stripe_webhook_receive|function_acl:stripe_webhook_receive(p_raw bytea, p_header text, p_received_at timestamp with time zone, p_moderation jsonb):PUBLIC:EXECUTE",
       "function|stripe_webhook_receive|function_acl:stripe_webhook_receive(p_raw bytea, p_header text, p_received_at timestamp with time zone, p_moderation jsonb):hyperchat_alertdelivery:EXECUTE",
@@ -1989,6 +2079,12 @@
      "proisstrict:kyc_hmac_sha256": [
       "function|kyc_hmac_sha256|function_attr:proisstrict"
      ],
+     "proisstrict:ledger_adjustment_post": [
+      "function|ledger_adjustment_post|function_attr:proisstrict"
+     ],
+     "proisstrict:ledger_carry_forward": [
+      "function|ledger_carry_forward|function_attr:proisstrict"
+     ],
      "proisstrict:ledger_creator_rate_set": [
       "function|ledger_creator_rate_set|function_attr:proisstrict"
      ],
@@ -1998,17 +2094,26 @@
      "proisstrict:ledger_entries_append_only": [
       "function|ledger_entries_append_only|function_attr:proisstrict"
      ],
+     "proisstrict:ledger_holdback_apply": [
+      "function|ledger_holdback_apply|function_attr:proisstrict"
+     ],
      "proisstrict:ledger_post_donation": [
       "function|ledger_post_donation|function_attr:proisstrict"
      ],
      "proisstrict:ledger_post_pending": [
       "function|ledger_post_pending|function_attr:proisstrict"
      ],
+     "proisstrict:ledger_reversal_state": [
+      "function|ledger_reversal_state|function_attr:proisstrict"
+     ],
      "proisstrict:ledger_rule_creator": [
       "function|ledger_rule_creator|function_attr:proisstrict"
      ],
      "proisstrict:ledger_rule_tds": [
       "function|ledger_rule_tds|function_attr:proisstrict"
+     ],
+     "proisstrict:ledger_settlement_record": [
+      "function|ledger_settlement_record|function_attr:proisstrict"
      ],
      "proisstrict:order_lookup_delete_guard": [
       "function|order_lookup_delete_guard|function_attr:proisstrict"
@@ -2091,6 +2196,9 @@
      "proisstrict:set_updated_at": [
       "function|set_updated_at|function_attr:proisstrict"
      ],
+     "proisstrict:stripe_integrity_parse": [
+      "function|stripe_integrity_parse|function_attr:proisstrict"
+     ],
      "proisstrict:stripe_webhook_receive": [
       "function|stripe_webhook_receive|function_attr:proisstrict"
      ],
@@ -2166,6 +2274,12 @@
      "prosecdef:kyc_hmac_sha256": [
       "function|kyc_hmac_sha256|security"
      ],
+     "prosecdef:ledger_adjustment_post": [
+      "function|ledger_adjustment_post|security"
+     ],
+     "prosecdef:ledger_carry_forward": [
+      "function|ledger_carry_forward|security"
+     ],
      "prosecdef:ledger_creator_rate_set": [
       "function|ledger_creator_rate_set|security"
      ],
@@ -2175,17 +2289,26 @@
      "prosecdef:ledger_entries_append_only": [
       "function|ledger_entries_append_only|security"
      ],
+     "prosecdef:ledger_holdback_apply": [
+      "function|ledger_holdback_apply|security"
+     ],
      "prosecdef:ledger_post_donation": [
       "function|ledger_post_donation|security"
      ],
      "prosecdef:ledger_post_pending": [
       "function|ledger_post_pending|security"
      ],
+     "prosecdef:ledger_reversal_state": [
+      "function|ledger_reversal_state|security"
+     ],
      "prosecdef:ledger_rule_creator": [
       "function|ledger_rule_creator|security"
      ],
      "prosecdef:ledger_rule_tds": [
       "function|ledger_rule_tds|security"
+     ],
+     "prosecdef:ledger_settlement_record": [
+      "function|ledger_settlement_record|security"
      ],
      "prosecdef:order_lookup_delete_guard": [
       "function|order_lookup_delete_guard|security"
@@ -2267,6 +2390,9 @@
      ],
      "prosecdef:set_updated_at": [
       "function|set_updated_at|security"
+     ],
+     "prosecdef:stripe_integrity_parse": [
+      "function|stripe_integrity_parse|security"
      ],
      "prosecdef:stripe_webhook_receive": [
       "function|stripe_webhook_receive|security"
@@ -6304,6 +6430,36 @@
       "function|kyc_hmac_sha256|function_acl:kyc_hmac_sha256(p_key bytea, p_message bytea):hyperchat_stepup:EXECUTE",
       "function|kyc_hmac_sha256|function_acl:kyc_hmac_sha256(p_key bytea, p_message bytea):hyperchat_worker:EXECUTE"
      ],
+     "exec:ledger_adjustment_post": [
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):PUBLIC:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_app:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_auth:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_ledger:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_migrator:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_rates:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_readonly:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_stepup:EXECUTE",
+      "function|ledger_adjustment_post|function_acl:ledger_adjustment_post(p_streamer uuid, p_amount_minor bigint, p_reason text):hyperchat_worker:EXECUTE"
+     ],
+     "exec:ledger_carry_forward": [
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):PUBLIC:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_app:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_auth:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_ledger:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_migrator:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_rates:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_readonly:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_stepup:EXECUTE",
+      "function|ledger_carry_forward|function_acl:ledger_carry_forward(p_streamer uuid, p_shortfall_minor bigint):hyperchat_worker:EXECUTE"
+     ],
      "exec:ledger_creator_rate_set": [
       "function|ledger_creator_rate_set|function_acl:ledger_creator_rate_set(p_streamer uuid, p_fee_bp integer, p_effective_from timestamp with time zone, p_reason text, p_actor uuid):PUBLIC:EXECUTE",
       "function|ledger_creator_rate_set|function_acl:ledger_creator_rate_set(p_streamer uuid, p_fee_bp integer, p_effective_from timestamp with time zone, p_reason text, p_actor uuid):hyperchat_alertdelivery:EXECUTE",
@@ -6348,6 +6504,21 @@
       "function|ledger_entries_append_only|function_acl:ledger_entries_append_only():hyperchat_stepup:EXECUTE",
       "function|ledger_entries_append_only|function_acl:ledger_entries_append_only():hyperchat_worker:EXECUTE"
      ],
+     "exec:ledger_holdback_apply": [
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):PUBLIC:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_app:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_auth:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_ledger:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_migrator:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_rates:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_readonly:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_stepup:EXECUTE",
+      "function|ledger_holdback_apply|function_acl:ledger_holdback_apply(p_donation uuid, p_amount_minor bigint):hyperchat_worker:EXECUTE"
+     ],
      "exec:ledger_post_donation": [
       "function|ledger_post_donation|function_acl:ledger_post_donation(p_donation uuid):PUBLIC:EXECUTE",
       "function|ledger_post_donation|function_acl:ledger_post_donation(p_donation uuid):hyperchat_alertdelivery:EXECUTE",
@@ -6375,6 +6546,21 @@
       "function|ledger_post_pending|function_acl:ledger_post_pending(p_max integer):hyperchat_readonly:EXECUTE",
       "function|ledger_post_pending|function_acl:ledger_post_pending(p_max integer):hyperchat_stepup:EXECUTE",
       "function|ledger_post_pending|function_acl:ledger_post_pending(p_max integer):hyperchat_worker:EXECUTE"
+     ],
+     "exec:ledger_reversal_state": [
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):PUBLIC:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_app:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_auth:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_ledger:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_migrator:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_rates:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_readonly:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_stepup:EXECUTE",
+      "function|ledger_reversal_state|function_acl:ledger_reversal_state(p_donation uuid):hyperchat_worker:EXECUTE"
      ],
      "exec:ledger_rule_creator": [
       "function|ledger_rule_creator|function_acl:ledger_rule_creator(p_gross_minor bigint, p_fee_bp integer, p_tds_bp integer):PUBLIC:EXECUTE",
@@ -6405,6 +6591,21 @@
       "function|ledger_rule_tds|function_acl:ledger_rule_tds(p_gross_minor bigint, p_tds_bp integer):hyperchat_readonly:EXECUTE",
       "function|ledger_rule_tds|function_acl:ledger_rule_tds(p_gross_minor bigint, p_tds_bp integer):hyperchat_stepup:EXECUTE",
       "function|ledger_rule_tds|function_acl:ledger_rule_tds(p_gross_minor bigint, p_tds_bp integer):hyperchat_worker:EXECUTE"
+     ],
+     "exec:ledger_settlement_record": [
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):PUBLIC:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_app:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_auth:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_ledger:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_migrator:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_rates:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_readonly:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_stepup:EXECUTE",
+      "function|ledger_settlement_record|function_acl:ledger_settlement_record(p_donation uuid, p_settlement_ref text):hyperchat_worker:EXECUTE"
      ],
      "exec:order_lookup_delete_guard": [
       "function|order_lookup_delete_guard|function_acl:order_lookup_delete_guard():PUBLIC:EXECUTE",
@@ -6796,6 +6997,21 @@
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_readonly:EXECUTE",
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_stepup:EXECUTE"
      ],
+     "exec:stripe_integrity_parse": [
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):PUBLIC:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_alertdelivery:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_app:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_auth:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_ledger:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_lifecycle:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_migrator:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_paymonitor:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_payrecovery:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_rates:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_readonly:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_stepup:EXECUTE",
+      "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_worker:EXECUTE"
+     ],
      "exec:stripe_webhook_receive": [
       "function|stripe_webhook_receive|function_acl:stripe_webhook_receive(p_raw bytea, p_header text, p_received_at timestamp with time zone, p_moderation jsonb):PUBLIC:EXECUTE",
       "function|stripe_webhook_receive|function_acl:stripe_webhook_receive(p_raw bytea, p_header text, p_received_at timestamp with time zone, p_moderation jsonb):hyperchat_alertdelivery:EXECUTE",
@@ -7089,6 +7305,12 @@
      "proisstrict:kyc_hmac_sha256": [
       "function|kyc_hmac_sha256|function_attr:proisstrict"
      ],
+     "proisstrict:ledger_adjustment_post": [
+      "function|ledger_adjustment_post|function_attr:proisstrict"
+     ],
+     "proisstrict:ledger_carry_forward": [
+      "function|ledger_carry_forward|function_attr:proisstrict"
+     ],
      "proisstrict:ledger_creator_rate_set": [
       "function|ledger_creator_rate_set|function_attr:proisstrict"
      ],
@@ -7098,17 +7320,26 @@
      "proisstrict:ledger_entries_append_only": [
       "function|ledger_entries_append_only|function_attr:proisstrict"
      ],
+     "proisstrict:ledger_holdback_apply": [
+      "function|ledger_holdback_apply|function_attr:proisstrict"
+     ],
      "proisstrict:ledger_post_donation": [
       "function|ledger_post_donation|function_attr:proisstrict"
      ],
      "proisstrict:ledger_post_pending": [
       "function|ledger_post_pending|function_attr:proisstrict"
      ],
+     "proisstrict:ledger_reversal_state": [
+      "function|ledger_reversal_state|function_attr:proisstrict"
+     ],
      "proisstrict:ledger_rule_creator": [
       "function|ledger_rule_creator|function_attr:proisstrict"
      ],
      "proisstrict:ledger_rule_tds": [
       "function|ledger_rule_tds|function_attr:proisstrict"
+     ],
+     "proisstrict:ledger_settlement_record": [
+      "function|ledger_settlement_record|function_attr:proisstrict"
      ],
      "proisstrict:order_lookup_delete_guard": [
       "function|order_lookup_delete_guard|function_attr:proisstrict"
@@ -7191,6 +7422,9 @@
      "proisstrict:set_updated_at": [
       "function|set_updated_at|function_attr:proisstrict"
      ],
+     "proisstrict:stripe_integrity_parse": [
+      "function|stripe_integrity_parse|function_attr:proisstrict"
+     ],
      "proisstrict:stripe_webhook_receive": [
       "function|stripe_webhook_receive|function_attr:proisstrict"
      ],
@@ -7266,6 +7500,12 @@
      "prosecdef:kyc_hmac_sha256": [
       "function|kyc_hmac_sha256|security"
      ],
+     "prosecdef:ledger_adjustment_post": [
+      "function|ledger_adjustment_post|security"
+     ],
+     "prosecdef:ledger_carry_forward": [
+      "function|ledger_carry_forward|security"
+     ],
      "prosecdef:ledger_creator_rate_set": [
       "function|ledger_creator_rate_set|security"
      ],
@@ -7275,17 +7515,26 @@
      "prosecdef:ledger_entries_append_only": [
       "function|ledger_entries_append_only|security"
      ],
+     "prosecdef:ledger_holdback_apply": [
+      "function|ledger_holdback_apply|security"
+     ],
      "prosecdef:ledger_post_donation": [
       "function|ledger_post_donation|security"
      ],
      "prosecdef:ledger_post_pending": [
       "function|ledger_post_pending|security"
      ],
+     "prosecdef:ledger_reversal_state": [
+      "function|ledger_reversal_state|security"
+     ],
      "prosecdef:ledger_rule_creator": [
       "function|ledger_rule_creator|security"
      ],
      "prosecdef:ledger_rule_tds": [
       "function|ledger_rule_tds|security"
+     ],
+     "prosecdef:ledger_settlement_record": [
+      "function|ledger_settlement_record|security"
      ],
      "prosecdef:order_lookup_delete_guard": [
       "function|order_lookup_delete_guard|security"
@@ -7367,6 +7616,9 @@
      ],
      "prosecdef:set_updated_at": [
       "function|set_updated_at|security"
+     ],
+     "prosecdef:stripe_integrity_parse": [
+      "function|stripe_integrity_parse|security"
      ],
      "prosecdef:stripe_webhook_receive": [
       "function|stripe_webhook_receive|security"
@@ -10207,10 +10459,10 @@
   }
  },
  "heads": {
-  "0073": "a65620dafc86be42d05debafa336730f22a613cb5ece82d44409eef8d7e3031d"
+  "0073": "a3933a4ed92451f1da103991f50fd088e46d8ae49db54cec918000bd30278e05"
  },
  "snapshots": {
-  "a65620dafc86be42d05debafa336730f22a613cb5ece82d44409eef8d7e3031d": {
+  "a3933a4ed92451f1da103991f50fd088e46d8ae49db54cec918000bd30278e05": {
    "column_acl": [
     [
      "donations",
@@ -10517,19 +10769,24 @@
     ],
     "jobs_state_guard": [],
     "kyc_hmac_sha256": [],
+    "ledger_adjustment_post": [],
+    "ledger_carry_forward": [],
     "ledger_creator_rate_set": [
      "hyperchat_app"
     ],
     "ledger_creator_rates_guard": [],
     "ledger_entries_append_only": [],
+    "ledger_holdback_apply": [],
     "ledger_post_donation": [
      "hyperchat_ledger"
     ],
     "ledger_post_pending": [
      "hyperchat_ledger"
     ],
+    "ledger_reversal_state": [],
     "ledger_rule_creator": [],
     "ledger_rule_tds": [],
+    "ledger_settlement_record": [],
     "order_lookup_delete_guard": [],
     "order_lookup_insert_guard": [],
     "payment_accounting_ack_guard": [],
@@ -10583,6 +10840,7 @@
      "hyperchat_app",
      "hyperchat_worker"
     ],
+    "stripe_integrity_parse": [],
     "stripe_webhook_receive": [
      "hyperchat_app"
     ],
@@ -10781,6 +11039,26 @@
      "returns": "bytea",
      "strict": true
     },
+    "ledger_adjustment_post": {
+     "args": "p_streamer uuid, p_amount_minor bigint, p_reason text",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "void",
+     "strict": false
+    },
+    "ledger_carry_forward": {
+     "args": "p_streamer uuid, p_shortfall_minor bigint",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "void",
+     "strict": false
+    },
     "ledger_creator_rate_set": {
      "args": "p_streamer uuid, p_fee_bp integer, p_effective_from timestamp with time zone, p_reason text, p_actor uuid",
      "lanname": "plpgsql",
@@ -10811,6 +11089,16 @@
      "returns": "trigger",
      "strict": false
     },
+    "ledger_holdback_apply": {
+     "args": "p_donation uuid, p_amount_minor bigint",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "void",
+     "strict": false
+    },
     "ledger_post_donation": {
      "args": "p_donation uuid",
      "lanname": "plpgsql",
@@ -10831,6 +11119,16 @@
      "returns": "jsonb",
      "strict": false
     },
+    "ledger_reversal_state": {
+     "args": "p_donation uuid",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "record",
+     "strict": false
+    },
     "ledger_rule_creator": {
      "args": "p_gross_minor bigint, p_fee_bp integer, p_tds_bp integer",
      "lanname": "plpgsql",
@@ -10849,6 +11147,16 @@
      ],
      "provolatile": "i",
      "returns": "bigint",
+     "strict": false
+    },
+    "ledger_settlement_record": {
+     "args": "p_donation uuid, p_settlement_ref text",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "void",
      "strict": false
     },
     "order_lookup_delete_guard": {
@@ -11122,6 +11430,16 @@
      "returns": "trigger",
      "strict": false
     },
+    "stripe_integrity_parse": {
+     "args": "p_raw bytea",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "i",
+     "returns": "jsonb",
+     "strict": false
+    },
     "stripe_webhook_receive": {
      "args": "p_raw bytea, p_header text, p_received_at timestamp with time zone, p_moderation jsonb",
      "lanname": "plpgsql",
@@ -11232,10 +11550,10 @@
     "system_alerts"
    ],
    "pins": {
-    "agency_commission_post": "20a612873caa16c870752bfc97f007a4",
+    "agency_commission_post": "a23d63a524eec4b1a8ff75a83956d4a3",
     "agency_commission_post_pending": "9595d4f6b87bd45c0abb176f6398bfbb",
     "donation_accounting_apply": "5193c012c6ae5531d75200b5b60e8f2f",
-    "donation_accounting_core": "b1ff631bb77a2cae673d937fc706529f",
+    "donation_accounting_core": "344c080272fd6ffda754413dcfc4579a",
     "donation_audio_replay": "e81609626e8ff018d956da48b93bcd9c",
     "donation_credit_events_guard": "2e3114a00f2445b0d6fabab4c54ceac3",
     "donations_audio_guard": "4c2ce484129530171b6021d430528cd3",
@@ -11250,13 +11568,18 @@
     "jobs_purge": "85abf547af619f5ba004d2ab58614b5b",
     "jobs_state_guard": "47aa96a979db69720d9f3041d500c0c2",
     "kyc_hmac_sha256": "be6c39a3c9dd01b6c8f9102b080820e5",
+    "ledger_adjustment_post": "ea7b8b5ee30e534778e0bbb64736aa3a",
+    "ledger_carry_forward": "f0660f00735cbe371e692b8f8f05ca1d",
     "ledger_creator_rate_set": "576aca92204b880a68fdd8b735b09220",
     "ledger_creator_rates_guard": "68e43dcb41c021cd96135e58a13d28b6",
     "ledger_entries_append_only": "505d4775cc4212b3465dada2ac70fd95",
+    "ledger_holdback_apply": "cdafa8b677f907cace378198a1e29081",
     "ledger_post_donation": "7d3f69c50d816b3474b437ee40b401c2",
     "ledger_post_pending": "8382afe4f18c77b0117367cba5bc7e97",
+    "ledger_reversal_state": "3060bfb773e93a2eaf68464675db55db",
     "ledger_rule_creator": "2e09af70a589cdaa7562087d7bb7c967",
     "ledger_rule_tds": "b7ea05db87380f52bba8ff1e75cd1b05",
+    "ledger_settlement_record": "90bc8ab452def5d3135b7df7c83a6948",
     "order_lookup_delete_guard": "b1b46b0801d4ec1759dec52e48e31086",
     "order_lookup_insert_guard": "0375b55a8d2b3b7e1d97193e06ec78d6",
     "payment_accounting_ack_guard": "68d17111c7148d8235b990dc8cfad4fc",
@@ -11266,7 +11589,7 @@
     "payment_accounting_lock_state": "f05a3d53a49cf64e2431680683308318",
     "payment_accounting_open_run": "085e5844b4da9a2a719d1e1a5b553cbe",
     "payment_accounting_reconcile": "e4bb1de5c6e0e4a85c81e7ac68cc81b4",
-    "payment_accounting_revert": "0b16c1eff5dda4450c1b979277241833",
+    "payment_accounting_revert": "3ba0ab91f3b912b742a1fc88ec0d6b5a",
     "payment_accounting_scope_covers": "5a76bcd9e3fa99a913a78e5c0c3683eb",
     "payment_accounting_set_state": "168bbcbe25cb0a5fcc6f15bfd720dde1",
     "payment_accounting_state_guard": "d248d1851c140236c3035244075d191f",
@@ -11284,7 +11607,8 @@
     "realtime_outbox_purge": "e622a8adc91405976fad7b518ffc729d",
     "realtime_outbox_state_guard": "f38605d7a38bcde8e7d52d12886a8813",
     "set_updated_at": "a09aad262b073272ea783771aa8e40de",
-    "stripe_webhook_receive": "f77ca654632a5bb59546123ccc5a9193",
+    "stripe_integrity_parse": "b99b9e73e317ef8babf1c9cd7eaf63ae",
+    "stripe_webhook_receive": "f31ffb7308f58bf26cffe9cc1c652bfc",
     "stripe_webhook_secrets_audit": "8289418c64224b89761f6d464290a431",
     "stripe_webhook_signer": "7f07c71ef76ceb9c6bd8d45581750467",
     "system_alert_claim": "15acd646c27410ff8518f48c4c718de4",
@@ -14009,5 +14333,5 @@
    }
   }
  },
- "verifier_version": "6a-2.16"
+ "verifier_version": "6a-3.0"
 }

@@ -25,13 +25,19 @@ Rules (design: PAY-15 accounting plan sections 14.4 and 15, decisions PAY15-D2 t
     donation currency outside the supported eight), H-NO-DEDUCTION (a lost dispute without a deducted amount),
     H-OVER-REFUND (R or L above the captured amount). With several, the first in that order is reported.
 The evaluation depends only on the set of current rows: their order and exact repeats change nothing.
+
+Stripe (Stripe reversals stage A; owner 2026-12-02, narrowed 2026-12-04): a donation whose completing payment is a
+Stripe PaymentIntent (pi_..., set only by public.stripe_webhook_receive) takes Stripe's reference formats, and any
+`conflicting` current row of its own (refund or dispute) is H-CONFLICT. It is refunds-only: a current lost dispute is
+H-DISPUTE-MODE in either dispute mode (evaluate_in_mode), never applied, until the owner decides the Stripe dispute
+rule (OD-1 / OD-L5 / OD-11). donation_accounting_core enforces the same rule independently.
 """
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
-from app.payments import integrity, rules
+from app.payments import integrity, rules, stripe_integrity
 from app.public import pricing
 
 HOLDS = ("H-CONFLICT", "H-CURRENCY", "H-NO-DEDUCTION", "H-OVER-REFUND")  # reporting priority
@@ -46,6 +52,11 @@ class Evaluation:
 
 
 CLEAR_NOTHING = Evaluation(0, None, frozenset())
+
+
+def stripe_payment(payment_id) -> bool:
+    """The completing payment is a Stripe PaymentIntent (donation_accounting_core's `d.provider_payment_id ~ '^pi_'`)."""
+    return isinstance(payment_id, str) and payment_id.startswith("pi_")
 
 
 def captured_paise(donation: Mapping) -> int:
@@ -80,6 +91,7 @@ def evaluate(donation: Mapping, evidence: Iterable[Mapping]) -> Evaluation:
 
     holds, flags = set(), set()
     payment = donation.get("provider_payment_id")
+    stripe = stripe_payment(payment)
     by_ref: dict[tuple, Mapping] = {}
     for row in rows:
         if payment is None or not _same(row.get("donation_id"), donation.get("id")):
@@ -90,10 +102,13 @@ def evaluate(donation: Mapping, evidence: Iterable[Mapping]) -> Evaluation:
                 holds.add("H-CONFLICT")  # claims the completing payment but names another one
             continue  # another payment of the order (e.g. a duplicate capture): never this donation's money
         kind, ref = row.get("kind"), row.get("provider_ref")
-        pattern = integrity._REF.get(kind) if isinstance(kind, str) else None
+        formats = stripe_integrity._REF if stripe else integrity._REF
+        pattern = formats.get(kind) if isinstance(kind, str) else None
         if pattern is None or not isinstance(ref, str) or not pattern.match(ref):
             holds.add("H-CONFLICT")  # unknown kind, or a missing / empty / wrong-kind reference
             continue
+        if stripe and row.get("conflicting"):
+            holds.add("H-CONFLICT")  # an unknown Stripe status, or top-ranked snapshots that disagree
         key, seen = (kind, ref), by_ref.get((kind, ref))
         if seen is not None and tuple(sorted(seen.items())) != tuple(sorted(row.items())):
             holds.add("H-CONFLICT")  # two different "current" states for one dispute / refund
@@ -163,7 +178,9 @@ def evaluate_in_mode(donation: Mapping, evidence: Iterable[Mapping], mode: str) 
     enforces the same rule independently."""
     rows = list(evidence)
     result = evaluate(donation, rows)
-    if mode == "hold" and result.hold is None and has_lost_dispute(donation, rows):
+    # a Stripe donation is refunds-only in either mode (owner narrowing 2026-12-04; the core enforces it too)
+    refunds_only = mode == "hold" or stripe_payment(donation.get("provider_payment_id"))
+    if refunds_only and result.hold is None and has_lost_dispute(donation, rows):
         return Evaluation(None, DISPUTE_MODE_HOLD, result.flags)
     return result
 

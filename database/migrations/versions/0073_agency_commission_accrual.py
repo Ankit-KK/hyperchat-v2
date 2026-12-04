@@ -1,8 +1,8 @@
 """Partner Program: agency commission accrual, shadow and fail-closed (register item "Commission accounting", coordinator
 go 2026-12-04). Accrues; never invoices, pays or records a payment.
 
-Revision ID: 0073  (provisional; the final number is set at PR time, after 0068-0071 land)
-Revises: 0070 (termination: agency_commission_rate_at ends at the termination time)
+Revision ID: 0073  (provisional; the final number is set at PR time)
+Revises: 0072 (the shared ledger L2 seams: ledger_reversal_state; 0070 termination ends agency_commission_rate_at)
 
 Per donation, once the shared ledger (0067) has recognized it:
 * the rate: agency_commission_rate_at(affiliation, the donation's checkout time) of the creator's one affiliation
@@ -15,7 +15,7 @@ Per donation, once the shared ledger (0067) has recognized it:
   donation's platform_allocation (rate = fee with a .5 fraction would otherwise exceed the platform share by 1).
 * the posting: one ledger_entries row agency_commission_accrued / commission, source_version 0, agreement_id = the
   affiliation, rate_bp = applied_bp, under the poster's own advisory lock key (one poster per donation at a time).
-  A sibling definer, NOT a replacement of the pinned 0067 posters (the ledger lane replaces those in 0072).
+  A sibling definer, NOT a replacement of the pinned 0067 posters.
 * agency_commission_accruals (append-only for every role): the partner-side record of the same accrual, with
   state 'accrued' or 'on_hold' judged at posting time (OD-P4 open): on hold while the agency is not active (suspended
   or closed) or the affiliation is not active (no affiliation is active until G7, the identity check, exists: every
@@ -32,7 +32,8 @@ Writes nothing (and says why) for: a donation PAY-15 holds ('held', as the ledge
 reversal the ledger has not mirrored yet ('reversal_pending': never run ahead of the ledger; it resolves on the next
 call once the ledger posts); a creator with more than one affiliation carrying a rate (unreachable today:
 user_signups.streamer_id and agency_affiliations.signup_id are both UNIQUE; kept fail-closed); a donation not yet
-recognized by the ledger. When 0072 (#257) lands, the reversal and platform reads switch to ledger_reversal_state.
+recognized by the ledger. Gross, platform and their reversals are read through the ledger's seam
+ledger_reversal_state (0072, under the same lock); only the commission's own reversal rows are read directly.
 
 Downgrade refuses (changing nothing) while any accrual or commission entry exists.
 """
@@ -43,7 +44,7 @@ import pathlib
 from alembic import op
 
 revision = "0073"
-down_revision = "0070"  # TODO(coordinator): "0072" (the ledger reversal postings) once it exists
+down_revision = "0072"
 branch_labels = None
 depends_on = None
 
@@ -117,12 +118,14 @@ POST_SQL = f"""
         IF NOT FOUND THEN
             RETURN 'absent';
         END IF;
-        -- the ledger's recognition and its cumulative reversal state (gross and platform, minor and INR)
+        -- the ledger's recognition (who, the snapshotted fee) and, through its own seam ledger_reversal_state (0072),
+        -- gross, platform and their cumulative reversals (minor and INR) with the newest reversal step (NULL: none)
         SELECT l.streamer_id, l.currency, l.provider, l.account, l.provider_payment_id, l.exchange_rate_id,
-               l.exchange_rate_inr, l.fee_bp, l.amount_minor AS g, l.amount_inr_paise AS gi, p.amount_minor AS p,
-               p.amount_inr_paise AS pi
-            INTO s FROM public.ledger_entries l
-            JOIN public.ledger_entries p ON p.donation_id = l.donation_id AND p.entry_kind = 'platform_allocation'
+               l.exchange_rate_inr, l.fee_bp, t.o_gross_minor AS g, t.o_gross_inr_paise AS gi, t.o_platform_minor AS p,
+               t.o_platform_inr_paise AS pi, NULLIF(t.o_source_version, 0) AS v, t.o_reversed_minor AS rg,
+               t.o_reversed_inr_paise AS rgi, t.o_platform_reversed_minor AS rp,
+               t.o_platform_reversed_inr_paise AS rpi
+            INTO s FROM public.ledger_entries l CROSS JOIN public.ledger_reversal_state(p_donation) t
             WHERE l.donation_id = p_donation AND l.entry_kind = 'gross_recognized';
         IF NOT FOUND THEN
             RETURN 'not_recognized';  -- the ledger recognizes first (ledger_post_donation)
@@ -130,17 +133,13 @@ POST_SQL = f"""
         IF d.hold IS NOT NULL THEN
             RETURN 'held';  -- frozen while PAY-15 holds it, as the ledger's poster
         END IF;
-        SELECT max(l.source_version) FILTER (WHERE l.component = 'gross') AS v,
-               COALESCE(sum(l.amount_minor) FILTER (WHERE l.component = 'gross'), 0)::bigint AS rg,
-               COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = 'gross'), 0)::bigint AS rgi,
-               COALESCE(sum(l.amount_minor) FILTER (WHERE l.component = 'platform'), 0)::bigint AS rp,
-               COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = 'platform'), 0)::bigint AS rpi,
-               max(l.source_version) FILTER (WHERE l.component = 'commission') AS kv,
+        -- the commission's own reversal steps (the seam never reads commission rows)
+        SELECT max(l.source_version) FILTER (WHERE l.component = 'commission') AS kv,
                COALESCE(sum(l.amount_minor) FILTER (WHERE l.component = 'commission'), 0)::bigint AS rk,
                COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = 'commission'), 0)::bigint AS rki
             INTO r FROM public.ledger_entries l
             WHERE l.donation_id = p_donation AND l.entry_kind = 'component_reversal';
-        IF LEAST(GREATEST(COALESCE(d.reversed_after_paise, 0), 0), s.g) <> r.rg THEN
+        IF LEAST(GREATEST(COALESCE(d.reversed_after_paise, 0), 0), s.g) <> s.rg THEN
             RETURN 'reversal_pending';  -- PAY-15 moved and the ledger has not mirrored it yet: never run ahead of it
         END IF;
 
@@ -190,11 +189,11 @@ POST_SQL = f"""
 
         -- commission reversal: one step per ledger reversal step (its source_version), exactly once; the cumulative
         -- target replays the accrual rule on what remains, min(rule(gross left, bp), platform left), minor and INR
-        IF r.v IS NULL OR r.v IS NOT DISTINCT FROM r.kv THEN
+        IF s.v IS NULL OR s.v IS NOT DISTINCT FROM r.kv THEN
             RETURN v_out;
         END IF;
-        v_tk := c.k - LEAST(public.ledger_rule_tds(s.g - r.rg, c.bp), s.p - r.rp);
-        v_tki := c.ki - LEAST(public.ledger_rule_tds(s.gi - r.rgi, c.bp), s.pi - r.rpi);
+        v_tk := c.k - LEAST(public.ledger_rule_tds(s.g - s.rg, c.bp), s.p - s.rp);
+        v_tki := c.ki - LEAST(public.ledger_rule_tds(s.gi - s.rgi, c.bp), s.pi - s.rpi);
         IF v_digest IS NULL THEN
             SELECT md5(string_agg(p.prosrc, '|' ORDER BY p.proname)) INTO v_digest FROM pg_catalog.pg_proc p
                 WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('ledger_rule_creator', 'ledger_rule_tds');
@@ -204,7 +203,7 @@ POST_SQL = f"""
                 source_version, reversed_target_minor, agreement_id, rate_bp, rule_digest)
             VALUES (p_donation, s.streamer_id, 'component_reversal', 'commission', s.currency, v_tk - r.rk,
                     v_tki - r.rki, s.provider, s.account, s.provider_payment_id, s.exchange_rate_id, s.exchange_rate_inr,
-                    r.v, r.rg, c.affiliation_id, c.bp, v_digest);  -- a zero step too: the watermark is the version
+                    s.v, s.rg, c.affiliation_id, c.bp, v_digest);  -- a zero step too: the watermark is the version
         RETURN CASE v_out WHEN 'unchanged' THEN 'reversed' ELSE v_out || '_reversed' END;
     END $$
 """

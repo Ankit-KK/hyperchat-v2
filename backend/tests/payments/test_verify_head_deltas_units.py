@@ -41,7 +41,7 @@ def found(cat, head, version=170000, admins=frozenset()) -> list:
 # ── item 1: the snapshot ──────────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_snapshot_was_generated_before_6a_2_11_and_covers_heads_0034_to_0051():
-    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-2.16"
+    assert FIXTURE["verifier_version"] == "6a-2.10" and verify.VERIFIER_VERSION == "6a-3.0"
     assert list(FIXTURE["heads"]) == SNAPSHOT_HEADS == list(FIXTURE["behaviour_heads"])
     assert set(FIXTURE["heads"]) <= set(verify.EXPECTED_HEADS)  # a later head is simply not covered
 
@@ -460,6 +460,31 @@ def test_0069_re_pins_only_the_monitor_alert():
     assert snap["pins"][n] == d["pins"][n] != before["pins"][n]
     assert {**snap, "pins": {**snap["pins"], n: before["pins"][n]}} == before  # nothing else moved
     assert found(at("0069"), "0069") == []
+FIXTURE_0071 = json.loads((Path(__file__).with_name("verify_head_snapshot_0071.json")).read_text(encoding="utf-8"))
+
+
+def test_0071_adds_the_stripe_parser_and_re_pins_receive_core_and_revert_only():
+    """Head 0071 (Stripe reversals stage A): the new IMMUTABLE stripe_integrity_parse (EXECUTE
+    nobody, not a definer); stripe_webhook_receive, donation_accounting_core and payment_accounting_revert re-pinned
+    with their signatures, settings and ACLs unchanged. Every other expectation is the previous head's exactly."""
+    snap = snapshot.canonical(after_fields("0071"))
+    assert list(FIXTURE_0071["heads"]) == ["0071"] and snapshot.digest(snap) == FIXTURE_0071["heads"]["0071"]
+    assert snap == FIXTURE_0071["snapshots"][FIXTURE_0071["heads"]["0071"]]
+    assert snapshot.behaviour(i10_problems, snap, "0071") == FIXTURE_0071["behaviours"][
+        FIXTURE_0071["behaviour_heads"]["0071"]]
+    prev = verify.EXPECTED_HEADS[verify.EXPECTED_HEADS.index("0071") - 1]
+    before, d = snapshot.canonical(after_fields(prev)), verify.HEAD_DELTAS["0071"]
+    new, repinned = "stripe_integrity_parse", {"stripe_webhook_receive", "donation_accounting_core",
+                                               "payment_accounting_revert"}
+    assert set(d["functions"]) == {new} and set(d["pins"]) == {new} | repinned
+    assert d["fn_acls"] == {new: frozenset()} and not d["definers"] and d["table_acls"] == {}
+    assert new not in before["functions"] and snap["fn_acls"][new] == []
+    for n in repinned:
+        assert snap["pins"][n] == d["pins"][n] != before["pins"][n]
+        assert snap["functions"][n] == before["functions"][n] and snap["fn_acls"][n] == before["fn_acls"][n]
+    rest = {k: v for k, v in snap.items() if k not in ("functions", "pins", "fn_acls")}
+    assert rest == {k: v for k, v in before.items() if k not in ("functions", "pins", "fn_acls")}
+    assert found(at("0071"), "0071") == []
 
 
 @pytest.mark.parametrize("role", ("hyperchat_app", "hyperchat_worker"))
@@ -522,6 +547,35 @@ def test_the_ledger_head_adds_only_new_objects():
         assert {n: v for n, v in snap[k].items() if n not in LEDGER_FNS} == before[k], k
     assert {n: v for n, v in snap["roles"].items() if n != "hyperchat_ledger"} == before["roles"]
     assert found(at(LEDGER_HEAD), LEDGER_HEAD) == []
+
+
+REVERSALS_HEAD = "0072"  # shared ledger L2 (provisional number)
+FIXTURE_REVERSALS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REVERSALS_HEAD}.json")).read_text(
+    encoding="utf-8"))
+REVERSAL_FNS = ("ledger_reversal_state", "ledger_holdback_apply", "ledger_carry_forward", "ledger_adjustment_post",
+                "ledger_settlement_record")
+
+
+def test_the_ledger_reversals_head_adds_five_owner_only_functions_and_nothing_else():
+    """Shared ledger L2: five new functions, none a definer, none executable by any role; no trigger, relation, role or
+    grant, and every expectation of the head before it unchanged; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    previous = heads[heads.index(REVERSALS_HEAD) - 1]
+    snap = snapshot.canonical(after_fields(REVERSALS_HEAD))
+    assert list(FIXTURE_REVERSALS["heads"]) == [REVERSALS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REVERSALS["heads"][REVERSALS_HEAD]
+    assert snap == FIXTURE_REVERSALS["snapshots"][FIXTURE_REVERSALS["heads"][REVERSALS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REVERSALS_HEAD) == FIXTURE_REVERSALS["behaviours"][
+        FIXTURE_REVERSALS["behaviour_heads"][REVERSALS_HEAD]]
+    before = snapshot.canonical(after_fields(previous))
+    assert set(snap["functions"]) - set(before["functions"]) == set(REVERSAL_FNS)
+    assert {n: snap["pins"][n] for n in REVERSAL_FNS} == verify.HEAD_DELTAS[REVERSALS_HEAD]["pins"]
+    assert {n: snap["fn_acls"][n] for n in REVERSAL_FNS} == {n: [] for n in REVERSAL_FNS}
+    rest = {k: v for k, v in snap.items() if k not in ("functions", "pins", "fn_acls")}
+    assert rest == {k: v for k, v in before.items() if k in rest}  # definers, triggers, relations, roles: unchanged
+    for k in ("functions", "pins", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in REVERSAL_FNS} == before[k], k
+    assert found(at(REVERSALS_HEAD), REVERSALS_HEAD) == []
 
 
 # ── fixture heads ─────────────────────────────────────────────────────────────────────────────────────────────────
