@@ -105,3 +105,25 @@ Audio URLs in these responses are identifiers, not playable links (docs/media-ac
 anonymous `POST /api/v1/public/streamers/{slug}/sounds/play` (only what checkout would sell), signed-in
 `POST /api/v1/dashboard/streamers/{streamer}/soundboard/play`; body `{"sound_url": "<identifier>"}`, answer
 `{"url": "<signed, 120 s>", "expires_in": 120}`.
+
+## Unreferenced soundboard objects (owner 2026-12-05)
+The daily `python -m app.cli cleanup` looks at `soundboards/` after the donor uploads. An object is eligible when its
+key is `soundboards/<slug>/<uuid>.<ext>`, it is older than 24 hours, and no creator slot, platform slot (by key or URL),
+creator logo or background, or donation (`hypersound_url`) names it. That covers never-confirmed uploads, re-uploads within a ticket's lifetime,
+failed discards and overrides cleared by "restore defaults". The 24 hours are the object's age, not the time
+since it stopped being referenced: an old override cleared today can be deleted by the next run. Delete, swap and
+replace in the dashboard also keep a file that a donation names.
+
+* **Report only by default.** Deletion needs both `HYPERCHAT_MEDIA_CLEANUP_HOLD=false` and
+  `HYPERCHAT_SOUNDBOARD_CLEANUP_DELETE_BUCKET` set to exactly `HYPERCHAT_R2_BUCKET`.
+* **One reference rule** (`app.soundboard.repository.REFERENCED_KEYS`) serves this sweep and the dashboard's
+  delete / swap / replace: a new way of buying a sound is covered by recording its URL in `donations.hypersound_url`.
+* **Blocked** (`blocked 1`, nothing deleted, exit 1 when deletion is enabled): a slot references an object of this
+  bucket that the listing lacks (`referenced_missing`), or no slot references this bucket at all (wrong, restored or
+  not-yet-loaded database). A bucket where every sound was removed therefore stays blocked.
+* References are matched by object key whatever the host, so rows written under an older or foreign base still
+  protect their file. The blocked check counts slot URLs under the current media base only.
+* These checks are no substitute for the isolation gate; `HYPERCHAT_MEDIA_CLEANUP_HOLD` stays on during a migration,
+  restore or preload.
+
+Enabling deletion follows the deployment gates in `deploy/README.md`.

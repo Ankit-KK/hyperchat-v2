@@ -60,7 +60,7 @@ from app.auth.passwords import hash_password, validate_new_password
 from app.core.config import Settings
 from app.core.logging import configure_logging
 from app.jobs.queue import enqueue
-from app.maintenance import legacy_tts_audio, run_cleanup
+from app.maintenance import legacy_tts_audio, run_cleanup, upload_usage
 from app.payments.accounts import AccountHealth, PaymentAccounts, health_report
 from app.payments import integrity, reconcile
 from app.payments.razorpay import RazorpayClient
@@ -318,6 +318,7 @@ def main(argv: list[str] | None = None) -> int:
     boot.add_argument("--password-stdin", action="store_true", help="read the password from stdin (no prompt)")
     clean = sub.add_parser("cleanup", help="delete expired sessions, tokens, nonces and rate-limit windows")
     clean.add_argument("--dry-run", action="store_true", help="only count what would be deleted")
+    sub.add_parser("upload-usage", help="current donor upload quota usage per creator (read-only)")
     audio = sub.add_parser("enqueue-donation-audio", help="queue the audio job of one donation (manual cases)")
     audio.add_argument("donation_id")
     tg = sub.add_parser("bots-set-telegram-webhook", help="register this environment's Telegram bot webhook")
@@ -358,6 +359,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.command == "cleanup":
         return asyncio.run(run_cleanup(settings, connection_factory(settings), dry_run=args.dry_run))
+    if args.command == "upload-usage":
+        return asyncio.run(upload_usage(settings, connection_factory(settings)))
     if args.command == "payment-reconcile":
         return asyncio.run(payment_reconcile(settings, args))
     if args.command == "payment-integrity-report":

@@ -274,7 +274,9 @@ def test_production_env_template_values():
         "HYPERCHAT_EMAIL_FROM": "HyperChat <no-reply@hyperchat.space>",
         # the worker (hyperchat-prod-worker.service): every integration explicitly off until approved
         "HYPERCHAT_WORKER_CONCURRENCY": "2", "HYPERCHAT_AUDIO_PROVIDERS_ENABLED": "false",
-        "HYPERCHAT_REALTIME_ENABLED": "false", "HYPERCHAT_BOTS_ENABLED": "false"}
+        "HYPERCHAT_REALTIME_ENABLED": "false", "HYPERCHAT_BOTS_ENABLED": "false",
+        # media deletion stays held until the gates in deploy/README.md pass
+        "HYPERCHAT_MEDIA_CLEANUP_HOLD": "true"}
 
 
 def test_production_env_template_passes_the_production_guards(monkeypatch):
@@ -289,6 +291,7 @@ def test_production_env_template_passes_the_production_guards(monkeypatch):
     # the worker's integrations: all off, nothing configured, until set on the server with approval
     assert s.worker_concurrency == 2 and s.audio_providers_enabled is False and s.realtime_enabled is False
     assert s.bots_enabled is False and not s.telegram_configured and not s.discord_configured
+    assert s.media_cleanup_hold is True and s.soundboard_cleanup_delete_bucket == ""
     assert s.audio_provider_names() == [] and not s.pusher_groups_configured
     assert s.r2_public_base is None and s.tts_moderation_hash_key is None
     assert s.db_user == "hyperchat_app"  # the worker's role: the API's DML-only role, never migrator / owner / stepup

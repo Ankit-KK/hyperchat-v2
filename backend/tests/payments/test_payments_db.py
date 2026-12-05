@@ -9,6 +9,7 @@ real concurrency (webhook vs confirm, duplicate deliveries) and log safety."""
 import asyncio
 import hashlib
 import secrets
+import time
 
 import httpx
 import psycopg
@@ -843,10 +844,10 @@ def test_status_tokens_on_real_rows(client):
 
 def upload(client, slug: str, kind: str) -> str:
     if kind == "voice":
-        key = f"voice-messages/{slug}_1800000000000_{HEX}.webm"
+        key = f"voice-messages/{slug}_{int(time.time() * 1000)}_{HEX}.webm"
         client.store.objects[key] = StoredObject(b"v", "audio/webm", "", {"duration-ms": "5000"})
     else:
-        key = f"donation-media/{slug}_1800000000000_{HEX}.png"
+        key = f"donation-media/{slug}_{int(time.time() * 1000)}_{HEX}.png"
         client.store.objects[key] = StoredObject(b"m", "image/png", "", {})
     return client.store.public_url(key)
 

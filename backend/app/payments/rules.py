@@ -199,6 +199,19 @@ def upload_key(url: str, public_base: str, slug: str, kind: str) -> str:
     return key
 
 
+# The cleanup deletes an unreferenced donor upload once it is 24 hours old (app.maintenance). Checkout stops naming one
+# an hour earlier, so a donation is never created for a file a running sweep may be deleting.
+UPLOAD_ATTACH_MAX_AGE_MS = 23 * 3600 * 1000
+_UPLOAD_TIME = re.compile(r"_([0-9]{13})_[0-9a-f]{32}\.[a-z]+\Z")
+
+
+def check_upload_age(key_or_url: str, now_ms: int, kind: str) -> None:
+    """400 when the upload's server-issued time is too old (or missing: fail closed)."""
+    m = _UPLOAD_TIME.search(key_or_url)
+    if m is None or now_ms - int(m.group(1)) > UPLOAD_ATTACH_MAX_AGE_MS:
+        raise bad_request("This upload has expired. Please upload the file again.", f"{kind}_expired")
+
+
 def media_type(key: str) -> str:
     """Server-side media type of an uploaded image (Phase 6 values): "gif" or "image"."""
     return "gif" if key.endswith(".gif") else "image"

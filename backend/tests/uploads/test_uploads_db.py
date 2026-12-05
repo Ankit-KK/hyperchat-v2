@@ -2,11 +2,16 @@
 tiers in a scratch database (see tests/integration.py). R2 is replaced by the in-memory store; the grant
 secret is a random TEST-ONLY value per test."""
 
+import asyncio
 import secrets
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from app.auth.repository import AuthRepository
+from app.cli import connection_factory
+from app.core.config import Settings
+from app.maintenance import upload_usage
 from app.storage.memory import InMemoryObjectStore
 from tests.integration import ORIGIN, db, make_streamer, requires_db, update_streamer
 from tests.uploads import webm_builder as b
@@ -69,7 +74,7 @@ def test_rate_limits_are_recorded_per_ip_and_action(client, uploads_env):
     with db() as conn:
         rows = conn.execute("SELECT ip_address, endpoint, request_count FROM public.rate_limits "
                             "WHERE endpoint LIKE 'upload:%%' ORDER BY endpoint").fetchall()
-    assert rows == [("ip:testclient", "upload:grant", 11)]
+    assert rows == [("ip:testclient", "upload:grant", 11), ("ip:testclient", "upload:voice:day", 10)]
 
 
 def test_inactive_creator_and_media_switch_come_from_the_database(client, uploads_env):
@@ -99,3 +104,36 @@ def test_voice_limit_follows_the_creators_tiers(client, uploads_env):
     assert (r.status_code, r.json()) == (422, {"error": "Voice message is too long. Maximum is 10 seconds."})
     r = upload(client, slug, "voice", b.recording(11), "audio/webm", grant(client, uploads_env, slug))
     assert r.status_code == 201
+
+
+def test_a_stored_upload_counts_daily_and_quota_windows_and_usage_reports_them(client, uploads_env, capsys):
+    sid = make_streamer("authtest-up-quota")
+    data = b.recording(5)
+    assert upload(client, "authtest-up-quota", "voice", data, "audio/webm",
+                  grant(client, uploads_env, "authtest-up-quota")).status_code == 201
+    with db() as conn:
+        rows = dict(conn.execute("SELECT endpoint || ' ' || ip_address, request_count FROM public.rate_limits "
+                                 "WHERE endpoint LIKE 'upload:%%'").fetchall())
+    assert rows["upload:voice:day ip:testclient"] == 1
+    assert rows[f"upload:creator:hour creator:{sid}"] == 1
+    assert rows[f"upload:creator:day-kib creator:{sid}"] == (len(data) + 1023) // 1024
+    assert rows["upload:all:hour global"] == 1
+    capsys.readouterr()
+    settings = Settings()
+    assert asyncio.run(upload_usage(settings, connection_factory(settings))) == 0
+    out = capsys.readouterr().out
+    assert "authtest-up-quota: 1" in out and "quota 120" in out and "over quota 0" in out
+
+
+def test_the_limiter_adds_amounts_and_restarts_an_old_window(env):
+    async def run() -> tuple:
+        repo = AuthRepository(connection_factory(Settings()))
+        first = await repo.count_rate_limit("creator:test", "upload:test", 3600, 700)
+        second = await repo.count_rate_limit("creator:test", "upload:test", 3600, 600)
+        with db() as conn:
+            conn.execute("UPDATE public.rate_limits SET window_start = now() - interval '2 hours' "
+                         "WHERE endpoint = 'upload:test'")
+        third = await repo.count_rate_limit("creator:test", "upload:test", 3600, 5)
+        return first, second, third, await repo.hit_rate_limit("creator:test", "upload:test", 6, 3600)
+
+    assert asyncio.run(run()) == (700, 1300, 5, True)

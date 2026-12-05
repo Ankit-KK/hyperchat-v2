@@ -17,7 +17,21 @@ Base: `https://api.quicktestspace.site` (development). All three routes are publ
 | POST | `/api/v1/public/streamers/{slug}/uploads/media` | 3 / min (`upload:media`) |
 | PUT | `/api/v1/streamers/{streamer}/images/{profile,background}` | creator images, not donor uploads: signed-in owner or linked account, 20 / creator / day (`upload:creator-image`). See [`creator-images.md`](creator-images.md) (limits 5 MB / 10 MB, owner decision Q8, replacing D-M2c's) |
 
+### Daily limits and quotas
+* **Per IP, enforced** (429 `upload_rate_limited`): 50 voice and 30 media requests a day
+  (`upload:voice:day`, `upload:media:day`), counted only when the per-minute limit let the request through. A refused
+  or invalid file still counts, as for the per-minute limit. Donors behind one mobile-carrier address share them.
+* **Per creator and global, report-only:** 120 uploads per creator per hour, 500 MB (MiB) per creator per day, 3,000
+  uploads per hour in total, counted after a file is stored. Going over writes one `upload_quota_exceeded` security
+  event per window; nothing is refused. `python -m app.cli upload-usage` shows the current windows (they are kept for
+  at most a day). These events are in the API log only: they raise no Discord alert (a new alert kind needs a
+  migration).
+* All five numbers are settings (`HYPERCHAT_UPLOAD_*`, `deploy/api.env.example`); a change needs an API restart.
+* Windows are fixed (not sliding).
+
 ## 1. Upload grant
+Order: Origin → configuration → per-minute limit → creator (and media switch) → daily limit → grant issued.
+
 Request body: `{"kind": "voice" | "media"}` (no other fields).
 Response 201: `{"grant": "<opaque string>", "expires_at": "2026-10-07T10:20:30.123Z"}`.
 
@@ -83,7 +97,14 @@ log lists the offending variable names. The R2 client (boto3) writes only keys m
   `voice-messages/` and `donation-media/` and deletes an object only when its key matches the upload pattern,
   both its LastModified and the time in its key are more than 24 hours old, and no donation's
   `voice_message_url` or `media_url` ends in that key (on any host). A failed listing or reference query deletes
-  nothing. Use an upload within minutes (the grant lives 10); a checkout naming an upload older than 24 hours
-  may find it gone.
+  nothing. References are read again right before each delete. Checkout refuses an upload older than **23 hours**
+  (`voice_expired` / `media_expired`), so it never names a file the cleanup may be deleting.
 - **Donation media is kept** once a donation references it (paid or not), for replay and history.
+- **Pending and failed donations keep their media** (owner 2026-12-05), because a payment can still succeed later.
+  A retention rule for them is an open item (PLAT-14).
+- **Deletion is held by default.** Every media step of the cleanup only reports unless
+  `HYPERCHAT_MEDIA_CLEANUP_HOLD=false`. Release it only after the deployment gates in `deploy/README.md`, and set it
+  again before a migration, a database restore or a media preload. **Media is not backed up:** a deleted object
+  cannot be recovered.
+- **Soundboard objects:** see [`soundboard-api.md`](soundboard-api.md).
 - No public domain or r2.dev URL in any environment; `HYPERCHAT_R2_PUBLIC_BASE_URL` is only the identifier prefix.

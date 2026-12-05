@@ -14,6 +14,7 @@ from app.storage.r2 import (
     LISTABLE_PREFIXES,
     PLAY_SECONDS,
     PRESIGN_SECONDS,
+    SOUNDBOARD_PREFIX,
     TTS_PREFIX,
     ListedObject,
     ObjectHead,
@@ -170,6 +171,11 @@ class InMemoryObjectStore:
         self._maybe_fail("delete")
         self.deleted.append(key)
         self.objects.pop(key, None)
+
+    async def list_soundboard(self) -> list[ListedObject]:
+        self._maybe_fail("list")
+        return [ListedObject(k, datetime.fromtimestamp(o.modified, UTC), len(o.data))
+                for k, o in sorted(self.objects.items()) if k.startswith(SOUNDBOARD_PREFIX)]
 
     async def list_tts_audio(self) -> list[ListedObject]:
         self._maybe_fail("list")

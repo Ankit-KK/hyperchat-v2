@@ -10,6 +10,7 @@ import pytest
 
 from app.cli import connection_factory
 from app.core.config import Settings
+from app.maintenance import run_cleanup
 from app.onboarding.images import cleanup_images
 from app.routers.creator_images import service_for
 from app.storage.memory import InMemoryObjectStore
@@ -217,3 +218,22 @@ def test_a_superseded_key_still_named_by_the_pointer_is_kept(imgs):
     age(sid)
     counts = clean(imgs.store)
     assert counts["kept_referenced"] >= 1 and first[len(BASE) + 1:] in imgs.store.objects
+
+
+def test_the_media_cleanup_hold_protects_creator_images(strict_scratch_db, imgs, monkeypatch, capsys):
+    sid, _, h = creator(imgs)
+    put(imgs, sid, "profile", png((900, 900)), h)
+    put(imgs, sid, "profile", png((900, 900), color=(0, 0, 255)), h)
+    old = keys(records(sid)[0][1])
+    age(sid)
+
+    def command(hold: str) -> str:
+        monkeypatch.setenv("HYPERCHAT_MEDIA_CLEANUP_HOLD", hold)
+        settings = Settings()
+        assert asyncio.run(run_cleanup(settings, connection_factory(settings), dry_run=False, store=imgs.store)) == 0
+        return capsys.readouterr().out
+
+    assert "creator images (dry run)" in command("true")
+    assert old <= set(imgs.store.objects) and records(sid)[0][3] is False
+    assert "creator images (done)" in command("false")
+    assert not old & set(imgs.store.objects) and records(sid)[0][3] is True

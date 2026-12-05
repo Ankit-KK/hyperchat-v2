@@ -246,3 +246,18 @@ def test_writable_key_check_refuses_a_trailing_newline():
     check_writable_key(_VOICE)
     with pytest.raises(ValueError):
         check_writable_key(_VOICE + "\n")
+
+
+def test_list_soundboard_pages_through_the_soundboard_prefix_with_sizes():
+    from datetime import UTC, datetime
+    store, stub = stubbed_store()
+    when = datetime(2026, 10, 1, tzinfo=UTC)
+    key = "soundboards/creator-a/" + "0" * 8 + "-0000-4000-8000-" + "0" * 12 + ".mp3"
+    expected = {"Bucket": "hyperchat-dev-media", "Prefix": "soundboards/", "MaxKeys": 1000}
+    stub.add_response("list_objects_v2", {"Contents": [{"Key": key, "LastModified": when, "Size": 7}],
+                                          "IsTruncated": True, "NextContinuationToken": "t1"}, expected)
+    stub.add_response("list_objects_v2", {"IsTruncated": False}, {**expected, "ContinuationToken": "t1"})
+    with stub:
+        listed = asyncio.run(store.list_soundboard())
+    stub.assert_no_pending_responses()
+    assert [(o.key, o.last_modified, o.size) for o in listed] == [(key, when, 7)]

@@ -489,17 +489,22 @@ class AuthRepository:
 
     async def hit_rate_limit(self, key: str, bucket: str, limit: int, window_seconds: int) -> bool:
         """Count one request; True while within the limit."""
+        return await self.count_rate_limit(key, bucket, window_seconds) <= limit
+
+    async def count_rate_limit(self, key: str, bucket: str, window_seconds: int, amount: int = 1) -> int:
+        """Add `amount` to the key's current window and return the window's total."""
         row = await self._one("""
             INSERT INTO public.rate_limits (ip_address, endpoint, request_count, window_start)
-            VALUES (%s, %s, 1, now())
+            VALUES (%s, %s, %s, now())
             ON CONFLICT (ip_address, endpoint) DO UPDATE SET
               request_count = CASE WHEN public.rate_limits.window_start < now() - make_interval(secs => %s)
-                                   THEN 1 ELSE public.rate_limits.request_count + 1 END,
+                                   THEN excluded.request_count
+                                   ELSE public.rate_limits.request_count + excluded.request_count END,
               window_start = CASE WHEN public.rate_limits.window_start < now() - make_interval(secs => %s)
                                   THEN now() ELSE public.rate_limits.window_start END
             RETURNING request_count
-        """, (key, bucket, window_seconds, window_seconds))
-        return row["request_count"] <= limit
+        """, (key, bucket, amount, window_seconds, window_seconds))
+        return row["request_count"]
 
     async def clear_rate_limits(self, key: str, buckets: list[str]) -> None:
         await self._exec("DELETE FROM public.rate_limits WHERE ip_address = %s AND endpoint = ANY(%s)", (key, buckets))
