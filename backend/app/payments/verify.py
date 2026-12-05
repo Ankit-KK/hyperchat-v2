@@ -1821,6 +1821,12 @@ HEAD_DELTAS = {
         table_acls={"agency_commission_accruals": {"hyperchat_readonly": ("SELECT",)}},
         runtime_rights={"agency_commission_accruals": frozenset()},
     ),
+    "0074": no_payment_delta("Partner Program invoicing (coordinator go 2026-12-04; fail-closed, nothing payable): "
+                             "agency_invoice_thresholds, agency_commission_eligibility, agency_payee_verifications, "
+                             "agency_invoices and agency_invoice_events (new tables, not TRIGGER_RELS; append-only "
+                             "via 0067's ledger_entries_append_only, unchanged, and an invoice transition guard), the "
+                             "threshold / submit / decide / balance definers (not pinned; they read ledger_entries "
+                             "and agency_commission_accruals, never write them), the step-up action CHECK widened"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

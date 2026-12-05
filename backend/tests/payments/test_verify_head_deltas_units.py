@@ -1369,3 +1369,21 @@ def test_the_accrual_head_adds_only_its_posters_and_table():
     for k in ("functions", "pins", "fn_acls"):
         assert {n: v for n, v in snap[k].items() if n not in ACCRUAL_FNS} == before[k], k
     assert found(at(ACCRUAL_HEAD), ACCRUAL_HEAD) == []
+
+
+INVOICING_HEAD = "0074"  # Partner Program invoicing
+FIXTURE_INVOICING = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{INVOICING_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_invoicing_head_moves_no_payment_expectation():
+    """Head 0074 (Partner Program invoicing, fail-closed): new partner tables and definers only, none a payment
+    object; its expectations are the accrual head's exactly (it reads the ledger, never writes it)."""
+    snap = snapshot.canonical(after_fields(INVOICING_HEAD))
+    assert list(FIXTURE_INVOICING["heads"]) == [INVOICING_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_INVOICING["heads"][INVOICING_HEAD]
+    assert snap == FIXTURE_INVOICING["snapshots"][FIXTURE_INVOICING["heads"][INVOICING_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, INVOICING_HEAD) == FIXTURE_INVOICING["behaviours"][
+        FIXTURE_INVOICING["behaviour_heads"][INVOICING_HEAD]]
+    assert snap == snapshot.canonical(after_fields(ACCRUAL_HEAD))
+    assert found(at(INVOICING_HEAD), INVOICING_HEAD) == []

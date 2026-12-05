@@ -311,6 +311,21 @@ def cleanup_synthetic_agencies(owner) -> None:
         affiliations = "(SELECT id FROM public.agency_affiliations WHERE agency_id = ANY(%s))"
         owner.execute(f"DELETE FROM public.agency_affiliation_events WHERE affiliation_id IN {affiliations}",
                       (agencies,))
+        if owner.execute("SELECT to_regclass('public.agency_invoices')").fetchone()[0] is not None:  # 0074
+            owner.execute("ALTER TABLE public.agency_invoice_events DISABLE TRIGGER agency_invoice_events_append_only")
+            owner.execute("DELETE FROM public.agency_invoice_events WHERE invoice_id IN "
+                          "(SELECT id FROM public.agency_invoices WHERE agency_id = ANY(%s))", (agencies,))
+            owner.execute("ALTER TABLE public.agency_invoice_events ENABLE TRIGGER agency_invoice_events_append_only")
+            owner.execute("ALTER TABLE public.agency_invoices DISABLE TRIGGER agency_invoices_guard")
+            owner.execute("DELETE FROM public.agency_invoices WHERE agency_id = ANY(%s)", (agencies,))
+            owner.execute("ALTER TABLE public.agency_invoices ENABLE TRIGGER agency_invoices_guard")
+            for table, where in (("agency_invoice_thresholds", "agency_id = ANY(%s)"),
+                                 ("agency_payee_verifications", "agency_id = ANY(%s)"),
+                                 ("agency_commission_eligibility", "donation_id IN (SELECT donation_id FROM "
+                                  "public.agency_commission_accruals WHERE agency_id = ANY(%s))")):
+                owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+                owner.execute(f"DELETE FROM public.{table} WHERE {where}", (agencies,))
+                owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
         if owner.execute("SELECT to_regclass('public.agency_commission_accruals')").fetchone()[0] is not None:
             owner.execute("ALTER TABLE public.agency_commission_accruals DISABLE TRIGGER "
                           "agency_commission_accruals_append_only")  # append-only for every role (0073)

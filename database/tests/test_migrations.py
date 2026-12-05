@@ -62,6 +62,8 @@ EXPECTED_TABLES = {
     "agency_commission_rates", "agency_commission_policy",  # 0068
     "agency_status_events",  # 0070
     "agency_commission_accruals",  # 0073
+    "agency_invoice_thresholds", "agency_commission_eligibility", "agency_payee_verifications",  # 0074
+    "agency_invoices", "agency_invoice_events",  # 0074
 }
 
 
@@ -819,7 +821,14 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0073 (commission accrual): readonly SELECT, the poster role's EXECUTE on the two posters; the
                 # migration's self-check pins them exactly
                 "agency_commission_accruals", "agency_commission_post(uuid)",
-                "agency_commission_post_pending(integer)")
+                "agency_commission_post_pending(integer)",
+                # 0074 (invoicing): app and readonly SELECT on three tables, readonly on the two markers, the four
+                # definers for app; the migration's self-check pins them exactly
+                "agency_invoice_thresholds", "agency_invoices", "agency_invoice_events",
+                "agency_commission_eligibility", "agency_payee_verifications",
+                "agency_invoice_threshold_set(uuid,uuid,text,bigint,text)",
+                "agency_invoice_submit(uuid,uuid,uuid,text,bigint,text,date,text,text,text,text,bigint,text,text)",
+                "agency_invoice_decide(uuid,uuid,text,text)", "agency_invoice_balance(uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6291,4 +6300,47 @@ def test_agency_commission_accrual_round_trip(monkeypatch):
         command.upgrade(cfg, AGENCY_F)
         assert _accruals_table()
     finally:
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program: invoicing (migration 0074) ──
+AGENCY_G = "0074"
+
+
+def _invoicing_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_invoices') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%agency.invoice.decide%' FROM pg_constraint "
+                             "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0])
+
+
+def test_agency_invoicing_round_trip_and_the_downgrade_refuses_while_a_threshold_exists(monkeypatch):
+    """Head-agnostic: steps to the accrual revision and back to the invoicing revision explicitly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, AGENCY_F)
+        assert _invoicing_state() == (False, False)
+        command.upgrade(cfg, AGENCY_G)
+        assert _invoicing_state() == (True, True)
+        with _owner() as conn:  # one append-only threshold row blocks the downgrade
+            admin = conn.execute("INSERT INTO public.users (email) VALUES ('migtest74-a@x.invalid') RETURNING id"
+                                 ).fetchone()[0]
+            agency = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES "
+                                  "('Invoicing migration test', 'IN') RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO public.agency_invoice_thresholds (agency_id, currency, minimum_minor, set_by, "
+                         "reason) VALUES (%s, 'INR', 100000, %s, 'migration test')", (agency, admin))
+        with pytest.raises(Exception, match="downgrade of 0074 stopped"):
+            command.downgrade(cfg, AGENCY_F)
+        assert _invoicing_state() == (True, True)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.agency_invoice_thresholds DISABLE TRIGGER "
+                         "agency_invoice_thresholds_append_only")
+            conn.execute("DELETE FROM public.agency_invoice_thresholds WHERE reason = 'migration test'")
+            conn.execute("ALTER TABLE public.agency_invoice_thresholds ENABLE TRIGGER "
+                         "agency_invoice_thresholds_append_only")
+            conn.execute("DELETE FROM public.agencies WHERE name = 'Invoicing migration test'")
+            conn.execute("DELETE FROM public.users WHERE email = 'migtest74-a@x.invalid'")
         command.upgrade(cfg, "head")

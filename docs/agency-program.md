@@ -6,8 +6,9 @@ to HyperChat (PDP v2.1, owner-approved; binding decisions CR-07..CR-11). It is n
 the agency programme accepts a ClipWave key.
 
 Status: **G01 (applications and approval)** is built. Agency accounts and sign-in, invitations and affiliations follow
-in their own migrations. Commission accrues in shadow only (migration 0073, below); no invoice, payout or
-payment record exists.
+in their own migrations. Commission accrues in shadow only (migration 0073, below). Invoicing (migration 0074,
+below) is built fail-closed: nothing is invoice-eligible yet and nothing can become payable; no payout or payment record
+exists.
 
 ## Applications (G01)
 
@@ -190,3 +191,46 @@ donation the ledger has already recognized:
   waits (`reversal_pending`) and resolves on the next run.
 
 While OD-P8 is open the ceiling is NULL, no rate can be set and nothing accrues; tests seed rates as the owner.
+
+## Invoicing (migration 0074, fail-closed, nothing payable)
+
+An agency submits a PDF service invoice against its eligible, unreserved commission once that balance reaches its
+threshold; HyperChat reviews it. **No state is payable**: there is no `paid` state (the state CHECK excludes it), no
+payment record and no payout instruction (OD-P7). `approved` is a reviewed claim only.
+
+- **Balance**, per agency and currency (`agency_invoice_balance`, aggregates only, never a creator or donation):
+  eligible = the net commission (accrual minus its commission reversals) of accruals that are `accrued` (never
+  `on_hold`, OD-P4) **and** marked in `agency_commission_eligibility`; reserved = invoices `submitted`, `under_review`
+  or `approved`; available = eligible - reserved.
+- **Threshold**: `POST /api/v1/admin/agencies/{id}/invoice-thresholds` `{currency, minimum_minor, reason}` (step-up
+  `agency.invoice_threshold.set`); append-only, the newest is in force. No threshold, no submission.
+- **Submission** (portal): `POST /api/v1/agency/invoices/documents` `{size}` returns a presigned PUT into the private
+  store's quarantine prefix (one PDF, at most 5 MB); `POST /api/v1/agency/invoices` with an `Idempotency-Key` header
+  submits it. Under one per-agency lock the definer refuses `no_threshold`, `negative_balance`, `below_threshold` and
+  `over_limit` (both with `maximum_eligible_minor`), a duplicate invoice number or document, and a reused key with a
+  different body (`idempotency_conflict`); a replay answers the first result. A suspended or closed agency cannot
+  submit. `GET /api/v1/agency/invoices` lists the balance and the agency's own invoices.
+- **Review** (admin, step-up `agency.invoice.decide` on `agency-invoice:{id}` with `{action}`):
+  `POST /api/v1/admin/agency-invoices/{id}/decision` `{action: review | approve | reject | invalidate, reason}`.
+  `submitted -> under_review -> approved -> invalidated`; `submitted | under_review -> rejected`. Rejection and
+  invalidation need a reason and release the reservation exactly once; a guard trigger allows only these transitions
+  and never changes an invoice's amount, currency or document. `GET /api/v1/admin/agency-invoices?state=` lists them;
+  `GET /api/v1/admin/agency-invoices/negative-balances` lists agencies a reversal took below zero (computed on read, not a stored flag).
+- **Documents**: a separate private store (`HYPERCHAT_INVOICE_STORE_BUCKET`, `..._ACCESS_KEY_ID`,
+  `..._SECRET_ACCESS_KEY`; its own bucket, never the public media bucket, through the `ObjectStore` interface only).
+  Unset: the document and submission routes answer 503. Uploads land in `agency-invoices-quarantine/`; only a
+  validated document under `agency-invoices/` is ever served, as a 60-second presigned GET with
+  `Content-Disposition: attachment`; a URL is never stored.
+
+Placeholders for open decisions (each refuses, never guesses):
+
+| Open decision | Shipped behaviour |
+|---|---|
+| Funds-control rule (02 §8; reconciler, OD-L2 holdback) | nothing writes `agency_commission_eligibility`: every balance is 0 |
+| D2: PDF validation library and malware scanner (owner) | nothing marks a document `clean`: no invoice reaches `under_review`, no document is served. At submission the server hashes the quarantined bytes itself (the `%PDF-` header and `document_sha256` must match), but the upload URL stays valid up to 5 minutes, so the future validator must re-hash before it marks a document clean |
+| Rejected-invoice corrections (PDP open item) | an invoice number and a document SHA-256 stay used after rejection or invalidation (UNIQUE per agency): a corrected invoice needs a new number and document |
+| G7: agency identity and payment-detail verification | nothing writes `agency_payee_verifications`: approval is refused (`agency_unverified`) |
+| D6 / OD-P5: termination and submitted invoices | `agency_close` (0070) is unchanged; a suspended or closed agency cannot submit; review of submitted invoices continues; a suspended agency's invoice is not approved |
+| D7 / OD-L3: a reversal after a reservation | a negative balance refuses submission and is listed for review; nothing is invalidated automatically |
+| OD-P7: partial payments (and payment itself) | not built: no `paid` state |
+

@@ -1,0 +1,349 @@
+"""Partner Program invoicing (migration 0074): per-agency thresholds, invoice submission with a reservation, and admin
+review. Fail-closed: NOTHING HERE MAKES AN INVOICE PAYABLE. There is no paid state, payment record or payout.
+
+The database definers decide every rule (balance, threshold, reservation, transitions, step-up); these routes only
+authenticate, check the uploaded document's metadata in the PRIVATE invoice store, and map the definers' results.
+
+Placeholders, each standing in for an open decision (see the migration): eligibility stays 0 until the funds-control
+reconciler exists (02 §8), so every submission is refused with its maximum eligible amount; documents stay quarantined
+(D2: no PDF validator or malware scanner), so no invoice reaches review and no document is served; approval needs an
+agency verification (G7) nothing records yet; a negative balance (D7, OD-L3) refuses submission and is flagged.
+The portal shows aggregate balances only, never a creator or a donation (CR-02).
+"""
+
+import hashlib
+import json
+import uuid
+from datetime import date
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Header, Query, Request
+from psycopg.rows import dict_row
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+
+from app.agency.auth import AgencyPrincipal, agency_auth, require_agency
+from app.auth.dependencies import CurrentUser, client_ip, require_admin
+from app.auth.service import AuthError
+from app.security.audit import security_event
+from app.storage.r2 import INVOICE_CONTENT_TYPE, INVOICE_GET_SECONDS, ObjectStore, StorageError
+from app.stepup.actions import StepUp, step_up, uid
+from app.stepup.grants import consume
+
+portal_invoices_router = APIRouter(prefix="/api/v1/agency/invoices", tags=["agency"])
+admin_invoices_router = APIRouter(prefix="/api/v1/admin/agency-invoices", tags=["agency"])
+admin_agency_invoicing_router = APIRouter(prefix="/api/v1/admin/agencies", tags=["agency"])
+
+MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
+UPLOAD_LIMIT = ("agency:invoice-upload", 30, 24 * 3600)  # per agency per day
+SUBMIT_LIMIT = ("agency:invoice-submit", 30, 24 * 3600)
+_INVOICE_COLUMNS = ("id::text, currency, amount_minor, invoice_number, invoice_date, state, document_state, "
+                    "decision_reason, decided_at, created_at")
+
+_SUBMIT_REFUSALS = {
+    "not_authorized": (403, "This agency account cannot submit invoices"),
+    "agency_inactive": (409, "A suspended or closed agency cannot submit invoices"),
+    "bad_request": (400, "Check the invoice: names and address not blank, the date at most one day ahead"),
+    "no_threshold": (409, "No invoice threshold is configured for this currency yet"),
+    "negative_balance": (409, "The balance is below zero after a reversal; HyperChat will review it"),
+    "below_threshold": (422, "The eligible balance has not reached this agency's invoice threshold"),
+    "over_limit": (422, "The amount is greater than the eligible, unreserved balance"),
+    "duplicate_number": (409, "An invoice with this number already exists"),
+    "duplicate_document": (409, "This document was already submitted"),
+    "idempotency_conflict": (409, "This Idempotency-Key was used for a different invoice"),
+}
+_DECIDE_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can decide on invoices"),
+    "bad_request": (400, "action must be review, approve, reject or invalidate (reason at most 500 characters)"),
+    "reason_required": (400, "A reason is required to reject or invalidate"),
+    "not_found": (404, "Invoice not found"),
+    "invalid_transition": (409, "This invoice cannot take that decision in its current state"),
+    "document_unverified": (409, "The document has not passed validation (no validator exists yet: owner decision D2)"),
+    "agency_unverified": (409, "The agency's identity and payment details are not verified yet (G7)"),
+    "agency_suspended": (409, "The agency is suspended: approval is held pending review"),
+}
+_THRESHOLD_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can set an invoice threshold"),
+    "reason_required": (400, "reason is required (at most 500 characters)"),
+    "bad_request": (400, "currency must be a 3-letter code and minimum_minor positive"),
+    "not_found": (404, "Agency not found"),
+    "agency_closed": (409, "A closed agency takes no new threshold"),
+}
+
+
+class _Refused(Exception):
+    pass
+
+
+class SubmitRefused(AuthError):
+    """A refused submission: a machine-readable code, and the maximum eligible amount when the size was the cause."""
+
+    def __init__(self, result: str, maximum: int | None) -> None:
+        status, message = _SUBMIT_REFUSALS[result]
+        super().__init__(status, message, result, code=result)
+        self.maximum = maximum
+
+    def body(self) -> dict:
+        body = super().body()
+        return body if self.maximum is None else {**body, "maximum_eligible_minor": self.maximum}
+
+
+def _uuid(value: str, missing: str) -> str:
+    try:
+        return str(uuid.UUID(value))
+    except (ValueError, AttributeError, TypeError):
+        raise AuthError(404, missing, "not_found") from None
+
+
+def _iso(row: dict) -> dict:
+    return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in row.items()}
+
+
+def _store(request: Request) -> ObjectStore:
+    store = getattr(request.app.state, "invoice_store", None)
+    if store is None:  # never the public media store
+        raise AuthError(503, "Invoice documents are not available right now", "invoice_store_unavailable")
+    return store
+
+
+def quarantine_key(agency_id: str, document_id: str) -> str:
+    return f"agency-invoices-quarantine/{agency_id}/{document_id}.pdf"
+
+
+def clean_key(agency_id: str, document_id: str) -> str:
+    return f"agency-invoices/{agency_id}/{document_id}.pdf"
+
+
+async def _balance(cur, agency_id: str) -> list[dict]:
+    await cur.execute("SELECT currency, eligible_minor, reserved_minor, available_minor, threshold_minor "
+                      "FROM public.agency_invoice_balance(%s)", (agency_id,))
+    return await cur.fetchall()
+
+
+async def _document_link(request: Request, agency_id: str, invoice_id: str) -> dict:
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT document_id::text, document_state, invoice_number FROM public.agency_invoices "
+                          "WHERE id = %s AND agency_id = %s", (invoice_id, agency_id))
+        row = await cur.fetchone()
+    if row is None:
+        raise AuthError(404, "Invoice not found", "not_found")
+    if row["document_state"] != "clean":  # quarantined documents are never served (D2)
+        raise AuthError(409, "The document has not passed validation yet", "document_unverified")
+    try:
+        url = _store(request).presign_invoice_get(clean_key(agency_id, row["document_id"]),
+                                                  filename=f"invoice-{row['invoice_number']}.pdf")
+    except StorageError:
+        raise AuthError(502, "Invoice documents are not available right now", "storage_error") from None
+    return {"url": url, "expires_in": INVOICE_GET_SECONDS}
+
+
+# ── agency portal ────────────────────────────────────────────────────────────────────────────────────────────────
+
+class DocumentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    size: StrictInt = Field(ge=1, le=MAX_DOCUMENT_BYTES)
+
+
+class InvoiceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    document_id: StrictStr = Field(max_length=36)
+    document_sha256: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+    currency: StrictStr = Field(pattern=r"^[A-Z]{3}$")
+    amount_minor: StrictInt = Field(ge=1, le=10**15)
+    invoice_number: StrictStr = Field(min_length=1, max_length=64)
+    invoice_date: date
+    legal_name: StrictStr = Field(min_length=1, max_length=200)
+    tax_id: StrictStr | None = Field(default=None, max_length=64)
+    billing_address: StrictStr = Field(min_length=1, max_length=500)
+
+
+@portal_invoices_router.get("")
+async def agency_invoices(request: Request, principal: AgencyPrincipal = Depends(require_agency)) -> dict:
+    """The agency's aggregate balance per currency and its own invoices. Never a creator or a donation."""
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        balance = await _balance(cur, principal.agency_id)
+        await cur.execute(f"SELECT {_INVOICE_COLUMNS} FROM public.agency_invoices WHERE agency_id = %s "
+                          "ORDER BY created_at DESC LIMIT 200", (principal.agency_id,))
+        invoices = [_iso(r) for r in await cur.fetchall()]
+    return {"balance": balance, "invoices": invoices}
+
+
+@portal_invoices_router.post("/documents", status_code=201)
+async def invoice_document_upload(body: DocumentIn, request: Request,
+                                  principal: AgencyPrincipal = Depends(require_agency)) -> dict:
+    """A presigned PUT into the private store's quarantine prefix, for one PDF of exactly `size` bytes."""
+    store = _store(request)
+    if principal.agency_status != "active":
+        raise AuthError(409, "A suspended or closed agency cannot submit invoices", "agency_inactive")
+    if not await agency_auth(request).limiter.hit_rate_limit(f"agency:{principal.agency_id}", *UPLOAD_LIMIT):
+        raise AuthError(429, "Too many uploads today. Please try again tomorrow.", "rate_limited")
+    document_id = str(uuid.uuid4())
+    try:
+        url = store.presign_invoice_put(quarantine_key(principal.agency_id, document_id), content_length=body.size)
+    except StorageError:
+        raise AuthError(502, "Invoice documents are not available right now", "storage_error") from None
+    return {"document_id": document_id, "upload_url": url, "content_type": INVOICE_CONTENT_TYPE, "size": body.size}
+
+
+@portal_invoices_router.post("", status_code=201)
+async def submit_invoice(body: InvoiceIn, request: Request, principal: AgencyPrincipal = Depends(require_agency),
+                         idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=128)) -> dict:
+    """Submit an uploaded PDF as an invoice: the amount is reserved atomically (one per-agency lock in the definer)
+    or refused with the maximum eligible amount. A replay with the same Idempotency-Key and body answers the first
+    result; another body is refused."""
+    store = _store(request)
+    document_id = _uuid(body.document_id, "Document not found")
+    if not await agency_auth(request).limiter.hit_rate_limit(f"agency:{principal.agency_id}", *SUBMIT_LIMIT):
+        raise AuthError(429, "Too many invoices today. Please try again tomorrow.", "rate_limited")
+    try:
+        head = await store.head_invoice_upload(quarantine_key(principal.agency_id, document_id))
+    except StorageError:
+        raise AuthError(502, "Invoice documents are not available right now", "storage_error") from None
+    if head is None or head.content_type != INVOICE_CONTENT_TYPE or not 1 <= head.size <= MAX_DOCUMENT_BYTES:
+        raise AuthError(400, "Upload the PDF first (one PDF, at most 5 MB)", "document_missing")
+    try:  # the duplicate-document guard keys on the server's own hash of the bytes, never only the client's
+        data = await store.read_invoice_upload(quarantine_key(principal.agency_id, document_id),
+                                               max_bytes=MAX_DOCUMENT_BYTES)
+    except StorageError:
+        raise AuthError(400, "Upload the PDF first (one PDF, at most 5 MB)", "document_missing") from None
+    if not data.startswith(b"%PDF-"):
+        raise AuthError(400, "The document is not a PDF", "document_not_pdf")
+    if hashlib.sha256(data).hexdigest() != body.document_sha256:
+        raise AuthError(400, "The uploaded document does not match document_sha256", "document_mismatch")
+    request_hash = hashlib.sha256(json.dumps(body.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+    async with request.app.state.db.connection() as conn, conn.transaction(), \
+            conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT o_result, o_invoice_id::text, o_maximum FROM public.agency_invoice_submit("
+                          "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                          (principal.agency_id, principal.account_id, document_id, body.currency, body.amount_minor,
+                           body.invoice_number, body.invoice_date, body.legal_name, body.tax_id,
+                           body.billing_address, body.document_sha256, len(data), idempotency_key, request_hash))
+        row = await cur.fetchone()
+    result = row["o_result"]
+    if result not in ("submitted", "replayed"):
+        raise SubmitRefused(result, row["o_maximum"])
+    if result == "submitted":
+        security_event("agency_invoice_submitted", level=20, agency_id=principal.agency_id,
+                       invoice_id=row["o_invoice_id"], client_ip=client_ip(request))
+    return {"id": row["o_invoice_id"], "result": result}
+
+
+@portal_invoices_router.get("/{invoice_id}/document")
+async def agency_invoice_document(invoice_id: str, request: Request,
+                                  principal: AgencyPrincipal = Depends(require_agency)) -> dict:
+    return await _document_link(request, principal.agency_id, _uuid(invoice_id, "Invoice not found"))
+
+
+# ── admin ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+class ThresholdIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    currency: StrictStr = Field(pattern=r"^[A-Z]{3}$")
+    minimum_minor: StrictInt = Field(ge=1, le=10**15)
+    reason: StrictStr = Field(min_length=1, max_length=500)
+
+
+class DecisionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["review", "approve", "reject", "invalidate"]
+    reason: StrictStr | None = Field(default=None, max_length=500)
+
+
+@admin_agency_invoicing_router.get("/{agency_id}/invoice-balance")
+async def admin_invoice_balance(agency_id: str, request: Request,
+                                current: CurrentUser = Depends(require_admin)) -> dict:
+    agency_id = _uuid(agency_id, "Agency not found")
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT 1 FROM public.agencies WHERE id = %s", (agency_id,))
+        if await cur.fetchone() is None:
+            raise AuthError(404, "Agency not found", "not_found")
+        balance = await _balance(cur, agency_id)
+        await cur.execute("SELECT id::text, currency, minimum_minor, previous_minor, set_by::text, reason, created_at "
+                          "FROM public.agency_invoice_thresholds WHERE agency_id = %s ORDER BY created_at DESC",
+                          (agency_id,))
+        thresholds = [_iso(r) for r in await cur.fetchall()]
+    return {"balance": balance, "thresholds": thresholds}
+
+
+@admin_agency_invoicing_router.post("/{agency_id}/invoice-thresholds", status_code=201)
+async def set_invoice_threshold(agency_id: str, body: ThresholdIn, request: Request,
+                                current: CurrentUser = Depends(require_admin),
+                                stepup: StepUp = Depends(step_up("agency.invoice_threshold.set"))) -> dict:
+    """The agency's minimum invoice amount in one currency (newest in force; history immutable). Step-up
+    agency.invoice_threshold.set on agency:{id} with {currency, minimum_minor}."""
+    agency_id = _uuid(agency_id, "Agency not found")
+    grant = stepup.bind(f"agency:{uid(agency_id)}", {"currency": body.currency, "minimum_minor": body.minimum_minor})
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), \
+                conn.cursor(row_factory=dict_row) as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT o_result, o_threshold_id::text FROM public.agency_invoice_threshold_set("
+                              "%s, %s, %s, %s, %s)",
+                              (agency_id, current.user.id, body.currency, body.minimum_minor, body.reason))
+            row = await cur.fetchone()
+            if row["o_result"] != "set":
+                raise _Refused(row["o_result"])
+    except _Refused as refused:
+        status, message = _THRESHOLD_REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused)) from None
+    security_event("agency_invoice_threshold_set", level=20, user_id=current.user.id, agency_id=agency_id,
+                   threshold_id=row["o_threshold_id"], client_ip=client_ip(request))
+    return await admin_invoice_balance(agency_id, request, current)
+
+
+@admin_invoices_router.get("")
+async def admin_list_invoices(request: Request, current: CurrentUser = Depends(require_admin),
+                              state: Literal["submitted", "under_review", "approved", "rejected", "invalidated",
+                                             "all"] = Query("submitted")) -> dict:
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(f"SELECT {_INVOICE_COLUMNS}, agency_id::text, legal_name, tax_id, billing_address "
+                          "FROM public.agency_invoices WHERE %s = 'all' OR state = %s "
+                          "ORDER BY created_at DESC LIMIT 500", (state, state))
+        return {"invoices": [_iso(r) for r in await cur.fetchall()]}
+
+
+@admin_invoices_router.get("/negative-balances")
+async def admin_negative_balances(request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    """D7 (OD-L3 open): agencies whose balance a reversal took below zero; submission is refused until reviewed."""
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT g.id::text AS agency_id, b.currency, b.eligible_minor, b.reserved_minor, "
+                          "b.available_minor FROM public.agencies g "
+                          "CROSS JOIN LATERAL public.agency_invoice_balance(g.id) b WHERE b.available_minor < 0 "
+                          "ORDER BY g.id, b.currency")
+        return {"agencies": await cur.fetchall()}
+
+
+@admin_invoices_router.post("/{invoice_id}/decision")
+async def decide_invoice(invoice_id: str, body: DecisionIn, request: Request,
+                         current: CurrentUser = Depends(require_admin),
+                         stepup: StepUp = Depends(step_up("agency.invoice.decide"))) -> dict:
+    """review | approve | reject | invalidate. Step-up agency.invoice.decide on agency-invoice:{id} with {action}.
+    Rejection and invalidation release the reservation exactly once; approval is a reviewed claim, never a payment."""
+    invoice_id = _uuid(invoice_id, "Invoice not found")
+    grant = stepup.bind(f"agency-invoice:{uid(invoice_id)}", {"action": body.action})
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), \
+                conn.cursor(row_factory=dict_row) as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT o_result, o_state FROM public.agency_invoice_decide(%s, %s, %s, %s)",
+                              (invoice_id, current.user.id, body.action, body.reason))
+            row = await cur.fetchone()
+            if row["o_result"] != "decided":
+                raise _Refused(row["o_result"])
+    except _Refused as refused:
+        status, message = _DECIDE_REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused)) from None
+    security_event("agency_invoice_decided", level=20, user_id=current.user.id, invoice_id=invoice_id,
+                   action=body.action, client_ip=client_ip(request))
+    return {"id": invoice_id, "state": row["o_state"]}
+
+
+@admin_invoices_router.get("/{invoice_id}/document")
+async def admin_invoice_document(invoice_id: str, request: Request,
+                                 current: CurrentUser = Depends(require_admin)) -> dict:
+    invoice_id = _uuid(invoice_id, "Invoice not found")
+    async with request.app.state.db.connection() as conn, conn.cursor() as cur:
+        await cur.execute("SELECT agency_id::text FROM public.agency_invoices WHERE id = %s", (invoice_id,))
+        row = await cur.fetchone()
+    if row is None:
+        raise AuthError(404, "Invoice not found", "not_found")
+    return await _document_link(request, row[0], invoice_id)

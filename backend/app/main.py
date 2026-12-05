@@ -54,6 +54,7 @@ from app.routers import (
     admin,
     agency,
     agency_invitations,
+    agency_invoices,
     agency_portal,
     admin_reads,
     auth,
@@ -85,7 +86,7 @@ from app.stepup.service import MfaService
 from app.soundboard.repository import SoundboardRepository
 from app.soundboard.service import SoundboardService
 from app.soundboard.playback import PlaybackRepository, PlaybackService
-from app.storage.r2 import build_object_store
+from app.storage.r2 import build_invoice_store, build_object_store
 from app.uploads.service import PublicCreators, UploadLimits, UploadService
 
 log = logging.getLogger("hyperchat.api")
@@ -107,6 +108,7 @@ async def lifespan(app: FastAPI):
             raise PreconditionError("Refusing to start: HYPERCHAT_PAYMENT_ACCOUNTING_ENABLED is true without a database")
         await require_hardening(app.state.db.connection)
     store = build_object_store(settings)  # None until every R2 variable is set and valid
+    app.state.invoice_store = build_invoice_store(settings)  # the private agency invoice store (0074) or None: 503
     app.state.hypersounds = HypersoundLibrary(store)
     payment_accounts = PaymentAccounts.from_settings(settings)
     if app.state.db.enabled:
@@ -304,6 +306,9 @@ def create_app() -> FastAPI:
     app.include_router(agency_portal.admin_agencies_router)
     app.include_router(agency_invitations.invitations_router)
     app.include_router(agency_invitations.affiliations_router)
+    app.include_router(agency_invoices.portal_invoices_router)
+    app.include_router(agency_invoices.admin_invoices_router)
+    app.include_router(agency_invoices.admin_agency_invoicing_router)
     app.include_router(uploads.router)
     app.include_router(soundboard.hypersounds_router)
     app.include_router(payments.checkout_router)

@@ -250,6 +250,12 @@ class Settings(BaseSettings):
     r2_public_base_url: str | None = None
     # S3 API endpoint; default https://<account_id>.r2.cloudflarestorage.com
     r2_endpoint: str | None = None
+    # ── Private agency invoice store (Partner Program, migration 0074): its OWN bucket and least-privilege key on the
+    #    same S3 endpoint, never public. Invoice routes answer 503 until all are set and the bucket differs from
+    #    r2_bucket. ──────────────
+    invoice_store_bucket: str | None = None
+    invoice_store_access_key_id: SecretStr | None = None
+    invoice_store_secret_access_key: SecretStr | None = None
 
     # ── Razorpay (app.payments): one account, 'primary' (D6); test vs live is the environment's job.
     #    Checkout is "on hold" until its key id and key secret are set; webhooks are refused (401) until its
@@ -552,7 +558,7 @@ class Settings(BaseSettings):
     def google_enabled(self) -> bool:
         return bool(self.google_client_id and self.google_client_secret and self.google_redirect_uri)
 
-    @field_validator("r2_bucket", "r2_public_base_url", "r2_endpoint", mode="before")
+    @field_validator("r2_bucket", "r2_public_base_url", "r2_endpoint", "invoice_store_bucket", mode="before")
     @classmethod
     def _blank_is_unset(cls, value):
         if isinstance(value, str):
@@ -597,6 +603,24 @@ class Settings(BaseSettings):
     @property
     def r2_configured(self) -> bool:
         return not self.r2_config_problems()
+
+    def invoice_store_config_problems(self) -> list[str]:
+        """Names (never values) of the private invoice store variables that are missing or invalid."""
+        problems = []
+        if not self.r2_endpoint_url:
+            problems.append("HYPERCHAT_R2_ENDPOINT" if self.r2_endpoint else "HYPERCHAT_R2_ACCOUNT_ID")
+        if not _secret_value(self.invoice_store_access_key_id):
+            problems.append("HYPERCHAT_INVOICE_STORE_ACCESS_KEY_ID")
+        if not _secret_value(self.invoice_store_secret_access_key):
+            problems.append("HYPERCHAT_INVOICE_STORE_SECRET_ACCESS_KEY")
+        if not (self.invoice_store_bucket and _R2_BUCKET.match(self.invoice_store_bucket)
+                and self.invoice_store_bucket != self.r2_bucket):  # never the public media bucket
+            problems.append("HYPERCHAT_INVOICE_STORE_BUCKET")
+        return problems
+
+    @property
+    def invoice_store_configured(self) -> bool:
+        return not self.invoice_store_config_problems()
 
     @property
     def upload_grants_configured(self) -> bool:
