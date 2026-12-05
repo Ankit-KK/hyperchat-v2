@@ -245,7 +245,7 @@ MARK_FINAL_SQL = """
         END IF;
         UPDATE public.donations SET attempt_finality = pg_catalog.jsonb_build_object(
                 'basis', 'stripe_expired_unpaid', 'signed_event_id', v_event::text,
-                'session_status', 'expired', 'payment_status', 'unpaid', 'payment_intent', v_pi,
+                'session_status', 'expired', 'session_payment', 'unpaid', 'payment_intent', v_pi,
                 'payment_intent_status', CASE WHEN v_pi IS NOT NULL THEN 'canceled' END,
                 'attested_sha256', pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p_provider::text, 'UTF8')),
                                                      'hex'),

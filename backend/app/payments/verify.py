@@ -1880,7 +1880,7 @@ HEAD_DELTAS = {
                    "donation_intents_purge_ip": _fn("p_dry_run boolean", "bigint", "plpgsql", _SPT_ONLY)},
         pins={"donations_intent_guard": "bd2116d3565de67983957c2b866ed50c",  # md5(prosrc), read on PG17
               "donation_intent_sibling_paid": "5e0d254e3d3b2c395b56643b38901e0a",
-              "payment_attempt_mark_final": "d005a5bc512115d6b5d8f9fe32c518d3",
+              "payment_attempt_mark_final": "98a0c1e5835e6405c02958ab5684e812",
               "donation_intents_purge_ip": "de5e5d6431f81c0270db4c25881c2cd3",
               "razorpay_webhook_receive": "cf53decf15a891416f8526f2b2a6307d",
               "stripe_webhook_receive": "b01f6132b7519de5d84e68617505d880"},
