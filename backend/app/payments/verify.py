@@ -1331,6 +1331,9 @@ def _with_pg_temp(name: str) -> tuple:
     assert config[0] == _SP[0], name
     return (*_SPT, *config[1:])
 
+_W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
+              "ledger_payout_instruction_voids")  # 0075
+
 
 HEAD_DELTAS = {
     "0034": _delta("the base: every value above"),
@@ -1827,6 +1830,38 @@ HEAD_DELTAS = {
                              "via 0067's ledger_entries_append_only, unchanged, and an invoice transition guard), the "
                              "threshold / submit / decide / balance definers (not pinned; they read ledger_entries "
                              "and agency_commission_accruals, never write them), the step-up action CHECK widened"),
+    "0075": _delta(
+        "shared ledger W5, payout architecture SHADOW ONLY (owner approval 2026-12-05: OD-L2, OD-L3, L-ADJ-1, "
+        "L-WAIVE-1, OD-7; P-8): five append-only tables (0067's ledger_entries_append_only, unchanged; readonly SELECT "
+        "only; the verifier reads none of their rows), the owner-only figures and adjustment functions, the adjustment "
+        "insert guard, and ledger_payout_shadow_build (SECURITY DEFINER, EXECUTE hyperchat_ledger only), which writes a "
+        "draft shadow instruction or a blocked row plus a critical system_alerts row. Nothing of PAY-15, 0067 or 0072 "
+        "is replaced; the 0072 seams keep refusing.",
+        functions={"ledger_payout_figures": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record", "sql",
+                                                _SPT_ONLY, volatile="s"),  # RETURNS TABLE
+                   "ledger_payout_shadow_build": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record",
+                                                     "plpgsql", _SPT_ONLY),
+                   "ledger_shadow_adjustment_record": _fn(
+                       "p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, "
+                       "p_evidence_sha256 text, p_actor uuid, p_approval_ref text", "record", "plpgsql", _SPT_ONLY),
+                   "ledger_adjustments_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        pins={"ledger_payout_figures": "ca27ff02290e23530655415f941609c5",  # md5(prosrc), read on PG17
+              "ledger_payout_shadow_build": "6bbbdb9fa15aa02e9ccb3e0765a804d8",
+              "ledger_shadow_adjustment_record": "bcb9cc087f0098921f1409975c57035a",
+              "ledger_adjustments_guard": "6e22257b5a6001d911f0d80dcba5db0b"},
+        triggers={**{(t, f"{t}_append_only{x}"): ("ledger_entries_append_only", "BEFORE", level, events)
+                     for t in _W5_TABLES
+                     for x, level, events in (("", "ROW", frozenset({"UPDATE", "DELETE"})),
+                                              ("_truncate", "STATEMENT", frozenset({"TRUNCATE"})))},
+                  ("ledger_adjustments", "ledger_adjustments_guard"):
+                  ("ledger_adjustments_guard", "BEFORE", "ROW", frozenset({"INSERT"}))},
+        definers=frozenset({"ledger_payout_shadow_build"}),
+        fn_acls={"ledger_payout_figures": frozenset(), "ledger_payout_shadow_build": frozenset({"hyperchat_ledger"}),
+                 "ledger_shadow_adjustment_record": frozenset(), "ledger_adjustments_guard": frozenset()},
+        relations={t: {"data": False} for t in _W5_TABLES},
+        table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _W5_TABLES},
+        runtime_rights={t: frozenset() for t in _W5_TABLES},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
