@@ -248,6 +248,9 @@ class SoundboardService:
             head = await store.head_object(key)
             if head is None:
                 raise ApiError(422, "Uploaded file not found", "soundboard_missing_object")
+            if head.modified is None or datetime.now(UTC) - head.modified > rules.CONFIRM_MAX_AGE:
+                # not deleted: it may be someone's audio; the sweep decides
+                raise ApiError(422, "This upload has expired. Please upload it again.", "soundboard_upload_expired")
             if head.size <= 0 or head.size > limit:
                 await self._discard(slug, [key])
                 raise ApiError(422, f"Uploaded file is too large (max {limit} bytes)", "soundboard_too_large")

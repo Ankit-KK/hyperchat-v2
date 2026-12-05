@@ -80,6 +80,7 @@ All soundboard routes live under `/api/v1/dashboard/streamers/{streamer}/soundbo
    - the key is this creator's server key shape for the right kind (other creators' prefixes, `hypersounds/`, donor or legacy keys, traversal: all refused);
    - it is not used by any slot;
    - the object exists in R2, with the expected stored type and size within the limit;
+   - the object is at most 1 hour old (`This upload has expired. Please upload it again.`);
    - the bytes are really an MP3 (Layer III) of at most 7.0 s (+0.1 s) or a GIF/PNG/JPEG/WebP whose signature matches.
 
    The duration is measured on the server: the larger of mutagen's length and an independent frame-by-frame count, so VBR or Xing header tricks cannot understate it. Rejected uploads are deleted. R2 errors are a generic 502; missing R2 configuration is 503.

@@ -4,6 +4,7 @@ scratch database (strict_scratch_db), never on hyperchat_dev."""
 
 import itertools
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -19,6 +20,7 @@ from tests.integration import (
     identifier,
     make_donation,
     make_streamer,
+    update_streamer,
     make_user,
     new_browser,
     owned_creator,
@@ -469,11 +471,11 @@ def test_uploaded_objects_are_validated_and_rejects_removed(sb, case):
                 json={"kind": "audio", "content_type": "audio/mpeg", "content_length": 100}).json()["key"]
     image_key = upload(sb, h, slug, "image", image, ct="image/gif" if case == "bad_image_drops_audio" else "image/png")
     if case == "bad_image_drops_audio":
-        sb.store.objects[image_key] = StoredObject(PNG, "image/gif", "", {})  # GIF name, PNG bytes
+        sb.store.objects[image_key] = StoredObject(PNG, "image/gif", "", {}, sb.clock[0])  # GIF name, PNG bytes
     if case == "wrong_stored_type":
-        sb.store.objects[audio_key] = StoredObject(audio, "audio/ogg", "", {})
+        sb.store.objects[audio_key] = StoredObject(audio, "audio/ogg", "", {}, sb.clock[0])
     if case == "oversized_object":  # as if R2 had not enforced the signed length
-        sb.store.objects[audio_key] = StoredObject(m.mp3(2) + b"\x00" * 1_500_000, "audio/mpeg", "", {})
+        sb.store.objects[audio_key] = StoredObject(m.mp3(2) + b"\x00" * 1_500_000, "audio/mpeg", "", {}, sb.clock[0])
     r = sb.post(f"{S}/{slug}/soundboard/slots", headers=h,
                 json={"display_name": "X", "audio_key": audio_key, "image_key": image_key})
     expected = {"not_mp3": "Sound must be an MP3 file", "too_long": "Sound is longer than 7 seconds",
@@ -810,3 +812,43 @@ def test_deleting_a_sound_a_donation_names_keeps_its_file(sb):
     sb.store.deleted.clear()
     assert sb.delete(f"{S}/{slug}/soundboard/slots/{slot}", headers=h).status_code == 200
     assert sb.store.deleted == [keys["image_key"]] and keys["audio_key"] in sb.store.objects
+
+
+def test_an_old_unused_object_cannot_be_confirmed(sb):
+    """An upload is confirmed right after it is made. An older object under the prefix is a leftover (for a reused
+    slug, possibly another creator's), never a new upload."""
+    slug = "authtest-sb-leftover"
+    _, h = creator(sb, slug)
+    keys = pair(sb, h, slug)
+    stale = keys["audio_key"]
+    sb.store.objects[stale] = replace(sb.store.objects[stale], modified=sb.clock[0] - 3601)
+    r = sb.post(f"{S}/{slug}/soundboard/slots", headers=h, json={"display_name": "C", **keys})
+    assert (r.status_code, r.json()["error"]) == (422, "This upload has expired. Please upload it again.")
+    assert stale in sb.store.objects and not [x for x in rows(slug) if x["audio_key"]]  # nothing taken or removed
+
+
+def test_a_reused_slug_gets_none_of_the_previous_holders_audio(sb):
+    """A rename plus reuse of the slug: sold audio and leftovers both stay out of the new creator's board."""
+    slug = "authtest-sb-reuse"
+    sid, h = creator(sb, slug)
+    keys = pair(sb, h, slug)
+    slot = sb.post(f"{S}/{slug}/soundboard/slots", headers=h, json={"display_name": "C", **keys}).json()["slot_id"]
+    sold = stored(slug, slot)["audio_key"]
+    donation = make_donation(sid, 100, payment="success")
+    with db() as conn:
+        conn.execute("UPDATE public.donations SET hypersound_url = %s WHERE id = %s",
+                     (sb.store.public_url(sold), donation))
+    assert sb.delete(f"{S}/{slug}/soundboard/slots/{slot}", headers=h).status_code == 200
+    assert sold in sb.store.objects  # kept for the donation (PR 264)
+    leftover = f"soundboards/{slug}/0f8fad5b-d9cb-469f-a165-70867728950e.mp3"
+    sb.store.objects[leftover] = StoredObject(m.mp3(3.0), "audio/mpeg", "", {}, sb.clock[0] - 86400)
+
+    update_streamer(sid, streamer_slug=slug + "-renamed")
+    b, bh = other_creator(sb, slug)
+    for key, message in ((sold, "This upload was already used"),
+                         (leftover, "This upload has expired. Please upload it again.")):
+        image = upload(sb, bh, slug, "image", PNG, client=b)
+        r = b.post(f"{S}/{slug}/soundboard/slots", headers=bh,
+                   json={"display_name": "X", "audio_key": key, "image_key": image})
+        assert (r.status_code, r.json()["error"]) == (422, message)
+    assert not [x for x in rows(slug) if x["audio_key"]]

@@ -107,6 +107,7 @@ class ObjectHead:
     size: int
     content_type: str
     metadata: dict[str, str] = field(default_factory=dict)  # user metadata (head_upload only)
+    modified: datetime | None = None  # LastModified (head_object only)
 
 
 @dataclass(frozen=True)
@@ -415,7 +416,8 @@ class R2Store:
                 if _not_found(exc):
                     return None
                 raise
-            return ObjectHead(int(r.get("ContentLength", 0)), str(r.get("ContentType", "")))
+            return ObjectHead(int(r.get("ContentLength", 0)), str(r.get("ContentType", "")),
+                              modified=r.get("LastModified"))
         return await self._call(head)
 
     async def head_upload(self, key: str) -> ObjectHead | None:

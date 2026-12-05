@@ -62,11 +62,15 @@ RETURNING …;                                -- index donations_audio_queue_idx
 - **Audio choice (legacy order):** the hypersound, else the voice message, else the TTS file.
 - **Servable URLs:** only exactly one of these:
   - `<public base>/hypersounds/<one segment>.mp3`
+  - `<public base>/soundboards/<this creator's slug>/<uuid>.mp3` (the creator's own soundboard audio)
   - `<public base>/voice-messages/<this creator's slug>_<ms>_<hex>.webm`
   - `<public base>/tts-audio/<this creator's id>/<this donation's id>-<tag>.mp3` (or without `-<tag>`: audio generated before it)
   - `<public base>/system/silence.mp3`
 - **Anything else is skipped:** other hosts (legacy R2, Supabase storage), other creators' objects, query strings,
   fragments, `..` and encoded separators. Up to 10 such items are skipped per claim.
+- **Follow-up, slug immutability:** ownership of soundboard and voice objects is checked against the creator's current
+  slug. No application path renames a slug, but the database does not forbid it. After a rename, that creator's earlier
+  voice messages and soundboard audio are no longer served. Enforcing immutability needs a migration (not done).
 - **Answer:**
   - `200 {donation_id, kind: hypersound|voice|tts|silence, audio_url, display}`. `display` is the `audio-now-playing` donation object.
   - `204` with `Retry-After` when the next item is due within 60 s (for example, the 10 s auto-approve delay).

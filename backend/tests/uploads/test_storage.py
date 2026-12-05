@@ -2,6 +2,7 @@
 credentials (all values here are TEST-ONLY)."""
 
 import asyncio
+from datetime import UTC, datetime
 
 import pytest
 from botocore.exceptions import EndpointConnectionError
@@ -261,3 +262,15 @@ def test_list_soundboard_pages_through_the_soundboard_prefix_with_sizes():
         listed = asyncio.run(store.list_soundboard())
     stub.assert_no_pending_responses()
     assert [(o.key, o.last_modified, o.size) for o in listed] == [(key, when, 7)]
+
+
+def test_head_object_reports_last_modified():
+    """The soundboard confirm refuses old objects, so the real client must pass LastModified through."""
+    store, stub = stubbed_store()
+    sound = "soundboards/creator-a/0f8fad5b-d9cb-469f-a165-70867728950e.mp3"
+    when = datetime(2026, 12, 5, tzinfo=UTC)
+    stub.add_response("head_object", {"ContentLength": 5, "ContentType": "audio/mpeg", "LastModified": when},
+                      {"Bucket": "hyperchat-dev-media", "Key": sound})
+    with stub:
+        head = asyncio.run(store.head_object(sound))
+    assert (head.size, head.content_type, head.modified) == (5, "audio/mpeg", when)

@@ -436,3 +436,21 @@ def test_no_tokens_in_logs(obs):
     text = "\n".join(obs.app_state.log_capture.records)
     assert token not in text and sha256_hex(token) not in text and "hello there" not in text and "Ravi" not in text
     assert "obs audio claimed" in text and "obs token created" in text
+
+
+def test_own_soundboard_audio_plays_and_never_follows_a_reused_slug(clean):
+    """A rename (no application path does it) fails closed, and whoever takes the old slug gets nothing of it."""
+    slug = "authtest-p10-own"
+    sound = f"{BASE}/soundboards/{slug}/0f8fad5b-d9cb-469f-a165-70867728950e.mp3"
+    sid = make_streamer(slug)
+    first = queued(sid, minutes_ago=9, message=None, hypersound_url=sound)
+    r = claim(sid, slug)
+    assert (r.item.donation["id"], r.item.kind, r.item.audio_url) == (first, "hypersound", signed(sound))
+
+    later = queued(sid, minutes_ago=8, url="", message=None, hypersound_url=sound)
+    update_streamer(sid, streamer_slug=slug + "-renamed")
+    heir = make_streamer(slug)
+    r = claim(heir, slug)  # the new holder of the slug: the queue is by creator, not by slug
+    assert r.item is None and played(later) is None
+    r = claim(sid, slug + "-renamed")  # the renamed creator: the key names the old slug, so nothing is served
+    assert r.item is None and r.skipped == 1 and played(later) is not None
