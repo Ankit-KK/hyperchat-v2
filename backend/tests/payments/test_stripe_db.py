@@ -28,8 +28,10 @@ from app.storage.memory import InMemoryObjectStore
 from tests.integration import (
     ORIGIN,
     DOMAIN,
+    FRONT,
     STRIPE_TEST_EVENT_PREFIX,
     accept_soundboard_terms,
+    assert_test_redirect,
     db,
     fixture_db,
     make_donation,
@@ -57,6 +59,8 @@ class FakeStripe:
         self.sessions: list[dict] = []
 
     async def create_session(self, *, order_id, amount, currency, description, success_url, cancel_url):
+        assert_test_redirect(success_url)  # every Stripe session any DB test creates (W3 F-6)
+        assert_test_redirect(cancel_url)
         sid = "cs_test_" + secrets.token_hex(12)
         self.sessions.append({"id": sid, "order_id": order_id, "amount": amount, "currency": currency,
                               "success_url": success_url, "cancel_url": cancel_url})
@@ -163,6 +167,8 @@ def test_stripe_checkout_writes_a_pending_stripe_donation_bound_through_order_lo
     made = stripe.fake_stripe.sessions[-1]
     assert (made["order_id"], made["amount"], made["currency"]) == (out["order_id"], 10000, "INR")
     assert out["status_token"] not in made["success_url"] + made["cancel_url"]
+    for url in (made["success_url"], made["cancel_url"]):  # W3 F-6: the app under test redirects to the test frontend
+        assert url.startswith(f"{FRONT}/authtest-st-co?order_id={out['order_id']}&payment=")
 
 
 @pytest.mark.parametrize("country", ["IN", None])

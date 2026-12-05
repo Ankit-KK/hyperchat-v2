@@ -12,7 +12,7 @@ import pytest
 
 from app.core.config import Settings
 from app.payments import recover
-from tests.integration import PG_HOST, db, fixture_db, make_streamer, requires_db, target
+from tests.integration import FRONT, PG_HOST, db, fixture_db, make_streamer, requires_db, target
 from tests.payments.test_payments_db import (  # noqa: F401 (fixtures)
     D,
     aged,
@@ -99,7 +99,7 @@ def test_above_the_threshold_one_operator_types_a_detailed_reason_and_the_amount
     exactly; there is no second label, and dual control is never claimed. The alert is critical."""
     make_streamer("authtest-rec-big")
     r = client.post(f"/api/v1/public/streamers/authtest-rec-big/donations", json={"name": "Ravi", "amount": 6000},
-                    headers={"origin": "https://hyperchat.space"})
+                    headers={"origin": FRONT})
     assert r.status_code == 201, r.text
     out = r.json()
     client.tokens.append(out["status_token"])

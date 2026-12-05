@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from app.auth.google import DEVICE_CODE_URL, JWKS_URL, TOKEN_URL, GoogleIdentity, GoogleOAuth
 from app.auth.service import AdminGoogleNotLinked, AuthError
 from tests.integration import (
+    FRONT,
     DOMAIN,
     FIXTURE_ROLE,
     PG_HOST,
@@ -289,7 +290,7 @@ def test_a_new_admin_from_an_invitation_has_no_google_link_and_cannot_create_one
     assert boss.post("/api/v1/auth/invites", headers=headers, json={"email": email, "role": "admin"}).status_code == 201
     token = app.app_state.auth.sender.last_token()
     assert app.post("/api/v1/auth/invites/accept", json={"token": token, "password": "Invited-Admin-42"},
-                    headers={"origin": "https://hyperchat.space"}).status_code == 200
+                    headers={"origin": FRONT}).status_code == 200
     assert isinstance(sign_in(app, "gl-invited-sub", email), AdminGoogleNotLinked)
     assert link_google(monkeypatch, email, FakeGoogle("gl-invited-sub", "invited@gmail.invalid")) == 0
 
