@@ -1,0 +1,103 @@
+{
+ "api_version": "2026-04-22.dahlia",
+ "created": 1796501567,
+ "data": {
+  "object": {
+   "allowed_payment_method_types": [
+    "card"
+   ],
+   "amount": 500,
+   "amount_capturable": 0,
+   "amount_details": {
+    "tip": {}
+   },
+   "amount_received": 0,
+   "application": null,
+   "application_fee_amount": null,
+   "automatic_payment_methods": null,
+   "canceled_at": null,
+   "cancellation_reason": null,
+   "capture_method": "automatic_async",
+   "client_secret": "<REDACTED>",
+   "confirmation_method": "automatic",
+   "created": 1796501566,
+   "currency": "usd",
+   "customer": null,
+   "customer_account": null,
+   "description": null,
+   "excluded_payment_method_types": null,
+   "id": "pi_W3x0608580b6e88",
+   "last_payment_error": null,
+   "latest_charge": null,
+   "livemode": false,
+   "managed_payments": {
+    "enabled": false
+   },
+   "metadata": {},
+   "next_action": {
+    "type": "use_stripe_sdk",
+    "use_stripe_sdk": {
+     "directory_server_encryption": {
+      "algorithm": "RSA",
+      "certificate": "<REDACTED>",
+      "directory_server_id": "<REDACTED>",
+      "root_certificate_authorities": "<REDACTED>"
+     },
+     "directory_server_name": "visa",
+     "merchant": "acct_W3x6defc3df10c0",
+     "one_click_authn": null,
+     "server_transaction_id": "<REDACTED>",
+     "three_d_secure_2_source": "payatt_W3xb86e0cdc1303",
+     "three_ds_frontend_optimizations": "eyJtZXRob2RfdGltZW91dCI6MTAsInNraXBfbWV0aG9kIjpmYWxzZSwic2FuZGJveF9tZXRob2QiOnRydWUsInNhbmRib3hfY2hhbGxlbmdlIjpmYWxzZSwicmVjb3JkX2ZpbmFsX2NyZXMiOnRydWUsInBvbGxfaW50ZW50X2R1cmluZ19jaGFsbGVuZ2UiOnRydWUsImZ1bGxzY3JlZW5faG9zdGVkX2NoYWxsZW5nZSI6ZmFsc2UsInNob3dfbG9hZGluZ19iYXIiOnRydWUsInNob3dfY2hhbGxlbmdlX2ZyYW1lX2R1cmluZ19maW5nZXJwcmludGluZyI6dHJ1ZSwiZnVsbHNjcmVlbl9jaGFsbGVuZ2UiOmZhbHNlLCJ3YXJuX29uX2FiYW5kb24iOnRydWUsImZ1bGxfcGFzc2tleV9hdHRyaWJ1dGVzIjp0cnVlfQ==",
+     "three_ds_method_url": "",
+     "type": "stripe_3ds2_fingerprint"
+    }
+   },
+   "object": "payment_intent",
+   "on_behalf_of": null,
+   "payment_details": {
+    "customer_reference": null,
+    "order_reference": "cs_test_W3xc6c40f42c0dc"
+   },
+   "payment_method": "pm_W3x3ac65ad667c5",
+   "payment_method_configuration_details": null,
+   "payment_method_options": {
+    "card": {
+     "installments": null,
+     "mandate_options": null,
+     "network": null,
+     "request_three_d_secure": "automatic"
+    }
+   },
+   "payment_method_types": [
+    "card"
+   ],
+   "payment_record": null,
+   "presentment_details": {
+    "presentment_amount": 48346,
+    "presentment_currency": "inr"
+   },
+   "processing": null,
+   "receipt_email": null,
+   "review": null,
+   "setup_future_usage": null,
+   "shared_payment_granted_token": null,
+   "shipping": null,
+   "source": null,
+   "statement_descriptor": null,
+   "statement_descriptor_suffix": null,
+   "status": "requires_action",
+   "transfer_data": null,
+   "transfer_group": null
+  }
+ },
+ "id": "evt_W3x9817ca0d95c6",
+ "livemode": false,
+ "object": "event",
+ "pending_webhooks": 3,
+ "request": {
+  "id": null,
+  "idempotency_key": "<REDACTED>"
+ },
+ "type": "payment_intent.requires_action"
+}

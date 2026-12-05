@@ -1,0 +1,131 @@
+{
+ "api_version": "2026-04-22.dahlia",
+ "created": 1796501469,
+ "data": {
+  "object": {
+   "allowed_payment_method_types": [
+    "card"
+   ],
+   "amount": 500,
+   "amount_capturable": 0,
+   "amount_details": {
+    "tip": {}
+   },
+   "amount_received": 0,
+   "application": null,
+   "application_fee_amount": null,
+   "automatic_payment_methods": null,
+   "canceled_at": null,
+   "cancellation_reason": null,
+   "capture_method": "automatic_async",
+   "client_secret": "<REDACTED>",
+   "confirmation_method": "automatic",
+   "created": 1796501469,
+   "currency": "usd",
+   "customer": null,
+   "customer_account": null,
+   "description": null,
+   "excluded_payment_method_types": null,
+   "id": "pi_W3x25655272326d",
+   "last_payment_error": {
+    "advice_code": "try_again_later",
+    "charge": "ch_W3x7d3aeb09b03f",
+    "code": "card_W3x53c938717186",
+    "decline_code": "generic_decline",
+    "doc_url": "https://stripe.com/docs/error-codes/card-declined",
+    "message": "Your card was declined.",
+    "network_decline_code": "01",
+    "payment_method": {
+     "allow_redisplay": "limited",
+     "billing_details": "<REDACTED_OBJECT>",
+     "card": {
+      "brand": "visa",
+      "checks": {
+       "address_line1_check": null,
+       "address_postal_code_check": null,
+       "cvc_check": "pass"
+      },
+      "country": "US",
+      "display_brand": "visa",
+      "exp_month": 12,
+      "exp_year": 2034,
+      "fingerprint": "<REDACTED>",
+      "funding": "credit",
+      "generated_from": null,
+      "last4": "0002",
+      "networks": {
+       "available": [
+        "visa"
+       ],
+       "preferred": null
+      },
+      "regulated_status": "unregulated",
+      "three_d_secure_usage": {
+       "supported": true
+      },
+      "wallet": null
+     },
+     "created": 1796501469,
+     "customer": null,
+     "customer_account": null,
+     "id": "pm_W3x638efe4772df",
+     "livemode": false,
+     "metadata": {},
+     "object": "payment_method",
+     "shared_payment_granted_token": null,
+     "type": "card"
+    },
+    "payment_method_type": "card",
+    "type": "card_error"
+   },
+   "latest_charge": "ch_W3x7d3aeb09b03f",
+   "livemode": false,
+   "managed_payments": {
+    "enabled": false
+   },
+   "metadata": {},
+   "next_action": null,
+   "object": "payment_intent",
+   "on_behalf_of": null,
+   "payment_details": {
+    "customer_reference": null,
+    "order_reference": "cs_test_W3x869c0837aa99"
+   },
+   "payment_method": null,
+   "payment_method_configuration_details": null,
+   "payment_method_options": {
+    "card": {
+     "installments": null,
+     "mandate_options": null,
+     "network": null,
+     "request_three_d_secure": "automatic"
+    }
+   },
+   "payment_method_types": [
+    "card"
+   ],
+   "payment_record": null,
+   "processing": null,
+   "receipt_email": null,
+   "review": null,
+   "setup_future_usage": null,
+   "shared_payment_granted_token": null,
+   "shipping": null,
+   "source": null,
+   "statement_descriptor": null,
+   "statement_descriptor_suffix": null,
+   "status": "requires_payment_method",
+   "transfer_data": null,
+   "transfer_group": null
+  }
+ },
+ "id": "evt_W3x92a74783a582",
+ "livemode": false,
+ "object": "event",
+ "pending_webhooks": 3,
+ "request": {
+  "id": null,
+  "idempotency_key": "<REDACTED>"
+ },
+ "type": "payment_intent.payment_failed"
+}
