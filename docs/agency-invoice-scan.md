@@ -38,13 +38,15 @@ invoice list shows it), as D2 decides.
 ### Retry or reject
 
 - **Retry** (the document stays quarantined; at most 5 attempts, 15 minutes apart): anything that fails before a step
-  runs. Store or database down, stale or missing signatures, the launcher refused, no unit started (no
-  `Finished with result` line), or systemd's own setup codes 200-243.
-- **Reject** (final; the document becomes `rejected` and never returns): the document is missing, changed or fails a
-  pre-check, or a started step does anything but pass (a reject verdict, FOUND, a timeout, an OOM kill, a crash, a
+  runs. Store or database down, the object missing (nothing was examined: a wrong bucket looks the same), the
+  launcher refused or its lock busy for 4 minutes, no unit started (no `Finished with result` line), or systemd's own
+  setup codes 200-243. Stale or missing signatures stop a pass before it claims anything, so a host-wide fault does
+  not use up the attempts; an attempt can still meet one if the bound passes mid-run.
+- **Reject** (final; the document becomes `rejected` and never returns): the document changed or fails a pre-check, or a started step does anything but pass (a reject verdict, FOUND, a timeout, an OOM kill, a crash, a
   non-zero exit, unparseable output). A rejected document's invoice stays `submitted`; an admin rejects it, which
   releases its reservation.
-- After 5 retries the invoice stays quarantined and unclaimed until an admin rejects it.
+- After 5 retries the invoice stays quarantined and unclaimed until an admin rejects it. There is no re-queue: the
+  agency then submits again with a new invoice number and document (both stay used, 0074).
 
 Logs and evidence carry reason codes, ids, versions and the signature name only, never document content.
 
@@ -58,9 +60,10 @@ Logs and evidence carry reason codes, ids, versions and the signature name only,
   `ReadWritePaths` of the unit). It never opens, links or binds a path the orchestrator owns, so there is no symlink
   or hard-link race, and the orchestrator keeps its own group only (RG-1).
 - **The environment from SUDO_USER**: DEV's orchestrator can only run DEV's sandbox user, never production's.
-- **sudo-rs**: Ubuntu 26.04's sudo is sudo-rs 0.2.13. `deploy/invoice-scan/sudoers` has no `Defaults` line (env_reset
-  on and setenv off are the defaults in both implementations, and older sudo-rs cannot parse a per-user Defaults
-  list). sudo-rs before 0.2.13 also refuses argument wildcards, so the rule needs 0.2.13 or classic sudo.
+- **sudo-rs**: Ubuntu 26.04's sudo is sudo-rs 0.2.13, which accepts this file (tested). `deploy/invoice-scan/sudoers`
+  has no `Defaults` line: env_reset on and setenv off are the defaults in both implementations, and sudo-rs 0.2.2
+  (Ubuntu 24.04's package) could not parse a per-user Defaults list. 0.2.2 also refused the rule itself; which
+  version first accepts it was not established. Use 26.04's sudo-rs or classic sudo.
 
 ## Not in the pipeline (D2)
 

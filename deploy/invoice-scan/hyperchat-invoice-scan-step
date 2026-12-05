@@ -14,7 +14,7 @@
 # stderr, systemd-run's report ("Finished with result: success | exit-code | timeout | oom-kill | signal ..."). No
 # "Finished with result" line means the unit never started (the caller retries); the exit code is the step's
 # (clamscan 0 clean, 1 found, 2 error; 200-243 systemd could not set the unit up), or 64 usage, 66 no work directory or
-# an empty / oversized document, 75 another step is running (all before any unit starts).
+# an empty / oversized document, 75 another step held the lock for 4 minutes (all before any unit starts).
 set -euo pipefail
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -39,7 +39,7 @@ WORK=/var/lib/hyperchat-invoice-scan-work
 [[ -d $WORK && ! -L $WORK && $(stat -c %u:%a "$WORK") == 0:700 ]] || exit 66
 # One document at a time on the host (DEV and production share its memory), whoever calls.
 exec 9>"$WORK/lock"
-flock -n 9 || exit 75
+flock -w 240 9 || exit 75  # wait out the other environment's step (180 s at most) rather than fail an attempt
 FILE=$WORK/$ENVNAME-$DOC.pdf
 trap 'rm -f -- "$FILE"' EXIT
 head -c $((MAX + 1)) > "$FILE"

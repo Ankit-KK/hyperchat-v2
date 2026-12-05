@@ -193,11 +193,17 @@ def test_a_changed_document_is_rejected_without_running_a_step(tmp_path):
     assert db.results[0][1:4] == ("reject", "document_changed", None) and seen == []
 
 
-def test_stale_signatures_retry_and_a_rejecting_step_cleans_up(tmp_path):
+def test_stale_signatures_claim_nothing_a_missing_object_retries_and_a_rejecting_step_stores_nothing(tmp_path):
     scanner, db, store, claim, order, seen = setup(tmp_path)
     cvd(tmp_path / "clam" / "daily.cld", NOW - timedelta(days=2))
+    assert asyncio.run(scanner.run_once()) == []
+    assert db.claims == [claim] and db.results == [] and seen == []  # not claimed: no attempt used up
+
+    (tmp_path / "m").mkdir()
+    scanner, db, store, claim, order, seen = setup(tmp_path / "m")
+    store.objects.clear()  # nothing was examined: a wrong bucket looks the same, so never a final reject
     asyncio.run(scanner.run_once())
-    assert db.results[0][1:3] == ("retry", "signatures_stale") and seen == []
+    assert db.results[0][1:3] == ("retry", "document_missing") and seen == []
 
     async def found(step, document_id, data):
         if step == "structure":

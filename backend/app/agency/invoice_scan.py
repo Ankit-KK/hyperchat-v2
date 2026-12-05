@@ -162,7 +162,8 @@ async def run_step(step: str, document_id: str, data: bytes) -> StepRun:
         proc.kill()
         await proc.wait()
         raise Retry(f"{step}_launcher_timeout") from None
-    return StepRun(proc.returncode, out.decode("utf-8", "replace")[:4096], err.decode("utf-8", "replace")[:4096])
+    # stderr keeps its TAIL: systemd-run's "Finished with result" line comes last, after anything the step printed
+    return StepRun(proc.returncode, out.decode("utf-8", "replace")[:4096], err.decode("utf-8", "replace")[-4096:])
 
 
 @dataclass
@@ -206,8 +207,8 @@ class Scanner:
         except StorageError as exc:
             if str(exc) == "too_large":
                 raise Reject("precheck_too_large") from None
-            if "NoSuchKey" in str(exc) or "404" in str(exc):
-                raise Reject("document_missing") from None
+            if "NoSuchKey" in str(exc) or "404" in str(exc):  # nothing examined (a wrong bucket looks the same)
+                raise Retry("document_missing") from None
             raise Retry("store_read_failed") from None
         sha256 = hashlib.sha256(data).hexdigest()
         if sha256 != claim.sha256:
@@ -225,7 +226,14 @@ class Scanner:
         return "pass", None, sha256, evidence
 
     async def run_once(self, limit: int = MAX_PER_RUN) -> list[str]:
+        """Claims nothing while the signatures are missing or stale: a host-wide fault must not use up the attempts
+        (5 per invoice) of every document it would have claimed."""
         results = []
+        try:
+            signatures(self.signature_db, self.clock())
+        except Retry as r:
+            log.warning("invoice scan skipped", extra={"reason": r.reason})
+            return results
         for _ in range(limit):
             claim = await self._next()
             if claim is None:

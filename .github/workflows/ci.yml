@@ -199,7 +199,7 @@ jobs:
             mkdir -p /tmp/r/backend/tests/agency /tmp/r/deploy && cp -r /repo/deploy/invoice-scan /tmp/r/deploy/
             cp /repo/backend/tests/agency/test_invoice_pdf_check.py /tmp/r/backend/tests/agency/ && cd /tmp/r/backend
             python3 -m pytest -q -p no:cacheprovider -rs tests/agency/test_invoice_pdf_check.py 2>&1 | tee /tmp/out
-            ! grep -q "SKIPPED" /tmp/out  # the tools are installed here: a skip is a failure'
+            if grep -q "SKIPPED" /tmp/out; then echo "FAIL: skipped although qpdf and pikepdf are installed"; exit 1; fi'
       - name: PostgreSQL clusters (pg_hba terminal rules, ident map sync, role re-assert) in a throwaway container
         # Strix run 13: deploy/postgres/setup_cluster.sh for real on a DEV-shaped 15 and a production-shaped 17 cluster
         # first set up the old way, then every legitimate connection (postgres incl. replication, root, each service
