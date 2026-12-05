@@ -402,6 +402,10 @@ def cleanup_synthetic_rows() -> None:
             owner.execute("DELETE FROM public.donations WHERE streamer_id IN "
                           "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (SLUG_PREFIX + "%",))
             owner.execute("ALTER TABLE public.donations ENABLE TRIGGER donations_credit_delete_guard")
+            # 0075: the synthetic creators' donation intents (FK RESTRICT on streamers; their attempts went above)
+            if owner.execute("SELECT to_regclass('public.donation_intents') IS NOT NULL").fetchone()[0]:
+                owner.execute("DELETE FROM public.donation_intents WHERE streamer_id IN "
+                              "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (SLUG_PREFIX + "%",))
             # 0050: synthetic rate rows carry ECB dates before 2002 (no real one is that old); append-only for the
             # runtime roles, and referenced only by the synthetic donations deleted above
             owner.execute("DELETE FROM public.exchange_rates WHERE rate_date < '2002-01-01'")

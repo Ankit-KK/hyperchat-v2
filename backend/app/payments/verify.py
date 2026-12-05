@@ -1862,6 +1862,38 @@ HEAD_DELTAS = {
         table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _W5_TABLES},
         runtime_rights={t: frozenset() for t in _W5_TABLES},
     ),
+    "0075": _delta(
+        "W1 donation intents and payment attempts (Stripe and shared-ledger register 2026-12-05, P-1 amended): "
+        "donation_intents (the routing record, OD-S01-3 a; app SELECT / INSERT, readonly SELECT; data not read), "
+        "donations.intent_id / attempt_finality / card_country with one-open and one-paid partial unique indexes, the "
+        "donations_intent_guard trigger (OD-R1: no Stripe attempt for an India-routed or unknown-country intent; the "
+        "attempt columns frozen for the runtime roles), donation_intent_sibling_paid (EXECUTE nobody; the intent lock), "
+        "payment_attempt_mark_final (EXECUTE app; finality needs the signed checkout.session.expired event), "
+        "donation_intents_purge_ip (EXECUTE app and worker, as jobs_purge) and both receive definers re-created with "
+        "one branch: a capture of an intent whose other attempt is paid is 'duplicate_intent_capture' (recorded, "
+        "never credited, refund alert as a mismatch; OD-A3 a). Signatures, owners, search paths and ACLs of the "
+        "receive definers unchanged; the payment_refund_queue view reads system_alerts and payment_integrity_current.",
+        functions={"donations_intent_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "donation_intent_sibling_paid": _fn("p_donation uuid", "boolean", "plpgsql", _SPT_ONLY),
+                   "payment_attempt_mark_final": _fn("p_order_id text, p_provider jsonb", "text", "plpgsql",
+                                                     _SPT_ONLY),
+                   "donation_intents_purge_ip": _fn("p_dry_run boolean", "bigint", "plpgsql", _SPT_ONLY)},
+        pins={"donations_intent_guard": "bd2116d3565de67983957c2b866ed50c",  # md5(prosrc), read on PG17
+              "donation_intent_sibling_paid": "5e0d254e3d3b2c395b56643b38901e0a",
+              "payment_attempt_mark_final": "d005a5bc512115d6b5d8f9fe32c518d3",
+              "donation_intents_purge_ip": "de5e5d6431f81c0270db4c25881c2cd3",
+              "razorpay_webhook_receive": "cf53decf15a891416f8526f2b2a6307d",
+              "stripe_webhook_receive": "b01f6132b7519de5d84e68617505d880"},
+        triggers={("donations", "donations_intent_guard"):
+                  ("donations_intent_guard", "BEFORE", "ROW", frozenset({"INSERT", "UPDATE"}))},
+        definers=frozenset({"payment_attempt_mark_final", "donation_intents_purge_ip"}),
+        fn_acls={"donations_intent_guard": frozenset(), "donation_intent_sibling_paid": frozenset(),
+                 "payment_attempt_mark_final": frozenset({"hyperchat_app"}),
+                 "donation_intents_purge_ip": frozenset({"hyperchat_app", "hyperchat_worker"})},
+        relations={"donation_intents": {"data": False}},
+        table_acls={"donation_intents": {"hyperchat_app": ("SELECT", "INSERT"), "hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"donation_intents": frozenset({("hyperchat_app", "SELECT"), ("hyperchat_app", "INSERT")})},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

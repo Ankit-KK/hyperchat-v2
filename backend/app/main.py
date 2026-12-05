@@ -172,7 +172,13 @@ async def lifespan(app: FastAPI):
             if settings.stripe_secret_key and settings.stripe_secret_key.get_secret_value() else None,
             # register P-3 (W2): Cloudflare's country only behind its trust gate (off by default)
             countries=CloudflareCountry() if settings.cloudflare_trust_enabled
-            else StaticCountry(settings.payment_static_country), frontend_url=settings.frontend_url)
+            else StaticCountry(settings.payment_static_country), frontend_url=settings.frontend_url,
+            # migration 0075 (W1): the read-only rk_ key for attempt finality (OD-S2), Stripe's currencies and
+            # minimums (OD-F1 / OD-G1) and the routing record's IP pepper (OD-S01-3)
+            stripe_reader=StripeClient(settings.stripe_readonly_key.get_secret_value())
+            if settings.stripe_readonly_key and settings.stripe_readonly_key.get_secret_value() else None,
+            stripe_minimums=settings.stripe_currency_minimums,
+            ip_pepper=settings.routing_ip_pepper.get_secret_value() if settings.routing_ip_pepper else None)
         # Phase 9: channel authorization and client config; events are published by the worker.
         app.state.realtime = RealtimeService(
             enabled=settings.realtime_enabled, apps=PusherApps.from_settings(settings), repo=RealtimeRepository(conn),
