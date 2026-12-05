@@ -19,6 +19,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.core.proxy import cloudflare_country
+
 API_BASE = "https://api.stripe.com/v1"
 TIMEOUT_SECONDS = 10.0
 ACCOUNT = "stripe"  # donations.payment_account of every Stripe donation (migration 0058's provider-aware CHECK)
@@ -75,6 +77,15 @@ class StaticCountry:
 
     async def country(self, client_ip: str | None) -> str | None:
         return self.value
+
+
+class CloudflareCountry:
+    """Register P-3 (W2): Cloudflare's CF-IPCountry, used only when HYPERCHAT_CLOUDFLARE_TRUST_ENABLED is on. The
+    header is vetted once, in app.core.proxy.UnixSocketProxyHeaders: trusted only when nginx's hop is a Cloudflare
+    edge; XX, T1, malformed or missing means None (unknown: Razorpay only)."""
+
+    async def country(self, client_ip: str | None) -> str | None:
+        return cloudflare_country()
 
 
 class StripeClient:
