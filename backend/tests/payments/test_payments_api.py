@@ -36,7 +36,7 @@ from tests.payments.fakes import (
 P = "/api/v1/public/streamers"
 D = "/api/v1/public/donations"
 W = "/api/v1/webhooks/razorpay"
-FRONT = "https://app.quicktestspace.site"
+FRONT = "https://app.hyperchat.test"  # reserved (RFC 6761): never a real site
 ORIGIN = {"origin": FRONT}
 HEX = "b" * 32
 BASE = "https://media.example.test"
@@ -265,8 +265,8 @@ def seed_media(world, key):
 
 # ── checkout: request guards ────────────────────────────────────────────────
 
-@pytest.mark.parametrize("origin", [None, "https://evil.invalid", "null", "https://app.quicktestspace.site.evil.invalid",
-                                    "http://app.quicktestspace.site"])
+@pytest.mark.parametrize("origin", [None, "https://evil.invalid", "null", "https://app.hyperchat.test.evil.invalid",
+                                    "http://app.hyperchat.test"])
 def test_checkout_needs_a_trusted_origin(client, world, origin):
     r = checkout(client, headers={"origin": origin} if origin else {})
     assert (r.status_code, r.json()) == (403, {"error": "Request origin not allowed"})

@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.core.config import get_settings
 from tests.agency.test_agency_applications_db import TERMS_SHA, TERMS_VERSION, apply
 from tests.integration import (
+    FRONT,
     DOMAIN,
     ORIGIN,
     PASSWORD,
@@ -284,7 +285,7 @@ def _gains(app, credentialed, csrf: str | None, keep) -> list:
     not, from either origin. An empty list: the credential grants nothing there."""
     gained = []
     for method, path in _routes(app, keep):
-        for origin in (PARTNERS, "https://hyperchat.space"):
+        for origin in (PARTNERS, FRONT):
             headers = {"origin": origin, **({"x-csrf-token": csrf} if csrf else {})}
             anon = new_browser(app).request(method, path, headers=headers, json={})
             got = credentialed.request(method, path, headers=headers, json={})

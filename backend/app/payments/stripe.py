@@ -107,9 +107,15 @@ class StripeClient:
                              success_url: str, cancel_url: str) -> Session:
         """POST /checkout/sessions: a hosted, card-only, one-line payment session bound to our order id
         (client_reference_id, which the webhook definer checks). Never retried; the returned session must be exactly
-        the one requested."""
+        the one requested.
+
+        Adaptive Pricing is off per session: the donor pays in the donation's own currency, never a Stripe-converted
+        one (W3 F-1/F-8: INR presentment with a conversion fee changed the disputed amount). Link is hidden: with it,
+        a card-only session still offered Link-funded Bank and Klarna (W3 F-7). Card wallets (Apple Pay, Google Pay)
+        are part of `card` and stay."""
         form = {
             "mode": "payment", "client_reference_id": order_id, "payment_method_types[0]": "card",
+            "adaptive_pricing[enabled]": "false", "wallet_options[link][display]": "never",
             "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": currency.lower(),
             "line_items[0][price_data][unit_amount]": str(amount),
             "line_items[0][price_data][product_data][name]": description,
@@ -118,9 +124,12 @@ class StripeClient:
         data = await self._call("POST", "/checkout/sessions", form, {"Idempotency-Key": f"hyperchat-{order_id}"})
         status = 200
         sid, url, total, cur = data.get("id"), data.get("url"), data.get("amount_total"), data.get("currency")
+        ap = data.get("adaptive_pricing")
+        adaptive = ap.get("enabled", True) if isinstance(ap, dict) else ap  # absent is fine; present must say off
         if (not isinstance(sid, str) or not SESSION_ID.match(sid) or not isinstance(url, str)
                 or not url.startswith("https://") or type(total) is not int or total != amount
-                or cur != currency.lower() or data.get("client_reference_id") != order_id):
+                or cur != currency.lower() or data.get("client_reference_id") != order_id
+                or adaptive not in (None, False)):  # Stripe ignored the switch: never a converted presentment
             raise StripeError("bad_response", status)
         return Session(sid, url, total, currency)
 
