@@ -13,7 +13,9 @@ from app.alerts import Alerts
 from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
 from app.payments.accounts import health_report
+from app.payments.attempts import AttemptStore
 from app.payments.razorpay import PAYMENT_ID
+from app.payments.stripe import PAYMENT_INTENT
 from app.security.audit import security_event
 from app.stepup.actions import StepUp, step_up, uid
 
@@ -156,6 +158,38 @@ async def resolve_captured_without_donation(payment_id: str, body: CaptureResolu
         raise AuthError(404, "No open captured-without-donation payment with this id", "not_found")
     security_event("admin_capture_resolved", actor_user_id=current.user.id, payment_id=payment_id, reason=body.reason)
     return done
+
+
+class RefundConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: StrictStr = Field(min_length=1, max_length=500)
+    # Razorpay: the rfnd_ id; Stripe (P-5): a re_ id or the partner's reference (the database checks it per provider)
+    reference: StrictStr = Field(min_length=1, max_length=120)
+
+
+_REFUND_ERRORS = {"not_authorized": (403, "Not allowed"), "bad_request": (400, "Invalid confirmation"),
+                  "not_found": (404, "No refund is queued for this payment"),
+                  "not_queued": (409, "This payment is already confirmed, resolved or refunded"),
+                  "bad_reference": (400, "The refund reference does not fit this payment's provider")}
+
+
+@router.post("/payments/refund-queue/{payment_id}/confirm")
+async def confirm_queued_refund(payment_id: str, body: RefundConfirmation, request: Request,
+                                current: CurrentUser = Depends(require_admin)) -> dict:
+    """OD-A3 (a): an operator confirms a queued refund (a duplicate capture on a paid donation intent) was made
+    (Razorpay) or asked of the partner (Stripe, P-5). Admin + CSRF; one append-only row recording who, when, why and
+    the reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never refunds."""
+    admin_service(request)  # 503 without a database
+    if not (PAYMENT_ID.match(payment_id) or PAYMENT_INTENT.match(payment_id)):
+        raise AuthError(404, "Not found", "not_found")
+    row = await AttemptStore(request.app.state.db.connection).confirm_refund(
+        payment_id, reason=body.reason.strip(), reference=body.reference, actor_user_id=current.user.id)
+    if row["result"] != "confirmed":
+        status, message = _REFUND_ERRORS.get(row["result"], (409, "Not confirmed"))
+        raise AuthError(status, message, row["result"])
+    security_event("admin_refund_confirmed", actor_user_id=current.user.id, payment_id=payment_id)
+    return {"payment_id": payment_id, "state": "operator_confirmed", "confirmation_id": row["confirmation_id"],
+            "confirmed_at": row["confirmed_at"], "confirmed_by": current.user.id, "reference": body.reference}
 
 
 @router.post("/creators", status_code=201)

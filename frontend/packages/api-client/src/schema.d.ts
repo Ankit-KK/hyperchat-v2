@@ -1036,6 +1036,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/payments/refund-queue/{payment_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Queued Refund
+         * @description OD-A3 (a): an operator confirms a queued refund (a duplicate capture on a paid donation intent) was made
+         *     (Razorpay) or asked of the partner (Stripe, P-5). Admin + CSRF; one append-only row recording who, when, why and
+         *     the reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never refunds.
+         */
+        post: operations["confirm_queued_refund_api_v1_admin_payments_refund_queue__payment_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users": {
         parameters: {
             query?: never;
@@ -2524,6 +2546,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/donations/{order_id}/attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attempt */
+        post: operations["attempt_api_v1_public_donations__order_id__attempts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/donations/{order_id}/confirm": {
         parameters: {
             query?: never;
@@ -2696,6 +2735,23 @@ export interface paths {
         };
         /** Goal */
         get: operations["goal_api_v1_public_streamers__slug__goal_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/streamers/{slug}/payment-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment Options */
+        get: operations["payment_options_api_v1_public_streamers__slug__payment_options_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3283,6 +3339,17 @@ export interface components {
             };
             /** Target */
             target: string;
+        };
+        /**
+         * AttemptRequest
+         * @description Migration 0076: another way to pay the same donation (a new attempt of its intent).
+         */
+        AttemptRequest: {
+            /**
+             * Gateway
+             * @enum {string}
+             */
+            gateway: "razorpay" | "stripe";
         };
         /** AudioReplace */
         AudioReplace: {
@@ -4109,6 +4176,13 @@ export interface components {
             next_cursor: string | null;
             /** Pending Count */
             pending_count: number;
+        };
+        /** RefundConfirmation */
+        RefundConfirmation: {
+            /** Reason */
+            reason: string;
+            /** Reference */
+            reference: string;
         };
         /** ResetIn */
         ResetIn: {
@@ -6351,6 +6425,43 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_queued_refund_api_v1_admin_payments_refund_queue__payment_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefundConfirmation"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -9109,6 +9220,41 @@ export interface operations {
             };
         };
     };
+    attempt_api_v1_public_donations__order_id__attempts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttemptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     confirm_api_v1_public_donations__order_id__confirm_post: {
         parameters: {
             query?: never;
@@ -9411,6 +9557,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Goal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    payment_options_api_v1_public_streamers__slug__payment_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

@@ -8,6 +8,7 @@ import json
 import re
 import unicodedata
 import uuid
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -276,6 +277,16 @@ class Settings(BaseSettings):
     # Cloudflare edge (app.core.proxy). OFF by default; turn on only after every V-CF step passes and the owner's go
     # (docs/operations/cloudflare-country-validation.md). Off: country unknown, client address as today.
     cloudflare_trust_enabled: bool = False
+    # W1 / migration 0076 (register OD-F1, OD-G1): the currencies Stripe takes and each one's minimum donation, a JSON
+    # object {"USD": "25.00", ...}. Empty (the default) = Stripe takes nothing. No minimum is built in: the values wait
+    # for the commercial validation (G4, G8). INR is refused here (OD-F1: INR stays on Razorpay until the owner says).
+    stripe_currency_minimums: dict[str, Decimal] = Field(default_factory=dict)
+    # OD-S2: a separate read-only restricted key (rk_, Checkout Sessions and PaymentIntents read) used to confirm that
+    # an attempt can no longer be paid before a gateway switch, and for the card-country risk signal (P-2). The checkout
+    # key above should itself be a restricted key with only Checkout Session write. Unset = no switch away from Stripe.
+    stripe_readonly_key: SecretStr | None = None
+    # OD-S01-3 (a): the pepper of the routing record's IP hash (HMAC-SHA256); unset = no IP hash is stored
+    routing_ip_pepper: SecretStr | None = None
 
     @model_validator(mode="after")
     def _refuse_stripe_keys_of_the_wrong_mode(self) -> "Settings":
@@ -292,6 +303,21 @@ class Settings(BaseSettings):
         if self.payment_static_country and self.cloudflare_trust_enabled:
             raise ValueError("Refusing to start: set HYPERCHAT_PAYMENT_STATIC_COUNTRY or "
                              "HYPERCHAT_CLOUDFLARE_TRUST_ENABLED, not both")
+        readonly = _secret_value(self.stripe_readonly_key)
+        if readonly and (not readonly.startswith("rk_") or key_mode(readonly) != expected):
+            raise ValueError(f"Refusing to start: HYPERCHAT_STRIPE_READONLY_KEY must be a {expected}-mode Stripe "
+                             "restricted key (rk_) here")
+        from app.payments.stripe import TWO_DECIMAL
+        for currency, minimum in self.stripe_currency_minimums.items():
+            if currency == "INR":
+                raise ValueError("Refusing to start: HYPERCHAT_STRIPE_CURRENCY_MINIMUMS lists INR (OD-F1: INR stays "
+                                 "on Razorpay)")
+            if currency not in TWO_DECIMAL or not minimum > 0:
+                raise ValueError("Refusing to start: HYPERCHAT_STRIPE_CURRENCY_MINIMUMS needs supported currencies "
+                                 "with positive minimums")
+        pepper = _secret_value(self.routing_ip_pepper)
+        if pepper and len(pepper) < 32:
+            raise ValueError("Refusing to start: HYPERCHAT_ROUTING_IP_PEPPER needs at least 32 characters")
         return self
 
     # ── Didit identity verification (KYC PR3, app.kyc). Creator OWNERS verify their identity; starting one is

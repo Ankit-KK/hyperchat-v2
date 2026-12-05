@@ -212,6 +212,17 @@
    "from": "0001",
    "roles": []
   },
+  "public.donation_intent_sibling_paid(uuid)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.donation_intents_purge_ip(boolean)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_worker"
+   ]
+  },
   "public.donations_audio_guard()": {
    "from": "0001",
    "roles": []
@@ -229,6 +240,10 @@
    "roles": []
   },
   "public.donations_credit_writer()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.donations_intent_guard()": {
    "from": "0001",
    "roles": []
   },
@@ -704,6 +719,12 @@
    "from": "0001",
    "roles": []
   },
+  "public.payment_attempt_mark_final(text,jsonb)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.payment_evidence_fp(uuid)": {
    "from": "0001",
    "roles": []
@@ -735,6 +756,12 @@
    "from": "0001",
    "roles": [
     "hyperchat_payrecovery"
+   ]
+  },
+  "public.payment_refund_confirm(text,text,text,uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
    ]
   },
   "public.payment_webhook_secrets_audit()": {
@@ -1803,6 +1830,33 @@
      "hyperchat_app",
      "hyperchat_readonly",
      "hyperchat_worker"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "donation_intents": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app"
+    ]
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
     ]
    },
    "TRUNCATE": {
@@ -2983,6 +3037,30 @@
    }
   },
   "payment_recovery_events": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "payment_refund_confirmations": {
    "DELETE": {
     "from": "0001",
     "roles": []
@@ -4295,5 +4373,5 @@
    }
   }
  },
- "through": "0075"
+ "through": "0076"
 }
