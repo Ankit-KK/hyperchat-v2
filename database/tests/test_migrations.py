@@ -5871,7 +5871,8 @@ def _ledger_state() -> tuple:
                        AND to_regprocedure('public.ledger_post_pending(integer)') IS NOT NULL,
                    to_regprocedure('public.ledger_rule_creator(bigint, integer, integer)') IS NOT NULL
                        AND to_regprocedure('public.ledger_rule_tds(bigint, integer)') IS NOT NULL,
-                   (SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'ledger%' AND NOT tgisinternal),
+                   (SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'ledger%' AND NOT tgisinternal
+                       AND tgrelid::regclass::text IN ('ledger_entries', 'ledger_creator_rates')),
                    has_schema_privilege('hyperchat_ledger', 'public', 'USAGE'),
                    to_regprocedure('public.ledger_post_donation(uuid)') IS NOT NULL
                        AND has_function_privilege('hyperchat_ledger', 'public.ledger_post_donation(uuid)', 'EXECUTE')
