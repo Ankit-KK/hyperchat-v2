@@ -40,8 +40,9 @@ bucket and credentials, no public base URL). Only a private store answers these,
   metadata (head_invoice_upload)    the same quarantine keys: existence, size and type
   read (read_invoice_upload)        the same quarantine keys, size-capped: the server hashes the bytes itself
   read (presign_invoice_get)        agency-invoices/<agency uuid>/<document uuid>.pdf (the clean prefix) only, a short
-                                    GET as an attachment; a validator moves documents from quarantine to clean (owner
-                                    decision D2: none exists yet, so nothing is ever clean or served)
+                                    GET as an attachment
+  write (put_invoice_clean)         the clean prefix: the exact bytes the D2 scanner passed (0077), before it records
+                                    the PASS; never an upload
 """
 
 import asyncio
@@ -236,6 +237,8 @@ class ObjectStore(Protocol):
     async def read_invoice_upload(self, key: str, *, max_bytes: int) -> bytes: ...
 
     def presign_invoice_get(self, key: str, *, filename: str, expires_in: int = INVOICE_GET_SECONDS) -> str: ...
+
+    async def put_invoice_clean(self, key: str, data: bytes) -> None: ...
 
 
 def check_invoice_quarantine_key(key: str) -> None:
@@ -642,6 +645,13 @@ class R2Store:
         self._private()
         check_invoice_quarantine_key(key)
         return await self._read(key, max_bytes)
+
+    async def put_invoice_clean(self, key: str, data: bytes) -> None:
+        """Store the exact bytes the D2 pipeline scanned at the clean key (the invoice scanner only; never an upload)."""
+        self._private()
+        check_invoice_clean_key(key)
+        await self._call(lambda: self._s3().put_object(Bucket=self._config.bucket, Key=key, Body=data,
+                                                     ContentType=INVOICE_CONTENT_TYPE, CacheControl="private, no-store"))
 
     def presign_invoice_get(self, key: str, *, filename: str, expires_in: int = INVOICE_GET_SECONDS) -> str:
         """A short GET of a validated (clean) document, served as an attachment. Never stored, never logged."""

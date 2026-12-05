@@ -316,6 +316,13 @@ def cleanup_synthetic_agencies(owner) -> None:
             owner.execute("DELETE FROM public.agency_invoice_events WHERE invoice_id IN "
                           "(SELECT id FROM public.agency_invoices WHERE agency_id = ANY(%s))", (agencies,))
             owner.execute("ALTER TABLE public.agency_invoice_events ENABLE TRIGGER agency_invoice_events_append_only")
+            if owner.execute("SELECT to_regclass('public.agency_invoice_document_scans')").fetchone()[0] is not None:
+                owner.execute("ALTER TABLE public.agency_invoice_document_scans DISABLE TRIGGER "
+                              "agency_invoice_document_scans_guard")  # 0077: never removed, by any role
+                owner.execute("DELETE FROM public.agency_invoice_document_scans WHERE invoice_id IN "
+                              "(SELECT id FROM public.agency_invoices WHERE agency_id = ANY(%s))", (agencies,))
+                owner.execute("ALTER TABLE public.agency_invoice_document_scans ENABLE TRIGGER "
+                              "agency_invoice_document_scans_guard")
             owner.execute("ALTER TABLE public.agency_invoices DISABLE TRIGGER agency_invoices_guard")
             owner.execute("DELETE FROM public.agency_invoices WHERE agency_id = ANY(%s)", (agencies,))
             owner.execute("ALTER TABLE public.agency_invoices ENABLE TRIGGER agency_invoices_guard")

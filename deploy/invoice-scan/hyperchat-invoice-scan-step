@@ -1,0 +1,66 @@
+#!/bin/bash
+# Run ONE step of the invoice PDF pipeline (owner decision D2, 2026-12-05; docs/agency-invoice-scan.md) on ONE
+# quarantined document, as a transient systemd unit under an unprivileged sandbox user:
+#   sudo -n /usr/local/libexec/hyperchat-invoice-scan-step structure|malware <document uuid>  < document.pdf
+# Installed root:root 0755. Only the two scan orchestrators may run it, through deploy/invoice-scan/sudoers; the
+# environment comes from SUDO_USER, never from an argument:
+#   hyperchat-invscan       -> sandbox user hyperchat-pdfcheck
+#   hyperchat-prod-invscan  -> sandbox user hyperchat-prod-pdfcheck
+# The document arrives on stdin (at most 5 MiB) and is written to a root-only work directory, so nothing the
+# orchestrator owns is ever opened, linked or bound here (no path from it to follow). That directory is created at
+# install (deploy/invoice-scan/tmpfiles.conf) and is the one path the orchestrator's unit lists in ReadWritePaths: this
+# script runs inside that unit's read-only mount namespace (sudo does not leave it).
+# Output: the step's stdout (pdf_check.py: one JSON line; clamscan: "<file>: OK" or "<file>: <name> FOUND") and, on
+# stderr, systemd-run's report ("Finished with result: success | exit-code | timeout | oom-kill | signal ..."). No
+# "Finished with result" line means the unit never started (the caller retries); the exit code is the step's
+# (clamscan 0 clean, 1 found, 2 error; 200-243 systemd could not set the unit up), or 64 usage, 66 no work directory or
+# an empty / oversized document, 75 another step is running (all before any unit starts).
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+case ${SUDO_USER-} in
+  hyperchat-invscan)      ENVNAME=hyperchat-invscan      SANDBOX=hyperchat-pdfcheck ;;
+  hyperchat-prod-invscan) ENVNAME=hyperchat-prod-invscan SANDBOX=hyperchat-prod-pdfcheck ;;
+  *) exit 64 ;;
+esac
+[[ $# -eq 2 ]] || exit 64
+STEP=$1 DOC=$2
+[[ $DOC =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || exit 64
+case $STEP in
+  structure) CMD=(/usr/bin/python3 -I /usr/local/lib/hyperchat-invscan/pdf_check.py /scan/input.pdf)
+             MEM=512M TIME=90 ;;
+  # --scan-ole2=no: only PDFs are accepted, so ClamAV's OLE2 parser has nothing legitimate to do here
+  malware)   CMD=(/usr/bin/clamscan --no-summary --stdout --scan-ole2=no --database=/var/lib/clamav /scan/input.pdf)
+             MEM=1600M TIME=180 ;;
+  *) exit 64 ;;
+esac
+MAX=$((5 * 1024 * 1024))  # 0074's document_size cap
+WORK=/var/lib/hyperchat-invoice-scan-work
+[[ -d $WORK && ! -L $WORK && $(stat -c %u:%a "$WORK") == 0:700 ]] || exit 66
+# One document at a time on the host (DEV and production share its memory), whoever calls.
+exec 9>"$WORK/lock"
+flock -n 9 || exit 75
+FILE=$WORK/$ENVNAME-$DOC.pdf
+trap 'rm -f -- "$FILE"' EXIT
+head -c $((MAX + 1)) > "$FILE"
+SIZE=$(stat -c %s "$FILE")
+(( SIZE > 0 && SIZE <= MAX )) || exit 66
+chgrp -- "$SANDBOX" "$FILE"
+chmod 0640 -- "$FILE"
+# The unit sees the one file read-only at /scan/input.pdf and the signature database read-only; no network, no other
+# part of /var/lib, no secrets, a private /tmp as its only writable directory.
+/usr/bin/systemd-run --wait --pipe --collect --service-type=exec \
+  --unit="$ENVNAME-$STEP-$DOC" \
+  --uid="$SANDBOX" --gid="$SANDBOX" \
+  -p PrivateNetwork=yes -p IPAddressDeny=any -p RestrictAddressFamilies=AF_UNIX \
+  -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes -p PrivateIPC=yes \
+  -p NoNewPrivileges=yes -p RestrictSUIDSGID=yes -p LockPersonality=yes -p RestrictNamespaces=yes \
+  -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectKernelLogs=yes -p ProtectControlGroups=yes \
+  -p ProtectClock=yes -p ProtectHostname=yes -p ProtectProc=invisible -p ProcSubset=pid -p CapabilityBoundingSet= \
+  -p SystemCallArchitectures=native -p "SystemCallFilter=@system-service" -p "SystemCallFilter=~@privileged @resources" \
+  -p TemporaryFileSystem=/var/lib:ro -p BindReadOnlyPaths=/var/lib/clamav \
+  -p TemporaryFileSystem=/scan:ro -p "BindReadOnlyPaths=$FILE:/scan/input.pdf" \
+  -p InaccessiblePaths=-/etc/hyperchat -p InaccessiblePaths=-/etc/hyperchat-prod -p InaccessiblePaths=-/etc/credstore \
+  -p InaccessiblePaths=-/srv -p InaccessiblePaths=-/opt \
+  -p MemoryMax="$MEM" -p MemorySwapMax=0 -p TasksMax=8 -p CPUQuota=100% -p RuntimeMaxSec="$TIME" \
+  -- "${CMD[@]}" || exit $?  # the step's exit code (the EXIT trap removes the copy)

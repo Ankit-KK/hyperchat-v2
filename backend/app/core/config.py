@@ -256,6 +256,9 @@ class Settings(BaseSettings):
     invoice_store_bucket: str | None = None
     invoice_store_access_key_id: SecretStr | None = None
     invoice_store_secret_access_key: SecretStr | None = None
+    # Owner decision D2 (migration 0077): the invoice PDF scanner (python -m app.agency.invoice_scan, its own unit and
+    # role). Off by default: then, or without the store, every invoice document stays quarantined.
+    invoice_scan_enabled: bool = False
 
     # ── Razorpay (app.payments): one account, 'primary' (D6); test vs live is the environment's job.
     #    Checkout is "on hold" until its key id and key secret are set; webhooks are refused (401) until its

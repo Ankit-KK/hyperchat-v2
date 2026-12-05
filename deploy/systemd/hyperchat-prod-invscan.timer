@@ -1,0 +1,11 @@
+[Unit]
+Description=HyperChat v2 agency invoice PDF scanner every 5 minutes - PRODUCTION (D2; one file at a time)
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

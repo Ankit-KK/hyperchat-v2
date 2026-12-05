@@ -1387,3 +1387,23 @@ def test_the_invoicing_head_moves_no_payment_expectation():
         FIXTURE_INVOICING["behaviour_heads"][INVOICING_HEAD]]
     assert snap == snapshot.canonical(after_fields(ACCRUAL_HEAD))
     assert found(at(INVOICING_HEAD), INVOICING_HEAD) == []
+
+
+SCAN_HEAD = "0077"  # Partner Program invoice scan (D2)
+FIXTURE_SCAN = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SCAN_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_invoice_scan_head_adds_only_its_role():
+    """Head 0077 (owner decision D2): the scanner role (LOGIN NOINHERIT, schema USAGE) is the only expectation it adds;
+    every other expectation is the invoicing head's exactly."""
+    snap = snapshot.canonical(after_fields(SCAN_HEAD))
+    assert list(FIXTURE_SCAN["heads"]) == [SCAN_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_SCAN["heads"][SCAN_HEAD]
+    assert snap == FIXTURE_SCAN["snapshots"][FIXTURE_SCAN["heads"][SCAN_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SCAN_HEAD) == FIXTURE_SCAN["behaviours"][
+        FIXTURE_SCAN["behaviour_heads"][SCAN_HEAD]]
+    before = snapshot.canonical(after_fields(INVOICING_HEAD))
+    changed = {k for k in snap if snap[k] != before[k]}
+    assert changed <= {"roles", "schema_usage"}, changed
+    assert found(at(SCAN_HEAD), SCAN_HEAD) == []

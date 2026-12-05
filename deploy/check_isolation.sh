@@ -40,7 +40,8 @@ MOUNTINFO="${HYPERCHAT_CHECK_MOUNTINFO:-/proc/self/mountinfo}"
 # The service user's database roles (pg_ident.conf / pg_ident.production.conf) and every login role (roles.sql).
 SVC_ROLES="hyperchat_app hyperchat_auth hyperchat_lifecycle hyperchat_worker"
 LOGIN_ROLES="hyperchat_alertdelivery hyperchat_app hyperchat_auth hyperchat_lifecycle hyperchat_migrator
-             hyperchat_paymonitor hyperchat_payrecovery hyperchat_rates hyperchat_readonly hyperchat_stepup hyperchat_worker"
+             hyperchat_invoice_scan hyperchat_paymonitor hyperchat_payrecovery hyperchat_rates hyperchat_readonly hyperchat_stepup
+             hyperchat_worker"
 # The step-up verifier (S1): its environment may hold only these settings (app.stepup.config.ALLOWED_KEYS).
 STEPUP_KEYS="HYPERCHAT_APP_ENV HYPERCHAT_LOG_LEVEL HYPERCHAT_DB_HOST HYPERCHAT_DB_PORT HYPERCHAT_DB_NAME
              HYPERCHAT_DB_STEPUP_USER HYPERCHAT_DB_LABEL HYPERCHAT_WEBAUTHN_RP_ID HYPERCHAT_WEBAUTHN_RP_NAME
@@ -234,6 +235,8 @@ if [ -f "$HBA" ] && [ -f "$IDENT" ]; then
   check "only $SVC-paymonitor maps to hyperchat_paymonitor, and it to nothing else" awk -v v="$SVC-paymonitor" '$1 == "hyperchat" && (($3 == "hyperchat_paymonitor") != ($2 == v))' "$IDENT"
   # migration 0065 (F-1): the exchange-rate writer, reachable from its own OS user only
   check "only $SVC-rates maps to hyperchat_rates, and it to nothing else" awk -v v="$SVC-rates" '$1 == "hyperchat" && (($3 == "hyperchat_rates") != ($2 == v))' "$IDENT"
+  # migration 0077 (D2): the agency invoice PDF scanner, reachable from its own OS user only (its sandbox user: none)
+  check "only $SVC-invscan maps to hyperchat_invoice_scan, and it to nothing else" awk -v v="$SVC-invscan" '$1 == "hyperchat" && (($3 == "hyperchat_invoice_scan") != ($2 == v))' "$IDENT"
 else
   fail "$PGCONF/pg_hba.conf or pg_ident.conf missing"
 fi
@@ -366,7 +369,8 @@ if [ -z "$P" ]; then
   check "nobody but nginx is in group www-data or runs as www-data (only nginx reaches the API sockets)" www_data_members
 fi
 
-# 8. Alert delivery and the payment monitor (migration 0054, RG-1): each its own OS user, its own root-owned release
+# 8. Alert delivery and the payment monitor (migration 0054, RG-1), the rate writer (0065) and the invoice scanner
+#    (migration 0077 (D2)): each its own OS user, its own root-owned release
 #    tree (/opt/<user>, root:<user> 0750: a copy of the API's release, deploy/tools/release-trees.sh) and its own env
 #    file (root:<user> 0640). Its code is audited like the API's (section 1) and must also be in its own group
 #    throughout; its unit runs as that user, from that tree, with no supplementary group. On the server the user is in
@@ -389,7 +393,8 @@ supplementary_groups() { grep -E '^[[:space:]]*SupplementaryGroups[[:space:]]*='
 own_group_only() { local g; g="$(id -nG "$1")" || return 1; [ "$g" = "$1" ] || echo "$1 is in: $g (want only $1)"; return 0; }
 for PROC in "alerts alert-delivery alert-delivery.env alert_delivery paymonitor paymonitor.env" \
             "paymonitor paymonitor paymonitor.env paymonitor alerts alert-delivery.env" \
-            "rates rates rates.env public.exchange_rates paymonitor paymonitor.env"; do
+            "rates rates rates.env public.exchange_rates paymonitor paymonitor.env" \
+            "invscan invscan invscan.env agency.invoice_scan rates rates.env"; do
   read -r SUFFIX UNITNAME ENVNAME MODULE OSUFFIX OENVNAME <<<"$PROC"
   PU="$SVC-$SUFFIX"; PAPP="/opt/$PU"; PENV="/etc/$PU/$ENVNAME"; OAPP="/opt/$SVC-$OSUFFIX"; OENV="/etc/$SVC-$OSUFFIX/$OENVNAME"
   PUNIT="$P/etc/systemd/system/$SVC-$UNITNAME.service"; PG="${HYPERCHAT_CHECK_PGROUP:-$PU}"
