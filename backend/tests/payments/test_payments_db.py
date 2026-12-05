@@ -424,6 +424,12 @@ def post_signed(client, raw: bytes, event_id: str):
                                                                              raw), "x-razorpay-event-id": event_id})
 
 
+def refund_queue(payment_id: str) -> tuple:
+    with db("hyperchat_readonly") as conn:
+        return conn.execute("SELECT state, resolved_reason, resolved_by, resolved_refund_id FROM "
+                            "public.payment_refund_queue WHERE payment_id = %s", (payment_id,)).fetchone()
+
+
 def test_money_captured_with_no_v2_donation_is_recorded_alerted_once_and_resolved_by_an_admin(client):
     """A late-approved legacy payment (auto-capture, same Razorpay account) arrives for an order V2 has no donation
     for: recorded as unknown_order with its ids, never applied, ONE critical refund alert (deduplicated by payment id
@@ -459,9 +465,16 @@ def test_money_captured_with_no_v2_donation_is_recorded_alerted_once_and_resolve
         assert client.post(f"{A}/{pid}/resolve", json=body, headers=headers).status_code == status, body
     assert client.post(f"{A}/{pid}/resolve", json={"reason": "refunded", "refund_id": "rfnd_TESTcwd1"}).status_code \
         == 403  # no CSRF token
+    assert refund_queue(pid)[0] == "queued"
     r = client.post(f"{A}/{pid}/resolve", json={"reason": "refunded", "refund_id": "rfnd_TESTcwd1"}, headers=headers)
     assert r.status_code == 200 and (r.json()["reason"], r.json()["refund_id"]) == ("refunded", "rfnd_TESTcwd1")
     assert pid not in {c["payment_id"] for c in client.get(A).json()["captured_without_donation"]}
+    # 0075 (W1): the refund queue reads the older route's resolution and refuses a second, conflicting confirmation
+    who = client.get("/api/v1/auth/session").json()["user"]["id"]
+    assert refund_queue(pid) == ("resolved", "refunded", who, "rfnd_TESTcwd1")
+    r = client.post(f"/api/v1/admin/payments/refund-queue/{pid}/confirm",
+                    json={"reason": "refunded again", "reference": "rfnd_TESTcwd2"}, headers=headers)
+    assert r.status_code == 409 and "already confirmed, resolved or refunded" in r.json()["error"]
     assert client.post(f"{A}/{pid}/resolve", json={"reason": "duplicate"}, headers=headers).status_code == 404
     assert client.post(f"{A}/pay_TESTnever1/resolve", json={"reason": "duplicate"}, headers=headers).status_code \
         == 404

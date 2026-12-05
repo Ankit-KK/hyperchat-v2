@@ -550,6 +550,8 @@ BLOCKING_KEYS = {
     ("onboarding_activations", "streamer_id"): None,
     # 0067: only an admin (step-up) records a creator rate (append-only, shipped empty); the suite never does
     ("ledger_creator_rates", "streamer_id"): None,
+    # 0075: every checkout records a donation intent; deleted after the donations, before the creator
+    ("donation_intents", "streamer_id"): "donation_intents",
 }
 
 
