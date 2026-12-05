@@ -1,0 +1,81 @@
+{
+ "api_version": "2026-04-22.dahlia",
+ "created": 1796501494,
+ "data": {
+  "object": {
+   "allowed_payment_method_types": [
+    "card"
+   ],
+   "amount": 500,
+   "amount_capturable": 0,
+   "amount_details": {
+    "tip": {}
+   },
+   "amount_received": 0,
+   "application": null,
+   "application_fee_amount": null,
+   "automatic_payment_methods": null,
+   "canceled_at": 1796501494,
+   "cancellation_reason": "automatic",
+   "capture_method": "automatic_async",
+   "client_secret": "<REDACTED>",
+   "confirmation_method": "automatic",
+   "created": 1796501469,
+   "currency": "usd",
+   "customer": null,
+   "customer_account": null,
+   "description": null,
+   "excluded_payment_method_types": null,
+   "id": "pi_W3x25655272326d",
+   "last_payment_error": null,
+   "latest_charge": "ch_W3x7d3aeb09b03f",
+   "livemode": false,
+   "managed_payments": {
+    "enabled": false
+   },
+   "metadata": {},
+   "next_action": null,
+   "object": "payment_intent",
+   "on_behalf_of": null,
+   "payment_details": {
+    "customer_reference": null,
+    "order_reference": "cs_test_W3x869c0837aa99"
+   },
+   "payment_method": null,
+   "payment_method_configuration_details": null,
+   "payment_method_options": {
+    "card": {
+     "installments": null,
+     "mandate_options": null,
+     "network": null,
+     "request_three_d_secure": "automatic"
+    }
+   },
+   "payment_method_types": [
+    "card"
+   ],
+   "payment_record": null,
+   "processing": null,
+   "receipt_email": null,
+   "review": null,
+   "setup_future_usage": null,
+   "shared_payment_granted_token": null,
+   "shipping": null,
+   "source": null,
+   "statement_descriptor": null,
+   "statement_descriptor_suffix": null,
+   "status": "canceled",
+   "transfer_data": null,
+   "transfer_group": null
+  }
+ },
+ "id": "evt_W3xcb1de49a29aa",
+ "livemode": false,
+ "object": "event",
+ "pending_webhooks": 3,
+ "request": {
+  "id": "req_W3x9b5515eb00c8",
+  "idempotency_key": "<REDACTED>"
+ },
+ "type": "payment_intent.canceled"
+}

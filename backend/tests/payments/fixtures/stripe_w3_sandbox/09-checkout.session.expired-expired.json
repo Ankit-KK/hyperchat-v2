@@ -1,0 +1,133 @@
+{
+ "api_version": "2026-04-22.dahlia",
+ "created": 1796501494,
+ "data": {
+  "object": {
+   "adaptive_pricing": {
+    "enabled": true
+   },
+   "after_expiration": null,
+   "allow_promotion_codes": null,
+   "allowed_payment_method_types": [
+    "card"
+   ],
+   "amount_subtotal": 500,
+   "amount_total": 500,
+   "automatic_tax": {
+    "address_collection_precision": null,
+    "enabled": false,
+    "liability": null,
+    "provider": null,
+    "status": null
+   },
+   "billing_address_collection": null,
+   "branding_settings": {
+    "background_color": "#000000",
+    "border_style": "rounded",
+    "button_color": "#fedc52",
+    "display_name": "<REDACTED>",
+    "font_family": "default",
+    "icon": "<REDACTED>",
+    "logo": null
+   },
+   "cancel_url": "<REDACTED>",
+   "client_reference_id": "authtestw3_rp_1796501317901_823gtx9x",
+   "client_secret": null,
+   "collected_information": null,
+   "consent": null,
+   "consent_collection": null,
+   "created": 1796501318,
+   "currency": "usd",
+   "currency_conversion": null,
+   "custom_fields": [],
+   "custom_text": {
+    "after_submit": null,
+    "shipping_address": null,
+    "submit": null,
+    "terms_of_service_acceptance": null
+   },
+   "customer": null,
+   "customer_account": null,
+   "customer_creation": "if_required",
+   "customer_details": "<REDACTED_OBJECT>",
+   "customer_email": null,
+   "discounts": [],
+   "expires_at": 1796587718,
+   "id": "cs_test_W3x869c0837aa99",
+   "integration_identifier": null,
+   "invoice": null,
+   "invoice_creation": {
+    "enabled": false,
+    "invoice_data": {
+     "account_tax_ids": null,
+     "custom_fields": null,
+     "description": null,
+     "footer": null,
+     "issuer": null,
+     "metadata": {},
+     "rendering_options": null
+    }
+   },
+   "livemode": false,
+   "locale": null,
+   "managed_payments": {
+    "enabled": false
+   },
+   "marketing_attributions": null,
+   "metadata": {
+    "order_id": "authtestw3_rp_1796501317901_823gtx9x"
+   },
+   "mode": "payment",
+   "object": "checkout.session",
+   "origin_context": null,
+   "payment_intent": "pi_W3x25655272326d",
+   "payment_link": null,
+   "payment_method_collection": "if_required",
+   "payment_method_configuration_details": null,
+   "payment_method_options": {
+    "card": {
+     "request_three_d_secure": "automatic"
+    }
+   },
+   "payment_method_types": [
+    "card"
+   ],
+   "payment_status": "unpaid",
+   "permissions": null,
+   "phone_number_collection": {
+    "enabled": false
+   },
+   "presentment_details": {
+    "presentment_amount": 48346,
+    "presentment_currency": "inr"
+   },
+   "recovered_from": null,
+   "saved_payment_method_options": null,
+   "setup_intent": null,
+   "shipping_address_collection": null,
+   "shipping_cost": null,
+   "shipping_options": [],
+   "status": "expired",
+   "submit_type": null,
+   "subscription": null,
+   "success_url": "<REDACTED>",
+   "total_details": {
+    "amount_discount": 0,
+    "amount_shipping": 0,
+    "amount_tax": 0
+   },
+   "ui_mode": "hosted_page",
+   "url": null,
+   "wallet_options": null
+  }
+ },
+ "id": "evt_W3xc3d08f1044c1",
+ "livemode": false,
+ "object": "event",
+ "pending_webhooks": 2,
+ "request": {
+  "id": "req_W3x9b5515eb00c8",
+  "idempotency_key": "<REDACTED>"
+ },
+ "type": "checkout.session.expired"
+}

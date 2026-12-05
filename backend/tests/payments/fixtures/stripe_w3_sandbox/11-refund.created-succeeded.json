@@ -1,0 +1,46 @@
+{
+ "api_version": "2026-04-22.dahlia",
+ "created": 1796501644,
+ "data": {
+  "object": {
+   "amount": 100,
+   "application": null,
+   "balance_transaction": "txn_W3xb1e5af99d657",
+   "charge": "ch_W3x93a501e77314",
+   "created": 1796501643,
+   "currency": "usd",
+   "customer": null,
+   "customer_account": null,
+   "destination_details": {
+    "card": {
+     "reference_status": "pending",
+     "reference_type": "acquirer_reference_number",
+     "type": "refund"
+    },
+    "type": "card"
+   },
+   "id": "re_W3x8a4ea03cb0f5",
+   "metadata": {
+    "w3": "A_partials_usd"
+   },
+   "object": "refund",
+   "payment_intent": "pi_W3xe53b2f2d5bf1",
+   "payment_method": "pm_W3x19d6f00c04e8",
+   "reason": null,
+   "receipt_number": null,
+   "source_transfer_reversal": null,
+   "status": "succeeded",
+   "transfer_reversal": null
+  },
+  "previous_attributes": {}
+ },
+ "id": "evt_W3xffef45a423f3",
+ "livemode": false,
+ "object": "event",
+ "pending_webhooks": 2,
+ "request": {
+  "id": "req_W3xeb4499037cf1",
+  "idempotency_key": "<REDACTED>"
+ },
+ "type": "refund.created"
+}

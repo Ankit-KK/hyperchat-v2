@@ -1,0 +1,108 @@
+{
+ "api_version": "2026-04-22.dahlia",
+ "created": 1796503014,
+ "data": {
+  "object": {
+   "amount": 481,
+   "balance_transaction": "txn_W3x64884c5c20f0",
+   "balance_transactions": [
+    {
+     "amount": -481,
+     "available_on": 1796503014,
+     "balance_type": "payments",
+     "created": 1796503014,
+     "currency": "usd",
+     "description": "Chargeback withdrawal for ch_W3x5a493bad2fe5",
+     "exchange_rate": null,
+     "fee": 1500,
+     "fee_details": [
+      {
+       "amount": 1500,
+       "application": null,
+       "currency": "usd",
+       "description": "Dispute fee",
+       "type": "stripe_fee"
+      }
+     ],
+     "id": "txn_W3x64884c5c20f0",
+     "net": -1981,
+     "object": "balance_transaction",
+     "reporting_category": "dispute",
+     "source": "du_W3x5676123bf4f3",
+     "status": "available",
+     "type": "adjustment"
+    }
+   ],
+   "charge": "ch_W3x5a493bad2fe5",
+   "created": 1796503014,
+   "currency": "usd",
+   "enhanced_eligibility_types": [],
+   "evidence": {
+    "access_activity_log": null,
+    "appeal": null,
+    "billing_address": null,
+    "cancellation_policy": null,
+    "cancellation_policy_disclosure": null,
+    "cancellation_rebuttal": null,
+    "customer_communication": null,
+    "customer_email_address": null,
+    "customer_name": null,
+    "customer_purchase_ip": null,
+    "customer_signature": null,
+    "duplicate_charge_documentation": null,
+    "duplicate_charge_explanation": null,
+    "duplicate_charge_id": null,
+    "enhanced_evidence": {},
+    "product_description": null,
+    "receipt": null,
+    "refund_policy": null,
+    "refund_policy_disclosure": null,
+    "refund_refusal_explanation": null,
+    "service_date": null,
+    "service_documentation": null,
+    "shipping_address": null,
+    "shipping_carrier": null,
+    "shipping_date": null,
+    "shipping_documentation": null,
+    "shipping_tracking_number": null,
+    "uncategorized_file": null,
+    "uncategorized_text": null
+   },
+   "evidence_details": {
+    "due_by": 1797206399,
+    "enhanced_eligibility": {},
+    "has_evidence": false,
+    "past_due": false,
+    "submission_count": 0,
+    "submission_method": "not_submitted"
+   },
+   "id": "du_W3x5676123bf4f3",
+   "intended_submission_method": "prefer_manual",
+   "is_charge_refundable": false,
+   "livemode": false,
+   "metadata": {},
+   "object": "dispute",
+   "payment_intent": "pi_W3xa92572742593",
+   "payment_method_details": {
+    "card": {
+     "brand": "visa",
+     "case_type": "chargeback",
+     "network": "visa",
+     "network_reason_code": "10.4"
+    },
+    "type": "card"
+   },
+   "reason": "fraudulent",
+   "status": "needs_response"
+  }
+ },
+ "id": "evt_W3xac2e145b6906",
+ "livemode": false,
+ "object": "event",
+ "pending_webhooks": 2,
+ "request": {
+  "id": null,
+  "idempotency_key": "<REDACTED>"
+ },
+ "type": "charge.dispute.created"
+}
