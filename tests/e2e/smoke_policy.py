@@ -426,6 +426,11 @@ def cleanup(app, owner, domain: str, started: datetime, keys: dict | None = None
                 "(SELECT id FROM public.streamers WHERE streamer_slug LIKE '" + c + "'); "
                 "IF guarded THEN ALTER TABLE public.donations ENABLE TRIGGER donations_credit_delete_guard; END IF; "
                 "END $$", None),
+        # 0075: a checkout's donation intent (no runtime DELETE; RESTRICT on its creator), after its attempts above;
+        # gated, so the cleanup also runs on heads without the table (the tag is validated above)
+        (owner, "DO $$ BEGIN IF to_regclass('public.donation_intents') IS NOT NULL THEN "
+                "DELETE FROM public.donation_intents WHERE streamer_id IN "
+                "(SELECT id FROM public.streamers WHERE streamer_slug LIKE '" + c + "'); END IF; END $$", None),
         # the status audit is append-only for the runtime roles (0020) and blocks deleting its creator (RESTRICT, 0023)
         (owner, "DELETE FROM public.creator_status_events WHERE streamer_id IN "
                 "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (c,)),
