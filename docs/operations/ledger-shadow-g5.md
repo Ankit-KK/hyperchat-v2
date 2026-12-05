@@ -1,0 +1,78 @@
+# Ledger shadow comparison for G5 (`app.ledger.shadow`)
+
+The read-only comparison of the legacy V1 (Supabase) payouts against the V2 shared ledger. The ledger becomes payout
+authority only after this passes G5 (decision register 2026-12-05: OD-L4 two clean periods, L-FX-1, L-FEE-2,
+L-ACCT-1). The module docstring is the full contract; this page lists what the run needs and what is still unverified.
+
+```
+python -m app.ledger.shadow --export DIR --owner-inputs FILE
+```
+
+- Exit `0`: the run is clean. `1`: something is blocked or unclassified. `2`: the input is refused and nothing was compared.
+- The tool never connects to Supabase, writes nothing, and prints no payout figure.
+- V2 is read as `hyperchat_readonly` in one `REPEATABLE READ, READ ONLY` snapshot.
+- The tests use synthetic fixtures only.
+
+## The V1 export it reads (DIR/<name>.csv)
+
+Every column below is **provisional**. The names come from the G5 findings §F.2 (2026-12-03), and no V1 row export exists
+yet. A missing file or column refuses the run.
+
+| File | Columns | Used for |
+|---|---|---|
+| `creators.csv` | `id`, `slug`, `platform_fee` | maps V1 creators to V2 streamer slugs; detects 0 % and 10 % creators |
+| `transactions.csv` | `id`, `creator_id`, `razorpay_payment_id`, `razorpay_account`, `currency`, `amount`, `net_amount`, `amount_inr`, `net_amount_inr`, `platform_fee`, `status`, `refunded_amount` | the per-donation figures, joined on `razorpay_payment_id` = V2 `provider_payment_id` |
+| `payouts.csv` | `id`, `creator_id`, `period_start`, `period_end` | the creator-periods and the OD-L4 calendar |
+| `payout_payments.csv` | `payout_id`, `transaction_id` | which transactions a payout paid |
+| `payout_deductions.csv` | `payout_id`, `amount` | a deduction makes its period unclassified (L-ADJ-1) |
+| `currency_rates.csv` | `currency`, `rate` | the V1 static rates an L-FX-1 explanation must reproduce |
+
+## The owner's inputs (FILE, JSON; kept outside the repository)
+
+```json
+{"format": "hyperchat-shadow-owner-inputs/1",
+ "l_acct_1": {"accounts": [{"label": "A", "key_id": "rzp_live_...", "live": true, "v2_account": "primary"}]},
+ "l_fee_2":  {"creators": [{"slug": "...", "decision": "keep"}]}}
+```
+
+**L-ACCT-1** lists every V1 Razorpay account label, with:
+- its key id. Only `rzp_live_`/`rzp_test_` key ids are accepted, never a secret;
+- whether it is live;
+- for a live account, the V2 account it maps to.
+
+**L-FEE-2** has one entry for each creator at 0 % or 10 %. The fee can be on the creator or on any of its transactions. The decision is one of:
+- `keep`: compared at the V1 rate;
+- `11`: compared, so V2's default 11 % has to agree with V1's figures;
+- `exclude`: not compared. The creator's periods show as `excluded`.
+
+The run is refused when:
+- the file, a section or a key is missing or unknown;
+- no account is live;
+- a V1 transaction names an account that is not listed or not live;
+- a custom-rate creator has no decision;
+- a decision names a slug that `creators.csv` lacks.
+
+No decision ever excuses a difference. Both values are still owed by the owner (register §0.4).
+
+## Classes
+
+The full definitions are in the docstring.
+- **`exact_match`**: every figure, the currency, the creator and the account agree.
+- **`explained_difference`** (L-FX-1): a foreign donation, explained only when the INR difference fully reconciles. The figures in the payment currency must be identical. V1's INR figures must recompute exactly from one listed V1 rate, and V2's from the donation's snapshotted provisional ECB rate and the OD-L1 rule. The row carries the evidence.
+- **`mismatch`**: any other difference, including an unexplained foreign one.
+- **`unclassified`**: an open decision or missing evidence.
+
+Every `mismatch` or `unclassified` creator-period is listed under `blocked`, because it blocks that creator's payout for the period.
+
+**OD-L4:** `od_l4` lists the V1 payout periods in order, each clean or not. It counts the trailing run of adjacent clean periods. It is `met` only when that run is at least 2 and the whole run is clean.
+
+## Still unverified (each closes against the real export, G5 §3.6)
+
+1. Every V1 column name and file shape (item 1). No row export has been supplied.
+2. The payout calendar (item 8). The tool assumes `YYYY-MM-DD` dates with an inclusive end, so "adjacent" means the next period starts the day after. It refuses any other date shape.
+3. Partial refunds with V1 `status` still `pending` (item 3). These are reported `unclassified`, never compared.
+4. The `currency_rates` history (item 6). An explanation needs V1's INR to reproduce from a rate in the export, so a rate V1 used but later overwrote makes the donation a blocking mismatch. That fails closed.
+5. The 97 legacy bank payouts with no linked transactions (item 5). These are reported `unclassified`.
+6. V2's ledger admits only account `primary` (0067). A second live V1 account mapped to anything else can never match until the ledger widens.
+7. **Settlement FX:** not in the ledger yet (NEW-L1, W9, G4). The explained class reconciles V1's static rate against V2's provisional ECB snapshot. It does not reconcile against the settled INR.
+8. **`v2_only`:** V2 is read live while the export is a snapshot. A V2 donation made after the export, or not yet linked in V1, shows as `v2_only` and keeps the run not-ok until the export covers it.
