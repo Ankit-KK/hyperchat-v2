@@ -64,6 +64,7 @@ EXPECTED_TABLES = {
     "agency_commission_accruals",  # 0073
     "agency_invoice_thresholds", "agency_commission_eligibility", "agency_payee_verifications",  # 0074
     "agency_invoices", "agency_invoice_events",  # 0074
+    "donation_intents",  # 0075 (W1)
 }
 
 
@@ -828,7 +829,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_commission_eligibility", "agency_payee_verifications",
                 "agency_invoice_threshold_set(uuid,uuid,text,bigint,text)",
                 "agency_invoice_submit(uuid,uuid,uuid,text,bigint,text,date,text,text,text,text,bigint,text,text)",
-                "agency_invoice_decide(uuid,uuid,text,text)", "agency_invoice_balance(uuid)")
+                "agency_invoice_decide(uuid,uuid,text,text)", "agency_invoice_balance(uuid)",
+                # 0075 (W1): app SELECT / INSERT on the intents, mark_final for app, the IP purge for app and worker;
+                # the migration's self-check pins them exactly
+                "donation_intents", "payment_attempt_mark_final(text,jsonb)", "donation_intents_purge_ip(boolean)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -4315,6 +4319,7 @@ DONATION_DEFINERS_53 = {
     "payment_accounting_reconcile": "other", "payment_accounting_keep": "other",
     "payment_accounting_apply_evaluation": "other", "payment_accounting_revert": "other",
     "donation_audio_replay": "other",  # 0054: the replay re-arm (audio_played_at, audio_scheduled_at only)
+    "payment_attempt_mark_final": "other",  # 0075: attempt_finality of a failed Stripe attempt only
 }
 
 
@@ -6343,4 +6348,58 @@ def test_agency_invoicing_round_trip_and_the_downgrade_refuses_while_a_threshold
                          "agency_invoice_thresholds_append_only")
             conn.execute("DELETE FROM public.agencies WHERE name = 'Invoicing migration test'")
             conn.execute("DELETE FROM public.users WHERE email = 'migtest74-a@x.invalid'")
+        command.upgrade(cfg, "head")
+
+
+# ── W1: donation intents and payment attempts (migration 0075) ──
+ATTEMPTS = "0075"
+
+
+def _attempts_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.donation_intents') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND "
+                             "table_name = 'donations' AND column_name IN ('intent_id', 'attempt_finality', "
+                             "'card_country')").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%duplicate_intent_capture%' FROM pg_constraint "
+                             "WHERE conname = 'payment_webhook_events_outcome_check'").fetchone()[0])
+
+
+def test_attempts_round_trip_and_the_downgrade_refuses_while_an_intent_exists(monkeypatch):
+    """Head-agnostic: steps to the invoicing revision and back to the attempts revision explicitly; the receive
+    definers' bodies come back as 0066 / 0071 left them."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+
+    def bodies():
+        with _owner() as conn:
+            return dict(conn.execute("SELECT proname::text, md5(prosrc) FROM pg_proc WHERE pronamespace = "
+                                     "'public'::regnamespace AND proname IN ('razorpay_webhook_receive', "
+                                     "'stripe_webhook_receive')").fetchall())
+    try:
+        command.downgrade(cfg, AGENCY_G)
+        assert _attempts_state() == (False, 0, False)
+        before = bodies()
+        command.upgrade(cfg, ATTEMPTS)
+        assert _attempts_state() == (True, 3, True) and bodies() != before
+        with _owner() as conn:  # one intent blocks the downgrade
+            streamer = conn.execute("SELECT id FROM public.streamers LIMIT 1").fetchone()
+            if streamer is None:
+                streamer = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES "
+                                        "('migtest75', 'Migration test 75') RETURNING id").fetchone()
+            conn.execute("INSERT INTO public.donation_intents (streamer_id, status_token_hash, country_source) "
+                         "VALUES (%s, repeat('a', 64), 'migtest75')", streamer)
+        with pytest.raises(Exception, match="downgrade of 0075 stopped"):
+            command.downgrade(cfg, AGENCY_G)
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.donation_intents WHERE country_source = 'migtest75'")
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest75'")
+        command.downgrade(cfg, AGENCY_G)
+        assert _attempts_state() == (False, 0, False) and bodies() == before
+    finally:
+        with _owner() as conn:
+            if conn.execute("SELECT to_regclass('public.donation_intents') IS NOT NULL").fetchone()[0]:
+                conn.execute("DELETE FROM public.donation_intents WHERE country_source = 'migtest75'")
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest75'")
         command.upgrade(cfg, "head")

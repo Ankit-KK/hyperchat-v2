@@ -3,6 +3,8 @@
   POST /api/v1/public/streamers/{slug}/donations     checkout: Razorpay order + pending donation
   GET  /api/v1/public/donations/{order_id}/status    payment status (X-Status-Token header)
   POST /api/v1/public/donations/{order_id}/confirm   Razorpay Checkout handler result (X-Status-Token)
+  GET  /api/v1/public/streamers/{slug}/payment-options  the gateways this donor may pick (0075)
+  POST /api/v1/public/donations/{order_id}/attempts  another way to pay the same donation (X-Status-Token; 0075)
   POST /api/v1/webhooks/razorpay                     Razorpay webhooks (signature, no Origin)
   POST /api/v1/webhooks/stripe                       Stripe webhooks (Stripe-Signature, verified in PostgreSQL; 0058)
 
@@ -17,7 +19,7 @@ from fastapi.responses import JSONResponse
 
 from app.auth.dependencies import client_ip
 from app.core.errors import ApiError
-from app.payments.models import CheckoutRequest, ConfirmRequest
+from app.payments.models import AttemptRequest, CheckoutRequest, ConfirmRequest
 from app.payments.service import STRIPE_WEBHOOK_MAX_BYTES, WEBHOOK_MAX_BYTES, PaymentService
 from app.security.audit import security_event
 
@@ -51,6 +53,19 @@ def _guard(action: str, *, origin: bool):
 async def checkout(slug: str, body: CheckoutRequest, request: Request,
                    service: PaymentService = Depends(_guard("checkout", origin=True))):
     return JSONResponse(await service.checkout(slug, body, client_ip(request)), status_code=201, headers=NO_STORE)
+
+
+@checkout_router.get("/{slug}/payment-options")
+async def payment_options(slug: str, request: Request,
+                          service: PaymentService = Depends(_guard("status", origin=False))):
+    return JSONResponse(await service.payment_options(slug, client_ip(request)), headers=NO_STORE)
+
+
+@donations_router.post("/{order_id}/attempts", status_code=201)
+async def attempt(order_id: str, body: AttemptRequest, request: Request,
+                  service: PaymentService = Depends(_guard("checkout", origin=True))):
+    result = await service.attempt(order_id, request.headers.get("x-status-token"), body.gateway, client_ip(request))
+    return JSONResponse(result, status_code=200 if result.get("reused") else 201, headers=NO_STORE)
 
 
 @donations_router.get("/{order_id}/status")

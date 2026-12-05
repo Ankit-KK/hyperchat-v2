@@ -583,6 +583,25 @@
         "title": "AssertionOptionsIn",
         "type": "object"
       },
+      "AttemptRequest": {
+        "additionalProperties": false,
+        "description": "Migration 0075: another way to pay the same donation (a new attempt of its intent).",
+        "properties": {
+          "gateway": {
+            "enum": [
+              "razorpay",
+              "stripe"
+            ],
+            "title": "Gateway",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gateway"
+        ],
+        "title": "AttemptRequest",
+        "type": "object"
+      },
       "AudioReplace": {
         "additionalProperties": false,
         "properties": {
@@ -11400,6 +11419,56 @@
         ]
       }
     },
+    "/api/v1/public/donations/{order_id}/attempts": {
+      "post": {
+        "operationId": "attempt_api_v1_public_donations__order_id__attempts_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttemptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Attempt",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
     "/api/v1/public/donations/{order_id}/confirm": {
       "post": {
         "operationId": "confirm_api_v1_public_donations__order_id__confirm_post",
@@ -11841,6 +11910,46 @@
         "summary": "Goal",
         "tags": [
           "public"
+        ]
+      }
+    },
+    "/api/v1/public/streamers/{slug}/payment-options": {
+      "get": {
+        "operationId": "payment_options_api_v1_public_streamers__slug__payment_options_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Payment Options",
+        "tags": [
+          "payments"
         ]
       }
     },

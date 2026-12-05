@@ -1,0 +1,290 @@
+"""W1 / migration 0075 on PostgreSQL: donation intents and payment attempts through the real app and definers.
+
+Stripe and Razorpay are fakes; every secret is TEST-ONLY. Covered: the routing record (OD-S01-3 a), a Razorpay retry
+reusing its order (OD-S01-1), Razorpay to Stripe blocked (P-1, V-RZP), Stripe finality only with the provider's own
+state AND the signed expiry (P-1 amended), the donor's token kept across attempts, a duplicate capture recorded,
+alerted and queued for refund but never credited (OD-A3 a), OD-R1 in the database, one open / one paid attempt per
+intent (also under concurrency), the frozen attempt columns, card_country set once (P-2) and the 90-day IP purge."""
+
+import re
+import secrets
+import threading
+from decimal import Decimal
+
+import psycopg
+import pytest
+
+from app.payments.stripe import SessionState, StaticCountry
+from tests.integration import ORIGIN, db, fixture_db, make_streamer, requires_db
+from tests.payments.test_payments_db import client, rz_env, webhook  # noqa: F401 (fixtures)
+from tests.payments.test_stripe_db import FakeStripe, event, header, post, stripe  # noqa: F401 (fixture)
+
+pytestmark = requires_db
+P = "/api/v1/public/streamers"
+D = "/api/v1/public/donations"
+PEPPER = "TESTONLY-" + "p" * 32
+
+
+class FakeStripeAttempts(FakeStripe):
+    """FakeStripe plus the reads and the expiry the attempt flow uses (read-only key and checkout key alike)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.state: dict[str, SessionState] = {}
+        self.intents: dict[str, str] = {}
+        self.expired: list[str] = []
+
+    async def create_session(self, **kw):
+        session = await super().create_session(**kw)
+        self.state[session.id] = SessionState(session.id, "open", "unpaid", None)
+        return session
+
+    async def session_state(self, session_id):
+        return self.state[session_id]
+
+    async def expire_session(self, session_id):
+        self.expired.append(session_id)
+        pi = "pi_" + "TEST" + secrets.token_hex(8)
+        self.state[session_id] = SessionState(session_id, "expired", "unpaid", pi)
+        self.intents[pi] = "canceled"
+
+    async def payment_intent_status(self, pi):
+        return self.intents[pi]
+
+
+@pytest.fixture
+def both(client, stripe):  # noqa: F811 - one app, both gateways wired; a trusted country outside India
+    fake = FakeStripeAttempts()
+    payments = client.app_state.payments
+    payments.stripe = payments.stripe_reader = fake
+    payments.countries, payments.ip_pepper = StaticCountry("US"), PEPPER
+    client.fake_stripe = stripe.fake_stripe = fake
+    return client
+
+
+def pay(app, slug: str, gateway: str = "razorpay") -> dict:
+    make_streamer(slug)
+    r = app.post(f"{P}/{slug}/donations", json={"name": "Ravi", "amount": 100, "gateway": gateway}, headers=ORIGIN)
+    assert r.status_code == 201, r.text
+    app.tokens.append(r.json()["status_token"])
+    return r.json()
+
+
+def attempt(app, out: dict, gateway: str, token: str | None = None):
+    return app.post(f"{D}/{out['order_id']}/attempts", json={"gateway": gateway},
+                    headers={**ORIGIN, "x-status-token": token or out["status_token"]})
+
+
+def row(order_id: str) -> dict:
+    with db() as conn:
+        cur = conn.execute("SELECT d.id::text AS id, d.intent_id::text AS intent_id, d.payment_status, "
+                           "d.payment_provider, d.attempt_finality, d.status_token_hash, d.provider_order_id, "
+                           "i.country, i.country_source, i.ip_hash, i.status_token_hash AS intent_token_hash "
+                           "FROM public.donations d LEFT JOIN public.donation_intents i ON i.id = d.intent_id "
+                           "WHERE d.order_id = %s", (order_id,))
+        return dict(zip([c.name for c in cur.description], cur.fetchone()))
+
+
+def expire_signed(app, out: dict) -> None:
+    session = row(out["order_id"])["provider_order_id"]
+    raw = event(session, out["order_id"], kind="checkout.session.expired", paid="unpaid")
+    assert post(app, raw, header(app.secret, raw)).json() == {"status": "failed"}
+
+
+# ── the routing record and the Razorpay retry ──────────────────────────────────────────────────────────────────────
+
+def test_checkout_records_the_intent_with_its_routing_and_a_peppered_ip_hash_never_the_ip(both):
+    out = pay(both, "authtest-at-route")
+    r = row(out["order_id"])
+    assert (r["country"], r["country_source"], r["payment_provider"]) == ("US", "static", "razorpay")
+    assert re.fullmatch("[0-9a-f]{64}", r["ip_hash"]) and r["intent_token_hash"] == r["status_token_hash"]
+    with db() as conn:  # the IP itself is stored nowhere on the intent
+        assert conn.execute("SELECT count(*) FROM public.donation_intents WHERE id = %s AND "
+                            "row_to_json(donation_intents)::text ~ 'testclient|127\\.0\\.0\\.1'",
+                            (r["intent_id"],)).fetchone() == (0,)
+
+
+def test_payment_options_offer_both_gateways_abroad_and_only_razorpay_in_india(both):
+    make_streamer("authtest-at-opts")
+    both.app_state.payments.stripe_minimums = {"USD": Decimal("5")}
+    assert both.get(f"{P}/authtest-at-opts/payment-options").json() == {
+        "gateways": ["stripe", "razorpay"], "stripe_minimums": {"USD": "5"}}
+    both.app_state.payments.countries = StaticCountry("IN")
+    assert both.get(f"{P}/authtest-at-opts/payment-options").json() == {"gateways": ["razorpay"],
+                                                                         "stripe_minimums": {}}
+
+
+def test_a_razorpay_retry_reuses_its_order_and_a_switch_to_stripe_is_refused(both):
+    out = pay(both, "authtest-at-rzp")
+    orders = len(both.fake.orders)
+    r = attempt(both, out, "razorpay")
+    assert r.status_code == 200 and r.json()["reused"] is True
+    assert (r.json()["order_id"], r.json()["razorpay_order_id"]) == (out["order_id"], out["razorpay_order_id"])
+    assert "status_token" not in r.json() and len(both.fake.orders) == orders
+    r = attempt(both, out, "stripe")
+    assert r.status_code == 409 and "can't be switched" in r.json()["error"]
+    assert both.fake_stripe.sessions == []
+
+
+def test_a_wrong_token_gets_the_status_404(both):
+    out = pay(both, "authtest-at-404")
+    assert attempt(both, out, "razorpay", token="x" * 43).status_code == 404
+
+
+# ── Stripe finality, then a new attempt ────────────────────────────────────────────────────────────────────────────
+
+def test_a_stripe_attempt_closes_only_with_provider_state_and_the_signed_expiry_then_keeps_the_token(both):
+    out = pay(both, "authtest-at-close", "stripe")
+    first = row(out["order_id"])
+    r = attempt(both, out, "razorpay")  # Stripe expired it, but its signed expiry has not arrived
+    assert r.status_code == 409 and "being closed" in r.json()["error"]
+    assert both.fake_stripe.expired == [first["provider_order_id"]] and row(out["order_id"])["attempt_finality"] is None
+    expire_signed(both, out)
+    r = attempt(both, out, "razorpay")
+    assert r.status_code == 201, r.text
+    new = r.json()
+    assert new["order_id"] != out["order_id"] and "status_token" not in new
+    second = row(new["order_id"])
+    assert (second["intent_id"], second["status_token_hash"]) == (first["intent_id"], first["status_token_hash"])
+    final = row(out["order_id"])["attempt_finality"]
+    assert final["session_status"] == "expired" and final["payment_intent_status"] == "canceled"
+    assert re.fullmatch("[0-9a-f-]{36}", final["signed_event_id"]) and re.fullmatch("[0-9a-f]{64}", final["attested_sha256"])
+    status = both.get(f"{D}/{new['order_id']}/status", headers={"x-status-token": out["status_token"]})
+    assert status.status_code == 200  # the donor's one token reads every attempt
+
+
+@pytest.mark.parametrize("state, pi_status", [(("complete", "paid"), None), (("expired", "unpaid"), "processing")])
+def test_no_finality_while_stripe_says_paid_or_the_payment_intent_can_still_complete(both, state, pi_status):
+    out = pay(both, f"authtest-at-open-{state[0]}", "stripe")
+    sid = row(out["order_id"])["provider_order_id"]
+    pi = "pi_" + "TEST" + secrets.token_hex(8)
+    both.fake_stripe.state[sid] = SessionState(sid, *state, pi)
+    both.fake_stripe.intents[pi] = pi_status or "succeeded"
+    if state[0] == "expired":
+        expire_signed(both, out)
+    r = attempt(both, out, "razorpay")
+    assert r.status_code == 409 and row(out["order_id"])["attempt_finality"] is None
+
+
+def test_a_capture_of_a_closed_attempt_after_a_sibling_paid_is_recorded_alerted_queued_and_never_credited(both):
+    out = pay(both, "authtest-at-dup", "stripe")
+    expire_signed(both, out)
+    new = attempt(both, out, "razorpay").json()
+    pid = both.fake.captured(new["razorpay_order_id"], 10000).id
+    r = webhook(both, "payment.captured", new, pid, event_id="authtest-" + secrets.token_hex(6))
+    assert (r.status_code, r.json()) == (200, {"status": "completed"})
+    late = "pi_" + "TEST" + secrets.token_hex(8)
+    session = row(out["order_id"])["provider_order_id"]
+    raw = event(session, out["order_id"], intent=late)
+    assert post(both, raw, header(both.secret, raw)).json() == {"status": "duplicate_intent_capture"}
+    assert row(out["order_id"])["payment_status"] == "failed"
+    with db("hyperchat_readonly") as conn:
+        assert conn.execute("SELECT provider, state, evidence_overdue FROM public.payment_refund_queue "
+                            "WHERE payment_id = %s", (late,)).fetchall() == [("stripe", "queued", False)]
+    r = attempt(both, out, "stripe")
+    assert r.status_code == 409 and "already paid" in r.json()["error"]
+
+
+# ── the database's own rules (runtime role) ─────────────────────────────────────────────────────────────────────────
+
+COPY = """INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id, payment_account,
+    donor_name, amount, currency, amount_inr, payment_status, moderation_status, status_token_hash, exchange_rate_inr,
+    exchange_rate_id, intent_id)
+  SELECT streamer_id, order_id || %(suffix)s, %(provider)s, %(provider_order)s, %(account)s, donor_name, amount,
+    currency, amount_inr, 'pending', 'pending', status_token_hash, exchange_rate_inr, exchange_rate_id,
+    coalesce(%(intent)s::uuid, intent_id)
+  FROM public.donations WHERE order_id = %(order_id)s"""
+
+
+def copy(conn, out: dict, provider: str = "razorpay", intent: str | None = None):
+    account, order = ("stripe", "cs_test_" + secrets.token_hex(12)) if provider == "stripe" else (
+        "primary", "order_TEST" + secrets.token_hex(6))
+    conn.execute(COPY, {"suffix": "9", "provider": provider, "provider_order": order, "account": account,
+                        "intent": intent, "order_id": out["order_id"]})
+
+
+def test_a_second_open_attempt_is_refused_by_the_database(both):
+    out = pay(both, "authtest-at-two")
+    with db() as conn, pytest.raises(psycopg.Error) as exc:
+        copy(conn, out)
+    assert exc.value.sqlstate in ("HC075", "23505")
+
+
+def test_od_r1_no_stripe_attempt_for_an_india_routed_or_unknown_country_intent(both):
+    out = pay(both, "authtest-at-odr1")
+    sid = row(out["order_id"])
+    for country in ("IN", None):
+        with db() as conn:
+            intent = conn.execute("INSERT INTO public.donation_intents (streamer_id, status_token_hash, country, "
+                                  "country_source) SELECT streamer_id, status_token_hash, %s, 'static' FROM "
+                                  "public.donations WHERE order_id = %s RETURNING id::text",
+                                  (country, out["order_id"])).fetchone()[0]
+        with db() as conn, pytest.raises(psycopg.Error, match="(?i)stripe"):
+            copy(conn, out, "stripe", intent)
+    assert sid["payment_provider"] == "razorpay"
+
+
+def test_the_runtime_role_cannot_move_an_attempt_or_forge_its_finality(both):
+    out = pay(both, "authtest-at-frozen")
+    for sql in ("UPDATE public.donations SET attempt_finality = '{}' WHERE order_id = %s",
+                "UPDATE public.donations SET intent_id = NULL WHERE order_id = %s",
+                "UPDATE public.donations SET payment_provider = 'stripe' WHERE order_id = %s",
+                "UPDATE public.donations SET card_country = 'US' WHERE order_id = %s"):  # P-2: Stripe rows only
+        with db() as conn, pytest.raises(psycopg.Error):
+            conn.execute(sql, (out["order_id"],))
+    with db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute("SELECT public.donation_intent_sibling_paid(%s::uuid)", (row(out["order_id"])["id"],))
+
+
+def test_card_country_is_set_once_on_a_stripe_attempt_and_decides_nothing(both):
+    out = pay(both, "authtest-at-card", "stripe")
+    did = row(out["order_id"])["id"]
+    with db() as conn:
+        assert conn.execute("UPDATE public.donations SET card_country = 'GB' WHERE id = %s", (did,)).rowcount == 1
+    with db() as conn, pytest.raises(psycopg.Error):
+        conn.execute("UPDATE public.donations SET card_country = 'US' WHERE id = %s", (did,))
+    assert row(out["order_id"])["payment_status"] == "pending"
+
+
+def test_the_ip_hash_is_purged_after_90_days_and_a_dry_run_only_counts(both):
+    out = pay(both, "authtest-at-purge")
+    intent = row(out["order_id"])["intent_id"]
+    with fixture_db() as owner:
+        owner.execute("UPDATE public.donation_intents SET created_at = now() - interval '91 days' WHERE id = %s",
+                      (intent,))
+    with db("hyperchat_worker") as conn:
+        assert conn.execute("SELECT public.donation_intents_purge_ip(true)").fetchone()[0] >= 1
+    assert row(out["order_id"])["ip_hash"] is not None
+    with db("hyperchat_worker") as conn:
+        assert conn.execute("SELECT public.donation_intents_purge_ip(false)").fetchone()[0] >= 1
+    r = row(out["order_id"])
+    assert r["ip_hash"] is None and (r["country"], r["country_source"]) == ("US", "static")
+
+
+def test_two_concurrent_attempts_of_one_intent_leave_exactly_one_open(both):
+    out = pay(both, "authtest-at-race")
+    with fixture_db() as owner:  # the first attempt closes (as a finalized one would), so both racers may try
+        owner.execute("UPDATE public.donations SET attempt_finality = '{\"test\": true}' WHERE order_id = %s",
+                      (out["order_id"],))
+    results: list = []
+    barrier = threading.Barrier(2)
+
+    def racer(suffix: str) -> None:
+        try:
+            with db() as conn, conn.transaction():
+                barrier.wait()
+                conn.execute(COPY, {"suffix": suffix, "provider": "razorpay", "provider_order":
+                                    "order_TEST" + secrets.token_hex(6), "account": "primary", "intent": None,
+                                    "order_id": out["order_id"]})
+            results.append("ok")
+        except psycopg.Error as exc:
+            results.append(exc.sqlstate)
+    threads = [threading.Thread(target=racer, args=(s,)) for s in ("7", "8")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert sorted(results) in (["HC075", "ok"], ["23505", "ok"]), results
+    with db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.donations WHERE intent_id = %s AND attempt_finality IS NULL",
+                            (row(out["order_id"])["intent_id"],)).fetchone() == (1,)
