@@ -6441,7 +6441,7 @@ def test_attempts_round_trip_and_the_downgrade_refuses_while_an_intent_exists(mo
                                         "('migtest75', 'Migration test 75') RETURNING id").fetchone()
             conn.execute("INSERT INTO public.donation_intents (streamer_id, status_token_hash, country_source) "
                          "VALUES (%s, repeat('a', 64), 'migtest75')", streamer)
-        with pytest.raises(Exception, match="downgrade of 0075 stopped"):
+        with pytest.raises(Exception, match="downgrade of 0076 stopped"):
             command.downgrade(cfg, PAYOUT)
         with _owner() as conn:
             conn.execute("DELETE FROM public.donation_intents WHERE country_source = 'migtest75'")
