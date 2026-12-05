@@ -65,8 +65,8 @@ EXPECTED_TABLES = {
     "agency_commission_accruals",  # 0073
     "agency_invoice_thresholds", "agency_commission_eligibility", "agency_payee_verifications",  # 0074
     "agency_invoices", "agency_invoice_events",  # 0074
-    "ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",  # 0076
-    "ledger_payout_instruction_voids",  # 0076
+    "ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",  # 0075
+    "ledger_payout_instruction_voids",  # 0075
 }
 
 
@@ -832,7 +832,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_invoice_threshold_set(uuid,uuid,text,bigint,text)",
                 "agency_invoice_submit(uuid,uuid,uuid,text,bigint,text,date,text,text,text,text,bigint,text,text)",
                 "agency_invoice_decide(uuid,uuid,text,text)", "agency_invoice_balance(uuid)",
-                # 0076 (ledger payout shadow): readonly SELECT on five tables, the ledger role's EXECUTE on the build;
+                # 0075 (ledger payout shadow): readonly SELECT on five tables, the ledger role's EXECUTE on the build;
                 # the migration's self-check pins them exactly
                 "ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
                 "ledger_payout_instruction_voids", "ledger_payout_shadow_build(uuid,timestamp with time zone)")
@@ -6354,8 +6354,8 @@ def test_agency_invoicing_round_trip_and_the_downgrade_refuses_while_a_threshold
         command.upgrade(cfg, "head")
 
 
-# ── Shared ledger W5: payout architecture, shadow only (migration 0076) ──
-PAYOUT = "0076"
+# ── Shared ledger W5: payout architecture, shadow only (migration 0075) ──
+PAYOUT = "0075"
 
 
 def _payout_tables() -> tuple:
@@ -6365,7 +6365,7 @@ def _payout_tables() -> tuple:
 
 
 def test_ledger_payout_round_trip_and_the_downgrade_refuses_while_a_non_seed_rule_exists(monkeypatch):
-    """Head-agnostic: steps to the revision before 0076 and back to 0076 explicitly. The seed rows alone never block."""
+    """Head-agnostic: steps to the revision before 0075 and back to 0075 explicitly. The seed rows alone never block."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
@@ -6382,7 +6382,7 @@ def test_ledger_payout_round_trip_and_the_downgrade_refuses_while_a_non_seed_rul
             conn.execute("INSERT INTO public.ledger_payout_rules (provider, payable, requires_funds_control, "
                          "holdback_days, reserve_bp, reserve_days, effective_from, reason) VALUES ('razorpay', true, "
                          "false, 7, 0, 0, now(), 'migration test rule')")
-        with pytest.raises(Exception, match="downgrade of 0076 stopped"):
+        with pytest.raises(Exception, match="downgrade of 0075 stopped"):
             command.downgrade(cfg, before)
         assert _payout_tables() == (True, 1)
     finally:

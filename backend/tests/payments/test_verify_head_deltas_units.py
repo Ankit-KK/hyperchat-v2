@@ -1389,7 +1389,7 @@ def test_the_invoicing_head_moves_no_payment_expectation():
     assert found(at(INVOICING_HEAD), INVOICING_HEAD) == []
 
 
-PAYOUT_HEAD = "0076"  # shared ledger W5, payout architecture (shadow only)
+PAYOUT_HEAD = "0075"  # shared ledger W5, payout architecture (shadow only)
 FIXTURE_PAYOUT = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYOUT_HEAD}.json")).read_text(
     encoding="utf-8"))
 PAYOUT_FNS = ("ledger_payout_figures", "ledger_payout_shadow_build", "ledger_shadow_adjustment_record",

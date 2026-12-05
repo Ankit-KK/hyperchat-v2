@@ -2,8 +2,8 @@
 carry-forward with a per-creator manual-review threshold (OD-L3), audited adjustments, fee waivers and write-offs
 (L-ADJ-1, L-WAIVE-1), and the shadow payout-instruction record (owner approval 2026-12-05, register Section 0).
 
-Revision ID: 0076  (reserved by the coordinator 2026-12-05)
-Revises: 0074 (TODO: 0075, W1's, when the coordinator stacks or re-chains this per the queue's stacking rule)
+Revision ID: 0075  (allocated by the coordinator 2026-12-05; W1 moves to 0076)
+Revises: 0074
 
 NOTHING HERE PAYS, SETTLES OR CUTS OVER (P-8). The instruction state CHECK admits only 'draft' (approved, exported,
 executed and failed do not exist), mode is 'shadow', the only executing role is the NOLOGIN hyperchat_ledger, and
@@ -53,8 +53,8 @@ Downgrade refuses while any adjustment, instruction, void or non-seed rule / thr
 
 from alembic import op
 
-revision = "0076"
-down_revision = "0074"  # TODO(coordinator): "0075" once W1's migration is on the chain
+revision = "0075"
+down_revision = "0074"
 branch_labels = None
 depends_on = None
 
@@ -73,10 +73,10 @@ LOCK_SPACE = 1885436271  # pg_advisory_xact_lock(int, int) key space of payout e
 FEE_CEILING_BP = 1100  # L-AGENCY-1: the overall 11 % ceiling
 ALERT_KIND = "ledger_payout_blocked"  # app.alerts.DB_ONLY_KINDS
 SEED_RULE_REASON = {
-    "razorpay": "seed 0076: provisional, no blanket holdback (OD-L2); set the approved arrangement at G5",
-    "stripe": "seed 0076: not payable until controlled funds, settlement evidence and financial validation (OD-L2)",
+    "razorpay": "seed 0075: provisional, no blanket holdback (OD-L2); set the approved arrangement at G5",
+    "stripe": "seed 0075: not payable until controlled funds, settlement evidence and financial validation (OD-L2)",
 }
-SEED_THRESHOLD_REASON = "seed 0076: INR 5,000 per creator, provisional manual-review threshold (OD-L3)"
+SEED_THRESHOLD_REASON = "seed 0075: INR 5,000 per creator, provisional manual-review threshold (OD-L3)"
 BLOCKS = ("accounting_not_active", "creator_not_active", "kyc_payout_hold", "pay15_hold", "ledger_behind",
           "fee_above_ceiling", "evaluation_failed")
 
@@ -178,10 +178,10 @@ TABLES_SQL = f"""
 SEED_SQL = f"""
     INSERT INTO public.ledger_payout_rules (provider, payable, requires_funds_control, holdback_days, reserve_bp,
             reserve_days, effective_from, reason, recorded_by)
-        VALUES ('razorpay', true, false, 0, 0, 0, '-infinity', '{SEED_RULE_REASON["razorpay"]}', 'migration 0076'),
-               ('stripe', false, true, 0, 0, 0, '-infinity', '{SEED_RULE_REASON["stripe"]}', 'migration 0076');
+        VALUES ('razorpay', true, false, 0, 0, 0, '-infinity', '{SEED_RULE_REASON["razorpay"]}', 'migration 0075'),
+               ('stripe', false, true, 0, 0, 0, '-infinity', '{SEED_RULE_REASON["stripe"]}', 'migration 0075');
     INSERT INTO public.ledger_review_thresholds (threshold_inr_paise, effective_from, reason, recorded_by)
-        VALUES (500000, '-infinity', '{SEED_THRESHOLD_REASON}', 'migration 0076')
+        VALUES (500000, '-infinity', '{SEED_THRESHOLD_REASON}', 'migration 0075')
 """
 
 GUARD_SQL = f"""
@@ -470,7 +470,7 @@ def downgrade() -> None:
                OR EXISTS (SELECT 1 FROM public.ledger_payout_instruction_voids)
                OR EXISTS (SELECT 1 FROM public.ledger_payout_rules WHERE reason NOT IN ({seeds}))
                OR EXISTS (SELECT 1 FROM public.ledger_review_thresholds WHERE reason NOT IN ({seeds})) THEN
-                RAISE EXCEPTION 'downgrade of 0076 stopped: payout rules, thresholds, adjustments or shadow instructions '
+                RAISE EXCEPTION 'downgrade of 0075 stopped: payout rules, thresholds, adjustments or shadow instructions '
                                 'exist (rollback of a deployed ledger is a restore)';
             END IF;
         END $$

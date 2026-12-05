@@ -1332,7 +1332,7 @@ def _with_pg_temp(name: str) -> tuple:
     return (*_SPT, *config[1:])
 
 _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
-              "ledger_payout_instruction_voids")  # 0076
+              "ledger_payout_instruction_voids")  # 0075
 
 
 HEAD_DELTAS = {
@@ -1830,7 +1830,7 @@ HEAD_DELTAS = {
                              "via 0067's ledger_entries_append_only, unchanged, and an invoice transition guard), the "
                              "threshold / submit / decide / balance definers (not pinned; they read ledger_entries "
                              "and agency_commission_accruals, never write them), the step-up action CHECK widened"),
-    "0076": _delta(
+    "0075": _delta(
         "shared ledger W5, payout architecture SHADOW ONLY (owner approval 2026-12-05: OD-L2, OD-L3, L-ADJ-1, "
         "L-WAIVE-1, OD-7; P-8): five append-only tables (0067's ledger_entries_append_only, unchanged; readonly SELECT "
         "only; the verifier reads none of their rows), the owner-only figures and adjustment functions, the adjustment "

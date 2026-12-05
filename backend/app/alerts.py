@@ -68,7 +68,7 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          "exchange_rates_recorded_move", "exchange_rates_refused", "exchange_rates_not_current",
          "exchange_rates_fetch_failing",
          "exchange_rates_owner_override",
-         # migration 0076 (W5, OD-7), written only by ledger_payout_shadow_build as the owner (critical): a creator's
+         # migration 0075 (W5, OD-7), written only by ledger_payout_shadow_build as the owner (critical): a creator's
          # shadow payout evaluation was blocked (the reason code; the blocked row keeps the evidence)
          "ledger_payout_blocked")
 DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed", "payment_recovered",

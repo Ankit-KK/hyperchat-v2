@@ -1,4 +1,4 @@
-"""Shared ledger W5 (migration 0076), shadow only: provider rules as data (OD-L2), negative carry-forward with the
+"""Shared ledger W5 (migration 0075), shadow only: provider rules as data (OD-L2), negative carry-forward with the
 INR 5,000 manual-review threshold (OD-L3), audited adjustments, waivers and owner-only write-offs (L-ADJ-1, L-WAIVE-1),
 the shadow instruction record (P-8: draft only) and OD-7 blocks that keep their evidence and alert."""
 
@@ -110,7 +110,7 @@ def test_grants_are_exact_and_the_seeds_are_the_approved_defaults():
 
 
 def test_the_0072_seams_still_refuse():
-    """P-8: 0076 replaces none of them; every call still refuses, the owner's too."""
+    """P-8: 0075 replaces none of them; every call still refuses, the owner's too."""
     calls = ("SELECT public.ledger_holdback_apply(gen_random_uuid(), 1)",
              "SELECT public.ledger_carry_forward(gen_random_uuid(), 1)",
              "SELECT public.ledger_adjustment_post(gen_random_uuid(), 1, 'x')",

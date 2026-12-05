@@ -389,7 +389,7 @@ def cleanup_synthetic_rows() -> None:
                 owner.execute("DELETE FROM public.ledger_creator_rates WHERE streamer_id IN "
                               "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (SLUG_PREFIX + "%",))
                 owner.execute("ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_append_only")
-            if owner.execute("SELECT to_regclass('public.ledger_payout_instructions') IS NOT NULL").fetchone()[0]:  # 0076
+            if owner.execute("SELECT to_regclass('public.ledger_payout_instructions') IS NOT NULL").fetchone()[0]:  # 0075
                 creators = "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)"
                 for table, where in (("ledger_payout_instruction_voids", "instruction_id IN (SELECT id FROM "
                                       f"public.ledger_payout_instructions WHERE streamer_id IN {creators})"),
