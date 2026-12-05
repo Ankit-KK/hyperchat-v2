@@ -4597,7 +4597,9 @@ def test_0057_every_outcome_the_definers_write_is_accepted_by_its_check(monkeypa
                                 "%s::regprocedure)", (RECEIVE_53, RECOVER_53)).fetchall())
         outcomes = _assigned_literals57(src["razorpay_webhook_receive"], "v_outcome") | _assigned_literals57(
             src["razorpay_webhook_receive"], "v_result")
-        assert outcomes == RECEIVE_OUTCOMES_57  # the inventory (the parse is complete; any change is reviewed here)
+        attempts = conn.execute("SELECT to_regprocedure('public.donation_intent_sibling_paid(uuid)') IS NOT NULL"
+                                ).fetchone()[0]  # 0075 (W1): a capture whose sibling attempt is already paid
+        assert outcomes == RECEIVE_OUTCOMES_57 | ({"duplicate_intent_capture"} if attempts else set())  # inventory
         assert _refused_by_checks57(conn, "payment_webhook_events", ("outcome",),
                                     [(o,) for o in sorted(outcomes)]) == []
         assert _refused_by_checks57(conn, "payment_webhook_events", ("outcome",), [("not_an_outcome",)]) == [
@@ -4628,7 +4630,10 @@ def test_0058_every_outcome_the_stripe_definer_writes_is_accepted_by_its_check(m
                             "unknown_order", "account_mismatch", "payment_mismatch", "amount_mismatch",
                             "currency_mismatch"} | ({"integrity_recorded", "integrity_mismatch",
                                                      "integrity_unknown_payment", "integrity_pending"}
-                                                    if stage_a else set())  # the inventory: any change is reviewed here
+                                                    if stage_a else set()) | (  # the inventory: reviewed here
+            {"duplicate_intent_capture"} if conn.execute(  # 0075 (W1): a capture whose sibling attempt is paid
+                "SELECT to_regprocedure('public.donation_intent_sibling_paid(uuid)') IS NOT NULL").fetchone()[0]
+            else set())
         assert _refused_by_checks57(conn, "payment_webhook_events", ("outcome",),
                                     [(o,) for o in sorted(outcomes)]) == []
 
