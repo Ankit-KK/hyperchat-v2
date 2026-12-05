@@ -44,9 +44,9 @@ CLAMAV_DB = Path("/var/lib/clamav")
 SIGNATURE_MAX_AGE = timedelta(hours=24)  # the database enforces the same bound
 STEP_TIMEOUT = 600  # seconds for one launcher call (the units have their own caps: 90 s and 180 s)
 MAX_PER_RUN = 20
-_FINISHED = re.compile(r"^Finished with result: ([a-z-]+)\s*$", re.M)
-_EXITED = re.compile(r"code=exited/status=(\d+)")
-_VDB = re.compile(r"^ClamAV-VDB:(\d{2} [A-Z][a-z]{2} \d{4} \d{2}-\d{2} [+-]\d{4}):(\d+):")
+_FINISHED = re.compile(r"^Finished with result: ([a-z-]+)[ \t\r]*(?:\n|\Z)", re.M)
+_EXITED = re.compile(r"code=exited/status=([0-9]+)")
+_VDB = re.compile(r"^ClamAV-VDB:([0-9]{2} [A-Z][a-z]{2} [0-9]{4} [0-9]{2}-[0-9]{2} [+-][0-9]{4}):([0-9]+):")
 _SIGNATURE_NAME = re.compile(r"[^A-Za-z0-9._-]")
 
 
