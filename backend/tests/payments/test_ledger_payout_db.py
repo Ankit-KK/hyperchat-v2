@@ -252,12 +252,31 @@ def test_a_block_keeps_its_evidence_and_alerts_critically_once_a_day(drop_alerts
         set_accounting("active", "apply")
 
 
-def test_a_pay15_hold_and_a_suspended_creator_block(drop_alerts):
+def test_a_pay15_hold_withholds_only_that_donation_until_it_clears(drop_alerts):
+    """OD-4 (a): the donation's amount at risk is held, with a critical alert; never the creator's whole payout."""
     sid = _creator()
-    did, _ = _paid(sid, 100)
-    _post(did)
-    assert _apply(did, None, hold="H-CONFLICT") == "hold"
-    assert _row(_build(sid)[1])["block_reason"] == "pay15_hold"
+    held, _ = _paid(sid, 100)
+    clean, _ = _paid(sid, 200)
+    _post(held), _post(clean)
+    assert _apply(held, None, hold="H-CONFLICT") == "hold"
+    outcome, iid = _build(sid)
+    row = _row(iid)
+    assert (outcome, row["eligible_net_inr_paise"], row["held_inr_paise"], row["amount_inr_paise"]) == (
+        "instructed", 17800, 8900, 17800)
+    assert _alerts(sid) == [("critical", "pay15_hold", "ledger")]
+    with fixture_db() as conn:
+        assert conn.execute("SELECT context ->> 'held_inr_paise', context ->> 'instruction_id' FROM "
+                            "public.system_alerts WHERE context ->> 'streamer_id' = %s", (sid,)).fetchone() == (
+            "8900", str(iid))
+    assert _apply(held, 0) == "resolved"  # the hold clears: the held share counts again
+    outcome, iid = _build(sid)
+    row = _row(iid)
+    assert (outcome, row["held_inr_paise"], row["instructed_before_inr_paise"], row["amount_inr_paise"]) == (
+        "instructed", 0, 17800, 8900)
+    assert len(_alerts(sid)) == 1
+
+
+def test_a_suspended_creator_blocks(drop_alerts):
     other = _creator()
     with fixture_db() as conn:
         conn.execute("UPDATE public.streamers SET status = 'suspended' WHERE id = %s", (other,))

@@ -1845,8 +1845,8 @@ HEAD_DELTAS = {
                        "p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, "
                        "p_evidence_sha256 text, p_actor uuid, p_approval_ref text", "record", "plpgsql", _SPT_ONLY),
                    "ledger_adjustments_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
-        pins={"ledger_payout_figures": "30eb14cfb66356d7e14a2b2fa289adaf",  # md5(prosrc), read on PG17
-              "ledger_payout_shadow_build": "5b2943d7d2aa2fb91893f6425435b97c",
+        pins={"ledger_payout_figures": "ca27ff02290e23530655415f941609c5",  # md5(prosrc), read on PG17
+              "ledger_payout_shadow_build": "6bbbdb9fa15aa02e9ccb3e0765a804d8",
               "ledger_shadow_adjustment_record": "bcb9cc087f0098921f1409975c57035a",
               "ledger_adjustments_guard": "6e22257b5a6001d911f0d80dcba5db0b"},
         triggers={**{(t, f"{t}_append_only{x}"): ("ledger_entries_append_only", "BEFORE", level, events)

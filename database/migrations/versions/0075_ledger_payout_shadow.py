@@ -40,12 +40,15 @@ Objects (owner-owned; append-only through 0067's ledger_entries_append_only, unc
 * ledger_payout_figures(streamer, as_of)  owner-only, one statement: per donation, eligible when its provider's rule
           in force at as_of is payable, needs no funds control and donations.created_at + holdback_days <= as_of;
           balance = eligible net creator share - reserve (reserve_bp of each eligible donation still inside
-          holdback + reserve_days) + adjustments - earlier unvoided instructions.
-* ledger_payout_shadow_build(streamer, as_of)  SECURITY DEFINER, EXECUTE hyperchat_ledger only. Blocks: PAY-15
-          accounting not 'active', creator not 'active', an open KYC payout hold, a PAY-15 hold or open dispute on any
-          of the creator's donations, a PAY-15 reversal the ledger has not mirrored, a fee above 11 %, or any error.
-          A block writes a 'blocked' row and, once per creator and reason per day, a critical system_alerts row of kind
-          ledger_payout_blocked (0065's pattern: system_alert_record is untouched).
+          holdback + reserve_days) + adjustments - earlier unvoided instructions. OD-4 (a): a donation with a PAY-15
+          hold or an open dispute (F-OPEN) is not eligible; its net creator share is reported as held, and it
+          counts again once the hold clears.
+* ledger_payout_shadow_build(streamer, as_of)  SECURITY DEFINER, EXECUTE hyperchat_ledger only. Blocks the whole
+          evaluation on: PAY-15 accounting not 'active', creator not 'active', an open KYC payout hold, a PAY-15
+          reversal the ledger has not mirrored, a fee above 11 %, or any error. A block writes a 'blocked' row and,
+          once per creator and reason per day, a critical system_alerts row of kind ledger_payout_blocked (0065's
+          pattern: system_alert_record is untouched). A held amount (OD-4 (a)) does not block: the rest is evaluated
+          and the same critical alert is raised with the reason pay15_hold.
 * ledger_shadow_adjustment_record(...)  owner-only (see above).
 
 Downgrade refuses while any adjustment, instruction, void or non-seed rule / threshold exists.
@@ -77,8 +80,9 @@ SEED_RULE_REASON = {
     "stripe": "seed 0075: not payable until controlled funds, settlement evidence and financial validation (OD-L2)",
 }
 SEED_THRESHOLD_REASON = "seed 0075: INR 5,000 per creator, provisional manual-review threshold (OD-L3)"
-BLOCKS = ("accounting_not_active", "creator_not_active", "kyc_payout_hold", "pay15_hold", "ledger_behind",
-          "fee_above_ceiling", "evaluation_failed")
+BLOCKS = ("accounting_not_active", "creator_not_active", "kyc_payout_hold", "ledger_behind", "fee_above_ceiling",
+          "evaluation_failed")
+HELD_REASON = "pay15_hold"  # OD-4 (a): an alert reason only; a held donation is withheld, never a whole-creator block
 
 TABLES_SQL = f"""
     CREATE TABLE public.ledger_payout_rules (
@@ -134,6 +138,7 @@ TABLES_SQL = f"""
         amount_inr_paise bigint NOT NULL DEFAULT 0 CHECK (amount_inr_paise >= 0),
         eligible_net_inr_paise bigint,
         reserved_inr_paise bigint,
+        held_inr_paise bigint,  -- OD-4 (a): withheld for a PAY-15 hold or an open dispute; outside the balance
         adjustments_inr_paise bigint,
         instructed_before_inr_paise bigint,
         balance_inr_paise bigint,
@@ -154,6 +159,7 @@ TABLES_SQL = f"""
         CONSTRAINT ledger_payout_instructions_figures CHECK (
             outcome = 'blocked'
             OR (eligible_net_inr_paise IS NOT NULL AND reserved_inr_paise IS NOT NULL
+                AND held_inr_paise IS NOT NULL AND held_inr_paise >= 0
                 AND adjustments_inr_paise IS NOT NULL AND instructed_before_inr_paise IS NOT NULL
                 AND balance_inr_paise = eligible_net_inr_paise - reserved_inr_paise + adjustments_inr_paise
                                         - instructed_before_inr_paise
@@ -202,7 +208,8 @@ GUARD_SQL = f"""
 FIGURES_SQL = """
     CREATE FUNCTION public.ledger_payout_figures(p_streamer uuid, p_as_of timestamptz)
     RETURNS TABLE (o_eligible_net bigint, o_reserved bigint, o_adjustments bigint, o_instructed_before bigint,
-                   o_balance bigint, o_retained_platform bigint, o_waived bigint, o_max_fee_bp integer, o_rules jsonb)
+                   o_balance bigint, o_retained_platform bigint, o_waived bigint, o_max_fee_bp integer, o_rules jsonb,
+                   o_held bigint)
     LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
         WITH rules AS (
             SELECT DISTINCT ON (r.provider) r.id, r.provider, r.payable, r.requires_funds_control, r.holdback_days,
@@ -222,21 +229,26 @@ FIGURES_SQL = """
             WHERE l.streamer_id = p_streamer AND l.posted_at <= p_as_of
             GROUP BY l.donation_id
             HAVING count(*) FILTER (WHERE l.entry_kind = 'gross_recognized') = 1),
-        e AS (
+        b AS (
             SELECT d.creator, d.retained, d.fee_bp,
                    COALESCE(r.payable AND NOT r.requires_funds_control
-                            AND x.created_at + make_interval(days => r.holdback_days) <= p_as_of, false) AS eligible,
+                            AND x.created_at + make_interval(days => r.holdback_days) <= p_as_of, false) AS due,
+                   -- OD-4 (a): a PAY-15 hold or an open dispute withholds this donation only
+                   EXISTS (SELECT 1 FROM public.donation_reversals pr WHERE pr.donation_id = d.donation_id
+                           AND (pr.hold IS NOT NULL OR 'F-OPEN' = ANY (pr.flags))) AS held,
                    COALESCE(x.created_at + make_interval(days => r.holdback_days + r.reserve_days) > p_as_of
                             AND r.reserve_bp > 0, false) AS reserving,
                    r.reserve_bp
             FROM d JOIN public.donations x ON x.id = d.donation_id
             LEFT JOIN rules r ON r.provider = d.provider),
+        e AS (SELECT b.*, b.due AND NOT b.held AS eligible FROM b),
         f AS (
             SELECT COALESCE(sum(e.creator) FILTER (WHERE e.eligible), 0)::bigint AS eligible_net,
                    -- the ledger's own half-away-from-zero rounding; CASE, not FILTER: never called without a rule
                    COALESCE(sum(CASE WHEN e.eligible AND e.reserving THEN public.ledger_rule_tds(e.creator, e.reserve_bp)
                                      ELSE 0 END), 0)::bigint AS reserved,
-                   COALESCE(sum(e.retained), 0)::bigint AS retained, max(e.fee_bp) AS max_fee
+                   COALESCE(sum(e.retained), 0)::bigint AS retained, max(e.fee_bp) AS max_fee,
+                   COALESCE(sum(e.creator) FILTER (WHERE e.due AND e.held), 0)::bigint AS held
             FROM e),
         a AS (
             SELECT COALESCE(sum(j.amount_inr_paise), 0)::bigint AS adjustments,
@@ -249,7 +261,7 @@ FIGURES_SQL = """
               AND NOT EXISTS (SELECT 1 FROM public.ledger_payout_instruction_voids v WHERE v.instruction_id = p.id))
         SELECT f.eligible_net, f.reserved, a.adjustments, i.instructed,
                f.eligible_net - f.reserved + a.adjustments - i.instructed, f.retained, a.waived, f.max_fee,
-               (SELECT COALESCE(jsonb_object_agg(r.provider, r.id), '{}'::jsonb) FROM rules r)
+               (SELECT COALESCE(jsonb_object_agg(r.provider, r.id), '{}'::jsonb) FROM rules r), f.held
         FROM f, a, i
     $$
 """
@@ -267,6 +279,7 @@ BUILD_SQL = f"""
         v_detail text;
         v_outcome text;
         v_id bigint;
+        v_held bigint := 0;
     BEGIN
         IF p_streamer IS NULL OR p_as_of IS NULL OR p_as_of > now() THEN
             RAISE EXCEPTION 'a creator and an as_of not in the future are required' USING ERRCODE = 'invalid_parameter_value';
@@ -287,9 +300,6 @@ BUILD_SQL = f"""
                 v_block := 'creator_not_active';
             ELSIF EXISTS (SELECT 1 FROM public.kyc_payout_holds h WHERE h.user_id = v_user AND h.cleared_at IS NULL) THEN
                 v_block := 'kyc_payout_hold';
-            ELSIF EXISTS (SELECT 1 FROM public.donation_reversals pr JOIN public.donations x ON x.id = pr.donation_id
-                          WHERE x.streamer_id = p_streamer AND (pr.hold IS NOT NULL OR 'F-OPEN' = ANY (pr.flags))) THEN
-                v_block := 'pay15_hold';
             ELSIF EXISTS (
                     SELECT 1 FROM public.donations x
                     JOIN LATERAL (SELECT ce.reversed_after_paise FROM public.donation_credit_events ce
@@ -305,6 +315,7 @@ BUILD_SQL = f"""
                 v_block := 'ledger_behind';  -- a PAY-15 reversal not yet posted: the creator's figure would be too high
             ELSE
                 SELECT * INTO f FROM public.ledger_payout_figures(p_streamer, p_as_of);
+                v_held := f.o_held;
                 IF f.o_max_fee_bp > {FEE_CEILING_BP} THEN
                     v_block := 'fee_above_ceiling';  -- L-AGENCY-1: the 11 % hard ceiling
                 ELSE
@@ -317,11 +328,11 @@ BUILD_SQL = f"""
                                           THEN 'manual_review'
                                       ELSE 'carried_forward' END;
                     INSERT INTO public.ledger_payout_instructions (streamer_id, as_of, outcome, amount_inr_paise,
-                            eligible_net_inr_paise, reserved_inr_paise, adjustments_inr_paise,
+                            eligible_net_inr_paise, reserved_inr_paise, held_inr_paise, adjustments_inr_paise,
                             instructed_before_inr_paise, balance_inr_paise, carried_forward_inr_paise,
                             review_threshold_inr_paise, rules)
                         VALUES (p_streamer, p_as_of, v_outcome, GREATEST(f.o_balance, 0), f.o_eligible_net,
-                                f.o_reserved, f.o_adjustments, f.o_instructed_before, f.o_balance,
+                                f.o_reserved, f.o_held, f.o_adjustments, f.o_instructed_before, f.o_balance,
                                 GREATEST(-f.o_balance, 0), t.threshold_inr_paise, f.o_rules)
                         RETURNING id INTO v_id;
                 END IF;
@@ -330,20 +341,25 @@ BUILD_SQL = f"""
             v_block := 'evaluation_failed';
             v_detail := SQLSTATE;
         END;
-        IF v_block IS NULL THEN
+        IF v_block IS NULL AND v_held > 0 THEN
+            v_block := '{HELD_REASON}';  -- OD-4 (a): instructed without the held amount, which stays visible
+        ELSIF v_block IS NULL THEN
             RETURN QUERY SELECT v_outcome, v_id; RETURN;
+        ELSE
+            INSERT INTO public.ledger_payout_instructions (streamer_id, as_of, outcome, block_reason, block_detail)
+                VALUES (p_streamer, p_as_of, 'blocked', v_block, v_detail) RETURNING id INTO v_id;
+            v_outcome := 'blocked';
         END IF;
-        INSERT INTO public.ledger_payout_instructions (streamer_id, as_of, outcome, block_reason, block_detail)
-            VALUES (p_streamer, p_as_of, 'blocked', v_block, v_detail) RETURNING id INTO v_id;
         IF NOT EXISTS (SELECT 1 FROM public.system_alerts a WHERE a.context ->> 'kind' = '{ALERT_KIND}'
                        AND a.context ->> 'streamer_id' = p_streamer::text AND a.message = v_block
                        AND a.created_at > now() - interval '1 day') THEN  -- once per creator and reason per day
             INSERT INTO public.system_alerts (source, severity, message, context)
                 VALUES ('ledger', 'critical', v_block,
                         jsonb_strip_nulls(jsonb_build_object('kind', '{ALERT_KIND}', 'streamer_id', p_streamer::text,
-                                                             'instruction_id', v_id::text, 'detail', v_detail)));
+                                                             'instruction_id', v_id::text, 'detail', v_detail,
+                                                             'held_inr_paise', NULLIF(v_held, 0)::text)));
         END IF;
-        RETURN QUERY SELECT 'blocked'::text, v_id;
+        RETURN QUERY SELECT v_outcome, v_id;
     END $$
 """
 
