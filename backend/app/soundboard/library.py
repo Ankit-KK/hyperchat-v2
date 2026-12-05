@@ -77,9 +77,22 @@ async def buyable_sounds(creator: dict, library: "HypersoundLibrary", repo) -> d
     both use this, so what can be heard is exactly what can be bought."""
     sounds = (await library.sounds()).sounds
     base = library.store.public_url("")
-    # only library objects, because OBS plays nothing else (app.obs.media)
+    # library objects, and with a usable board the creator's own sounds on it: what app.obs.media will serve
     allowed = {s.audio_url: unquote(s.audio_url.removeprefix(base)) for s in sounds}
     if creator["soundboard_enabled"]:  # usable board (as the public board): only what it shows
         platform, own = await repo.soundboard_slots(creator["streamer_slug"])
-        allowed = soundboard.sellable(allowed, platform, own)
+        allowed = soundboard.sellable(allowed, platform, own, creator["streamer_slug"])
     return allowed
+
+
+async def buyable_key(creator: dict, url: str, library: "HypersoundLibrary", repo) -> str | None:
+    """The object key behind one sound a donor asked for, or None. A creator's own sound must also exist in this
+    bucket (the library ones are listed from it): a row can name an object that was never stored here."""
+    key = (await buyable_sounds(creator, library, repo)).get(url)
+    if key is not None and key.startswith("soundboards/"):
+        try:
+            if await library.store.head_object(key) is None:
+                return None
+        except StorageError:
+            raise ApiError(502, UNAVAILABLE, "library_head_failed") from None
+    return key
