@@ -78,7 +78,7 @@ def stripe(app):
     """The real app with a fake Stripe, a trusted country outside India, and one provisioned TEST-ONLY secret."""
     fake = FakeStripe()
     app.app_state.payments.stripe, app.app_state.payments.countries = fake, StaticCountry("US")
-    # test-only: INR keeps these webhook and reversal tests on the fixtures they had before migration 0075; Settings
+    # test-only: INR keeps these webhook and reversal tests on the fixtures they had before migration 0076; Settings
     # refuses INR in HYPERCHAT_STRIPE_CURRENCY_MINIMUMS (OD-F1), so a deployment can never configure this
     app.app_state.payments.stripe_minimums = {"INR": Decimal("1"), "USD": Decimal("1")}
     app.fake_stripe, app.secret = fake, new_secret()

@@ -67,7 +67,7 @@ EXPECTED_TABLES = {
     "agency_invoices", "agency_invoice_events",  # 0074
     "ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",  # 0075
     "ledger_payout_instruction_voids",  # 0075
-    "donation_intents", "payment_refund_confirmations",  # 0075 (W1)
+    "donation_intents", "payment_refund_confirmations",  # 0076 (W1)
 }
 
 
@@ -837,7 +837,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # the migration's self-check pins them exactly
                 "ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
                 "ledger_payout_instruction_voids", "ledger_payout_shadow_build(uuid,timestamp with time zone)",
-                # 0075 (W1): app SELECT / INSERT on the intents, mark_final for app, the IP purge for app and worker,
+                # 0076 (W1): app SELECT / INSERT on the intents, mark_final for app, the IP purge for app and worker,
                 # readonly SELECT on the refund confirmations and their admin definer for app; the migration's
                 # self-check pins them exactly
                 "donation_intents", "payment_attempt_mark_final(text,jsonb)", "donation_intents_purge_ip(boolean)",
@@ -4328,7 +4328,7 @@ DONATION_DEFINERS_53 = {
     "payment_accounting_reconcile": "other", "payment_accounting_keep": "other",
     "payment_accounting_apply_evaluation": "other", "payment_accounting_revert": "other",
     "donation_audio_replay": "other",  # 0054: the replay re-arm (audio_played_at, audio_scheduled_at only)
-    "payment_attempt_mark_final": "other",  # 0075: attempt_finality of a failed Stripe attempt only
+    "payment_attempt_mark_final": "other",  # 0076: attempt_finality of a failed Stripe attempt only
 }
 
 
@@ -4607,7 +4607,7 @@ def test_0057_every_outcome_the_definers_write_is_accepted_by_its_check(monkeypa
         outcomes = _assigned_literals57(src["razorpay_webhook_receive"], "v_outcome") | _assigned_literals57(
             src["razorpay_webhook_receive"], "v_result")
         attempts = conn.execute("SELECT to_regprocedure('public.donation_intent_sibling_paid(uuid)') IS NOT NULL"
-                                ).fetchone()[0]  # 0075 (W1): a capture whose sibling attempt is already paid
+                                ).fetchone()[0]  # 0076 (W1): a capture whose sibling attempt is already paid
         assert outcomes == RECEIVE_OUTCOMES_57 | ({"duplicate_intent_capture"} if attempts else set())  # inventory
         assert _refused_by_checks57(conn, "payment_webhook_events", ("outcome",),
                                     [(o,) for o in sorted(outcomes)]) == []
@@ -4640,7 +4640,7 @@ def test_0058_every_outcome_the_stripe_definer_writes_is_accepted_by_its_check(m
                             "currency_mismatch"} | ({"integrity_recorded", "integrity_mismatch",
                                                      "integrity_unknown_payment", "integrity_pending"}
                                                     if stage_a else set()) | (  # the inventory: reviewed here
-            {"duplicate_intent_capture"} if conn.execute(  # 0075 (W1): a capture whose sibling attempt is paid
+            {"duplicate_intent_capture"} if conn.execute(  # 0076 (W1): a capture whose sibling attempt is paid
                 "SELECT to_regprocedure('public.donation_intent_sibling_paid(uuid)') IS NOT NULL").fetchone()[0]
             else set())
         assert _refused_by_checks57(conn, "payment_webhook_events", ("outcome",),
@@ -6402,8 +6402,8 @@ def test_ledger_payout_round_trip_and_the_downgrade_refuses_while_a_non_seed_rul
             conn.execute("ALTER TABLE public.ledger_payout_rules DISABLE TRIGGER ledger_payout_rules_append_only")
             conn.execute("DELETE FROM public.ledger_payout_rules WHERE reason = 'migration test rule'")
             conn.execute("ALTER TABLE public.ledger_payout_rules ENABLE TRIGGER ledger_payout_rules_append_only")
-# ── W1: donation intents and payment attempts (migration 0075) ──
-ATTEMPTS = "0075"
+# ── W1: donation intents and payment attempts (migration 0076) ──
+ATTEMPTS = "0076"
 
 
 def _attempts_state() -> tuple:
@@ -6417,7 +6417,7 @@ def _attempts_state() -> tuple:
 
 
 def test_attempts_round_trip_and_the_downgrade_refuses_while_an_intent_exists(monkeypatch):
-    """Head-agnostic: steps to the invoicing revision and back to the attempts revision explicitly; the receive
+    """Head-agnostic: steps to the payout revision (W5) and back to the attempts revision explicitly; the receive
     definers' bodies come back as 0066 / 0071 left them."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
@@ -6429,7 +6429,7 @@ def test_attempts_round_trip_and_the_downgrade_refuses_while_an_intent_exists(mo
                                      "'public'::regnamespace AND proname IN ('razorpay_webhook_receive', "
                                      "'stripe_webhook_receive')").fetchall())
     try:
-        command.downgrade(cfg, AGENCY_G)
+        command.downgrade(cfg, PAYOUT)
         assert _attempts_state() == (False, 0, False)
         before = bodies()
         command.upgrade(cfg, ATTEMPTS)
@@ -6442,11 +6442,11 @@ def test_attempts_round_trip_and_the_downgrade_refuses_while_an_intent_exists(mo
             conn.execute("INSERT INTO public.donation_intents (streamer_id, status_token_hash, country_source) "
                          "VALUES (%s, repeat('a', 64), 'migtest75')", streamer)
         with pytest.raises(Exception, match="downgrade of 0075 stopped"):
-            command.downgrade(cfg, AGENCY_G)
+            command.downgrade(cfg, PAYOUT)
         with _owner() as conn:
             conn.execute("DELETE FROM public.donation_intents WHERE country_source = 'migtest75'")
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest75'")
-        command.downgrade(cfg, AGENCY_G)
+        command.downgrade(cfg, PAYOUT)
         assert _attempts_state() == (False, 0, False) and bodies() == before
     finally:
         with _owner() as conn:

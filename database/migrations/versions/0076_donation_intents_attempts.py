@@ -1,7 +1,7 @@
 """W1: one donation intent with tracked payment attempts (Stripe and shared-ledger register, approved 2026-12-05).
 
-Revision ID: 0075   (reserved for W1 by the coordinator 2026-12-05; final number confirmed at PR time)
-Revises: 0074
+Revision ID: 0076   (W1; renumbered from 0075 after W5 took 0075, coordinator 2026-12-05)
+Revises: 0075
 
 Register IDs: P-1 (amended), OD-A3 (a), OD-S01-1, OD-S01-2, OD-S01-3 (a), OD-R1 (a), P-2 (storage only). Stripe stays
 disabled: nothing here provisions a key or a secret. Each attempt IS a donations row, created by the existing runtime
@@ -70,8 +70,8 @@ import types
 
 from alembic import op
 
-revision = "0075"
-down_revision = "0074"
+revision = "0076"
+down_revision = "0075"
 branch_labels = None
 depends_on = None
 
@@ -93,7 +93,7 @@ IP_RETENTION_DAYS = 90  # OD-S01-3 (a)
 
 def _sibling_module(name: str) -> types.ModuleType:
     (path,) = pathlib.Path(__file__).parent.glob(f"{name}_*.py")
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name}_for_0075", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name}_for_0076", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -118,7 +118,7 @@ _PAID_BRANCH = ("                    ELSE\n"
                 "                        -- OD-8: the API's moderation hint; the ban hold (NV5-7) is enforced here "
                 "whatever it says")
 _SIBLING_BRANCH = ("                    ELSIF public.donation_intent_sibling_paid(r.id) THEN\n"
-                   "                        -- 0075 (P-1): another attempt of this donation intent is already paid: "
+                   "                        -- 0076 (P-1): another attempt of this donation intent is already paid: "
                    "nothing is\n"
                    "                        -- credited; the refund alert below queues it for an operator (OD-A3)\n"
                    f"                        v_result := '{DUPLICATE}';\n" + _PAID_BRANCH)
@@ -431,7 +431,7 @@ def upgrade() -> None:
                               '{RECEIVE_STRIPE}'::regprocedure)
                           AND (proowner <> 'hyperchat_owner'::regrole
                                OR NOT proconfig @> ARRAY['search_path=pg_catalog, pg_temp'])) THEN
-                RAISE EXCEPTION '0075 stopped: a new or changed object has the wrong owner or search path';
+                RAISE EXCEPTION '0076 stopped: a new or changed object has the wrong owner or search path';
             END IF;
             FOREACH r IN ARRAY ARRAY[{_RUNTIME_LIST}, 'public'] LOOP
                 FOREACH p IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES',
@@ -442,7 +442,7 @@ def upgrade() -> None:
                        <> (r = 'hyperchat_readonly' AND p = 'SELECT')
                        OR has_table_privilege(r, 'public.payment_refund_confirmations', p)
                        <> (r = 'hyperchat_readonly' AND p = 'SELECT') THEN
-                        RAISE EXCEPTION '0075 stopped: % has % beyond the design', r, p;
+                        RAISE EXCEPTION '0076 stopped: % has % beyond the design', r, p;
                     END IF;
                 END LOOP;
                 IF has_function_privilege(r, '{GUARD}', 'EXECUTE') OR has_function_privilege(r, '{SIBLING}', 'EXECUTE')
@@ -451,7 +451,7 @@ def upgrade() -> None:
                    OR has_function_privilege(r, '{PURGE}', 'EXECUTE') <> (r IN ('hyperchat_app', 'hyperchat_worker'))
                    OR has_function_privilege(r, '{RECEIVE_RZP}', 'EXECUTE') <> (r = 'hyperchat_app')
                    OR has_function_privilege(r, '{RECEIVE_STRIPE}', 'EXECUTE') <> (r = 'hyperchat_app') THEN
-                    RAISE EXCEPTION '0075 stopped: % holds a function right beyond the design', r;
+                    RAISE EXCEPTION '0076 stopped: % holds a function right beyond the design', r;
                 END IF;
             END LOOP;
         END $$
@@ -469,7 +469,7 @@ def downgrade() -> None:
             SELECT count(*) INTO outcomes FROM public.payment_webhook_events WHERE outcome = '{DUPLICATE}';
             SELECT count(*) INTO confirmations FROM public.payment_refund_confirmations;
             IF intents > 0 OR attempts > 0 OR outcomes > 0 OR confirmations > 0 THEN
-                RAISE EXCEPTION 'downgrade of 0075 stopped: % intent(s), % attempt row(s), % {DUPLICATE} event(s), '
+                RAISE EXCEPTION 'downgrade of 0076 stopped: % intent(s), % attempt row(s), % {DUPLICATE} event(s), '
                                 '% refund confirmation(s) would be lost (nothing was changed)', intents, attempts,
                                 outcomes, confirmations;
             END IF;

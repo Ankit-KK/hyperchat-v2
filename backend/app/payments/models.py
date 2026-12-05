@@ -30,6 +30,6 @@ class ConfirmRequest(BaseModel):
 
 
 class AttemptRequest(BaseModel):
-    """Migration 0075: another way to pay the same donation (a new attempt of its intent)."""
+    """Migration 0076: another way to pay the same donation (a new attempt of its intent)."""
     model_config = ConfigDict(extra="forbid")
     gateway: Literal["razorpay", "stripe"]

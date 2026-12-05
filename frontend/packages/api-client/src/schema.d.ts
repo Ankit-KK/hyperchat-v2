@@ -3342,7 +3342,7 @@ export interface components {
         };
         /**
          * AttemptRequest
-         * @description Migration 0075: another way to pay the same donation (a new attempt of its intent).
+         * @description Migration 0076: another way to pay the same donation (a new attempt of its intent).
          */
         AttemptRequest: {
             /**

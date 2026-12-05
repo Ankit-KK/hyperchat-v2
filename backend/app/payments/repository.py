@@ -86,7 +86,7 @@ class PaymentRepository:
         row = {"payment_provider": "razorpay", "intent_id": None, **row}
         routing = row.pop("routing", None)
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            if routing is not None and row["intent_id"] is None:  # migration 0075: a new donation intent (OD-S01-3)
+            if routing is not None and row["intent_id"] is None:  # migration 0076: a new donation intent (OD-S01-3)
                 await cur.execute("INSERT INTO public.donation_intents (streamer_id, status_token_hash, country, "
                                   "country_source, ip_hash) VALUES (%s, %s, %s, %s, %s) RETURNING id::text AS id",
                                   (row["streamer_id"], row["status_token_hash"], routing["country"],

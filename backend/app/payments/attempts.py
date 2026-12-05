@@ -1,4 +1,4 @@
-"""W1 / migration 0075: one donation intent, tracked payment attempts (Stripe and shared-ledger register 2026-12-05).
+"""W1 / migration 0076: one donation intent, tracked payment attempts (Stripe and shared-ledger register 2026-12-05).
 
 Every checkout creates a donation intent (public.donation_intents: the routing record, OD-S01-3 a) and its first
 attempt; an attempt is a donations row. The database allows at most one open and at most one paid attempt per intent

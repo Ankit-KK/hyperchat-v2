@@ -1,4 +1,4 @@
-"""W1 / migration 0075 on PostgreSQL: donation intents and payment attempts through the real app and definers.
+"""W1 / migration 0076 on PostgreSQL: donation intents and payment attempts through the real app and definers.
 
 Stripe and Razorpay are fakes; every secret is TEST-ONLY. Covered: the routing record (OD-S01-3 a), a Razorpay retry
 reusing its order (OD-S01-1), Razorpay to Stripe blocked (P-1, V-RZP), Stripe finality only with the provider's own

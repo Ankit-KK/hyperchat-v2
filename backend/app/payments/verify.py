@@ -1862,7 +1862,7 @@ HEAD_DELTAS = {
         table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _W5_TABLES},
         runtime_rights={t: frozenset() for t in _W5_TABLES},
     ),
-    "0075": _delta(
+    "0076": _delta(
         "W1 donation intents and payment attempts (Stripe and shared-ledger register 2026-12-05, P-1 amended): "
         "donation_intents (the routing record, OD-S01-3 a; app SELECT / INSERT, readonly SELECT; data not read), "
         "donations.intent_id / attempt_finality / card_country with one-open and one-paid partial unique indexes, the "
@@ -1886,8 +1886,8 @@ HEAD_DELTAS = {
               "donation_intent_sibling_paid": "5e0d254e3d3b2c395b56643b38901e0a",
               "payment_attempt_mark_final": "98a0c1e5835e6405c02958ab5684e812",
               "donation_intents_purge_ip": "de5e5d6431f81c0270db4c25881c2cd3",
-              "razorpay_webhook_receive": "cf53decf15a891416f8526f2b2a6307d",
-              "stripe_webhook_receive": "b01f6132b7519de5d84e68617505d880",
+              "razorpay_webhook_receive": "be0b7eb31b3d028e0643d136289edf00",
+              "stripe_webhook_receive": "b5b88f5c0f6383d63d0fef7ee7507d10",
               "payment_refund_confirm": "12ab903027c8a366496db66ddc255017"},
         triggers={("donations", "donations_intent_guard"):
                   ("donations_intent_guard", "BEFORE", "ROW", frozenset({"INSERT", "UPDATE"})),

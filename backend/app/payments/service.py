@@ -80,7 +80,7 @@ _EVENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")  # \Z: $ would also match befo
 
 
 def _with_token(answer: dict, token: str | None) -> dict:
-    """A first attempt hands out the donor's status token; a later attempt keeps it (migration 0075)."""
+    """A first attempt hands out the donor's status token; a later attempt keeps it (migration 0076)."""
     return {**answer, "status_token": token} if token else answer
 
 
@@ -120,7 +120,7 @@ class PaymentService:
         # migration 0058: the Stripe client (None: Stripe not configured) and the trusted country resolver (never a
         # request value; app.payments.stripe.StaticCountry until a geo-IP vendor is chosen)
         self.stripe, self.countries = stripe, countries or StaticCountry()
-        # W1 / migration 0075 (app.payments.attempts): the read-only key's client (OD-S2), the Stripe currencies and
+        # W1 / migration 0076 (app.payments.attempts): the read-only key's client (OD-S2), the Stripe currencies and
         # minimums (OD-F1, OD-G1; empty = none) and the routing record's IP pepper (OD-S01-3)
         self.stripe_reader, self.stripe_minimums, self.ip_pepper = stripe_reader, stripe_minimums or {}, ip_pepper
         self.attempts = AttemptStore(getattr(repo, "_conn", None))  # unit-test fakes replace it
@@ -201,7 +201,7 @@ class PaymentService:
     async def _start_attempt(self, creator: dict, gateway: str, fields: dict, *, routing: dict | None = None,
                              intent_id: str | None = None, token_hash: str | None = None) -> dict:
         """The provider order and the pending donation: a checkout's first attempt (routing: a new intent) or a later
-        attempt of an intent (intent_id and the donor's existing token hash; migration 0075)."""
+        attempt of an intent (intent_id and the donor's existing token hash; migration 0076)."""
         amount, currency = fields["amount"], fields["currency"]
         settings = await self.repo.payment_settings(creator["id"])
         stripe = gateway == "stripe"
@@ -242,7 +242,7 @@ class PaymentService:
     async def _create_donation(self, creator: dict, row: dict, token_hash: str | None = None) -> str | None:
         """The pending donation (one insert path for both gateways, so 0053's guard and 0056's rate and timestamp
         binding apply unchanged); returns the donor's new status token, or None for a later attempt of an intent
-        (migration 0075: it keeps the donor's token)."""
+        (migration 0076: it keeps the donor's token)."""
         token = None
         if token_hash is None:
             token, token_hash = rules.new_status_token()
@@ -255,7 +255,7 @@ class PaymentService:
             diag = getattr(exc, "diag", None)
             if exc.sqlstate == OPEN_ATTEMPT_SQLSTATE or (
                     exc.sqlstate == "23505" and getattr(diag, "constraint_name", None) == OPEN_ATTEMPT_INDEX):
-                raise attempt_open() from None  # migration 0075: a concurrent attempt of the same intent won
+                raise attempt_open() from None  # migration 0076: a concurrent attempt of the same intent won
             if exc.sqlstate != INELIGIBLE:
                 raise
             # Became ineligible after the check above (status change, owner transfer): the unpaid order expires.
@@ -297,7 +297,7 @@ class PaymentService:
                             "amount": float(amount), "amount_subunits": session.amount_total, "currency": currency},
                            token)
 
-    # ── migration 0075: payment options and later attempts of an intent ─────
+    # ── migration 0076: payment options and later attempts of an intent ─────
     async def payment_options(self, slug: str, client_ip: str | None) -> dict:
         """GET /api/v1/public/streamers/{slug}/payment-options: what the donor may choose before the first attempt
         (P-1: an international donor picks either eligible provider), and Stripe's currencies and minimums."""

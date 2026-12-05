@@ -121,7 +121,7 @@ stored, and there is no `upload_token` (D5: uploads use Phase 6 grants).
 | 502 | Razorpay or R2 unavailable |
 | 503 | `Payments for this creator are on hold` (no account, missing or refused credentials, Razorpay unreachable); `Donations are temporarily unavailable` (the creator may not accept new donations: migration 0020, e.g. an unverified new owner; never says why); uploads/library not configured |
 
-## 1a. Intents and attempts (W1, migration 0075; Stripe and shared-ledger register 2026-12-05, P-1 amended)
+## 1a. Intents and attempts (W1, migration 0076; Stripe and shared-ledger register 2026-12-05, P-1 amended)
 Every checkout creates a **donation intent** (`public.donation_intents`) and its first **attempt** (the donations row).
 The intent is the routing record (OD-S01-3 a): the trusted country (never a request value), its source (`static`
 until a geo-IP reader exists) and `HMAC-SHA256(HYPERCHAT_ROUTING_IP_PEPPER, client IP)`; the IP itself is never stored

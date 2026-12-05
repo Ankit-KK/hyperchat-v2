@@ -1,4 +1,4 @@
-"""W1 / migration 0075 units: the settings it adds (OD-F1, OD-G1, OD-S2, OD-S01-3), the Stripe reads and the expiry the
+"""W1 / migration 0076 units: the settings it adds (OD-F1, OD-G1, OD-S2, OD-S01-3), the Stripe reads and the expiry the
 attempt flow uses (httpx MockTransport: no real Stripe call) and the attempt helpers. The flow itself, against the
 database, is test_attempts_db."""
 

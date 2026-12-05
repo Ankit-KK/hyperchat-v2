@@ -277,7 +277,7 @@ class Settings(BaseSettings):
     # Cloudflare edge (app.core.proxy). OFF by default; turn on only after every V-CF step passes and the owner's go
     # (docs/operations/cloudflare-country-validation.md). Off: country unknown, client address as today.
     cloudflare_trust_enabled: bool = False
-    # W1 / migration 0075 (register OD-F1, OD-G1): the currencies Stripe takes and each one's minimum donation, a JSON
+    # W1 / migration 0076 (register OD-F1, OD-G1): the currencies Stripe takes and each one's minimum donation, a JSON
     # object {"USD": "25.00", ...}. Empty (the default) = Stripe takes nothing. No minimum is built in: the values wait
     # for the commercial validation (G4, G8). INR is refused here (OD-F1: INR stays on Razorpay until the owner says).
     stripe_currency_minimums: dict[str, Decimal] = Field(default_factory=dict)

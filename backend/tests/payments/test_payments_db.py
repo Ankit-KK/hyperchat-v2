@@ -469,7 +469,7 @@ def test_money_captured_with_no_v2_donation_is_recorded_alerted_once_and_resolve
     r = client.post(f"{A}/{pid}/resolve", json={"reason": "refunded", "refund_id": "rfnd_TESTcwd1"}, headers=headers)
     assert r.status_code == 200 and (r.json()["reason"], r.json()["refund_id"]) == ("refunded", "rfnd_TESTcwd1")
     assert pid not in {c["payment_id"] for c in client.get(A).json()["captured_without_donation"]}
-    # 0075 (W1): the refund queue reads the older route's resolution and refuses a second, conflicting confirmation
+    # 0076 (W1): the refund queue reads the older route's resolution and refuses a second, conflicting confirmation
     who = client.get("/api/v1/auth/session").json()["user"]["id"]
     assert refund_queue(pid) == ("resolved", "refunded", who, "rfnd_TESTcwd1")
     r = client.post(f"/api/v1/admin/payments/refund-queue/{pid}/confirm",

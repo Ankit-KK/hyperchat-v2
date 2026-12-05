@@ -1,6 +1,6 @@
-"""W1 / migration 0075, coordinator condition 1 (2026-12-05): each re-rendered receive definer differs from the body on
+"""W1 / migration 0076, coordinator condition 1 (2026-12-05): each re-rendered receive definer differs from the body on
 main only by the sibling-attempt rule. The source is the last pinned body (0066 for Razorpay, 0071 for Stripe): its
-md5(prosrc) equals the verifier's newest pin before 0075, and the 0075 body's equals the 0075 pin."""
+md5(prosrc) equals the verifier's newest pin before 0076, and the 0076 body's equals the 0076 pin."""
 
 import difflib
 import hashlib
@@ -16,15 +16,15 @@ VERSIONS = Path(__file__).resolve().parents[3] / "database" / "migrations" / "ve
 DUP = "duplicate_intent_capture"
 SIBLING = [
     "                    ELSIF public.donation_intent_sibling_paid(r.id) THEN",
-    "                        -- 0075 (P-1): another attempt of this donation intent is already paid: nothing is",
+    "                        -- 0076 (P-1): another attempt of this donation intent is already paid: nothing is",
     "                        -- credited; the refund alert below queues it for an operator (OD-A3)",
     f"                        v_result := '{DUP}';",
 ]
 
 
-def _m0075():
-    (path,) = VERSIONS.glob("0075_*.py")
-    spec = importlib.util.spec_from_file_location("_m0075r", path)
+def _m0076():
+    (path,) = VERSIONS.glob("0076_*.py")
+    spec = importlib.util.spec_from_file_location("_m0076r", path)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
@@ -36,7 +36,7 @@ def prosrc(sql: str) -> str:
 
 
 def pin_before(name: str) -> str:
-    return [d["pins"][name] for head, d in HEAD_DELTAS.items() if head < "0075" and name in d["pins"]][-1]
+    return [d["pins"][name] for head, d in HEAD_DELTAS.items() if head < "0076" and name in d["pins"]][-1]
 
 
 @pytest.mark.parametrize("name, before, new, capture", [
@@ -49,10 +49,10 @@ def pin_before(name: str) -> str:
        f"'payment_mismatch') OR v_result = '{DUP}');"])),
 ])
 def test_each_receive_definer_differs_from_mains_body_only_by_the_sibling_rule(name, before, new, capture):
-    m = _m0075()
+    m = _m0076()
     old_sql, new_sql = getattr(m, before), getattr(m, new)
     assert hashlib.md5(prosrc(old_sql).encode()).hexdigest() == pin_before(name)  # the source is main's body
-    assert hashlib.md5(prosrc(new_sql).encode()).hexdigest() == HEAD_DELTAS["0075"]["pins"][name]
+    assert hashlib.md5(prosrc(new_sql).encode()).hexdigest() == HEAD_DELTAS["0076"]["pins"][name]
     diff = [line for line in difflib.ndiff(old_sql.splitlines(), new_sql.splitlines()) if line[:2] in ("- ", "+ ")]
     removed = [line[2:] for line in diff if line.startswith("- ")]
     added = [line[2:] for line in diff if line.startswith("+ ")]

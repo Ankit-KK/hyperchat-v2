@@ -3,8 +3,8 @@
   POST /api/v1/public/streamers/{slug}/donations     checkout: Razorpay order + pending donation
   GET  /api/v1/public/donations/{order_id}/status    payment status (X-Status-Token header)
   POST /api/v1/public/donations/{order_id}/confirm   Razorpay Checkout handler result (X-Status-Token)
-  GET  /api/v1/public/streamers/{slug}/payment-options  the gateways this donor may pick (0075)
-  POST /api/v1/public/donations/{order_id}/attempts  another way to pay the same donation (X-Status-Token; 0075)
+  GET  /api/v1/public/streamers/{slug}/payment-options  the gateways this donor may pick (0076)
+  POST /api/v1/public/donations/{order_id}/attempts  another way to pay the same donation (X-Status-Token; 0076)
   POST /api/v1/webhooks/razorpay                     Razorpay webhooks (signature, no Origin)
   POST /api/v1/webhooks/stripe                       Stripe webhooks (Stripe-Signature, verified in PostgreSQL; 0058)
 

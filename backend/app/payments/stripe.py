@@ -73,7 +73,7 @@ def gateways(country: str | None, preferred: str | None = None) -> tuple[str, ..
 class StaticCountry:
     """The country resolver until a geo-IP vendor is chosen: a fixed, server-configured country (never the request's).
     None (the default) means unknown, so Stripe is never offered. Startup refuses a fixed country in production.
-    `source` is what the routing record (migration 0075, donation_intents.country_source) stores for its answers."""
+    `source` is what the routing record (migration 0076, donation_intents.country_source) stores for its answers."""
 
     source = "static"
 
@@ -89,7 +89,7 @@ class CloudflareCountry:
     header is vetted once, in app.core.proxy.UnixSocketProxyHeaders: trusted only when nginx's hop is a Cloudflare
     edge; XX, T1, malformed or missing means None (unknown: Razorpay only)."""
 
-    source = "cloudflare"  # migration 0075 (W1): donation_intents.country_source
+    source = "cloudflare"  # migration 0076 (W1): donation_intents.country_source
 
     async def country(self, client_ip: str | None) -> str | None:
         return cloudflare_country()
@@ -150,7 +150,7 @@ class StripeClient:
             raise StripeError("bad_response", status)
         return data
 
-    # ── W1 / migration 0075: the provider-level finality check (P-1 amended), with the read-only key (OD-S2) ──
+    # ── W1 / migration 0076: the provider-level finality check (P-1 amended), with the read-only key (OD-S2) ──
     async def session_state(self, session_id: str) -> SessionState:
         """GET /checkout/sessions/{id}: the session's own status, payment status and PaymentIntent, as Stripe says."""
         data = await self._call("GET", f"/checkout/sessions/{_safe(SESSION_ID, session_id)}")

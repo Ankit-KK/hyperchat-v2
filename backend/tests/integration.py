@@ -260,7 +260,7 @@ EVIDENCE_GUARDS = (("payment_integrity_events", "payment_integrity_events_guard"
 
 
 def drop_synthetic_refund_confirmations(owner, name: str) -> None:
-    """0075 (W1): refund confirmations by synthetic admins (append-only, RESTRICT on users) go before the users, with
+    """0076 (W1): refund confirmations by synthetic admins (append-only, RESTRICT on users) go before the users, with
     the evidence guard lifted only here, as the owner, in one transaction, on a scratch database (as below)."""
     if owner.execute("SELECT to_regclass('public.payment_refund_confirmations') IS NULL").fetchone()[0]:
         return
@@ -421,7 +421,7 @@ def cleanup_synthetic_rows() -> None:
             owner.execute("DELETE FROM public.donations WHERE streamer_id IN "
                           "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (SLUG_PREFIX + "%",))
             owner.execute("ALTER TABLE public.donations ENABLE TRIGGER donations_credit_delete_guard")
-            # 0075: the synthetic creators' donation intents (FK RESTRICT on streamers; their attempts went above)
+            # 0076: the synthetic creators' donation intents (FK RESTRICT on streamers; their attempts went above)
             if owner.execute("SELECT to_regclass('public.donation_intents') IS NOT NULL").fetchone()[0]:
                 owner.execute("DELETE FROM public.donation_intents WHERE streamer_id IN "
                               "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (SLUG_PREFIX + "%",))

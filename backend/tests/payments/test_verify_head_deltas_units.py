@@ -1423,7 +1423,7 @@ def test_the_payout_head_adds_only_its_tables_and_functions():
     assert found(at(PAYOUT_HEAD), PAYOUT_HEAD) == []
 
 
-ATTEMPTS_HEAD = "0075"  # W1 donation intents and payment attempts
+ATTEMPTS_HEAD = "0076"  # W1 donation intents and payment attempts
 FIXTURE_ATTEMPTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{ATTEMPTS_HEAD}.json")).read_text(
     encoding="utf-8"))
 ATTEMPT_FNS = {"donations_intent_guard", "donation_intent_sibling_paid", "payment_attempt_mark_final",
@@ -1431,9 +1431,9 @@ ATTEMPT_FNS = {"donations_intent_guard", "donation_intent_sibling_paid", "paymen
 
 
 def test_the_attempts_head_adds_its_guard_definers_and_table_and_repins_only_the_receive_definers():
-    """Head 0075 (W1): the five new functions, the donations and confirmations triggers, the two tables, and new pins for the two receive
-    definers (one added branch each); every other expectation is the invoicing head's."""
-    before = snapshot.canonical(after_fields(INVOICING_HEAD))
+    """Head 0076 (W1): the five new functions, the donations and confirmations triggers, the two tables, and new pins for the two receive
+    definers (one added branch each); every other expectation is the payout head's (W5)."""
+    before = snapshot.canonical(after_fields(PAYOUT_HEAD))
     snap = snapshot.canonical(after_fields(ATTEMPTS_HEAD))
     assert list(FIXTURE_ATTEMPTS["heads"]) == [ATTEMPTS_HEAD]
     assert snapshot.digest(snap) == FIXTURE_ATTEMPTS["heads"][ATTEMPTS_HEAD]

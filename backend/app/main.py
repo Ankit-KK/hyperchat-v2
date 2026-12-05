@@ -173,7 +173,7 @@ async def lifespan(app: FastAPI):
             # register P-3 (W2): Cloudflare's country only behind its trust gate (off by default)
             countries=CloudflareCountry() if settings.cloudflare_trust_enabled
             else StaticCountry(settings.payment_static_country), frontend_url=settings.frontend_url,
-            # migration 0075 (W1): the read-only rk_ key for attempt finality (OD-S2), Stripe's currencies and
+            # migration 0076 (W1): the read-only rk_ key for attempt finality (OD-S2), Stripe's currencies and
             # minimums (OD-F1 / OD-G1) and the routing record's IP pepper (OD-S01-3)
             stripe_reader=StripeClient(settings.stripe_readonly_key.get_secret_value())
             if settings.stripe_readonly_key and settings.stripe_readonly_key.get_secret_value() else None,
