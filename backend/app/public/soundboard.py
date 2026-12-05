@@ -9,6 +9,8 @@ Same rules as the legacy list-streamer-soundboard:
 
 from urllib.parse import unquote
 
+from app.storage.r2 import SOUNDBOARD_KEY
+
 _LAST = 9999
 
 
@@ -40,8 +42,10 @@ def merge(platform_slots: list[dict], streamer_slots: list[dict]) -> list[dict]:
     return [item for _, _, item in items]
 
 
-def sellable(library: dict[str, str], platform_slots: list[dict], streamer_slots: list[dict]) -> dict[str, str]:
-    """{URL a donor may send: object key} for a creator with a usable board: the library sounds the board shows.
+def sellable(library: dict[str, str], platform_slots: list[dict], streamer_slots: list[dict],
+             slug: str) -> dict[str, str]:
+    """{URL a donor may send: object key} for a creator with a usable board: the library sounds the board shows, and
+    the creator's own soundboard MP3s it shows (custom sounds and replaced audio; exact slug, as app.obs.media serves).
     Compared by object key (the slot's audio_key), so a changed public base URL does not empty the board; a slot
     whose URL does not name its own key is not sold. Checkout and anonymous previews must both use this."""
     stored = {s["audio_url"]: s["audio_key"] for s in (*platform_slots, *streamer_slots) if s["audio_url"]}
@@ -49,7 +53,9 @@ def sellable(library: dict[str, str], platform_slots: list[dict], streamer_slots
     board = {}
     for item in merge(platform_slots, streamer_slots):
         url, key = item["audio_url"], stored.get(item["audio_url"])
-        if key in in_library and unquote(url).endswith("/" + key):  # stored rows may hold the unencoded form
+        own = SOUNDBOARD_KEY.fullmatch(key or "")
+        mine = own is not None and own["slug"] == slug and own["ext"] == "mp3"
+        if (mine or key in in_library) and unquote(url).endswith("/" + key):  # stored rows may hold it unencoded
             board[url] = key
     shown = set(board.values())
     return {url: key for url, key in library.items() if key in shown} | board

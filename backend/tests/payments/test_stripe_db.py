@@ -23,7 +23,7 @@ from app.core.config import Settings
 from app.payments.service import GATEWAY_UNAVAILABLE
 from app.payments.stripe import Session, StaticCountry
 from app.soundboard.library import HypersoundLibrary
-from app.storage.memory import InMemoryObjectStore
+from app.storage.memory import InMemoryObjectStore, StoredObject
 from tests.integration import (
     ORIGIN,
     DOMAIN,
@@ -402,3 +402,45 @@ def test_stripe_checkout_refuses_a_sound_hidden_on_a_usable_board(stripe):
     assert stripe.fake_stripe.sessions == []
     with db() as conn:
         assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s", (sid,)).fetchone() == (0,)
+
+
+def test_stripe_sells_a_custom_sound_and_refuses_one_removed_while_the_session_is_made(stripe):
+    slug = "authtest-st-own"
+    sid = make_streamer(slug, user_id=make_user("board-own" + DOMAIN))
+    update_streamer(sid, soundboard_enabled=True)
+    accept_soundboard_terms(sid)
+    sound, store = f"soundboards/{slug}/0f8fad5b-d9cb-469f-a165-70867728950e.mp3", InMemoryObjectStore()
+    store.objects[sound] = StoredObject(b"a", "audio/mpeg", "", {})
+    payments = stripe.app_state.payments
+    payments.store, payments.library = store, HypersoundLibrary(store)
+    url = store.public_url(sound)
+    with db() as conn:
+        conn.execute("INSERT INTO public.streamer_soundboard_slots (streamer_slug, source, display_name, audio_key, "
+                     "audio_url, audio_duration_s, image_key, image_url, image_type, is_visible, order_index) VALUES "
+                     "(%s, 'custom', 'C', %s, %s, 2, 'authtest-i', 'https://cdn.example.test/i.png', 'png', true, 0)",
+                     (slug, sound, url))
+    out = checkout(stripe, slug, hypersound_url=url)
+    assert state(out["order_id"])[:2] == ("pending", "pending")
+
+    make_session = stripe.fake_stripe.create_session
+
+    async def remove_then_session(**kw):
+        with db() as conn:
+            conn.execute("DELETE FROM public.streamer_soundboard_slots WHERE streamer_slug = %s", (slug,))
+        return await make_session(**kw)
+
+    stripe.fake_stripe.create_session = remove_then_session
+    r = stripe.post(f"{P}/{slug}/donations", headers=ORIGIN,
+                    json={"name": "Ravi", "amount": 100, "gateway": "stripe", "hypersound_url": url})
+    assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
+    with db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s", (sid,)).fetchone() == (1,)
+    # the orphaned session: its id never reached the donor; a signed completion for it anyway is recorded and alerted
+    session, intent = stripe.fake_stripe.sessions[-1], "pi_" + "TEST" + secrets.token_hex(8)
+    raw = event(session["id"], session["order_id"], intent=intent)
+    r = post(stripe, raw, header(stripe.secret, raw))
+    assert (r.status_code, r.json()) == (200, {"status": "unknown_order"})
+    with db() as conn:
+        assert conn.execute("SELECT severity, context ->> 'provider' FROM public.system_alerts WHERE context ->> "
+                            "'kind' = 'captured_without_donation' AND context ->> 'payment_id' = %s",
+                            (intent,)).fetchall() == [("critical", "stripe")]

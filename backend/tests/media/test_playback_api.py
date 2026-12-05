@@ -6,7 +6,7 @@ import secrets
 import pytest
 
 from app.audio.silence import silent_mp3
-from app.storage.memory import InMemoryObjectStore
+from app.storage.memory import InMemoryObjectStore, StoredObject
 from tests.integration import (ORIGIN, db, make_donation, make_streamer, requires_db, update_streamer)
 from tests.obs.test_obs_db import obs_token, played, queued
 from tests.soundboard.test_soundboard_api import browser, creator, custom_row
@@ -92,9 +92,14 @@ def test_with_a_usable_board_only_what_it_shows_can_be_previewed(media):
     shown, hidden, off = library(media, "authtest-shown", "authtest-hidden", "authtest-off")
     on_board(slug, "authtest-shown", order=0)
     on_board(slug, "authtest-hidden", order=1, hidden=True)
-    own = custom(media, slug, order=5)  # a custom sound is not sold yet, so it is not previewed either
+    own = custom(media, slug, order=5)
+    media.store.objects[own.removeprefix(BASE + "/")] = StoredObject(b"a", "audio/mpeg", "", {})
+    unseen = custom(media, slug, visible=False)
+    absent = custom(media, slug, order=6)  # a row with no object here: neither sold nor previewed
+    assert play(media, slug, absent).status_code == 404
     assert play(media, slug, shown).status_code == 200
-    for url in (hidden, off, own, f"{BASE}/hypersounds/Nope.mp3", f"{shown}?x=1", "https://evil.example/a.mp3"):
+    assert play(media, slug, own).status_code == 200  # a visible custom sound is sold, so it is previewed
+    for url in (hidden, off, unseen, f"{BASE}/hypersounds/Nope.mp3", f"{shown}?x=1", "https://evil.example/a.mp3"):
         assert play(media, slug, url).status_code == 404, url
     assert play(media, "authtest-media-nobody", shown).status_code == 404
 
@@ -110,22 +115,27 @@ def test_without_a_usable_board_the_library_is_previewable_and_hypersounds_off_m
 
 @pytest.mark.parametrize("board", [True, False])
 def test_preview_allows_exactly_the_checkout_set(media, board):
-    """The same function decides both (library.buyable_sounds): compare it with what /play answers."""
-    from app.soundboard.library import buyable_sounds
+    """The same function decides both (library.buyable_key): compare it with what /play answers, a creator's own
+    sounds (one stored here, one not) included."""
+    from app.soundboard.library import buyable_key
 
     slug = f"authtest-media-same{int(board)}"
     buyer(media, slug, board=board)
     urls = library(media, "authtest-a", "authtest-b", "authtest-c")
     on_board(slug, "authtest-a", order=0)
     on_board(slug, "authtest-b", order=1, hidden=True)
+    own, absent = custom(media, slug, order=5), custom(media, slug, order=6)
+    media.store.objects[own.removeprefix(BASE + "/")] = StoredObject(b"a", "audio/mpeg", "", {})
     state = media.app_state
+    asked = [*urls, own, absent]
+
     async def checkout_set():
         row = await state.public.donation_creator(slug)
-        return set(await buyable_sounds(row, state.hypersounds, state.public.repo))
+        return {u for u in asked if await buyable_key(row, u, state.hypersounds, state.public.repo)}
 
     sold = media.portal.call(checkout_set)  # on the app's own event loop (its database pool)
-    assert {u for u in urls if play(media, slug, u).status_code == 200} == sold & set(urls)
-    assert sold & set(urls) == ({urls[0]} if board else set(urls))
+    assert {u for u in asked if play(media, slug, u).status_code == 200} == sold
+    assert sold == ({urls[0], own} if board else set(urls))
 
 
 def test_a_slot_stored_unencoded_still_previews_and_signs_the_encoded_object(media):

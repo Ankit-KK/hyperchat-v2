@@ -21,6 +21,7 @@ from app.audio.repository import AI_RECENT_SQL
 from app.jobs.queue import enqueue
 from app.payments import accounting, rules
 from app.realtime import outbox
+from app.soundboard.repository import SoundboardRepository
 
 # V2 provenance (the one rule): created by the checkout API, which always writes payment_account and
 # provider_order_id, and not imported (the ETL writes legacy_source_table and never payment_account; runtime roles
@@ -40,6 +41,10 @@ HEALTH_MESSAGES = {  # streamer_payment_health.error_message: never a secret or 
     "invalid_key": "razorpay rejected the credentials",
     "network_error": "razorpay api unreachable",
 }
+
+
+class SoundRemoved(Exception):
+    """The creator's own sound left their board before the donation could be written."""
 
 
 class PaymentRepository:
@@ -85,6 +90,15 @@ class PaymentRepository:
         (0056), it is how both receive definers find the donation."""
         row = {"payment_provider": "razorpay", **row}
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            if row.get("soundboard_key"):
+                # The creator's soundboard lock (every hide, delete, replace and swap takes it): either this donation
+                # commits first, and its audio is then kept, or the removal does and nothing is written.
+                await SoundboardRepository._lock(cur, row["streamer_id"])
+                await cur.execute("SELECT 1 FROM public.streamer_soundboard_slots s JOIN public.streamers c "
+                                  "ON c.streamer_slug = s.streamer_slug WHERE c.id = %s AND s.is_visible "
+                                  "AND s.audio_key = %s", (row["streamer_id"], row["soundboard_key"]))
+                if await cur.fetchone() is None:
+                    raise SoundRemoved()
             await cur.execute("""
                 INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id,
                     payment_account, donor_name, amount, currency, amount_inr, message, payment_status,
