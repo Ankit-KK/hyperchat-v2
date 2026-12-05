@@ -147,9 +147,15 @@ intent's advisory lock) and refuses a Stripe attempt for an India-routed or unkn
   upload is too old cannot switch (start a new donation).
 - **Duplicate capture (OD-A3 a)**: a capture of an attempt whose sibling is already paid is recorded as
   `duplicate_intent_capture`, credits nothing and raises the critical `captured_without_donation` alert, so it is in
-  `public.payment_refund_queue` (`queued` → `operator_confirmed` when the operator resolves the alert → `refunded` /
-  `refund_partial` only from signed refund evidence, OD-S01-2; `evidence_overdue` 7 days after confirmation without
-  it). For Stripe the operator asks the partner (P-5): no refund API call exists.
+  `public.payment_refund_queue` (`queued` → `operator_confirmed` → `refunded` / `refund_partial` only from signed
+  refund evidence, OD-S01-2; `evidence_overdue` 7 days after confirmation without it). For Stripe the operator asks
+  the partner (P-5): no refund API call exists. `operator_confirmed` comes only from
+  `POST /api/v1/admin/payments/refund-queue/{payment_id}/confirm` (admin session + CSRF; `pay_` or `pi_` id; body
+  `reason` and `reference`: a Razorpay `rfnd_` id, or for Stripe a `re_` id or the partner's reference). It writes one
+  append-only `payment_refund_confirmations` row (who, when, why, provider, reference) through the
+  `payment_refund_confirm` definer, which re-checks an active admin and that the payment is still `queued`; the queue
+  shows `operator_confirmed_by` and `refund_reference`. The older captured-without-donation resolve route (`pay_`
+  only) does not move this queue.
 - **Stripe eligibility (OD-F1, OD-G1)**: `HYPERCHAT_STRIPE_CURRENCY_MINIMUMS` lists the only currencies Stripe takes
   and each minimum; nothing is built in and INR refuses to start. Stripe itself stays off until it is approved.
 - **Card country (P-2)**: `donations.card_country`, set once on a Stripe attempt, is a review signal only: nothing reads

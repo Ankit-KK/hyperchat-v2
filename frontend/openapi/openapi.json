@@ -3358,6 +3358,29 @@
         "title": "QueuePage",
         "type": "object"
       },
+      "RefundConfirmation": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "reference": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "reference"
+        ],
+        "title": "RefundConfirmation",
+        "type": "object"
+      },
       "ResetIn": {
         "properties": {
           "new_password": {
@@ -7610,6 +7633,61 @@
           }
         },
         "summary": "Payment Integrity",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/payments/refund-queue/{payment_id}/confirm": {
+      "post": {
+        "description": "OD-A3 (a): an operator confirms a queued refund (a duplicate capture on a paid donation intent) was made\n(Razorpay) or asked of the partner (Stripe, P-5). Admin + CSRF; one append-only row recording who, when, why and\nthe reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never refunds.",
+        "operationId": "confirm_queued_refund_api_v1_admin_payments_refund_queue__payment_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "payment_id",
+            "required": true,
+            "schema": {
+              "title": "Payment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefundConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Confirm Queued Refund Api V1 Admin Payments Refund Queue  Payment Id  Confirm Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Queued Refund",
         "tags": [
           "admin"
         ]

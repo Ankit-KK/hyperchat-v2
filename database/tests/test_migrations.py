@@ -64,7 +64,7 @@ EXPECTED_TABLES = {
     "agency_commission_accruals",  # 0073
     "agency_invoice_thresholds", "agency_commission_eligibility", "agency_payee_verifications",  # 0074
     "agency_invoices", "agency_invoice_events",  # 0074
-    "donation_intents",  # 0075 (W1)
+    "donation_intents", "payment_refund_confirmations",  # 0075 (W1)
 }
 
 
@@ -830,9 +830,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_invoice_threshold_set(uuid,uuid,text,bigint,text)",
                 "agency_invoice_submit(uuid,uuid,uuid,text,bigint,text,date,text,text,text,text,bigint,text,text)",
                 "agency_invoice_decide(uuid,uuid,text,text)", "agency_invoice_balance(uuid)",
-                # 0075 (W1): app SELECT / INSERT on the intents, mark_final for app, the IP purge for app and worker;
-                # the migration's self-check pins them exactly
-                "donation_intents", "payment_attempt_mark_final(text,jsonb)", "donation_intents_purge_ip(boolean)")
+                # 0075 (W1): app SELECT / INSERT on the intents, mark_final for app, the IP purge for app and worker,
+                # readonly SELECT on the refund confirmations and their admin definer for app; the migration's
+                # self-check pins them exactly
+                "donation_intents", "payment_attempt_mark_final(text,jsonb)", "donation_intents_purge_ip(boolean)",
+                "payment_refund_confirmations", "payment_refund_confirm(text,text,text,uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}

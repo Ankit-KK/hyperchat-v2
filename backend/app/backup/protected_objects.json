@@ -740,6 +740,12 @@
     "hyperchat_payrecovery"
    ]
   },
+  "public.payment_refund_confirm(text,text,text,uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.payment_webhook_secrets_audit()": {
    "from": "0001",
    "roles": []
@@ -2893,6 +2899,30 @@
    }
   },
   "payment_recovery_events": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "payment_refund_confirmations": {
    "DELETE": {
     "from": "0001",
     "roles": []

@@ -39,6 +39,7 @@ GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/applications/{signup_id}/notes"): "notes only",
     ("POST", "/api/v1/admin/applications/{signup_id}/invite"): "grants (an invite)",
     ("POST", "/api/v1/admin/payments/captured-without-donation/{payment_id}/resolve"): "payment reconciliation",
+    ("POST", "/api/v1/admin/payments/refund-queue/{payment_id}/confirm"): "payment reconciliation (records a refund; never moves money)",
     ("POST", "/api/v1/admin/partner-keys"): "grants (a key)",
     ("POST", "/api/v1/admin/users/{user_id}/kyc/payout-hold/clear"): "lifts a hold",
     ("POST", "/api/v1/admin/agency-applications/{application_id}/approve"): "creates an agency",

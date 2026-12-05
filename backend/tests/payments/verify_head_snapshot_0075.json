@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0075": "d5d7e6a8cf550180ea5675a31fa0e605dc1629ab21ea922e345cb01f0134dc6a"
+  "0075": "e8ef9f3a6fa083e1bdd004af08c133cc9ebb86158e4bd596c9613b3477168525"
  },
  "behaviours": {
-  "d5d7e6a8cf550180ea5675a31fa0e605dc1629ab21ea922e345cb01f0134dc6a": {
+  "e8ef9f3a6fa083e1bdd004af08c133cc9ebb86158e4bd596c9613b3477168525": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -655,6 +655,47 @@
       "table|payment_recovery_events|column_update_granted:c:hyperchat_readonly",
       "table|payment_recovery_events|column_update_granted:c:hyperchat_stepup",
       "table|payment_recovery_events|column_update_granted:c:hyperchat_worker"
+     ],
+     "cols:payment_refund_confirmations": [
+      "table|payment_refund_confirmations|column_insert_granted:c:PUBLIC",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_app",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_auth",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_ledger",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_migrator",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_rates",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_readonly",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_stepup",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_worker",
+      "table|payment_refund_confirmations|column_references_granted:c:PUBLIC",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_app",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_auth",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_ledger",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_migrator",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_rates",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_readonly",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_stepup",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_worker",
+      "table|payment_refund_confirmations|column_update_granted:c:PUBLIC",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_app",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_auth",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_ledger",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_migrator",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_rates",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_readonly",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_stepup",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_worker"
      ],
      "cols:payment_security_events": [
       "table|payment_security_events|column_insert_granted:c:PUBLIC",
@@ -1757,6 +1798,20 @@
       "function|payment_recover_captured|function_acl:payment_recover_captured(p_order_id text, p_evidence jsonb, p_operator text, p_reason text, p_amount_ack text):hyperchat_stepup:EXECUTE",
       "function|payment_recover_captured|function_acl:payment_recover_captured(p_order_id text, p_evidence jsonb, p_operator text, p_reason text, p_amount_ack text):hyperchat_worker:EXECUTE"
      ],
+     "exec:payment_refund_confirm": [
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):PUBLIC:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_auth:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_ledger:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_lifecycle:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_migrator:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_paymonitor:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_payrecovery:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_rates:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_readonly:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_stepup:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_worker:EXECUTE"
+     ],
      "exec:payment_webhook_secrets_audit": [
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():PUBLIC:EXECUTE",
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():hyperchat_alertdelivery:EXECUTE",
@@ -2100,6 +2155,9 @@
      "owner:payment_recovery_events": [
       "relation|payment_recovery_events|ownership:payment_recovery_events"
      ],
+     "owner:payment_refund_confirmations": [
+      "relation|payment_refund_confirmations|ownership:payment_refund_confirmations"
+     ],
      "owner:payment_security_events": [
       "relation|payment_security_events|ownership:payment_security_events"
      ],
@@ -2283,6 +2341,9 @@
      ],
      "proisstrict:payment_recover_captured": [
       "function|payment_recover_captured|function_attr:proisstrict"
+     ],
+     "proisstrict:payment_refund_confirm": [
+      "function|payment_refund_confirm|function_attr:proisstrict"
      ],
      "proisstrict:payment_webhook_secrets_audit": [
       "function|payment_webhook_secrets_audit|function_attr:proisstrict"
@@ -2490,6 +2551,9 @@
      ],
      "prosecdef:payment_recover_captured": [
       "function|payment_recover_captured|security"
+     ],
+     "prosecdef:payment_refund_confirm": [
+      "function|payment_refund_confirm|security"
      ],
      "prosecdef:payment_webhook_secrets_audit": [
       "function|payment_webhook_secrets_audit|security"
@@ -3812,6 +3876,86 @@
       "table|payment_recovery_events|table_update_granted:hyperchat_stepup",
       "table|payment_recovery_events|table_update_granted:hyperchat_worker"
      ],
+     "rights:payment_refund_confirmations": [
+      "table|payment_refund_confirmations|table_delete_granted:PUBLIC",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_app",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_auth",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_ledger",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_migrator",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_rates",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_readonly",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_stepup",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_worker",
+      "table|payment_refund_confirmations|table_insert_granted:PUBLIC",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_app",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_auth",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_ledger",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_migrator",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_rates",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_readonly",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_stepup",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_worker",
+      "table|payment_refund_confirmations|table_references_granted:PUBLIC",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_app",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_auth",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_ledger",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_migrator",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_rates",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_readonly",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_stepup",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_worker",
+      "table|payment_refund_confirmations|table_trigger_granted:PUBLIC",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_app",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_auth",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_ledger",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_migrator",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_rates",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_readonly",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_stepup",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_worker",
+      "table|payment_refund_confirmations|table_truncate_granted:PUBLIC",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_app",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_auth",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_ledger",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_migrator",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_rates",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_readonly",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_stepup",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_worker",
+      "table|payment_refund_confirmations|table_update_granted:PUBLIC",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_app",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_auth",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_ledger",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_migrator",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_rates",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_readonly",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_stepup",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_worker"
+     ],
      "rights:payment_security_events": [
       "table|payment_security_events|table_delete_granted:PUBLIC",
       "table|payment_security_events|table_delete_granted:hyperchat_alertdelivery",
@@ -5129,6 +5273,55 @@
       "table|payment_recovery_events|table_acl:payment_recovery_events:hyperchat_worker:INSERT",
       "table|payment_recovery_events|table_acl:payment_recovery_events:hyperchat_worker:SELECT",
       "table|payment_recovery_events|table_acl:payment_recovery_events:hyperchat_worker:UPDATE"
+     ],
+     "tacl:payment_refund_confirmations": [
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_alertdelivery:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_alertdelivery:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_alertdelivery:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_alertdelivery:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_app:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_app:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_app:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_app:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_auth:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_auth:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_auth:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_auth:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_ledger:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_ledger:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_ledger:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_ledger:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_lifecycle:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_lifecycle:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_lifecycle:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_lifecycle:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_migrator:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_migrator:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_migrator:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_migrator:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_paymonitor:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_paymonitor:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_paymonitor:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_paymonitor:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_payrecovery:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_payrecovery:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_payrecovery:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_payrecovery:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_rates:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_rates:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_rates:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_rates:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_readonly:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_readonly:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_readonly:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_stepup:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_stepup:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_stepup:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_stepup:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:UPDATE"
      ],
      "tacl:payment_security_events": [
       "table|payment_security_events|table_acl:payment_security_events:hyperchat_alertdelivery:DELETE",
@@ -6132,6 +6325,47 @@
       "table|payment_recovery_events|column_update_granted:c:hyperchat_stepup",
       "table|payment_recovery_events|column_update_granted:c:hyperchat_worker"
      ],
+     "cols:payment_refund_confirmations": [
+      "table|payment_refund_confirmations|column_insert_granted:c:PUBLIC",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_app",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_auth",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_ledger",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_migrator",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_rates",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_readonly",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_stepup",
+      "table|payment_refund_confirmations|column_insert_granted:c:hyperchat_worker",
+      "table|payment_refund_confirmations|column_references_granted:c:PUBLIC",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_app",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_auth",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_ledger",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_migrator",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_rates",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_readonly",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_stepup",
+      "table|payment_refund_confirmations|column_references_granted:c:hyperchat_worker",
+      "table|payment_refund_confirmations|column_update_granted:c:PUBLIC",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_app",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_auth",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_ledger",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_migrator",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_rates",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_readonly",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_stepup",
+      "table|payment_refund_confirmations|column_update_granted:c:hyperchat_worker"
+     ],
      "cols:payment_security_events": [
       "table|payment_security_events|column_insert_granted:c:PUBLIC",
       "table|payment_security_events|column_insert_granted:c:hyperchat_alertdelivery",
@@ -7233,6 +7467,20 @@
       "function|payment_recover_captured|function_acl:payment_recover_captured(p_order_id text, p_evidence jsonb, p_operator text, p_reason text, p_amount_ack text):hyperchat_stepup:EXECUTE",
       "function|payment_recover_captured|function_acl:payment_recover_captured(p_order_id text, p_evidence jsonb, p_operator text, p_reason text, p_amount_ack text):hyperchat_worker:EXECUTE"
      ],
+     "exec:payment_refund_confirm": [
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):PUBLIC:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_auth:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_ledger:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_lifecycle:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_migrator:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_paymonitor:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_payrecovery:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_rates:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_readonly:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_stepup:EXECUTE",
+      "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_worker:EXECUTE"
+     ],
      "exec:payment_webhook_secrets_audit": [
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():PUBLIC:EXECUTE",
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():hyperchat_alertdelivery:EXECUTE",
@@ -7576,6 +7824,9 @@
      "owner:payment_recovery_events": [
       "relation|payment_recovery_events|ownership:payment_recovery_events"
      ],
+     "owner:payment_refund_confirmations": [
+      "relation|payment_refund_confirmations|ownership:payment_refund_confirmations"
+     ],
      "owner:payment_security_events": [
       "relation|payment_security_events|ownership:payment_security_events"
      ],
@@ -7759,6 +8010,9 @@
      ],
      "proisstrict:payment_recover_captured": [
       "function|payment_recover_captured|function_attr:proisstrict"
+     ],
+     "proisstrict:payment_refund_confirm": [
+      "function|payment_refund_confirm|function_attr:proisstrict"
      ],
      "proisstrict:payment_webhook_secrets_audit": [
       "function|payment_webhook_secrets_audit|function_attr:proisstrict"
@@ -7966,6 +8220,9 @@
      ],
      "prosecdef:payment_recover_captured": [
       "function|payment_recover_captured|security"
+     ],
+     "prosecdef:payment_refund_confirm": [
+      "function|payment_refund_confirm|security"
      ],
      "prosecdef:payment_webhook_secrets_audit": [
       "function|payment_webhook_secrets_audit|security"
@@ -9288,6 +9545,86 @@
       "table|payment_recovery_events|table_update_granted:hyperchat_stepup",
       "table|payment_recovery_events|table_update_granted:hyperchat_worker"
      ],
+     "rights:payment_refund_confirmations": [
+      "table|payment_refund_confirmations|table_delete_granted:PUBLIC",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_app",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_auth",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_ledger",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_migrator",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_rates",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_readonly",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_stepup",
+      "table|payment_refund_confirmations|table_delete_granted:hyperchat_worker",
+      "table|payment_refund_confirmations|table_insert_granted:PUBLIC",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_app",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_auth",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_ledger",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_migrator",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_rates",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_readonly",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_stepup",
+      "table|payment_refund_confirmations|table_insert_granted:hyperchat_worker",
+      "table|payment_refund_confirmations|table_references_granted:PUBLIC",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_app",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_auth",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_ledger",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_migrator",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_rates",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_readonly",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_stepup",
+      "table|payment_refund_confirmations|table_references_granted:hyperchat_worker",
+      "table|payment_refund_confirmations|table_trigger_granted:PUBLIC",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_app",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_auth",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_ledger",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_migrator",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_rates",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_readonly",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_stepup",
+      "table|payment_refund_confirmations|table_trigger_granted:hyperchat_worker",
+      "table|payment_refund_confirmations|table_truncate_granted:PUBLIC",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_app",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_auth",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_ledger",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_migrator",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_rates",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_readonly",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_stepup",
+      "table|payment_refund_confirmations|table_truncate_granted:hyperchat_worker",
+      "table|payment_refund_confirmations|table_update_granted:PUBLIC",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_alertdelivery",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_app",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_auth",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_ledger",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_lifecycle",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_migrator",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_paymonitor",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_payrecovery",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_rates",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_readonly",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_stepup",
+      "table|payment_refund_confirmations|table_update_granted:hyperchat_worker"
+     ],
      "rights:payment_security_events": [
       "table|payment_security_events|table_delete_granted:PUBLIC",
       "table|payment_security_events|table_delete_granted:hyperchat_alertdelivery",
@@ -10606,6 +10943,55 @@
       "table|payment_recovery_events|table_acl:payment_recovery_events:hyperchat_worker:SELECT",
       "table|payment_recovery_events|table_acl:payment_recovery_events:hyperchat_worker:UPDATE"
      ],
+     "tacl:payment_refund_confirmations": [
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_alertdelivery:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_alertdelivery:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_alertdelivery:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_alertdelivery:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_app:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_app:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_app:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_app:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_auth:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_auth:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_auth:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_auth:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_ledger:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_ledger:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_ledger:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_ledger:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_lifecycle:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_lifecycle:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_lifecycle:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_lifecycle:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_migrator:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_migrator:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_migrator:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_migrator:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_paymonitor:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_paymonitor:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_paymonitor:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_paymonitor:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_payrecovery:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_payrecovery:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_payrecovery:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_payrecovery:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_rates:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_rates:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_rates:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_rates:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_readonly:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_readonly:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_readonly:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_stepup:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_stepup:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_stepup:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_stepup:UPDATE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:DELETE",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:INSERT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:SELECT",
+      "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:UPDATE"
+     ],
      "tacl:payment_security_events": [
       "table|payment_security_events|table_acl:payment_security_events:hyperchat_alertdelivery:DELETE",
       "table|payment_security_events|table_acl:payment_security_events:hyperchat_alertdelivery:INSERT",
@@ -10959,10 +11345,10 @@
   }
  },
  "heads": {
-  "0075": "16e58d872857729d70549bbf80faf4c4a8aaa439723b8635e0a28793cee9b978"
+  "0075": "bbcbb072ee170878765d536d94b1351bdbbb1dbd889bbae5c8b6962d0d6045c7"
  },
  "snapshots": {
-  "16e58d872857729d70549bbf80faf4c4a8aaa439723b8635e0a28793cee9b978": {
+  "bbcbb072ee170878765d536d94b1351bdbbb1dbd889bbae5c8b6962d0d6045c7": {
    "column_acl": [
     [
      "donations",
@@ -11225,6 +11611,7 @@
     "payment_monitor_alert",
     "payment_monitor_heartbeat",
     "payment_recover_captured",
+    "payment_refund_confirm",
     "razorpay_webhook_receive",
     "razorpay_webhook_signer",
     "realtime_emit",
@@ -11327,6 +11714,9 @@
     ],
     "payment_recover_captured": [
      "hyperchat_payrecovery"
+    ],
+    "payment_refund_confirm": [
+     "hyperchat_app"
     ],
     "payment_webhook_secrets_audit": [],
     "razorpay_integrity_parse": [
@@ -11901,6 +12291,16 @@
      "returns": "jsonb",
      "strict": false
     },
+    "payment_refund_confirm": {
+     "args": "p_payment_id text, p_reason text, p_reference text, p_actor uuid",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "record",
+     "strict": false
+    },
     "payment_webhook_secrets_audit": {
      "args": "",
      "lanname": "plpgsql",
@@ -12070,6 +12470,7 @@
     "ledger_entries",
     "order_lookup",
     "payment_monitor_runs",
+    "payment_refund_confirmations",
     "payment_webhook_secrets",
     "realtime_outbox",
     "stripe_webhook_secrets",
@@ -12093,6 +12494,7 @@
     "payment_integrity_events",
     "payment_monitor_runs",
     "payment_recovery_events",
+    "payment_refund_confirmations",
     "payment_security_events",
     "payment_webhook_events",
     "payment_webhook_secrets",
@@ -12156,6 +12558,7 @@
     "payment_monitor_alert": "d205213f42a1c7a448805b473a3f8e41",
     "payment_monitor_heartbeat": "dd70b2098ce65fce2adfd85ebbd22e78",
     "payment_recover_captured": "c0e60ef5751916406bacd8a85ca7af2c",
+    "payment_refund_confirm": "12ab903027c8a366496db66ddc255017",
     "payment_webhook_secrets_audit": "7fc398d569f81166a1ac4a5cf3152b63",
     "razorpay_integrity_parse": "ed630ac38aaec84517bb2abc05379a47",
     "razorpay_webhook_receive": "cf53decf15a891416f8526f2b2a6307d",
@@ -12192,6 +12595,7 @@
     "payment_integrity_events",
     "payment_monitor_runs",
     "payment_recovery_events",
+    "payment_refund_confirmations",
     "payment_security_events",
     "payment_webhook_events",
     "payment_webhook_secrets",
@@ -12218,6 +12622,7 @@
     "payment_integrity_events",
     "payment_monitor_runs",
     "payment_recovery_events",
+    "payment_refund_confirmations",
     "payment_security_events",
     "payment_webhook_events",
     "payment_webhook_secrets",
@@ -12314,6 +12719,7 @@
     "payment_integrity_events": [],
     "payment_monitor_runs": [],
     "payment_recovery_events": [],
+    "payment_refund_confirmations": [],
     "payment_security_events": [],
     "payment_webhook_events": [],
     "payment_webhook_secrets": [],
@@ -13104,6 +13510,46 @@
      ],
      [
       "payment_recovery_events",
+      "hyperchat_readonly",
+      "SELECT"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "DELETE"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "INSERT"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "REFERENCES"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "SELECT"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "TRIGGER"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "TRUNCATE"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "UPDATE"
+     ],
+     [
+      "payment_refund_confirmations",
       "hyperchat_readonly",
       "SELECT"
      ],
@@ -14265,6 +14711,51 @@
       "SELECT"
      ],
      [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "DELETE"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "INSERT"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "MAINTAIN"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "REFERENCES"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "SELECT"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "TRIGGER"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "TRUNCATE"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_owner",
+      "UPDATE"
+     ],
+     [
+      "payment_refund_confirmations",
+      "hyperchat_readonly",
+      "SELECT"
+     ],
+     [
       "payment_security_events",
       "hyperchat_owner",
       "DELETE"
@@ -14623,6 +15114,7 @@
     "payment_integrity_events",
     "payment_monitor_runs",
     "payment_recovery_events",
+    "payment_refund_confirmations",
     "payment_security_events",
     "payment_webhook_events",
     "payment_webhook_secrets",
@@ -14921,6 +15413,23 @@
      ]
     ],
     "payment_recovery_events.payment_recovery_events_guard_truncate": [
+     "payment_evidence_guard",
+     "BEFORE",
+     "STATEMENT",
+     [
+      "TRUNCATE"
+     ]
+    ],
+    "payment_refund_confirmations.payment_refund_confirmations_guard": [
+     "payment_evidence_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "DELETE",
+      "UPDATE"
+     ]
+    ],
+    "payment_refund_confirmations.payment_refund_confirmations_guard_truncate": [
      "payment_evidence_guard",
      "BEFORE",
      "STATEMENT",

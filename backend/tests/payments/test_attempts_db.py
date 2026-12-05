@@ -15,7 +15,7 @@ import psycopg
 import pytest
 
 from app.payments.stripe import SessionState, StaticCountry
-from tests.integration import ORIGIN, db, fixture_db, make_streamer, requires_db
+from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_streamer, make_user, requires_db, signed_in
 from tests.payments.test_payments_db import client, rz_env, webhook  # noqa: F401 (fixtures)
 from tests.payments.test_stripe_db import FakeStripe, event, header, post, stripe  # noqa: F401 (fixture)
 
@@ -183,6 +183,60 @@ def test_a_capture_of_a_closed_attempt_after_a_sibling_paid_is_recorded_alerted_
                             "WHERE payment_id = %s", (late,)).fetchall() == [("stripe", "queued", False)]
     r = attempt(both, out, "stripe")
     assert r.status_code == 409 and "already paid" in r.json()["error"]
+    confirm_refund(both, late)
+
+
+Q = "/api/v1/admin/payments/refund-queue"
+
+
+def queue(payment_id: str) -> tuple:
+    with db("hyperchat_readonly") as conn:
+        return conn.execute("SELECT state, operator_confirmed_by::text, refund_reference, operator_reason, "
+                            "operator_confirmed_at IS NOT NULL FROM public.payment_refund_queue WHERE payment_id = %s",
+                            (payment_id,)).fetchone()
+
+
+def confirm_refund(app, pid: str) -> None:
+    """OD-A3 (a): a Stripe (pi_) duplicate reaches operator_confirmed only through the admin route (admin + CSRF), as
+    one append-only row recording who, when, why and the partner's reference; never refunded without signed evidence."""
+    body = {"reason": "asked the partner to refund (P-5)", "reference": "PARTNER-REF/2026-12-05#1"}
+    plain = signed_in(app, "plain-rq" + secrets.token_hex(3) + DOMAIN)
+    assert app.post(f"{Q}/{pid}/confirm", json=body, headers=plain).status_code == 403
+    admin = signed_in(app, "boss-rq" + secrets.token_hex(3) + DOMAIN, role="admin")
+    assert app.post(f"{Q}/{pid}/confirm", json=body).status_code == 403  # no CSRF token
+    assert app.post(f"{Q}/{pid}/confirm", json={**body, "reference": "bad ref"}, headers=admin).status_code == 400
+    assert app.post(f"{Q}/pi_TESTnever1/confirm", json=body, headers=admin).status_code == 404
+    assert app.post(f"{Q}/cs_test_x/confirm", json=body, headers=admin).status_code == 404
+    assert queue(pid)[0] == "queued"
+    r = app.post(f"{Q}/{pid}/confirm", json=body, headers=admin)
+    assert r.status_code == 200, r.text
+    who = r.json()["confirmed_by"]
+    assert queue(pid) == ("operator_confirmed", who, body["reference"], body["reason"], True)
+    assert app.post(f"{Q}/{pid}/confirm", json=body, headers=admin).status_code == 409  # only a queued row
+    with fixture_db() as owner:  # append-only for every role, the owner too
+        for sql in ("UPDATE public.payment_refund_confirmations SET reason = 'x' WHERE payment_id = %s",
+                    "DELETE FROM public.payment_refund_confirmations WHERE payment_id = %s"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                owner.execute(sql, (pid,))
+            owner.rollback()
+
+
+def test_refund_confirmations_are_written_only_by_the_definer_for_an_active_admin(both):
+    with db() as conn:  # the runtime role has no table rights at all
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT 1 FROM public.payment_refund_confirmations")
+    creator = make_user("rq-creator" + secrets.token_hex(3) + DOMAIN)
+    retired = make_user("rq-retired" + secrets.token_hex(3) + DOMAIN, role="admin", is_active=False)
+    admin = make_user("rq-admin" + secrets.token_hex(3) + DOMAIN, role="admin")
+    with db() as conn:  # the definer re-checks the actor whatever the route did, and finds only a queued row
+        for actor, pid, ref, want in ((creator, "pi_TESTrq1", "re_TEST1", "not_authorized"),
+                                      (retired, "pi_TESTrq1", "re_TEST1", "not_authorized"),
+                                      (admin, "cs_test_rq1", "re_TEST1", "bad_request"),
+                                      (admin, "pi_TESTrq1", "re_TEST1", "not_found")):
+            got = conn.execute("SELECT o_result FROM public.payment_refund_confirm(%s, %s, %s, %s)",
+                               (pid, "reason", ref, actor)).fetchone()[0]
+            assert got == want, (actor, pid)
+
 
 
 # ── the database's own rules (runtime role) ─────────────────────────────────────────────────────────────────────────

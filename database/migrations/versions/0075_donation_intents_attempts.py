@@ -42,9 +42,18 @@ checkout INSERT, so 0053 / 0056 / 0059 bind every attempt unchanged (GP v1.2 Pha
   each: a capture of an attempt whose sibling is already paid is outcome duplicate_intent_capture, credits nothing and
   writes the one captured_without_donation refund alert (OD-A3 a: an operator-confirmed refund; for Stripe the partner
   executes it, P-5; no refund API call anywhere). Lock order: L-1, the donation row, then the intent key.
-* payment_refund_queue (view, readonly SELECT): one row per refund alert; state queued / operator_confirmed (an admin
-  resolution without signed evidence, OD-S01-2) / refunded / refund_partial (signed, non-conflicting processed refund
-  evidence for that payment id, against the captured amount); evidence_overdue after 7 days operator_confirmed.
+* payment_refund_confirmations (new, append-only: payment_evidence_guard, 0029): an operator's confirmation that a
+  queued refund was made (Razorpay: refunded in the dashboard, rfnd_ id) or asked of the partner (Stripe, P-5: the
+  partner's reference or a re_ id). Who (actor_user_id), when, why, the provider, the payment id (pay_ / pi_) and the
+  reference. One per refund alert. Written only by payment_refund_confirm; readonly SELECT; nobody updates or deletes.
+* payment_refund_confirm(p_payment_id, p_reason, p_reference, p_actor) (SECURITY DEFINER, EXECUTE hyperchat_app, called
+  only from the admin route, admin session + CSRF): the actor must be an active admin; under the payment's advisory
+  lock the payment must have a refund-queue row in state 'queued'; the reference must fit its provider.
+* payment_refund_queue (view, readonly SELECT): one row per refund alert; state queued / operator_confirmed (a
+  payment_refund_confirmations row without signed evidence, OD-S01-2; with who confirmed and the reference) /
+  refunded / refund_partial (signed, non-conflicting processed refund evidence for that payment id, against the
+  captured amount); evidence_overdue after 7 days operator_confirmed. system_alert_record and the
+  captured-without-donation resolve route are untouched (they take pay_ ids only).
 * payment_webhook_events_outcome_check gains duplicate_intent_capture.
 
 Not changed: payment_recover_captured (the success index is its backstop: a recovery of a second attempt raises,
@@ -72,6 +81,7 @@ GUARD = "public.donations_intent_guard()"
 SIBLING = "public.donation_intent_sibling_paid(uuid)"
 MARK_FINAL = "public.payment_attempt_mark_final(text, jsonb)"
 PURGE = "public.donation_intents_purge_ip(boolean)"
+CONFIRM = "public.payment_refund_confirm(text, text, text, uuid)"
 RECEIVE_RZP = "public.razorpay_webhook_receive(bytea, text, text, timestamp with time zone, jsonb)"
 RECEIVE_STRIPE = "public.stripe_webhook_receive(bytea, text, timestamp with time zone, jsonb)"
 DUPLICATE = "duplicate_intent_capture"
@@ -273,26 +283,79 @@ PURGE_SQL = f"""
     END $$
 """
 
+PAY_ID = {"razorpay": "^pay_[A-Za-z0-9]{1,40}$", "stripe": "^pi_[A-Za-z0-9_]{1,250}$"}
+# Razorpay: the refund id; Stripe (P-5, the partner refunds): a re_ refund id or the partner's own reference
+REFUND_REF = {"razorpay": "^rfnd_[A-Za-z0-9]{1,40}$", "stripe": "^[A-Za-z0-9][A-Za-z0-9_./:#-]{2,119}$"}
+
+CONFIRMATIONS_SQL = f"""
+    CREATE TABLE public.payment_refund_confirmations (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        alert_id uuid NOT NULL UNIQUE REFERENCES public.system_alerts(id) ON DELETE RESTRICT,
+        provider text NOT NULL CHECK (provider IN ('razorpay', 'stripe')),
+        payment_id text NOT NULL,
+        refund_reference text NOT NULL,
+        reason text NOT NULL CHECK (reason = btrim(reason) AND char_length(reason) BETWEEN 1 AND 500),
+        actor_user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        CONSTRAINT payment_refund_confirmations_ids CHECK (
+            (provider = 'razorpay' AND payment_id ~ '{PAY_ID["razorpay"]}' AND refund_reference ~ '{REFUND_REF["razorpay"]}')
+            OR (provider = 'stripe' AND payment_id ~ '{PAY_ID["stripe"]}' AND refund_reference ~ '{REFUND_REF["stripe"]}'))
+    )
+"""
+
+CONFIRM_SQL = f"""
+    CREATE FUNCTION public.payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid)
+    RETURNS TABLE (o_result text, o_confirmation_id uuid, o_created_at timestamptz)
+    LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    DECLARE q record; v_reason text := btrim(p_reason); v_id uuid; v_at timestamptz; v_ids_fit boolean;
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_actor AND role = 'admin' AND is_active) THEN
+            RETURN QUERY SELECT 'not_authorized'::text, NULL::uuid, NULL::timestamptz; RETURN;
+        END IF;
+        IF nullif(v_reason, '') IS NULL OR char_length(v_reason) > 500 OR p_payment_id IS NULL
+           OR NOT (p_payment_id ~ '{PAY_ID["razorpay"]}' OR p_payment_id ~ '{PAY_ID["stripe"]}') THEN
+            RETURN QUERY SELECT 'bad_request'::text, NULL::uuid, NULL::timestamptz; RETURN;
+        END IF;
+        PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('hyperchat:refund:' || p_payment_id, 0));
+        SELECT alert_id, provider, state INTO q FROM public.payment_refund_queue
+        WHERE payment_id = p_payment_id ORDER BY alerted_at, alert_id LIMIT 1;
+        IF NOT FOUND THEN
+            RETURN QUERY SELECT 'not_found'::text, NULL::uuid, NULL::timestamptz; RETURN;
+        ELSIF q.state <> 'queued' THEN  -- already confirmed, or signed refund evidence already exists
+            RETURN QUERY SELECT 'not_queued'::text, NULL::uuid, NULL::timestamptz; RETURN;
+        END IF;
+        v_ids_fit := coalesce((q.provider = 'razorpay' AND p_payment_id ~ '{PAY_ID["razorpay"]}'
+                               AND p_reference ~ '{REFUND_REF["razorpay"]}')
+                              OR (q.provider = 'stripe' AND p_payment_id ~ '{PAY_ID["stripe"]}'
+                                  AND p_reference ~ '{REFUND_REF["stripe"]}'), false);
+        IF NOT v_ids_fit THEN
+            RETURN QUERY SELECT 'bad_reference'::text, NULL::uuid, NULL::timestamptz; RETURN;
+        END IF;
+        INSERT INTO public.payment_refund_confirmations (alert_id, provider, payment_id, refund_reference, reason,
+                                                         actor_user_id)
+        VALUES (q.alert_id, q.provider, p_payment_id, p_reference, v_reason, p_actor)
+        RETURNING id, created_at INTO v_id, v_at;
+        RETURN QUERY SELECT 'confirmed'::text, v_id, v_at;
+    END $$
+"""
+
 QUEUE_SQL = """
     CREATE VIEW public.payment_refund_queue AS
     SELECT a.id AS alert_id, a.created_at AS alerted_at, coalesce(a.context ->> 'provider', 'razorpay') AS provider,
            a.context ->> 'payment_id' AS payment_id, a.context ->> 'order_id' AS order_id,
            (a.context ->> 'donation_id') AS donation_id,
            (a.context ->> 'amount_paise')::bigint AS captured_paise, a.context ->> 'currency' AS currency,
-           res.created_at AS operator_confirmed_at, res.context ->> 'reason' AS operator_reason,
+           rc.created_at AS operator_confirmed_at, rc.actor_user_id AS operator_confirmed_by,
+           rc.refund_reference, rc.reason AS operator_reason,
            coalesce(ev.refunded_paise, 0) AS refunded_paise,
            CASE WHEN ev.refunded_paise > 0 AND ev.refunded_paise >= (a.context ->> 'amount_paise')::bigint THEN 'refunded'
                 WHEN ev.refunded_paise > 0 THEN 'refund_partial'
-                WHEN res.id IS NOT NULL THEN 'operator_confirmed'
+                WHEN rc.id IS NOT NULL THEN 'operator_confirmed'
                 ELSE 'queued' END AS state,
-           (res.id IS NOT NULL AND res.created_at < pg_catalog.now() - interval '7 days'
+           (rc.id IS NOT NULL AND rc.created_at < pg_catalog.now() - interval '7 days'
             AND NOT coalesce(ev.refunded_paise >= (a.context ->> 'amount_paise')::bigint, false)) AS evidence_overdue
     FROM public.system_alerts a
-    LEFT JOIN LATERAL (
-        SELECT r.id, r.created_at, r.context FROM public.system_alerts r
-        WHERE r.context ->> 'kind' = 'captured_without_donation_resolved'
-          AND r.context ->> 'payment_id' = a.context ->> 'payment_id'
-        ORDER BY r.created_at, r.id LIMIT 1) res ON true
+    LEFT JOIN public.payment_refund_confirmations rc ON rc.alert_id = a.id
     LEFT JOIN LATERAL (
         -- OD-S01-2: only signed refund evidence counts as refunded (processed, the ranked current row, not conflicting)
         SELECT sum(c.amount_paise) AS refunded_paise FROM public.payment_integrity_current c
@@ -325,23 +388,33 @@ def upgrade() -> None:
     _outcome_check(OUTCOMES)
     op.execute(RZP_NEW)  # CREATE OR REPLACE: owner, search path and ACL stay as they are
     op.execute(STRIPE_NEW)
+    op.execute(CONFIRMATIONS_SQL)
+    for trigger, when in (("guard", "BEFORE UPDATE OR DELETE"), ("guard_truncate", "BEFORE TRUNCATE")):
+        op.execute(f"CREATE TRIGGER payment_refund_confirmations_{trigger} {when} ON public.payment_refund_confirmations "
+                   f"FOR EACH {'STATEMENT' if trigger.endswith('truncate') else 'ROW'} "
+                   "EXECUTE FUNCTION public.payment_evidence_guard()")  # 0029's evidence guard, unchanged
     op.execute(QUEUE_SQL)
+    op.execute(CONFIRM_SQL)
 
     # ── privileges: 0007's default privileges gave app and worker DML and readonly SELECT on new tables ──
-    op.execute(f"REVOKE ALL ON public.donation_intents, public.payment_refund_queue FROM {EVERYONE}")
+    op.execute("REVOKE ALL ON public.donation_intents, public.payment_refund_queue, public.payment_refund_confirmations "
+               f"FROM {EVERYONE}")
     op.execute("GRANT SELECT, INSERT ON public.donation_intents TO hyperchat_app")
-    op.execute("GRANT SELECT ON public.donation_intents, public.payment_refund_queue TO hyperchat_readonly")
-    op.execute(f"REVOKE ALL ON FUNCTION {GUARD}, {SIBLING}, {MARK_FINAL}, {PURGE} FROM {EVERYONE}")
-    op.execute(f"GRANT EXECUTE ON FUNCTION {MARK_FINAL} TO hyperchat_app")
+    op.execute("GRANT SELECT ON public.donation_intents, public.payment_refund_queue, public.payment_refund_confirmations "
+               "TO hyperchat_readonly")
+    op.execute(f"REVOKE ALL ON FUNCTION {GUARD}, {SIBLING}, {MARK_FINAL}, {PURGE}, {CONFIRM} FROM {EVERYONE}")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {MARK_FINAL}, {CONFIRM} TO hyperchat_app")
     op.execute(f"GRANT EXECUTE ON FUNCTION {PURGE} TO hyperchat_app, hyperchat_worker")
     op.execute(f"""
         DO $$
         DECLARE r text; p text;
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_catalog.pg_class WHERE oid IN ('public.donation_intents'::regclass,
-                           'public.payment_refund_queue'::regclass) AND relowner <> 'hyperchat_owner'::regrole)
+                           'public.payment_refund_queue'::regclass, 'public.payment_refund_confirmations'::regclass)
+                       AND relowner <> 'hyperchat_owner'::regrole)
                OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc WHERE oid IN ('{GUARD}'::regprocedure, '{SIBLING}'::regprocedure,
-                              '{MARK_FINAL}'::regprocedure, '{PURGE}'::regprocedure, '{RECEIVE_RZP}'::regprocedure,
+                              '{MARK_FINAL}'::regprocedure, '{PURGE}'::regprocedure, '{CONFIRM}'::regprocedure,
+                              '{RECEIVE_RZP}'::regprocedure,
                               '{RECEIVE_STRIPE}'::regprocedure)
                           AND (proowner <> 'hyperchat_owner'::regrole
                                OR NOT proconfig @> ARRAY['search_path=pg_catalog, pg_temp'])) THEN
@@ -353,12 +426,15 @@ def upgrade() -> None:
                     IF has_table_privilege(r, 'public.donation_intents', p)
                        <> ((r = 'hyperchat_app' AND p IN ('SELECT', 'INSERT')) OR (r = 'hyperchat_readonly' AND p = 'SELECT'))
                        OR has_table_privilege(r, 'public.payment_refund_queue', p)
+                       <> (r = 'hyperchat_readonly' AND p = 'SELECT')
+                       OR has_table_privilege(r, 'public.payment_refund_confirmations', p)
                        <> (r = 'hyperchat_readonly' AND p = 'SELECT') THEN
                         RAISE EXCEPTION '0075 stopped: % has % beyond the design', r, p;
                     END IF;
                 END LOOP;
                 IF has_function_privilege(r, '{GUARD}', 'EXECUTE') OR has_function_privilege(r, '{SIBLING}', 'EXECUTE')
                    OR has_function_privilege(r, '{MARK_FINAL}', 'EXECUTE') <> (r = 'hyperchat_app')
+                   OR has_function_privilege(r, '{CONFIRM}', 'EXECUTE') <> (r = 'hyperchat_app')
                    OR has_function_privilege(r, '{PURGE}', 'EXECUTE') <> (r IN ('hyperchat_app', 'hyperchat_worker'))
                    OR has_function_privilege(r, '{RECEIVE_RZP}', 'EXECUTE') <> (r = 'hyperchat_app')
                    OR has_function_privilege(r, '{RECEIVE_STRIPE}', 'EXECUTE') <> (r = 'hyperchat_app') THEN
@@ -372,19 +448,23 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute(f"""
         DO $$
-        DECLARE intents bigint; attempts bigint; outcomes bigint;
+        DECLARE intents bigint; attempts bigint; outcomes bigint; confirmations bigint;
         BEGIN
             SELECT count(*) INTO intents FROM public.donation_intents;
             SELECT count(*) INTO attempts FROM public.donations
             WHERE intent_id IS NOT NULL OR attempt_finality IS NOT NULL OR card_country IS NOT NULL;
             SELECT count(*) INTO outcomes FROM public.payment_webhook_events WHERE outcome = '{DUPLICATE}';
-            IF intents > 0 OR attempts > 0 OR outcomes > 0 THEN
-                RAISE EXCEPTION 'downgrade of 0075 stopped: % intent(s), % attempt row(s), % {DUPLICATE} event(s) '
-                                'would be lost (nothing was changed)', intents, attempts, outcomes;
+            SELECT count(*) INTO confirmations FROM public.payment_refund_confirmations;
+            IF intents > 0 OR attempts > 0 OR outcomes > 0 OR confirmations > 0 THEN
+                RAISE EXCEPTION 'downgrade of 0075 stopped: % intent(s), % attempt row(s), % {DUPLICATE} event(s), '
+                                '% refund confirmation(s) would be lost (nothing was changed)', intents, attempts,
+                                outcomes, confirmations;
             END IF;
         END $$
     """)
+    op.execute(f"DROP FUNCTION {CONFIRM}")
     op.execute("DROP VIEW public.payment_refund_queue")
+    op.execute("DROP TABLE public.payment_refund_confirmations")  # empty (checked above): its triggers go with it
     op.execute(STRIPE_BEFORE)
     op.execute(RZP_BEFORE)
     _outcome_check(OUTCOMES_BEFORE)
