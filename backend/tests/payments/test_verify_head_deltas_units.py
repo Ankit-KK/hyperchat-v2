@@ -1427,11 +1427,11 @@ ATTEMPTS_HEAD = "0075"  # W1 donation intents and payment attempts
 FIXTURE_ATTEMPTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{ATTEMPTS_HEAD}.json")).read_text(
     encoding="utf-8"))
 ATTEMPT_FNS = {"donations_intent_guard", "donation_intent_sibling_paid", "payment_attempt_mark_final",
-               "donation_intents_purge_ip"}
+               "donation_intents_purge_ip", "payment_refund_confirm"}
 
 
 def test_the_attempts_head_adds_its_guard_definers_and_table_and_repins_only_the_receive_definers():
-    """Head 0075 (W1): the four new functions, the donations trigger, donation_intents, and new pins for the two receive
+    """Head 0075 (W1): the five new functions, the donations and confirmations triggers, the two tables, and new pins for the two receive
     definers (one added branch each); every other expectation is the invoicing head's."""
     before = snapshot.canonical(after_fields(INVOICING_HEAD))
     snap = snapshot.canonical(after_fields(ATTEMPTS_HEAD))
@@ -1444,9 +1444,12 @@ def test_the_attempts_head_adds_its_guard_definers_and_table_and_repins_only_the
     assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == ATTEMPT_FNS | {
         "razorpay_webhook_receive", "stripe_webhook_receive"}
     assert set(snap["definers"]) - set(before["definers"]) == {"payment_attempt_mark_final",
-                                                                "donation_intents_purge_ip"}
-    assert set(snap["triggers"]) - set(before["triggers"]) == {"donations.donations_intent_guard"}
+                                                                "donation_intents_purge_ip", "payment_refund_confirm"}
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        "donations.donations_intent_guard", "payment_refund_confirmations.payment_refund_confirmations_guard",
+        "payment_refund_confirmations.payment_refund_confirmations_guard_truncate"}
     assert snap["runtime_rights"]["donation_intents"] == [["hyperchat_app", "INSERT"], ["hyperchat_app", "SELECT"]]
+    assert snap["runtime_rights"]["payment_refund_confirmations"] == []  # readonly SELECT only; the definer writes
     for k in ("functions", "fn_acls"):
         assert {n: v for n, v in snap[k].items() if n not in ATTEMPT_FNS} == before[k], k
     assert snap["roles"] == before["roles"]

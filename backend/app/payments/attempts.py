@@ -97,6 +97,16 @@ class AttemptStore:
             row = await cur.fetchone()
         return row[0] if not isinstance(row, dict) else next(iter(row.values()))
 
+    async def confirm_refund(self, payment_id: str, *, reason: str, reference: str, actor_user_id: str) -> dict:
+        """OD-A3 (a): an admin confirms a queued refund (one append-only payment_refund_confirmations row, written only
+        by the definer, which re-checks the admin and that the payment is queued). result: confirmed, not_authorized,
+        bad_request, not_found, not_queued or bad_reference."""
+        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SELECT o_result AS result, o_confirmation_id::text AS confirmation_id, o_created_at "
+                              "AS confirmed_at FROM public.payment_refund_confirm(%s, %s, %s, %s)",
+                              (payment_id, reason, reference, actor_user_id))
+            return await cur.fetchone()
+
     async def record_card_country(self, donation_id: str, country: str) -> bool:
         """P-2: the card's issuing country on a Stripe attempt, once (the guard refuses a second value). A signal for
         review only: nothing reads it to hold, refuse or exclude a payment."""

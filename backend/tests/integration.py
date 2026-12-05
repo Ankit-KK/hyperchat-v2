@@ -259,6 +259,24 @@ EVIDENCE_GUARDS = (("payment_integrity_events", "payment_integrity_events_guard"
                    ("payment_recovery_events", "payment_recovery_events_guard"))  # 0053
 
 
+def drop_synthetic_refund_confirmations(owner, name: str) -> None:
+    """0075 (W1): refund confirmations by synthetic admins (append-only, RESTRICT on users) go before the users, with
+    the evidence guard lifted only here, as the owner, in one transaction, on a scratch database (as below)."""
+    if owner.execute("SELECT to_regclass('public.payment_refund_confirmations') IS NULL").fetchone()[0]:
+        return
+    mine = "(SELECT id FROM public.users WHERE email::text LIKE %s)"
+    if not owner.execute(f"SELECT EXISTS (SELECT 1 FROM public.payment_refund_confirmations WHERE actor_user_id IN "
+                         f"{mine})", ("%" + DOMAIN,)).fetchone()[0]:
+        return
+    if name in NEVER_TOUCH or name == "hyperchat_dev":
+        raise RuntimeError(f"synthetic refund confirmations exist in {name}: the evidence guard is only ever lifted "
+                           "on a scratch database")
+    with owner.transaction():
+        owner.execute("ALTER TABLE public.payment_refund_confirmations DISABLE TRIGGER payment_refund_confirmations_guard")
+        owner.execute(f"DELETE FROM public.payment_refund_confirmations WHERE actor_user_id IN {mine}", ("%" + DOMAIN,))
+        owner.execute("ALTER TABLE public.payment_refund_confirmations ENABLE TRIGGER payment_refund_confirmations_guard")
+
+
 def drop_synthetic_payment_evidence() -> None:
     """Synthetic payment evidence (migration 0029: append-only for every role, RESTRICT on donations) goes before the
     synthetic donations. The evidence guards are lifted ONLY here, as the schema owner, inside one transaction (no
@@ -269,6 +287,7 @@ def drop_synthetic_payment_evidence() -> None:
     params = {"slug": SLUG_PREFIX + "%", "stripe": STRIPE_TEST_EVENT_PREFIX + "%"}
     with fixture_db() as owner:
         name = owner.execute("SELECT current_database()").fetchone()[0]
+        drop_synthetic_refund_confirmations(owner, name)
         found = owner.execute(f"SELECT EXISTS {synthetic_events} OR EXISTS (SELECT 1 FROM public.payment_integrity_events "
                               f"WHERE donation_id IN {SYNTHETIC_DONATIONS}) OR EXISTS (SELECT 1 FROM "
                               f"public.payment_recovery_events WHERE donation_id IN {SYNTHETIC_DONATIONS} OR order_id "

@@ -67,7 +67,7 @@ EXPECTED_TABLES = {
     "agency_invoices", "agency_invoice_events",  # 0074
     "ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",  # 0075
     "ledger_payout_instruction_voids",  # 0075
-    "donation_intents",  # 0075 (W1)
+    "donation_intents", "payment_refund_confirmations",  # 0075 (W1)
 }
 
 
@@ -837,9 +837,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # the migration's self-check pins them exactly
                 "ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
                 "ledger_payout_instruction_voids", "ledger_payout_shadow_build(uuid,timestamp with time zone)",
-                # 0075 (W1): app SELECT / INSERT on the intents, mark_final for app, the IP purge for app and worker;
-                # the migration's self-check pins them exactly
-                "donation_intents", "payment_attempt_mark_final(text,jsonb)", "donation_intents_purge_ip(boolean)")
+                # 0075 (W1): app SELECT / INSERT on the intents, mark_final for app, the IP purge for app and worker,
+                # readonly SELECT on the refund confirmations and their admin definer for app; the migration's
+                # self-check pins them exactly
+                "donation_intents", "payment_attempt_mark_final(text,jsonb)", "donation_intents_purge_ip(boolean)",
+                "payment_refund_confirmations", "payment_refund_confirm(text,text,text,uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
