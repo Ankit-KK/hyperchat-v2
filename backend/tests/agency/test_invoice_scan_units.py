@@ -36,7 +36,7 @@ def ok(stdout: str) -> scan.StepRun:
     (b"%PDF-" + b"0" * scan.MAX_BYTES, "precheck_too_large"),
     (b" %PDF-1.7\n%%EOF", "precheck_not_pdf"),
     (b"%PDF-1.7\n%%EOF" + b"0" * 2000, "precheck_no_eof"),
-])
+], ids=["empty", "too_large", "not_pdf", "no_eof"])
 def test_precheck_rejects(data, reason):
     with pytest.raises(scan.Reject) as e:
         scan.precheck(data)
@@ -167,7 +167,7 @@ def setup(tmp_path, data=PDF, launcher=None):
     cvd(tmp_path / "clam" / "daily.cld", NOW - timedelta(hours=1))
     seen = []
 
-    async def default(step, document_id, data):
+    async def default(step, data):
         seen.append((step, data))
         return ok(OK_STRUCTURE) if step == "structure" else ok("/scan/input.pdf: OK")
     scanner = scan.Scanner(db.factory(), store, launcher or default, tmp_path / "clam", lambda: NOW)
@@ -205,7 +205,7 @@ def test_stale_signatures_claim_nothing_a_missing_object_retries_and_a_rejecting
     asyncio.run(scanner.run_once())
     assert db.results[0][1:3] == ("retry", "document_missing") and seen == []
 
-    async def found(step, document_id, data):
+    async def found(step, data):
         if step == "structure":
             return ok(OK_STRUCTURE)
         return scan.StepRun(1, "/scan/input.pdf: Eicar-Signature FOUND\n", DONE.format("exit-code", 1))

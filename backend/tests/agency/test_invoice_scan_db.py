@@ -175,7 +175,7 @@ def test_the_orchestrator_end_to_end(portal, store, monkeypatch):  # noqa: F811
     invoice, sha, b = submitted(portal, "scan-e2e")
     seen = []
 
-    async def launcher(step, document_id, data):
+    async def launcher(step, data):
         seen.append(step)
         if step == "structure":
             return scan.StepRun(0, json.dumps({"verdict": "pass", "reason": "ok", "uri": False}) + "\n",

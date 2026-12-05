@@ -151,10 +151,10 @@ def malware_verdict(run: StepRun) -> dict:
     raise Reject(f"malware_{result.replace('-', '_')}" if result != "exit-code" else "malware_error")
 
 
-async def run_step(step: str, document_id: str, data: bytes) -> StepRun:
+async def run_step(step: str, data: bytes) -> StepRun:
     """The launcher through sudo, the document on its stdin (it never opens a path of ours); the caller classifies."""
     proc = await asyncio.create_subprocess_exec(
-        "sudo", "-n", LAUNCHER, step, document_id, stdin=asyncio.subprocess.PIPE,
+        "sudo", "-n", LAUNCHER, step, stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env={"PATH": "/usr/bin:/bin"})
     try:
         out, err = await asyncio.wait_for(proc.communicate(data), STEP_TIMEOUT)
@@ -215,8 +215,8 @@ class Scanner:
             raise Reject("document_changed")
         precheck(data)
         sigs = signatures(self.signature_db, self.clock())
-        structure = structure_verdict(await self.launcher("structure", claim.document_id, data))
-        malware = malware_verdict(await self.launcher("malware", claim.document_id, data))
+        structure = structure_verdict(await self.launcher("structure", data))
+        malware = malware_verdict(await self.launcher("malware", data))
         evidence = {"precheck": "ok", "structure": structure, "malware": malware, "signatures": sigs,
                     "uri": bool(structure.get("uri")), "size": len(data)}
         try:

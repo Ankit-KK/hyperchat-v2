@@ -20,7 +20,7 @@ access). Off unless `HYPERCHAT_INVOICE_SCAN_ENABLED=true`. For each claimed invo
    evidence; the database checks the same bound again.
 5. **Structure** (`deploy/invoice-scan/pdf_check.py`: `qpdf --check` plus a pikepdf walk over every object and its direct
    children) and **malware** (`clamscan --scan-ole2=no`), each through the root launcher
-   (`sudo -n /usr/local/libexec/hyperchat-invoice-scan-step structure|malware <document id>`, the bytes on stdin) in a
+   (`sudo -n /usr/local/libexec/hyperchat-invoice-scan-step structure|malware`, the bytes on stdin; no other argument) in a
    transient systemd unit as `hyperchat[-prod]-pdfcheck`: no network (PrivateNetwork, IPAddressDeny, AF_UNIX only),
    read-only system, no /opt, /srv or secrets, the one file read-only at `/scan/input.pdf`, the signature database
    read-only, a private /tmp, memory and time caps (512M / 90 s, 1600M / 180 s), one document at a time on the host.

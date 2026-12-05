@@ -1,6 +1,6 @@
 """Partner Program: the invoice PDF validation and malware-scan gate (owner decision D2, 2026-12-05).
 
-Revision ID: 0077 (provisional; the coordinator grants the final number)
+Revision ID: 0077 (0077, final number at PR time)
 Revises: 0074 (STAND-IN: the reserved base is 0076, W1; this file is re-based when it merges)
 
 The pipeline is docs/agency-invoice-scan.md: in-app pre-checks, a pikepdf + qpdf structure and active-content check,
