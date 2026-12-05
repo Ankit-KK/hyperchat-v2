@@ -169,7 +169,7 @@ class RefundConfirmation(BaseModel):
 
 _REFUND_ERRORS = {"not_authorized": (403, "Not allowed"), "bad_request": (400, "Invalid confirmation"),
                   "not_found": (404, "No refund is queued for this payment"),
-                  "not_queued": (409, "This refund is already confirmed or refunded"),
+                  "not_queued": (409, "This payment is already confirmed, resolved or refunded"),
                   "bad_reference": (400, "The refund reference does not fit this payment's provider")}
 
 
