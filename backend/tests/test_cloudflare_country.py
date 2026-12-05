@@ -91,3 +91,18 @@ def test_the_gate_and_a_fixed_country_are_never_set_together():
     assert Settings(_env_file=None, cloudflare_trust_enabled=True).cloudflare_trust_enabled
     with pytest.raises(ValidationError):
         Settings(_env_file=None, cloudflare_trust_enabled=True, payment_static_country="US")
+
+
+@pytest.mark.parametrize("gate", ["true", "false"])
+def test_the_app_wires_the_gate_into_the_middleware(monkeypatch, gate):
+    from app.core.config import get_settings
+    from app.main import create_app
+    for name, value in (("DB_ENABLED", "false"), ("APP_ENV", "test"), ("CLOUDFLARE_TRUST_ENABLED", gate)):
+        monkeypatch.setenv(f"HYPERCHAT_{name}", value)
+    get_settings.cache_clear()
+    try:
+        application = create_app()
+        [proxy] = [m for m in application.user_middleware if m.cls is UnixSocketProxyHeaders]
+        assert proxy.kwargs == {"cloudflare": gate == "true"}  # (payments, and its country seam, need a database)
+    finally:
+        get_settings.cache_clear()
