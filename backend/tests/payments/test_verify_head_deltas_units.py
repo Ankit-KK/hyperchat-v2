@@ -1387,3 +1387,37 @@ def test_the_invoicing_head_moves_no_payment_expectation():
         FIXTURE_INVOICING["behaviour_heads"][INVOICING_HEAD]]
     assert snap == snapshot.canonical(after_fields(ACCRUAL_HEAD))
     assert found(at(INVOICING_HEAD), INVOICING_HEAD) == []
+
+
+PAYOUT_HEAD = "0076"  # shared ledger W5, payout architecture (shadow only)
+FIXTURE_PAYOUT = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYOUT_HEAD}.json")).read_text(
+    encoding="utf-8"))
+PAYOUT_FNS = ("ledger_payout_figures", "ledger_payout_shadow_build", "ledger_shadow_adjustment_record",
+              "ledger_adjustments_guard")
+PAYOUT_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
+                 "ledger_payout_instruction_voids")
+
+
+def test_the_payout_head_adds_only_its_tables_and_functions():
+    """W5 (shadow only): five catalog-only relations guarded by 0067's append-only function, one definer for the
+    poster role, three owner-only functions; no PAY-15, 0067 or 0072 expectation moves; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(PAYOUT_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(PAYOUT_HEAD))
+    assert list(FIXTURE_PAYOUT["heads"]) == [PAYOUT_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_PAYOUT["heads"][PAYOUT_HEAD]
+    assert snap == FIXTURE_PAYOUT["snapshots"][FIXTURE_PAYOUT["heads"][PAYOUT_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, PAYOUT_HEAD) == FIXTURE_PAYOUT["behaviours"][
+        FIXTURE_PAYOUT["behaviour_heads"][PAYOUT_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == set(PAYOUT_FNS)
+    assert {n: snap["pins"][n] for n in PAYOUT_FNS} == verify.HEAD_DELTAS[PAYOUT_HEAD]["pins"]
+    assert set(snap["definers"]) - set(before["definers"]) == {"ledger_payout_shadow_build"}
+    assert {n: snap["fn_acls"][n] for n in PAYOUT_FNS} == {
+        n: (["hyperchat_ledger"] if n == "ledger_payout_shadow_build" else []) for n in PAYOUT_FNS}
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        *(f"{t}.{t}_append_only{x}" for t in PAYOUT_TABLES for x in ("", "_truncate")),
+        "ledger_adjustments.ledger_adjustments_guard"}
+    assert snap["no_data_relations"] == sorted({*before["no_data_relations"], *PAYOUT_TABLES})
+    for k in ("functions", "pins", "fn_acls"):  # the 0072 seams and every earlier pin are unchanged
+        assert {n: v for n, v in snap[k].items() if n not in PAYOUT_FNS} == before[k], k
+    assert found(at(PAYOUT_HEAD), PAYOUT_HEAD) == []

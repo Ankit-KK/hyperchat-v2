@@ -210,11 +210,14 @@ FIGURES_SQL = """
             FROM public.ledger_payout_rules r WHERE r.effective_from <= p_as_of
             ORDER BY r.provider, r.effective_from DESC, r.id DESC),
         d AS (
+            -- a component_reversal row holds the reversed amount (0067): net = recognized - reversed
             SELECT l.donation_id, min(l.provider) AS provider, max(l.fee_bp) AS fee_bp,
-                   COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = 'creator'), 0)::bigint AS creator,
-                   (COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = 'platform'), 0)
-                    - COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.component = 'commission'), 0))::bigint
-                       AS retained
+                   COALESCE(sum(CASE WHEN l.entry_kind = 'component_reversal' THEN -l.amount_inr_paise
+                                     ELSE l.amount_inr_paise END) FILTER (WHERE l.component = 'creator'), 0)::bigint
+                       AS creator,
+                   COALESCE(sum(CASE WHEN l.entry_kind = 'component_reversal' THEN -l.amount_inr_paise
+                                     ELSE l.amount_inr_paise END * CASE l.component WHEN 'platform' THEN 1 ELSE -1 END)
+                            FILTER (WHERE l.component IN ('platform', 'commission')), 0)::bigint AS retained
             FROM public.ledger_entries l
             WHERE l.streamer_id = p_streamer AND l.posted_at <= p_as_of
             GROUP BY l.donation_id

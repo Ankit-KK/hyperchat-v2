@@ -1,0 +1,299 @@
+"""Shared ledger W5 (migration 0076), shadow only: provider rules as data (OD-L2), negative carry-forward with the
+INR 5,000 manual-review threshold (OD-L3), audited adjustments, waivers and owner-only write-offs (L-ADJ-1, L-WAIVE-1),
+the shadow instruction record (P-8: draft only) and OD-7 blocks that keep their evidence and alert."""
+
+import secrets
+from datetime import datetime, timedelta, timezone
+
+import psycopg
+import pytest
+
+from tests.integration import db, fixture_db, make_user, DOMAIN, requires_db, set_accounting
+from tests.payments.test_accounting_db import _apply, _creator, _paid
+from tests.payments.test_ledger_db import LEDGER, ROLES, TABLE_PRIVS, _paid_in, _post, _refund, as_role
+
+pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
+BUILD = "SELECT o_outcome, o_instruction_id FROM public.ledger_payout_shadow_build(%s, %s)"
+ADJUST = ("SELECT o_result, o_adjustment_id FROM public.ledger_shadow_adjustment_record(%s, %s, %s, %s, %s, %s, %s, "
+          "%s)")
+TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
+          "ledger_payout_instruction_voids")
+FUNCTIONS = {"public.ledger_payout_figures(uuid, timestamp with time zone)": set(),
+             "public.ledger_payout_shadow_build(uuid, timestamp with time zone)": {LEDGER},
+             "public.ledger_shadow_adjustment_record(uuid, text, bigint, text, text, text, uuid, text)": set(),
+             "public.ledger_adjustments_guard()": set()}
+SHA = "ab" * 32
+
+
+def _now() -> datetime:
+    with fixture_db() as conn:
+        return conn.execute("SELECT now()").fetchone()[0]
+
+
+def _build(sid: str, as_of: datetime | None = None) -> tuple:
+    with as_role(LEDGER) as conn:
+        return conn.execute(BUILD, (sid, as_of or _now())).fetchone()
+
+
+def _row(iid: int) -> dict:
+    with fixture_db() as conn:
+        cur = conn.execute("SELECT * FROM public.ledger_payout_instructions WHERE id = %s", (iid,))
+        return dict(zip([c.name for c in cur.description], cur.fetchone()))
+
+
+def _admin() -> str:
+    return make_user(f"payout-admin-{secrets.token_hex(4)}{DOMAIN}", role="admin")
+
+
+def _adjust(sid, kind, amount, actor, approval=None, reason="test: an audited adjustment", sha=SHA) -> tuple:
+    with fixture_db() as conn:  # owner-only: no runtime role holds EXECUTE
+        return conn.execute(ADJUST, (sid, kind, amount, reason, "ticket-1", sha, actor, approval)).fetchone()
+
+
+def _creator_share(did: str) -> int:
+    with fixture_db() as conn:
+        return conn.execute("SELECT sum(amount_inr_paise) FROM public.ledger_entries WHERE donation_id = %s "
+                            "AND component = 'creator'", (did,)).fetchone()[0]
+
+
+def _alerts(sid: str) -> list[tuple]:
+    with fixture_db() as conn:
+        return conn.execute("SELECT severity, message, source FROM public.system_alerts WHERE context ->> 'kind' = "
+                            "'ledger_payout_blocked' AND context ->> 'streamer_id' = %s ORDER BY created_at",
+                            (sid,)).fetchall()
+
+
+@pytest.fixture
+def drop_alerts():
+    yield
+    with fixture_db() as conn:
+        conn.execute("DELETE FROM public.system_alerts WHERE context ->> 'kind' = 'ledger_payout_blocked'")
+
+
+@pytest.fixture
+def rule():
+    """Insert a razorpay rule in force from now (owner: configuration is data); removed afterwards."""
+    def insert(**kw):
+        values = {"payable": True, "requires_funds_control": False, "holdback_days": 0, "reserve_bp": 0,
+                  "reserve_days": 0, **kw}
+        with fixture_db() as conn:
+            conn.execute("INSERT INTO public.ledger_payout_rules (provider, payable, requires_funds_control, "
+                         "holdback_days, reserve_bp, reserve_days, effective_from, reason) VALUES ('razorpay', "
+                         "%(payable)s, %(requires_funds_control)s, %(holdback_days)s, %(reserve_bp)s, "
+                         "%(reserve_days)s, now(), 'test: a payout rule')", values)
+    yield insert
+    with fixture_db() as conn, conn.transaction():
+        conn.execute("ALTER TABLE public.ledger_payout_rules DISABLE TRIGGER ledger_payout_rules_append_only")
+        conn.execute("DELETE FROM public.ledger_payout_rules WHERE reason = 'test: a payout rule'")
+        conn.execute("ALTER TABLE public.ledger_payout_rules ENABLE TRIGGER ledger_payout_rules_append_only")
+
+
+# ── grants, seeds, untouched seams ──────────────────────────────────────────────
+
+def test_grants_are_exact_and_the_seeds_are_the_approved_defaults():
+    with fixture_db() as conn:
+        for role in ROLES:
+            for table in TABLES:
+                for priv in TABLE_PRIVS:
+                    held = conn.execute("SELECT has_table_privilege(%s, %s, %s)",
+                                        (role, f"public.{table}", priv)).fetchone()[0]
+                    assert held == (role == "hyperchat_readonly" and priv == "SELECT"), (role, table, priv)
+            for fn, holders in FUNCTIONS.items():
+                assert conn.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')",
+                                    (role, fn)).fetchone()[0] == (role in holders), (role, fn)
+        rules = conn.execute("SELECT provider, payable, requires_funds_control, holdback_days, reserve_bp "
+                             "FROM public.ledger_payout_rules WHERE effective_from = '-infinity' ORDER BY provider"
+                             ).fetchall()
+        assert rules == [("razorpay", True, False, 0, 0), ("stripe", False, True, 0, 0)]  # OD-L2: no blanket hold
+        assert conn.execute("SELECT threshold_inr_paise FROM public.ledger_review_thresholds "
+                            "WHERE effective_from = '-infinity'").fetchone()[0] == 500000  # OD-L3: INR 5,000
+
+
+def test_the_0072_seams_still_refuse():
+    """P-8: 0076 replaces none of them; every call still refuses, the owner's too."""
+    calls = ("SELECT public.ledger_holdback_apply(gen_random_uuid(), 1)",
+             "SELECT public.ledger_carry_forward(gen_random_uuid(), 1)",
+             "SELECT public.ledger_adjustment_post(gen_random_uuid(), 1, 'x')",
+             "SELECT public.ledger_settlement_record(gen_random_uuid(), 'x')")
+    for sql in calls:
+        with fixture_db() as conn, pytest.raises(psycopg.errors.FeatureNotSupported):
+            conn.execute(sql)
+
+
+def test_the_tables_are_append_only_and_nothing_can_be_approved_or_executed():
+    sid = _creator()
+    _, iid = _build(sid)
+    with fixture_db() as conn:
+        for sql in ("UPDATE public.ledger_payout_instructions SET state = 'draft' WHERE id = %s",
+                    "DELETE FROM public.ledger_payout_instructions WHERE id = %s"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(sql, (iid,))
+        for state in ("approved", "exported", "executed"):
+            with pytest.raises(psycopg.errors.CheckViolation):
+                conn.execute("INSERT INTO public.ledger_payout_instructions (streamer_id, as_of, outcome, state, "
+                             "block_reason) VALUES (%s, now(), 'blocked', %s, 'evaluation_failed')", (sid, state))
+        with pytest.raises(psycopg.errors.CheckViolation):  # L-TDS-2: preparation only
+            conn.execute("INSERT INTO public.ledger_payout_instructions (streamer_id, as_of, outcome, tds_inr_paise, "
+                         "block_reason) VALUES (%s, now(), 'blocked', 1, 'evaluation_failed')", (sid,))
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):  # the owner's direct adjustment is refused too
+            conn.execute("INSERT INTO public.ledger_adjustments (streamer_id, kind, amount_inr_paise, reason, "
+                         "evidence_ref, evidence_sha256, actor_user_id, actor_email) VALUES (%s, 'adjustment', 1, "
+                         "'a direct insert', 'x', %s, gen_random_uuid(), 'x@x.invalid')", (sid, SHA))
+
+
+def test_no_runtime_role_can_build_or_adjust():
+    sid = _creator()
+    for role in ("hyperchat_app", "hyperchat_worker", "hyperchat_readonly"):
+        with db(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(BUILD, (sid, _now()))
+        with db(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(ADJUST, (sid, "write_off", 1, "test: a write-off", "x", SHA, _admin(), "owner-go"))
+
+
+# ── the instruction model ───────────────────────────────────────────────────────
+
+def test_an_eligible_razorpay_donation_is_instructed_once_then_nothing_is_payable():
+    sid = _creator()
+    did, _ = _paid(sid, 100)
+    assert _post(did) == "recognized"
+    outcome, iid = _build(sid)
+    share = _creator_share(did)
+    assert (outcome, share) == ("instructed", 8900)  # 89 % of INR 100, no blanket holdback (OD-L2)
+    row = _row(iid)
+    assert (row["amount_inr_paise"], row["state"], row["mode"], row["tds_inr_paise"]) == (8900, "draft", "shadow", 0)
+    assert set(row["rules"]) == {"razorpay", "stripe"}  # the rules in force are kept as evidence
+    assert _build(sid, _now() - timedelta(seconds=1))[0] == "not_after_latest"  # periods only move forward
+    outcome, iid2 = _build(sid)
+    assert outcome == "nothing_payable" and _row(iid2)["instructed_before_inr_paise"] == 8900
+
+
+def test_a_refund_after_an_instruction_carries_the_full_shortfall_forward():
+    sid = _creator()
+    did, pid = _paid(sid, 100)
+    _post(did)
+    assert _build(sid)[0] == "instructed"
+    _refund(did, pid, 10000, [])
+    assert _post(did) == "reversed"
+    outcome, iid = _build(sid)
+    assert outcome == "carried_forward" and _row(iid)["carried_forward_inr_paise"] == 8900
+
+
+def test_the_review_threshold_is_strictly_above_inr_5000_and_never_caps_the_balance():
+    sid, admin = _creator(), _admin()
+    assert _adjust(sid, "adjustment", -500000, admin)[0] == "recorded"  # a deduction with no earnings to absorb it
+    outcome, iid = _build(sid)
+    assert (outcome, _row(iid)["carried_forward_inr_paise"]) == ("carried_forward", 500000)
+    assert _adjust(sid, "adjustment", -1, admin)[0] == "recorded"
+    outcome, iid = _build(sid)
+    row = _row(iid)
+    assert (outcome, row["carried_forward_inr_paise"], row["review_threshold_inr_paise"]) == (
+        "manual_review", 500001, 500000)
+
+
+def test_a_write_off_needs_the_owners_approval_and_never_exceeds_the_outstanding_balance():
+    sid, admin = _creator(), _admin()
+    _adjust(sid, "adjustment", -1000, admin)
+    assert _adjust(sid, "write_off", 1000, admin)[0] == "approval_required"
+    assert _adjust(sid, "write_off", 1001, admin, approval="owner go 2026-12-05")[0] == "above_outstanding"
+    assert _adjust(sid, "adjustment", 5, admin, approval="owner go")[0] == "approval_required"
+    assert _adjust(sid, "write_off", 1000, admin, approval="owner go 2026-12-05")[0] == "recorded"
+    assert _build(sid)[0] == "nothing_payable"
+
+
+def test_adjustments_validate_their_actor_evidence_and_waiver_cap():
+    sid, admin = _creator(), _admin()
+    creator_user = make_user(f"payout-user-{secrets.token_hex(4)}{DOMAIN}")
+    assert _adjust(sid, "adjustment", 1, creator_user)[0] == "not_authorized"
+    assert _adjust(sid, "adjustment", 1, admin, sha="nothex")[0] == "evidence_required"
+    assert _adjust(sid, "adjustment", 1, admin, reason="short")[0] == "reason_required"
+    assert _adjust(sid, "fee_waiver", -1, admin)[0] == "invalid_amount"
+    did, _ = _paid(sid, 100)
+    _post(did)  # platform 1100 paise, no commission
+    assert _adjust(sid, "fee_waiver", 1101, admin)[0] == "above_platform_share"
+    assert _adjust(sid, "fee_waiver", 1100, admin)[0] == "recorded"
+    assert _adjust(sid, "fee_waiver", 1, admin)[0] == "above_platform_share"
+    outcome, iid = _build(sid)
+    assert (outcome, _row(iid)["amount_inr_paise"]) == ("instructed", 10000)
+
+
+# ── provider rules (OD-L2) ──────────────────────────────────────────────────────
+
+def test_rules_are_data_holdback_reserve_and_not_payable(rule):
+    sid = _creator()
+    old, _ = _paid_in(sid, "100.00", "100.00", "INR", at=datetime.now(timezone.utc) - timedelta(days=40))
+    new, _ = _paid_in(sid, "100.00", "100.00", "INR")
+    _post(old), _post(new)
+    rule(holdback_days=30, reserve_bp=1000, reserve_days=30)
+    outcome, iid = _build(sid)
+    row = _row(iid)
+    # only the 40-day-old donation is past the holdback; it is still inside holdback + reserve (60 days): 10 % kept
+    assert (outcome, row["eligible_net_inr_paise"], row["reserved_inr_paise"], row["amount_inr_paise"]) == (
+        "instructed", 8900, 890, 8010)
+    rule(holdback_days=0, reserve_bp=1000, reserve_days=30)
+    outcome, iid = _build(sid)
+    row = _row(iid)  # both eligible; only the new one is inside its reserve window; the old reserve is released
+    assert (row["eligible_net_inr_paise"], row["reserved_inr_paise"], row["amount_inr_paise"]) == (17800, 890, 8900)
+    rule(payable=False)
+    outcome, iid = _build(sid)  # nothing eligible any more: what was instructed is carried, whole
+    assert (outcome, _row(iid)["carried_forward_inr_paise"]) == ("carried_forward", 16910)
+
+
+# ── OD-7 blocks ─────────────────────────────────────────────────────────────────
+
+def test_a_block_keeps_its_evidence_and_alerts_critically_once_a_day(drop_alerts):
+    sid = _creator()
+    set_accounting("frozen")
+    try:
+        outcome, iid = _build(sid)
+        assert outcome == "blocked" and _row(iid)["block_reason"] == "accounting_not_active"
+        assert _build(sid)[0] == "blocked"  # a block may repeat; each keeps its row
+        assert _alerts(sid) == [("critical", "accounting_not_active", "ledger")]
+    finally:
+        set_accounting("active", "apply")
+
+
+def test_a_pay15_hold_and_a_suspended_creator_block(drop_alerts):
+    sid = _creator()
+    did, _ = _paid(sid, 100)
+    _post(did)
+    assert _apply(did, None, hold="H-CONFLICT") == "hold"
+    assert _row(_build(sid)[1])["block_reason"] == "pay15_hold"
+    other = _creator()
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.streamers SET status = 'suspended' WHERE id = %s", (other,))
+    assert _row(_build(other)[1])["block_reason"] == "creator_not_active"
+
+
+def test_an_unmirrored_reversal_blocks(drop_alerts):
+    sid = _creator()
+    did, pid = _paid(sid, 100)
+    _post(did)
+    _refund(did, pid, 5000, [])  # PAY-15 reversed half; the ledger has not posted it yet
+    assert _row(_build(sid)[1])["block_reason"] == "ledger_behind"
+    _post(did)
+    assert _build(sid)[0] == "instructed"
+
+
+def test_an_evaluation_error_commits_the_blocked_evidence_and_the_alert(drop_alerts):
+    sid = _creator()
+    with fixture_db() as conn:
+        conn.execute("CREATE FUNCTION public.w5_test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                     "IF NEW.outcome <> 'blocked' THEN RAISE EXCEPTION 'forced' USING ERRCODE = 'P0001'; END IF; "
+                     "RETURN NEW; END $$")
+        conn.execute("CREATE TRIGGER w5_test_fail BEFORE INSERT ON public.ledger_payout_instructions "
+                     "FOR EACH ROW EXECUTE FUNCTION public.w5_test_fail()")
+    try:
+        outcome, iid = _build(sid)
+    finally:
+        with fixture_db() as conn:
+            conn.execute("DROP TRIGGER w5_test_fail ON public.ledger_payout_instructions")
+            conn.execute("DROP FUNCTION public.w5_test_fail()")
+    row = _row(iid)  # read on a new connection: committed
+    assert (outcome, row["block_reason"], row["block_detail"]) == ("blocked", "evaluation_failed", "P0001")
+    assert _alerts(sid) == [("critical", "evaluation_failed", "ledger")]
+    assert _build(sid)[0] == "nothing_payable"  # the next successful evaluation is the reconciliation
+
+
+def test_a_future_as_of_is_refused():
+    with as_role(LEDGER) as conn, pytest.raises(psycopg.errors.InvalidParameterValue):
+        conn.execute(BUILD, (_creator(), datetime.now(timezone.utc) + timedelta(hours=1)))

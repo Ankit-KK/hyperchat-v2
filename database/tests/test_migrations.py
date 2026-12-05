@@ -19,6 +19,7 @@ import psycopg
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 
 from etl import kyc_provider_account, kyc_provider_config, razorpay_webhook_secret
 
@@ -64,6 +65,8 @@ EXPECTED_TABLES = {
     "agency_commission_accruals",  # 0073
     "agency_invoice_thresholds", "agency_commission_eligibility", "agency_payee_verifications",  # 0074
     "agency_invoices", "agency_invoice_events",  # 0074
+    "ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",  # 0076
+    "ledger_payout_instruction_voids",  # 0076
 }
 
 
@@ -828,7 +831,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_commission_eligibility", "agency_payee_verifications",
                 "agency_invoice_threshold_set(uuid,uuid,text,bigint,text)",
                 "agency_invoice_submit(uuid,uuid,uuid,text,bigint,text,date,text,text,text,text,bigint,text,text)",
-                "agency_invoice_decide(uuid,uuid,text,text)", "agency_invoice_balance(uuid)")
+                "agency_invoice_decide(uuid,uuid,text,text)", "agency_invoice_balance(uuid)",
+                # 0076 (ledger payout shadow): readonly SELECT on five tables, the ledger role's EXECUTE on the build;
+                # the migration's self-check pins them exactly
+                "ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
+                "ledger_payout_instruction_voids", "ledger_payout_shadow_build(uuid,timestamp with time zone)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6343,4 +6350,43 @@ def test_agency_invoicing_round_trip_and_the_downgrade_refuses_while_a_threshold
                          "agency_invoice_thresholds_append_only")
             conn.execute("DELETE FROM public.agencies WHERE name = 'Invoicing migration test'")
             conn.execute("DELETE FROM public.users WHERE email = 'migtest74-a@x.invalid'")
+        command.upgrade(cfg, "head")
+
+
+# ── Shared ledger W5: payout architecture, shadow only (migration 0076) ──
+PAYOUT = "0076"
+
+
+def _payout_tables() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.ledger_payout_instructions') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE proname = 'ledger_payout_shadow_build'").fetchone()[0])
+
+
+def test_ledger_payout_round_trip_and_the_downgrade_refuses_while_a_non_seed_rule_exists(monkeypatch):
+    """Head-agnostic: steps to the revision before 0076 and back to 0076 explicitly. The seed rows alone never block."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    before = ScriptDirectory.from_config(cfg).get_revision(PAYOUT).down_revision
+    try:
+        command.downgrade(cfg, before)
+        assert _payout_tables() == (False, 0)
+        command.upgrade(cfg, PAYOUT)
+        assert _payout_tables() == (True, 1)
+        with _owner() as conn:  # the 0072 seams are untouched and still refuse
+            with pytest.raises(Exception, match="OD-L3 is an open owner decision"):
+                conn.execute("SELECT public.ledger_carry_forward(gen_random_uuid(), 1)")
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.ledger_payout_rules (provider, payable, requires_funds_control, "
+                         "holdback_days, reserve_bp, reserve_days, effective_from, reason) VALUES ('razorpay', true, "
+                         "false, 7, 0, 0, now(), 'migration test rule')")
+        with pytest.raises(Exception, match="downgrade of 0076 stopped"):
+            command.downgrade(cfg, before)
+        assert _payout_tables() == (True, 1)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_payout_rules DISABLE TRIGGER ledger_payout_rules_append_only")
+            conn.execute("DELETE FROM public.ledger_payout_rules WHERE reason = 'migration test rule'")
+            conn.execute("ALTER TABLE public.ledger_payout_rules ENABLE TRIGGER ledger_payout_rules_append_only")
         command.upgrade(cfg, "head")

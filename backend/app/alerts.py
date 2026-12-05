@@ -67,10 +67,14 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          # recorded or refused move, stale rates, repeated fetch failures, an owner override
          "exchange_rates_recorded_move", "exchange_rates_refused", "exchange_rates_not_current",
          "exchange_rates_fetch_failing",
-         "exchange_rates_owner_override")
+         "exchange_rates_owner_override",
+         # migration 0076 (W5, OD-7), written only by ledger_payout_shadow_build as the owner (critical): a creator's
+         # shadow payout evaluation was blocked (the reason code; the blocked row keeps the evidence)
+         "ledger_payout_blocked")
 DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed", "payment_recovered",
                  "payment_recovery_refused", "alert_rearmed", "exchange_rates_recorded_move", "exchange_rates_refused",
-                 "exchange_rates_not_current", "exchange_rates_fetch_failing", "exchange_rates_owner_override")
+                 "exchange_rates_not_current", "exchange_rates_fetch_failing", "exchange_rates_owner_override",
+                 "ledger_payout_blocked")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
 # record()'s kinds; the capture kinds have their own methods (one per payment id, a resolution only of an open one)

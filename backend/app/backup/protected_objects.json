@@ -550,6 +550,10 @@
    "from": "0001",
    "roles": []
   },
+  "public.ledger_adjustments_guard()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.ledger_carry_forward(uuid,bigint)": {
    "from": "0001",
    "roles": []
@@ -571,6 +575,16 @@
   "public.ledger_holdback_apply(uuid,bigint)": {
    "from": "0001",
    "roles": []
+  },
+  "public.ledger_payout_figures(uuid,timestamp with time zone)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_payout_shadow_build(uuid,timestamp with time zone)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger"
+   ]
   },
   "public.ledger_post_donation(uuid)": {
    "from": "0001",
@@ -597,6 +611,10 @@
    "roles": []
   },
   "public.ledger_settlement_record(uuid,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_shadow_adjustment_record(uuid,text,bigint,text,text,text,uuid,text)": {
    "from": "0001",
    "roles": []
   },
@@ -2335,6 +2353,30 @@
     "roles": []
    }
   },
+  "ledger_adjustments": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "ledger_creator_rates": {
    "DELETE": {
     "from": "0001",
@@ -2360,6 +2402,102 @@
    }
   },
   "ledger_entries": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_payout_instruction_voids": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_payout_instructions": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_payout_rules": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_review_thresholds": {
    "DELETE": {
     "from": "0001",
     "roles": []
@@ -4157,5 +4295,5 @@
    }
   }
  },
- "through": "0074"
+ "through": "0076"
 }
