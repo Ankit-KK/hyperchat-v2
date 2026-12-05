@@ -51,9 +51,11 @@ checkout INSERT, so 0053 / 0056 / 0059 bind every attempt unchanged (GP v1.2 Pha
   lock the payment must have a refund-queue row in state 'queued'; the reference must fit its provider.
 * payment_refund_queue (view, readonly SELECT): one row per refund alert; state queued / operator_confirmed (a
   payment_refund_confirmations row without signed evidence, OD-S01-2; with who confirmed and the reference) /
-  refunded / refund_partial (signed, non-conflicting processed refund evidence for that payment id, against the
-  captured amount); evidence_overdue after 7 days operator_confirmed. system_alert_record and the
-  captured-without-donation resolve route are untouched (they take pay_ ids only).
+  resolved (an older resolution through the captured-without-donation route, 0053: its reason, actor and refund id;
+  payment_refund_confirm refuses it as not_queued) / refunded / refund_partial (signed, non-conflicting processed
+  refund evidence for that payment id, against the captured amount); evidence_overdue 7 days after a confirmation or
+  a 'refunded' resolution without that evidence. system_alert_record and the resolve route are untouched (they take
+  pay_ ids only).
 * payment_webhook_events_outcome_check gains duplicate_intent_capture.
 
 Not changed: payment_recover_captured (the success index is its backstop: a recovery of a second attempt raises,
@@ -347,15 +349,26 @@ QUEUE_SQL = """
            (a.context ->> 'amount_paise')::bigint AS captured_paise, a.context ->> 'currency' AS currency,
            rc.created_at AS operator_confirmed_at, rc.actor_user_id AS operator_confirmed_by,
            rc.refund_reference, rc.reason AS operator_reason,
+           res.created_at AS resolved_at, res.context ->> 'reason' AS resolved_reason,
+           res.context ->> 'actor_user_id' AS resolved_by, res.context ->> 'refund_id' AS resolved_refund_id,
            coalesce(ev.refunded_paise, 0) AS refunded_paise,
            CASE WHEN ev.refunded_paise > 0 AND ev.refunded_paise >= (a.context ->> 'amount_paise')::bigint THEN 'refunded'
                 WHEN ev.refunded_paise > 0 THEN 'refund_partial'
                 WHEN rc.id IS NOT NULL THEN 'operator_confirmed'
+                WHEN res.id IS NOT NULL THEN 'resolved'
                 ELSE 'queued' END AS state,
-           (rc.id IS NOT NULL AND rc.created_at < pg_catalog.now() - interval '7 days'
-            AND NOT coalesce(ev.refunded_paise >= (a.context ->> 'amount_paise')::bigint, false)) AS evidence_overdue
+           (coalesce(rc.created_at, CASE WHEN res.context ->> 'reason' = 'refunded' THEN res.created_at END)
+                < pg_catalog.now() - interval '7 days'
+            AND NOT coalesce(ev.refunded_paise >= (a.context ->> 'amount_paise')::bigint, false)) IS TRUE
+           AS evidence_overdue
     FROM public.system_alerts a
     LEFT JOIN public.payment_refund_confirmations rc ON rc.alert_id = a.id
+    LEFT JOIN LATERAL (
+        -- the older captured-without-donation resolve route (0053; pay_ only): its append-only resolution row
+        SELECT r.id, r.created_at, r.context FROM public.system_alerts r
+        WHERE r.context ->> 'kind' = 'captured_without_donation_resolved'
+          AND r.context ->> 'payment_id' = a.context ->> 'payment_id'
+        ORDER BY r.created_at, r.id LIMIT 1) res ON true
     LEFT JOIN LATERAL (
         -- OD-S01-2: only signed refund evidence counts as refunded (processed, the ranked current row, not conflicting)
         SELECT sum(c.amount_paise) AS refunded_paise FROM public.payment_integrity_current c
