@@ -87,7 +87,9 @@ RULES: dict[str, tuple[str, str]] = {
 # Migration 0054: the runtime roles cannot DELETE jobs or outbox rows; these definers apply the same rules as the owner.
 # Finished jobs after 30 days (queued/running are never touched); finished realtime outbox rows 7 days after their
 # creation (pending/publishing never; rows finish within minutes, so created_at dates them).
-PURGES = {"jobs": "public.jobs_purge", "realtime_outbox": "public.realtime_outbox_purge"}
+# Migration 0076 (OD-S01-3 a): the routing record's IP hash is cleared 90 days after the intent was created.
+PURGES = {"jobs": "public.jobs_purge", "realtime_outbox": "public.realtime_outbox_purge",
+          "donation_intents_ip": "public.donation_intents_purge_ip"}
 
 
 async def cleanup(connection_factory, *, dry_run: bool) -> dict[str, int]:

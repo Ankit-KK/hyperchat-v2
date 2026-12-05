@@ -1,7 +1,7 @@
 """Partner Program: the invoice PDF validation and malware-scan gate (owner decision D2, 2026-12-05).
 
 Revision ID: 0077 (0077, final number at PR time)
-Revises: 0074 (STAND-IN: the reserved base is 0076, W1; this file is re-based when it merges)
+Revises: 0076 (W1, donation intents and payment attempts)
 
 The pipeline is docs/agency-invoice-scan.md: in-app pre-checks, a pikepdf + qpdf structure and active-content check,
 an on-demand ClamAV scan with signatures under 24 h old, steps 2 and 3 in transient sandboxed systemd units. This
@@ -37,7 +37,7 @@ import pathlib
 from alembic import op
 
 revision = "0077"
-down_revision = "0074"
+down_revision = "0076"
 branch_labels = None
 depends_on = None
 

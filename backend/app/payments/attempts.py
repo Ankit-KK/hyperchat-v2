@@ -1,0 +1,172 @@
+"""W1 / migration 0076: one donation intent, tracked payment attempts (Stripe and shared-ledger register 2026-12-05).
+
+Every checkout creates a donation intent (public.donation_intents: the routing record, OD-S01-3 a) and its first
+attempt; an attempt is a donations row. The database allows at most one open and at most one paid attempt per intent
+(P-1). A donor who wants another way to pay calls POST /api/v1/public/donations/{order_id}/attempts:
+
+  open Razorpay attempt, gateway razorpay   the SAME order again (OD-S01-1: Razorpay retries reuse the order)
+  open Razorpay attempt, gateway stripe     409 switch_blocked: a Razorpay order cannot be proven closed (V-RZP)
+  open Stripe attempt                       provider-level finality first (P-1 amended), then a new attempt:
+      1. read the session with the read-only key (OD-S2); if it is open, expire it with the checkout key and read
+         it again;
+      2. it must be 'expired' with payment_status 'unpaid', and its PaymentIntent absent or 'canceled';
+      3. public.payment_attempt_mark_final also requires the SIGNED checkout.session.expired event of that session,
+         verified in PostgreSQL (a signed failure event alone is not enough, nor is the API's read alone);
+      until the signed event arrives the answer is 409 attempt_closing (try again shortly).
+  any attempt paid                          409 already_paid
+
+What is relied on, and its status: Stripe documents that an expired Checkout Session can no longer be completed
+(https://docs.stripe.com/api/checkout/sessions/expire) and that a canceled PaymentIntent cannot be confirmed. That an
+expired session's PaymentIntent is canceled, and the restricted-key scopes, are UNCONFIRMED until the sandbox (W3).
+
+Stripe eligibility (OD-F1, OD-G1) is configuration only: HYPERCHAT_STRIPE_CURRENCY_MINIMUMS lists the currencies Stripe
+takes and each one's minimum; nothing is built in, so Stripe takes nothing until it is set (and Stripe stays disabled
+until the commercial validation). The card-country risk signal (P-2) is stored on the attempt by
+AttemptStore.record_card_country (W2 reads it from Stripe): recorded only, never a hold or a refusal.
+"""
+
+import hashlib
+import hmac
+from decimal import Decimal
+
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from app.core.errors import ApiError
+from app.payments import rules
+from app.payments.stripe import StripeError
+
+OPEN_ATTEMPT_SQLSTATE = "HC075"  # donations_intent_guard: an earlier attempt is paid or may still be paid
+OPEN_ATTEMPT_INDEX = "donations_one_open_attempt_per_intent"
+ATTEMPT_FIELDS = ("donor_name", "amount", "currency", "message", "voice_message_url", "hypersound_url", "media_url",
+                  "media_type", "ai_kind", "ai_prompt", "ai_seconds")
+
+
+def attempt_open() -> ApiError:
+    return ApiError(409, "This payment is still open. Finish it, or wait a moment and try again.", "attempt_open")
+
+
+def ip_hash(pepper: str | None, client_ip: str | None) -> str | None:
+    """OD-S01-3 (a): HMAC-SHA256 of the client IP under the configured pepper; the IP itself is never stored."""
+    if not pepper or not client_ip:
+        return None
+    return hmac.new(pepper.encode(), client_ip.encode(), hashlib.sha256).hexdigest()
+
+
+def stripe_refusal(minimums: dict[str, Decimal], currency: str, amount: Decimal) -> ApiError | None:
+    """OD-F1 / OD-G1: Stripe takes a configured currency at or above its configured minimum, nothing else."""
+    minimum = minimums.get(currency)
+    if minimum is None:  # OD-F1: Settings refuses INR in HYPERCHAT_STRIPE_CURRENCY_MINIMUMS at startup
+        return ApiError(400, "This currency isn't available with this payment method.", "stripe_currency")
+    if amount < minimum:
+        return ApiError(400, f"The minimum for this payment method is {minimum} {currency}.", "stripe_below_minimum")
+    return None
+
+
+class AttemptStore:
+    """SQL of the attempt flow (runs as hyperchat_app)."""
+
+    def __init__(self, connection_factory) -> None:
+        self._conn = connection_factory
+
+    async def _rows(self, sql: str, params: tuple) -> list[dict]:
+        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(sql, params)
+            return await cur.fetchall()
+
+    async def source(self, order_id: str) -> dict | None:
+        """The attempt the donor holds (its fields are the next attempt's), with its intent and creator."""
+        rows = await self._rows(f"""
+            SELECT d.id::text AS id, d.intent_id::text AS intent_id, d.status_token_hash, s.streamer_slug,
+                   {', '.join('d.' + f for f in ATTEMPT_FIELDS if f != 'currency')}, d.currency::text AS currency
+            FROM public.donations d JOIN public.streamers s ON s.id = d.streamer_id WHERE d.order_id = %s
+        """, (order_id,))
+        return rows[0] if rows else None
+
+    async def attempts(self, intent_id: str) -> list[dict]:
+        """Every attempt of the intent, newest first."""
+        return await self._rows("""
+            SELECT d.order_id, d.payment_provider, d.payment_status, d.provider_order_id, d.payment_account AS account,
+                   d.amount, d.currency::text AS currency, d.attempt_finality IS NOT NULL AS final
+            FROM public.donations d WHERE d.intent_id = %s ORDER BY d.created_at DESC, d.id DESC
+        """, (intent_id,))
+
+    async def mark_final(self, order_id: str, attested: dict) -> str:
+        async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("SELECT public.payment_attempt_mark_final(%s, %s)", (order_id, Jsonb(attested)))
+            row = await cur.fetchone()
+        return row[0] if not isinstance(row, dict) else next(iter(row.values()))
+
+    async def confirm_refund(self, payment_id: str, *, reason: str, reference: str, actor_user_id: str) -> dict:
+        """OD-A3 (a): an admin confirms a queued refund (one append-only payment_refund_confirmations row, written only
+        by the definer, which re-checks the admin and that the payment is queued). result: confirmed, not_authorized,
+        bad_request, not_found, not_queued or bad_reference."""
+        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SELECT o_result AS result, o_confirmation_id::text AS confirmation_id, o_created_at "
+                              "AS confirmed_at FROM public.payment_refund_confirm(%s, %s, %s, %s)",
+                              (payment_id, reason, reference, actor_user_id))
+            return await cur.fetchone()
+
+    async def record_card_country(self, donation_id: str, country: str) -> bool:
+        """P-2: the card's issuing country on a Stripe attempt, once (the guard refuses a second value). A signal for
+        review only: nothing reads it to hold, refuse or exclude a payment."""
+        async with self._conn() as conn, conn.cursor() as cur:
+            await cur.execute("UPDATE public.donations SET card_country = %s WHERE id = %s AND card_country IS NULL "
+                              "AND payment_provider = 'stripe'", (country, donation_id))
+            return cur.rowcount == 1
+
+
+async def close_stripe_attempt(service, attempt: dict) -> None:
+    """Provider-level finality of an open Stripe attempt (P-1 amended), or ApiError. Never trusts the expire call."""
+    reader = service.stripe_reader
+    if reader is None or service.stripe is None:
+        raise ApiError(503, "This payment method can't be switched right now.", "stripe_not_configured")
+    sid = attempt["provider_order_id"]
+    try:
+        state = await reader.session_state(sid)
+        if state.status == "open":
+            try:
+                await service.stripe.expire_session(sid)
+            except StripeError as exc:
+                if exc.reason != "rejected":  # rejected: no longer open (completed or expired meanwhile)
+                    raise
+            state = await reader.session_state(sid)
+        if state.status != "expired" or state.payment_status != "unpaid":
+            raise attempt_open()
+        pi_status = await reader.payment_intent_status(state.payment_intent) if state.payment_intent else None
+    except StripeError:
+        raise ApiError(502, "Payment provider unavailable. Please try again.", "stripe_unavailable") from None
+    if pi_status not in (None, "canceled"):
+        raise attempt_open()
+    result = await service.attempts.mark_final(attempt["order_id"], {
+        "session_id": sid, "session_status": state.status, "payment_status": state.payment_status,
+        "payment_intent": state.payment_intent, "payment_intent_status": pi_status})
+    if result in ("no_signed_expiry", "not_failed"):  # Stripe's signed expiry has not arrived yet
+        raise ApiError(409, "Your previous payment is being closed. Please try again in a moment.", "attempt_closing")
+    if result not in ("final", "already_final"):
+        raise attempt_open()
+
+
+async def new_attempt(service, order_id: str, token: str | None, gateway: str, client_ip: str | None) -> dict:
+    """POST /api/v1/public/donations/{order_id}/attempts (status token required): see the module doc."""
+    await service._donation(order_id, token, client_ip)  # the same 404 as status for a wrong order or token
+    src = await service.attempts.source(order_id)
+    if src is None or src["intent_id"] is None:
+        raise ApiError(409, "This donation can't be paid another way. Please start a new one.", "no_intent")
+    attempts = await service.attempts.attempts(src["intent_id"])
+    if any(a["payment_status"] == "success" for a in attempts):
+        raise ApiError(409, "This donation is already paid.", "already_paid")
+    current = next((a for a in attempts if not a["final"]), None)  # at most one (the open-attempt index)
+    if current is not None and current["payment_provider"] == "razorpay":
+        if gateway != "razorpay":  # P-1: Razorpay to Stripe stays blocked until V-RZP
+            raise ApiError(409, "This payment can't be switched to another method.", "switch_blocked")
+        account = service.accounts.for_payments(current["account"])
+        if account is None:
+            raise ApiError(503, "Payments for this creator are on hold", "payments_on_hold")
+        return {"order_id": current["order_id"], "razorpay_order_id": current["provider_order_id"],
+                "razorpay_key_id": account.key_id, "amount": float(current["amount"]),
+                "amount_subunits": rules.subunits(current["amount"]), "currency": current["currency"],
+                "reused": True}  # OD-S01-1: the same order; the donor's status token is unchanged
+    if current is not None:
+        await close_stripe_attempt(service, current)
+    return await service.next_attempt(src, gateway, client_ip)

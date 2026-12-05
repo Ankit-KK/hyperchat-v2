@@ -27,3 +27,9 @@ class ConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     razorpay_payment_id: str = Field(max_length=64)
     razorpay_signature: str = Field(max_length=128)
+
+
+class AttemptRequest(BaseModel):
+    """Migration 0076: another way to pay the same donation (a new attempt of its intent)."""
+    model_config = ConfigDict(extra="forbid")
+    gateway: Literal["razorpay", "stripe"]
