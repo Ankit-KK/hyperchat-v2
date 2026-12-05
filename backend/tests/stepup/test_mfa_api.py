@@ -36,7 +36,7 @@ from tests.integration import (
 from tests.stepup.authenticator import SoftAuthenticator
 
 pytestmark = requires_db
-RP = "hyperchat.space"
+RP = "hyperchat.test"  # the RP of tests.integration.FRONT
 MFA = "/api/v1/auth/mfa"
 KEYS = "/api/v1/admin/partner-keys"
 

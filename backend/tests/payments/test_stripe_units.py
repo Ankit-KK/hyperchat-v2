@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from app.core.config import Settings
 from app.payments import service, stripe
 from app.public import pricing
+from tests.integration import FRONT, assert_test_redirect
 
 LABEL = {"development": "DEV", "test": "DEV", "production": "PRODUCTION"}
 VERSIONS = Path(__file__).resolve().parents[3] / "database" / "migrations" / "versions"
@@ -118,8 +119,60 @@ def test_create_session_sends_a_card_only_bound_session_with_an_idempotency_key(
     assert "TESTONLY" not in repr(client)
 
 
+@pytest.mark.parametrize("currency", ["USD", "EUR", "GBP", "INR"])
+def test_every_session_turns_adaptive_pricing_and_link_off_whatever_the_currency(currency):
+    """W3 F-1/F-7/F-8: no Stripe-converted presentment (the donation's own currency is charged and disputed), and no
+    Link-funded Bank/Klarna on a card-only session. Exactly one payment method type: card (its wallets included)."""
+    client, seen = _client(_session)
+    s = asyncio.run(client.create_session(order_id="ab_rp_1800000000000_abcdefgh", amount=500, currency=currency,
+                                          description="d", success_url="https://h/x", cancel_url="https://h/y"))
+    assert s.currency == currency
+    form = parse_qs(seen[0].content.decode())
+    assert form["adaptive_pricing[enabled]"] == ["false"]
+    assert form["wallet_options[link][display]"] == ["never"]
+    assert [k for k in form if k.startswith("payment_method_types")] == ["payment_method_types[0]"]
+    assert form["line_items[0][price_data][currency]"] == [currency.lower()]
+
+
+@pytest.mark.parametrize("ap", [None, {"enabled": False}, {"enabled": False, "a_future_field": 1}])
+def test_a_session_that_reports_adaptive_pricing_off_or_not_at_all_is_accepted(ap):
+    client, _ = _client(lambda r: _session(r, **({} if ap is None else {"adaptive_pricing": ap})))
+    assert _create(client).amount_total == 12345
+
+
+@pytest.mark.parametrize("url", [f"{FRONT}/x?order_id=1&payment=stripe", "http://127.0.0.1:3000/x",
+                                 "http://localhost:3000/x", "https://app.hyperchat.test/x"])
+def test_the_redirect_guard_accepts_reserved_and_loopback_hosts(url):
+    assert_test_redirect(url)
+
+
+@pytest.mark.parametrize("url", ["https://hyperchat.space/x?order_id=1&payment=stripe", "https://www.hyperchat.space/x",
+                                 "https://HyperChat.Space/x", "https://dashboard.hyperchat.space/x",
+                                 "https://app.quicktestspace.site/x", "https://hyperchat.test.evil.example.com/x",
+                                 "https://u@hyperchat.space/x", "/relative", ""])
+def test_the_redirect_guard_refuses_any_real_host(url):
+    """W3 F-6: sandbox checkouts redirected the donor's browser to the production site; that must fail a test."""
+    with pytest.raises(AssertionError):
+        assert_test_redirect(url)
+
+
+def test_the_test_frontends_are_reserved_hosts():
+    """The frontend_url the DB tests (conftest's env: FRONT) and the payments API tests run the app with."""
+    from tests.payments.test_payments_api import FRONT as PAYMENTS_FRONT
+    for front in (FRONT, PAYMENTS_FRONT):
+        assert_test_redirect(front)
+
+
+def test_india_stays_razorpay_only():
+    """The Stripe session changes leave routing alone: India (and an unknown country) never sees Stripe."""
+    assert stripe.gateways("IN") == stripe.gateways(None) == ("razorpay",)
+    assert stripe.gateways("IN", "stripe") == ("razorpay",)
+
+
 @pytest.mark.parametrize("over", [{"amount_total": 12346}, {"currency": "eur"}, {"client_reference_id": "other"},
-                                  {"id": "pi_x"}, {"url": "http://insecure"}, {"amount_total": 12345.0}])
+                                  {"id": "pi_x"}, {"url": "http://insecure"}, {"amount_total": 12345.0},
+                                  {"adaptive_pricing": {"enabled": True}}, {"adaptive_pricing": {}},
+                                  {"adaptive_pricing": True}, {"adaptive_pricing": "on"}])
 def test_a_session_other_than_the_one_requested_is_refused(over):
     client, _ = _client(lambda r: _session(r, **over))
     with pytest.raises(stripe.StripeError) as caught:

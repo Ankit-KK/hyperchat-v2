@@ -33,8 +33,18 @@ TARGET = os.environ.get("HYPERCHAT_TEST_AUTH_DB", "")
 PG_HOST = os.environ.get("HYPERCHAT_TEST_PG_HOST", "/var/run/postgresql")
 requires_db = pytest.mark.skipif(not TARGET, reason="HYPERCHAT_TEST_AUTH_DB not set")
 
-FRONT = "https://hyperchat.space"
+# A reserved name (RFC 6761 .test), never the real site: checkout success/cancel URLs are built from it, and a
+# sandbox payment sent the donor's browser to the production frontend while this was https://hyperchat.space (W3 F-6).
+FRONT = "https://hyperchat.test"
 ORIGIN = {"origin": FRONT}
+TEST_HOSTS = ("localhost", "127.0.0.1", "::1")
+TEST_SUFFIXES = (".test", ".invalid", ".example", ".localhost")  # RFC 2606 / 6761
+
+
+def assert_test_redirect(url: str) -> None:
+    """A redirect URL built under test must name a reserved or loopback host, never a real HyperChat (or any) site."""
+    host = (urlparse(url).hostname or "").lower()
+    assert host in TEST_HOSTS or host.endswith(TEST_SUFFIXES), f"a test redirect points at a real host: {host!r}"
 DOMAIN = "@authtest.invalid"
 SLUG_PREFIX = "authtest-"
 PASSWORD = "Correct-Horse-9"

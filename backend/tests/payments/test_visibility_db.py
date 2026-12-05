@@ -16,6 +16,7 @@ import pytest
 from app.cli import payment_integrity_report
 from app.core.config import Settings
 from tests.integration import (
+    FRONT,
     db,
     fixture_db,
     login,
@@ -158,7 +159,7 @@ def test_the_moderation_result_carries_the_same_fields(app):
     _settle(did)
     browser = new_browser(app)
     resp = login(browser, "owner" + DOMAIN)
-    headers = {"origin": "https://hyperchat.space", "x-csrf-token": resp.json()["csrf_token"]}
+    headers = {"origin": FRONT, "x-csrf-token": resp.json()["csrf_token"]}
     r = browser.post(f"{S}/authtest-vis-mod/donations/{did}/moderation", json={"action": "reject"}, headers=headers)
     assert r.status_code == 200, r.text
     assert _creator_fields(r.json()["donation"]) == (25.0, 75.0, "reversed")
