@@ -106,7 +106,8 @@ class InMemoryObjectStore:
         check_soundboard_key(key)
         self._maybe_fail("head")
         obj = self.objects.get(key)
-        return ObjectHead(len(obj.data), obj.content_type) if obj else None
+        return ObjectHead(len(obj.data), obj.content_type,
+                          modified=datetime.fromtimestamp(obj.modified, UTC)) if obj else None
 
     async def head_upload(self, key: str) -> ObjectHead | None:
         check_upload_key(key)

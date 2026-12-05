@@ -22,6 +22,9 @@ SLOT_COOLDOWN = timedelta(hours=24)
 UPLOAD_RATE = ("soundboard:upload", 30, 600)  # presigned URLs per user per 10 minutes
 # NV-7: confirmations per user per 10 minutes. A ticket's PUT URL can be replayed and its key confirmed again (each
 # time sealing a new copy), so the ticket rate alone no longer bounds objects and slots; this restores that bound.
+# An upload is confirmed right after it is made (the ticket's PUT lives 300 s). An older object under the prefix is a
+# leftover, possibly of a previous holder of the slug, and is never accepted as a new upload.
+CONFIRM_MAX_AGE = timedelta(hours=1)
 CONFIRM_RATE = ("soundboard:confirm", 30, 600)
 MAX_CHANGES = 100  # entries per list in one PATCH
 
