@@ -21,7 +21,7 @@ import pytest
 from app.cli import connection_factory
 from app.core.config import Settings
 from app.payments.service import GATEWAY_UNAVAILABLE
-from app.payments.stripe import Session, StaticCountry
+from app.payments.stripe import CloudflareCountry, Session, StaticCountry
 from app.soundboard.library import HypersoundLibrary
 from app.storage.memory import InMemoryObjectStore
 from tests.integration import (
@@ -167,6 +167,20 @@ def test_stripe_checkout_from_india_or_an_unknown_country_is_refused_before_anyt
     stripe.app_state.payments.countries = StaticCountry(country)
     r = stripe.post(f"{P}/authtest-st-route/donations", json={"name": "Ravi", "amount": 100, "gateway": "stripe"},
                     headers={**ORIGIN, "cf-ipcountry": "US", "x-country": "US"})  # request values are never read
+    assert (r.status_code, r.json()) == (403, {"error": GATEWAY_UNAVAILABLE})
+    assert stripe.fake_stripe.sessions == []
+    with db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s", (sid,)).fetchone() == (0,)
+
+
+def test_a_spoofed_cloudflare_country_never_opens_stripe(stripe):
+    """Register P-3 (W2): with the Cloudflare provider wired, a client's own CF-IPCountry still counts for nothing
+    (the test client is not nginx's socket, and the trust gate is off)."""
+    sid = make_streamer("authtest-st-cf")
+    stripe.app_state.payments.countries = CloudflareCountry()
+    r = stripe.post(f"{P}/authtest-st-cf/donations", json={"name": "Ravi", "amount": 100, "gateway": "stripe"},
+                    headers={**ORIGIN, "cf-ipcountry": "US", "cf-connecting-ip": "203.0.113.9",
+                             "x-forwarded-for": "162.158.1.2"})
     assert (r.status_code, r.json()) == (403, {"error": GATEWAY_UNAVAILABLE})
     assert stripe.fake_stripe.sessions == []
     with db() as conn:

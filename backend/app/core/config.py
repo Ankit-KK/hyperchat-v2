@@ -272,6 +272,10 @@ class Settings(BaseSettings):
     # The trusted donor country until a geo-IP vendor is chosen: one fixed ISO 3166 alpha-2 code for every request,
     # for DEV testing only (refused in production). Unset = unknown = Stripe is never offered. Never a request value.
     payment_static_country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    # Register P-3 (W2): trust Cloudflare's CF-IPCountry and CF-Connecting-IP for requests whose nginx hop is a
+    # Cloudflare edge (app.core.proxy). OFF by default; turn on only after every V-CF step passes and the owner's go
+    # (docs/operations/cloudflare-country-validation.md). Off: country unknown, client address as today.
+    cloudflare_trust_enabled: bool = False
 
     @model_validator(mode="after")
     def _refuse_stripe_keys_of_the_wrong_mode(self) -> "Settings":
@@ -285,6 +289,9 @@ class Settings(BaseSettings):
                              "secret or restricted key here")
         if self.payment_static_country and self.app_env == "production":
             raise ValueError("Refusing to start: HYPERCHAT_PAYMENT_STATIC_COUNTRY is for DEV and test only")
+        if self.payment_static_country and self.cloudflare_trust_enabled:
+            raise ValueError("Refusing to start: set HYPERCHAT_PAYMENT_STATIC_COUNTRY or "
+                             "HYPERCHAT_CLOUDFLARE_TRUST_ENABLED, not both")
         return self
 
     # ── Didit identity verification (KYC PR3, app.kyc). Creator OWNERS verify their identity; starting one is

@@ -38,7 +38,7 @@ from app.payments.accounts import AccountHealth, PaymentAccounts
 from app.payments.razorpay import RazorpayClient
 from app.payments.repository import PaymentRepository
 from app.payments.service import PaymentService
-from app.payments.stripe import StaticCountry, StripeClient
+from app.payments.stripe import CloudflareCountry, StaticCountry, StripeClient
 from app.payments.switch import PreconditionError, require_hardening
 from app.bots.clients import TelegramClient
 from app.bots.discord import DiscordBot
@@ -170,7 +170,9 @@ async def lifespan(app: FastAPI):
             # migration 0058: Stripe Checkout (off without a key) and the trusted-country stub (unset: unknown)
             stripe=StripeClient(settings.stripe_secret_key.get_secret_value())
             if settings.stripe_secret_key and settings.stripe_secret_key.get_secret_value() else None,
-            countries=StaticCountry(settings.payment_static_country), frontend_url=settings.frontend_url)
+            # register P-3 (W2): Cloudflare's country only behind its trust gate (off by default)
+            countries=CloudflareCountry() if settings.cloudflare_trust_enabled
+            else StaticCountry(settings.payment_static_country), frontend_url=settings.frontend_url)
         # Phase 9: channel authorization and client config; events are published by the worker.
         app.state.realtime = RealtimeService(
             enabled=settings.realtime_enabled, apps=PusherApps.from_settings(settings), repo=RealtimeRepository(conn),
@@ -336,7 +338,8 @@ def create_app() -> FastAPI:
                        admin_origins=settings.admin_tier, public_origins=settings.donor_tier | settings.overlay_tier,
                        agency_origins=settings.agency_tier)
     # Outside even CORS: the client address (and scheme) of a request that came through nginx's Unix socket (NV5-2).
-    app.add_middleware(UnixSocketProxyHeaders)
+    # Register P-3 (W2): Cloudflare's viewer address and country only with the trust gate on (default off).
+    app.add_middleware(UnixSocketProxyHeaders, cloudflare=settings.cloudflare_trust_enabled)
     return app
 
 
