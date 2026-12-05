@@ -3,7 +3,8 @@
 Legacy order: the hypersound, else the voice message, else the generated TTS. The chosen URL is served (302 or
 JSON, signed by the claim) only when it is EXACTLY an object of this environment's bucket under a known key pattern:
 
-  hypersound  <base>/hypersounds/<one path segment>.mp3                (the platform library)
+  hypersound  <base>/hypersounds/<one path segment>.mp3                (the platform library), or
+              <base>/soundboards/<this creator's slug>/<uuid>.mp3       (this creator's soundboard audio)
   voice       <base>/voice-messages/<this creator's slug>_<ms>_<hex>.webm   (Phase 6 upload of this creator)
   tts         <base>/tts-audio/<this creator's id>/<this donation's id>[-<keyed tag>].mp3 (Phase 8), or
               <base>/system/silence.mp3
@@ -14,11 +15,14 @@ redirect (get-current-audio redirected to whatever URL was stored).
 
 A hidden message (message_visible = false) is never spoken: generated TTS is replaced by the silence object.
 Voice messages and hypersounds are the donor's own audio and play as they are.
+
+Ownership of soundboard and voice objects is the creator's CURRENT slug in the key. No application path renames a slug,
+but the schema does not forbid it: after a rename those older objects are no longer served (docs/obs-audio.md).
 """
 
 import re
 
-from app.storage.r2 import SILENCE_KEY
+from app.storage.r2 import SILENCE_KEY, SOUNDBOARD_KEY
 
 # The silent file the player and a silent alert get: served by this API (app.routers.obs), so it never expires.
 SILENCE_PATH = "/obs/silence.mp3"
@@ -38,7 +42,8 @@ def _valid(kind: str, key: str | None, d: dict, slug: str) -> bool:
     if key is None:
         return False
     if kind == "hypersound":
-        return bool(_HYPERSOUND.fullmatch(key))
+        own = SOUNDBOARD_KEY.fullmatch(key)
+        return bool(_HYPERSOUND.fullmatch(key) or (own and own["slug"] == slug and own["ext"] == "mp3"))
     if kind == "voice":
         return bool(_SLUG.fullmatch(slug)) and bool(
             re.fullmatch(rf"voice-messages/{re.escape(slug)}_[0-9]{{13}}_[0-9a-f]{{32}}\.webm", key))

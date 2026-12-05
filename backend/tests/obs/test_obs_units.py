@@ -28,6 +28,8 @@ VOICE = f"{BASE}/voice-messages/{SLUG}_1800000000000_{'a' * 32}.webm"
 TTS = f"{BASE}/tts-audio/{SID}/{DID}.mp3"  # audio generated before the keyed tag (still plays)
 TTS_KEYED = f"{BASE}/tts-audio/{SID}/{DID}-{'c' * 32}.mp3"
 SILENCE = f"{BASE}/system/silence.mp3"
+SOUND_ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
+OWN_SOUND = f"{BASE}/soundboards/{SLUG}/{SOUND_ID}.mp3"  # the creator's own soundboard audio
 TOKEN_HASH = "ab" * 32  # one active OBS token of the creator (NV-4 per-token channels)
 SESSION_ID = "11111111-1111-4111-8111-111111111111"  # one session with dashboard access (NV-4b)
 
@@ -51,6 +53,7 @@ SERVABLE = [
     ({"hypersound_url": f"{BASE}/hypersounds/x.mp3", "voice_message_url": VOICE, "tts_audio_url": TTS},
      ("hypersound", f"{BASE}/hypersounds/x.mp3")),                         # legacy order: hypersound first
     ({"voice_message_url": VOICE, "tts_audio_url": TTS}, ("voice", VOICE)),  # then voice
+    ({"hypersound_url": OWN_SOUND}, ("hypersound", OWN_SOUND)),
 ]
 
 
@@ -79,6 +82,21 @@ def test_servable(cols, expected):
     {"hypersound_url": f"{BASE}/hypersounds/%2e%2e.mp3"}, {"hypersound_url": f"{BASE}/hypersounds/a%5cb.mp3"},
     {"hypersound_url": f"{BASE}/hypersounds/x.wav"}, {"hypersound_url": f"{BASE}\\hypersounds\\x.mp3"},
     {"hypersound_url": "javascript:alert(1)"}, {},
+    # soundboard audio: this creator's exact slug, the server's key shape, MP3 only
+    {"hypersound_url": f"{BASE}/soundboards/other/{SOUND_ID}.mp3"},
+    {"hypersound_url": f"{BASE}/soundboards/{SLUG}x/{SOUND_ID}.mp3"},
+    {"hypersound_url": f"{BASE}/soundboards/{SLUG[:-1]}/{SOUND_ID}.mp3"},
+    {"hypersound_url": f"{BASE}/soundboards/{SLUG.upper()}/{SOUND_ID}.mp3"},
+    {"hypersound_url": f"{BASE}/soundboards/{SLUG}/{SOUND_ID}.png"},
+    {"hypersound_url": f"{BASE}/soundboards/{SLUG}/{SOUND_ID}.MP3"},
+    {"hypersound_url": f"{BASE}/soundboards/{SLUG}/{SOUND_ID.upper()}.mp3"},
+    {"hypersound_url": f"{BASE}/soundboards/{SLUG}/name.mp3"},
+    {"hypersound_url": f"{BASE}/soundboards/{SLUG}/a/{SOUND_ID}.mp3"},
+    {"hypersound_url": f"{BASE}/soundboards/{SLUG}/../other/{SOUND_ID}.mp3"},
+    {"hypersound_url": f"{BASE}/soundboards/{SLUG}%2F{SOUND_ID}.mp3"},
+    {"hypersound_url": f"{OWN_SOUND}?x=1"}, {"hypersound_url": f"{OWN_SOUND}%0a"},
+    {"hypersound_url": f"https://elsewhere.example.test/soundboards/{SLUG}/{SOUND_ID}.mp3"},
+    {"voice_message_url": OWN_SOUND}, {"tts_audio_url": OWN_SOUND},
 ])
 def test_never_served(cols):
     assert choose(row(**cols), BASE, SLUG) is None

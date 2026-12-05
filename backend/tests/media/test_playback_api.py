@@ -251,6 +251,20 @@ def test_donation_media_is_signed_only_for_that_creators_paid_donation(media):
     no_signature_in_logs(media)
 
 
+def test_donation_media_signs_the_creators_own_soundboard_audio_and_no_one_elses(media):
+    slug, other = "authtest-media-sbd", "authtest-media-sbd2"
+    sid, h = creator(media, slug)
+    make_streamer(other)
+    did = make_donation(sid, 100, moderation="approved", message=None)
+    name = "0f8fad5b-d9cb-469f-a165-70867728950e.mp3"
+    for owner, signed in ((slug, True), (other, False)):
+        with db() as conn:
+            conn.execute("UPDATE public.donations SET hypersound_url = %s WHERE id = %s",
+                         (f"{BASE}/soundboards/{owner}/{name}", did))
+        url = media.post(f"{S}/{slug}/donations/{did}/media", headers=h).json()["hypersound_url"]
+        assert (url is not None and SIGNATURE in url) if signed else url is None
+
+
 # ── OBS ─────────────────────────────────────────────────────────────────────
 def claim(app, token):
     return app.post("/api/v1/obs/audio/claim", headers={"x-obs-token": token})
