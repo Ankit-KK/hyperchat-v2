@@ -858,10 +858,16 @@ def test_the_shadow_comparison_reads_the_ledger_net_of_reversals_as_the_read_onl
                             "net_amount_inr": "59.33", "platform_fee": "11", "status": "pending",
                             "refunded_amount": "0.00"}],
           "payouts": [], "payout_payments": [], "payout_deductions": [], "currency_rates": []}
+    inputs = shadow.parse_owner_inputs({
+        "format": shadow.INPUTS_FORMAT, "l_fee_2": {"creators": []},
+        "l_acct_1": {"accounts": [{"label": "A", "key_id": "rzp_live_TESTaaaaaa", "live": True,
+                                   "v2_account": "primary"}]}})
     with db("hyperchat_readonly") as conn:
-        report = shadow.run(conn, v1, {"A": "primary"})
+        report = shadow.run(conn, v1, inputs)
+        (v2,) = [r for r in conn.execute(shadow.V2_ROWS).fetchall() if r[0] == pid]
+    assert v2[-2:] == (1100, 0)  # the OD-L1 snapshot the L-FX-1 reconciliation recomputes from
     (period,) = [p for p in report["periods"] if p["creator"] == slug and p["period"] == "unpaid"]
     (row,) = period["donations"]
     assert (period["class"], row["donation"], row["v2"]) == (
         "exact_match", did, {"gross": 6666, "gross_inr": 6666, "creator": 5933, "creator_inr": 5933})
-    assert len(report["digest"]) == 64
+    assert len(report["digest"]) == 64 and slug not in {b["creator"] for b in report["blocked"]}
