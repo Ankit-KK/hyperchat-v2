@@ -50,7 +50,7 @@ The run is refused when:
 - no account is live;
 - a V1 transaction names an account that is not listed or not live;
 - a custom-rate creator has no decision;
-- a decision names a slug that `creators.csv` lacks.
+- a decision names a creator that is not at 0 % or 10 % in the export (a typo can never exclude an 11 % creator).
 
 No decision ever excuses a difference. Both values are still owed by the owner (register §0.4).
 

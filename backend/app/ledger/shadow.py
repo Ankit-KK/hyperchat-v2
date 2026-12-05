@@ -43,7 +43,7 @@ The owner's inputs, FILE, are one JSON object; the run is refused while it, or a
   l_fee_2   one entry per creator at a 0 % or 10 % platform fee (on the creator or on any transaction): keep (compared
             at its V1 rate), 11 (compared; V2's default 11 % then has to agree with V1's figures) or exclude (not
             compared: a test profile; its periods are "excluded"). A custom-rate creator with no entry, or an entry for
-            a slug creators.csv lacks, refuses the run. No decision ever excuses a difference.
+            a creator not at 0 % or 10 % in the export, refuses the run. No decision ever excuses a difference.
 """
 
 import argparse
@@ -306,8 +306,6 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], inputs: dict) -> dic
         raise InputError(f"V1 transactions name account(s) that are not live in the owner's list: {', '.join(unknown)} "
                          "(L-ACCT-1)")
     creators = {c["id"]: c["slug"].strip() for c in v1["creators"]}
-    if stray := sorted(fees.keys() - set(creators.values())):
-        raise InputError(f"L-FEE-2 names creator(s) creators.csv lacks: {', '.join(stray)}")
     payouts = {p["id"]: p for p in v1["payouts"]}
     payout_of = {}
     for link in v1["payout_payments"]:
@@ -334,6 +332,8 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], inputs: dict) -> dic
                if _decimal(t["platform_fee"], f"transactions id {t['id']} platform_fee") in CUSTOM_FEES}
     if undecided := sorted(custom - fees.keys()):
         raise InputError(f"custom-rate creator(s) with no L-FEE-2 decision: {', '.join(undecided)}")
+    if stray := sorted(fees.keys() - custom):  # a typo must never exclude an 11 % creator from the comparison
+        raise InputError(f"L-FEE-2 names creator(s) not at a 0 % or 10 % fee in the export: {', '.join(stray)}")
 
     periods: dict[tuple[str, str], dict] = {}
 

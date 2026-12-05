@@ -197,9 +197,11 @@ def test_an_excluded_creator_is_reported_excluded_and_never_counts_as_a_comparis
     assert not only_excluded["ok"]  # nothing compared proves nothing
 
 
-def test_an_l_fee_2_entry_for_an_unknown_creator_refuses():
-    with pytest.raises(shadow.InputError, match="L-FEE-2 names creator.s. creators.csv lacks: ghost"):
-        shadow.compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], _owner(ghost="keep"))
+@pytest.mark.parametrize("slug", ["ghost", "alpha"], ids=["unknown", "at-11-percent"])
+def test_an_l_fee_2_entry_for_a_creator_not_at_a_custom_rate_refuses(slug):
+    """A typo (or an 11 % creator) in L-FEE-2 must never exclude a creator from the comparison."""
+    with pytest.raises(shadow.InputError, match=f"not at a 0 % or 10 % fee in the export: {slug}"):
+        shadow.compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], _owner(**{slug: "exclude"}))
 
 
 def test_a_v1_account_not_live_in_the_owners_list_refuses_the_run():
