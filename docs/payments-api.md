@@ -74,7 +74,7 @@ Checks, in order:
 6. **Minimum**: the one the pricing page shows (`GET …/{slug}/pricing`) for the donation's kind (text, voice, hypersound, media, AI sound effect, AI music), in the donor's currency. The text floor is ₹40 (D3); the AI floors are ₹50 (sound effect) and ₹150 (music), raised by the creator's own minimum.
 7. **Message**: sanitised like the name, cut to 500 characters. Its length must fit the creator's `message_char_tiers` tier for the amount in INR. **Only a text donation carries one** (owner 2026-11-28, migration 0046): with a voice message, media or a HyperSound a message is 400 `Only a text donation carries a message`; one that sanitises to nothing is no message (stored NULL). The database's `donations_attachment_without_message` CHECK refuses such a row too.
 8. **Attachment URLs**:
-   - **Voice and media**: exactly a URL issued by `docs/uploads-api.md` for **this creator** in this environment's bucket (`<public base>/voice-messages/<slug>_…webm`, `<public base>/donation-media/<slug>_….<ext>`).
+   - **Voice and media**: uploaded less than 23 hours ago (`voice_expired` / `media_expired`, checked again just before the donation is written), and exactly a URL issued by `docs/uploads-api.md` for **this creator** in this environment's bucket (`<public base>/voice-messages/<slug>_…webm`, `<public base>/donation-media/<slug>_….<ext>`).
      - Anything else is refused: other host, other creator, query, fragment, encoded or relative paths.
      - The object must exist (an R2 HEAD, metadata only).
      - **Voice** duration (stored at upload) must fit the voice tier for the amount.

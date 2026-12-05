@@ -9,6 +9,7 @@ real concurrency (webhook vs confirm, duplicate deliveries) and log safety."""
 import asyncio
 import hashlib
 import secrets
+import time
 
 import httpx
 import psycopg
@@ -843,10 +844,10 @@ def test_status_tokens_on_real_rows(client):
 
 def upload(client, slug: str, kind: str) -> str:
     if kind == "voice":
-        key = f"voice-messages/{slug}_1800000000000_{HEX}.webm"
+        key = f"voice-messages/{slug}_{int(time.time() * 1000)}_{HEX}.webm"
         client.store.objects[key] = StoredObject(b"v", "audio/webm", "", {"duration-ms": "5000"})
     else:
-        key = f"donation-media/{slug}_1800000000000_{HEX}.png"
+        key = f"donation-media/{slug}_{int(time.time() * 1000)}_{HEX}.png"
         client.store.objects[key] = StoredObject(b"m", "image/png", "", {})
     return client.store.public_url(key)
 
@@ -942,12 +943,12 @@ def test_a_banned_names_hypersound_does_not_play_until_a_moderator_approves_it(c
     out = _completed(client, slug, "authtest-ban-hs", amount=200,
                      hypersound_url=client.store.public_url("hypersounds/Horn.mp3"))
     base = client.store.public_url("").rstrip("/")
-    assert run(AudioQueue(factory()).claim(sid, slug, base)).item is None  # nothing to play
+    assert run(AudioQueue(factory()).claim(sid, slug, base, client.store)).item is None  # nothing to play
     with fixture_db() as conn:  # a moderator approves it (owner fixture; the audit path is tested in dashboard tests)
         conn.execute("UPDATE public.donations d SET moderation_status = 'approved', approved_at = now(), "
                      "approved_by_label = 'Dashboard', audio_scheduled_at = now() - interval '1 second' "
                      "WHERE d.order_id = %s", (out["order_id"],))
-    assert run(AudioQueue(factory()).claim(sid, slug, base)).item is not None
+    assert run(AudioQueue(factory()).claim(sid, slug, base, client.store)).item is not None
 
 
 def test_a_lifted_ban_or_another_creators_ban_does_not_hold(client):

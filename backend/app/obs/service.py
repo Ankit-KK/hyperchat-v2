@@ -11,6 +11,7 @@ import uuid
 
 from app.authz.dependencies import StreamerAccess
 from app.core.errors import ApiError
+from app.obs.media import SILENCE_PATH
 from app.dashboard.moderation import actor_label
 from app.obs.queue import AudioQueue, ClaimResult, NotReplayable, ReplayRateLimited
 from app.obs.tokens import TokenRepository, obs_urls
@@ -22,7 +23,7 @@ from app.realtime.pusher import PusherApps
 from app.security.crypto import sha256_hex
 from app.security.dependencies import ObsCaller
 from app.security.obs_token import obs_channel_allowed
-from app.storage.r2 import SILENCE_KEY
+from app.storage.r2 import StorageError
 
 log = logging.getLogger("hyperchat.obs")
 RATE_CLAIM = ("obs:claim", 120, 60)
@@ -45,9 +46,10 @@ def _token_view(row: dict) -> dict:
 
 class ObsService:
     def __init__(self, *, tokens: TokenRepository, queue: AudioQueue, realtime: RealtimeRepository, apps: PusherApps,
-                 realtime_enabled: bool, public_base: str | None, limiter) -> None:
+                 realtime_enabled: bool, public_base: str | None, limiter, store=None) -> None:
         self.tokens, self.queue, self.realtime, self.apps = tokens, queue, realtime, apps
         self.realtime_enabled, self.public_base, self.limiter = realtime_enabled, public_base, limiter
+        self.store = store
 
     async def _limit(self, key: str, rate: tuple[str, int, int]) -> None:
         bucket, limit, window = rate
@@ -112,7 +114,7 @@ class ObsService:
                         "audio_channel": channels["audio"], "channels": channels}
         return {"streamer": {"slug": caller.info.streamer_slug, "name": caller.info.streamer_name},
                 "realtime": realtime, "claim_endpoint": "/api/v1/obs/audio/claim", "poll_seconds": POLL_SECONDS,
-                "silence_url": f"{self.public_base}/{SILENCE_KEY}" if self.public_base else None}
+                "silence_url": SILENCE_PATH}
 
     # ── OBS: overlay settings and leaderboard (initial state of the private settings / leaderboard channels) ──
     async def _overlay_streamer(self, caller: ObsCaller, obs_tokens, channel: str) -> dict:
@@ -140,7 +142,14 @@ class ObsService:
 
     async def claim(self, caller: ObsCaller) -> ClaimResult:
         await self._limit(self._token_key(caller), RATE_CLAIM)
-        result = await self.queue.claim(caller.info.streamer_id, caller.info.streamer_slug, self.public_base)
+        if self.store is None or not self.store.can_sign:  # before the claim: nothing is consumed
+            raise ApiError(503, "Media playback is not available", "media_signing_unavailable")
+        try:
+            result = await self.queue.claim(caller.info.streamer_id, caller.info.streamer_slug, self.public_base,
+                                            self.store)
+        except StorageError as exc:  # the claim rolled back
+            log.warning("media signing failed", extra={"reason": str(exc)})
+            raise ApiError(503, "Media playback is not available", "media_signing_unavailable") from None
         if result.item is not None or result.skipped:
             log.info("obs audio claimed", extra={
                 "streamer_id": caller.info.streamer_id, "skipped_unservable": result.skipped,

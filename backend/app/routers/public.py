@@ -5,12 +5,14 @@ Anonymous donor-page data only: profile, pricing, soundboard, goal (also the tok
 OBS overlay settings and the leaderboard are OBS-token data (/api/v1/obs/overlay-config, /api/v1/obs/leaderboard);
 full creator settings are session-protected dashboard data.
 
-No authentication, no cookies, GET only. Each route declares its response model (fixed field set) and a
+No authentication, no cookies; GET only except POST /{slug}/sounds/play (one short-lived preview URL, no-store,
+limited in app.soundboard.playback). Each route declares its response model (fixed field set) and a
 Cache-Control header. Per-IP rate limiting is done by Nginx (deploy/nginx/snippets/hyperchat-public-*).
 """
 
 from fastapi import APIRouter, Query, Request, Response
 
+from app.auth.dependencies import client_ip
 from app.core.errors import ApiError
 from app.public.models import (
     Goal,
@@ -24,6 +26,8 @@ from app.public.models import (
     Soundboard,
 )
 from app.public.service import PublicService
+from app.security.audit import security_event
+from app.soundboard.models import PlayRequest, PlayUrl
 
 streamers_router = APIRouter(prefix="/api/v1/public/streamers", tags=["public"])
 metrics_router = APIRouter(prefix="/api/v1/metrics", tags=["public"])
@@ -105,3 +109,18 @@ async def public_config(request: Request, response: Response) -> PublicConfig:
     return PublicConfig(contact=PublicContact(
         name=s.public_contact_name or None, email=s.public_contact_email or None,
         phones=[p for p in s.public_contact_phones.split(",") if p], discord_url=s.public_discord_url or None))
+
+
+@streamers_router.post("/{slug}/sounds/play", response_model=PlayUrl)
+async def play_sound(slug: str, body: PlayRequest, request: Request, response: Response) -> PlayUrl:
+    """Anonymous preview. The Origin check only keeps other websites' pages out; it authenticates nobody."""
+    playback = getattr(request.app.state, "playback", None)
+    if playback is None:
+        raise ApiError(503, "Service unavailable", "media_not_configured")
+    origin = request.headers.get("origin")
+    if not origin or origin not in request.app.state.settings.donor_tier:
+        security_event("media_access_rejected", reason="bad_origin", client_ip=client_ip(request))
+        raise ApiError(403, "Request origin not allowed", "bad_origin")
+    result = await playback.public_preview(slug, body.sound_url, client_ip(request))
+    response.headers["Cache-Control"] = "no-store"
+    return PlayUrl(**result)

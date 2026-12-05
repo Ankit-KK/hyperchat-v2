@@ -104,6 +104,7 @@ migrated creators take donations (deactivated owners' creators included), so not
      - **Isolation audit:** `check_isolation.sh dev` fails until R2 is applied again.
    - Any legacy write after this point invalidates the snapshot.
 3. **ETL into production.**
+   - **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run, and keep it set until the data is loaded and any media copy is finished and checked: the cleanup deletes objects that no row names (`docs/uploads-api.md`).
    - Production must be a database migrated to head (0039 or later) with nothing else in it. The load refuses
      anything else and changes nothing.
    - Production today is an idle stack at 0009 whose API is running, so its tables may already hold rows (rate

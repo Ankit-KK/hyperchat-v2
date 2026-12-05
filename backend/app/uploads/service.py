@@ -56,8 +56,41 @@ RATE_RULES = {  # per client IP (legacy limits)
 }
 
 
+HOUR, DAY = 3600, 86400  # no window above a day: the daily cleanup deletes older rate_limits rows
+
+
+@dataclass(frozen=True)
+class UploadLimits:
+    """Per-IP daily limits (enforced) and creator / global quotas (report-only); Settings.upload_*."""
+    voice_daily_per_ip: int = 50
+    media_daily_per_ip: int = 30
+    creator_hourly: int = 120
+    creator_daily_mb: int = 500
+    global_hourly: int = 3000
+
+    @classmethod
+    def from_settings(cls, settings) -> "UploadLimits":
+        return cls(settings.upload_voice_daily_per_ip, settings.upload_media_daily_per_ip,
+                   settings.upload_creator_hourly_quota, settings.upload_creator_daily_mb_quota,
+                   settings.upload_global_hourly_quota)
+
+    def per_ip_daily(self, action: str) -> int:
+        return {"voice": self.voice_daily_per_ip, "media": self.media_daily_per_ip}[action]
+
+    def quotas(self, creator_id: str, size: int) -> tuple:
+        """(reason, key, bucket, window seconds, limit, amount) for one stored upload. Bytes are counted in KiB:
+        the counter is a 4-byte integer."""
+        creator = f"creator:{creator_id}"
+        return (("creator_hourly", creator, "upload:creator:hour", HOUR, self.creator_hourly, 1),
+                ("creator_daily_bytes", creator, "upload:creator:day-kib", DAY, self.creator_daily_mb * 1024,
+                 (size + 1023) // 1024),
+                ("global_hourly", "global", "upload:all:hour", HOUR, self.global_hourly, 1))
+
+
 class RateLimiter(Protocol):
     async def hit_rate_limit(self, key: str, bucket: str, limit: int, window_seconds: int) -> bool: ...
+
+    async def count_rate_limit(self, key: str, bucket: str, window_seconds: int, amount: int = 1) -> int: ...
 
 
 @dataclass(frozen=True)
@@ -112,7 +145,9 @@ def _too_large(kind: str, max_bytes: int) -> ApiError:
 
 class UploadService:
     def __init__(self, *, grant_secret: SecretStr | None, creators: Creators, nonces: NonceStore | None,
-                 limiter: RateLimiter | None, store: ObjectStore | None, now_ms=None) -> None:
+                 limiter: RateLimiter | None, store: ObjectStore | None, now_ms=None,
+                 limits: UploadLimits = UploadLimits()) -> None:
+        self.limits = limits
         self._grant_secret = grant_secret
         self.creators, self.nonces, self.limiter, self.store = creators, nonces, limiter, store
         self._now_ms = now_ms or (lambda: int(time.time() * 1000))
@@ -131,6 +166,19 @@ class UploadService:
             security_event("upload_rejected", reason=f"{action}_rate_limited", client_ip=client_ip)
             raise ApiError(429, rule.error, "upload_rate_limited")
 
+    async def _report_usage(self, ticket: "UploadTicket", size: int) -> None:
+        """Report-only creator and global quotas: one security event when a window first goes over. Never refuses
+        or fails an upload."""
+        try:
+            for reason, key, bucket, window, limit, amount in self.limits.quotas(ticket.creator.id, size):
+                total = await self.limiter.count_rate_limit(key, bucket, window, amount)
+                if total - amount <= limit < total:
+                    security_event("upload_quota_exceeded", reason=reason, streamer_slug=ticket.creator.slug,
+                                   count=total)
+        except Exception as exc:  # noqa: BLE001 - monitoring only: the file is already stored
+            logging.getLogger("hyperchat.storage").warning("upload usage not counted",
+                                                           extra={"error": type(exc).__name__})
+
     async def _media_creator(self, slug: str) -> Creator:
         creator = await self.creators.active(slug)
         if not creator.media_upload_enabled or media_limit_bytes(creator.media_max_file_size_mb) <= 0:
@@ -138,8 +186,13 @@ class UploadService:
         return creator
 
     # ── POST /{slug}/upload-grant ────────────────────────────────────────────
-    async def issue_grant(self, slug: str, kind: str) -> dict:
+    async def issue_grant(self, slug: str, kind: str, client_ip: str | None) -> dict:
         creator = await (self._media_creator(slug) if kind == "media" else self.creators.active(slug))
+        # The daily limit counts ISSUED grants, used or not: a request refused above never counts.
+        if not await self.limiter.hit_rate_limit(f"ip:{client_ip}", f"upload:{kind}:day",
+                                                 self.limits.per_ip_daily(kind), DAY):
+            security_event("upload_rejected", reason=f"{kind}_daily_limit", client_ip=client_ip)
+            raise ApiError(429, "Daily upload limit reached. Please try again tomorrow.", "upload_rate_limited")
         grant, expires_at = issue_upload_grant(self._secret(), creator.slug, kind=kind, now_ms=self._now_ms())
         return {"grant": grant, "expires_at": expires_at}
 
@@ -188,6 +241,7 @@ class UploadService:
             raise ApiError(502, "Upload storage failed. Please try again.", "storage_failed") from None
         security_event("upload_stored", level=logging.INFO, reason=ticket.kind, streamer_slug=ticket.creator.slug,
                        count=len(data))
+        await self._report_usage(ticket, len(data))
         return self.store.public_url(key)
 
     def _key(self, prefix: str, ticket: UploadTicket, ext: str) -> str:

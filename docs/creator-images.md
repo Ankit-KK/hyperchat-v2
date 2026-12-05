@@ -90,7 +90,8 @@ of the whole image is used. A profile upload with a crop is refused (400).
 7. Background: crop and minimum (400 / 422 `background_too_small`). Profile: the quality warning.
 8. Each variant re-encoded to WebP with **no metadata**: no EXIF (GPS included), ICC profile or XMP.
 
-The original upload is never stored: the R2 bucket is served publicly, so nothing unprocessed may reach it.
+The original upload is never stored: pictures are shown to anyone (by signed URL, docs/media-access.md), so nothing
+unprocessed may reach the bucket. Responses carry signed URLs; the database keeps identifiers.
 
 ## Storage
 

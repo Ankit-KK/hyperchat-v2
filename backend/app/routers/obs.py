@@ -20,7 +20,9 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from app.authz.dependencies import StreamerAccess, require_streamer_access
+from app.audio.silence import silent_mp3
 from app.core.errors import ApiError
+from app.obs.media import SILENCE_PATH
 from app.obs.service import ObsService
 from app.security.dependencies import ObsCaller, require_obs_token
 from app.security.obs_token import own_origin
@@ -104,9 +106,11 @@ async def replay_donation_audio(donation_id: str, request: Request,
 
 
 def _csp(request: Request) -> str:
-    media = request.app.state.settings.r2_public_base or "'none'"
+    settings = request.app.state.settings
+    # media is a signed URL on the S3 endpoint (the bucket has no public address); the silent file is this API's own
+    media = f"'self' {settings.r2_endpoint_url}/" if settings.r2_public_base and settings.r2_endpoint_url else "'self'"
     return ("default-src 'none'; script-src 'self'; connect-src 'self' wss://*.pusher.com; "
-            f"media-src {media}/; style-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; "
+            f"media-src {media}; style-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; "
             "frame-ancestors 'none'")
 
 
@@ -115,6 +119,12 @@ async def obs_player(request: Request):
     return Response((STATIC / "player.html").read_bytes(), media_type="text/html; charset=utf-8",
                     headers={"Content-Security-Policy": _csp(request), "Cache-Control": "no-cache",
                              "X-Robots-Tag": "noindex"})
+
+
+@player_router.get(SILENCE_PATH)
+async def obs_silence():
+    """The silent file (4 KB, generated; no storage, no token): the autoplay check and silent alerts."""
+    return Response(silent_mp3(), media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @player_router.get("/obs/player.js")

@@ -531,3 +531,11 @@ class Browser:
 
 def new_browser(client) -> Browser:
     return Browser(client)
+
+
+def identifier(shown: str, base: str) -> str:
+    """The stored URL behind a signed picture URL of the in-memory store (the bucket is private)."""
+    from urllib.parse import urlsplit
+
+    assert "X-Amz-Signature=" in shown, shown
+    return f"{base}{urlsplit(shown).path.removeprefix('/bucket')}"

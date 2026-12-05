@@ -112,6 +112,7 @@ class Results:
 
     def check(self, section: str, name: str, ok: bool, detail: str = "") -> bool:
         ok = bool(ok)
+        detail = re.sub(r"(X-Amz-[A-Za-z-]+=)[^&\s\"']+", r"\1***", detail)  # signed media URLs are credentials
         self.rows.append((section, name, "PASS" if ok else "FAIL", "" if ok else detail[:300]))
         self.out(f"{'PASS' if ok else 'FAIL'}  [{section}] {name}" + ("" if ok else f"  -- {detail[:300]}"))
         return ok

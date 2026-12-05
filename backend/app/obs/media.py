@@ -1,7 +1,7 @@
 """What a claimed donation plays (P10-D5, P10-D6).
 
 Legacy order: the hypersound, else the voice message, else the generated TTS. The chosen URL is served (302 or
-JSON) only when it is EXACTLY an object of this environment's public bucket under a known key pattern:
+JSON, signed by the claim) only when it is EXACTLY an object of this environment's bucket under a known key pattern:
 
   hypersound  <base>/hypersounds/<one path segment>.mp3                (the platform library)
   voice       <base>/voice-messages/<this creator's slug>_<ms>_<hex>.webm   (Phase 6 upload of this creator)
@@ -20,6 +20,8 @@ import re
 
 from app.storage.r2 import SILENCE_KEY
 
+# The silent file the player and a silent alert get: served by this API (app.routers.obs), so it never expires.
+SILENCE_PATH = "/obs/silence.mp3"
 _SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # One path segment: unreserved/sub-delim characters or percent-escapes, never an encoded "/", "\" or ".".
 _HYPERSOUND = re.compile(r"hypersounds/(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%(?![2][fFeE]|5[cC])[0-9A-Fa-f]{2}){1,200}\.mp3")
@@ -59,6 +61,8 @@ def choose(d: dict, base: str | None, slug: str) -> tuple[str, str] | None:
     else:
         return None
     key = _key(url, base)
+    if key is not None and kind == "hypersound":
+        key = key.replace(" ", "%20")  # older rows hold the library name unencoded
     if not _valid(kind, key, d, slug):
         return None
     if kind == "tts" and key == SILENCE_KEY:

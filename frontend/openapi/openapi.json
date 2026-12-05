@@ -1697,6 +1697,67 @@
         "title": "DonationItem",
         "type": "object"
       },
+      "DonationMedia": {
+        "properties": {
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "hypersound_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hypersound Url"
+          },
+          "media_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Url"
+          },
+          "tts_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Url"
+          },
+          "voice_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Url"
+          }
+        },
+        "required": [
+          "voice_url",
+          "tts_url",
+          "hypersound_url",
+          "media_url",
+          "expires_in"
+        ],
+        "title": "DonationMedia",
+        "type": "object"
+      },
       "DonationPage": {
         "additionalProperties": false,
         "properties": {
@@ -2603,6 +2664,41 @@
           "active_streams"
         ],
         "title": "PlatformMetrics",
+        "type": "object"
+      },
+      "PlayRequest": {
+        "additionalProperties": false,
+        "description": "The stored (identifier) URL of one sound, as a list returned it.",
+        "properties": {
+          "sound_url": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Sound Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sound_url"
+        ],
+        "title": "PlayRequest",
+        "type": "object"
+      },
+      "PlayUrl": {
+        "properties": {
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expires_in"
+        ],
+        "title": "PlayUrl",
         "type": "object"
       },
       "Pricing": {
@@ -9328,6 +9424,58 @@
         ]
       }
     },
+    "/api/v1/dashboard/streamers/{streamer}/donations/{donation_id}/media": {
+      "post": {
+        "description": "Short-lived playable URLs for one donation (the list returns identifiers only).",
+        "operationId": "donation_media_api_v1_dashboard_streamers__streamer__donations__donation_id__media_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "donation_id",
+            "required": true,
+            "schema": {
+              "title": "Donation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DonationMedia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Donation Media",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
     "/api/v1/dashboard/streamers/{streamer}/donations/{donation_id}/moderation": {
       "post": {
         "operationId": "moderate_donation_api_v1_dashboard_streamers__streamer__donations__donation_id__moderation_post",
@@ -10316,6 +10464,58 @@
           }
         },
         "summary": "Apply Changes",
+        "tags": [
+          "soundboard"
+        ]
+      }
+    },
+    "/api/v1/dashboard/streamers/{streamer}/soundboard/play": {
+      "post": {
+        "operationId": "play_own_sound_api_v1_dashboard_streamers__streamer__soundboard_play_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayUrl"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Play Own Sound",
         "tags": [
           "soundboard"
         ]
@@ -11739,6 +11939,59 @@
         ]
       }
     },
+    "/api/v1/public/streamers/{slug}/sounds/play": {
+      "post": {
+        "description": "Anonymous preview. The Origin check only keeps other websites' pages out; it authenticates nobody.",
+        "operationId": "play_sound_api_v1_public_streamers__slug__sounds_play_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayUrl"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Play Sound",
+        "tags": [
+          "public"
+        ]
+      }
+    },
     "/api/v1/public/streamers/{slug}/upload-grant": {
       "post": {
         "operationId": "upload_grant_api_v1_public_streamers__slug__upload_grant_post",
@@ -12334,6 +12587,26 @@
           }
         },
         "summary": "Obs Player Js",
+        "tags": [
+          "obs"
+        ]
+      }
+    },
+    "/obs/silence.mp3": {
+      "get": {
+        "description": "The silent file (4 KB, generated; no storage, no token): the autoplay check and silent alerts.",
+        "operationId": "obs_silence_obs_silence_mp3_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Obs Silence",
         "tags": [
           "obs"
         ]

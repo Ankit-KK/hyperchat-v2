@@ -10,7 +10,7 @@ R2 with the expected type and a size within the limit, and its bytes must really
 
 R2 deletion only ever happens after the database change committed, best-effort, and only for objects
 that (a) are soundboard keys of the current creator's prefix, (b) were stored by THIS environment (their
-URL is this bucket's public URL: legacy rows point elsewhere) and (c) no slot references any more.
+URL is this bucket's public URL: legacy rows point elsewhere) and (c) no slot or donation references any more.
 Platform hypersounds, donor uploads and legacy objects can therefore never be deleted from here.
 """
 
@@ -50,7 +50,7 @@ from app.soundboard.repository import (
     SoundboardRepository,
     SwapLimited,
 )
-from app.storage.r2 import SOUNDBOARD_KEY, ObjectStore, StorageError
+from app.storage.r2 import SOUNDBOARD_KEY, ObjectStore, StorageError, image_url
 from app.uploads.media import looks_like_video, sniff_image
 
 log = logging.getLogger("hyperchat.soundboard")
@@ -160,6 +160,8 @@ class SoundboardService:
         await self._enabled(access)
         rows, budget = await self.repo.board(access.streamer.id, access.streamer.slug)
         slots = [_resolve(r) for r in rows]
+        for s in slots:  # pictures are private objects too; audio_url stays the identifier (POST /play)
+            s["image_url"] = image_url(self.store, s["image_url"]) or ""
         active = sorted((s for s in slots if s["is_visible"]), key=lambda s: (s["order_index"], s["id"]))
         hidden = sorted((s for s in slots if not s["is_visible"]),
                         key=lambda s: (s["default_order_index"] if s["default_order_index"] is not None else 999, s["id"]))

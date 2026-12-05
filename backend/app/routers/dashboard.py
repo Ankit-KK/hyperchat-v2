@@ -39,6 +39,7 @@ from app.dashboard.models import (
     UnbanResult,
 )
 from app.dashboard.service import DashboardService
+from app.soundboard.models import DonationMedia
 from app.onboarding import checklist
 
 dashboard_router = APIRouter(prefix="/api/v1/dashboard/streamers/{streamer}", tags=["dashboard"])
@@ -97,6 +98,16 @@ async def change_display_name(body: DisplayNameUpdate, request: Request,
 async def list_donations(request: Request, limit: int = Query(20, ge=1, le=100), cursor: str | None = None,
                          access: StreamerAccess = Depends(require_streamer_access)) -> DonationPage:
     return await _service(request).donations(access, limit=limit, cursor=cursor)
+
+
+@dashboard_router.post("/donations/{donation_id}/media", response_model=DonationMedia)
+async def donation_media(donation_id: str, request: Request,
+                         access: StreamerAccess = Depends(require_streamer_access)) -> DonationMedia:
+    """Short-lived playable URLs for one donation (the list returns identifiers only)."""
+    playback = getattr(request.app.state, "playback", None)
+    if playback is None:
+        raise ApiError(503, "Service unavailable", "media_not_configured")
+    return DonationMedia(**await playback.donation_media(access, donation_id))
 
 
 @dashboard_router.get("/donations/stats", response_model=DonationStats)

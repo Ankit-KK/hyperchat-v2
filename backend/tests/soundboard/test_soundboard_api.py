@@ -16,6 +16,8 @@ from tests.integration import (
     csrf_headers,
     db,
     fixture_db,
+    identifier,
+    make_donation,
     make_streamer,
     make_user,
     new_browser,
@@ -387,11 +389,12 @@ def test_create_custom_sound(sb):
     assert r.status_code == 201 and set(r.json()) == {"slot_id"}
     slot = next(s for s in board(sb, "authtest-sb-create")["hidden"] if s["id"] == r.json()["slot_id"])
     served = stored("authtest-sb-create", r.json()["slot_id"])
-    assert slot | {"id": None} == {
+    assert identifier(slot["image_url"], BASE) == f"{BASE}/{served['image_key']}"  # a signed picture
+    assert slot | {"id": None, "image_url": None} == {
         "id": None, "source": "custom", "is_visible": False, "order_index": None, "is_locked": False,
         "swappable_index": None, "last_swapped_at": None, "display_name": "Horn",
         "audio_url": f"{BASE}/{served['audio_key']}", "audio_duration_s": 3.0,
-        "image_url": f"{BASE}/{served['image_key']}", "image_type": "png", "default_order_index": None}
+        "image_url": None, "image_type": "png", "default_order_index": None}
     # NV-7: the slot serves sealed copies; the ticket objects are gone, so reusing a ticket finds nothing
     assert all(served[k] != keys[k] and keys[k] not in sb.store.objects for k in keys)
     again = sb.post(f"{S}/authtest-sb-create/soundboard/slots", headers=h, json={"display_name": "Dup", **keys})
@@ -792,3 +795,18 @@ def test_reswapping_a_visible_custom_sound_leaves_a_visible_platform_sound_alone
     assert r.status_code == 200 and r.json()["slot_id"] == slot
     active = {s["id"]: s["order_index"] for s in board(sb, slug)["active"]}
     assert active[p0] == 5 and active[slot] == 0  # legacy: the custom sound keeps its place, the platform sound stays
+
+
+def test_deleting_a_sound_a_donation_names_keeps_its_file(sb):
+    slug = "authtest-sb-sold"
+    sid, h = creator(sb, slug)
+    keys = pair(sb, h, slug)
+    slot = sb.post(f"{S}/{slug}/soundboard/slots", headers=h, json={"display_name": "C", **keys}).json()["slot_id"]
+    keys = stored(slug, slot)
+    donation = make_donation(sid, 100, payment="pending")
+    with db() as conn:
+        conn.execute("UPDATE public.donations SET hypersound_url = %s WHERE id = %s",
+                     (sb.store.public_url(keys["audio_key"]), donation))
+    sb.store.deleted.clear()
+    assert sb.delete(f"{S}/{slug}/soundboard/slots/{slot}", headers=h).status_code == 200
+    assert sb.store.deleted == [keys["image_key"]] and keys["audio_key"] in sb.store.objects

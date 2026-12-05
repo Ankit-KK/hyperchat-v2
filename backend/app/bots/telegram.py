@@ -32,6 +32,7 @@ from app.dashboard.repository import BotActor, DashboardRepository
 from app.jobs.retry import JobError
 from app.security.crypto import sha256_hex
 from app.security.nonce_store import NonceReplayError, NonceStore, NonceStoreError
+from app.storage.r2 import ObjectStore
 
 log = logging.getLogger("hyperchat.bots")
 MAX_BODY = 256 * 1024
@@ -50,10 +51,11 @@ def user_hash(user_id: str) -> str:
 class TelegramBot:
     def __init__(self, *, secret: str, client: TelegramClient, repo: BotRepository, moderation: DashboardRepository,
                  nonces: NonceStore, limiter, recipients: frozenset[str] | None, frontend_url: str,
-                 public_base: str | None, creators: frozenset[str] | None = None) -> None:
+                 public_base: str | None, creators: frozenset[str] | None = None,
+                 store: ObjectStore | None = None) -> None:
         self.secret, self.client, self.repo, self.moderation = secret, client, repo, moderation
         self.nonces, self.limiter, self.recipients, self.creators = nonces, limiter, recipients, creators
-        self.frontend_url, self.public_base = frontend_url, public_base
+        self.frontend_url, self.public_base, self.store = frontend_url, public_base, store
 
     def authentic(self, presented: str | None) -> bool:
         return bool(presented) and hmac.compare_digest(presented.encode(), self.secret.encode())
@@ -215,7 +217,7 @@ class TelegramBot:
                             "telegram", donation_id=d["id"], streamer_id=d["streamer_id"], action=action,
                             recipient_id=user_id, moderator_id=m["id"])
                 await self._say(chat_id, fmt.telegram_text(d), fmt.telegram_keyboard(
-                    actions, fmt.links(d, self.public_base, self.frontend_url)))
+                    actions, fmt.links(d, self.public_base, self.frontend_url, self.store)))
         if total == 0:
             await self._say(chat_id, "✅ No pending donations to moderate.")
 

@@ -131,6 +131,20 @@ class Settings(BaseSettings):
     # ── Server-to-server security (app.security). Optional so the app still boots without
     #    them; every mechanism fails closed when its secret is missing. ──────────────────
     upload_grant_secret: SecretStr | None = None  # signs single-use donor upload grants
+    # Donor upload limits (docs/uploads-api.md). Per-IP daily limits count issued upload grants and are enforced;
+    # the creator and global quotas are REPORT-ONLY (a security event when a window first goes over).
+    upload_voice_daily_per_ip: int = Field(50, ge=1, le=100_000)
+    upload_media_daily_per_ip: int = Field(30, ge=1, le=100_000)
+    upload_creator_hourly_quota: int = Field(120, ge=1, le=1_000_000)
+    upload_creator_daily_mb_quota: int = Field(500, ge=1, le=1_000_000)
+    upload_global_hourly_quota: int = Field(3000, ge=1, le=10_000_000)
+    # Media deletion by `app.cli cleanup` (donor uploads, soundboard objects, creator images). HELD BY DEFAULT: every
+    # media step only reports until HOLD=false, set after the deployment gates (deploy/README.md); set it back
+    # during a migration, a restore or a media preload. Soundboard objects also need
+    # SOUNDBOARD_CLEANUP_DELETE_BUCKET to name exactly HYPERCHAT_R2_BUCKET: the operator's statement that this
+    # bucket belongs to this environment alone.
+    media_cleanup_hold: bool = True
+    soundboard_cleanup_delete_bucket: str = ""
 
     # ── FastAPI-managed authentication (app.auth) ───────────────────────────────────
     # Signs CSRF tokens and the short-lived OAuth state cookie. Without it, no sessions are issued.
@@ -227,8 +241,12 @@ class Settings(BaseSettings):
     r2_account_id: SecretStr | None = None
     r2_access_key_id: SecretStr | None = None
     r2_secret_access_key: SecretStr | None = None
+    # A second token, "Object Read only" on the same bucket: signs the short-lived media GET URLs (never the write one).
+    # Unset: nothing can be played (OBS, previews and dashboard media answer 503).
+    r2_read_access_key_id: SecretStr | None = None
+    r2_read_secret_access_key: SecretStr | None = None
     r2_bucket: str | None = None
-    # Public read base of the bucket (r2.dev URL or a custom domain); object URLs are built from it.
+    # Identifier prefix of stored object URLs (the bucket is private; it need not resolve: docs/media-access.md).
     r2_public_base_url: str | None = None
     # S3 API endpoint; default https://<account_id>.r2.cloudflarestorage.com
     r2_endpoint: str | None = None
@@ -560,6 +578,12 @@ class Settings(BaseSettings):
     def r2_public_base(self) -> str | None:
         """Public read base for object URLs, without trailing slash; None when invalid or unset."""
         return _https_url(self.r2_public_base_url, allow_path=True) if self.r2_public_base_url else None
+
+    @property
+    def r2_signing_configured(self) -> bool:
+        read = _secret_value(self.r2_read_access_key_id)
+        return bool(read and _secret_value(self.r2_read_secret_access_key)
+                    and read != _secret_value(self.r2_access_key_id))  # never the write credential
 
     def r2_config_problems(self) -> list[str]:
         """Names (never values) of the R2 variables that are missing or invalid."""

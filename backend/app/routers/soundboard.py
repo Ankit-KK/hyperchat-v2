@@ -18,6 +18,8 @@ from app.soundboard.models import (
     ChangesApplied,
     Hypersounds,
     ImageReplace,
+    PlayRequest,
+    PlayUrl,
     Restored,
     SlotCreated,
     SlotResult,
@@ -30,6 +32,7 @@ from app.soundboard.models import (
     UploadTicket,
 )
 from app.soundboard.service import SoundboardService, SwapRejected
+from app.storage.r2 import image_url
 
 soundboard_router = APIRouter(prefix="/api/v1/dashboard/streamers/{streamer}/soundboard", tags=["soundboard"])
 hypersounds_router = APIRouter(prefix="/api/v1/public", tags=["public"])
@@ -40,6 +43,19 @@ def _service(request: Request) -> SoundboardService:
     if service is None:
         raise ApiError(503, "Service unavailable", "soundboard_not_configured")
     return service
+
+
+def _playback(request: Request):
+    service = getattr(request.app.state, "playback", None)
+    if service is None:
+        raise ApiError(503, "Service unavailable", "media_not_configured")
+    return service
+
+
+@soundboard_router.post("/play", response_model=PlayUrl)
+async def play_own_sound(body: PlayRequest, request: Request,
+                         access: StreamerAccess = Depends(require_streamer_access)) -> PlayUrl:
+    return PlayUrl(**await _playback(request).creator_preview(access, body.sound_url))
 
 
 @soundboard_router.get("", response_model=Board)
@@ -115,4 +131,6 @@ async def hypersounds(request: Request, response: Response) -> Hypersounds:
         raise ApiError(503, "Sound library unavailable", "library_not_configured")
     result = await library.sounds()
     response.headers["Cache-Control"] = "public, max-age=60"
-    return result
+    # the cached library keeps identifiers (checkout compares them); only this answer's thumbnails are signed
+    return result.model_copy(update={"sounds": [
+        s.model_copy(update={"thumb_url": image_url(library.store, s.thumb_url)}) for s in result.sounds]})

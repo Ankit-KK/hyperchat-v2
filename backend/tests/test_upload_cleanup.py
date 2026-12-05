@@ -5,6 +5,7 @@ import asyncio
 import json
 import secrets
 import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
@@ -12,10 +13,12 @@ import pytest
 
 from app.cli import connection_factory
 from app.core.config import Settings
-from app.maintenance import abandoned_uploads, run_cleanup
+from app import maintenance
+from app.maintenance import UPLOAD_RETENTION, abandoned_soundboard, abandoned_uploads, run_cleanup
+from app.payments.rules import UPLOAD_ATTACH_MAX_AGE_MS
 from app.storage.memory import InMemoryObjectStore
 from app.storage.r2 import StorageError
-from tests.integration import db, make_donation, make_streamer, requires_db
+from tests.integration import db, fixture_db, make_donation, make_streamer, requires_db
 
 pytestmark = requires_db
 NOW = float(int(time.time()))  # the real clock: run_cleanup itself uses "now"
@@ -136,7 +139,8 @@ def test_a_failed_delete_is_counted_and_the_rest_continue(env):
     assert len(store.objects) == 2
 
 
-def test_the_cleanup_command_reports_counts_only(strict_scratch_db, env, capsys):
+def test_the_cleanup_command_reports_counts_only(strict_scratch_db, env, monkeypatch, capsys):
+    monkeypatch.setenv("HYPERCHAT_MEDIA_CLEANUP_HOLD", "false")
     orphan, kept = key("voice-messages", 30), key("donation-media", 30, "png")
     store = store_with({orphan: 30, kept: 30})
     reference(store.public_url(kept), "media_url")
@@ -161,3 +165,216 @@ def test_the_cleanup_command_skips_uploads_without_r2(strict_scratch_db, env, ca
     assert not settings.r2_configured
     assert asyncio.run(run_cleanup(settings, connection_factory(settings), dry_run=True)) == 0
     assert "abandoned uploads: skipped (R2 not configured)" in capsys.readouterr().out
+
+
+# ── checkout age guard against the sweep ────────────────────────────────────────
+
+def test_checkout_stops_naming_an_upload_an_hour_before_the_sweep_may_delete_it():
+    assert UPLOAD_RETENTION.total_seconds() * 1000 - UPLOAD_ATTACH_MAX_AGE_MS == HOUR * 1000
+
+
+def test_an_upload_young_enough_for_checkout_is_never_swept_even_while_its_insert_is_open(env):
+    young = key("voice-messages", 22.99)  # the oldest age checkout still accepts
+    store = store_with({young: 22.99})
+    reference("https://media.example.test/elsewhere")  # the creator exists
+    with db() as conn:
+        sid = conn.execute("SELECT id::text FROM public.streamers WHERE streamer_slug = %s", (SLUG,)).fetchone()[0]
+    donation = make_donation(sid, 100, payment="pending")
+    with fixture_db() as conn, conn.transaction():  # the insert's transaction is still open during the sweep
+        conn.execute("UPDATE public.donations SET voice_message_url = %s WHERE id = %s",
+                     (store.public_url(young), donation))
+        counts = run(store)
+    assert (counts["kept_too_new"], counts["deleted"]) == (1, 0) and young in store.objects
+
+
+def test_a_donor_upload_named_after_the_scan_is_kept(env, monkeypatch):
+    monkeypatch.setattr(maintenance, "RECHECK_CHUNK", 1)
+    first, second = sorted((key("voice-messages", 30), key("voice-messages", 31)))
+    store = store_with({first: 30, second: 31})
+    delete = store.delete_upload
+
+    async def delete_then_name_the_other(k):
+        await delete(k)
+        reference(store.public_url(second if k == first else first))
+
+    store.delete_upload = delete_then_name_the_other
+    counts = run(store)
+    assert (counts["eligible"], counts["deleted"], counts["kept_referenced"]) == (1, 1, 1)
+    assert len(store.objects) == 1
+
+
+# ── unreferenced soundboard objects ─────────────────────────────────────────────
+
+def sound(ext: str = "mp3") -> str:
+    return f"soundboards/{SLUG}/{uuid.uuid4()}.{ext}"
+
+
+def custom_slot(store, audio: str, image: str, *, visible: bool = False) -> None:
+    with db() as conn:
+        if conn.execute("SELECT 1 FROM public.streamers WHERE streamer_slug = %s", (SLUG,)).fetchone() is None:
+            make_streamer(SLUG)
+        conn.execute("INSERT INTO public.streamer_soundboard_slots (streamer_slug, source, display_name, audio_key, "
+                     "audio_url, audio_duration_s, image_key, image_url, image_type, is_visible, order_index) "
+                     "VALUES (%s, 'custom', 'S', %s, %s, 1, %s, %s, 'png', %s, %s)",
+                     (SLUG, audio, store.public_url(audio), image, store.public_url(image), visible,
+                      0 if visible else None))
+
+
+def platform_slot(audio_url: str) -> None:
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.platform_soundboard_slots (display_name, audio_key, audio_url, "
+                     "audio_duration_s, image_key, image_url, image_type, default_order_index) "
+                     "VALUES ('P', 'authtest-d9-p', %s, 1, 'authtest-d9-i', 'https://other.example.test/i.png', "
+                     "'png', 43)", (audio_url,))
+
+
+def sweep(store, *, dry_run: bool = False, factory=None) -> dict:
+    return asyncio.run(abandoned_soundboard(store, factory or connection_factory(Settings()), dry_run=dry_run,
+                                            now=datetime.fromtimestamp(NOW, UTC)))
+
+
+def test_the_sweep_keeps_everything_referenced_and_deletes_old_orphans(env):
+    orphans = {sound(): 25, sound("png"): 90}
+    young = {sound(): 23}
+    shown, shown_img, hidden, hidden_img = sound(), sound("png"), sound(), sound("png")
+    by_platform_url, sold, sold_elsewhere = sound(), sound(), sound()
+    logo = sound("png")
+    kept = {k: 99 for k in (shown, shown_img, hidden, hidden_img, by_platform_url, sold, sold_elsewhere, logo)}
+    untouched = {"soundboards/odd.txt": 99, key("voice-messages", 99): 99, "hypersounds/boom.mp3": 99}
+    store = store_with({**orphans, **young, **kept, **untouched})
+    custom_slot(store, shown, shown_img, visible=True)
+    custom_slot(store, hidden, hidden_img)
+    platform_slot(store.public_url(by_platform_url))
+    reference(store.public_url(sold), "hypersound_url")                          # a (future) custom-sound purchase
+    reference("https://pub-legacy.r2.dev/" + sold_elsewhere, "hypersound_url")   # another host still protects it
+
+    with fixture_db() as conn:  # no API writes this, but a creator image column naming a sound protects it too
+        conn.execute("UPDATE public.streamers SET brand_logo_url = %s WHERE streamer_slug = %s",
+                     (store.public_url(logo), SLUG))
+
+    dry = sweep(store, dry_run=True)
+    assert dry == {"scanned": 12, "kept_unrecognized": 1, "kept_too_new": 1, "kept_referenced": 8, "eligible": 2,
+                   "eligible_bytes": 2, "deleted": 0, "delete_failed": 0, "listing_capped": 0,
+                   "referenced_missing": 0, "blocked": 0}
+    assert store.deleted == []
+    done = sweep(store)
+    assert (done["deleted"], done["delete_failed"], done["blocked"]) == (2, 0, 0)
+    assert sorted(store.deleted) == sorted(orphans)
+    assert set(store.objects) == {*young, *kept, *untouched}
+    assert sweep(store)["eligible"] == 0
+
+
+def test_the_sweep_deletes_nothing_when_database_and_bucket_do_not_match(env):
+    orphan = sound()
+    store = store_with({orphan: 30})
+    counts = sweep(store)  # no slot names this bucket: wrong, restored or not yet loaded database
+    assert (counts["eligible"], counts["blocked"], counts["deleted"]) == (1, 1, 0)
+    audio, image = sound(), sound("png")
+    store.seed_object(audio, age_seconds=99 * HOUR)
+    custom_slot(store, audio, image)  # the image the slot names is not in the bucket
+    counts = sweep(store)
+    assert (counts["referenced_missing"], counts["blocked"], counts["deleted"]) == (1, 1, 0)
+    assert store.deleted == []
+
+
+def board_with_orphans(count: int = 1) -> tuple:
+    audio, image = sound(), sound("png")
+    orphans = sorted(sound() for _ in range(count))
+    store = store_with({audio: 99, image: 99, **{k: 30 for k in orphans}})
+    custom_slot(store, audio, image)
+    return store, orphans
+
+
+def test_a_sound_named_after_the_scan_is_kept(env, monkeypatch):
+    monkeypatch.setattr(maintenance, "RECHECK_CHUNK", 1)
+    store, (first, second) = board_with_orphans(2)
+    delete = store.delete_object
+
+    async def delete_then_sell_the_other(k):
+        await delete(k)
+        reference(store.public_url(second), "hypersound_url")
+
+    store.delete_object = delete_then_sell_the_other
+    counts = sweep(store)
+    assert (counts["eligible"], counts["deleted"], counts["kept_referenced"]) == (1, 1, 3)
+    assert store.deleted == [first] and second in store.objects
+
+
+def test_a_failed_recheck_or_delete_keeps_the_object_and_is_counted(env):
+    store, _orphans = board_with_orphans()
+    real, calls = connection_factory(Settings()), []
+
+    @asynccontextmanager
+    async def breaks_on_recheck():
+        calls.append(1)
+        if len(calls) > 2:  # slot URLs, candidates, then the per-object recheck
+            raise RuntimeError("database unavailable")
+        async with real() as conn:
+            yield conn
+
+    counts = sweep(store, factory=breaks_on_recheck)
+    assert (counts["deleted"], counts["delete_failed"]) == (0, 1) and store.deleted == []
+    store.fail_with, store.fail_ops = "r2_InternalError", {"delete"}
+    assert sweep(store)["delete_failed"] == 1
+
+
+def test_a_failed_soundboard_listing_deletes_nothing(env):
+    store, _orphans = board_with_orphans()
+    store.fail_with, store.fail_ops = "r2_InternalError", {"list"}
+    with pytest.raises(StorageError):
+        sweep(store)
+    assert store.deleted == []
+
+
+def test_the_command_only_reports_sounds_until_this_bucket_is_named(strict_scratch_db, env, monkeypatch, capsys):
+    store, (orphan,) = board_with_orphans()
+    upload_orphan = key("voice-messages", 30)
+    store.seed_object(upload_orphan, age_seconds=30 * HOUR)
+    monkeypatch.setenv("HYPERCHAT_R2_BUCKET", "hyperchat-test-media")
+
+    def command(**env_vars) -> str:
+        for name, value in env_vars.items():
+            monkeypatch.setenv(name, value)
+        settings = Settings()
+        assert asyncio.run(run_cleanup(settings, connection_factory(settings), dry_run=False, store=store)) == 0
+        return capsys.readouterr().out
+
+    out = command(HYPERCHAT_MEDIA_CLEANUP_HOLD="true",
+                  HYPERCHAT_SOUNDBOARD_CLEANUP_DELETE_BUCKET="hyperchat-test-media")
+    assert "media cleanup: HELD" in out and store.deleted == []  # donor uploads are held too
+    out = command(HYPERCHAT_MEDIA_CLEANUP_HOLD="false", HYPERCHAT_SOUNDBOARD_CLEANUP_DELETE_BUCKET="")
+    assert "soundboard cleanup (report only, deletion not enabled)" in out and "eligible 1" in out
+    assert store.deleted == [upload_orphan]  # donor uploads as before
+    command(HYPERCHAT_SOUNDBOARD_CLEANUP_DELETE_BUCKET="hyperchat-other-media")
+    assert orphan in store.objects
+    out = command(HYPERCHAT_SOUNDBOARD_CLEANUP_DELETE_BUCKET="hyperchat-test-media")
+    assert "soundboard cleanup (done)" in out and orphan not in store.objects
+    for secret in (orphan, BASE, SLUG):
+        assert secret not in out
+
+
+def test_a_failed_donor_recheck_keeps_the_uploads(env):
+    orphan = key("voice-messages", 30)
+    store = store_with({orphan: 30})
+    real, calls = connection_factory(Settings()), []
+
+    @asynccontextmanager
+    async def breaks_on_recheck():
+        calls.append(1)
+        if len(calls) > 1:
+            raise RuntimeError("database unavailable")
+        async with real() as conn:
+            yield conn
+
+    counts = run(store, factory=breaks_on_recheck)
+    assert (counts["deleted"], counts["delete_failed"]) == (0, 1) and orphan in store.objects
+
+
+def test_media_cleanup_is_held_unless_explicitly_released(strict_scratch_db, env, monkeypatch, capsys):
+    monkeypatch.delenv("HYPERCHAT_MEDIA_CLEANUP_HOLD", raising=False)
+    orphan = key("voice-messages", 30)
+    store = store_with({orphan: 30})
+    settings = Settings()
+    assert settings.media_cleanup_hold is True
+    assert asyncio.run(run_cleanup(settings, connection_factory(settings), dry_run=False, store=store)) == 0
+    assert "media cleanup: HELD" in capsys.readouterr().out and store.deleted == []

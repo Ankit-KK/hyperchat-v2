@@ -17,6 +17,8 @@ Every operation is limited to the key patterns it needs, so a bug can never touc
   delete (delete_object)            creator soundboard keys ONLY (never hypersounds/, hypersound-thumbs/,
                                     voice-messages/, donation-media/ or anything else)
   list (list_keys)                  the platform library prefixes hypersounds/ and hypersound-thumbs/
+  presign GET (presign_get)         one stored media URL of this bucket, with the READ-ONLY credential only; every
+                                    issuer checks permission first
   write (put_object)                + creator images creator-assets/<creator uuid>/<logo|background>/<sha256>.<ext>
                                     (S6 CREATOR_ASSET_KEY; onboarding Stage 4 writes .webp variants)
   metadata (head_creator_asset)     creator image keys: an upload skips a content-addressed object that exists
@@ -24,6 +26,8 @@ Every operation is limited to the key patterns it needs, so a bug can never touc
                                     upload created (never a legacy copy, never an object that existed before)
   list (list_uploads)               the donor upload prefixes voice-messages/ and donation-media/: keys and
                                     LastModified only (D9 abandoned-upload cleanup, CLI only)
+  list (list_soundboard)            soundboards/: keys, LastModified and sizes (abandoned-soundboard cleanup, CLI
+                                    only; it deletes through delete_object)
   list (list_tts_audio)             tts-audio/: keys, LastModified and sizes (CLI legacy-tts-audio only)
   delete (delete_legacy_tts)        one pre-keyed tts-audio/<uuid>/<uuid>.mp3 object (audit run-4, CLI only, never a
                                     keyed name or anything else)
@@ -44,10 +48,11 @@ import asyncio
 import logging
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import boto3
 from botocore.config import Config
@@ -77,6 +82,7 @@ GENERATED_KEY = re.compile(rf"^({_GENERATED})\Z")
 # the legacy-tts-audio CLI lists and (with approval) deletes exactly these. Nothing writes this shape any more.
 LEGACY_TTS_KEY = re.compile(rf"^tts-audio/{_UUID}/{_UUID}\.mp3\Z")
 TTS_PREFIX = "tts-audio/"
+SOUNDBOARD_PREFIX = "soundboards/"
 # Creator images (S6 scheme, docs/operations/legacy-asset-migration-plan.md section 2): content-addressed by the
 # object's own bytes, so a key is never rewritten with other content.
 _CREATOR_ASSET = rf"creator-assets/{_UUID}/(logo|background)/[0-9a-f]{{64}}\.(jpg|png|webp|gif)"
@@ -96,6 +102,12 @@ LISTABLE_PREFIXES = ("hypersounds/", "hypersound-thumbs/")
 UPLOAD_PREFIXES = ("voice-messages/", "donation-media/")  # D9: listed (and pruned) only by the cleanup CLI
 IMMUTABLE = "public, max-age=31536000, immutable"  # keys are unique and never rewritten
 PRESIGN_SECONDS = 300
+PLAY_SECONDS = 120  # a signed GET for OBS, previews and the dashboard
+LINK_SECONDS = 3600  # a signed GET in a moderator's Telegram / Discord message
+IMAGE_SECONDS = 86400  # a signed picture: pages stay open for hours
+MAX_CACHED_IMAGES = 5000
+# Platform library objects as soundboard/library.py lists them: one segment under hypersounds/, any name.
+_LIBRARY_KEY = re.compile(r"^hypersounds/[^/\\\x00-\x1f]{1,200}\.[mM][pP]3\Z")
 MAX_LISTED_KEYS = 10_000
 MAX_LISTED_UPLOADS = 200_000  # per prefix; legacy holds a few thousand. The cleanup reports when it hits this.
 
@@ -118,8 +130,69 @@ class ListedObject:
     size: int = 0
 
 
+class NotPlayable(StorageError):
+    """The stored URL is not a media object of this bucket: refuse the item (the signer itself is fine)."""
+
+
+# Pictures shown to anyone (the bucket is private, so they are signed too): creator images, library thumbnails and
+# soundboard images. Never audio, never donor uploads.
+_THUMB = r"hypersound-thumbs/[^/\\\x00-\x1f]{1,200}\.(?:[jJ][pP][eE]?[gG]|[pP][nN][gG]|[gG][iI][fF]|[wW][eE][bB][pP])"
+_THUMB_KEY = re.compile(rf"^{_THUMB}\Z")
+_IMAGE_KEY = re.compile(rf"^(?:{_CREATOR_ASSET}|soundboards/{_SLUG}/{_UUID}\.(?:jpg|png|webp|gif)|{_THUMB})\Z")
+
+
+def image_url(store: "ObjectStore | None", url: str | None) -> str | None:
+    """What a response shows for a stored picture URL. This bucket's pictures: a signed URL valid IMAGE_SECONDS, the
+    same one reused for half that time (so browsers and page caches can hold it, with at least half left). Anything
+    else under this bucket's base, or a signing failure: None, never the stored URL. URLs elsewhere (legacy asset
+    paths, other hosts) and an unconfigured store pass through unchanged."""
+    if store is None or not url:
+        return url
+    base = store.public_url("").rstrip("/")
+    if not url.startswith(f"{base}/"):
+        return url
+    try:
+        if not _IMAGE_KEY.match(playable_key(url, base)):
+            return None
+        cached, now = store.signed_images.get(url), time.monotonic()
+        if cached and now - cached[1] < IMAGE_SECONDS / 2:
+            return cached[0]
+        signed = store.presign_get(url, expires_in=IMAGE_SECONDS)
+    except StorageError:
+        return None
+    if len(store.signed_images) >= MAX_CACHED_IMAGES:
+        store.signed_images.clear()
+    store.signed_images[url] = (signed, now)
+    return signed
+
+
+def playable_key(url: str, base: str) -> str:
+    """The object key behind a stored media URL, only when the URL is exactly that key under this bucket's base, either
+    as this API writes it (percent-encoded) or as older rows hold it (the literal key, e.g. with spaces): no other host,
+    query, fragment, encoded separator or relative segment."""
+    prefix = f"{base}/"
+    if isinstance(url, str) and base and url.startswith(prefix):
+        rest = url[len(prefix):]
+        key = unquote(rest)
+        if public_url_for(base, key) != url and ("%" in rest or "?" in rest or "#" in rest):
+            raise NotPlayable("not_playable")
+        segments = key.split("/")
+        if (not any(s in ("", ".", "..") for s in segments)
+                and (WRITABLE_KEY.match(key) or LEGACY_TTS_KEY.match(key) or _LIBRARY_KEY.match(key)
+                     or _THUMB_KEY.match(key))):
+            return key
+    raise NotPlayable("not_playable")
+
+
 class ObjectStore(Protocol):
+    signed_images: dict[str, tuple[str, float]]  # image_url()'s reuse cache
+
+    @property
+    def can_sign(self) -> bool: ...
+
     def public_url(self, key: str) -> str: ...
+
+    def presign_get(self, url: str, *, expires_in: int = PLAY_SECONDS) -> str: ...
 
     async def put_object(self, key: str, data: bytes, *, content_type: str, cache_control: str = IMMUTABLE,
                          metadata: dict[str, str] | None = None) -> None: ...
@@ -148,6 +221,8 @@ class ObjectStore(Protocol):
     async def list_uploads(self, prefix: str) -> list[ListedObject]: ...
 
     async def delete_upload(self, key: str) -> None: ...
+
+    async def list_soundboard(self) -> list[ListedObject]: ...
 
     async def list_tts_audio(self) -> list[ListedObject]: ...
 
@@ -236,6 +311,8 @@ class R2Config:
     public_base: str
     access_key_id: SecretStr
     secret_access_key: SecretStr
+    read_access_key_id: SecretStr | None = None
+    read_secret_access_key: SecretStr | None = None
     private: bool = False  # the invoice store: no public URL, and the only store that answers invoice keys
 
     def __repr__(self) -> str:
@@ -245,8 +322,11 @@ class R2Config:
     def from_settings(cls, settings: Settings) -> "R2Config | None":
         if not settings.r2_configured:
             return None
+        read = settings.r2_signing_configured
         return cls(settings.r2_endpoint_url, settings.r2_bucket, settings.r2_public_base,
-                   settings.r2_access_key_id, settings.r2_secret_access_key)
+                   settings.r2_access_key_id, settings.r2_secret_access_key,
+                   settings.r2_read_access_key_id if read else None,
+                   settings.r2_read_secret_access_key if read else None)
 
     @classmethod
     def invoices_from_settings(cls, settings: Settings) -> "R2Config | None":
@@ -275,9 +355,11 @@ def _not_found(exc: Exception) -> bool:
 class R2Store:
     """ObjectStore on one R2 bucket. The boto3 client is created on first use and reused (thread-safe)."""
 
-    def __init__(self, config: R2Config, client=None) -> None:
+    def __init__(self, config: R2Config, client=None, read_client=None) -> None:
         self._config = config
         self._client = client
+        self._read_client = read_client
+        self.signed_images: dict[str, tuple[str, float]] = {}
         self._lock = threading.Lock()
 
     def __repr__(self) -> str:
@@ -288,6 +370,24 @@ class R2Store:
             raise ValueError("the private invoice store has no public URL")
         return public_url_for(self._config.public_base, key)
 
+    def _new_client(self, access_key_id: SecretStr, secret_access_key: SecretStr):
+        return boto3.session.Session().client(
+            "s3",
+            endpoint_url=self._config.endpoint_url,
+            region_name="auto",
+            aws_access_key_id=access_key_id.get_secret_value(),
+            aws_secret_access_key=secret_access_key.get_secret_value(),
+            config=Config(
+                signature_version="s3v4",
+                s3={"addressing_style": "path"},
+                retries={"max_attempts": 3, "mode": "standard"},
+                connect_timeout=5,
+                read_timeout=30,
+                # R2 does not need the newer default CRC trailers; only send checksums when required.
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
+            ),
+        )
     def _private(self) -> None:
         if not self._config.private:
             raise ValueError("invoice documents are only in the private invoice store")
@@ -296,24 +396,31 @@ class R2Store:
         if self._client is None:
             with self._lock:
                 if self._client is None:
-                    self._client = boto3.session.Session().client(
-                        "s3",
-                        endpoint_url=self._config.endpoint_url,
-                        region_name="auto",
-                        aws_access_key_id=self._config.access_key_id.get_secret_value(),
-                        aws_secret_access_key=self._config.secret_access_key.get_secret_value(),
-                        config=Config(
-                            signature_version="s3v4",
-                            s3={"addressing_style": "path"},
-                            retries={"max_attempts": 3, "mode": "standard"},
-                            connect_timeout=5,
-                            read_timeout=30,
-                            # R2 does not need the newer default CRC trailers; only send checksums when required.
-                            request_checksum_calculation="when_required",
-                            response_checksum_validation="when_required",
-                        ),
-                    )
+                    self._client = self._new_client(self._config.access_key_id, self._config.secret_access_key)
         return self._client
+
+    @property
+    def can_sign(self) -> bool:
+        return self._read_client is not None or bool(
+            self._config.read_access_key_id and self._config.read_secret_access_key)
+
+    def presign_get(self, url: str, *, expires_in: int = PLAY_SECONDS) -> str:
+        """A GET URL for one stored media URL, valid `expires_in` seconds. Signed with the READ-ONLY credential and
+        never with the write credential. Computed locally (no network); never log the result."""
+        key = playable_key(url, self._config.public_base)
+        if not self.can_sign:
+            raise StorageError("r2_read_credential_missing")
+        try:
+            if self._read_client is None:
+                with self._lock:
+                    if self._read_client is None:
+                        self._read_client = self._new_client(self._config.read_access_key_id,
+                                                             self._config.read_secret_access_key)
+            return self._read_client.generate_presigned_url(
+                "get_object", ExpiresIn=expires_in, HttpMethod="GET",
+                Params={"Bucket": self._config.bucket, "Key": key})
+        except Exception as exc:  # noqa: BLE001
+            raise StorageError(_reason(exc)) from None
 
     async def _call(self, fn):
         try:
@@ -475,10 +582,17 @@ class R2Store:
     async def list_tts_audio(self) -> list[ListedObject]:
         """Every object under tts-audio/ (key, LastModified, size), at most MAX_LISTED_UPLOADS. A failed page fails
         the whole listing (StorageError): nothing is then deleted."""
+        return await self._list_sized(TTS_PREFIX)
+
+    async def list_soundboard(self) -> list[ListedObject]:
+        """Every object under soundboards/, as list_tts_audio."""
+        return await self._list_sized(SOUNDBOARD_PREFIX)
+
+    async def _list_sized(self, prefix: str) -> list[ListedObject]:
         def list_all():
             found, token = [], None
             while len(found) < MAX_LISTED_UPLOADS:
-                kwargs = {"Bucket": self._config.bucket, "Prefix": TTS_PREFIX, "MaxKeys": 1000}
+                kwargs = {"Bucket": self._config.bucket, "Prefix": prefix, "MaxKeys": 1000}
                 if token:
                     kwargs["ContinuationToken"] = token
                 r = self._s3().list_objects_v2(**kwargs)

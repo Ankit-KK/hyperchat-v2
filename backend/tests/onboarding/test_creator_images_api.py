@@ -11,7 +11,7 @@ from app.onboarding.images import RATE_BUCKET
 from app.routers.creator_images import service_for
 from app.storage.memory import InMemoryObjectStore
 from app.storage.r2 import StorageError
-from tests.integration import (
+from tests.integration import (identifier,
     ORIGIN,
     csrf_headers,
     db,
@@ -37,7 +37,7 @@ def png(size, color=(200, 30, 30)) -> bytes:
 @pytest.fixture
 def imgs(app):
     store = InMemoryObjectStore(public_base=BASE)
-    service_for(app.app).store = store
+    service_for(app.app).store = app.app_state.public.store = store
     app.store = store
     yield app
 
@@ -76,12 +76,13 @@ def test_owner_uploads_both_images_and_the_public_api_serves_them(imgs):
     assert r.headers["cache-control"] == "no-store"
     assert [(v["width"], v["height"]) for v in body["variants"]] == [(1024, 1024), (256, 256)]
     assert body["quality_warning"] is False and body["url"] == body["variants"][0]["url"]
-    assert body["url"].startswith(f"{BASE}/creator-assets/{sid}/logo/") and body["url"].endswith(".webp")
+    logo = identifier(body["url"], BASE)  # responses carry signed URLs; the database keeps the identifier
+    assert logo.startswith(f"{BASE}/creator-assets/{sid}/logo/") and logo.endswith(".webp")
     r = put(imgs, slug, "background", png((4000, 2000)), h)
     assert r.status_code == 200, r.text
     bg = r.json()
     assert [(v["width"], v["height"]) for v in bg["variants"]] == [(1920, 1080), (2560, 1440)]
-    assert pointers(sid) == (body["url"], bg["url"])
+    assert pointers(sid) == (logo, identifier(bg["url"], BASE))
     assert len(imgs.store.objects) == 4
     listed = imgs.get(f"/api/v1/streamers/{sid}/images")
     assert listed.status_code == 200
@@ -99,7 +100,7 @@ def test_linked_account_may_upload(imgs):
     r = put(b, sid, "profile", png((300, 300)), h)
     assert r.status_code == 200, r.text
     assert r.json()["quality_warning"] is True
-    assert pointers(sid)[0] == r.json()["url"]
+    assert pointers(sid)[0] == identifier(r.json()["url"], BASE)
 
 
 def test_stranger_403_and_anonymous_401(imgs):
@@ -126,7 +127,7 @@ def test_pending_creator_may_upload(imgs):
     update_streamer(sid, status="pending")
     r = put(imgs, sid, "background", png((1920, 1080)), h)
     assert r.status_code == 200, r.text
-    assert pointers(sid)[1] == r.json()["url"]
+    assert pointers(sid)[1] == identifier(r.json()["url"], BASE)
 
 
 def test_validation_failures_leave_nothing(imgs):
@@ -159,7 +160,7 @@ def test_rate_limit_20_per_creator_per_day(imgs):
 
 def test_failed_upload_keeps_the_pointer_and_deletes_its_objects(imgs):
     sid, _, h = creator(imgs)
-    first = put(imgs, sid, "profile", png((900, 900)), h).json()["url"]
+    first = identifier(put(imgs, sid, "profile", png((900, 900)), h).json()["url"], BASE)
     live = set(imgs.store.objects)
 
     class FailSecondPut(InMemoryObjectStore):
@@ -182,11 +183,11 @@ def test_failed_upload_keeps_the_pointer_and_deletes_its_objects(imgs):
 
 def test_replacement_swaps_the_pointer_and_keeps_the_old_objects(imgs):
     sid, slug, h = creator(imgs)
-    first = put(imgs, sid, "profile", png((900, 900)), h).json()["url"]
-    second = put(imgs, sid, "profile", png((900, 900), color=(0, 0, 255)), h).json()["url"]
+    first = identifier(put(imgs, sid, "profile", png((900, 900)), h).json()["url"], BASE)
+    second = identifier(put(imgs, sid, "profile", png((900, 900), color=(0, 0, 255)), h).json()["url"], BASE)
     assert first != second and pointers(sid)[0] == second
     assert first[len(BASE) + 1:] in imgs.store.objects  # superseded objects stay (Phase B cleans them up)
-    assert imgs.get(f"/api/v1/public/streamers/{slug}").json()["brand_logo_url"] == second
+    assert identifier(imgs.get(f"/api/v1/public/streamers/{slug}").json()["brand_logo_url"], BASE) == second
 
 
 def test_same_image_again_reuses_its_objects(imgs):

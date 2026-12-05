@@ -321,15 +321,16 @@ def test_21_a_signed_auto_approved_donation_is_spoken_and_played_by_the_obs_clai
         conn.execute("UPDATE public.donations SET audio_scheduled_at = now() - interval '1 minute' WHERE id = %s",
                      (did,))
     queue = AudioQueue(factory())
-    r = run(queue.claim(sid, slug, "https://media.example.test"))
-    assert r.item is not None and (r.item.donation["id"], r.item.kind, r.item.audio_url) == (did, "tts", url)
+    store = InMemoryObjectStore()
+    r = run(queue.claim(sid, slug, "https://media.example.test", store))
+    assert r.item is not None and (r.item.donation["id"], r.item.kind, r.item.audio_url) == (did, "tts", store.presign_get(url))
     with db() as conn:
         assert conn.execute("SELECT event, facts FROM public.realtime_outbox WHERE subject_id = %s "
                             "AND event = 'audio-now-playing'", (did,)).fetchall() == [("audio-now-playing",
                                                                                      {"kind": "tts"})]
         assert conn.execute("SELECT audio_played_at IS NOT NULL FROM public.donations WHERE id = %s",
                             (did,)).fetchone() == (True,)
-    assert run(queue.claim(sid, slug, "https://media.example.test")).item is None
+    assert run(queue.claim(sid, slug, "https://media.example.test", store)).item is None
 
 
 def test_27_completion_rolls_back_when_the_outbox_write_fails(clean, monkeypatch):
