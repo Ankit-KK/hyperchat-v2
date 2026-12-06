@@ -120,6 +120,7 @@ describe("headers", () => {
       "connect-src 'self' https://api.quicktestspace.site https://api.razorpay.com https://lumberjack.razorpay.com;",
     );
     expect(pub).toContain("frame-src https://api.razorpay.com https://checkout.razorpay.com;");
+    expect(pub).toContain("style-src 'self' 'nonce-n0nce';"); // checkout.js's inline <style> stays refused
     expect(pub).toContain("frame-ancestors 'none'");
     for (const zone of ["auth", "dashboard", "overlay"] as const) {
       const csp = securityHeaders(zone, opts)["Content-Security-Policy"]!;

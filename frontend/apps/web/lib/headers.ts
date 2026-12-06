@@ -18,12 +18,13 @@ export function securityHeaders(
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ""}`,
     // Dev only: Next's dev overlay injects <style> without the nonce (and a nonce would void 'unsafe-inline').
+    // checkout.js's own <style> is refused here on purpose; its rules ship in [slug]/razorpay-checkout.css.
     dev ? "style-src 'self' 'unsafe-inline'" : `style-src 'self' 'nonce-${nonce}'`,
     "style-src-attr 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
     "font-src 'self'",
     // Donor checkout runs on the public host only: Razorpay Checkout's frame and its API (checkout.js itself loads
-    // under 'strict-dynamic'). Razorpay publishes no host list: these are to be confirmed on DEV.
+    // under 'strict-dynamic'). Razorpay publishes no host list; a real payment on DEV is still to be checked.
     zone === "public"
       ? `connect-src 'self' ${apiOrigin} ${RAZORPAY_CONNECT}`
       : `connect-src 'self' ${apiOrigin}`,

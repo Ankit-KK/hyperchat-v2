@@ -186,8 +186,12 @@ It covers text messages paid with Razorpay or Stripe. Voice, media, HyperSound a
   status; without it (another tab or browser) it shows a neutral "being processed" note.
 - The public host's CSP adds Razorpay Checkout: `frame-src https://api.razorpay.com https://checkout.razorpay.com`
   and `connect-src https://api.razorpay.com https://lumberjack.razorpay.com`. `checkout.js` loads under
-  `'strict-dynamic'`. Razorpay publishes no host list, so these hosts are **not verified on DEV yet**: open a test
-  payment on DEV and check the browser console for CSP reports before relying on them.
+  `'strict-dynamic'`. Razorpay publishes no host list. Checked 2026-12-06 under `next start`: Checkout loaded and
+  opened its frame from `api.razorpay.com` with a dummy order. The only report was `checkout.js`'s own inline
+  `<style>`, which stays refused: its rules (frame size, mobile layout, loader keyframes) ship in
+  `[slug]/razorpay-checkout.css`, so one `style-src-elem` report per opened Checkout is expected. Razorpay serves
+  several builds, so no hash would hold. A **real test payment on DEV is still to be checked** (the methods inside
+  the frame, and `lumberjack`); watch the console for other reports.
 
 ## Sharing the apex with the marketing website
 
