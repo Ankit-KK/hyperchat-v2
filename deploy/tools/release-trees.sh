@@ -25,8 +25,8 @@ set -uo pipefail
 usage() { echo "usage: $0 copy|switch dev|prod <release-id> | verify dev|prod [<release-id>]" >&2; exit 2; }
 CMD="${1:-}"; ENV_="${2:-}"; ID="${3:-}"
 case "$ENV_" in
-  dev)  API=/opt/hyperchat;      TREES="hyperchat-alerts hyperchat-paymonitor hyperchat-rates hyperchat-invscan" ;;
-  prod) API=/opt/hyperchat-prod; TREES="hyperchat-prod-alerts hyperchat-prod-paymonitor hyperchat-prod-rates hyperchat-prod-invscan" ;;
+  dev)  API=/opt/hyperchat;      TREES="hyperchat-alerts hyperchat-paymonitor hyperchat-rates hyperchat-invscan hyperchat-ledger" ;;
+  prod) API=/opt/hyperchat-prod; TREES="hyperchat-prod-alerts hyperchat-prod-paymonitor hyperchat-prod-rates hyperchat-prod-invscan hyperchat-prod-ledger" ;;
   *) usage ;;
 esac
 ID_RE='^[0-9a-f]{7,40}$'  # a commit prefix: never a path

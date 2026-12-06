@@ -31,13 +31,17 @@ UNITS = {"systemd/hyperchat-api.service": "hyperchat", "systemd/hyperchat-worker
          "systemd/hyperchat-prod-paymonitor.service": "hyperchat-prod-paymonitor",
          # 0065 (F-1): the exchange-rate writer, its own release tree too
          "systemd/hyperchat-rates.service": "hyperchat-rates",
-         "systemd/hyperchat-prod-rates.service": "hyperchat-prod-rates"}
+         "systemd/hyperchat-prod-rates.service": "hyperchat-prod-rates",
+         # the ledger poster (shadow), its own release tree too
+         "systemd/hyperchat-ledger-poster.service": "hyperchat-ledger",
+         "systemd/hyperchat-prod-ledger-poster.service": "hyperchat-prod-ledger"}
 # 0054 unit -> (OS user, module, env file name)
 PROCESS_UNITS = {f"systemd/{svc}-{name}.service": (f"{svc}-{suffix}", module, env)
                  for svc in ("hyperchat", "hyperchat-prod")
                  for name, suffix, module, env in (("alert-delivery", "alerts", "alert_delivery", "alert-delivery.env"),
                                                    ("paymonitor", "paymonitor", "paymonitor", "paymonitor.env"),
-                                                   ("rates", "rates", "public.exchange_rates", "rates.env"))}
+                                                   ("rates", "rates", "public.exchange_rates", "rates.env"),
+                                                   ("ledger-poster", "ledger", "ledger.poster", "ledger-poster.env"))}
 # migration 0077 (D2): the invoice scanner unit -> its OS user. Not in UNITS / PROCESS_UNITS: it keeps no
 # NoNewPrivileges (its one sudo call to the scan launcher needs setuid) and writes only the launcher's work directory.
 INVSCAN_UNITS = {f"systemd/{svc}-invscan.service": f"{svc}-invscan"
@@ -210,10 +214,20 @@ def test_each_0054_process_runs_from_its_own_tree_without_the_api_group(rel, exp
     assert (u["SystemCallArchitectures"], u["MemoryMax"]) == ("native", "256M")
 
 
+@pytest.mark.parametrize("svc", ["hyperchat", "hyperchat-prod"])
+def test_the_ledger_poster_has_no_network_and_a_bounded_timer(svc):
+    u = unit(f"systemd/{svc}-ledger-poster.service")
+    assert (u["Type"], u["PrivateNetwork"], u["RestrictAddressFamilies"]) == ("oneshot", "yes", "AF_UNIX")
+    timer = read(f"systemd/{svc}-ledger-poster.timer")
+    assert "OnUnitInactiveSec=15min" in timer and "WantedBy=timers.target" in timer
+    env = read("ledger-poster.env.example")
+    assert "HYPERCHAT_DB_USER=hyperchat_ledger" in env and "HYPERCHAT_LEDGER_POSTER_ENABLED=false" in env
+
+
 def test_the_release_tool_and_the_audit_name_the_same_trees_as_the_units():
     tool, audit = read("tools/release-trees.sh"), read("check_isolation.sh")
-    assert 'TREES="hyperchat-alerts hyperchat-paymonitor hyperchat-rates hyperchat-invscan"' in tool
-    assert 'TREES="hyperchat-prod-alerts hyperchat-prod-paymonitor hyperchat-prod-rates hyperchat-prod-invscan"' in tool
+    assert 'TREES="hyperchat-alerts hyperchat-paymonitor hyperchat-rates hyperchat-invscan hyperchat-ledger"' in tool
+    assert 'TREES="hyperchat-prod-alerts hyperchat-prod-paymonitor hyperchat-prod-rates hyperchat-prod-invscan hyperchat-prod-ledger"' in tool
     assert 'PU="$SVC-$SUFFIX"; PAPP="/opt/$PU"' in audit
     assert "release-trees.sh" in read("tools/check-alert-delivery.sh")
 
@@ -566,7 +580,8 @@ def fake_processes(root: Path) -> None:
     for user, unit_name, env_name in (("hyperchat-alerts", "hyperchat-alert-delivery", "alert-delivery.env"),
                                       ("hyperchat-paymonitor", "hyperchat-paymonitor", "paymonitor.env"),
                                       ("hyperchat-rates", "hyperchat-rates", "rates.env"),
-                                      ("hyperchat-invscan", "hyperchat-invscan", "invscan.env")):  # 0077 (D2)
+                                      ("hyperchat-invscan", "hyperchat-invscan", "invscan.env"),  # 0077 (D2)
+                                      ("hyperchat-ledger", "hyperchat-ledger-poster", "ledger-poster.env")):
         release = root / f"opt/{user}/releases/abc123"
         (release / "backend/app").mkdir(parents=True)
         (release / "backend/RELEASE").write_text("abc123\n")
@@ -590,6 +605,7 @@ def test_the_audit_skips_the_0054_processes_until_installed_then_passes_a_correc
     assert "OK    hyperchat-paymonitor not installed (skipped)" in out.stdout
     assert "OK    hyperchat-rates not installed (skipped)" in out.stdout
     assert "OK    hyperchat-invscan not installed (skipped)" in out.stdout
+    assert "OK    hyperchat-ledger-poster not installed (skipped)" in out.stdout
     fake_processes(tmp_path)
     out = audit(tmp_path)
     assert out.returncode == 0, out.stdout + out.stderr
@@ -599,6 +615,8 @@ def test_the_audit_skips_the_0054_processes_until_installed_then_passes_a_correc
                  "OK    hyperchat-paymonitor runs as hyperchat-paymonitor from /opt/hyperchat-paymonitor",
                  "OK    hyperchat-rates runs as hyperchat-rates from /opt/hyperchat-rates", "OK    rates.env is",
                  "OK    hyperchat-invscan runs as hyperchat-invscan from /opt/hyperchat-invscan", "OK    invscan.env is",
+                 "OK    hyperchat-ledger-poster runs as hyperchat-ledger from /opt/hyperchat-ledger",
+                 "OK    ledger-poster.env is",
                  "OK    hyperchat-alert-delivery has no supplementary group", "OK    paymonitor.env is"):
         assert any(o.startswith(line) for o in out.stdout.splitlines()), (line, out.stdout)
 
