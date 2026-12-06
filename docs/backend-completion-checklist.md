@@ -29,7 +29,7 @@ where a backend item exists only to make them possible.
   - CRE-9 (creator page provisioning);
   - OPS-2 (the nginx incident safeguards).
 - **Deferred:** a public leaderboard and recent-donations feed (D10 stays dropped).
-- **Out of scope:** voluntary refunds.
+- **Out of scope:** voluntary refunds; HyperPoints and viewer rewards (a HyperStore feature, owner 2026-12-06: no rewards backend, points accounting, viewer accounts or redemption here; any integration would be a separate cross-product project).
 
 ## Backend completion status (2026-11-25)
 
