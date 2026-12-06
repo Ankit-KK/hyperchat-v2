@@ -36,9 +36,9 @@ audit() { bash "$PG/roles_audit.sh" | (cd / && runuser -u postgres -- psql -X -q
 fields() { awk '!/^[[:space:]]*(#|$)/ && $1 == "hyperchat" {print $1, $2, $3}' "$1"; }
 rules() { awk '{ sub(/#.*/, "") } NF { $1 = $1; print }' "$1"; }
 
-for u in hyperchat hyperchat-stepup hyperchat-alerts hyperchat-paymonitor hyperchat-rates hyperchat-invscan hyperchat-pdfcheck \
+for u in hyperchat hyperchat-stepup hyperchat-alerts hyperchat-paymonitor hyperchat-rates hyperchat-invscan hyperchat-pdfcheck hyperchat-ledger \
          hyperchat-prod hyperchat-prod-stepup hyperchat-prod-alerts hyperchat-prod-paymonitor hyperchat-prod-rates \
-         hyperchat-prod-invscan hyperchat-prod-pdfcheck mallory; do
+         hyperchat-prod-invscan hyperchat-prod-pdfcheck hyperchat-prod-ledger mallory; do
   id "$u" >/dev/null 2>&1 || useradd -r -M -s /usr/sbin/nologin "$u"
 done
 trap 'pg_dropcluster 15 restoretest --stop >/dev/null 2>&1 || true; pg_dropcluster 17 hyperchat --stop >/dev/null 2>&1 || true' EXIT
@@ -92,6 +92,7 @@ for c in "5433 hyperchat_dev hyperchat" "5432 hyperchat hyperchat-prod"; do
   allowed "$svc-invscan" "$port" hyperchat_invoice_scan "$db"  # migration 0077 (D2)
   denied "$svc-pdfcheck" "$port" hyperchat_invoice_scan "$db"  # its sandbox user reaches no role
   denied "$svc-pdfcheck" "$port" hyperchat_app "$db"
+  allowed "$svc-ledger" "$port" hyperchat_ledger_poster "$db"  # 0087: the ledger poster
   if (cd / && runuser -u postgres -- psql -X -At "host=$SOCK port=$port user=postgres dbname=replication replication=true" \
         -c IDENTIFY_SYSTEM) >/dev/null 2>&1; then ok "postgres replication connection on :$port"
   else bad "postgres cannot open a replication connection on :$port (locked out)"; fi

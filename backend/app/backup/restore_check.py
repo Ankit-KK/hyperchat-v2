@@ -52,6 +52,7 @@ RUNTIME_ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperch
                  "hyperchat_stepup", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
                  "hyperchat_rates",  # hyperchat_rates: migration 0065 (F-1)
                  "hyperchat_invoice_scan",  # migration 0077 (D2): the agency invoice PDF scanner
+                 "hyperchat_ledger_poster",  # migration 0087: the ledger poster
                  "hyperchat_ledger")  # 0067: NOLOGIN, but its EXECUTE grants are checked like every roles.sql role
 # T26: what each runtime role may do on every public function and table (per privilege) that existed at any revision
 # up to PROTECTED_THROUGH, and the revision from which that holds (an older set legitimately
@@ -59,7 +60,7 @@ RUNTIME_ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperch
 # never from the database being checked. An object the file does not know, or a set newer than PROTECTED_THROUGH, fails
 # the check (unknown_objects); a listed object absent from an older set is simply not there.
 PROTECTED_OBJECTS = Path(__file__).with_name("protected_objects.json")
-PROTECTED_THROUGH = "0086"
+PROTECTED_THROUGH = "0087"
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
 
 

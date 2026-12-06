@@ -1,12 +1,12 @@
 # PRODUCTION ledger poster (shadow only), one pass per start (hyperchat-prod-ledger-poster.timer): python -m app.ledger.poster runs the
 # pending walkers ledger_post_pending (0067) then agency_commission_post_pending (0073), in bounded batches, as the role
-# hyperchat_ledger (EXECUTE on those writers, no table access). Its own OS user (hyperchat-prod-ledger, pg_ident.production.conf) and its own
+# hyperchat_ledger_poster (migration 0087: EXECUTE on those two walkers, no table access). Its own OS user (hyperchat-prod-ledger, pg_ident.production.conf) and its own
 # root-owned release tree /opt/hyperchat-prod-ledger (root:hyperchat-prod-ledger 0750; RG-1), a copy of the API's release that
 # deploy/tools/release-trees.sh switches together with the API's. Its environment file holds the database settings,
-# HYPERCHAT_DB_USER=hyperchat_ledger and the poster switch only (deploy/ledger-poster.env.example; no secret). No
+# HYPERCHAT_DB_USER=hyperchat_ledger_poster and the poster switch only (deploy/ledger-poster.env.example; no secret). No
 # network: the database is reached over its Unix socket. Off by default; installing it is a separate owner go.
 [Unit]
-Description=HyperChat v2 ledger poster (shadow: postings under hyperchat_ledger) - PRODUCTION
+Description=HyperChat v2 ledger poster (shadow: postings under hyperchat_ledger_poster) - PRODUCTION
 After=postgresql.service
 
 [Service]

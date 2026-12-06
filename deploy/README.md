@@ -270,7 +270,7 @@ systemd/hyperchat[-prod]-rates.{service,timer}  exchange-rate writer, an hourly 
 systemd/hyperchat[-prod]-invscan.{service,timer}  agency invoice PDF scanner as hyperchat_invoice_scan (migration
                                 0077 (D2); deploy/invscan.env.example, deploy/invoice-scan/; not installed yet).
 systemd/hyperchat[-prod]-ledger-poster.{service,timer}  ledger poster (shadow), a bounded pass every 15 min as
-                                hyperchat_ledger, no network (deploy/ledger-poster.env.example; off by default; not
+                                hyperchat_ledger_poster, no network (deploy/ledger-poster.env.example; off by default; not
                                 installed yet). Create its user and /opt tree before the next release-trees switch:
                                 docs/operations/ledger-poster.md
                                 Both run from their own release tree, never the API's ("Process release trees")

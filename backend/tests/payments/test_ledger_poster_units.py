@@ -8,7 +8,7 @@ from app.ledger import poster
 
 
 class FakeConn:
-    def __init__(self, user="hyperchat_ledger", replies=None, autocommit=True):
+    def __init__(self, user="hyperchat_ledger_poster", replies=None, autocommit=True):
         self.autocommit, self.user, self.calls = autocommit, user, []
         self.replies = {k: list(v) for k, v in (replies or {}).items()}
 
@@ -55,7 +55,7 @@ def test_any_other_session_is_refused_before_a_writer_runs(conn):
 
 
 def _settings(**kw):
-    base = dict(db_user="hyperchat_ledger", ledger_poster_enabled=True, ledger_poster_batch=1,
+    base = dict(db_user="hyperchat_ledger_poster", ledger_poster_enabled=True, ledger_poster_batch=1,
                 ledger_poster_max_batches=1)
     return SimpleNamespace(**{**base, **kw})
 
