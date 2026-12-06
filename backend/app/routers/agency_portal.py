@@ -127,9 +127,20 @@ async def agency_dashboard(request: Request, principal: AgencyPrincipal = Depend
         affiliations = {"pending": 0, "active": 0, "closed": 0}
         for state, n in await cur.fetchall():
             affiliations[AFFILIATION_VIEW.get(state, "closed")] += n  # a later state (e.g. terminated): closed
+        payouts = await payout_availability(cur, principal.agency_id)
     return {"agency": public_principal(principal)["agency"],
             "invitations": {**invitations, "total": sum(invitations.values())},
-            "affiliations": {**affiliations, "total": sum(affiliations.values())}}
+            "affiliations": {**affiliations, "total": sum(affiliations.values())},
+            "payouts": payouts}
+
+
+async def payout_availability(cur, agency_id: str) -> dict:
+    """9001: whether agency payouts are enabled in the agency's country ("payments not yet available in your country"
+    otherwise) and in which currencies. Never the evidence or the required verification fields."""
+    await cur.execute("SELECT o_available, o_reason, o_currencies FROM public.agency_payout_availability(%s)",
+                      (agency_id,))
+    available, reason, currencies = await cur.fetchone()
+    return {"available": available, "reason": reason, "currencies": list(currencies)}
 
 
 # ── admin: agencies and their owner invitation ───────────────────────────────────────────────────────────────────
@@ -177,7 +188,9 @@ async def get_agency(agency_id: str, request: Request, current: CurrentUser = De
     rows = await _agencies(request, "g.id = %s", (_agency_id(agency_id),))
     if not rows:
         raise AuthError(404, "Agency not found", "not_found")
-    return {"agency": rows[0]}
+    async with request.app.state.db.connection() as conn, conn.cursor() as cur:
+        payouts = await payout_availability(cur, rows[0]["id"])
+    return {"agency": rows[0], "payouts": payouts}
 
 
 async def _issue(request: Request, agency_id: str, actor_id: str, token_hash: str, grant: Grant | None) -> dict:
