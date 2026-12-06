@@ -1,7 +1,7 @@
 """Admin routes for SHADOW payout batches (migration 0089). Nothing here pays: every batch, approval and manifest is
 mode 'shadow', and a manifest says so on its first line.
 
-The database definers decide every rule (the approval policy, the live re-check, the digest, the actor). These
+The database definers decide every rule (the owner-only approver, the live re-check, the digest, the actor). These
 routes authenticate, consume the step-up grant in the definer's transaction and map results. A payout step-up is
 REQUIRED even while stepup_enforcement is 'draft' (the definer refuses without one as well). The approver is the
 grant's user, never a value the client sends (SEC-09).
@@ -31,11 +31,12 @@ _REFUSALS = {
     "blocks_present": (409, "A creator in this batch is blocked or held now: reject the batch and walk again"),
     "account_changed": (409, "A payout account changed since the batch was built: reject the batch and walk again"),
     "digest_mismatch": (409, "The batch is not the one you reviewed"),
-    "policy_unset": (409, "No payout approval policy is recorded yet (owner decision)"),
-    "not_approved": (409, "The batch does not have the approvals the policy requires"),
+    "owner_unset": (409, "The owner has not recorded the payout approver account yet"),
+    "owner_inactive": (409, "The recorded payout approver account is missing, disabled or no longer an administrator"),
+    "not_approved": (409, "The recorded owner account has not approved this batch"),
     "step_up_required": (403, "Approve this action with your passkey"),
-    "not_authorized": (403, "The payout approval policy names another approver"),
-    "already_approved": (409, "You already approved this batch: a different administrator must approve it"),
+    "not_owner": (403, "Only the recorded owner account approves payout batches"),
+    "already_approved": (409, "You already approved this batch"),
     "balance_changed": (409, "A creator's balance fell since the build (refund, hold or dispute): reject the batch "
                              "and walk again"),
 }
@@ -125,7 +126,7 @@ async def approve_batch(batch_id: str, body: ApproveIn, request: Request,
     bid = _batch_id(batch_id)
     row = await _run(request, stepup, f"payout-batch:{bid}", {"digest": body.digest},
                      "SELECT o_result, o_approvals FROM public.ledger_payout_batch_approve(%s, %s)",
-                     (bid, body.digest), ("approved", "awaiting_approval"))
+                     (bid, body.digest), ("approved",))
     security_event("payout_batch_approved", level=20, user_id=current.user.id, batch_id=bid,
                    client_ip=client_ip(request))
     return {"id": bid, "mode": "shadow", "result": row["o_result"], "approvals": row["o_approvals"]}

@@ -4,6 +4,7 @@ through step-up grants whose user is the actor (SEC-09), rejection and expiry vo
 
 import hashlib
 import secrets
+import uuid
 from datetime import timedelta
 from io import StringIO
 
@@ -81,12 +82,13 @@ def _digest(batch: int) -> str:
 
 @pytest.fixture
 def policy():
-    """Record an approval policy in force from now (owner: configuration is data); removed afterwards."""
-    def insert(required: int = 2, sole: str | None = None):
+    """Record the owner-only approver in force from now, as the schema owner does after deploy (each test inserts its
+    own fixture owner: nothing is seeded); removed afterwards."""
+    def insert(owner: str, expiry: str = "3 days"):
         with fixture_db() as conn:
-            conn.execute("INSERT INTO public.ledger_payout_approval_policy (required_approvals, "
-                         "sole_approver_user_id, effective_from, reason) VALUES (%s, %s, now(), "
-                         "'test: a payout approval policy')", (required, sole))
+            conn.execute("INSERT INTO public.ledger_payout_approval_policy (approver_user_id, batch_expiry, "
+                         "effective_from, reason) VALUES (%s, %s::interval, clock_timestamp(), "
+                         "'test: a payout approval policy')", (owner, expiry))
     yield insert
     with fixture_db() as conn, conn.transaction():
         conn.execute("ALTER TABLE public.ledger_payout_approval_policy DISABLE TRIGGER "
@@ -105,7 +107,27 @@ def test_grants_are_exact_and_the_policy_ships_empty():
                 held = conn.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')", (role, fn)).fetchone()[0]
                 assert held == ((role == "hyperchat_app" and fn in APP_FNS)
                                 or (role == LEDGER and fn in LEDGER_FNS)), (role, fn)
-        assert conn.execute("SELECT count(*) FROM public.ledger_payout_approval_policy").fetchone()[0] == 0  # Q1 open
+        assert conn.execute("SELECT count(*) FROM public.ledger_payout_approval_policy").fetchone()[0] == 0  # no seed
+
+
+def test_only_the_schema_owner_writes_the_approver_and_the_row_is_append_only(policy):
+    """Owner-only approver: no runtime role may write it (app and worker not even SELECT), and once written it is
+    never updated, deleted or truncated (the 0029 evidence-guard style, through 0067's append-only trigger)."""
+    t = "public.ledger_payout_approval_policy"
+    with fixture_db() as conn:
+        for role in ROLES:
+            for priv in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+                assert not conn.execute("SELECT has_table_privilege(%s, %s, %s)", (role, t, priv)).fetchone()[0], \
+                    (role, priv)
+        for role in ("hyperchat_app", "hyperchat_worker"):
+            assert not conn.execute("SELECT has_table_privilege(%s, %s, 'SELECT')", (role, t)).fetchone()[0], role
+    with db("hyperchat_app") as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute(f"INSERT INTO {t} (approver_user_id, effective_from, reason) VALUES (gen_random_uuid(), "
+                     "now(), 'test: a payout approval policy')")
+    policy(_admin())
+    for sql in (f"UPDATE {t} SET approver_user_id = gen_random_uuid()", f"DELETE FROM {t}", f"TRUNCATE {t}"):
+        with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
+            conn.execute(sql)
 
 
 def test_payout_configuration_is_never_backdated():
@@ -116,8 +138,8 @@ def test_payout_configuration_is_never_backdated():
     for sql, args in ((rule, ("-infinity",)), (rule, (_now() - timedelta(seconds=1),)),
                       ("INSERT INTO public.ledger_review_thresholds (threshold_inr_paise, effective_from, reason) "
                        "VALUES (1, now() - interval '1 day', 'test: a backdated threshold')", ()),
-                      ("INSERT INTO public.ledger_payout_approval_policy (required_approvals, effective_from, reason) "
-                       "VALUES (1, now() - interval '1 day', 'test: a backdated policy')", ())):
+                      ("INSERT INTO public.ledger_payout_approval_policy (approver_user_id, effective_from, reason) "
+                       "VALUES (gen_random_uuid(), now() - interval '1 day', 'test: a backdated policy')", ())):
         with fixture_db() as conn, pytest.raises(psycopg.errors.InvalidParameterValue):
             conn.execute(sql, args)
 
@@ -174,6 +196,24 @@ def test_an_open_batch_older_than_its_window_expires_and_voids_its_instructions(
     assert _voided(sid) == 1 and _build(sid)[0] == "instructed"  # owed again, never deducted as paid
 
 
+def test_the_policy_sets_the_approval_window_within_its_cap(policy):
+    """Q6 (owner ruling): 3 days; the approver row may shorten it, never lengthen it (that is a new migration)."""
+    for too in ("3 days 1 second", "0", "-1 hour"):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            policy(_admin(), too)
+    sid, _ = _creator()
+    batch = _batch(sid)
+    with fixture_db() as conn, conn.transaction():  # two hours old: inside the default window
+        conn.execute("ALTER TABLE public.ledger_payout_batches DISABLE TRIGGER ledger_payout_batches_append_only")
+        conn.execute("UPDATE public.ledger_payout_batches SET built_at = now() - interval '2 hours' WHERE id = %s",
+                     (batch,))
+        conn.execute("ALTER TABLE public.ledger_payout_batches ENABLE TRIGGER ledger_payout_batches_append_only")
+    _prepare(_now())
+    assert _voided(sid) == 0
+    policy(_admin(), "1 hour")
+    assert _prepare(_now())[0] >= 1 and _voided(sid) == 1
+
+
 def test_prepare_voids_an_unbatched_instruction_of_an_earlier_period():
     """A build whose period never closed (the walk stopped) must not keep the amount deducted forever."""
     sid, _ = _creator()
@@ -200,10 +240,11 @@ def test_close_excludes_a_creator_with_foreign_currency_earnings_l_fx_1():
 # ── approval, rejection, manifest (through the API, with real passkey grants) ──
 
 def _admin_session(api, local: str):  # noqa: F811
+    """An administrator with a passkey: (browser, headers, authenticator, user id)."""
     email = f"{local}-{secrets.token_hex(3)}{DOMAIN}"
-    make_user(email, role="admin")
+    uid = make_user(email, role="admin")
     b, h = browser(api, email)
-    return b, h, enroll(api, b, h, email)
+    return b, h, enroll(api, b, h, email), uid
 
 
 def _batch(sid: str) -> int:
@@ -220,29 +261,39 @@ def _post_with(b, h, auth, action: str, batch: int, params: dict, path: str, bod
     return b.post(f"{B}/{batch}/{path}", json=body, headers={**h, GRANT: grant})
 
 
-def test_dual_control_approval_and_a_recorded_shadow_manifest(api, policy):  # noqa: F811
+def _approve(b, h, auth, batch: int, digest: str):
+    return _post_with(b, h, auth, "payout.batch.approve", batch, {"digest": digest}, "approve", {"digest": digest})
+
+
+def _events(batch: int) -> int:
+    with fixture_db() as conn:
+        return conn.execute("SELECT count(*) FROM public.ledger_payout_batch_events WHERE batch_id = %s",
+                            (batch,)).fetchone()[0]
+
+
+def test_only_the_recorded_owner_approves_and_the_manifest_is_recorded(api, policy):  # noqa: F811
     sid, _ = _creator()
     batch = _batch(sid)
     digest = _digest(batch)
-    a, ha, auth_a = _admin_session(api, "payb-a")
-    b, hb, auth_b = _admin_session(api, "payb-b")
+    a, ha, auth_a, owner = _admin_session(api, "payb-a")
+    b, hb, auth_b, _ = _admin_session(api, "payb-b")
 
     r = a.post(f"{B}/{batch}/approve", json={"digest": digest}, headers=ha)  # no grant, even in draft
     assert r.status_code == 403 and r.json()["reason"] == "step_up_required", r.text
-    r = _post_with(a, ha, auth_a, "payout.batch.approve", batch, {"digest": digest}, "approve", {"digest": digest})
-    assert r.status_code == 409 and r.json()["code"] == "policy_unset", r.text  # Q1: nobody approves yet
+    r = _approve(a, ha, auth_a, batch, digest)
+    assert r.status_code == 409 and r.json()["code"] == "owner_unset", r.text  # nothing seeded: nobody approves
 
-    policy(2)
-    assert _post_with(a, ha, auth_a, "payout.batch.approve", batch, {"digest": "0" * 64}, "approve",
-                      {"digest": "0" * 64}).json()["code"] == "digest_mismatch"
-    r = _post_with(a, ha, auth_a, "payout.batch.approve", batch, {"digest": digest}, "approve", {"digest": digest})
-    assert r.status_code == 200 and r.json()["result"] == "awaiting_approval", r.text
-    r = _post_with(a, ha, auth_a, "payout.batch.approve", batch, {"digest": digest}, "approve", {"digest": digest})
-    assert r.status_code == 409 and r.json()["code"] == "already_approved", r.text
+    policy(owner)
+    r = _approve(b, hb, auth_b, batch, digest)  # another administrator, with a valid grant of their own
+    assert r.status_code == 403 and r.json()["code"] == "not_owner", r.text
+    assert _events(batch) == 0  # the refusal rolled back: no event, the grant is unspent
+    assert _approve(a, ha, auth_a, batch, "0" * 64).json()["code"] == "digest_mismatch"
     assert _post_with(a, ha, auth_a, "payout.manifest.export", batch, {}, "manifest", None).json()["code"] == \
         "not_approved"
-    r = _post_with(b, hb, auth_b, "payout.batch.approve", batch, {"digest": digest}, "approve", {"digest": digest})
-    assert r.status_code == 200 and (r.json()["result"], r.json()["approvals"]) == ("approved", 2), r.text
+    r = _approve(a, ha, auth_a, batch, digest)
+    assert r.status_code == 200 and (r.json()["result"], r.json()["approvals"]) == ("approved", 1), r.text
+    r = _approve(a, ha, auth_a, batch, digest)
+    assert r.status_code == 409 and r.json()["code"] == "already_approved", r.text
 
     r = _post_with(b, hb, auth_b, "payout.manifest.export", batch, {}, "manifest", None)
     assert r.status_code == 200, r.text
@@ -256,7 +307,7 @@ def test_dual_control_approval_and_a_recorded_shadow_manifest(api, policy):  # n
     assert header.split(",")[4:7] == ["beneficiary_id", "amount_inr_paise", "currency"]
     assert row.split(",")[4:9] == [sid, "8900", "INR", row.split(",")[7], "4321"]
     assert "Test Holder" not in text and "TEST0000001" not in text and "enc:" not in text  # no bank details
-    with fixture_db() as conn:  # every approver is the grant's user, never a client-supplied id (SEC-09)
+    with fixture_db() as conn:  # every actor is the grant's user, never a client-supplied id (SEC-09)
         rows = conn.execute("SELECT e.actor_user_id = g.user_id FROM public.ledger_payout_batch_events e JOIN "
                             "public.stepup_grants g ON g.id = e.grant_id WHERE e.batch_id = %s", (batch,)).fetchall()
     assert rows and all(r[0] for r in rows)
@@ -264,16 +315,50 @@ def test_dual_control_approval_and_a_recorded_shadow_manifest(api, policy):  # n
         "not_open"  # one manifest per batch
 
 
+@pytest.mark.parametrize("state", ["disabled", "demoted", "deleted"])
+def test_an_inactive_owner_account_approves_nothing(policy, state):
+    """Fail closed: the named account must exist, be active and an administrator at approval and export (checked
+    before the grant is claimed, so the definer answers it to any caller)."""
+    sid, _ = _creator()
+    batch = _batch(sid)
+    owner = make_user(f"payb-owner-{secrets.token_hex(4)}{DOMAIN}", role="admin")
+    if state == "deleted":  # no FK: the row keeps naming an account that no longer exists
+        owner = str(uuid.uuid4())
+    else:
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.users SET " + ("is_active = false" if state == "disabled" else "role = 'user'")
+                         + " WHERE id = %s", (owner,))
+    policy(owner)
+    with db("hyperchat_app") as conn:
+        assert conn.execute("SELECT o_result FROM public.ledger_payout_batch_approve(%s, %s)",
+                            (batch, _digest(batch))).fetchone()[0] == "owner_inactive"
+        assert conn.execute("SELECT o_result FROM public.ledger_payout_manifest_build(%s)",
+                            (batch,)).fetchone()[0] == "owner_inactive"
+    assert _events(batch) == 0
+
+
+def test_the_manifest_needs_the_approval_of_the_owner_recorded_now(api, policy):  # noqa: F811
+    """An approval by a previous owner account does not authorize export after the owner records another."""
+    sid, _ = _creator()
+    batch = _batch(sid)
+    digest = _digest(batch)
+    a, ha, auth_a, owner = _admin_session(api, "payb-m")
+    policy(owner)
+    assert _approve(a, ha, auth_a, batch, digest).json()["result"] == "approved"
+    policy(_admin())
+    assert _post_with(a, ha, auth_a, "payout.manifest.export", batch, {}, "manifest", None).json()["code"] == \
+        "not_approved"
+
+
 def test_rejection_voids_the_batch_and_a_changed_account_refuses_approval(api, policy):  # noqa: F811
-    policy(1)
     sid, uid = _creator()
     batch = _batch(sid)
-    a, ha, auth_a = _admin_session(api, "payb-r")
+    a, ha, auth_a, owner = _admin_session(api, "payb-r")
+    policy(owner)
     with fixture_db() as conn:  # an edit between the build and the approval
         conn.execute("UPDATE public.payout_accounts SET upi_id = 'changed@test', updated_at = now() "
                      "WHERE user_id = %s", (uid,))
-    digest = _digest(batch)
-    r = _post_with(a, ha, auth_a, "payout.batch.approve", batch, {"digest": digest}, "approve", {"digest": digest})
+    r = _approve(a, ha, auth_a, batch, _digest(batch))
     assert r.status_code == 409 and r.json()["code"] == "account_changed", r.text
     reason = "account changed after the build"
     r = _post_with(a, ha, auth_a, "payout.batch.reject", batch, {"reason": reason}, "reject", {"reason": reason})
@@ -283,54 +368,25 @@ def test_rejection_voids_the_batch_and_a_changed_account_refuses_approval(api, p
 
 def test_a_refund_after_the_build_refuses_approval(api, policy, drop_alerts):  # noqa: F811
     """The live re-check: an unmirrored reversal is a block now; once mirrored, the balance fell below the batch."""
-    policy(1)
     sid, _ = _creator()
     did, pid = _paid(sid, 100)
     assert _post(did) == "recognized"
     as_of = _now()
     assert _build(sid, as_of)[0] == "instructed"
     _, batch = _close(as_of)
-    a, ha, auth_a = _admin_session(api, "payb-f")
+    a, ha, auth_a, owner = _admin_session(api, "payb-f")
+    policy(owner)
     digest = _digest(batch)
     _refund(did, pid, 10000, [])
-    r = _post_with(a, ha, auth_a, "payout.batch.approve", batch, {"digest": digest}, "approve", {"digest": digest})
+    r = _approve(a, ha, auth_a, batch, digest)
     assert r.status_code == 409 and r.json()["code"] == "blocks_present", r.text  # ledger_behind
     assert _post(did) == "reversed"
-    r = _post_with(a, ha, auth_a, "payout.batch.approve", batch, {"digest": digest}, "approve", {"digest": digest})
+    r = _approve(a, ha, auth_a, batch, digest)
     assert r.status_code == 409 and r.json()["code"] == "balance_changed", r.text
 
 
-def test_a_sole_approver_policy_refuses_anyone_else(api, policy):  # noqa: F811
-    sid, _ = _creator()
-    batch = _batch(sid)
-    a, ha, auth_a = _admin_session(api, "payb-s")
-    policy(1, _admin())
-    digest = _digest(batch)
-    r = _post_with(a, ha, auth_a, "payout.batch.approve", batch, {"digest": digest}, "approve", {"digest": digest})
-    assert r.status_code == 403 and r.json()["code"] == "not_authorized", r.text
-    with fixture_db() as conn:  # the refusal rolled back: no event, the grant is unspent
-        assert conn.execute("SELECT count(*) FROM public.ledger_payout_batch_events WHERE batch_id = %s",
-                            (batch,)).fetchone()[0] == 0
-
-
-def test_the_manifest_counts_only_the_sole_approvers_approval(api, policy):  # noqa: F811
-    """An approval recorded under a 2-of-n policy does not satisfy a later sole-approver policy."""
-    sid, _ = _creator()
-    batch = _batch(sid)
-    digest = _digest(batch)
-    a, ha, auth_a = _admin_session(api, "payb-m")
-    policy(2)
-    r = _post_with(a, ha, auth_a, "payout.batch.approve", batch, {"digest": digest}, "approve", {"digest": digest})
-    assert r.json()["result"] == "awaiting_approval", r.text
-    with fixture_db() as conn:  # a newer policy: one approval, by someone else (effective_from must move forward)
-        conn.execute("INSERT INTO public.ledger_payout_approval_policy (required_approvals, sole_approver_user_id, "
-                     "effective_from, reason) VALUES (1, %s, clock_timestamp(), 'test: a payout approval policy')",
-                     (_admin(),))
-    assert _post_with(a, ha, auth_a, "payout.manifest.export", batch, {}, "manifest", None).json()["code"] ==         "not_approved"
-
-
 def test_the_definers_refuse_without_a_grant_whatever_the_caller(policy):
-    policy(1)
+    policy(_admin())
     sid, _ = _creator()
     batch = _batch(sid)
     with db("hyperchat_app") as conn:  # draft enforcement, no grant: the legacy path is refused for money

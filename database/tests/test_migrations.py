@@ -6534,8 +6534,8 @@ def test_payout_batches_round_trip_and_the_downgrade_refuses_while_a_policy_exis
                          "holdback_days, reserve_bp, reserve_days, effective_from, reason) VALUES ('razorpay', true, "
                          "false, 0, 0, 0, now() - interval '1 second', 'migration test rule')")
         with _owner() as conn:  # one append-only policy row blocks the downgrade
-            conn.execute("INSERT INTO public.ledger_payout_approval_policy (required_approvals, effective_from, "
-                         "reason) VALUES (2, now(), 'migration test policy')")
+            conn.execute("INSERT INTO public.ledger_payout_approval_policy (approver_user_id, effective_from, "
+                         "reason) VALUES (gen_random_uuid(), now(), 'migration test policy')")
         with pytest.raises(Exception, match="downgrade of 0089 stopped"):
             command.downgrade(cfg, before)
         assert _batches_state() == (True, 1, True)

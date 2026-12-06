@@ -11,9 +11,11 @@ rows. A shadow manifest carries no bank details, holder names or UPI ids, and it
 instruction. Going live needs a new migration, which is the separate owner authorization.
 
 Objects (owner-owned; append-only for every role through 0067's ledger_entries_append_only; hyperchat_readonly SELECT):
-* ledger_payout_approval_policy  owner INSERT only, effective-dated. SHIPPED EMPTY: who approves a payout is not in the
-          register (design Q1), so every approval refuses 'policy_unset' until the owner's answer is recorded as a row.
-          required_approvals 1 or 2 distinct admins; sole_approver_user_id (owner-only option) only with 1.
+* ledger_payout_approval_policy  OWNER ONLY (owner decision 2026-12-06): one named account approves each batch. The
+          schema owner INSERTs the row (no runtime role may write it; append-only like 0029's evidence guard), and no
+          id is seeded anywhere: approval refuses 'owner_unset' until the owner records it after deploy. At approval
+          and export the named user must exist, be active and an administrator ('owner_inactive'), and be the caller
+          ('not_owner'). batch_expiry: the approval window, 3 days, shorter allowed, never longer (owner ruling).
 * ledger_payout_config_guard  BEFORE INSERT on ledger_payout_rules, ledger_review_thresholds and the policy: a new row
           takes effect at or after now() and after the newest row of its key (provider for rules), so a rule is never
           backdated under an evaluation already made (W5 Skipped list). 0075's '-infinity' seeds are already in place.
@@ -71,7 +73,12 @@ OLD_ACTIONS = _previous_actions()
 APPROVE_ACTION, REJECT_ACTION, EXPORT_ACTION = "payout.batch.approve", "payout.batch.reject", "payout.manifest.export"
 ACTIONS = OLD_ACTIONS + (APPROVE_ACTION, REJECT_ACTION, EXPORT_ACTION)  # app.stepup.canonical.ACTIONS
 LOCK_SPACE = 1887003233  # pg_advisory_xact_lock(int, int) key space of payout batches (ASCII 'pyba'); no other user
-EXPIRY = "3 days"  # design Q6: an unmanifested batch older than this is void (its approvals never authorize later)
+EXPIRY = "3 days"  # Q6 (owner 12-06): the approval window and its cap; the policy in force may only shorten it
+# the window in force now: the policy's, else the default; an open batch older than it is void
+POLICY_NOW = ("SELECT r.approver_user_id FROM public.ledger_payout_approval_policy r WHERE r.effective_from <= now() "
+              "ORDER BY r.effective_from DESC, r.id DESC LIMIT 1")
+WINDOW = ("COALESCE((SELECT r.batch_expiry FROM public.ledger_payout_approval_policy r WHERE r.effective_from <= now() "
+          f"ORDER BY r.effective_from DESC LIMIT 1), interval '{EXPIRY}')")
 FORMAT = "shadow-1"
 BANNER = "# HYPERCHAT SHADOW MANIFEST - NOT A PAYMENT INSTRUCTION - mode=shadow"
 COLUMNS = ("manifest_batch_id", "instruction_id", "as_of", "beneficiary_kind", "beneficiary_id", "amount_inr_paise",
@@ -108,13 +115,13 @@ def _action_check(actions, valid: bool = True) -> None:
 TABLES_SQL = """
     CREATE TABLE public.ledger_payout_approval_policy (
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        required_approvals smallint NOT NULL CHECK (required_approvals IN (1, 2)),
-        sole_approver_user_id uuid,  -- no FK: the policy keeps the named account even if it goes (then nobody approves)
+        approver_user_id uuid NOT NULL,  -- no FK: a deleted account stays named (and nobody approves)
+        batch_expiry interval NOT NULL DEFAULT interval '3 days'
+            CHECK (batch_expiry > interval '0' AND batch_expiry <= interval '3 days'),  -- longer: new migration
         effective_from timestamptz NOT NULL UNIQUE,
         reason text NOT NULL CHECK (char_length(reason) BETWEEN 10 AND 500 AND reason = btrim(reason)),
         recorded_by text NOT NULL DEFAULT session_user,
-        recorded_at timestamptz NOT NULL DEFAULT now(),
-        CONSTRAINT ledger_payout_approval_policy_sole CHECK (sole_approver_user_id IS NULL OR required_approvals = 1)
+        recorded_at timestamptz NOT NULL DEFAULT now()
     );
     CREATE TABLE public.ledger_payout_batches (
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -227,7 +234,7 @@ CANDIDATES_SQL = f"""
 """
 
 # Run by the walker BEFORE any build of the period, so the new figures never subtract an amount nobody will pay:
-# (1) an open batch older than EXPIRY is expired and its instructions voided (its approvals never authorize a later
+# (1) an open batch older than WINDOW is expired and its instructions voided (its approvals never authorize a later
 # balance); (2) every 'instructed' row of an earlier period that never reached a batch (a walk that stopped, a build
 # after its period closed, any other caller of the 0075 build) is voided.
 PREPARE_SQL = f"""
@@ -244,7 +251,7 @@ PREPARE_SQL = f"""
         PERFORM pg_advisory_xact_lock({LOCK_SPACE}, 0);
         FOR v_stale IN
             SELECT b.id FROM public.ledger_payout_batches b
-            WHERE b.built_at < now() - interval '{EXPIRY}'
+            WHERE b.built_at < now() - {WINDOW}
               AND NOT EXISTS (SELECT 1 FROM public.ledger_payout_batch_events e WHERE e.batch_id = b.id
                               AND e.event <> 'approved')
         LOOP
@@ -334,8 +341,13 @@ PROBLEM_SQL = f"""
         IF NOT FOUND THEN
             RETURN 'not_found';
         ELSIF EXISTS (SELECT 1 FROM public.ledger_payout_batch_events e WHERE e.batch_id = p_batch
-                      AND e.event <> 'approved') OR b.built_at < now() - interval '{EXPIRY}' THEN
+                      AND e.event <> 'approved') OR b.built_at < now() - {WINDOW} THEN
             RETURN 'not_open';
+        ELSIF NOT EXISTS ({POLICY_NOW}) THEN
+            RETURN 'owner_unset';  -- the owner has not recorded the approver account yet
+        ELSIF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = ({POLICY_NOW}) AND u.is_active
+                          AND u.role = 'admin') THEN
+            RETURN 'owner_inactive';  -- deleted, disabled or no longer an administrator: nobody approves
         ELSIF b.line_count = 0 THEN
             RETURN 'nothing_to_pay';
         ELSIF (SELECT a.state FROM public.payment_accounting_state a) IS DISTINCT FROM 'active' THEN
@@ -398,7 +410,6 @@ APPROVE_SQL = f"""
         v_grant uuid;
         v_actor uuid;
         v_problem text;
-        p public.ledger_payout_approval_policy;
         v_count integer;
     BEGIN
         IF p_batch IS NULL OR COALESCE(p_digest, '') !~ '^[0-9a-f]{{64}}$' THEN
@@ -412,27 +423,22 @@ APPROVE_SQL = f"""
         IF p_digest <> (SELECT b.line_digest FROM public.ledger_payout_batches b WHERE b.id = p_batch) THEN
             RETURN QUERY SELECT 'digest_mismatch'::text, NULL::integer; RETURN;  -- not the lines the approver saw
         END IF;
-        SELECT * INTO p FROM public.ledger_payout_approval_policy r WHERE r.effective_from <= now()
-            ORDER BY r.effective_from DESC, r.id DESC LIMIT 1;
-        IF NOT FOUND THEN
-            RETURN QUERY SELECT 'policy_unset'::text, NULL::integer; RETURN;  -- design Q1: nobody approves yet
-        END IF;{_GRANT.format(action=APPROVE_ACTION, params="jsonb_build_object('digest', p_digest)",
+{_GRANT.format(action=APPROVE_ACTION, params="jsonb_build_object('digest', p_digest)",
                              anchor="ledger_payout_batch_events.approved", ret="integer")}
-        -- refusals after the claim: the caller rolls back on any result but approved / awaiting_approval, which
-        -- returns the grant unspent (a direct caller that commits anyway has spent its own grant on nothing)
-        IF p.sole_approver_user_id IS NOT NULL AND v_actor IS DISTINCT FROM p.sole_approver_user_id THEN
-            RETURN QUERY SELECT 'not_authorized'::text, NULL::integer; RETURN;
+        -- refusals after the claim: the caller rolls back on any result but approved, which returns the grant
+        -- unspent (a direct caller that commits anyway has spent its own grant on nothing)
+        IF v_actor IS DISTINCT FROM ({POLICY_NOW}) THEN
+            RETURN QUERY SELECT 'not_owner'::text, NULL::integer; RETURN;
         END IF;
         IF EXISTS (SELECT 1 FROM public.ledger_payout_batch_events e WHERE e.batch_id = p_batch
                    AND e.event = 'approved' AND e.actor_user_id = v_actor) THEN
-            RETURN QUERY SELECT 'already_approved'::text, NULL::integer; RETURN;  -- dual control: a second admin
+            RETURN QUERY SELECT 'already_approved'::text, NULL::integer; RETURN;
         END IF;
         INSERT INTO public.ledger_payout_batch_events (batch_id, event, actor_user_id, grant_id)
             VALUES (p_batch, 'approved', v_actor, v_grant);
         SELECT count(*) INTO v_count FROM public.ledger_payout_batch_events e
             WHERE e.batch_id = p_batch AND e.event = 'approved';
-        RETURN QUERY SELECT CASE WHEN v_count >= p.required_approvals THEN 'approved' ELSE 'awaiting_approval' END,
-                            v_count;
+        RETURN QUERY SELECT 'approved'::text, v_count;
     END $$
 """
 
@@ -474,8 +480,6 @@ MANIFEST_SQL = f"""
         v_grant uuid;
         v_actor uuid;
         v_problem text;
-        v_required smallint;
-        v_sole uuid;
         v_body text;
         b public.ledger_payout_batches;
     BEGIN
@@ -487,14 +491,9 @@ MANIFEST_SQL = f"""
         IF v_problem IS NOT NULL THEN
             RETURN QUERY SELECT v_problem, NULL::text; RETURN;
         END IF;
-        SELECT r.required_approvals, r.sole_approver_user_id INTO v_required, v_sole
-            FROM public.ledger_payout_approval_policy r
-            WHERE r.effective_from <= now() ORDER BY r.effective_from DESC, r.id DESC LIMIT 1;
-        IF v_required IS NULL THEN
-            RETURN QUERY SELECT 'policy_unset'::text, NULL::text; RETURN;
-        ELSIF (SELECT count(*) FROM public.ledger_payout_batch_events e WHERE e.batch_id = p_batch
-               AND e.event = 'approved' AND (v_sole IS NULL OR e.actor_user_id = v_sole)) < v_required THEN
-            RETURN QUERY SELECT 'not_approved'::text, NULL::text; RETURN;  -- the policy in force now, if stricter
+        IF NOT EXISTS (SELECT 1 FROM public.ledger_payout_batch_events e WHERE e.batch_id = p_batch
+                       AND e.event = 'approved' AND e.actor_user_id = ({POLICY_NOW})) THEN
+            RETURN QUERY SELECT 'not_approved'::text, NULL::text; RETURN;  -- by the approver recorded now
         END IF;{_GRANT.format(action=EXPORT_ACTION, params="'{}'::jsonb",
                              anchor="ledger_payout_manifests.insert", ret="text")}
         SELECT * INTO b FROM public.ledger_payout_batches WHERE id = p_batch;

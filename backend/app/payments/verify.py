@@ -1338,13 +1338,13 @@ _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledg
 _PAYOUT_BATCH_PINS = {  # md5(prosrc), read on PG17 and PG15 (identical)
     "ledger_payout_config_guard": "88b99029f5247314660830730c2ec317",
     "ledger_payout_account_fingerprint": "852476f13dbcbc611656f98d1b0a6dae",
-    "ledger_payout_walk_prepare": "90ae62e2ae8ee54f2bf03db2afec8a13",
+    "ledger_payout_walk_prepare": "afa1d3b6e0f047ae1738ed92a64782a0",
     "ledger_payout_walk_candidates": "8ddefa171000df48d60a4a8a2cc415f5",
     "ledger_payout_batch_close": "48b9528209aa397949d3800bd7087721",
-    "ledger_payout_batch_problem": "96852b88023c3434df38d21671472c96",
-    "ledger_payout_batch_approve": "f784f3a0a762a395be65f95741b930bd",
+    "ledger_payout_batch_problem": "d7fcf776b42ecd412ce077018a9aefd3",
+    "ledger_payout_batch_approve": "1913b057e1f0a1cb466158aba7bb5dd8",
     "ledger_payout_batch_reject": "8d193c7b574c65005ad5bfe568c4f847",
-    "ledger_payout_manifest_build": "442fdf87e42bf8248dbcd055d2ad29fa"}
+    "ledger_payout_manifest_build": "ddf83d03a5a8d190c031e164d5fe0c3d"}
 
 
 HEAD_DELTAS = {
