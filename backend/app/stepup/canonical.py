@@ -67,6 +67,10 @@ ACTIONS = {
     # Partner Program (migration 0074): an admin sets an agency's invoice threshold, or decides on an invoice
     "agency.invoice_threshold.set": "action",
     "agency.invoice.decide": "action",
+    # Partner Program G7 (migration 9002): an admin records or revokes an agency's verification, or activates a
+    # partnership
+    "agency.verification.record": "action",
+    "agency.affiliation.activate": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")

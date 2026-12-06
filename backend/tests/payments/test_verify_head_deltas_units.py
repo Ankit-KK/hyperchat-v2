@@ -1492,3 +1492,21 @@ def test_the_payout_countries_head_moves_no_payment_expectation():
         FIXTURE_COUNTRIES["behaviour_heads"][COUNTRIES_HEAD]]
     assert snap == snapshot.canonical(after_fields(SCAN_HEAD))
     assert found(at(COUNTRIES_HEAD), COUNTRIES_HEAD) == []
+
+
+VERIFICATION_HEAD = "9002"  # Partner Program G7: agency verification and affiliation activation
+FIXTURE_VERIFICATION = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{VERIFICATION_HEAD}.json")
+                                   ).read_text(encoding="utf-8"))
+
+
+def test_the_agency_verification_head_moves_no_payment_expectation():
+    """Head 9002 (G7, fail-closed): partner tables, definers and step-up actions only, none a payment object; its
+    expectations are the payout countries head's exactly."""
+    snap = snapshot.canonical(after_fields(VERIFICATION_HEAD))
+    assert list(FIXTURE_VERIFICATION["heads"]) == [VERIFICATION_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_VERIFICATION["heads"][VERIFICATION_HEAD]
+    assert snap == FIXTURE_VERIFICATION["snapshots"][FIXTURE_VERIFICATION["heads"][VERIFICATION_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, VERIFICATION_HEAD) == FIXTURE_VERIFICATION["behaviours"][
+        FIXTURE_VERIFICATION["behaviour_heads"][VERIFICATION_HEAD]]
+    assert snap == snapshot.canonical(after_fields(COUNTRIES_HEAD))
+    assert found(at(VERIFICATION_HEAD), VERIFICATION_HEAD) == []
