@@ -832,6 +832,10 @@
    "from": "0001",
    "roles": []
   },
+  "public.payout_blocks_in_force(uuid,timestamp with time zone)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.razorpay_integrity_parse(bytea)": {
    "from": "0001",
    "roles": [
@@ -3043,6 +3047,30 @@
      "hyperchat_app",
      "hyperchat_readonly",
      "hyperchat_worker"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "payment_evidence_mismatch_resolutions": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
     ]
    },
    "TRUNCATE": {

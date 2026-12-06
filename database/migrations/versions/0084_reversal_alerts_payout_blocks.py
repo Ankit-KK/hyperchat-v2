@@ -27,8 +27,19 @@ Objects (owner-owned, search path pg_catalog, pg_temp; every name schema-qualifi
 * payment_payout_blocks  the view over it (SELECT: hyperchat_readonly, hyperchat_ledger).
 * payment_payout_gate()  SECURITY DEFINER, STABLE: one row per provider (provider, ok, reasons, as_of). Not ok while
       PAY-15 accounting is not 'active' (accounting_not_active), the last payment monitor run is missing, failed or
-      older than 15 minutes, or the same of the reversal monitor's own runs (monitor_stale), an evaluation is pending for more than 10 minutes (evaluation_backlog),
-      or, for Stripe, until W8's reconciler exists (no_reconciler, OD-9). EXECUTE: readonly, ledger, paymonitor.
+      older than 15 minutes, or the same of the reversal monitor's own runs (monitor_stale), an evaluation is pending
+      for more than 10 minutes (evaluation_backlog), that provider has an unresolved integrity_mismatch or
+      account_mismatch webhook event (coordinator refinement 2b under OD-5), or, for Stripe, until W8's reconciler
+      exists (no_reconciler, OD-9). The first two are global: red on every provider's row. EXECUTE: readonly, ledger,
+      paymonitor.
+* payment_evidence_mismatch_resolutions  append-only (0034's guard); the owner alone INSERTs one per mismatch webhook
+      event, with why it is harmless (20-500 chars) and who recorded it; readonly SELECT. A resolved event no longer
+      closes the gate.
+* payout_blocks_in_force(streamer, as_of)  SECURITY DEFINER, STABLE, EXECUTE owner only: the predicate the payout
+      path's build calls (D:\\tmp\\hyperchat-payout-path\\DESIGN.md section 2). Rows (scope, donation_id, reason,
+      since, detail <= 200 chars): scope 'creator', reason gate_closed, for each closed provider gate with a paid V2
+      donation of the creator created up to as_of; scope 'donation' for each block row of such a donation. Empty
+      means no block; NULL arguments raise (an error means blocked).
 * payment_payout_clearances (append-only, 0034's payment_accounting_append_only) and
   payment_payout_clearance_issue(from, to, valid_for)  SECURITY DEFINER, EXECUTE hyperchat_ledger (and the owner's
       CLI): the OD-5 clearance, an ALLOW-list. Refuses (HC084) unless some provider's gate is ok; lists only paid V2
@@ -57,7 +68,7 @@ payment_dispute_funds_withdrawn, payment_refund_succeeded (OD-3 (a): error when 
 info otherwise), payment_refund_failed, payment_reversal_held, payment_reversal_failed, payment_accounting_backlog,
 payment_evidence_unattributed, payment_refund_evidence_overdue (OD-S01-2), payment_payout_gate_closed.
 
-Downgrade refuses while any clearance or any alert of these kinds exists.
+Downgrade refuses while any clearance, mismatch resolution or alert of these kinds exists.
 """
 
 from alembic import op
@@ -78,7 +89,9 @@ KINDS = ("payment_dispute_opened", "payment_dispute_closed", "payment_dispute_fu
          "payment_payout_gate_closed")
 REASONS = ("chargeback_open", "chargeback_appeal", "inquiry_open", "refund_pending", "accounting_hold",
            "evaluation_pending")
-GATE_REASONS = ("accounting_not_active", "monitor_stale", "evaluation_backlog", "no_reconciler")
+GATE_REASONS = ("accounting_not_active", "monitor_stale", "evaluation_backlog", "integrity_mismatch",
+                "account_mismatch", "no_reconciler")
+MISMATCH_OUTCOMES = ("integrity_mismatch", "account_mismatch")  # payment_webhook_events.outcome (0029 / 0053)
 MONITOR_FRESH_MINUTES = 15  # 0054's readiness rule
 BACKLOG_MINUTES = 10
 UNATTRIBUTED_MINUTES = 60
@@ -92,7 +105,8 @@ CHECK = "public.payment_payout_clearance_check(uuid, text)"
 SETTLE_FAILED = "public.payment_accounting_settle_failed(uuid, text)"
 MONITOR = "public.payment_reversal_monitor(bigint)"
 MONITOR_FAILED = "public.payment_reversal_monitor_failed(text)"
-FUNCTIONS = (BLOCK_ROWS, GATE, ISSUE, CHECK, SETTLE_FAILED, MONITOR, MONITOR_FAILED)
+IN_FORCE = "public.payout_blocks_in_force(uuid, timestamp with time zone)"
+FUNCTIONS = (BLOCK_ROWS, GATE, ISSUE, CHECK, SETTLE_FAILED, MONITOR, MONITOR_FAILED, IN_FORCE)
 LOOKBACK = "7 days"  # the monitor alerts evidence received in this window (older: payment-integrity-report)
 SEC = "SECURITY DEFINER SET search_path = pg_catalog, pg_temp"
 V2_PAID = ("d.payment_status = 'success' AND d.legacy_source_table IS NULL AND d.payment_account IS NOT NULL "
@@ -155,6 +169,42 @@ BLOCK_ROWS_SQL = f"""
     $$
 """
 
+RESOLUTIONS_SQL = """
+    CREATE TABLE public.payment_evidence_mismatch_resolutions (
+        webhook_event_id uuid PRIMARY KEY REFERENCES public.payment_webhook_events (id),
+        reason text NOT NULL CHECK (length(btrim(reason)) BETWEEN 20 AND 500),
+        resolved_by text NOT NULL DEFAULT session_user,
+        resolved_at timestamptz NOT NULL DEFAULT now()
+    )
+"""
+
+IN_FORCE_SQL = f"""
+    CREATE FUNCTION {IN_FORCE.replace("(uuid, timestamp with time zone)",
+                                      "(p_streamer uuid, p_as_of timestamp with time zone)")}
+    RETURNS TABLE (scope text, donation_id uuid, reason text, since timestamp with time zone, detail text)
+    LANGUAGE plpgsql STABLE {SEC} AS $$
+    BEGIN
+        IF p_streamer IS NULL OR p_as_of IS NULL THEN
+            RAISE EXCEPTION 'payout_blocks_in_force: a streamer and an as-of time are required'
+                USING ERRCODE = 'invalid_parameter_value';
+        END IF;
+        RETURN QUERY
+        -- a closed gate blocks the whole creator when it has a paid V2 donation of that provider up to as_of
+        SELECT 'creator'::text, NULL::uuid, 'gate_closed'::text, g.as_of,
+               pg_catalog.left(g.provider || ': ' || pg_catalog.array_to_string(g.reasons, ','), 200)
+        FROM {GATE} g
+        WHERE NOT g.ok
+          AND EXISTS (SELECT 1 FROM public.donations d WHERE d.streamer_id = p_streamer
+                        AND d.payment_provider::text = g.provider AND d.created_at <= p_as_of AND {V2_PAID})
+        UNION ALL
+        SELECT 'donation'::text, b.donation_id, b.reason, b.since,
+               pg_catalog.left(b.provider || ' ' || coalesce(b.provider_ref, '-') || ' at risk '
+                               || b.amount_at_risk_paise::text || ' ' || b.currency, 200)
+        FROM {BLOCK_ROWS} b JOIN public.donations d ON d.id = b.donation_id
+        WHERE b.streamer_id = p_streamer AND d.created_at <= p_as_of;
+    END $$
+"""
+
 GATE_SQL = f"""
     CREATE FUNCTION {GATE}
     RETURNS TABLE (provider text, ok boolean, reasons text[], as_of timestamp with time zone)
@@ -164,6 +214,7 @@ GATE_SQL = f"""
         v_last record;
         v_common text[] := '{{}}';
         v_backlog text[];
+        v_mismatch text[];
         v_reasons text[];
         p text;
     BEGIN
@@ -184,10 +235,23 @@ GATE_SQL = f"""
         END IF;
         SELECT pg_catalog.array_agg(DISTINCT b.provider) INTO v_backlog FROM {BLOCK_ROWS} b
         WHERE b.reason = 'evaluation_pending' AND b.since < pg_catalog.now() - interval '{BACKLOG_MINUTES} minutes';
+        -- signed evidence the receive path could not accept as this donation's (a wrong signer or an inconsistent
+        -- body): its payout effect is unknown until the owner records why it is harmless (no lookback, no expiry)
+        -- shortcut: a scan of payment_webhook_events per call; add a partial index on outcome if the gate gets slow
+        SELECT pg_catalog.array_agg(DISTINCT e.provider || '/' || e.outcome) INTO v_mismatch
+        FROM public.payment_webhook_events e
+        WHERE e.outcome IN {_lit(MISMATCH_OUTCOMES)}
+          AND NOT EXISTS (SELECT 1 FROM public.payment_evidence_mismatch_resolutions r WHERE r.webhook_event_id = e.id);
         FOREACH p IN ARRAY ARRAY['razorpay', 'stripe'] LOOP
             v_reasons := v_common;
             IF p = ANY (coalesce(v_backlog, '{{}}')) THEN
                 v_reasons := v_reasons || 'evaluation_backlog'::text;
+            END IF;
+            IF p || '/integrity_mismatch' = ANY (coalesce(v_mismatch, '{{}}')) THEN
+                v_reasons := v_reasons || 'integrity_mismatch'::text;
+            END IF;
+            IF p || '/account_mismatch' = ANY (coalesce(v_mismatch, '{{}}')) THEN
+                v_reasons := v_reasons || 'account_mismatch'::text;
             END IF;
             IF p = 'stripe' THEN
                 v_reasons := v_reasons || 'no_reconciler'::text;  -- W8 (OD-9) replaces this with its watermark
@@ -540,6 +604,11 @@ def upgrade() -> None:
                "((context ->> 'kind'), (context ->> 'key'))")  # no predicate: the lookups filter on ->> only
     op.execute(BLOCK_ROWS_SQL)
     op.execute(f"CREATE VIEW public.payment_payout_blocks AS SELECT * FROM {BLOCK_ROWS}")
+    op.execute(RESOLUTIONS_SQL)
+    for name, level, events in (("guard", "ROW", "UPDATE OR DELETE"), ("guard_truncate", "STATEMENT", "TRUNCATE")):
+        op.execute(f"CREATE TRIGGER payment_evidence_mismatch_resolutions_{name} BEFORE {events} "
+                   f"ON public.payment_evidence_mismatch_resolutions FOR EACH {level} "
+                   "EXECUTE FUNCTION public.payment_accounting_append_only()")
     op.execute(GATE_SQL)
     op.execute(CLEARANCES_SQL)
     op.execute("CREATE TRIGGER payment_payout_clearances_guard BEFORE UPDATE OR DELETE "
@@ -554,14 +623,18 @@ def upgrade() -> None:
     op.execute(RUNS_SQL)
     op.execute(MONITOR_SQL)
     op.execute(MONITOR_FAILED_SQL)
+    op.execute(IN_FORCE_SQL)
 
     # ── privileges: 0007's default privileges gave app / worker DML and readonly SELECT on new relations ──
-    for relation in ("payment_payout_blocks", "payment_payout_clearances", "payment_reversal_monitor_runs"):
+    for relation in ("payment_payout_blocks", "payment_payout_clearances", "payment_reversal_monitor_runs",
+                     "payment_evidence_mismatch_resolutions"):
         op.execute(f"REVOKE ALL ON public.{relation} FROM {EVERYONE}")
     op.execute(f"REVOKE ALL ON SEQUENCE public.payment_reversal_monitor_runs_id_seq FROM {EVERYONE}")
     op.execute("GRANT SELECT ON public.payment_reversal_monitor_runs TO hyperchat_readonly")
     op.execute("GRANT SELECT ON public.payment_payout_blocks TO hyperchat_readonly, hyperchat_ledger")
     op.execute("GRANT SELECT ON public.payment_payout_clearances TO hyperchat_readonly")
+    # the owner alone records a resolution (an audited INSERT; append-only), readonly sees them
+    op.execute("GRANT SELECT ON public.payment_evidence_mismatch_resolutions TO hyperchat_readonly")
     op.execute(f"REVOKE ALL ON FUNCTION {', '.join(FUNCTIONS)} FROM {EVERYONE}")
     # the app reads the block rows only to find the evaluation backlog (python -m app.cli payment-accounting-sweep)
     op.execute(f"GRANT EXECUTE ON FUNCTION {BLOCK_ROWS} TO hyperchat_readonly, hyperchat_ledger, hyperchat_app")
@@ -580,14 +653,18 @@ def upgrade() -> None:
                OR EXISTS (SELECT 1 FROM pg_catalog.pg_class
                           WHERE oid IN ('public.payment_payout_blocks'::regclass,
                                         'public.payment_payout_clearances'::regclass,
-                                        'public.payment_reversal_monitor_runs'::regclass)
+                                        'public.payment_reversal_monitor_runs'::regclass,
+                                        'public.payment_evidence_mismatch_resolutions'::regclass)
                             AND relowner <> 'hyperchat_owner'::regrole) THEN
                 RAISE EXCEPTION '0084 stopped: a new object has the wrong owner, security or search path';
             END IF;
             IF has_table_privilege('hyperchat_app', 'public.payment_payout_clearances', 'SELECT')
                OR has_table_privilege('hyperchat_ledger', 'public.payment_payout_clearances', 'INSERT')
                OR has_function_privilege('hyperchat_app', '{ISSUE}', 'EXECUTE')
-               OR has_function_privilege('hyperchat_paymonitor', '{SETTLE_FAILED}', 'EXECUTE') THEN
+               OR has_function_privilege('hyperchat_paymonitor', '{SETTLE_FAILED}', 'EXECUTE')
+               OR has_function_privilege('hyperchat_ledger', '{IN_FORCE}', 'EXECUTE')
+               OR has_table_privilege('hyperchat_ledger', 'public.payment_evidence_mismatch_resolutions', 'INSERT')
+               THEN
                 RAISE EXCEPTION '0084 stopped: a runtime role holds a right beyond the design';
             END IF;
         END $$
@@ -599,15 +676,17 @@ def downgrade() -> None:
         DO $$
         BEGIN
             IF EXISTS (SELECT 1 FROM public.payment_payout_clearances)
+               OR EXISTS (SELECT 1 FROM public.payment_evidence_mismatch_resolutions)
                OR EXISTS (SELECT 1 FROM public.system_alerts a WHERE a.context ->> 'kind' IN {_lit(KINDS)}) THEN
-                RAISE EXCEPTION 'downgrade of 0084 stopped: payout clearances or reversal alerts exist (rollback of a '
+                RAISE EXCEPTION 'downgrade of 0084 stopped: payout clearances, mismatch resolutions or reversal alerts exist (rollback of a '
                                 'deployed migration is a restore)';
             END IF;
         END $$
     """)
-    op.execute(f"DROP FUNCTION {MONITOR_FAILED}, {MONITOR}, {SETTLE_FAILED}, {CHECK}, {ISSUE}")
+    op.execute(f"DROP FUNCTION {IN_FORCE}, {MONITOR_FAILED}, {MONITOR}, {SETTLE_FAILED}, {CHECK}, {ISSUE}")
     op.execute("DROP TABLE public.payment_reversal_monitor_runs, public.payment_payout_clearances")
     op.execute(f"DROP FUNCTION {GATE}")
+    op.execute("DROP TABLE public.payment_evidence_mismatch_resolutions")
     op.execute("DROP VIEW public.payment_payout_blocks")
     op.execute(f"DROP FUNCTION {BLOCK_ROWS}")
     op.execute("DROP INDEX public.system_alerts_kind_key_idx")

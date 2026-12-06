@@ -309,8 +309,12 @@ def drop_synthetic_payment_evidence() -> None:
                                "on a scratch database")
         # Stripe reversals stage A: pending Stripe evidence (append-only, RESTRICT on the webhook events); absent below
         pending = owner.execute("SELECT to_regclass('public.payment_integrity_pending')").fetchone()[0] is not None
+        # 0084 (W4 B): owner resolutions of mismatch events (append-only, RESTRICT on the webhook events)
+        resolved = owner.execute("SELECT to_regclass('public.payment_evidence_mismatch_resolutions')").fetchone()[0]
         guards = EVIDENCE_GUARDS + ((("payment_integrity_pending", "payment_integrity_pending_guard"),)
-                                    if pending else ())
+                                    if pending else ()) + (((
+                                        "payment_evidence_mismatch_resolutions",
+                                        "payment_evidence_mismatch_resolutions_guard"),) if resolved else ())
         with owner.transaction():
             for table, guard in guards:
                 owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {guard}")
@@ -321,6 +325,9 @@ def drop_synthetic_payment_evidence() -> None:
                           "OR order_id LIKE %(slug)s", params)  # 0053's audit (RESTRICT on donations)
             owner.execute(f"DELETE FROM public.payment_integrity_events WHERE webhook_event_id IN {synthetic_events} "
                           f"OR donation_id IN {SYNTHETIC_DONATIONS}", params)
+            if resolved:
+                owner.execute(f"DELETE FROM public.payment_evidence_mismatch_resolutions WHERE webhook_event_id IN "
+                              f"{synthetic_events}", params)
             owner.execute(f"DELETE FROM public.payment_webhook_events WHERE id IN {synthetic_events}", params)
             for table, guard in guards:
                 owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {guard}")

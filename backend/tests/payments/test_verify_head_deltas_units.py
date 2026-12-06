@@ -1481,11 +1481,11 @@ FIXTURE_REVERSALS_B = json.loads((Path(__file__).with_name(f"verify_head_snapsho
     encoding="utf-8"))
 REVERSALS_B_FNS = {"payment_payout_block_rows", "payment_payout_gate", "payment_payout_clearance_issue",
                    "payment_payout_clearance_check", "payment_accounting_settle_failed", "payment_reversal_monitor",
-                   "payment_reversal_monitor_failed"}
+                   "payment_reversal_monitor_failed", "payout_blocks_in_force"}
 
 
 def test_the_reversals_b_head_adds_its_definers_and_clearances_and_moves_no_earlier_pin():
-    """Head 0084 (W4 B): seven new definers, the reversal monitor's run record, the append-only clearances (0034's guard), no receive definer or PAY-15
+    """Head 0084 (W4 B): eight new definers, the reversal monitor's run record, the mismatch resolutions, the append-only clearances (0034's guard), no receive definer or PAY-15
     pin re-rendered; every other expectation is the invoice scan head's (0077)."""
     before = snapshot.canonical(after_fields(SCAN_HEAD))
     snap = snapshot.canonical(after_fields(REVERSALS_B_HEAD))
@@ -1499,9 +1499,13 @@ def test_the_reversals_b_head_adds_its_definers_and_clearances_and_moves_no_earl
     assert set(snap["definers"]) - set(before["definers"]) == REVERSALS_B_FNS
     assert set(snap["triggers"]) - set(before["triggers"]) == {
         "payment_payout_clearances.payment_payout_clearances_guard",
-        "payment_payout_clearances.payment_payout_clearances_guard_truncate"}
+        "payment_payout_clearances.payment_payout_clearances_guard_truncate",
+        "payment_evidence_mismatch_resolutions.payment_evidence_mismatch_resolutions_guard",
+        "payment_evidence_mismatch_resolutions.payment_evidence_mismatch_resolutions_guard_truncate"}
     assert snap["runtime_rights"]["payment_payout_clearances"] == []  # readonly SELECT only; the definer writes
     assert snap["runtime_rights"]["payment_reversal_monitor_runs"] == []
+    assert snap["runtime_rights"]["payment_evidence_mismatch_resolutions"] == []  # the owner alone resolves
+    assert snap["fn_acls"]["payout_blocks_in_force"] == []  # owner only: the payout build calls it
     for k in ("functions", "fn_acls"):
         assert {n: v for n, v in snap[k].items() if n not in REVERSALS_B_FNS} == before[k], k
     assert snap["roles"] == before["roles"]

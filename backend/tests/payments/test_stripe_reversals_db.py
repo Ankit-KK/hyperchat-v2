@@ -314,3 +314,19 @@ def test_w3_f2_on_postgresql_a_non_inr_stripe_loss_in_its_own_currency_is_accept
     with db("hyperchat_readonly") as conn:
         assert conn.execute("SELECT reason FROM public.payment_payout_blocks WHERE donation_id = %s",
                             (did,)).fetchall() == [("accounting_hold",)]  # evaluated: no evaluation_pending
+
+
+def test_w4b_pending_evidence_adopted_on_completion_blocks_the_donation_at_once(sapp):
+    """Coordinator refinement 2a: pending Stripe evidence only alerts, because the completion that adopts it raises
+    the donation's own block in the same transaction."""
+    out, session = new_order(sapp, "authtest-sr-w4b-adopt")
+    pi = "pi_" + "TEST" + secrets.token_hex(8)
+    d1 = ref("du_")
+    assert send(sapp, "charge.dispute.created", dispute(pi, d1, "needs_response")) == {"status": "integrity_pending"}
+    raw_ = event(session, out["order_id"], intent=pi)
+    assert post(sapp, raw_, header(sapp.secret, raw_)).json() == {"status": "completed"}
+    did = state(out["order_id"])[6]
+    with db("hyperchat_readonly") as conn:
+        rows = conn.execute("SELECT reason, provider_ref FROM public.payment_payout_blocks WHERE donation_id = %s",
+                            (did,)).fetchall()
+    assert ("chargeback_open", d1) in rows

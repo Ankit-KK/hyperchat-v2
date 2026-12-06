@@ -27,9 +27,37 @@ RUNTIME = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lif
            "hyperchat_rates", "hyperchat_ledger", "hyperchat_invoice_scan")
 ISSUE = "SELECT * FROM public.payment_payout_clearance_issue(%s, %s, %s)"
 CHECK = "SELECT ok, reasons FROM public.payment_payout_clearance_check(%s, %s)"
+STRIPE_ACCOUNT = "stripe"  # app.payments.stripe.ACCOUNT
 
 
 # ── fixtures ────────────────────────────────────────────────────────────────────
+
+RESOLVE = ("INSERT INTO public.payment_evidence_mismatch_resolutions (webhook_event_id, reason) SELECT e.id, %s "
+           "FROM public.payment_webhook_events e WHERE e.outcome IN ('integrity_mismatch', 'account_mismatch') "
+           "AND NOT EXISTS (SELECT 1 FROM public.payment_evidence_mismatch_resolutions r WHERE r.webhook_event_id = e.id)")
+
+
+def _resolve_mismatches() -> None:
+    with fixture_db() as conn:
+        conn.execute(RESOLVE, ("synthetic test mismatch, resolved by the test owner",))
+
+
+@pytest.fixture(autouse=True)
+def _mismatches_resolved():
+    """Other suites' mismatch events would close the gate here: the owner resolves them first (as in production)."""
+    _resolve_mismatches()
+
+
+def _mismatch(outcome: str, provider: str = "razorpay") -> str:
+    """A webhook event the receive path could not accept as its donation's, as the owner."""
+    account = "primary" if provider == "razorpay" else STRIPE_ACCOUNT
+    with fixture_db() as conn:
+        return str(conn.execute(
+            "INSERT INTO public.payment_webhook_events (event_id, event_type, account, provider, outcome, received_at, "
+            "body_sha256, signed_account) VALUES (%s, 'refund.processed', %s, %s, %s, now(), "
+            "sha256(convert_to(gen_random_uuid()::text, 'UTF8')), %s) RETURNING id",
+            ("authtest-w4b-" + secrets.token_hex(6), account, provider, outcome, account)).fetchone()[0])
+
 
 def _blocks(did: str) -> list[tuple]:
     with db("hyperchat_readonly") as conn:
@@ -113,6 +141,7 @@ def test_each_function_and_relation_is_reachable_only_by_its_designed_roles():
         "public.payment_accounting_settle_failed(uuid, text)": {"hyperchat_app"},
         "public.payment_reversal_monitor(bigint)": {"hyperchat_paymonitor"},
         "public.payment_reversal_monitor_failed(text)": {"hyperchat_paymonitor"},
+        "public.payout_blocks_in_force(uuid, timestamp with time zone)": set(),  # owner only (the payout build)
     }
     with fixture_db() as conn:
         for fn, roles in expected.items():
@@ -122,7 +151,8 @@ def test_each_function_and_relation_is_reachable_only_by_its_designed_roles():
             assert not conn.execute("SELECT has_function_privilege('public', %s, 'EXECUTE')", (fn,)).fetchone()[0]
         for rel, reader in (("public.payment_payout_blocks", {"hyperchat_readonly", "hyperchat_ledger"}),
                             ("public.payment_payout_clearances", {"hyperchat_readonly"}),
-                            ("public.payment_reversal_monitor_runs", {"hyperchat_readonly"})):
+                            ("public.payment_reversal_monitor_runs", {"hyperchat_readonly"}),
+                            ("public.payment_evidence_mismatch_resolutions", {"hyperchat_readonly"})):
             for priv in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"):
                 held = {r for r in RUNTIME if conn.execute("SELECT has_table_privilege(%s, %s, %s)",
                                                            (r, rel, priv)).fetchone()[0]}
@@ -186,8 +216,65 @@ def test_the_gate_is_closed_until_accounting_is_active_the_monitor_is_fresh_and_
     assert _gate()["razorpay"] == (False, ["evaluation_backlog"])
     _settle(did)
     assert _gate()["razorpay"] == (True, [])
+    set_accounting("frozen")  # a global reason is red on every provider's row
+    assert _gate() == {"razorpay": (False, ["accounting_not_active"]),
+                       "stripe": (False, ["accounting_not_active", "no_reconciler"])}
+
+
+def test_an_unresolved_mismatch_closes_its_providers_gate_until_the_owner_records_why_it_is_harmless():
+    _monitor_ran()
+    account = _mismatch("account_mismatch")
+    _mismatch("integrity_mismatch")
+    assert _gate()["razorpay"] == (False, ["integrity_mismatch", "account_mismatch"])
+    assert _gate()["stripe"] == (False, ["no_reconciler"])  # another provider's row is untouched
+    with pytest.raises(psycopg.errors.CheckViolation), fixture_db() as conn:
+        conn.execute("INSERT INTO public.payment_evidence_mismatch_resolutions (webhook_event_id, reason) "
+                     "VALUES (%s, 'harmless')", (account,))  # a reason is required
+    for role in ("hyperchat_ledger", "hyperchat_app"):
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), as_role(role) as conn:
+            conn.execute("INSERT INTO public.payment_evidence_mismatch_resolutions (webhook_event_id, reason) "
+                         "VALUES (%s, 'a runtime role resolving its own block')", (account,))
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.payment_evidence_mismatch_resolutions (webhook_event_id, reason) "
+                     "VALUES (%s, 'test: the signer was a retired test account, no donation credited')", (account,))
+    assert _gate()["razorpay"] == (False, ["integrity_mismatch"])
+    _resolve_mismatches()
+    assert _gate()["razorpay"] == (True, [])
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), fixture_db() as conn:  # append-only, even the owner
+        conn.execute("DELETE FROM public.payment_evidence_mismatch_resolutions WHERE webhook_event_id = %s", (account,))
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), fixture_db() as conn:
+        conn.execute("UPDATE public.payment_evidence_mismatch_resolutions SET reason = reason || '!' "
+                     "WHERE webhook_event_id = %s", (account,))
+    _mismatch("account_mismatch", provider="stripe")
+    assert _gate()["stripe"] == (False, ["account_mismatch", "no_reconciler"])
+
+
+# ── the payout build's predicate ───────────────────────────────────────────────────
+
+def _in_force(sid, as_of="now()") -> list[tuple]:
+    with fixture_db() as conn:
+        return conn.execute(f"SELECT scope, donation_id::text, reason, detail FROM public.payout_blocks_in_force(%s, "
+                            f"{as_of}) ORDER BY 1, 2, 3", (sid,)).fetchall()
+
+
+def test_the_predicate_reports_donation_blocks_and_a_closed_gate_for_the_creator():
+    _monitor_ran()
+    sid = _creator()
+    assert _in_force(sid) == []  # nothing paid: nothing blocks
+    did, pid = _paid(sid)
+    assert _in_force(sid) == []
+    d1 = _ref("dispute")
+    _evidence(did, pid, "dispute", d1, "open")
+    _settle(did)
+    assert _in_force(sid) == [("donation", did, "chargeback_open", f"razorpay {d1} at risk 10000 INR")]
+    assert _in_force(sid, "now() - interval '1 day'") == []  # the donation is after as_of
     set_accounting("frozen")
-    assert _gate()["razorpay"] == (False, ["accounting_not_active"])
+    assert _in_force(sid) == [("creator", None, "gate_closed", "razorpay: accounting_not_active"),
+                              ("donation", did, "chargeback_open", f"razorpay {d1} at risk 10000 INR")]
+    assert _in_force(_creator()) == []  # a creator with nothing paid is not blocked by a closed gate
+    for args in ((None, "now()"), (sid, None)):
+        with pytest.raises(psycopg.errors.InvalidParameterValue), fixture_db() as conn:  # an error means blocked
+            conn.execute("SELECT * FROM public.payout_blocks_in_force(%s, %s)", args)
 
 
 # ── the clearance (OD-5) ────────────────────────────────────────────────────────
