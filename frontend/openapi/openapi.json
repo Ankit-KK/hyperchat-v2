@@ -431,6 +431,20 @@
         "title": "AgencyCloseIn",
         "type": "object"
       },
+      "AgencyInviteIn": {
+        "properties": {
+          "agency_invite": {
+            "maxLength": 256,
+            "title": "Agency Invite",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agency_invite"
+        ],
+        "title": "AgencyInviteIn",
+        "type": "object"
+      },
       "AgencyLoginIn": {
         "additionalProperties": false,
         "properties": {
@@ -3900,6 +3914,53 @@
       "SignupRequest": {
         "additionalProperties": false,
         "properties": {
+          "accept_agreement": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accept Agreement"
+          },
+          "agency_invite": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Invite"
+          },
+          "agreement_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreement Sha256"
+          },
+          "agreement_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreement Version"
+          },
           "email": {
             "maxLength": 255,
             "minLength": 5,
@@ -11697,9 +11758,49 @@
         ]
       }
     },
+    "/api/v1/public/signups/agency-invitation": {
+      "post": {
+        "description": "The form's prefill for an agency link: the inviting agency's name and the agreement to accept. 404 for a link\nthat is unknown, used, revoked, expired or from an agency that is not active. Never the invited address.",
+        "operationId": "agency_invitation_api_v1_public_signups_agency_invitation_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyInviteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agency Invitation",
+        "tags": [
+          "public"
+        ]
+      }
+    },
     "/api/v1/public/signups/confirm": {
       "post": {
-        "description": "Redeem a confirmation link (single use, 1 hour). 400 with code email_not_verified when it is unknown, used,\nreplaced by a newer one or expired.",
+        "description": "Redeem a confirmation link (single use, 1 hour). 400 with code email_not_verified when it is unknown, used,\nreplaced by a newer one or expired. A recorded agency invitation is redeemed in the same transaction; whatever\nits outcome, the answer is the same (OD-P1).",
         "operationId": "confirm_signup_api_v1_public_signups_confirm_post",
         "requestBody": {
           "content": {
