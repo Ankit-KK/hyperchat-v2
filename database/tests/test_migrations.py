@@ -69,8 +69,8 @@ EXPECTED_TABLES = {
     "ledger_payout_instruction_voids",  # 0075
     "donation_intents", "payment_refund_confirmations",  # 0076 (W1)
     "agency_invoice_document_scans",  # 0077
-    "ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",  # 0089
-    "ledger_payout_batch_events", "ledger_payout_manifests",  # 0089
+    "ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",  # 0099
+    "ledger_payout_batch_events", "ledger_payout_manifests",  # 0099
 }
 
 
@@ -849,7 +849,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # its two definers; the migration's self-check pins them exactly
                 "agency_invoice_document_scans", "agency_invoice_scan_next()",
                 "agency_invoice_scan_result(bigint,text,text,text,jsonb)",
-                # 0089 (payout batches, shadow): app and readonly SELECT on four tables, readonly on the policy, the
+                # 0099 (payout batches, shadow): app and readonly SELECT on four tables, readonly on the policy, the
                 # ledger role's walker functions and the app's three step-up definers; the self-check pins them
                 "ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
                 "ledger_payout_batch_events", "ledger_payout_manifests",
@@ -6505,8 +6505,8 @@ def test_agency_invoice_scan_round_trip_restores_its_base_exactly(monkeypatch):
         command.upgrade(cfg, "head")
 
 
-# ── Payout path PR-A: shadow payout batches (migration 0089) ──
-BATCHES = "0089"
+# ── Payout path PR-A: shadow payout batches (migration 0099) ──
+BATCHES = "0099"
 
 
 def _batches_state() -> tuple:
@@ -6519,7 +6519,7 @@ def _batches_state() -> tuple:
 
 
 def test_payout_batches_round_trip_and_the_downgrade_refuses_while_a_policy_exists(monkeypatch):
-    """Head-agnostic: steps to the revision before 0089 and back explicitly. The 0075 seeds stay as they were."""
+    """Head-agnostic: steps to the revision before 0099 and back explicitly. The 0075 seeds stay as they were."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
@@ -6536,7 +6536,7 @@ def test_payout_batches_round_trip_and_the_downgrade_refuses_while_a_policy_exis
         with _owner() as conn:  # one append-only policy row blocks the downgrade
             conn.execute("INSERT INTO public.ledger_payout_approval_policy (approver_user_id, effective_from, "
                          "reason) VALUES (gen_random_uuid(), now(), 'migration test policy')")
-        with pytest.raises(Exception, match="downgrade of 0089 stopped"):
+        with pytest.raises(Exception, match="downgrade of 0099 stopped"):
             command.downgrade(cfg, before)
         assert _batches_state() == (True, 1, True)
     finally:

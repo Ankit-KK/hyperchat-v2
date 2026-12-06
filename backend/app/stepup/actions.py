@@ -56,7 +56,7 @@ ROUTES = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/close"): "agency.close",
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "agency.invoice_threshold.set",  # 0074
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "agency.invoice.decide",  # 0074
-    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/approve"): "payout.batch.approve",  # 0089, shadow
+    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/approve"): "payout.batch.approve",  # 0099, shadow
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/reject"): "payout.batch.reject",
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/manifest"): "payout.manifest.export",
 }

@@ -67,7 +67,7 @@ ACTIONS = {
     # Partner Program (migration 0074): an admin sets an agency's invoice threshold, or decides on an invoice
     "agency.invoice_threshold.set": "action",
     "agency.invoice.decide": "action",
-    # Payout path (migration 0089): shadow payout batches; the definer takes the actor from the claimed grant
+    # Payout path (migration 0099): shadow payout batches; the definer takes the actor from the claimed grant
     "payout.batch.approve": "action",
     "payout.batch.reject": "action",
     "payout.manifest.export": "action",

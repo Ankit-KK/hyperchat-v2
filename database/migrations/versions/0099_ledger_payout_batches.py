@@ -2,7 +2,7 @@
 recorded with their SHA-256, the batch walker's database half, and a no-backdating guard on payout configuration
 (audit 2026-12-06 §6.1B, Ledger item 9; the design and split are in the PR body).
 
-Revision ID: 0089  (payout path range from 0089, granted at PR open by the coordinator)
+Revision ID: 0099  (PLACEHOLDER: the real number is granted by the coordinator; renumber before merge)
 Revises: 0077
 
 NOTHING HERE PAYS, EXECUTES OR CUTS OVER (P-8). Every new table is mode = 'shadow' by CHECK. 0075 is untouched: its
@@ -44,7 +44,7 @@ import pathlib
 
 from alembic import op
 
-revision = "0089"
+revision = "0099"
 down_revision = "0077"
 branch_labels = None
 depends_on = None
@@ -587,7 +587,7 @@ def downgrade() -> None:
         BEGIN
             IF EXISTS (SELECT 1 FROM public.ledger_payout_batches)
                OR EXISTS (SELECT 1 FROM public.ledger_payout_approval_policy) THEN
-                RAISE EXCEPTION 'downgrade of 0089 stopped: payout batches or an approval policy exist (rollback of a '
+                RAISE EXCEPTION 'downgrade of 0099 stopped: payout batches or an approval policy exist (rollback of a '
                                 'deployed ledger is a restore)';
             END IF;
         END $$

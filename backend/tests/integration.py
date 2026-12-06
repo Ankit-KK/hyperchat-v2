@@ -427,7 +427,7 @@ def cleanup_synthetic_rows() -> None:
                 owner.execute("ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_append_only")
             if owner.execute("SELECT to_regclass('public.ledger_payout_instructions') IS NOT NULL").fetchone()[0]:  # 0075
                 creators = "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)"
-                # 0089: the synthetic creators' batch lines, then every batch left without a line (and its events
+                # 0099: the synthetic creators' batch lines, then every batch left without a line (and its events
                 # and manifest); a batch holds only lines, so nothing a real creator owns goes with it
                 if owner.execute("SELECT to_regclass('public.ledger_payout_batches') IS NOT NULL").fetchone()[0]:
                     orphan = ("batch_id IN (SELECT b.id FROM public.ledger_payout_batches b WHERE NOT EXISTS "
