@@ -49,8 +49,21 @@ export function SignIn({ error, next }: { error?: string; next?: string }) {
       );
       return failure(result);
     }
-    if (result.data.user.role === "admin")
-      return { tone: "info", text: "Administrators sign in on the admin site." };
+    if (result.data.user.role === "admin") {
+      // The API has already set an admin session here; end it so none outlives the refusal.
+      const out = await browserApi.logout();
+      if (out.ok || out.error.kind === "unauthorized")
+        return { tone: "info", text: "Administrators sign in on the admin site." };
+      return {
+        tone: "error",
+        text: (
+          <>
+            Administrators sign in on the admin site. Sign-out did not complete: {failure(out)?.text} Close
+            this browser window.
+          </>
+        ),
+      };
+    }
     if (goToDashboard(target)) return { tone: "info", text: "Signed in. Opening your dashboard…" };
     return { tone: "info", text: "Signed in." };
   });

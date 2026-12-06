@@ -22,6 +22,10 @@ vi.mock("../../../lib/browser-api", () => ({
       calls.push({ method: "POST", path: "/api/v1/auth/login", body: { email, password } });
       return answer("/api/v1/auth/login");
     },
+    logout: async () => {
+      calls.push({ method: "POST", path: "/api/v1/auth/logout" });
+      return answer("/api/v1/auth/logout");
+    },
     acceptInvite: async (token: string, password: string, username?: string) => {
       calls.push({
         method: "POST",
@@ -91,6 +95,19 @@ describe("sign-in", () => {
     type("Password", "pw");
     submit("Sign in");
     expect(await screen.findByText("Administrators sign in on the admin site.")).toBeTruthy();
+    expect(assign).not.toHaveBeenCalled();
+    // The admin session the login just set is ended before the refusal is shown.
+    expect(calls.map((c) => c.path)).toEqual(["/api/v1/auth/login", "/api/v1/auth/logout"]);
+  });
+
+  it("says so when the administrator's session could not be ended", async () => {
+    answer = (path) =>
+      path.endsWith("/logout") ? httpError(503, "Busy.") : ok({ user: { role: "admin" }, csrf_token: "t" });
+    render(<SignIn />);
+    type("Email", "a@example.invalid");
+    type("Password", "pw");
+    submit("Sign in");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Sign-out did not complete: Busy\./);
     expect(assign).not.toHaveBeenCalled();
   });
 
