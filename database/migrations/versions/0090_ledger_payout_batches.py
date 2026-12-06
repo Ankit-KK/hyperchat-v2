@@ -58,18 +58,20 @@ def _load(name: str):
     return module
 
 
-def _previous_actions() -> tuple:
-    """The step-up action list of the newest earlier migration that defines one, whatever the chain."""
+def _previous(name: str):
+    """`name` as the newest earlier migration that defines it at module level, whatever the chain (a role or an
+    action added in between is never missed)."""
     here = pathlib.Path(__file__)
     for path in sorted(here.parent.glob("[0-9]*_*.py"), reverse=True):
-        if path.name[:4] >= revision[:4] or "ACTIONS = " not in path.read_text(encoding="utf-8"):
+        if path.name[:4] >= revision[:4] or f"\n{name} = " not in path.read_text(encoding="utf-8"):
             continue
-        return tuple(_load(path.name).ACTIONS)
-    raise RuntimeError("no earlier step-up action list")
+        return getattr(_load(path.name), name)
+    raise RuntimeError(f"no earlier {name}")
 
 
-EVERYONE = _load("0075_ledger_payout_shadow.py").EVERYONE
-OLD_ACTIONS = _previous_actions()
+RUNTIME = tuple(_previous("RUNTIME"))  # every LOGIN runtime role at this head (0077 added the invoice scanner)
+EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
+OLD_ACTIONS = tuple(_previous("ACTIONS"))
 APPROVE_ACTION, REJECT_ACTION, EXPORT_ACTION = "payout.batch.approve", "payout.batch.reject", "payout.manifest.export"
 ACTIONS = OLD_ACTIONS + (APPROVE_ACTION, REJECT_ACTION, EXPORT_ACTION)  # app.stepup.canonical.ACTIONS
 LOCK_SPACE = 1887003233  # pg_advisory_xact_lock(int, int) key space of payout batches (ASCII 'pyba'); no other user
@@ -521,10 +523,7 @@ SELF_CHECK_SQL = f"""
     DO $$
     DECLARE g text; p text; t text; f text; bad text[] := '{{}}';
     BEGIN
-        FOREACH g IN ARRAY ARRAY['hyperchat_app', 'hyperchat_worker', 'hyperchat_auth', 'hyperchat_lifecycle',
-                                 'hyperchat_stepup', 'hyperchat_readonly', 'hyperchat_payrecovery',
-                                 'hyperchat_paymonitor', 'hyperchat_alertdelivery', 'hyperchat_rates', 'hyperchat_ledger',
-                                 'public'] LOOP
+        FOREACH g IN ARRAY ARRAY[{_q(sorted({*RUNTIME, 'hyperchat_readonly', 'hyperchat_ledger'}))}, 'public'] LOOP
             FOREACH t IN ARRAY ARRAY[{_q(TABLES)}] LOOP
                 FOREACH p IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] LOOP
                     IF has_table_privilege(g, 'public.' || t, p)
