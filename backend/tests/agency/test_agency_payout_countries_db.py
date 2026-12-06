@@ -1,4 +1,4 @@
-"""Partner Program (0089): international agency support, fail-closed. No country is enabled by default; a country row
+"""Partner Program (9001): international agency support, fail-closed. No country is enabled by default; a country row
 is an owner-only record (written here as the owner, TEST-ONLY, in user-assigned ISO codes X? so no other suite sees it).
 
 Covered: every agency starts 'country_not_enabled'; the newest country row is in force; a country row needs known,

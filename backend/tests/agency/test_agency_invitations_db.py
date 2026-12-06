@@ -235,7 +235,7 @@ def test_the_dashboard_counts_only_this_agencys_records_by_coarse_status(portal)
         "invitations": {"active": 1, "redeemed": 2, "closed": 1, "expired": 0, "revoked": 1, "total": 5},
         # review and identity stages are both "pending": the agency cannot tell an ambiguous match apart
         "affiliations": {"pending": 2, "active": 0, "closed": 1, "total": 3},
-        "payouts": {"available": False, "reason": "country_not_enabled", "currencies": []},  # 0089: none enabled
+        "payouts": {"available": False, "reason": "country_not_enabled", "currencies": []},  # 9001: none enabled
     }
     assert "match" not in r.text and "agd-known" not in r.text and "Applicant" not in r.text
     assert other.get(DASH, headers=AGENCY).json()["invitations"]["total"] == 1

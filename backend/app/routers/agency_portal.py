@@ -135,7 +135,7 @@ async def agency_dashboard(request: Request, principal: AgencyPrincipal = Depend
 
 
 async def payout_availability(cur, agency_id: str) -> dict:
-    """0089: whether agency payouts are enabled in the agency's country ("payments not yet available in your country"
+    """9001: whether agency payouts are enabled in the agency's country ("payments not yet available in your country"
     otherwise) and in which currencies. Never the evidence or the required verification fields."""
     await cur.execute("SELECT o_available, o_reason, o_currencies FROM public.agency_payout_availability(%s)",
                       (agency_id,))

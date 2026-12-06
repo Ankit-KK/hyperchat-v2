@@ -124,7 +124,7 @@ def clean_key(agency_id: str, document_id: str) -> str:
 
 
 async def _known_currency(cur, currency: str) -> bool:
-    """0089: agency money uses only the currencies with a recorded precision (a trigger refuses any other)."""
+    """9001: agency money uses only the currencies with a recorded precision (a trigger refuses any other)."""
     await cur.execute("SELECT 1 FROM public.agency_currency_precision WHERE currency = %s", (currency,))
     return await cur.fetchone() is not None
 

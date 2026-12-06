@@ -1915,7 +1915,7 @@ HEAD_DELTAS = {
         roles={"hyperchat_invoice_scan": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_invoice_scan"}),
     ),
-    "0089": no_payment_delta("Partner Program international agency support (Partner item 14; fail-closed, no country "
+    "9001": no_payment_delta("Partner Program international agency support (Partner item 14; fail-closed, no country "
                              "enabled): agency_currency_precision (seeded) and agency_payout_countries (new tables, "
                              "not TRIGGER_RELS; append-only via 0067's ledger_entries_append_only, unchanged), a "
                              "known-currency trigger on agency_invoice_thresholds and agency_invoices, and the "

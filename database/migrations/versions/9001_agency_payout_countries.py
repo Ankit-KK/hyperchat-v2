@@ -2,7 +2,7 @@
 from launch, payouts enabled by country after verification", §5.3 currency-specific precision, never INR-assumed).
 Fail-closed: NO COUNTRY IS ENABLED, so no agency can be verified (F2) or paid (F4).
 
-Revision ID: 0089  (provisional; the coordinator grants the final number at PR open, after the Partner 0078-0082 lane)
+Revision ID: 9001  (placeholder, number at merge)
 Revises: 0077 (stand-in: it stacks on the Partner head 0082 before it opens)
 
 * agency_currency_precision: the currencies agency money may use and their minor-unit digits (0..3). Seeded with the
@@ -27,7 +27,7 @@ import pathlib
 
 from alembic import op
 
-revision = "0089"
+revision = "9001"
 down_revision = "0077"
 branch_labels = None
 depends_on = None
@@ -37,7 +37,7 @@ DEFINER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
 
 def _load(name: str):
     path = pathlib.Path(__file__).with_name(name)
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_0089", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9001", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -131,7 +131,7 @@ SELF_CHECK_SQL = f"""
             END LOOP;
         END LOOP;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '0089 stopped: unexpected privileges: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '9001 stopped: unexpected privileges: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """
@@ -172,7 +172,7 @@ def downgrade() -> None:
                  + (SELECT count(*) FROM public.agency_currency_precision
                     WHERE currency NOT IN ({_Q(SEED)}) OR minor_digits <> 2) INTO n;
             IF n > 0 THEN
-                RAISE EXCEPTION 'downgrade of 0089 stopped: % country or currency row(s) (nothing was changed); '
+                RAISE EXCEPTION 'downgrade of 9001 stopped: % country or currency row(s) (nothing was changed); '
                                 'the operational rollback is a restore', n;
             END IF;
         END $$

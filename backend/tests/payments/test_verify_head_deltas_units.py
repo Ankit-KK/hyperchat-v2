@@ -1476,13 +1476,13 @@ def test_the_invoice_scan_head_adds_only_its_role():
     assert found(at(SCAN_HEAD), SCAN_HEAD) == []
 
 
-COUNTRIES_HEAD = "0089"  # Partner Program international agency support
+COUNTRIES_HEAD = "9001"  # Partner Program international agency support
 FIXTURE_COUNTRIES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{COUNTRIES_HEAD}.json")).read_text(
     encoding="utf-8"))
 
 
 def test_the_payout_countries_head_moves_no_payment_expectation():
-    """Head 0089 (Partner item 14, fail-closed): new partner tables, triggers and a reader only, none a payment object;
+    """Head 9001 (Partner item 14, fail-closed): new partner tables, triggers and a reader only, none a payment object;
     its expectations are the invoice scan head's exactly."""
     snap = snapshot.canonical(after_fields(COUNTRIES_HEAD))
     assert list(FIXTURE_COUNTRIES["heads"]) == [COUNTRIES_HEAD]

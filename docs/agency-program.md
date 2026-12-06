@@ -235,7 +235,7 @@ Placeholders for open decisions (each refuses, never guesses):
 | OD-P7: partial payments (and payment itself) | not built: no `paid` state |
 
 
-## International agencies (migration 0089, fail-closed: no country enabled)
+## International agencies (migration 9001, fail-closed: no country enabled)
 
 PDP v2.0: global applications and dashboards from launch; agency payouts are enabled **country by country** after
 verification; money is never INR-assumed.

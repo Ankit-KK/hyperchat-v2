@@ -69,7 +69,7 @@ EXPECTED_TABLES = {
     "ledger_payout_instruction_voids",  # 0075
     "donation_intents", "payment_refund_confirmations",  # 0076 (W1)
     "agency_invoice_document_scans",  # 0077
-    "agency_currency_precision", "agency_payout_countries",  # 0089 (international agencies)
+    "agency_currency_precision", "agency_payout_countries",  # 9001 (international agencies)
 }
 
 
@@ -848,7 +848,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # its two definers; the migration's self-check pins them exactly
                 "agency_invoice_document_scans", "agency_invoice_scan_next()",
                 "agency_invoice_scan_result(bigint,text,text,text,jsonb)",
-                # 0089 (international agencies): app and readonly SELECT on the currencies, readonly on the countries,
+                # 9001 (international agencies): app and readonly SELECT on the currencies, readonly on the countries,
                 # the availability reader for app; the migration's self-check pins them exactly
                 "agency_currency_precision", "agency_payout_countries", "agency_payout_availability(uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
@@ -6499,8 +6499,8 @@ def test_agency_invoice_scan_round_trip_restores_its_base_exactly(monkeypatch):
         command.upgrade(cfg, "head")
 
 
-# ── Partner Program: international agency support (migration 0089) ──
-AGENCY_COUNTRIES = "0089"
+# ── Partner Program: international agency support (migration 9001) ──
+AGENCY_COUNTRIES = "9001"
 
 
 def _countries_state() -> tuple:
@@ -6524,7 +6524,7 @@ def test_agency_countries_round_trip_and_the_downgrade_refuses_while_a_country_e
             conn.execute("INSERT INTO public.agency_payout_countries (country_code, payouts_enabled, currencies, "
                          "evidence, reason, recorded_by) VALUES ('ZZ', false, '{}', '{\"t\": 1}', "
                          "'migration test', 'test')")
-        with pytest.raises(Exception, match="downgrade of 0089 stopped"):
+        with pytest.raises(Exception, match="downgrade of 9001 stopped"):
             command.downgrade(cfg, base)
         assert _countries_state() == (True, 2)
     finally:
