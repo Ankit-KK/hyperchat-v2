@@ -1915,6 +1915,32 @@ HEAD_DELTAS = {
         roles={"hyperchat_invoice_scan": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_invoice_scan"}),
     ),
+    "0083": _delta(
+        "shared ledger W7, Stripe shadow postings (NEW-L1, owner approval 2026-12-05): two sibling poster definers "
+        "(EXECUTE hyperchat_ledger only; 0067's poster body with the scope swapped to paid Stripe attempts of a W1 "
+        "intent, the provisional conversion proved against exchange_rates, the same advisory lock and no PAY-15 lock), "
+        "the append-only ledger_fx_provisional (0067's ledger_entries_append_only, unchanged; readonly SELECT only; the "
+        "verifier reads none of its rows), the owner-only ledger_fx_unsettled (L-FX-1: the payout path must block on it); "
+        "ledger_entries CHECKs widened to Stripe and the unwritten fx_settlement_adjustment kind (signed INR only). Nothing of PAY-15, 0067, 0072, 0073 or 0075 is replaced.",
+        functions={"ledger_post_stripe_donation": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
+                   "ledger_post_stripe_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_fx_unsettled": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record", "sql",
+                                              _SPT_ONLY, volatile="s")},  # RETURNS TABLE
+        pins={"ledger_post_stripe_donation": "0616594b76c3a769131963953a208d51",  # md5(prosrc), PG15 = PG17
+              "ledger_post_stripe_pending": "3203277f46cd7a7e1c5c9b0b30693804",
+              "ledger_fx_unsettled": "05da1dbed970e3e03bf1cfed41345ace"},
+        triggers={("ledger_fx_provisional", "ledger_fx_provisional_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_fx_provisional", "ledger_fx_provisional_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset({"ledger_post_stripe_donation", "ledger_post_stripe_pending"}),
+        fn_acls={"ledger_post_stripe_donation": frozenset({"hyperchat_ledger"}),
+                 "ledger_post_stripe_pending": frozenset({"hyperchat_ledger"}),
+                 "ledger_fx_unsettled": frozenset()},
+        relations={"ledger_fx_provisional": {"data": False}},
+        table_acls={"ledger_fx_provisional": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"ledger_fx_provisional": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
