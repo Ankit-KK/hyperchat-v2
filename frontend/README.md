@@ -91,7 +91,8 @@ How `apps/web/proxy.ts` routes (Next.js 16 renamed `middleware.ts` to `proxy.ts`
 - The auth, dashboard and overlay zones are rewritten to the internal segments `/auth`, `/dashboard` and `/obs`.
   Their pages live in the route groups `(auth)`, `(dashboard)` and `(overlay)`; the public pages live in `(public)`.
   The segments are reserved creator slugs, so no creator page can collide with them, and requesting one directly
-  answers 404 on every host.
+  answers 404 on every host. One exception: on the auth host, exactly `/auth` (the API's Google failure link
+  `{auth}/auth?error=`) is redirected (307) to `/` with its query.
 - Every response gets a CSP with a per-request script nonce, so every page renders dynamically. The auth,
   dashboard and overlay hosts send `X-Robots-Tag: noindex`; auth also sends `Referrer-Policy: no-referrer`. Only
   the public host can be indexed.
@@ -111,10 +112,14 @@ admin project is required, not optional (Vercel setup, step 6).
   the app's decision.
 - Next.js server components make anonymous public reads only.
 - Frontend route guards are user experience, never authorization.
-- **The dashboard shell's session bootstrap does not work yet.** `GET /api/v1/auth/session` from
-  `dashboard.quicktestspace.site` only succeeds once the backend's `browser_origins` includes that origin. That is
-  the post-soak backend PR for review §6 G1. Until then the browser refuses the call (CORS) and the shell shows
-  "The API could not be reached".
+- **Auth host pages** (`app/(auth)/auth`): `/` sign-in (password, Google, `?next=` path only, `?error=` shown as
+  fixed sentences), `/forgot-password`, and the pages the API's emails link to: `/reset-password`, `/verify-email`,
+  `/invite` (the only way an account is created) and `/confirm-application`. Email-link tokens are redeemed by a
+  click, never on page load (mail scanners open links). `/confirm-application` calls the donor-tier signup routes
+  without credentials, so the auth origin must be in `HYPERCHAT_DONOR_ORIGINS`.
+- The dashboard sends a signed-out visitor to the auth host (`auth.X` for `dashboard.X`) with `?next=` and back.
+- **Not verifiable on DEV yet.** Browser calls work only once the DEV API's origin tiers include these hosts (or a
+  local origin); until then sign-in answers 403 `bad_origin` or CORS refuses the call.
 
 Other principles: realtime goes through Pusher with private channels authorized by the API. Uploads go straight
 to Cloudflare R2 with short-lived grants from the API. Payments use Razorpay Checkout, with orders created and
@@ -168,12 +173,12 @@ The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decisio
 holds a fixed allow-list, and `next.config.ts` forwards it with external `beforeFiles` rewrites to
 `MARKETING_ORIGIN`. Everything else is this app, and other single-segment paths are creator pages.
 
-| Forwarded               | Paths                                                                                                                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| pages                   | `/`, `/features`, `/creators`, `/company`, `/whats-new`, `/demo-signup`, `/viewer-terms`, `/support`, `/privacy-policy`, `/terms-and-conditions`, `/cancellation-refunds` |
-| the website's redirects | `/feature-showcase`, `/about`, `/contact`, `/shipping`                                                                                                                    |
-| files                   | `/favicon.svg`, `/third-party-notices.txt`, `/robots.txt`, `/sitemap.xml`, `/404.html`                                                                                    |
-| folders, with contents  | `/legal-archive`, `/creators`, `/images`, `/intro`, `/licenses`, `/mascot`, `/partners`, `/sculpture`, `/social`, `/assets`                                               |
+| Forwarded               | Paths                                                                                                                                                                                         |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| pages                   | `/`, `/features`, `/creators`, `/company`, `/whats-new`, `/demo-signup`, `/viewer-terms`, `/support`, `/privacy-policy`, `/terms-and-conditions`, `/cancellation-refunds`, `/partner-program` |
+| the website's redirects | `/feature-showcase`, `/about`, `/contact`, `/shipping`                                                                                                                                        |
+| files                   | `/favicon.svg`, `/third-party-notices.txt`, `/robots.txt`, `/sitemap.xml`, `/404.html`                                                                                                        |
+| folders, with contents  | `/legal-archive`, `/creators`, `/images`, `/intro`, `/licenses`, `/mascot`, `/partners`, `/sculpture`, `/social`, `/assets`                                                                   |
 
 - Only the public zone forwards. On `auth.`, `dashboard.` and `overlay.` the proxy rewrites first, so `/features`
   there is that zone's own 404. Matching is case-insensitive, as Next.js applies the rewrites.
