@@ -196,6 +196,14 @@ def queue(payment_id: str) -> tuple:
                             (payment_id,)).fetchone()
 
 
+def listed(app, headers: dict, pid: str, state: str | None = None) -> tuple | None:
+    """GET /admin/payments/refund-queue (B5): (the filter, the row's state, who confirmed it), or None if not listed."""
+    r = app.get(Q, params={"state": state, "limit": 200} if state else {"limit": 200}, headers=headers)
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store", r.text
+    rows = [x for x in r.json()["refunds"] if x["payment_id"] == pid]
+    return (r.json()["state"], rows[0]["state"], rows[0]["operator_confirmed_by"]) if rows else None
+
+
 def confirm_refund(app, pid: str) -> None:
     """OD-A3 (a): a Stripe (pi_) duplicate reaches operator_confirmed only through the admin route (admin + CSRF), as
     one append-only row recording who, when, why and the partner's reference; never refunded without signed evidence."""
@@ -208,10 +216,15 @@ def confirm_refund(app, pid: str) -> None:
     assert app.post(f"{Q}/pi_TESTnever1/confirm", json=body, headers=admin).status_code == 404
     assert app.post(f"{Q}/cs_test_x/confirm", json=body, headers=admin).status_code == 404
     assert queue(pid)[0] == "queued"
+    assert app.get(Q, headers=plain).status_code == 403  # B5: the list is admin-only, like the confirm route
+    assert listed(app, admin, pid) == ("open", "queued", None)
     r = app.post(f"{Q}/{pid}/confirm", json=body, headers=admin)
     assert r.status_code == 200, r.text
     who = r.json()["confirmed_by"]
     assert queue(pid) == ("operator_confirmed", who, body["reference"], body["reason"], True)
+    # B5: a confirmed refund stays on the open list, with who confirmed it, until signed refund evidence arrives
+    assert listed(app, admin, pid) == ("open", "operator_confirmed", who)
+    assert listed(app, admin, pid, "queued") is None and listed(app, admin, pid, "all")[1] == "operator_confirmed"
     assert app.post(f"{Q}/{pid}/confirm", json=body, headers=admin).status_code == 409  # only a queued row
     with fixture_db() as owner:  # append-only for every role, the owner too
         for sql in ("UPDATE public.payment_refund_confirmations SET reason = 'x' WHERE payment_id = %s",
@@ -222,9 +235,17 @@ def confirm_refund(app, pid: str) -> None:
 
 
 def test_refund_confirmations_are_written_only_by_the_definer_for_an_active_admin(both):
-    with db() as conn:  # the runtime role has no table rights at all
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            conn.execute("SELECT 1 FROM public.payment_refund_confirmations")
+    with db() as conn:  # B5: the runtime role reads the confirmations and the queue, and writes neither
+        for rel in ("payment_refund_confirmations", "payment_refund_queue"):
+            conn.execute(f"SELECT count(*) FROM public.{rel}")
+            assert conn.execute("SELECT array_agg(p) FILTER (WHERE has_table_privilege(%s, p)) FROM unnest(ARRAY["
+                                "'SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p",
+                                ("public." + rel,)).fetchone()[0] == ["SELECT"], rel
+        rel = "public.payment_refund_confirmations"  # and the statements themselves are refused
+        for sql in (f"INSERT INTO {rel} DEFAULT VALUES", f"UPDATE {rel} SET reason = reason", f"DELETE FROM {rel}",
+                    f"TRUNCATE {rel}"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(sql)
     creator = make_user("rq-creator" + secrets.token_hex(3) + DOMAIN)
     retired = make_user("rq-retired" + secrets.token_hex(3) + DOMAIN, role="admin", is_active=False)
     admin = make_user("rq-admin" + secrets.token_hex(3) + DOMAIN, role="admin")

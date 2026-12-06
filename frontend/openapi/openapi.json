@@ -7638,6 +7638,85 @@
         ]
       }
     },
+    "/api/v1/admin/payments/refund-queue": {
+      "get": {
+        "description": "B5 (OD-A3 a): refunds queued for duplicate captures, oldest first. Default `open`: queued, operator_confirmed\n(asked of the partner, no signed refund yet: it stays listed, with evidence_overdue after 7 days) and\nrefund_partial. Confirm one with POST .../{payment_id}/confirm.",
+        "operationId": "refund_queue_api_v1_admin_payments_refund_queue_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "queued",
+                "operator_confirmed",
+                "refund_partial",
+                "refunded",
+                "resolved",
+                "all"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Refund Queue Api V1 Admin Payments Refund Queue Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refund Queue",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/payments/refund-queue/{payment_id}/confirm": {
       "post": {
         "description": "OD-A3 (a): an operator confirms a queued refund (a duplicate capture on a paid donation intent) was made\n(Razorpay) or asked of the partner (Stripe, P-5). Admin + CSRF; one append-only row recording who, when, why and\nthe reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never refunds.",
