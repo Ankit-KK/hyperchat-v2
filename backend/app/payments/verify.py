@@ -1906,6 +1906,11 @@ HEAD_DELTAS = {
         runtime_rights={"donation_intents": frozenset({("hyperchat_app", "SELECT"), ("hyperchat_app", "INSERT")}),
                         "payment_refund_confirmations": frozenset()},
     ),
+    "0078": no_payment_delta("Partner Program signups wiring (CR-07; owner OD-P1, OD-P2, OD-P6 2026-12-05): "
+                             "agency_signup_context (new table, closed to the runtime roles, not TRIGGER_RELS), four "
+                             "partner definers for app, an AFTER trigger on agency_affiliations that rejects a refused "
+                             "invitee's still-submitted application, app's EXECUTE on agency_invitation_redeem revoked; "
+                             "no payment object, no commission"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
