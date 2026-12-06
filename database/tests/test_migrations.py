@@ -6941,3 +6941,59 @@ def test_reversals_c_round_trip_and_the_downgrade_refuses_while_a_resolve_both_r
             conn.execute("DELETE FROM public.payment_accounting_runs WHERE operator = 'migtest85'")
             conn.execute("ALTER TABLE public.payment_accounting_runs ENABLE TRIGGER payment_accounting_runs_guard")
         command.upgrade(cfg, "head")
+# ── E8: a creator's slug never changes (migration 0086) ──
+SLUG_GUARD = "0086"
+SLUG_TABLES = ("streamers", "streamer_soundboard_slots", "soundboard_swap_log", "soundboard_tnc_acceptances", "api_keys")
+
+
+def _slug_triggers() -> set:
+    with _owner() as conn:
+        return {r[0] for r in conn.execute(
+            "SELECT c.relname::text FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid "
+            "WHERE t.tgname = c.relname || '_slug_immutable' AND t.tgfoid = "
+            "to_regprocedure('public.streamer_slug_immutable()')").fetchall()}
+
+
+def test_slug_guard_refuses_every_slug_change_and_round_trips(monkeypatch):
+    """Head-agnostic: the slug of a creator and of every slug-keyed row is frozen for the owner and the runtime roles;
+    an unchanged slug in the SET list and other columns still update; steps to the revision before 0086 and back."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    before = ScriptDirectory.from_config(cfg).get_revision(SLUG_GUARD).down_revision
+    try:
+        assert _slug_triggers() == set(SLUG_TABLES)
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*) FROM pg_roles r WHERE r.rolname LIKE 'hyperchat_%' AND "
+                                "has_function_privilege(r.oid, 'public.streamer_slug_immutable()', 'EXECUTE') "
+                                "AND r.rolname <> 'hyperchat_owner'").fetchone()[0] == 0
+            assert not conn.execute("SELECT has_function_privilege('public', 'public.streamer_slug_immutable()', "
+                                    "'EXECUTE')").fetchone()[0]
+            ids = [conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES (%s, %s) "
+                                "RETURNING id", (s, s)).fetchone()[0] for s in ("migtest86a", "migtest86b")]
+            conn.execute("INSERT INTO public.api_keys (streamer_slug, key_type, key_hash, key_prefix) "
+                         "VALUES ('migtest86a', 'donation', 'migtest86-hash', 'mt86')")
+            conn.execute("INSERT INTO public.soundboard_swap_log (streamer_slug, slot_index) VALUES ('migtest86a', 1)")
+            for sql in ("UPDATE public.streamers SET streamer_slug = 'migtest86c' WHERE streamer_slug = 'migtest86a'",
+                        "UPDATE public.api_keys SET streamer_slug = 'migtest86b' WHERE key_hash = 'migtest86-hash'",
+                        "UPDATE public.soundboard_swap_log SET streamer_slug = 'migtest86b' "
+                        "WHERE streamer_slug = 'migtest86a'"):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege, match="slug never changes"):
+                    conn.execute(sql)
+            conn.execute("UPDATE public.streamers SET streamer_slug = streamer_slug, streamer_name = 'renamed 86' "
+                         "WHERE id = %s", (ids[0],))  # unchanged slug in the SET list: allowed
+            conn.execute("UPDATE public.api_keys SET revoked = true WHERE key_hash = 'migtest86-hash'")
+            assert conn.execute("SELECT count(*) FROM public.api_keys WHERE streamer_slug = 'migtest86a'"
+                                ).fetchone()[0] == 1
+        with _as("hyperchat_app") as conn:  # the API role: refused by this guard or an earlier one, never applied
+            with pytest.raises(psycopg.Error):
+                conn.execute("UPDATE public.api_keys SET streamer_slug = 'migtest86b' "
+                             "WHERE key_hash = 'migtest86-hash'")
+        command.downgrade(cfg, before)
+        assert _slug_triggers() == set()
+        command.upgrade(cfg, SLUG_GUARD)
+        assert _slug_triggers() == set(SLUG_TABLES)
+    finally:
+        command.upgrade(cfg, "head")
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE 'migtest86%'")  # children cascade
