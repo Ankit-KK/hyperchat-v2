@@ -1,7 +1,7 @@
 """The ledger poster (shadow only): python -m app.ledger.poster, one pass per start (hyperchat-ledger-poster.timer).
 
-It is the only caller of the ledger's writers, as the role hyperchat_ledger, which holds EXECUTE on them and no
-table access. Each step calls a pending walker that finds its own work and posts through the single-donation
+It is the only caller of the ledger's writers, as the role hyperchat_ledger_poster (migration 0087: LOGIN, EXECUTE on
+the two pending walkers only, no table access; 0067's hyperchat_ledger stays NOLOGIN). Each step calls a pending walker that finds its own work and posts through the single-donation
 writer under the ledger's advisory lock:
   1. ledger_post_pending(n)             (0067) recognitions and PAY-15 reversals -> ledger_post_donation
   2. agency_commission_post_pending(n)  (0073) commission accruals and reversals -> agency_commission_post
@@ -25,7 +25,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 log = logging.getLogger("hyperchat.ledger.poster")
-ROLE = "hyperchat_ledger"
+ROLE = "hyperchat_ledger_poster"  # migration 0087: EXECUTE on the two pending walkers only
 # (step, pending walker, the outcome codes that are postings). Stripe seam: W7's 0083 walker is appended here.
 STEPS = (
     ("ledger", "SELECT public.ledger_post_pending(%s)", frozenset({"recognized", "reversed", "recognized_reversed"})),
@@ -35,7 +35,7 @@ STEPS = (
 
 
 def run_pass(conn: psycopg.Connection, batch: int, max_batches: int) -> dict:
-    """One pass of every step on `conn` (autocommit, acting as hyperchat_ledger). Returns, per step, the postings,
+    """One pass of every step on `conn` (autocommit, acting as hyperchat_ledger_poster). Returns, per step, the postings,
     the batches run and the last batch's outcome counts (refused or held donations are re-counted by every batch)."""
     if not conn.autocommit:
         raise ValueError("the poster needs an autocommit connection: one batch, one transaction")
@@ -66,7 +66,7 @@ def run_cli(settings) -> int:
         print("ledger poster: disabled (HYPERCHAT_LEDGER_POSTER_ENABLED is not true)")
         return 0
     params = conninfo_to_dict(settings.db_conninfo())
-    params.pop("password", None)  # peer authentication as hyperchat_ledger: no password is ever sent
+    params.pop("password", None)  # peer authentication as hyperchat_ledger_poster: no password is ever sent
     params["application_name"] = "hyperchat-ledger-poster"
     try:
         with psycopg.connect(make_conninfo(**params), autocommit=True) as conn:

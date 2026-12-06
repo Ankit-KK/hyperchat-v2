@@ -1915,6 +1915,16 @@ HEAD_DELTAS = {
         roles={"hyperchat_invoice_scan": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_invoice_scan"}),
     ),
+    "0087": _delta(
+        "Ledger poster (audit 2026-12-06 6.1B; coordinator option C 2026-12-06): the new role hyperchat_ledger_poster "
+        "(LOGIN NOINHERIT, no edges, USAGE on schema public, no table access) gains EXECUTE on the two pending walkers "
+        "ledger_post_pending (0067) and agency_commission_post_pending (0073), next to hyperchat_ledger (still "
+        "NOLOGIN, unchanged). No body, owner or search path changes; the ledger objects are outside I10's scope.",
+        roles={"hyperchat_ledger_poster": {"login": True, "inherit": False}},
+        schema_usage=frozenset({"hyperchat_ledger_poster"}),
+        fn_acls={"ledger_post_pending": frozenset({"hyperchat_ledger", "hyperchat_ledger_poster"}),
+                 "agency_commission_post_pending": frozenset({"hyperchat_ledger", "hyperchat_ledger_poster"})},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

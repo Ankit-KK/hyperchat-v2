@@ -41,7 +41,8 @@ def _fails(role: str, statement: str) -> bool:
 
 
 @pytest.mark.parametrize("role", ["hyperchat_app", "hyperchat_worker", "hyperchat_readonly", "hyperchat_rates",
-                                  "hyperchat_invoice_scan"])
+                                  "hyperchat_invoice_scan",
+                                  "hyperchat_ledger_poster"])
 def test_runtime_roles_cannot_run_ddl(role):
     assert _fails(role, "CREATE TABLE public.p1_should_fail (id int)")
     assert _fails(role, "ALTER TABLE public.donations ADD COLUMN x int")
@@ -49,7 +50,8 @@ def test_runtime_roles_cannot_run_ddl(role):
 
 
 @pytest.mark.parametrize("role", ["hyperchat_app", "hyperchat_worker", "hyperchat_readonly", "hyperchat_rates",
-                                  "hyperchat_invoice_scan"])
+                                  "hyperchat_invoice_scan",
+                                  "hyperchat_ledger_poster"])
 def test_runtime_roles_cannot_touch_alembic_version(role):
     assert _fails(role, "UPDATE public.alembic_version SET version_num = version_num")
     assert _fails(role, "DELETE FROM public.alembic_version")
@@ -68,7 +70,8 @@ def test_runtime_roles_can_do_dml(role):
 @pytest.mark.parametrize("role", ["hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle",
                                   "hyperchat_stepup", "hyperchat_readonly", "hyperchat_payrecovery",
                                   "hyperchat_paymonitor", "hyperchat_alertdelivery", "hyperchat_rates",
-                                  "hyperchat_invoice_scan", "hyperchat_ledger", "public"])
+                                  "hyperchat_invoice_scan", "hyperchat_ledger",
+                                  "hyperchat_ledger_poster", "public"])
 def test_no_runtime_role_deletes_or_truncates_donations(role):
     """0059: a runtime DELETE of a donation cascaded (as the owner) past order_lookup's guard; none holds it any more."""
     with _conn("hyperchat_readonly") as conn:

@@ -8,8 +8,14 @@ W6 shadow comparison and G5 had nothing to compare. Nothing here pays, settles o
 ## What a pass does
 
 One pass per start of `hyperchat[-prod]-ledger-poster.service`, every 15 minutes (`.timer`). It runs as the role
-`hyperchat_ledger`, which has EXECUTE on the writers and no table access, from its own OS user
-(`hyperchat[-prod]-ledger`). The steps run in a fixed order, each in bounded batches:
+`hyperchat_ledger_poster`, from its own OS user (`hyperchat[-prod]-ledger`).
+
+Migration 0087 creates that role's rights: LOGIN, EXECUTE on the two pending walkers below, and nothing else (no
+table, no single-donation writer, no payout build). 0067's `hyperchat_ledger` stays NOLOGIN as 0067 pins it. The
+walkers are SECURITY DEFINER and call the writers as the owner, so the poster never needs EXECUTE on the writers
+themselves.
+
+The steps run in a fixed order, each in bounded batches:
 
 | Step | Walker | Posts through | Postings |
 |---|---|---|---|
@@ -20,8 +26,8 @@ The commission step runs after the ledger step because it accrues only on what t
 
 - **Off by default.** The poster does nothing unless `HYPERCHAT_LEDGER_POSTER_ENABLED=true`
   (`deploy/ledger-poster.env.example`).
-- **Role checks.** It exits 2 when `HYPERCHAT_DB_USER` is not `hyperchat_ledger`, or when the live session's
-  `current_user` is not `hyperchat_ledger`.
+- **Role checks.** It exits 2 when `HYPERCHAT_DB_USER` is not `hyperchat_ledger_poster`, or when the live session's
+  `current_user` is not `hyperchat_ledger_poster`.
 - **Bounded.**
   - A batch posts at most `HYPERCHAT_LEDGER_POSTER_BATCH` donations (default 100).
   - A step stops after a short batch, or after `HYPERCHAT_LEDGER_POSTER_MAX_BATCHES` batches (default 10).
@@ -38,7 +44,7 @@ The commission step runs after the ledger step because it accrues only on what t
 
 ### Not scheduled here
 
-- **Payout build (0075).** `ledger_payout_shadow_build(streamer, as_of)` evaluates one creator. `hyperchat_ledger`
+- **Payout build (0075).** `ledger_payout_shadow_build(streamer, as_of)` evaluates one creator. `hyperchat_ledger_poster`
   cannot list creators, so the poster does not call it. It stays an operator action at the end of each G5 shadow
   period. Scheduling it would need an enumerating definer, which means a migration.
 - **Stripe.** W7's posting writers (migration 0083) will be appended to `STEPS` in `app/ledger/poster.py` in a
