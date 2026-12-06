@@ -71,10 +71,34 @@ export function zoneFor(host: string | null, map: Map<string, Zone>): Zone {
   return (host && map.get(normalizeHost(host))) || "public";
 }
 
-export type Route = { kind: "notFound" } | { kind: "next" } | { kind: "rewrite"; pathname: string };
+export type Route =
+  | { kind: "notFound" }
+  | { kind: "next" }
+  | { kind: "rewrite"; pathname: string }
+  | { kind: "redirect"; pathname: string };
 
 export function routeFor(zone: Zone, pathname: string): Route {
+  // The API sends a failed Google sign-in to {auth}/auth?error= (backend routers/auth.py): send it to the sign-in
+  // page, query kept. Only this exact path is redirected; nothing under it is ever served.
+  if (zone === "auth" && /^\/auth\/?$/i.test(pathname)) return { kind: "redirect", pathname: "/" };
   if (INTERNAL.test(pathname)) return { kind: "notFound" }; // never reachable by its internal path, on any host
   if (zone === "public") return { kind: "next" };
   return { kind: "rewrite", pathname: `/${ZONE_SEGMENT[zone]}${pathname === "/" ? "" : pathname}` };
+}
+
+/** A path-only redirect target (`?next=`): one leading slash, no "//" and no backslash, the API's own rule. */
+export function safeNext(next: string | null | undefined): string {
+  return next && next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") ? next : "/";
+}
+
+/**
+ * The same deployment's origin for another zone, from the browser's own origin: auth.X <-> dashboard.X. Every mapped
+ * host pair follows that naming (DEFAULT_HOST_MAP); any other origin gets null and the caller stays where it is.
+ */
+export function siblingOrigin(origin: string, to: "auth" | "dashboard"): string | null {
+  const from = to === "auth" ? "dashboard" : "auth";
+  const url = new URL(origin);
+  if (!url.hostname.startsWith(`${from}.`)) return null;
+  url.hostname = `${to}.${url.hostname.slice(from.length + 1)}`;
+  return url.origin;
 }
