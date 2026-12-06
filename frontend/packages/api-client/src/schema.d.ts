@@ -1036,6 +1036,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/payments/refund-queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Refund Queue
+         * @description B5 (OD-A3 a): refunds queued for duplicate captures, oldest first. Default `open`: queued, operator_confirmed
+         *     (asked of the partner, no signed refund yet: it stays listed, with evidence_overdue after 7 days) and
+         *     refund_partial. Confirm one with POST .../{payment_id}/confirm.
+         */
+        get: operations["refund_queue_api_v1_admin_payments_refund_queue_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/payments/refund-queue/{payment_id}/confirm": {
         parameters: {
             query?: never;
@@ -6419,6 +6441,41 @@ export interface operations {
         parameters: {
             query?: {
                 since?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refund_queue_api_v1_admin_payments_refund_queue_get: {
+        parameters: {
+            query?: {
+                state?: "open" | "queued" | "operator_confirmed" | "refund_partial" | "refunded" | "resolved" | "all";
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;

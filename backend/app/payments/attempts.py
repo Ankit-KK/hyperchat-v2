@@ -107,6 +107,17 @@ class AttemptStore:
                               (payment_id, reason, reference, actor_user_id))
             return await cur.fetchone()
 
+    async def refund_queue(self, states: tuple[str, ...] | None, limit: int, offset: int) -> list[dict]:
+        """B5: the payment_refund_queue view (0076) for the admin list, oldest alert first; states None = every row.
+        A confirmed row stays listed with its state, who confirmed it and the reference until refunded."""
+        return await self._rows(f"""
+            SELECT alert_id::text, alerted_at, provider, payment_id, order_id, donation_id, captured_paise, currency,
+                   state, refunded_paise, evidence_overdue, operator_confirmed_at, operator_confirmed_by::text,
+                   refund_reference, operator_reason, resolved_at, resolved_reason, resolved_by, resolved_refund_id
+            FROM public.payment_refund_queue {"WHERE state = ANY(%s)" if states else ""}
+            ORDER BY alerted_at, alert_id LIMIT %s OFFSET %s
+        """, (*((list(states),) if states else ()), limit, offset))
+
     async def record_card_country(self, donation_id: str, country: str) -> bool:
         """P-2: the card's issuing country on a Stripe attempt, once (the guard refuses a second value). A signal for
         review only: nothing reads it to hold, refuse or exclude a payment."""
