@@ -107,8 +107,9 @@ Existing-creator protection, email/account half (`agency_creator_match`, owner o
 | `ambiguous` | only a folded form of the address (case, Unicode compatibility forms, dots and `+tags` of the local part), the mobile number (last 10 digits), YouTube channel or Instagram handle matches an account or application | `needs_admin_review` |
 | `none` | no match | `pending_identity` |
 
-The KYC identity half (CR-07..CR-11 "plus verified KYC identity") needs G7 evidence and is not built: no affiliation
-state beyond `pending_identity` exists, so no affiliation can take effect.
+The KYC identity half (CR-07..CR-11 "plus verified KYC identity") is built fail-closed (migration 9002, below): an
+affiliation becomes `active` only through `agency_affiliation_activate`, which needs an identity verdict that does not
+exist yet, so no affiliation can take effect.
 
 Admin: `GET /api/v1/admin/agency-affiliations?state=needs_admin_review|pending_identity|refused|all`, `GET .../{id}`
 (with events), `POST .../{id}/resolve` `{decision: clear|refuse, note}`. Clearing needs step-up
@@ -229,7 +230,7 @@ Placeholders for open decisions (each refuses, never guesses):
 | Funds-control rule (02 §8; reconciler, OD-L2 holdback) | nothing writes `agency_commission_eligibility`: every balance is 0 |
 | D2: PDF validation and malware scan (owner APPROVED 2026-12-05; migration 0077, not installed) | only the scanner (`docs/agency-invoice-scan.md`, off by default, nothing installed on a server) marks a document `clean` (or `rejected`, final), after it re-hashes the quarantined bytes (the upload URL stays valid up to 5 minutes) and the database checks its evidence; until it runs, no invoice reaches `under_review` and no document is served |
 | Rejected-invoice corrections (PDP open item) | an invoice number and a document SHA-256 stay used after rejection or invalidation (UNIQUE per agency): a corrected invoice needs a new number and document |
-| G7: agency identity and payment-detail verification | nothing writes `agency_payee_verifications`: approval is refused (`agency_unverified`) |
+| G7: agency identity and payment-detail verification | built (9002); no country is enabled (9001), so nothing can be verified and approval is refused (`agency_unverified`) |
 | D6 / OD-P5: termination and submitted invoices | `agency_close` (0070) is unchanged; a suspended or closed agency cannot submit; review of submitted invoices continues; a suspended agency's invoice is not approved |
 | D7 / OD-L3: a reversal after a reservation | a negative balance refuses submission and is listed for review; nothing is invalidated automatically |
 | OD-P7: partial payments (and payment itself) | not built: no `paid` state |
@@ -255,3 +256,32 @@ verification; money is never INR-assumed.
 
 Evidence needed before a country row is written (G2 / tax): the per-country corridor and bank route, KYB rules,
 withholding / tax treatment, the invoicing currency and who bears FX, and tax counsel's sign-off.
+
+
+## Agency verification and affiliation activation (G7, migration 9002, fail-closed)
+
+**Verification** (PDP v2.0 §3.3 step 6). `agency_payee_verifications` is an append-only event log, `verified` or
+`revoked`; the newest event decides, and only for the agency's current country (`agency_verified`). Payment details
+are stored **masked only**: payout method (`bank_transfer` | `wire`), the last four characters of the account, the bank
+code (IFSC / SWIFT) and a bank-portal beneficiary reference. Any other field (a full account number included) refuses
+the call.
+
+`POST /api/v1/admin/agencies/{id}/verification` `{action: verify|revoke, fields, evidence, reason}` (201; step-up
+`agency.verification.record` on `agency:{id}` with `{action}`). `verify` needs an active agency whose country is
+enabled (9001), every field the country row requires (`required_fields`: `{field: true}` or `{field: [allowed]}`) and
+non-empty evidence. `revoke` needs a current verification and a reason; approval (and payment) stop at once.
+`GET .../verification` returns `{verified, events, payouts}`. Refusals: `country_not_enabled`, `agency_inactive`,
+`missing_required_field`, `country_misconfigured`, `not_verified`, `reason_required`, `bad_request` (422 / 409 / 404).
+A revocation is re-applied after a whole-database restore (docs/backup-recovery.md). Invoice approval asks
+`agency_verified`; the payout availability reason gains `unverified` (between `country_not_enabled` and `ok`).
+
+**Activation** (CR-07..CR-11). `POST /api/v1/admin/agency-affiliations/{id}/activate` (step-up
+`agency.affiliation.activate` on `agency-affiliation:{id}` with `{action: activate}`) moves `pending_identity` to
+`active` when: the agency is active; the application is approved and its creator active; the creator's current KYC is
+approved with no open payout hold; and the cross-creator identity verdict is `none`. A `match` refuses the
+affiliation (409 `identity_match`); `ambiguous` and `unavailable` change nothing (409). The verdict is a seam
+(`agency_identity_verdict`, returning `unavailable`) that OD-P9's identity check (0082) replaces: **until then nothing
+activates.** There is no manual override. Only `terminated` follows `active`; the activation record never changes.
+
+No retroactive commission (PDP §3.2 item 7): accruals held before activation are never released by it; the
+eligibility writer counts only donations at or after `activated_at`.

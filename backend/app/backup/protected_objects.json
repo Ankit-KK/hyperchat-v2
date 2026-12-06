@@ -4,6 +4,16 @@
    "from": "0001",
    "roles": []
   },
+  "public.agency_affiliation_activate(uuid,uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_affiliation_activation_guard()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.agency_affiliation_final()": {
    "from": "0001",
    "roles": []
@@ -81,6 +91,10 @@
    "roles": []
   },
   "public.agency_email_fold(text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_identity_verdict(uuid)": {
    "from": "0001",
    "roles": []
   },
@@ -179,6 +193,16 @@
    "roles": []
   },
   "public.agency_sessions_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_verified(uuid)": {
    "from": "0001",
    "roles": []
   },
@@ -4480,5 +4504,5 @@
    }
   }
  },
- "through": "9001"
+ "through": "9002"
 }

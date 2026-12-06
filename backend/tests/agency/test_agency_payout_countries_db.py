@@ -56,10 +56,10 @@ def test_no_country_is_enabled_by_default_and_the_newest_row_decides(portal):  #
     assert availability(str(uuid.uuid4())) == (False, "not_found", [])
     relocate(agency_id, "XA")
     country("XA", True, ("INR", "USD"))
-    assert availability(agency_id) == (True, "ok", ["INR", "USD"])
+    assert availability(agency_id) == (False, "unverified", ["INR", "USD"])  # 9002: the country, then a verification
     ab, ah = admin(portal, "apc-default-root")
     r = ab.get(f"{AG}/{agency_id}", headers=ah)
-    assert r.status_code == 200 and r.json()["payouts"] == {"available": True, "reason": "ok",
+    assert r.status_code == 200 and r.json()["payouts"] == {"available": False, "reason": "unverified",
                                                              "currencies": ["INR", "USD"]}
     assert "evidence" not in r.text and "required_fields" not in r.text
     country("XA", False, ())  # a later record turns it off again

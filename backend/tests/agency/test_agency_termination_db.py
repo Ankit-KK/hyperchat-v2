@@ -140,13 +140,16 @@ def test_closing_terminates_every_non_final_state_the_check_allows(portal):  # n
     states = sorted(set(re.findall(r"'([a-z_]+)'", check)) - {"refused", "terminated"})
     assert "needs_admin_review" in states and "pending_identity" in states
     b, headers, agency_id = owner(portal, "atm-every")
+    activator = make_user("atm-every-act" + DOMAIN, role="admin")  # 'active' (9002) carries its activation record
     affs = {}
     for i, state in enumerate(states):
         _, token = invite(b, headers, f"atm-every-{i}" + DOMAIN)
         _, affs[state] = redeem(token, application(f"atm-every-{i}", mobile=f"+91 96112 0{i:04d}"))
         with fixture_db() as conn:  # 'ambiguous' is the one match result every non-refused state accepts
-            conn.execute("UPDATE public.agency_affiliations SET state = %s, match_result = 'ambiguous' WHERE id = %s",
-                         (state, affs[state]))
+            conn.execute("UPDATE public.agency_affiliations SET state = %(s)s, match_result = 'ambiguous', "
+                         "activated_at = CASE WHEN %(s)s = 'active' THEN now() END, "
+                         "activated_by = CASE WHEN %(s)s = 'active' THEN %(a)s::uuid END WHERE id = %(id)s",
+                         {"s": state, "a": activator, "id": affs[state]})
     a, h = admin(portal, "atm-every-root")
     r = a.post(f"{AG}/{agency_id}/close", json={"cause": "agency_request", "note": "every state ends"}, headers=h)
     assert r.status_code == 200, r.text

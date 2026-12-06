@@ -157,8 +157,11 @@ def test_review_approval_invalidation_and_no_paid_state(portal, store):  # noqa:
     assert decide("review").json()["state"] == "under_review"
     assert decide("approve").json()["error"].startswith("The agency's identity")  # G7: nothing verified yet
     with fixture_db() as conn:  # TEST-ONLY: a payee verification (G7)
-        conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by) "
-                     "VALUES (%s, '{\"fixture\": true}', %s)", (agency_id, make_user("ainv-ver" + DOMAIN, role="admin")))
+        conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by, country_code, "
+                     "legal_name, registered_address, payout_method, account_last4, bank_code) SELECT g.id, "
+                     "'{\"fixture\": true}', %s, g.country_code, 'Northwind Talent LLP', '1 MG Road', 'bank_transfer', "
+                     "'1234', 'HDFC0001234' FROM public.agencies g WHERE g.id = %s",
+                     (make_user("ainv-ver" + DOMAIN, role="admin"), agency_id))
         conn.execute("UPDATE public.agencies SET status = 'suspended' WHERE id = %s", (agency_id,))
     assert decide("approve").json()["error"].startswith("The agency is suspended")  # payments held
     with fixture_db() as conn:
@@ -264,7 +267,7 @@ def test_suspension_isolation_and_grants(portal, store):  # noqa: F811
         for statement in ("INSERT INTO public.agency_commission_eligibility (donation_id, evidence, recorded_by) "
                           "VALUES (gen_random_uuid(), '{\"x\": 1}', 'app')",
                           "UPDATE public.agency_invoices SET state = 'rejected'",
-                          "SELECT 1 FROM public.agency_payee_verifications"):
+                          "SELECT evidence FROM public.agency_payee_verifications"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
     with db("hyperchat_readonly") as conn:

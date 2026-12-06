@@ -10,6 +10,7 @@ from typing import Literal
 import psycopg
 from fastapi import APIRouter, Depends, Query, Request, Response
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from app.agency.auth import (
@@ -294,3 +295,79 @@ async def close_agency(agency_id: str, body: AgencyCloseIn, request: Request,
                    client_ip=client_ip(request))
     rows = await _agencies(request, "g.id = %s", (agency_id,))
     return {"agency": rows[0]}
+
+
+# ── admin: agency (payee) verification, G7 (migration 9002) ─────────────────────────────────────────────────────────
+
+class VerificationIn(BaseModel):
+    """Masked payment details only: never a full account number (an unknown field is refused)."""
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["verify", "revoke"]
+    fields: dict[str, StrictStr] = Field(default_factory=dict, max_length=10)
+    evidence: dict = Field(min_length=1, max_length=20)
+    reason: StrictStr | None = Field(default=None, max_length=500)
+
+
+_VERIFICATION_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can record a verification"),
+    "bad_request": (400, "Check the fields (known names only, masked details) and the evidence"),
+    "not_found": (404, "Agency not found"),
+    "reason_required": (400, "A reason is required to revoke a verification"),
+    "not_verified": (409, "The agency has no current verification to revoke"),
+    "agency_inactive": (409, "A suspended or closed agency cannot be verified"),
+    "country_not_enabled": (409, "Agency payouts are not enabled in this agency's country yet"),
+    "country_misconfigured": (409, "This country's verification requirements are misconfigured"),
+    "missing_required_field": (422, "A field this country requires is missing or not allowed"),
+}
+_VERIFICATION_COLUMNS = ("id::text, action, country_code, legal_name, organization_type, registration_id, tax_id_type, "
+                         "tax_id, registered_address, payout_method, account_last4, bank_code, beneficiary_ref, reason, "
+                         "verified_by::text, verified_at")
+
+
+@admin_agencies_router.get("/{agency_id}/verification")
+async def get_agency_verification(agency_id: str, request: Request,
+                                  current: CurrentUser = Depends(require_admin)) -> dict:
+    """The agency's verification events, newest first (masked payment details only), and whether one is current."""
+    agency_id = _agency_id(agency_id)
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT country_code FROM public.agencies WHERE id = %s", (agency_id,))
+        agency = await cur.fetchone()
+        if agency is None:
+            raise AuthError(404, "Agency not found", "not_found")
+        await cur.execute(f"SELECT {_VERIFICATION_COLUMNS} FROM public.agency_payee_verifications WHERE agency_id = %s "
+                          "ORDER BY verified_at DESC, id DESC", (agency_id,))
+        events = [_iso(r) for r in await cur.fetchall()]
+    async with request.app.state.db.connection() as conn, conn.cursor() as cur:
+        payouts = await payout_availability(cur, agency_id)
+    # as agency_verified (9002): the newest event, for the agency's current country
+    verified = bool(events) and events[0]["action"] == "verified" and events[0]["country_code"] == agency["country_code"]
+    return {"verified": verified, "events": events, "payouts": payouts}
+
+
+@admin_agencies_router.post("/{agency_id}/verification", status_code=201)
+async def record_agency_verification(agency_id: str, body: VerificationIn, request: Request,
+                                     current: CurrentUser = Depends(require_admin),
+                                     stepup: StepUp = Depends(step_up("agency.verification.record"))) -> dict:
+    """verify | revoke (step-up agency.verification.record on agency:{id} with {action}). The newest event decides:
+    a revocation immediately blocks invoice approval and payment."""
+    agency_id = _agency_id(agency_id)
+    grant = stepup.bind(f"agency:{uid(agency_id)}", {"action": body.action})
+
+    class _Refused(Exception):
+        pass
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT o_result, o_verification_id::text FROM public.agency_verification_record("
+                              "%s, %s, %s, %s, %s, %s)",
+                              (agency_id, current.user.id, body.action, Jsonb(body.fields), Jsonb(body.evidence),
+                               body.reason))
+            result, verification_id = await cur.fetchone()
+            if result not in ("verified", "revoked"):
+                raise _Refused(result)
+    except _Refused as refused:
+        status, message = _VERIFICATION_REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused), str(refused)) from None
+    security_event(f"agency_verification_{result}", level=20, user_id=current.user.id, agency_id=agency_id,
+                   verification_id=verification_id, client_ip=client_ip(request))
+    return await get_agency_verification(agency_id, request, current)
