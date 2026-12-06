@@ -2631,6 +2631,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/signups/agency-invitation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agency Invitation
+         * @description The form's prefill for an agency link: the inviting agency's name and the agreement to accept. 404 for a link
+         *     that is unknown, used, revoked, expired or from an agency that is not active. Never the invited address.
+         */
+        post: operations["agency_invitation_api_v1_public_signups_agency_invitation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/signups/confirm": {
         parameters: {
             query?: never;
@@ -2643,7 +2664,8 @@ export interface paths {
         /**
          * Confirm Signup
          * @description Redeem a confirmation link (single use, 1 hour). 400 with code email_not_verified when it is unknown, used,
-         *     replaced by a newer one or expired.
+         *     replaced by a newer one or expired. A recorded agency invitation is redeemed in the same transaction; whatever
+         *     its outcome, the answer is the same (OD-P1).
          */
         post: operations["confirm_signup_api_v1_public_signups_confirm_post"];
         delete?: never;
@@ -3283,6 +3305,11 @@ export interface components {
             cause: "agency_request" | "admin_decision" | "for_cause";
             /** Note */
             note: string;
+        };
+        /** AgencyInviteIn */
+        AgencyInviteIn: {
+            /** Agency Invite */
+            agency_invite: string;
         };
         /** AgencyLoginIn */
         AgencyLoginIn: {
@@ -4305,6 +4332,14 @@ export interface components {
         };
         /** SignupRequest */
         SignupRequest: {
+            /** Accept Agreement */
+            accept_agreement?: boolean | null;
+            /** Agency Invite */
+            agency_invite?: string | null;
+            /** Agreement Sha256 */
+            agreement_sha256?: string | null;
+            /** Agreement Version */
+            agreement_version?: string | null;
             /** Email */
             email: string;
             /** Instagram Handle */
@@ -9356,6 +9391,39 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agency_invitation_api_v1_public_signups_agency_invitation_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyInviteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
