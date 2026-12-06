@@ -13,6 +13,7 @@ import {
   type PaymentOptions,
 } from "./donor-api";
 import type { Creator, Pricing } from "./creator";
+import "./razorpay-checkout.css";
 
 /** The currencies the API takes (backend/app/public/pricing.py); anything else is a 400 there. */
 export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "PHP"] as const;

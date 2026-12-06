@@ -236,10 +236,14 @@ describe("Stripe", () => {
       origin: "https://hyperchat.space",
     });
     answers.status = () => status("confirmed", "Thanks!");
-    render(<DonatePanel creator={creator} pricing={pricing} accent="#000" />);
+    const view = render(<DonatePanel creator={creator} pricing={pricing} accent="#000" />);
     expect(await screen.findByText(/Thank you/)).toBeTruthy();
     expect(calls.find((c) => c.name === "status")!.args).toEqual(["hc_2_s", TOKEN]);
     expect(tokenStore.get("hc_2_s")).toBeNull();
+    // The token is gone now; a later render must keep the confirmed result, not fall back to "being processed".
+    view.rerender(<DonatePanel creator={creator} pricing={pricing} accent="#111" />);
+    expect(screen.getByText(/Thank you/)).toBeTruthy();
+    expect(screen.queryByText(/being processed/)).toBeNull();
   });
 
   it("without a token (another tab or browser) says it is processing, never that it failed", async () => {
