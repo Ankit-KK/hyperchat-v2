@@ -205,6 +205,11 @@ class Settings(BaseSettings):
     # The loop checks every poll whether a fetch is due (24 h after the newest one), so a failure retries next poll.
     exchange_rates_enabled: bool = False
     exchange_rates_poll_seconds: int = Field(default=3600, ge=60, le=86400)
+    # Ledger poster (app.ledger.poster, shadow only): its own unit and role hyperchat_ledger. Off by default. One pass
+    # runs each step's pending writer in batches of ledger_poster_batch postings, at most ledger_poster_max_batches.
+    ledger_poster_enabled: bool = False
+    ledger_poster_batch: int = Field(default=100, ge=1, le=1000)
+    ledger_poster_max_batches: int = Field(default=10, ge=1, le=100)
 
     email_backend: Literal["disabled", "resend"] = "disabled"
     # Used only by the opt-in delivery check (tests/e2e/smoke_integrations.py); the API sends per category (below).
