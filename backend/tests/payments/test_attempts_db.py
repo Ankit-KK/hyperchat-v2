@@ -210,13 +210,13 @@ def confirm_refund(app, pid: str) -> None:
     body = {"reason": "asked the partner to refund (P-5)", "reference": "PARTNER-REF/2026-12-05#1"}
     plain = signed_in(app, "plain-rq" + secrets.token_hex(3) + DOMAIN)
     assert app.post(f"{Q}/{pid}/confirm", json=body, headers=plain).status_code == 403
+    assert app.get(Q, headers=plain).status_code == 403  # B5: the list is admin-only, like the confirm route
     admin = signed_in(app, "boss-rq" + secrets.token_hex(3) + DOMAIN, role="admin")
     assert app.post(f"{Q}/{pid}/confirm", json=body).status_code == 403  # no CSRF token
     assert app.post(f"{Q}/{pid}/confirm", json={**body, "reference": "bad ref"}, headers=admin).status_code == 400
     assert app.post(f"{Q}/pi_TESTnever1/confirm", json=body, headers=admin).status_code == 404
     assert app.post(f"{Q}/cs_test_x/confirm", json=body, headers=admin).status_code == 404
     assert queue(pid)[0] == "queued"
-    assert app.get(Q, headers=plain).status_code == 403  # B5: the list is admin-only, like the confirm route
     assert listed(app, admin, pid) == ("open", "queued", None)
     r = app.post(f"{Q}/{pid}/confirm", json=body, headers=admin)
     assert r.status_code == 200, r.text
