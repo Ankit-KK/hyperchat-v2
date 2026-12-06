@@ -1,4 +1,4 @@
-"""Payout batch walker, SHADOW ONLY (migration 0099).
+"""Payout batch walker, SHADOW ONLY (migration 0090).
 
     HYPERCHAT_LEDGER_DSN='host=... dbname=... user=<a login role in hyperchat_ledger>' \\
         python -m app.payments.payouts walk --as-of 2026-12-31T18:30:00Z

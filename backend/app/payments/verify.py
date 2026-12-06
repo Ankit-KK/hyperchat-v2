@@ -1334,7 +1334,7 @@ def _with_pg_temp(name: str) -> tuple:
 _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
               "ledger_payout_instruction_voids")  # 0075
 _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
-                 "ledger_payout_batch_events", "ledger_payout_manifests")  # 0099
+                 "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
 _PAYOUT_BATCH_PINS = {  # md5(prosrc), read on PG17 and PG15 (identical)
     "ledger_payout_config_guard": "88b99029f5247314660830730c2ec317",
     "ledger_payout_account_fingerprint": "852476f13dbcbc611656f98d1b0a6dae",
@@ -1927,7 +1927,7 @@ HEAD_DELTAS = {
         roles={"hyperchat_invoice_scan": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_invoice_scan"}),
     ),
-    "0099": _delta(
+    "0090": _delta(
         "payout path PR-A, SHADOW ONLY (P-8; audit 12-06 Ledger 9): five append-only tables (0067's "
         "ledger_entries_append_only, unchanged; readonly SELECT, app SELECT on the four batch tables, the approval "
         "policy owner-only and shipped empty; the verifier reads none of their rows), the no-backdating guard on the "

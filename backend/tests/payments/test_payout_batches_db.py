@@ -1,4 +1,4 @@
-"""Payout path PR-A (migration 0099), SHADOW ONLY: the no-backdating guard on payout configuration, the batch walker,
+"""Payout path PR-A (migration 0090), SHADOW ONLY: the no-backdating guard on payout configuration, the batch walker,
 batch close (a creator without a verified payout account is excluded and its instruction voided), dual-control approval
 through step-up grants whose user is the actor (SEC-09), rejection and expiry voiding, and the recorded manifest."""
 

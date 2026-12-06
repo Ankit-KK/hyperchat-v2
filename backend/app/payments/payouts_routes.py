@@ -1,4 +1,4 @@
-"""Admin routes for SHADOW payout batches (migration 0099). Nothing here pays: every batch, approval and manifest is
+"""Admin routes for SHADOW payout batches (migration 0090). Nothing here pays: every batch, approval and manifest is
 mode 'shadow', and a manifest says so on its first line.
 
 The database definers decide every rule (the owner-only approver, the live re-check, the digest, the actor). These

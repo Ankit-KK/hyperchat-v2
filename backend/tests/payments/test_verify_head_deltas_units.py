@@ -1476,7 +1476,7 @@ def test_the_invoice_scan_head_adds_only_its_role():
     assert found(at(SCAN_HEAD), SCAN_HEAD) == []
 
 
-BATCHES_HEAD = "0099"  # payout path PR-A, shadow payout batches
+BATCHES_HEAD = "0090"  # payout path PR-A, shadow payout batches
 FIXTURE_BATCHES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{BATCHES_HEAD}.json")).read_text(
     encoding="utf-8"))
 BATCH_FNS = {"ledger_payout_config_guard", "ledger_payout_account_fingerprint", "ledger_payout_walk_prepare",
@@ -1488,7 +1488,7 @@ BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledge
 
 
 def test_the_batches_head_adds_its_tables_guard_and_definers_and_moves_nothing_earlier():
-    """Head 0099: five catalog-only append-only tables, the config guard on the 0075 rule and threshold tables and the
+    """Head 0090: five catalog-only append-only tables, the config guard on the 0075 rule and threshold tables and the
     policy, six definers (three for the ledger role, three for the app); no earlier function, pin or ACL moves."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(BATCHES_HEAD) - 1]))
