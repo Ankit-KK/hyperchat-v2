@@ -113,9 +113,9 @@ async def test_every_category_refuses_others_before_any_call(category, caplog):
 async def test_the_api_sender_enforces_it_for_both_templates(template):
     resend = Resend()
     sender = sender_from_settings(settings(), resend.client())
-    await sender.send(render(template, ALLOWED, LINK))
+    await sender.send(render(template, ALLOWED, LINK, AgencyName="Agency"))
     with pytest.raises(EmailRecipientNotAllowed):
-        await sender.send(render(template, OTHER, LINK))
+        await sender.send(render(template, OTHER, LINK, AgencyName="Agency"))
     assert len(resend.seen) == 1
 
 
@@ -126,7 +126,7 @@ async def test_an_empty_allowlist_refuses_everything_and_says_so_once(caplog):
     assert "allowlist is empty: every email is refused" in caplog.text
     for template in TEMPLATE_CATEGORY:
         with pytest.raises(EmailRecipientNotAllowed):
-            await sender.send(render(template, ALLOWED, LINK))
+            await sender.send(render(template, ALLOWED, LINK, AgencyName="Agency"))
     assert resend.seen == []
 
 

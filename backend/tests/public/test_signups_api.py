@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 import re
 
 from app.auth.tokens import email_throttle_key, sha256_hex
+from app.public.signups import FIELDS
 from app.routers.signups import BAD_LINK
 from tests.integration import DOMAIN, FRONT, ORIGIN, db, fixture_db, requires_db
 from tests.uploads.test_uploads_api import FakeLimiter
@@ -31,12 +32,12 @@ class FakeRepo:
 
     def __init__(self, fail=False) -> None:
         self.rows, self.fail, self.confirmed, self.tokens = [], fail, set(), []
-        self.outcome = ("confirmed", "id-0")
+        self.outcome = ("confirmed", "id-0", "none", "a" + DOMAIN)
 
     async def add(self, signup):
         if self.fail:
             raise psycopg.OperationalError("TEST-ONLY connection refused")
-        self.rows.append(signup.model_dump())
+        self.rows.append(signup.model_dump(include=set(FIELDS)))  # what the repository stores
         return None if signup.email in self.confirmed else f"id-{signup.email}"
 
     async def create_confirm_token(self, signup_id, token_hash, ttl):
@@ -48,6 +49,9 @@ class FakeRepo:
 
     async def confirm(self, token_hash):
         return self.outcome
+
+    async def context_agency(self, signup_id):
+        return None  # no agency link (0078's are tested in tests/agency/test_agency_signups_db.py)
 
 
 class CaptureSender:
@@ -173,9 +177,9 @@ def test_confirmation_emails_are_limited_per_address_with_the_email_fold(offline
 
 
 @pytest.mark.parametrize("outcome, status, body", [
-    (("confirmed", "id-1"), 200, {"status": "confirmed"}),
-    (("expired", "id-1"), 400, {"error": BAD_LINK, "code": "email_not_verified"}),
-    (("invalid", None), 400, {"error": BAD_LINK, "code": "email_not_verified"}),
+    (("confirmed", "id-1", "none", "a" + DOMAIN), 200, {"status": "confirmed"}),
+    (("expired", "id-1", None, None), 400, {"error": BAD_LINK, "code": "email_not_verified"}),
+    (("invalid", None, None, None), 400, {"error": BAD_LINK, "code": "email_not_verified"}),
 ])
 def test_confirming_a_link(offline, outcome, status, body, caplog):
     offline.app.state.signups.outcome = outcome

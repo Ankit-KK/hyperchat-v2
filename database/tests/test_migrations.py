@@ -69,6 +69,7 @@ EXPECTED_TABLES = {
     "ledger_payout_instruction_voids",  # 0075
     "donation_intents", "payment_refund_confirmations",  # 0076 (W1)
     "agency_invoice_document_scans",  # 0077
+    "agency_signup_context",  # 0078
 }
 
 
@@ -846,7 +847,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0077 (invoice scan, D2): app and readonly SELECT on the scan records, the scanner role's EXECUTE on
                 # its two definers; the migration's self-check pins them exactly
                 "agency_invoice_document_scans", "agency_invoice_scan_next()",
-                "agency_invoice_scan_result(bigint,text,text,text,jsonb)")
+                "agency_invoice_scan_result(bigint,text,text,text,jsonb)",
+                # 0078 (agency signups, CR-07): app's EXECUTE on four definers; the migration's self-check pins them
+                "agency_signup_context_set(uuid,text,text,text)", "agency_signup_context_agency(uuid)",
+                "agency_invitation_agency(text,text)", "agency_signup_redeem(uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6491,5 +6495,51 @@ def test_agency_invoice_scan_round_trip_restores_its_base_exactly(monkeypatch):
         assert after[0] is True and "'rejected'" in after[1] and after[2] != before[2] and after[3] is True
         command.downgrade(cfg, base)
         assert _scan_state() == before
+    finally:
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program: agency invitations wired into signups (migration 0078, CR-07, OD-P1/P2/P6) ──
+AGENCY_SIGNUPS = "0078"
+
+
+def _signups_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_signup_context') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname = "
+                             "'agency_affiliation_refused_rejects_application'").fetchone()[0],
+                conn.execute("SELECT has_function_privilege('hyperchat_app', "
+                             "'public.agency_invitation_redeem(text, uuid, text, text)', 'EXECUTE')").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE proname IN ('agency_signup_context_set', "
+                             "'agency_signup_context_agency', 'agency_invitation_agency', 'agency_signup_redeem', "
+                             "'agency_affiliation_refused_rejects_application')").fetchone()[0])
+
+
+def test_agency_signups_round_trip_and_the_downgrade_refuses_while_a_context_exists(monkeypatch):
+    """Head-agnostic: down to its base and back. The downgrade restores app's EXECUTE on the redemption and drops
+    everything 0078 adds; it refuses, changing nothing, while an agency-linked application is recorded."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_SIGNUPS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _signups_state()
+        assert before == (False, 0, True, 0)
+        command.upgrade(cfg, AGENCY_SIGNUPS)
+        assert _signups_state() == (True, 1, False, 5)
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
+                               "('M', 'migtest78@example.invalid', '+91 90000 78787') RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO public.agency_signup_context VALUES (%s, %s, 'v1', %s)", (sid, "a" * 64, "b" * 64))
+        try:
+            with pytest.raises(Exception, match="0078 downgrade refused"):
+                command.downgrade(cfg, base)
+            assert _signups_state() == (True, 1, False, 5)
+        finally:
+            with _owner() as conn:
+                conn.execute("DELETE FROM public.user_signups WHERE id = %s", (sid,))  # the context goes with it
+        command.downgrade(cfg, base)
+        assert _signups_state() == before
     finally:
         command.upgrade(cfg, "head")
