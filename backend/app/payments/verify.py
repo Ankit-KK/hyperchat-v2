@@ -1333,6 +1333,18 @@ def _with_pg_temp(name: str) -> tuple:
 
 _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
               "ledger_payout_instruction_voids")  # 0075
+_BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
+                 "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
+_PAYOUT_BATCH_PINS = {  # md5(prosrc), read on PG17 and PG15 (identical)
+    "ledger_payout_config_guard": "88b99029f5247314660830730c2ec317",
+    "ledger_payout_account_fingerprint": "852476f13dbcbc611656f98d1b0a6dae",
+    "ledger_payout_walk_prepare": "afa1d3b6e0f047ae1738ed92a64782a0",
+    "ledger_payout_walk_candidates": "8ddefa171000df48d60a4a8a2cc415f5",
+    "ledger_payout_batch_close": "48b9528209aa397949d3800bd7087721",
+    "ledger_payout_batch_problem": "d7fcf776b42ecd412ce077018a9aefd3",
+    "ledger_payout_batch_approve": "1913b057e1f0a1cb466158aba7bb5dd8",
+    "ledger_payout_batch_reject": "8d193c7b574c65005ad5bfe568c4f847",
+    "ledger_payout_manifest_build": "ddf83d03a5a8d190c031e164d5fe0c3d"}
 
 
 HEAD_DELTAS = {
@@ -1914,6 +1926,51 @@ HEAD_DELTAS = {
         "invoice objects are outside I10's scope; I10 sees the new role.",
         roles={"hyperchat_invoice_scan": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_invoice_scan"}),
+    ),
+    "0090": _delta(
+        "payout path PR-A, SHADOW ONLY (P-8; audit 12-06 Ledger 9): five append-only tables (0067's "
+        "ledger_entries_append_only, unchanged; readonly SELECT, app SELECT on the four batch tables, the approval "
+        "policy owner-only and shipped empty; the verifier reads none of their rows), the no-backdating guard on the "
+        "0075 rule and threshold tables and the policy, the owner-only account fingerprint and live re-check, the "
+        "walker's three definers (EXECUTE hyperchat_ledger) and the three step-up bound admin definers (EXECUTE "
+        "hyperchat_app; the actor is the claimed grant's user). Nothing of 0075 is replaced.",
+        functions={"ledger_payout_config_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "ledger_payout_account_fingerprint": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY,
+                                                            volatile="s"),
+                   "ledger_payout_walk_prepare": _fn("p_as_of timestamp with time zone", "record", "plpgsql",
+                                                     _SPT_ONLY),
+                   "ledger_payout_walk_candidates": _fn("p_as_of timestamp with time zone", "uuid", "sql", _SPT_ONLY,
+                                                        volatile="s"),  # RETURNS TABLE (one column)
+                   "ledger_payout_batch_close": _fn("p_as_of timestamp with time zone", "record", "plpgsql",
+                                                    _SPT_ONLY),
+                   "ledger_payout_batch_problem": _fn("p_batch bigint", "text", "plpgsql", _SPT_ONLY, volatile="s"),
+                   "ledger_payout_batch_approve": _fn("p_batch bigint, p_digest text", "record", "plpgsql",
+                                                      _SPT_ONLY),
+                   "ledger_payout_batch_reject": _fn("p_batch bigint, p_reason text", "record", "plpgsql", _SPT_ONLY),
+                   "ledger_payout_manifest_build": _fn("p_batch bigint", "record", "plpgsql", _SPT_ONLY)},
+        pins=_PAYOUT_BATCH_PINS,
+        triggers={**{(t, f"{t}_append_only{x}"): ("ledger_entries_append_only", "BEFORE", level, events)
+                     for t in _BATCH_TABLES
+                     for x, level, events in (("", "ROW", frozenset({"UPDATE", "DELETE"})),
+                                              ("_truncate", "STATEMENT", frozenset({"TRUNCATE"})))},
+                  **{(t, f"{t}_config_guard"): ("ledger_payout_config_guard", "BEFORE", "ROW", frozenset({"INSERT"}))
+                     for t in ("ledger_payout_rules", "ledger_review_thresholds", "ledger_payout_approval_policy")}},
+        definers=frozenset({"ledger_payout_walk_prepare", "ledger_payout_walk_candidates", "ledger_payout_batch_close", "ledger_payout_batch_approve",
+                            "ledger_payout_batch_reject", "ledger_payout_manifest_build"}),
+        fn_acls={"ledger_payout_config_guard": frozenset(), "ledger_payout_account_fingerprint": frozenset(),
+                 "ledger_payout_batch_problem": frozenset(),
+                 "ledger_payout_walk_prepare": frozenset({"hyperchat_ledger"}),
+                 "ledger_payout_walk_candidates": frozenset({"hyperchat_ledger"}),
+                 "ledger_payout_batch_close": frozenset({"hyperchat_ledger"}),
+                 "ledger_payout_batch_approve": frozenset({"hyperchat_app"}),
+                 "ledger_payout_batch_reject": frozenset({"hyperchat_app"}),
+                 "ledger_payout_manifest_build": frozenset({"hyperchat_app"})},
+        relations={t: {"data": False} for t in _BATCH_TABLES},
+        table_acls={t: {"hyperchat_readonly": ("SELECT",),
+                        **({"hyperchat_app": ("SELECT",)} if t != "ledger_payout_approval_policy" else {})}
+                    for t in _BATCH_TABLES},
+        runtime_rights={t: (frozenset() if t == "ledger_payout_approval_policy"
+                            else frozenset({("hyperchat_app", "SELECT")})) for t in _BATCH_TABLES},
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order

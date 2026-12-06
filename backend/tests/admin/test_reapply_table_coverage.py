@@ -27,6 +27,8 @@ REMOVES = {
     # 0074: a restore makes an invalidated invoice approved again and a raised threshold lower again
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "Agency invoice invalidations and threshold raises",
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "Agency invoice invalidations and threshold raises",
+    # 0090: a restore reopens a rejected payout batch and un-voids its instructions
+    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/reject"): "Payout batch rejections",
 }
 GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/creators"): "creates a creator",
@@ -47,6 +49,9 @@ GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/commission-rates"): "sets a future rate (never edits one; no money moves)",
     ("POST", "/api/v1/admin/agencies/{agency_id}/owner-invite"): "grants (an invite)",
     ("POST", "/api/v1/admin/users/{user_id}/kyc/refresh"):"reconciles with Didit; the KYC witness covers its result",
+    # 0090 (shadow payouts): a restore loses an approval or a manifest, which only fails closed (approve again)
+    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/approve"): "grants (an approval)",
+    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/manifest"): "records a shadow manifest (no money moves)",
 }
 
 

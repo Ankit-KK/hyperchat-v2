@@ -1474,3 +1474,39 @@ def test_the_invoice_scan_head_adds_only_its_role():
     changed = {k for k in snap if snap[k] != before[k]}
     assert changed <= {"roles", "schema_usage"}, changed
     assert found(at(SCAN_HEAD), SCAN_HEAD) == []
+
+
+BATCHES_HEAD = "0090"  # payout path PR-A, shadow payout batches
+FIXTURE_BATCHES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{BATCHES_HEAD}.json")).read_text(
+    encoding="utf-8"))
+BATCH_FNS = {"ledger_payout_config_guard", "ledger_payout_account_fingerprint", "ledger_payout_walk_prepare",
+             "ledger_payout_walk_candidates",
+             "ledger_payout_batch_close", "ledger_payout_batch_problem", "ledger_payout_batch_approve",
+             "ledger_payout_batch_reject", "ledger_payout_manifest_build"}
+BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
+                "ledger_payout_batch_events", "ledger_payout_manifests")
+
+
+def test_the_batches_head_adds_its_tables_guard_and_definers_and_moves_nothing_earlier():
+    """Head 0090: five catalog-only append-only tables, the config guard on the 0075 rule and threshold tables and the
+    policy, six definers (three for the ledger role, three for the app); no earlier function, pin or ACL moves."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(BATCHES_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(BATCHES_HEAD))
+    assert list(FIXTURE_BATCHES["heads"]) == [BATCHES_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_BATCHES["heads"][BATCHES_HEAD]
+    assert snap == FIXTURE_BATCHES["snapshots"][FIXTURE_BATCHES["heads"][BATCHES_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, BATCHES_HEAD) == FIXTURE_BATCHES["behaviours"][
+        FIXTURE_BATCHES["behaviour_heads"][BATCHES_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == BATCH_FNS
+    assert set(snap["definers"]) - set(before["definers"]) == BATCH_FNS - {
+        "ledger_payout_config_guard", "ledger_payout_account_fingerprint", "ledger_payout_batch_problem"}
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        *(f"{t}.{t}_append_only{x}" for t in BATCH_TABLES for x in ("", "_truncate")),
+        *(f"{t}.{t}_config_guard" for t in ("ledger_payout_rules", "ledger_review_thresholds",
+                                             "ledger_payout_approval_policy"))}
+    assert snap["no_data_relations"] == sorted({*before["no_data_relations"], *BATCH_TABLES})
+    for k in ("functions", "pins", "fn_acls"):  # every 0075 / 0076 expectation is unchanged
+        assert {n: v for n, v in snap[k].items() if n not in BATCH_FNS} == before[k], k
+    assert snap["roles"] == before["roles"]
+    assert found(at(BATCHES_HEAD), BATCHES_HEAD) == []
