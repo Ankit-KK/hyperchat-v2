@@ -1,0 +1,173 @@
+"""Admin routes for SHADOW payout batches (migration 0089). Nothing here pays: every batch, approval and manifest is
+mode 'shadow', and a manifest says so on its first line.
+
+The database definers decide every rule (the approval policy, the live re-check, the digest, the actor). These
+routes authenticate, consume the step-up grant in the definer's transaction and map results. A payout step-up is
+REQUIRED even while stepup_enforcement is 'draft' (the definer refuses without one as well). The approver is the
+grant's user, never a value the client sends (SEC-09).
+"""
+
+import uuid
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import Response
+from psycopg.rows import dict_row
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
+
+from app.auth.dependencies import CurrentUser, client_ip, require_admin
+from app.auth.service import AuthError
+from app.security.audit import security_event
+from app.stepup.actions import StepUp, step_up
+from app.stepup.grants import StepUpRequired, consume
+
+admin_payouts_router = APIRouter(prefix="/api/v1/admin/payouts/batches", tags=["payouts"])
+
+_REFUSALS = {
+    "bad_request": (400, "The request is malformed"),
+    "reason_required": (400, "A reason of 10 to 500 characters is required"),
+    "not_found": (404, "Payout batch not found"),
+    "not_open": (409, "This batch was already rejected, expired or exported, or is older than its approval window"),
+    "nothing_to_pay": (409, "This batch has no payable line"),
+    "blocks_present": (409, "A creator in this batch is blocked or held now: reject the batch and walk again"),
+    "account_changed": (409, "A payout account changed since the batch was built: reject the batch and walk again"),
+    "digest_mismatch": (409, "The batch is not the one you reviewed"),
+    "policy_unset": (409, "No payout approval policy is recorded yet (owner decision)"),
+    "not_approved": (409, "The batch does not have the approvals the policy requires"),
+    "step_up_required": (403, "Approve this action with your passkey"),
+    "not_authorized": (403, "The payout approval policy names another approver"),
+    "already_approved": (409, "You already approved this batch: a different administrator must approve it"),
+    "balance_changed": (409, "A creator's balance fell since the build (refund, hold or dispute): reject the batch "
+                             "and walk again"),
+}
+
+
+class _Refused(Exception):
+    pass
+
+
+class ApproveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    digest: StrictStr = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class RejectIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: StrictStr = Field(min_length=10, max_length=500)
+
+
+def _batch_id(value: str) -> int:
+    if not (value.isascii() and value.isdigit()) or len(value) > 18:  # isdigit alone accepts e.g. '²'
+        raise AuthError(404, "Payout batch not found", "not_found")
+    return int(value)
+
+
+def _iso(row: dict) -> dict:
+    return {k: (v.isoformat() if hasattr(v, "isoformat") else (str(v) if isinstance(v, uuid.UUID) else v))
+            for k, v in row.items()}
+
+
+_BATCH = ("SELECT b.id, b.as_of, b.mode, b.line_count, b.total_inr_paise, b.excluded_count, b.line_digest, "
+          "b.built_at, (SELECT count(*) FROM public.ledger_payout_batch_events e WHERE e.batch_id = b.id "
+          "AND e.event = 'approved') AS approvals, (SELECT e.event FROM public.ledger_payout_batch_events e "
+          "WHERE e.batch_id = b.id AND e.event <> 'approved') AS closed_as, m.sha256 AS manifest_sha256 "
+          "FROM public.ledger_payout_batches b LEFT JOIN public.ledger_payout_manifests m ON m.batch_id = b.id")
+
+
+@admin_payouts_router.get("")
+async def list_batches(request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(_BATCH + " ORDER BY b.as_of DESC LIMIT 100")
+        return {"mode": "shadow", "batches": [_iso(r) for r in await cur.fetchall()]}
+
+
+@admin_payouts_router.get("/{batch_id}")
+async def get_batch(batch_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    """The batch and its lines: creator, amount and account last4 only (no bank details)."""
+    bid = _batch_id(batch_id)
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(_BATCH + " WHERE b.id = %s", (bid,))
+        batch = await cur.fetchone()
+        if batch is None:
+            raise AuthError(404, "Payout batch not found", "not_found")
+        await cur.execute("SELECT instruction_id, streamer_id, amount_inr_paise, account_last4, excluded_reason "
+                          "FROM public.ledger_payout_batch_lines WHERE batch_id = %s ORDER BY streamer_id", (bid,))
+        lines = [_iso(r) for r in await cur.fetchall()]
+        await cur.execute("SELECT event, actor_user_id, reason, recorded_at FROM public.ledger_payout_batch_events "
+                          "WHERE batch_id = %s ORDER BY id", (bid,))
+        events = [_iso(r) for r in await cur.fetchall()]
+    return {"mode": "shadow", "batch": _iso(batch), "lines": lines, "events": events}
+
+
+async def _run(request: Request, stepup: StepUp, target: str, params: dict, sql: str, args: tuple,
+               ok: tuple) -> dict:
+    grant = stepup.bind(target, params)
+    if grant is None:  # never the draft legacy path for money
+        raise StepUpRequired(stepup.action, target, params)
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), \
+                conn.cursor(row_factory=dict_row) as cur:
+            await consume(cur, grant)
+            await cur.execute(sql, args)
+            row = await cur.fetchone()
+            if row["o_result"] not in ok:
+                raise _Refused(row["o_result"])  # rolls the consumption back: the grant is not spent
+    except _Refused as refused:
+        status, message = _REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused), code=str(refused)) from None
+    return row
+
+
+@admin_payouts_router.post("/{batch_id}/approve")
+async def approve_batch(batch_id: str, body: ApproveIn, request: Request,
+                        current: CurrentUser = Depends(require_admin),
+                        stepup: StepUp = Depends(step_up("payout.batch.approve"))) -> dict:
+    """Step-up payout.batch.approve on payout-batch:{id} with {digest}: the line digest the admin reviewed."""
+    bid = _batch_id(batch_id)
+    row = await _run(request, stepup, f"payout-batch:{bid}", {"digest": body.digest},
+                     "SELECT o_result, o_approvals FROM public.ledger_payout_batch_approve(%s, %s)",
+                     (bid, body.digest), ("approved", "awaiting_approval"))
+    security_event("payout_batch_approved", level=20, user_id=current.user.id, batch_id=bid,
+                   client_ip=client_ip(request))
+    return {"id": bid, "mode": "shadow", "result": row["o_result"], "approvals": row["o_approvals"]}
+
+
+@admin_payouts_router.post("/{batch_id}/reject")
+async def reject_batch(batch_id: str, body: RejectIn, request: Request,
+                       current: CurrentUser = Depends(require_admin),
+                       stepup: StepUp = Depends(step_up("payout.batch.reject"))) -> dict:
+    """Step-up payout.batch.reject on payout-batch:{id} with {reason}. Voids every instruction of the batch."""
+    bid = _batch_id(batch_id)
+    reason = body.reason.strip(" ")  # as the definer's btrim, so the grant's params hash matches
+    row = await _run(request, stepup, f"payout-batch:{bid}", {"reason": reason},
+                     "SELECT o_result, o_voided FROM public.ledger_payout_batch_reject(%s, %s)", (bid, reason),
+                     ("rejected",))
+    security_event("payout_batch_rejected", level=20, user_id=current.user.id, batch_id=bid,
+                   client_ip=client_ip(request))
+    return {"id": bid, "mode": "shadow", "result": "rejected", "voided": row["o_voided"]}
+
+
+@admin_payouts_router.post("/{batch_id}/manifest")
+async def build_manifest(batch_id: str, request: Request, current: CurrentUser = Depends(require_admin),
+                         stepup: StepUp = Depends(step_up("payout.manifest.export"))) -> dict:
+    """Step-up payout.manifest.export on payout-batch:{id} with {}: renders and records the shadow manifest."""
+    bid = _batch_id(batch_id)
+    row = await _run(request, stepup, f"payout-batch:{bid}", {},
+                     "SELECT o_result, o_sha256 FROM public.ledger_payout_manifest_build(%s)", (bid,),
+                     ("manifested",))
+    security_event("payout_manifest_built", level=20, user_id=current.user.id, batch_id=bid,
+                   client_ip=client_ip(request))
+    return {"id": bid, "mode": "shadow", "sha256": row["o_sha256"]}
+
+
+@admin_payouts_router.get("/{batch_id}/manifest")
+async def download_manifest(batch_id: str, request: Request, current: CurrentUser = Depends(require_admin)):
+    """The stored bytes, unchanged, so the file's SHA-256 is the recorded one."""
+    bid = _batch_id(batch_id)
+    async with request.app.state.db.connection() as conn, conn.cursor() as cur:
+        await cur.execute("SELECT body, sha256 FROM public.ledger_payout_manifests WHERE batch_id = %s", (bid,))
+        row = await cur.fetchone()
+    if row is None:
+        raise AuthError(404, "No manifest for this batch", "not_found")
+    return Response(row[0].encode("utf-8"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="payout-shadow-{bid}.csv"',
+                             "X-Manifest-SHA256": row[1], "Cache-Control": "no-store"})

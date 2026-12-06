@@ -35,6 +35,7 @@ from app.launch_gate import checkout_readiness
 from app.kyc.service import KycRepository, KycService
 from app.kyc.witness import KycWitness
 from app.payments.accounts import AccountHealth, PaymentAccounts
+from app.payments.payouts_routes import admin_payouts_router
 from app.payments.razorpay import RazorpayClient
 from app.payments.repository import PaymentRepository
 from app.payments.service import PaymentService
@@ -317,6 +318,7 @@ def create_app() -> FastAPI:
     app.include_router(agency_invoices.portal_invoices_router)
     app.include_router(agency_invoices.admin_invoices_router)
     app.include_router(agency_invoices.admin_agency_invoicing_router)
+    app.include_router(admin_payouts_router)  # 0089: shadow payout batches
     app.include_router(uploads.router)
     app.include_router(soundboard.hypersounds_router)
     app.include_router(payments.checkout_router)

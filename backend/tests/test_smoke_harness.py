@@ -553,6 +553,8 @@ BLOCKING_KEYS = {
     # 0075: only the owner records an adjustment and only the NOLOGIN ledger role evaluates payouts; the suite never does
     ("ledger_adjustments", "streamer_id"): None,
     ("ledger_payout_instructions", "streamer_id"): None,
+    # 0089: only the NOLOGIN ledger role closes a payout batch; the suite never does
+    ("ledger_payout_batch_lines", "streamer_id"): None,
     # 0076: every checkout records a donation intent; deleted after the donations, before the creator
     ("donation_intents", "streamer_id"): "donation_intents",
 }
