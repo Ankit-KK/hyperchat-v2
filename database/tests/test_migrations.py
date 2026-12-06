@@ -6495,6 +6495,10 @@ def test_agency_invoice_scan_round_trip_restores_its_base_exactly(monkeypatch):
         assert after[0] is True and "'rejected'" in after[1] and after[2] != before[2] and after[3] is True
         command.downgrade(cfg, base)
         assert _scan_state() == before
+    finally:
+        command.upgrade(cfg, "head")
+
+
 # ── Partner Program: agency invitations wired into signups (migration 0078, CR-07, OD-P1/P2/P6) ──
 AGENCY_SIGNUPS = "0078"
 
