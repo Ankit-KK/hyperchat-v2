@@ -33,8 +33,9 @@ def application(local: str, mobile: str = "+91 90000 11111", youtube: str | None
 
 
 def redeem(token: str, signup_id: str) -> tuple:
+    """0064's redemption, as the owner: since 0078 only agency_signup_redeem (a confirmed application) reaches it."""
     import hashlib
-    with db() as conn:
+    with fixture_db() as conn:
         return conn.execute("SELECT o_result, o_affiliation_id::text FROM public.agency_invitation_redeem(%s, %s, %s, %s)",
                             (hashlib.sha256(token.encode()).hexdigest(), signup_id, *AGREEMENT)).fetchone()
 
@@ -198,14 +199,6 @@ def test_no_runtime_role_writes_invitations_or_affiliations_or_runs_the_match(po
     for role in ("hyperchat_app", "hyperchat_worker", "hyperchat_readonly"):
         with pytest.raises(REFUSED), db(role) as conn:
             conn.execute("SELECT token_hash FROM public.agency_invitations")
-
-
-def test_the_signup_form_is_unchanged(portal):  # noqa: F811
-    """CR-07 wiring waits for OD-P1, P2, P3 and P6: the public form still refuses any agency field."""
-    r = portal.post("/api/v1/public/signups", json={"name": "A", "email": "agi-form" + DOMAIN,
-                                                    "mobile_number": "+91 90000 00000", "agency_invite": "x"},
-                    headers=ORIGIN)
-    assert r.status_code == 422
 
 
 # ── the agency dashboard: own aggregates only ─────────────────────────────────────────────────────────────────────

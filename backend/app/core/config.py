@@ -170,6 +170,10 @@ class Settings(BaseSettings):
     # SHA-256 (lowercase hex) of the text the frontend shows. Either unset: the agency application form answers 503.
     agency_terms_version: str = Field("", pattern=r"^([A-Za-z0-9._-]{1,64})?$")
     agency_terms_sha256: str = Field("", pattern=r"^([0-9a-f]{64})?$")
+    # The creator agreement an invited creator accepts in the application form (CR-07, migration 0078): exactly this
+    # version and the SHA-256 of the text the form shows. Either unset: an agency-linked application answers 503.
+    agency_creator_agreement_version: str = Field("", pattern=r"^([A-Za-z0-9._-]{1,64})?$")
+    agency_creator_agreement_sha256: str = Field("", pattern=r"^([0-9a-f]{64})?$")
     # The agency portal (app.agency.auth): its own origin tier (https://partners.hyperchat.space), disjoint from every
     # other tier. Unset: the portal answers 503; it never falls back to the shared frontend origins.
     agency_origins: str = ""

@@ -66,7 +66,8 @@ def sent(request):
 def test_every_template_has_exactly_one_known_category():
     assert TEMPLATE_CATEGORY == {"reset-password": "authentication", "invite": "onboarding",
                                  "verify-email": "authentication", "confirm-application": "onboarding",
-                                 "agency-owner-invite": "onboarding"}
+                                 "agency-owner-invite": "onboarding", "confirm-application-agency": "onboarding",
+                                 "agency-invitation-not-eligible": "onboarding"}
     assert set(TEMPLATE_CATEGORY.values()) <= set(EMAIL_DEV_DOMAINS)
 
 
@@ -90,7 +91,7 @@ async def test_resend_with_no_active_category_refuses_every_template():
     sender = sender_from_settings(settings(**ONBOARDING), resend.client())  # configured but not activated
     for template in TEMPLATE_CATEGORY:
         with pytest.raises(EmailCategoryInactive):
-            await sender.send(render(template, TO, LINK))
+            await sender.send(render(template, TO, LINK, AgencyName="Agency"))  # 0078: the agency template names one
     assert resend.seen == []
 
 
