@@ -2,6 +2,9 @@ import type { Zone } from "./hosts";
 
 export type HeaderOptions = { nonce: string; apiOrigin: string; dev: boolean; https: boolean };
 
+const RAZORPAY_CONNECT = "https://api.razorpay.com https://lumberjack.razorpay.com";
+const RAZORPAY_FRAMES = "https://api.razorpay.com https://checkout.razorpay.com";
+
 /**
  * Response headers per zone. Scripts need the per-request nonce ('strict-dynamic' lets Next's own chunks load).
  * Style attributes are allowed (creator colours, overlay animations); <style> elements need the nonce.
@@ -19,7 +22,12 @@ export function securityHeaders(
     "style-src-attr 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
     "font-src 'self'",
-    `connect-src 'self' ${apiOrigin}`,
+    // Donor checkout runs on the public host only: Razorpay Checkout's frame and its API (checkout.js itself loads
+    // under 'strict-dynamic'). Razorpay publishes no host list: these are to be confirmed on DEV.
+    zone === "public"
+      ? `connect-src 'self' ${apiOrigin} ${RAZORPAY_CONNECT}`
+      : `connect-src 'self' ${apiOrigin}`,
+    ...(zone === "public" ? [`frame-src ${RAZORPAY_FRAMES}`] : []),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

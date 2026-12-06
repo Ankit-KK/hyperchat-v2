@@ -1,0 +1,413 @@
+"use client";
+
+import { Alert, Button, Label } from "@hyperchat/ui";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Field, failure, text, type Outcome } from "../../../components/forms";
+import { FINAL_STATES, messageLimit, payWithRazorpay, tokenStore } from "./checkout-support";
+import {
+  donorApi,
+  isStripe,
+  type DonationStatus,
+  type Gateway,
+  type Order,
+  type PaymentOptions,
+} from "./donor-api";
+import type { Creator, Pricing } from "./creator";
+
+/** The currencies the API takes (backend/app/public/pricing.py); anything else is a 400 there. */
+export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "PHP"] as const;
+export const POLL_MS = 5_000; // the status bucket (60/min per IP) is shared with payment-options
+export const POLL_LIMIT = 36; // three minutes, then the donor is told the check continues server-side
+
+/** `first`: the order the first checkout returned, opened at once (a reload or a Stripe return has none). */
+type Donation = { orderId: string; token: string; gateway: Gateway; name: string; first?: Order };
+type Props = { creator: Creator; pricing: Pricing | null; accent: string };
+
+/**
+ * The donation flow of a creator page (Phase 2 spine: text donations). Success is shown only when the API's status
+ * says `confirmed`; one POST /donations per donation, later tries go through /attempts with the same token.
+ */
+export function DonatePanel({ creator, pricing, accent }: Props) {
+  const [options, setOptions] = useState<PaymentOptions | null>(null);
+  const [picked, setDonation] = useState<Donation | null>(null);
+  // The Stripe return: /{slug}?order_id=…&payment=stripe|cancelled. Read on the client only (the server sees "").
+  const search = useSyncExternalStore(
+    noSubscribe,
+    () => window.location.search,
+    () => "",
+  );
+  const { returned, resumed } = useMemo(() => stripeReturn(search), [search]);
+  const donation = picked ?? resumed;
+
+  useEffect(() => {
+    // Asked from the browser: the API routes by this visitor's own country (P-1).
+    void donorApi.paymentOptions(creator.slug).then((result) => {
+      setOptions(result.ok ? result.data : { gateways: ["razorpay"], stripe_minimums: {} });
+    });
+  }, [creator.slug]);
+
+  if (returned === "unknown") {
+    return (
+      <Alert tone="info">
+        Your payment is being processed by the payment provider. If it went through, {creator.name} receives
+        it shortly; this browser tab cannot show its status.
+      </Alert>
+    );
+  }
+  if (donation) {
+    return (
+      <DonationProgress
+        creator={creator}
+        accent={accent}
+        donation={donation}
+        cancelled={returned === "cancelled"}
+        canUseRazorpay={!!options?.gateways.includes("razorpay")}
+        onSwitch={setDonation}
+      />
+    );
+  }
+  return (
+    <DonateForm
+      creator={creator}
+      pricing={pricing}
+      accent={accent}
+      options={options}
+      onStarted={setDonation}
+    />
+  );
+}
+
+const noSubscribe = () => () => {};
+
+/** The token is this tab's, for that order only: without it the page cannot ask for the status. */
+function stripeReturn(search: string): {
+  returned: "stripe" | "cancelled" | "unknown" | null;
+  resumed: Donation | null;
+} {
+  const params = new URLSearchParams(search);
+  const orderId = params.get("order_id");
+  const payment = params.get("payment");
+  if (!orderId || (payment !== "stripe" && payment !== "cancelled")) return { returned: null, resumed: null };
+  const token = tokenStore.get(orderId);
+  if (!token) return { returned: "unknown", resumed: null };
+  return { returned: payment, resumed: { orderId, token, gateway: "stripe", name: "" } };
+}
+
+function DonateForm({
+  creator,
+  pricing,
+  accent,
+  options,
+  onStarted,
+}: Props & { options: PaymentOptions | null; onStarted: (d: Donation) => void }) {
+  const ids = { currency: useId(), message: useId(), gateway: useId() };
+  const [currency, setCurrency] = useState<string>("INR");
+  const [fetched, setFetched] = useState<{ currency: string; data: Pricing | null } | null>(null);
+  const own = currency === (pricing?.currency ?? "INR") && pricing;
+  const prices = own ? pricing : fetched?.currency === currency ? fetched.data : null;
+  const [amount, setAmount] = useState("");
+  const [gateway, setGateway] = useState<Gateway>("razorpay");
+  const [pending, setPending] = useState(false);
+  const inFlight = useRef(false); // state lags a render; two submits in one tick must still send once
+  const [outcome, setOutcome] = useState<Outcome>(null);
+  const both = !!options && options.gateways.includes("razorpay") && options.gateways.includes("stripe");
+  const onlyStripe = !!options && options.gateways.length === 1 && options.gateways[0] === "stripe";
+  const chosen: Gateway = onlyStripe ? "stripe" : both ? gateway : "razorpay";
+
+  useEffect(() => {
+    if (own) return;
+    let live = true;
+    void donorApi
+      .pricing(creator.slug, currency)
+      .then((r) => live && setFetched({ currency, data: r.ok ? r.data : null }));
+    return () => {
+      live = false;
+    };
+  }, [creator.slug, currency, own]);
+
+  const limit = messageLimit(prices?.message_char_tiers, Number(amount) || 0);
+  const stripeMinimum = chosen === "stripe" ? options?.stripe_minimums[currency] : undefined;
+
+  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current) return; // one POST /donations per donation, never two from a double click
+    inFlight.current = true;
+    setPending(true);
+    setOutcome(null);
+    let leaving = false; // on the way to Stripe: the form stays locked until the page unloads
+    try {
+      const form = new FormData(event.currentTarget);
+      const name = text(form, "name").trim();
+      const message = text(form, "message").trim();
+      const result = await donorApi.checkout(creator.slug, {
+        name,
+        amount: text(form, "amount").trim(), // a decimal string: the API takes at most 2 decimals, exactly
+        currency,
+        message: message || null,
+        gateway: chosen,
+      });
+      if (!result.ok) return setOutcome(failure(result));
+      const order = result.data;
+      if (!order.status_token) {
+        return setOutcome({ tone: "error", text: "The payment could not be started. Please try again." });
+      }
+      tokenStore.put(order.order_id, order.status_token);
+      if (isStripe(order)) {
+        leaving = true;
+        window.location.assign(order.checkout_url); // Stripe returns to this page with ?order_id=&payment=
+        return setOutcome({ tone: "info", text: "Opening Stripe Checkout…" });
+      }
+      onStarted({
+        orderId: order.order_id,
+        token: order.status_token,
+        gateway: "razorpay",
+        name,
+        first: order,
+      });
+    } finally {
+      if (!leaving) {
+        inFlight.current = false;
+        setPending(false);
+      }
+    }
+  }
+
+  return (
+    <form onSubmit={onSubmit} className="mt-5 space-y-4">
+      <Field label="Your name" name="name" required maxLength={100} autoComplete="nickname" />
+      <div className="grid grid-cols-[1fr_auto] gap-3">
+        <Field
+          label="Amount"
+          name="amount"
+          required
+          inputMode="decimal"
+          pattern="[0-9]+(\.[0-9]{1,2})?"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+        <div className="space-y-1">
+          <Label htmlFor={ids.currency}>Currency</Label>
+          <select
+            id={ids.currency}
+            value={currency}
+            onChange={(e) => setCurrency(e.target.value)}
+            className="h-10 rounded-md border border-border bg-background px-3"
+          >
+            {CURRENCIES.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+      {prices && (
+        <p className="text-sm text-muted-foreground">
+          Minimum {formatMoney(prices.min_text, prices.currency)}
+          {prices.tts_enabled && creator.tts_enabled
+            ? `; messages from ${formatMoney(prices.min_tts, prices.currency)} are read aloud on stream`
+            : ""}
+          .
+        </p>
+      )}
+      <div className="space-y-1">
+        <Label htmlFor={ids.message}>Message (optional)</Label>
+        <textarea
+          id={ids.message}
+          name="message"
+          rows={3}
+          maxLength={limit}
+          aria-describedby={`${ids.message}-hint`}
+          className="w-full rounded-md border border-border bg-background px-3 py-2"
+        />
+        <p id={`${ids.message}-hint`} className="text-xs text-muted-foreground">
+          Up to {limit} characters for this amount.
+        </p>
+      </div>
+      {both && (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">Pay with</legend>
+          {(["razorpay", "stripe"] as const).map((g) => (
+            <label key={g} className="flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="gateway"
+                value={g}
+                checked={gateway === g}
+                onChange={() => setGateway(g)}
+              />
+              {g === "razorpay" ? "Razorpay (UPI, cards, netbanking)" : "Stripe (international cards)"}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {stripeMinimum && (
+        <p className="text-sm text-muted-foreground">
+          Stripe minimum: {formatMoney(Number(stripeMinimum), currency)}.
+        </p>
+      )}
+      {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
+      <Button
+        type="submit"
+        size="lg"
+        disabled={pending || !options}
+        aria-busy={pending}
+        className="w-full sm:w-auto"
+        style={{ backgroundColor: accent }}
+      >
+        {pending ? "Starting payment…" : "Send"}
+      </Button>
+    </form>
+  );
+}
+
+/**
+ * One donation after its first attempt: pays (Razorpay), confirms once, then polls the API's status until it is final
+ * or the poll budget is spent. Only `confirmed` is shown as success.
+ */
+function DonationProgress({
+  creator,
+  accent,
+  donation,
+  cancelled,
+  canUseRazorpay,
+  onSwitch,
+}: {
+  creator: Creator;
+  accent: string;
+  donation: Donation;
+  cancelled: boolean;
+  canUseRazorpay: boolean;
+  onSwitch: (d: Donation) => void;
+}) {
+  const [status, setStatus] = useState<DonationStatus | null>(null);
+  const [note, setNote] = useState<Outcome>(null);
+  const [busy, setBusy] = useState(false);
+  const [polls, setPolls] = useState(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const delay = useRef(POLL_MS);
+
+  const poll = useCallback(async () => {
+    const result = await donorApi.status(donation.orderId, donation.token);
+    if (result.ok) {
+      delay.current = POLL_MS;
+      setStatus(result.data);
+      if (FINAL_STATES.has(result.data.state)) {
+        if (result.data.state === "confirmed") tokenStore.clear(donation.orderId);
+        return;
+      }
+    } else if (result.error.kind === "http" && result.error.status === 429) {
+      delay.current = Math.min(delay.current * 2, 60_000); // slow down; not a failure
+    }
+    setPolls((n) => n + 1);
+  }, [donation.orderId, donation.token]);
+
+  useEffect(() => {
+    if (status && FINAL_STATES.has(status.state)) return;
+    if (polls >= POLL_LIMIT) return;
+    timer.current = setTimeout(() => void poll(), polls === 0 && !donation.first ? 0 : delay.current);
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [poll, polls, status, donation.first]);
+
+  const pay = useCallback(
+    async (order: Order) => {
+      if (isStripe(order)) {
+        window.location.assign(order.checkout_url);
+        return;
+      }
+      setBusy(true);
+      try {
+        const outcome = await payWithRazorpay(order, {
+          creator: creator.name,
+          donor: donation.name,
+          color: accent,
+        });
+        if (outcome.kind === "paid") {
+          // Reported once; the status poll below is what decides what the donor sees.
+          const confirmed = await donorApi.confirm(donation.orderId, donation.token, {
+            razorpay_payment_id: outcome.razorpay_payment_id,
+            razorpay_signature: outcome.razorpay_signature,
+          });
+          if (confirmed.ok) setStatus(confirmed.data);
+          else setNote(failure(confirmed));
+        }
+      } catch {
+        setNote({ tone: "error", text: "Razorpay Checkout could not be opened. Please try again." });
+      } finally {
+        setBusy(false);
+        setPolls(0); // a fresh poll budget after each try
+      }
+    },
+    [accent, creator.name, donation.name, donation.orderId, donation.token],
+  );
+
+  // The first Razorpay attempt opens at once with the order the checkout call returned.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current || !donation.first || isStripe(donation.first)) return;
+    opened.current = true;
+    void pay(donation.first);
+  }, [donation.first, pay]);
+
+  /** Another try of the same donation: /attempts, never a second POST /donations. */
+  async function retry(gateway: Gateway) {
+    setBusy(true);
+    setNote(null);
+    try {
+      const result = await donorApi.attempt(donation.orderId, donation.token, gateway);
+      if (!result.ok) return setNote(failure(result));
+      if (gateway !== donation.gateway) onSwitch({ ...donation, gateway });
+      await pay(result.data);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const state = status?.state;
+  if (state === "confirmed") {
+    return (
+      <Alert tone="info">
+        Thank you! Your message to {creator.name} is confirmed. {status?.message}
+      </Alert>
+    );
+  }
+  const waiting = !state || !FINAL_STATES.has(state);
+  return (
+    <div className="mt-5 space-y-3" aria-live="polite">
+      {cancelled && !status && <Alert tone="info">You left Stripe Checkout before paying.</Alert>}
+      {status ? (
+        <p>{status.message}</p>
+      ) : (
+        <p>{busy ? "Waiting for the payment…" : "Checking your payment…"}</p>
+      )}
+      {waiting && polls >= POLL_LIMIT && (
+        <p className="text-sm text-muted-foreground">
+          Still checking. The payment provider can take a few minutes; reload this page later to see the
+          result.
+        </p>
+      )}
+      {note && <Alert tone={note.tone}>{note.text}</Alert>}
+      {state !== "processing" && (
+        <div className="flex flex-wrap gap-2">
+          {donation.gateway === "razorpay" && (
+            <Button type="button" disabled={busy} onClick={() => void retry("razorpay")}>
+              Pay again
+            </Button>
+          )}
+          {donation.gateway === "stripe" && canUseRazorpay && (
+            // Stripe → Razorpay only; Razorpay → Stripe stays blocked until V-RZP (the API refuses it too).
+            <Button type="button" disabled={busy} onClick={() => void retry("razorpay")}>
+              Pay with Razorpay instead
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function formatMoney(value: number, currency: string) {
+  return new Intl.NumberFormat("en-IN", { style: "currency", currency, maximumFractionDigits: 2 }).format(
+    value,
+  );
+}

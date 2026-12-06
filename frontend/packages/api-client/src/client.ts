@@ -46,6 +46,8 @@ export type ClientOptions = {
  */
 export type RequestOptions = {
   params?: Record<string, string>;
+  /** Query string values, URL-encoded here (never a secret: status tokens and grants travel in headers). */
+  query?: Record<string, string>;
   signal?: AbortSignal;
   init?: RequestInit;
   credentials?: RequestCredentials;
@@ -70,7 +72,8 @@ export function createApiClient({
         const value = opts.params?.[name];
         if (value === undefined) throw new Error(`missing path parameter ${name} for ${path}`);
         return encodeURIComponent(value);
-      });
+      }) +
+      (opts.query ? `?${new URLSearchParams(opts.query)}` : "");
     const headers = new Headers(init?.headers);
     new Headers(opts.init?.headers).forEach((value, key) => headers.set(key, value));
     headers.set("accept", "application/json");
