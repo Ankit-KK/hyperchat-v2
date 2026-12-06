@@ -51,6 +51,7 @@ LIVE_DATABASES = {"hyperchat", "hyperchat_dev", "hyperchat_restore_test", "postg
 RUNTIME_ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_readonly",
                  "hyperchat_stepup", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
                  "hyperchat_rates",  # hyperchat_rates: migration 0065 (F-1)
+                 "hyperchat_invoice_scan",  # migration 0077 (D2): the agency invoice PDF scanner
                  "hyperchat_ledger")  # 0067: NOLOGIN, but its EXECUTE grants are checked like every roles.sql role
 # T26: what each runtime role may do on every public function and table (per privilege) that existed at any revision
 # up to PROTECTED_THROUGH, and the revision from which that holds (an older set legitimately

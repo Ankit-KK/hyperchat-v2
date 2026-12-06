@@ -186,6 +186,20 @@ jobs:
             echo "control (un-isolated nginx -t as root): /var/lib/nginx/body -> $control"
             [ "$control" != "www-data 700" ] || { echo "FAIL control did not reproduce the bug"; exit 1; }
             echo "isolation check: PASS"'
+      - name: Invoice PDF check (D2, migration 0077) on Ubuntu 26.04's own qpdf and python3-pikepdf, as on the VPS
+        # The structure step on a corpus the test builds itself (no committed PDFs, no malware sample), plus the
+        # sudoers syntax and the launcher's shell syntax. ClamAV is not exercised here (docs/agency-invoice-scan.md).
+        run: |
+          bash .github/scripts/retry.sh docker pull mirror.gcr.io/library/ubuntu:26.04
+          docker run --rm -v "$PWD:/repo:ro" mirror.gcr.io/library/ubuntu:26.04 bash -euo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            bash /repo/.github/scripts/apt-install.sh qpdf python3-pikepdf python3-pytest sudo
+            visudo -cf /repo/deploy/invoice-scan/sudoers
+            bash -n /repo/deploy/invoice-scan/hyperchat-invoice-scan-step
+            mkdir -p /tmp/r/backend/tests/agency /tmp/r/deploy && cp -r /repo/deploy/invoice-scan /tmp/r/deploy/
+            cp /repo/backend/tests/agency/test_invoice_pdf_check.py /tmp/r/backend/tests/agency/ && cd /tmp/r/backend
+            python3 -m pytest -q -p no:cacheprovider -rs tests/agency/test_invoice_pdf_check.py 2>&1 | tee /tmp/out
+            if grep -q "SKIPPED" /tmp/out; then echo "FAIL: skipped although qpdf and pikepdf are installed"; exit 1; fi'
       - name: PostgreSQL clusters (pg_hba terminal rules, ident map sync, role re-assert) in a throwaway container
         # Strix run 13: deploy/postgres/setup_cluster.sh for real on a DEV-shaped 15 and a production-shaped 17 cluster
         # first set up the old way, then every legitimate connection (postgres incl. replication, root, each service

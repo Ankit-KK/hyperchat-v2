@@ -1,5 +1,5 @@
 """Partner Program (0074): agency invoicing, fail-closed. Nothing writes eligibility (no funds-control reconciler), a
-clean document (D2: no validator) or a payee verification (G7) yet: these tests write them as the owner, TEST-ONLY
+clean document (D2's scanner is tested in test_invoice_scan_db.py) or a payee verification (G7) yet: these tests write them as the owner, TEST-ONLY
 fixtures, to exercise the reservation arithmetic and the review machine behind those placeholders.
 
 Covered: nothing is submittable by default; threshold, over-limit (with the maximum eligible amount), duplicates and

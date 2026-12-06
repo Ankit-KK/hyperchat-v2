@@ -1906,6 +1906,15 @@ HEAD_DELTAS = {
         runtime_rights={"donation_intents": frozenset({("hyperchat_app", "SELECT"), ("hyperchat_app", "INSERT")}),
                         "payment_refund_confirmations": frozenset()},
     ),
+    "0077": _delta(
+        "Partner Program invoice PDF gate (owner decision D2 2026-12-05; nothing payable): the new role "
+        "hyperchat_invoice_scan (LOGIN NOINHERIT, no edges, USAGE on schema public, no table access) with EXECUTE on "
+        "agency_invoice_scan_next / _result only, the append-only agency_invoice_document_scans (new table, not "
+        "TRIGGER_RELS) and agency_invoices_guard re-rendered from 0074 with one rule changed ('rejected', final). The "
+        "invoice objects are outside I10's scope; I10 sees the new role.",
+        roles={"hyperchat_invoice_scan": {"login": True, "inherit": False}},
+        schema_usage=frozenset({"hyperchat_invoice_scan"}),
+    ),
     "0078": no_payment_delta("Partner Program signups wiring (CR-07; owner OD-P1, OD-P2, OD-P6 2026-12-05): "
                              "agency_signup_context (new table, closed to the runtime roles, not TRIGGER_RELS), four "
                              "partner definers for app, an AFTER trigger on agency_affiliations that rejects a refused "

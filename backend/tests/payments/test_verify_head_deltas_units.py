@@ -1454,3 +1454,41 @@ def test_the_attempts_head_adds_its_guard_definers_and_table_and_repins_only_the
         assert {n: v for n, v in snap[k].items() if n not in ATTEMPT_FNS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(ATTEMPTS_HEAD), ATTEMPTS_HEAD) == []
+
+
+SCAN_HEAD = "0077"  # Partner Program invoice scan (D2)
+FIXTURE_SCAN = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SCAN_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_invoice_scan_head_adds_only_its_role():
+    """Head 0077 (owner decision D2): the scanner role (LOGIN NOINHERIT, schema USAGE) is the only expectation it adds;
+    every other expectation is the attempts head's (0076) exactly."""
+    snap = snapshot.canonical(after_fields(SCAN_HEAD))
+    assert list(FIXTURE_SCAN["heads"]) == [SCAN_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_SCAN["heads"][SCAN_HEAD]
+    assert snap == FIXTURE_SCAN["snapshots"][FIXTURE_SCAN["heads"][SCAN_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SCAN_HEAD) == FIXTURE_SCAN["behaviours"][
+        FIXTURE_SCAN["behaviour_heads"][SCAN_HEAD]]
+    before = snapshot.canonical(after_fields(ATTEMPTS_HEAD))
+    changed = {k for k in snap if snap[k] != before[k]}
+    assert changed <= {"roles", "schema_usage"}, changed
+    assert found(at(SCAN_HEAD), SCAN_HEAD) == []
+
+
+SIGNUPS_HEAD = "0078"  # Partner Program signups wiring (CR-07)
+FIXTURE_SIGNUPS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SIGNUPS_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_signups_head_moves_no_payment_expectation():
+    """Head 0078 (CR-07; OD-P1/P2/P6): a signup table, four app definers and a trigger, none a payment object; its
+    expectations are the invoice scan head's (0077) exactly."""
+    snap = snapshot.canonical(after_fields(SIGNUPS_HEAD))
+    assert list(FIXTURE_SIGNUPS["heads"]) == [SIGNUPS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_SIGNUPS["heads"][SIGNUPS_HEAD]
+    assert snap == FIXTURE_SIGNUPS["snapshots"][FIXTURE_SIGNUPS["heads"][SIGNUPS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SIGNUPS_HEAD) == FIXTURE_SIGNUPS["behaviours"][
+        FIXTURE_SIGNUPS["behaviour_heads"][SIGNUPS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(SCAN_HEAD))
+    assert found(at(SIGNUPS_HEAD), SIGNUPS_HEAD) == []

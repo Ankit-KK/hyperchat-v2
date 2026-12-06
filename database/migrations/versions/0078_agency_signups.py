@@ -2,7 +2,7 @@
 OD-P6, 2026-12-05).
 
 Revision ID: 0078  (0078, final number at PR time)
-Revises: 0076  (stand-in: the queue places this after D2's 0077, #274; it switches to "0077" when #274 merges)
+Revises: 0077  (D2 invoice scan, #274)
 
 POST /api/v1/public/signups accepts an agency invitation with the creator agreement the applicant accepted. The
 invitation is redeemed only when the application's email is confirmed: the agency holds the link and knows the address,
@@ -36,7 +36,7 @@ import pathlib
 from alembic import op
 
 revision = "0078"
-down_revision = "0076"
+down_revision = "0077"
 branch_labels = None
 depends_on = None
 
