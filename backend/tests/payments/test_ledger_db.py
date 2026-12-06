@@ -29,7 +29,7 @@ LEDGER = "hyperchat_ledger"
 POST = "SELECT public.ledger_post_donation(%s)"
 ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
          "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
-         "hyperchat_rates", LEDGER,
+         "hyperchat_rates", "hyperchat_invoice_scan", LEDGER,  # 0077 (D2): the invoice scanner
          "public")
 TABLE_PRIVS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 TABLES = ("ledger_entries", "ledger_creator_rates")

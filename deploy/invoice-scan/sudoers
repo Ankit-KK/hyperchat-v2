@@ -1,0 +1,8 @@
+# /etc/sudoers.d/hyperchat-invoice-scan (root:root 0440; check with visudo -cf): the two invoice scan orchestrators may run
+# the root launcher with one of its two steps and nothing else: two fixed commands, no wildcard, no shell, no other
+# argument. The launcher derives the environment (sandbox user) from SUDO_USER (owner decision D2,
+# docs/agency-invoice-scan.md).
+# No Defaults line: env_reset is on and setenv off by default in sudo and in sudo-rs (0.2.13 on Ubuntu 26.04, tested),
+# and sudo-rs 0.2.2 could not parse a per-user Defaults list. The rules below allow no environment variable to be set.
+hyperchat-invscan      ALL=(root) NOPASSWD: /usr/local/libexec/hyperchat-invoice-scan-step structure, /usr/local/libexec/hyperchat-invoice-scan-step malware
+hyperchat-prod-invscan ALL=(root) NOPASSWD: /usr/local/libexec/hyperchat-invoice-scan-step structure, /usr/local/libexec/hyperchat-invoice-scan-step malware

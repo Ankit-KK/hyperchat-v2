@@ -1,0 +1,35 @@
+# PRODUCTION agency invoice PDF scanner (owner decision D2, 2026-12-05; migration 0077 provisional; docs/agency-invoice-scan.md),
+# one pass per start (hyperchat-prod-invscan.timer): it claims quarantined invoice documents through agency_invoice_scan_next, runs the
+# in-app pre-checks, then the structure (pikepdf + qpdf) and malware (clamscan) steps through the root launcher
+# /usr/local/libexec/hyperchat-invoice-scan-step (sudo, deploy/invoice-scan/sudoers), each in a transient sandboxed unit
+# as hyperchat-prod-pdfcheck, and records the outcome with agency_invoice_scan_result. Its own OS user (hyperchat-prod-invscan) and database role
+# (hyperchat_invoice_scan, pg_ident.production.conf): EXECUTE on those two functions only. Its environment file holds the database
+# settings, HYPERCHAT_DB_USER=hyperchat_invoice_scan, HYPERCHAT_INVOICE_SCAN_ENABLED and the private invoice store's
+# settings (deploy/invscan.env.example). Outbound HTTPS to the invoice store only. Installing it, ClamAV and qpdf is a
+# separate owner go (deploy/invoice-scan/README.md). Code: its own root-owned release tree /opt/hyperchat-prod-invscan
+# (root:hyperchat-prod-invscan 0750; RG-1), a copy of the API's release that deploy/tools/release-trees.sh switches with the API's.
+# NO NoNewPrivileges here (nor the options that imply it): the one sudo call to the launcher needs setuid. The
+# documents themselves are only ever parsed inside the launcher's sandbox, never in this process.
+[Unit]
+Description=HyperChat v2 agency invoice PDF scanner (D2: quarantine -> clean | rejected under hyperchat_invoice_scan) - PRODUCTION
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=hyperchat-prod-invscan
+# Its own group only (RG-1): it never shares a file with the sandbox user; the launcher takes each document on stdin.
+Group=hyperchat-prod-invscan
+WorkingDirectory=/opt/hyperchat-prod-invscan/current/backend
+EnvironmentFile=/etc/hyperchat-prod-invscan/invscan.env
+ExecStart=/opt/hyperchat-prod-invscan/current/venv/bin/python -m app.agency.invoice_scan
+TimeoutStartSec=1800
+# The launcher (run through sudo) stays in this unit's mount namespace: its root-only work directory must be writable here.
+ReadWritePaths=/var/lib/hyperchat-invoice-scan-work
+UMask=0077
+
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+MemoryMax=256M

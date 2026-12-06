@@ -245,7 +245,8 @@ def test_production_ident_map_excludes_the_dev_user():
                     ("hyperchat", "root", "hyperchat_payrecovery"),  # 0053: recovery, root only
                     ("hyperchat", "hyperchat-prod-alerts", "hyperchat_alertdelivery"),  # 0054: their own users
                     ("hyperchat", "hyperchat-prod-paymonitor", "hyperchat_paymonitor"),
-                    ("hyperchat", "hyperchat-prod-rates", "hyperchat_rates")}  # 0065 (F-1): its own user
+                    ("hyperchat", "hyperchat-prod-rates", "hyperchat_rates"),  # 0065 (F-1): its own user
+                    ("hyperchat", "hyperchat-prod-invscan", "hyperchat_invoice_scan")}  # migration 0077 (D2)
     assert not any(system == "hyperchat" for _, system, _ in prod)
     dev = _map("postgres/pg_ident.conf")  # DEV cluster template: unchanged, no production user
     assert ("hyperchat", "hyperchat", "hyperchat_app") in dev and not any("hyperchat-prod" in e for e in dev)

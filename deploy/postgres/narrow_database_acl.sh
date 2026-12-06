@@ -25,7 +25,7 @@ case "$MODE" in check | --apply-r2 | --apply-r2b | --apply-r4) ;; *) usage ;; es
 # The runtime roles: every login role of roles.sql (beside this script) but the migrator, never a copied list (N7: the
 # copied list had lost hyperchat_payrecovery, so R2's gate did not look at it).
 ROLES_SQL="$(dirname "$0")/roles.sql"
-RUNTIME="$(grep -oE "\('hyperchat_[a-z]+',[[:space:]]*true\)" "$ROLES_SQL" 2>/dev/null | grep -oE 'hyperchat_[a-z]+' \
+RUNTIME="$(grep -oE "\('hyperchat_[a-z_]+',[[:space:]]*true\)" "$ROLES_SQL" 2>/dev/null | grep -oE 'hyperchat_[a-z_]+' \
   | grep -vx hyperchat_migrator | tr '\n' ' ' || true)"
 [ "$(wc -w <<< "$RUNTIME")" -ge 9 ] || { echo "STOP: cannot read the runtime roles from $ROLES_SQL" >&2; exit 2; }
 case "$DB" in hyperchat | hyperchat_dev | postgres | template0 | template1)

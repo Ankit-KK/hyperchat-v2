@@ -105,6 +105,12 @@ class InMemoryObjectStore:
             raise StorageError("too_large")
         return obj.data
 
+    async def put_invoice_clean(self, key: str, data: bytes) -> None:
+        self._private()
+        check_invoice_clean_key(key)
+        self._maybe_fail("put")
+        self.objects[key] = StoredObject(bytes(data), INVOICE_CONTENT_TYPE, "private, no-store", {}, self.clock())
+
     def presign_invoice_get(self, key: str, *, filename: str, expires_in: int = INVOICE_GET_SECONDS) -> str:
         self._private()
         check_invoice_clean_key(key)

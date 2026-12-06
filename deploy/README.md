@@ -38,6 +38,8 @@ systemd/hyperchat[-prod]-rates.{service,timer}  exchange-rate writer, an hourly 
                                 empty exchange_rates table (production's first deploy) the first version is an
                                 audited owner override (docs/payments-api.md, "Exchange rates"); nothing records
                                 before it.
+systemd/hyperchat[-prod]-invscan.{service,timer}  agency invoice PDF scanner as hyperchat_invoice_scan (migration
+                                0077 (D2); deploy/invscan.env.example, deploy/invoice-scan/; not installed yet).
                                 Both run from their own release tree, never the API's ("Process release trees")
 nginx/00-catchall.conf          drops unknown hostnames / bare-IP requests
 nginx/api.quicktestspace.site.conf   v2 development API vhost (TLS via Let's Encrypt)
@@ -101,6 +103,7 @@ without the header is a local deploy check. No OS user but nginx may be in group
 /opt/hyperchat-alerts/{releases/<commit>/{backend/,venv/}, current}      root:hyperchat-alerts 0750 (RG-1)
 /opt/hyperchat-paymonitor/{releases/<commit>/{backend/,venv/}, current}  root:hyperchat-paymonitor 0750 (RG-1)
 /opt/hyperchat-rates/{releases/<commit>/{backend/,venv/}, current}       root:hyperchat-rates 0750 (RG-1)
+/opt/hyperchat-invscan/{releases/<commit>/{backend/,venv/}, current}     root:hyperchat-invscan 0750 (RG-1)
 /etc/hyperchat/api.env                      (root:hyperchat 0640, never in Git)
 /etc/systemd/system/hyperchat-api.{socket,service}   (from deploy/systemd)
 /etc/nginx/sites-available/api.quicktestspace.site   (from deploy/nginx)
@@ -221,6 +224,7 @@ a root-owned copy of the same release from its own tree:
 | Alert delivery | `/opt/hyperchat-alerts`, `root:hyperchat-alerts 0750` | `/opt/hyperchat-prod-alerts`, `root:hyperchat-prod-alerts 0750` |
 | Payment monitor | `/opt/hyperchat-paymonitor`, `root:hyperchat-paymonitor 0750` | `/opt/hyperchat-prod-paymonitor`, `root:hyperchat-prod-paymonitor 0750` |
 | Exchange-rate writer (0065) | `/opt/hyperchat-rates`, `root:hyperchat-rates 0750` | `/opt/hyperchat-prod-rates`, `root:hyperchat-prod-rates 0750` |
+| Invoice PDF scanner (0077, D2) | `/opt/hyperchat-invscan`, `root:hyperchat-invscan 0750` | `/opt/hyperchat-prod-invscan`, `root:hyperchat-prod-invscan 0750` |
 
 - **Layout:** `releases/<commit>/{backend/,venv/}` (no `database/`: migrations run from the API's tree only) and
   `current -> releases/<commit>`. Everything is root-owned, group read-only, nothing for "other"; the process user can
