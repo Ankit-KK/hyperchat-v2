@@ -51,7 +51,8 @@
   "public.agency_commission_post_pending(integer)": {
    "from": "0001",
    "roles": [
-    "hyperchat_ledger"
+    "hyperchat_ledger",
+    "hyperchat_ledger_poster"
    ]
   },
   "public.agency_commission_rate_at(uuid,timestamp with time zone)": {
@@ -284,6 +285,7 @@
     "hyperchat_auth",
     "hyperchat_invoice_scan",
     "hyperchat_ledger",
+    "hyperchat_ledger_poster",
     "hyperchat_lifecycle",
     "hyperchat_paymonitor",
     "hyperchat_payrecovery",
@@ -627,7 +629,8 @@
   "public.ledger_post_pending(integer)": {
    "from": "0001",
    "roles": [
-    "hyperchat_ledger"
+    "hyperchat_ledger",
+    "hyperchat_ledger_poster"
    ]
   },
   "public.ledger_reversal_state(uuid)": {
@@ -1000,6 +1003,7 @@
     "hyperchat_auth",
     "hyperchat_invoice_scan",
     "hyperchat_ledger",
+    "hyperchat_ledger_poster",
     "hyperchat_lifecycle",
     "hyperchat_paymonitor",
     "hyperchat_payrecovery",
@@ -1061,6 +1065,7 @@
     "hyperchat_auth",
     "hyperchat_invoice_scan",
     "hyperchat_ledger",
+    "hyperchat_ledger_poster",
     "hyperchat_lifecycle",
     "hyperchat_paymonitor",
     "hyperchat_payrecovery",
@@ -4417,5 +4422,5 @@
    }
   }
  },
- "through": "0077"
+ "through": "0087"
 }
