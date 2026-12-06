@@ -1737,3 +1737,28 @@ def test_data_reads_names_only_an_earlier_registered_relation():
     deltas["9999"] = verify._delta("test", data_reads=frozenset({"no_such_relation"}))
     with pytest.raises(AssertionError):
         verify._check_registry(deltas)
+
+
+REFUND_READ_HEAD = "0089"  # B5: the refund-queue admin list
+FIXTURE_REFUND_READ = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REFUND_READ_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_refund_read_head_adds_only_the_apps_select_on_the_confirmations():
+    """Head 0089 (B5): hyperchat_app gains SELECT on payment_refund_confirmations and nothing else moves; every other
+    expectation is the preceding head's (head-agnostic: whichever head precedes 0089 in HEAD_DELTAS)."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(REFUND_READ_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(REFUND_READ_HEAD))
+    assert list(FIXTURE_REFUND_READ["heads"]) == [REFUND_READ_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REFUND_READ["heads"][REFUND_READ_HEAD]
+    assert snap == FIXTURE_REFUND_READ["snapshots"][FIXTURE_REFUND_READ["heads"][REFUND_READ_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REFUND_READ_HEAD) == FIXTURE_REFUND_READ["behaviours"][
+        FIXTURE_REFUND_READ["behaviour_heads"][REFUND_READ_HEAD]]
+    assert snap["runtime_rights"]["payment_refund_confirmations"] == [["hyperchat_app", "SELECT"]]
+    changed = {k for k in snap if snap[k] != before.get(k)}
+    assert changed <= {"runtime_rights", "table_acls"}, changed
+    for k in changed:
+        assert {r: v for r, v in snap[k].items() if r != "payment_refund_confirmations"} == {
+            r: v for r, v in before[k].items() if r != "payment_refund_confirmations"}, k
+    assert found(at(REFUND_READ_HEAD), REFUND_READ_HEAD) == []

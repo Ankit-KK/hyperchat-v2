@@ -2201,6 +2201,13 @@ HEAD_DELTAS = {
                                                  "stripe_reconciler_findings", "stripe_reconciler_resolutions",
                                                  "payment_recovery_policy")},
     ),
+    "0089": _delta(
+        "B5 (refund-queue admin list): hyperchat_app gains SELECT, and nothing else, on payment_refund_confirmations "
+        "and the payment_refund_queue view, so GET /api/v1/admin/payments/refund-queue can read them; confirmations "
+        "are still written only by payment_refund_confirm (0076).",
+        table_acls={"payment_refund_confirmations": {"hyperchat_app": ("SELECT",), "hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"payment_refund_confirmations": frozenset({("hyperchat_app", "SELECT")})},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

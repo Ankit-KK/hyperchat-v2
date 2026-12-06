@@ -7099,3 +7099,31 @@ def test_w8_round_trip_restores_the_old_monitor_definers_and_refuses_while_a_str
             conn.execute("DELETE FROM public.system_alerts WHERE source = 'payments_monitor' "
                          "AND context ->> 'provider' = 'stripe'")
         command.upgrade(cfg, "head")
+
+
+# ── B5: the API reads the refund queue (migration 0089) ──
+REFUND_READ = "0089"
+_REFUND_RELS = ("public.payment_refund_queue", "public.payment_refund_confirmations")
+_TABLE_PRIVS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+
+
+def _refund_app_privileges() -> set:
+    with _owner() as conn:
+        return {(rel, p) for rel in _REFUND_RELS for p in _TABLE_PRIVS
+                if conn.execute("SELECT has_table_privilege('hyperchat_app', %s, %s)", (rel, p)).fetchone()[0]}
+
+
+def test_refund_queue_read_grants_select_only_and_its_downgrade_revokes_it(monkeypatch):
+    """Head-agnostic: at 0089 the app holds SELECT on the queue view and the confirmations, nothing else; at its base
+    it holds nothing on them (0076's design). The migration's own self-check pins every other role."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(REFUND_READ).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _refund_app_privileges() == set()
+        command.upgrade(cfg, REFUND_READ)
+        assert _refund_app_privileges() == {(rel, "SELECT") for rel in _REFUND_RELS}
+    finally:
+        command.upgrade(cfg, "head")
