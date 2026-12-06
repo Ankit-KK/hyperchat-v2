@@ -44,8 +44,16 @@ export default function DashboardShell() {
     };
   }, []);
 
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+
   async function signOut(all: boolean) {
-    await browserApi.logout(all);
+    setSignOutError(null);
+    const result = await browserApi.logout(all);
+    // Only a finished sign-out (or a session that had already ended) counts: otherwise the session is still live.
+    if (!result.ok && result.error.kind !== "unauthorized") {
+      setSignOutError(`Sign-out did not complete: ${result.error.error}`);
+      return;
+    }
     const url = signInUrl();
     if (url) window.location.assign(url.replace(/\?next=.*$/, ""));
     setState({ kind: "signedOut" });
@@ -69,6 +77,7 @@ export default function DashboardShell() {
                 Sign out everywhere
               </Button>
             </div>
+            {signOutError && <Alert tone="error">{signOutError}</Alert>}
             <ChangePassword />
           </>
         )}

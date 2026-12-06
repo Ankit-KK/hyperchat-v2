@@ -35,9 +35,10 @@ export function proxy(request: NextRequest) {
   const route = routeFor(zone, request.nextUrl.pathname);
   let response: NextResponse;
   if (route.kind === "redirect") {
-    const url = request.nextUrl.clone();
-    url.pathname = route.pathname;
-    response = NextResponse.redirect(url, 307);
+    // Built from the Host header (a mapped host: only those get the auth zone), not nextUrl, whose host is the address
+    // the server listens on. Next needs an absolute Location.
+    const target = `${request.nextUrl.protocol}//${host}${route.pathname}${request.nextUrl.search}`;
+    response = NextResponse.redirect(target, 307);
   } else if (route.kind === "notFound") {
     response = new NextResponse("Not Found", { status: 404, headers: { "content-type": "text/plain" } });
   } else {

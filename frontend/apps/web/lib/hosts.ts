@@ -2,7 +2,8 @@
  * Host routing for apps/web (review §3.1, §9.3): one deploy serves the public site, auth., dashboard. and overlay.
  * The Host header picks a zone; every zone except public lives under an internal path segment that the proxy
  * rewrites to. The segments are reserved creator slugs (backend/app/admin/service.py RESERVED_SLUGS), so no creator
- * page can ever collide with them, and the proxy answers 404 when one is requested directly on any host.
+ * page can ever collide with them, and the proxy answers 404 when one is requested directly on any host (except the
+ * auth host's exact `/auth`, the API's Google failure link, which redirects to `/`).
  */
 export type Zone = "public" | "auth" | "dashboard" | "overlay";
 

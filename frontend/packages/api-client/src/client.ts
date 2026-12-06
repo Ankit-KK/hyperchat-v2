@@ -174,10 +174,13 @@ export function createApiClient({
         })) as ApiResult<SignedIn>,
       );
     },
-    /** Signs out this session (`all`: every session of the account); the CSRF token is dropped either way. */
+    /**
+     * Signs out this session (`all`: every session of the account). The CSRF token is dropped only when the session
+     * is gone (success or 401); after any other failure the session is still live and keeps working.
+     */
     async logout(all = false) {
       const result = await request<unknown>("POST", all ? "/api/v1/auth/logout-all" : "/api/v1/auth/logout");
-      csrfToken = null;
+      if (result.ok || result.error.kind === "unauthorized") csrfToken = null;
       return result;
     },
     hasCsrfToken: () => csrfToken !== null,

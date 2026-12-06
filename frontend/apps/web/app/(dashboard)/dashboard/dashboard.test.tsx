@@ -35,6 +35,23 @@ describe("dashboard session", () => {
     );
   });
 
+  it("stays signed in and says so when sign-out fails", async () => {
+    session.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { user: { email: "a@example.invalid" }, csrf_token: "t" },
+    });
+    logout.mockResolvedValueOnce({
+      ok: false,
+      error: { kind: "network", error: "The API could not be reached" },
+    } as never);
+    render(<DashboardShell />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Sign-out did not complete/);
+    expect(assign).not.toHaveBeenCalled();
+    expect(screen.getByText("Signed in as a@example.invalid.")).toBeTruthy();
+  });
+
   it("signs out everywhere and returns to the sign-in page", async () => {
     session.mockResolvedValueOnce({
       ok: true,

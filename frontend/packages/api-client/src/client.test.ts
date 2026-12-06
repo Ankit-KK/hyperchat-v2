@@ -93,6 +93,19 @@ describe("invites, logout and credentials", () => {
     expect(api.hasCsrfToken()).toBe(false);
   });
 
+  it("keeps the CSRF token when logout fails for another reason than a gone session", async () => {
+    server.use(
+      http.post(`${BASE}/api/v1/auth/login`, () => HttpResponse.json({ user: {}, csrf_token: "t" })),
+      http.post(`${BASE}/api/v1/auth/logout`, () =>
+        HttpResponse.json({ error: "Forbidden" }, { status: 403 }),
+      ),
+    );
+    const api = client();
+    await api.login("a@example.invalid", "pw");
+    expect((await api.logout()).ok).toBe(false);
+    expect(api.hasCsrfToken()).toBe(true);
+  });
+
   it("sends credentials by default and omits them when asked", async () => {
     const seen: (RequestCredentials | undefined)[] = [];
     const fetchSpy: typeof fetch = async (_url, init) => {
