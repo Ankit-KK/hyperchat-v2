@@ -156,7 +156,10 @@ def test_the_protected_objects_reach_0059_with_their_from_revisions():
         allowed = sorted(sig for sig, e in f.items() if role in e["roles"] and not e.get("public"))  # not via PUBLIC
         assert allowed and all(sig.split("(")[0] in {"public.payment_recover_captured", "public.payment_monitor_alert",
                                                         "public.payment_monitor_heartbeat", "public.system_alert_claim",
-                                                        "public.system_alert_delivered"} for sig in allowed), allowed
+                                                        "public.system_alert_delivered",
+                                                        # 0084 (W4 B): the paymonitor's payout gate and reversal monitor
+                                                        "public.payment_payout_gate", "public.payment_reversal_monitor",
+                                                        "public.payment_reversal_monitor_failed"} for sig in allowed), allowed
         assert any(sig.startswith(prefix) for sig in allowed)
 
 

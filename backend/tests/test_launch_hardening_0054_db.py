@@ -460,7 +460,9 @@ def test_44_the_monitor_can_alert_but_never_finalize_credit_or_record_evidence(q
             SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
             WHERE n.nspname = 'public' AND has_function_privilege('hyperchat_paymonitor', p.oid, 'EXECUTE')
               AND p.prosecdef ORDER BY 1""").fetchall()
-    assert [r[0] for r in rights] == ["payment_monitor_alert", "payment_monitor_heartbeat"]
+    # 0084 (W4 B): the payout gate (read) and the reversal monitor's alerts and run record
+    assert [r[0] for r in rights] == ["payment_monitor_alert", "payment_monitor_heartbeat", "payment_payout_gate",
+                                      "payment_reversal_monitor", "payment_reversal_monitor_failed"]
 
 
 def test_45_and_41_checkout_readiness_refuses_while_the_monitor_or_0054_is_missing(quiet_alerts):
