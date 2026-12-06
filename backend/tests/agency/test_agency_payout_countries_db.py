@@ -83,7 +83,10 @@ def test_an_unknown_currency_is_refused_for_thresholds_and_invoices(portal, stor
                      (agency_id,))
     r = submit(b, headers, claim(upload(portal, b, headers), 100, "INV-X", currency="XYZ"))
     assert (r.status_code, r.json()["code"]) == (422, "unknown_currency")
-    assert threshold(portal, agency_id, 5000, currency="USD").status_code == 201  # a seeded currency is accepted
+    ab, ah = admin(portal, "apc-currency-usd")  # threshold() already signed in its own admin once
+    r = ab.post(f"{AG}/{agency_id}/invoice-thresholds", json={"currency": "USD", "minimum_minor": 5000,
+                                                               "reason": "negotiated"}, headers=ah)
+    assert r.status_code == 201, r.text  # a seeded currency is accepted
 
 
 def test_runtime_roles_read_only_the_currencies_and_nothing_is_rewritten():
