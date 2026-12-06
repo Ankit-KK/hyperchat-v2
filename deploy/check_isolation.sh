@@ -394,7 +394,8 @@ own_group_only() { local g; g="$(id -nG "$1")" || return 1; [ "$g" = "$1" ] || e
 for PROC in "alerts alert-delivery alert-delivery.env alert_delivery paymonitor paymonitor.env" \
             "paymonitor paymonitor paymonitor.env paymonitor alerts alert-delivery.env" \
             "rates rates rates.env public.exchange_rates paymonitor paymonitor.env" \
-            "invscan invscan invscan.env agency.invoice_scan rates rates.env"; do
+            "invscan invscan invscan.env agency.invoice_scan rates rates.env" \
+            "ledger ledger-poster ledger-poster.env ledger.poster paymonitor paymonitor.env"; do
   read -r SUFFIX UNITNAME ENVNAME MODULE OSUFFIX OENVNAME <<<"$PROC"
   PU="$SVC-$SUFFIX"; PAPP="/opt/$PU"; PENV="/etc/$PU/$ENVNAME"; OAPP="/opt/$SVC-$OSUFFIX"; OENV="/etc/$SVC-$OSUFFIX/$OENVNAME"
   PUNIT="$P/etc/systemd/system/$SVC-$UNITNAME.service"; PG="${HYPERCHAT_CHECK_PGROUP:-$PU}"
