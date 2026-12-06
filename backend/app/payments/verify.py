@@ -1915,6 +1915,9 @@ HEAD_DELTAS = {
         roles={"hyperchat_invoice_scan": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_invoice_scan"}),
     ),
+    "0086": no_payment_delta("E8 creator slug immutability: streamer_slug_immutable (a plain trigger function, EXECUTE "
+                             "nobody) and BEFORE UPDATE OF streamer_slug triggers on streamers and its slug-keyed "
+                             "tables (soundboard, api_keys; not TRIGGER_RELS); refuses a slug change for every role"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

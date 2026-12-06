@@ -1474,3 +1474,18 @@ def test_the_invoice_scan_head_adds_only_its_role():
     changed = {k for k in snap if snap[k] != before[k]}
     assert changed <= {"roles", "schema_usage"}, changed
     assert found(at(SCAN_HEAD), SCAN_HEAD) == []
+SLUG_HEAD = "0086"  # E8 creator slug immutability (0078-0085 reserved in the queue)
+FIXTURE_SLUG = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SLUG_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_slug_head_moves_no_payment_expectation():
+    """Head 0086 (E8): triggers on streamers and its slug-keyed tables only; its expectations are the invoice-scan head's
+    (0077) exactly; pinned by its fixture."""
+    snap = snapshot.canonical(after_fields(SLUG_HEAD))
+    assert list(FIXTURE_SLUG["heads"]) == [SLUG_HEAD] and snapshot.digest(snap) == FIXTURE_SLUG["heads"][SLUG_HEAD]
+    assert snap == FIXTURE_SLUG["snapshots"][FIXTURE_SLUG["heads"][SLUG_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SLUG_HEAD) == FIXTURE_SLUG["behaviours"][
+        FIXTURE_SLUG["behaviour_heads"][SLUG_HEAD]]
+    assert snap == snapshot.canonical(after_fields(SCAN_HEAD))
+    assert found(at(SLUG_HEAD), SLUG_HEAD) == []

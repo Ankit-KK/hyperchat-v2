@@ -145,6 +145,24 @@ def update_streamer(streamer_id: str, **cols) -> None:
         conn.execute(f"UPDATE public.streamers SET {sets} WHERE id = %(id)s", {**cols, "id": streamer_id})
 
 
+SLUG_TABLES = ("streamers", "streamer_soundboard_slots", "soundboard_swap_log", "soundboard_tnc_acceptances", "api_keys")
+
+
+def force_rename_slug(streamer_id: str, new_slug: str) -> None:
+    """Fixture: a slug change, which migration 0086 refuses for every role. Asserts the refusal, then renames with the
+    guard triggers disabled in one transaction (as a superuser or a bad restore could), so tests can prove that object
+    ownership still fails closed if a slug ever changes."""
+    with fixture_db() as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege, match="slug never changes"):
+            conn.execute("UPDATE public.streamers SET streamer_slug = %s WHERE id = %s", (new_slug, streamer_id))
+        with conn.transaction():  # a failure rolls the DISABLEs back too
+            for t in SLUG_TABLES:
+                conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_slug_immutable")
+            conn.execute("UPDATE public.streamers SET streamer_slug = %s WHERE id = %s", (new_slug, streamer_id))
+            for t in SLUG_TABLES:
+                conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_slug_immutable")
+
+
 def accept_soundboard_terms(streamer_id: str, user_id: str | None = None, version: str | None = None,
                             revoked: bool = False) -> None:
     """Record a Custom Soundboard terms acceptance (D3) as the owner's dashboard acceptance would; defaults: the

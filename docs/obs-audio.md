@@ -68,9 +68,10 @@ RETURNING …;                                -- index donations_audio_queue_idx
   - `<public base>/system/silence.mp3`
 - **Anything else is skipped:** other hosts (legacy R2, Supabase storage), other creators' objects, query strings,
   fragments, `..` and encoded separators. Up to 10 such items are skipped per claim.
-- **Follow-up, slug immutability:** ownership of soundboard and voice objects is checked against the creator's current
-  slug. No application path renames a slug, but the database does not forbid it. After a rename, that creator's earlier
-  voice messages and soundboard audio are no longer served. Enforcing immutability needs a migration (not done).
+- **Slug immutability (migration 0086, E8):** ownership of soundboard and voice objects is checked against the
+  creator's slug, so the slug never changes: a trigger refuses any change of `streamer_slug` on `streamers` and on every
+  slug-keyed table (soundboard slots, swap log, terms acceptances, API keys), for every role. No owner decision provides
+  a change path; one would need its own decision and migration.
 - **Answer:**
   - `200 {donation_id, kind: hypersound|voice|tts|silence, audio_url, display}`. `display` is the `audio-now-playing` donation object.
   - `204` with `Retry-After` when the next item is due within 60 s (for example, the 10 s auto-approve delay).
