@@ -82,7 +82,8 @@ async def login(body: LoginIn, request: Request, response: Response) -> dict:
     svc = auth_service(request)
     if not svc.origin_allowed(request.headers.get("origin")):  # login CSRF protection
         raise AuthError(403, "Request origin not allowed", "bad_origin")
-    user, issued = await svc.login(body.email, body.password, client_ip(request), request.headers.get("user-agent"))
+    user, issued = await svc.login(body.email, body.password, client_ip(request), request.headers.get("user-agent"),
+                                   request.headers.get("origin"))
     return _signed_in(response, request, user, issued)
 
 

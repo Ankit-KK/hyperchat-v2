@@ -120,6 +120,9 @@ every route, `GET /api/v1/auth/session` included, so a dashboard, auth or public
 administrator is signed in. A request with no `Origin` (not a browser page) is unaffected for reads; every write
 still needs an admin-tier Origin and the CSRF token. The rule is off while the variable is unset, because the flat
 list never distinguished administrators.
+For the same reason a password sign-in by an administrator from any other Origin is refused (403 "Administrators
+sign in on the admin site.", only after the right password) and creates no session (B9, 2026-12-06): a session issued
+on the auth host would be hidden there and that page could not end it.
 
 **Links (G2).** `HYPERCHAT_AUTH_URL` builds invite and password-reset links and the Google sign-in failure page;
 `HYPERCHAT_DASHBOARD_URL` the Google sign-in success target, the KYC return URL and the bot dashboard links;
