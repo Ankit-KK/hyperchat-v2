@@ -293,6 +293,27 @@ async def payment_reconcile(settings: Settings, args, client=None) -> int:
     return report.exit_code()
 
 
+async def payment_accounting_sweep(settings: Settings, limit: int) -> int:
+    """OD-7 (W4 B, migration 0084): evaluate again the paid V2 donations whose current evidence was never evaluated
+    (a failed in-transaction settle). The API's role and precondition; nothing while accounting is disabled or the
+    database state is not 'active'. Exit 1 while any evaluation still fails (its critical alert is in the database)."""
+    if not settings.payment_accounting_enabled:
+        print("Refused: HYPERCHAT_PAYMENT_ACCOUNTING_ENABLED is false.", file=sys.stderr)
+        return 2
+    if not 0 < limit <= 1000:
+        print("Refused: --limit is 1..1000.", file=sys.stderr)
+        return 2
+    factory = connection_factory(settings)
+    try:
+        await require_hardening(factory)
+    except PreconditionError as exc:
+        print(f"Refused: {exc}", file=sys.stderr)
+        return 2
+    summary = await PaymentRepository(factory, accounting=True).sweep_accounting(limit)
+    print(json.dumps(summary, sort_keys=True))
+    return 1 if summary["failed"] else 0
+
+
 async def payment_integrity_report(settings: Settings, args) -> int:
     """C1: read-only report of dispute / provider-refund evidence (payment_integrity_current). Never writes."""
     try:
@@ -340,6 +361,8 @@ def main(argv: list[str] | None = None) -> int:
     lt = sub.add_parser("legacy-tts-audio", help="list (or with --delete remove) pre-keyed generated TTS audio")
     lt.add_argument("--delete", action="store_true", help="repoint referencing donations to silence, then delete")
     lt.add_argument("--confirm-database", help="the connected database's name, typed out (required with --delete)")
+    sweep = sub.add_parser("payment-accounting-sweep", help="evaluate again donations whose evidence evaluation failed")
+    sweep.add_argument("--limit", type=int, default=100)
     pir = sub.add_parser("payment-integrity-report", help="list recorded disputes / provider refunds (read-only)")
     pir.add_argument("--since", help="only items received on or after this date (YYYY-MM-DD)")
     args = parser.parse_args(argv)
@@ -363,6 +386,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(upload_usage(settings, connection_factory(settings)))
     if args.command == "payment-reconcile":
         return asyncio.run(payment_reconcile(settings, args))
+    if args.command == "payment-accounting-sweep":
+        return asyncio.run(payment_accounting_sweep(settings, args.limit))
     if args.command == "payment-integrity-report":
         return asyncio.run(payment_integrity_report(settings, args))
     if args.command == "legacy-tts-audio":

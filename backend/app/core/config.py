@@ -407,6 +407,9 @@ class Settings(BaseSettings):
     # this is true AND the database state is 'active' (read inside each evaluation transaction); with it true the API
     # refuses to start unless the database carries migration 0035 (app/payments/switch.py).
     payment_accounting_enabled: bool = False
+    # W4 B (OD-3 (a), migration 0084): a processed refund at or above this INR amount (in paise, pro rata of the
+    # donation's amount_inr) alerts as an error, below it as info; a full refund is always an error. app.paymonitor.
+    payment_refund_alert_inr_paise: int = Field(500_000, ge=0, le=10**12)
     # Payment authenticity P3 (migration 0052): also check each webhook with the database's signer and integrity
     # parser and alert on any difference (app/payments/shadow.py). OFF by default; switch it on only after the
     # owner has provisioned the webhook secret (etl.razorpay_webhook_secret). The answer is always today's.

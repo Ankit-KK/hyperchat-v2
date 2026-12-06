@@ -732,6 +732,12 @@
    "from": "0001",
    "roles": []
   },
+  "public.payment_accounting_settle_failed(uuid,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.payment_accounting_state_guard()": {
    "from": "0001",
    "roles": []
@@ -769,6 +775,35 @@
     "hyperchat_paymonitor"
    ]
   },
+  "public.payment_payout_block_rows()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_ledger",
+    "hyperchat_readonly"
+   ]
+  },
+  "public.payment_payout_clearance_check(uuid,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger",
+    "hyperchat_readonly"
+   ]
+  },
+  "public.payment_payout_clearance_issue(timestamp with time zone,timestamp with time zone,interval)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger"
+   ]
+  },
+  "public.payment_payout_gate()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger",
+    "hyperchat_paymonitor",
+    "hyperchat_readonly"
+   ]
+  },
   "public.payment_recover_captured(text,jsonb,text,text,text)": {
    "from": "0001",
    "roles": [
@@ -781,7 +816,23 @@
     "hyperchat_app"
    ]
   },
+  "public.payment_reversal_monitor(bigint)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
+  "public.payment_reversal_monitor_failed(text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
   "public.payment_webhook_secrets_audit()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.payout_blocks_in_force(uuid,timestamp with time zone)": {
    "from": "0001",
    "roles": []
   },
@@ -3007,6 +3058,30 @@
     "roles": []
    }
   },
+  "payment_evidence_mismatch_resolutions": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "payment_integrity_events": {
    "DELETE": {
     "from": "0001",
@@ -3080,6 +3155,30 @@
     "roles": []
    }
   },
+  "payment_payout_clearances": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "payment_recovery_events": {
    "DELETE": {
     "from": "0001",
@@ -3105,6 +3204,30 @@
    }
   },
   "payment_refund_confirmations": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "payment_reversal_monitor_runs": {
    "DELETE": {
     "from": "0001",
     "roles": []
@@ -4417,5 +4540,5 @@
    }
   }
  },
- "through": "0077"
+ "through": "0084"
 }

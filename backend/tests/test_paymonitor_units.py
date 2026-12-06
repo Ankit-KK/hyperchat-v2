@@ -110,3 +110,38 @@ def test_a_razorpay_error_is_recorded_as_a_failed_run():
 def test_the_narrow_processes_refuse_the_api_role(module):
     settings = SimpleNamespace(db_user="hyperchat_app")
     assert asyncio.run(module.run(settings)) == 2
+
+
+class ReversalFailing(Cur):
+    async def execute(self, sql, params=None):
+        if "payment_reversal_monitor(" in sql:
+            raise RuntimeError("bug")
+        await super().execute(sql, params)
+
+
+def test_a_reversal_monitor_failure_is_its_own_run_never_a_failed_capture_run():
+    """W4 B: checkout readiness reads only the capture monitor's run; a failed reversal monitor records its own."""
+    log = []
+
+    def factory():
+        @asynccontextmanager
+        async def connect():
+            class Conn:
+                def transaction(self):
+                    @asynccontextmanager
+                    async def t():
+                        yield
+                    return t()
+
+                def cursor(self):
+                    @asynccontextmanager
+                    async def c():
+                        yield ReversalFailing(log)
+                    return c()
+            yield Conn()
+        return connect
+    summary = asyncio.run(paymonitor.Monitor(factory(), PaymentAccounts({}), Failing()).run_once())
+    assert summary["reversal_error"] == "reversal_monitor_error" and summary["error"] is None
+    assert any("payment_reversal_monitor_failed" in sql for sql, _ in log)
+    ((_, params),) = [x for x in log if "payment_monitor_heartbeat" in x[0]]
+    assert params[0] is True and params[3] is None

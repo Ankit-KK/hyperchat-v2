@@ -1334,6 +1334,10 @@ def _with_pg_temp(name: str) -> tuple:
 _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
               "ledger_payout_instruction_voids")  # 0075
 
+_W4B_FNS = ("payment_payout_block_rows", "payment_payout_gate", "payment_payout_clearance_issue",
+            "payment_payout_clearance_check", "payment_accounting_settle_failed", "payment_reversal_monitor",
+            "payment_reversal_monitor_failed", "payout_blocks_in_force")  # 0084
+
 
 HEAD_DELTAS = {
     "0034": _delta("the base: every value above"),
@@ -1914,6 +1918,62 @@ HEAD_DELTAS = {
         "invoice objects are outside I10's scope; I10 sees the new role.",
         roles={"hyperchat_invoice_scan": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_invoice_scan"}),
+    ),
+    "0084": _delta(
+        "W4 B reversal alerts and the fail-closed payout clearance (OD-5, owner 2026-12-06; OD-7, OD-8 (a), "
+        "OD-S01-2): payment_payout_block_rows (the derived payout blocks; EXECUTE readonly, ledger, app for the "
+        "OD-7 sweep) and its view payment_payout_blocks, payment_payout_gate (per provider; EXECUTE readonly, "
+        "ledger, paymonitor), payment_payout_clearances (append-only, 0034's guard; readonly SELECT) written only by "
+        "payment_payout_clearance_issue (EXECUTE ledger) and checked by payment_payout_clearance_check (readonly, "
+        "ledger), payment_accounting_settle_failed (EXECUTE app: the OD-7 alert after a settle savepoint rollback) "
+        "payment_reversal_monitor and payment_reversal_monitor_failed (EXECUTE paymonitor: the reversal alerts of "
+        "both providers and its own run record, payment_reversal_monitor_runs, readonly SELECT; never the capture "
+        "monitor's run, so checkout readiness is unchanged), payment_evidence_mismatch_resolutions (append-only, "
+        "owner INSERT only, readonly SELECT: an unresolved mismatch webhook event closes its provider's gate) and "
+        "payout_blocks_in_force (EXECUTE owner only: the payout build's predicate). Nothing evaluates, "
+        "applies, pays or re-renders a receive definer; no PAY-15 pin moves.",
+        functions={"payment_payout_block_rows": _fn("", "record", "sql", _SPT_ONLY, volatile="s"),
+                   "payment_payout_gate": _fn("", "record", "plpgsql", _SPT_ONLY, volatile="s"),
+                   "payment_payout_clearance_issue": _fn(
+                       "p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval",
+                       "record", "plpgsql", _SPT_ONLY),
+                   "payment_payout_clearance_check": _fn("p_id uuid, p_sha256 text", "record", "plpgsql", _SPT_ONLY,
+                                                         volatile="s"),
+                   "payment_accounting_settle_failed": _fn("p_donation uuid, p_sqlstate text", "boolean", "plpgsql",
+                                                           _SPT_ONLY),
+                   "payment_reversal_monitor": _fn("p_refund_threshold_inr_paise bigint", "jsonb", "plpgsql",
+                                                   _SPT_ONLY),
+                   "payment_reversal_monitor_failed": _fn("p_error text", "boolean", "plpgsql", _SPT_ONLY),
+                   "payout_blocks_in_force": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record",
+                                                 "plpgsql", _SPT_ONLY, volatile="s")},
+        pins={"payment_payout_block_rows": "7854f12f2ab207cfc243783977bd247e", "payment_payout_gate": "3b58c0ae822bd5ee1c1c4e8645c46e82",  # md5(prosrc), read on PG17
+              "payment_payout_clearance_issue": "6d3115561ce49e5ec303d7c84b48e893", "payment_payout_clearance_check": "993b4790227897b5ea68cc9ff709c2a7",
+              "payment_reversal_monitor_failed": "e529c363916b870356a36b5ff3b7fb1d", "payout_blocks_in_force": "61d732279cea40da692158df23e1bc2f",
+              "payment_accounting_settle_failed": "f890f38f126c895a3ad371367797cdcd", "payment_reversal_monitor": "3537378eae081b7cb8d7980de6fe9f55"},
+        triggers={("payment_payout_clearances", "payment_payout_clearances_guard"):
+                  ("payment_accounting_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("payment_payout_clearances", "payment_payout_clearances_guard_truncate"):
+                  ("payment_accounting_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  ("payment_evidence_mismatch_resolutions", "payment_evidence_mismatch_resolutions_guard"):
+                  ("payment_accounting_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("payment_evidence_mismatch_resolutions", "payment_evidence_mismatch_resolutions_guard_truncate"):
+                  ("payment_accounting_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset(_W4B_FNS),
+        fn_acls={"payment_payout_block_rows": frozenset({"hyperchat_readonly", "hyperchat_ledger", "hyperchat_app"}),
+                 "payment_payout_gate": frozenset({"hyperchat_readonly", "hyperchat_ledger", "hyperchat_paymonitor"}),
+                 "payment_payout_clearance_issue": frozenset({"hyperchat_ledger"}),
+                 "payment_payout_clearance_check": frozenset({"hyperchat_readonly", "hyperchat_ledger"}),
+                 "payment_accounting_settle_failed": frozenset({"hyperchat_app"}),
+                 "payment_reversal_monitor": frozenset({"hyperchat_paymonitor"}),
+                 "payment_reversal_monitor_failed": frozenset({"hyperchat_paymonitor"}),
+                 "payout_blocks_in_force": frozenset()},  # owner only: the payout build calls it
+        relations={"payment_payout_clearances": {"data": False}, "payment_reversal_monitor_runs": {"data": False},
+                   "payment_evidence_mismatch_resolutions": {"data": False}},
+        table_acls={"payment_payout_clearances": {"hyperchat_readonly": ("SELECT",)},
+                    "payment_reversal_monitor_runs": {"hyperchat_readonly": ("SELECT",)},
+                    "payment_evidence_mismatch_resolutions": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"payment_payout_clearances": frozenset(), "payment_reversal_monitor_runs": frozenset(),
+                        "payment_evidence_mismatch_resolutions": frozenset()},
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
