@@ -12,7 +12,11 @@ hide a payment. Each run:
      account only; never again for that payment id, and none for the payment that paid a donation);
   3. looks up, one order at a time (at most MAX_ORDER_LOOKUPS), the local V2 orders still pending or failed past the
      THRESHOLD that step 1 did not see captured, and alerts the same way when Razorpay lists a captured payment;
-  4. records the run (payment_monitor_heartbeat). A failed run (a Razorpay error, the page cap, a database error) is
+  4. W4 B (migration 0084): runs payment_reversal_monitor, which writes the dispute / refund / hold / backlog /
+     unattributed-evidence / refund-evidence / payout-gate alerts for both providers (once per fact) and records its
+     own run. A failure of it is recorded by payment_reversal_monitor_failed (the payout gate closes, one critical
+     alert per hour), never as a failed capture-monitor run: checkout readiness is unchanged;
+  5. records the run (payment_monitor_heartbeat). A failed run (a Razorpay error, the page cap, a database error) is
      recorded as failed and raises one payment_monitor_failed alert per hour and reason; payment_launch_readiness
      refuses checkout while the last run failed or is older than 15 minutes.
 It never completes, credits or records evidence: its role can do none of that. Recovery is the operator's, through
@@ -47,8 +51,10 @@ PENDING = """SELECT provider_order_id, payment_account FROM public.donations
 
 
 class Monitor:
-    def __init__(self, connection_factory, accounts: PaymentAccounts, client, *, clock=time.time) -> None:
+    def __init__(self, connection_factory, accounts: PaymentAccounts, client, *, clock=time.time,
+                 refund_alert_inr_paise: int = 500_000) -> None:
         self._conn, self.accounts, self.client, self.clock = connection_factory, accounts, client, clock
+        self.refund_alert_inr_paise = refund_alert_inr_paise
 
     async def _alert(self, cur, order_id: str, payment_id: str, account: str) -> bool:
         await cur.execute("SELECT public.payment_monitor_alert(%s, %s, %s)", (order_id, payment_id, account))
@@ -63,11 +69,28 @@ class Monitor:
         except Exception as exc:  # noqa: BLE001 - e.g. the database: recorded below if it can be
             summary["error"] = "monitor_error"
             log.warning("payment monitor run failed", extra={"error": type(exc).__name__})
+        summary["reversal_error"] = await self._reversals(summary)
         async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
             await cur.execute("SELECT public.payment_monitor_heartbeat(%s, %s, %s, %s)",
                               (summary["error"] is None, summary["checked"], summary["alerted"], summary["error"]))
         log.info("payment monitor run", extra=summary)
         return summary
+
+    async def _reversals(self, summary: dict) -> str | None:
+        """W4 B: the reversal alerts, independent of Razorpay (they run even when step 1 failed). Returns the error."""
+        try:
+            async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+                await cur.execute("SELECT public.payment_reversal_monitor(%s)", (self.refund_alert_inr_paise,))
+                summary["reversals"] = (await cur.fetchone())[0]
+            return None
+        except Exception as exc:  # noqa: BLE001 - recorded as the reversal monitor's own failed run
+            log.warning("payment reversal monitor failed", extra={"error": type(exc).__name__})
+        try:
+            async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+                await cur.execute("SELECT public.payment_reversal_monitor_failed('reversal_monitor_error')")
+        except Exception as exc:  # noqa: BLE001 - the gate closes anyway once its last run is 15 minutes old
+            log.warning("payment reversal monitor failure not recorded", extra={"error": type(exc).__name__})
+        return "reversal_monitor_error"
 
     async def _run(self, summary: dict) -> None:
         now = int(self.clock())
@@ -112,10 +135,12 @@ async def run(settings: Settings) -> int:
         return 2
     from app.cli import connection_factory  # the CLI's one-connection factory
     summary = await Monitor(connection_factory(settings), PaymentAccounts.from_settings(settings),
-                            RazorpayClient()).run_once()
+                            RazorpayClient(),
+                            refund_alert_inr_paise=settings.payment_refund_alert_inr_paise).run_once()
     print(f"payment monitor: checked {summary['checked']}, alerted {summary['alerted']}, looked up "
-          f"{summary['looked_up']}, no order {summary['no_order']}, error {summary['error'] or 'none'}")
-    return 0 if summary["error"] is None else 1
+          f"{summary['looked_up']}, no order {summary['no_order']}, error {summary['error'] or 'none'}, reversals "
+          f"{summary['reversal_error'] or 'ok'}")
+    return 0 if summary["error"] is None and summary["reversal_error"] is None else 1
 
 
 def main() -> int:

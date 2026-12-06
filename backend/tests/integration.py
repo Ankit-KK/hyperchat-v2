@@ -449,6 +449,14 @@ def cleanup_synthetic_rows() -> None:
             owner.execute("DO $$ BEGIN IF to_regclass('public.exchange_rate_fetch_failures') IS NOT NULL THEN "
                           "DELETE FROM public.exchange_rate_fetch_failures; END IF; END $$")
             owner.execute("DELETE FROM public.system_alerts WHERE source = 'exchange_rates'")
+            # 0084 (W4 B): the reversal alerts and the payout clearances (append-only; scratch databases only)
+            owner.execute("DELETE FROM public.system_alerts WHERE source = 'payments_reversals'")
+            if owner.execute("SELECT to_regclass('public.payment_payout_clearances') IS NOT NULL").fetchone()[0]:
+                owner.execute("ALTER TABLE public.payment_payout_clearances DISABLE TRIGGER "
+                              "payment_payout_clearances_guard_truncate")
+                owner.execute("TRUNCATE public.payment_payout_clearances")
+                owner.execute("ALTER TABLE public.payment_payout_clearances ENABLE TRIGGER "
+                              "payment_payout_clearances_guard_truncate")
         with fixture_db() as owner:  # creator audits are RESTRICT / append-only for the runtime roles (0020, 0023)
             synthetic_creators = "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)"
             # 0042: automatic activations (RESTRICT on the creator and its status event), and the test operator's

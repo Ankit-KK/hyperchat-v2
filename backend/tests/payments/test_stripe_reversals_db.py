@@ -243,3 +243,74 @@ def test_runtime_roles_cannot_write_stripe_evidence_or_pending_rows(sapp):
                              "LIMIT 1")
         with pytest.raises(psycopg.errors.InsufficientPrivilege), db(role) as conn:
             conn.execute("SELECT public.stripe_integrity_parse('{}'::bytea)")
+
+
+# ── W4 B (migration 0084): Stripe rows through the payout blocks and the reversal monitor ───────────────────────────
+
+def test_w4b_a_stripe_dispute_blocks_its_donation_and_is_alerted_with_its_provider(sapp):
+    did, pi, _ = paid(sapp, "authtest-sr-w4b")
+    d1 = ref("du_")
+    send(sapp, "charge.dispute.created", dispute(pi, d1, "needs_response"))
+    with db("hyperchat_readonly") as conn:
+        assert conn.execute("SELECT reason, amount_at_risk_paise, provider FROM public.payment_payout_blocks "
+                            "WHERE donation_id = %s", (did,)).fetchall() == [("chargeback_open", 10000, "stripe")]
+    send(sapp, "charge.dispute.funds_withdrawn", dispute(pi, d1, "needs_response"))
+    with db("hyperchat_paymonitor") as conn:
+        conn.execute("SELECT public.payment_reversal_monitor(500000)")
+    with fixture_db() as conn:
+        rows = conn.execute("SELECT context ->> 'kind', severity, context ->> 'provider' FROM public.system_alerts "
+                            "WHERE source = 'payments_reversals' AND context ->> 'provider_ref' = %s ORDER BY 1",
+                            (d1,)).fetchall()
+    assert rows == [("payment_dispute_funds_withdrawn", "critical", "stripe"),
+                    ("payment_dispute_opened", "critical", "stripe")]
+    r1 = ref()
+    send(sapp, "refund.updated", refund(pi, r1, "succeeded"))
+    send(sapp, "refund.failed", refund(pi, r1, "failed"))  # Stripe ranks failed above succeeded
+    with db("hyperchat_paymonitor") as conn:
+        conn.execute("SELECT public.payment_reversal_monitor(500000)")
+    with fixture_db() as conn:
+        assert conn.execute("SELECT severity, message FROM public.system_alerts WHERE context ->> 'kind' = "
+                            "'payment_refund_failed' AND context ->> 'key' = %s", (r1,)).fetchall() == [
+            ("error", "refund_failed")]
+
+
+def test_w4b_stripe_evidence_no_donation_holds_for_an_hour_is_alerted_once(sapp):
+    pi = "pi_TESTw4bnone" + secrets.token_hex(4)
+    fresh = ref("du_")
+    assert send(sapp, "charge.dispute.created", dispute(pi, fresh, "needs_response")) == {"status": "integrity_pending"}
+    old = ref("du_")
+    with fixture_db() as conn:  # the same signed row, received two hours ago (append-only: a copy, as the owner)
+        wid = conn.execute(
+            "INSERT INTO public.payment_webhook_events SELECT (jsonb_populate_record(NULL::public.payment_webhook_events, "
+            "to_jsonb(w) || jsonb_build_object('id', gen_random_uuid(), 'event_id', %s::text, 'body_sha256', "
+            "sha256(convert_to(gen_random_uuid()::text, 'UTF8'))))).* "
+            "FROM public.payment_webhook_events w WHERE w.id = (SELECT webhook_event_id FROM "
+            "public.payment_integrity_pending WHERE provider_ref = %s) RETURNING id",
+            (STRIPE_TEST_EVENT_PREFIX + secrets.token_hex(8), fresh)).fetchone()[0]
+        conn.execute(
+            "INSERT INTO public.payment_integrity_pending SELECT (jsonb_populate_record("
+            "NULL::public.payment_integrity_pending, to_jsonb(p) || jsonb_build_object('id', gen_random_uuid(), "
+            "'webhook_event_id', %s::uuid, 'provider_ref', %s::text, 'received_at', now() - interval '2 hours', "
+            "'recorded_at', now() - interval '2 hours'))).* FROM public.payment_integrity_pending p "
+            "WHERE p.provider_ref = %s", (wid, old, fresh))
+    for _ in range(2):
+        with db("hyperchat_paymonitor") as conn:
+            conn.execute("SELECT public.payment_reversal_monitor(500000)")
+    with fixture_db() as conn:
+        rows = conn.execute("SELECT severity, context ->> 'provider_ref' FROM public.system_alerts WHERE "
+                            "context ->> 'kind' = 'payment_evidence_unattributed' AND context ->> 'provider_ref' "
+                            "IN (%s, %s)", (fresh, old)).fetchall()
+    assert rows == [("critical", old)]  # the fresh one is still expected to be adopted by its completion
+
+
+def test_w3_f2_on_postgresql_a_non_inr_stripe_loss_in_its_own_currency_is_accepted_as_a_mode_hold(sapp):
+    """OD-1 (W4 B): the core accepts the evaluator's H-DISPUTE-MODE for a USD Stripe donation's USD loss (the donation's
+    currency is set by the owner as a fixture: the test database has no non-INR exchange rate for a checkout)."""
+    did, pi, _ = paid(sapp, "authtest-sr-f2")
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.donations SET currency = 'USD' WHERE id = %s", (did,))
+    send(sapp, "charge.dispute.closed", dispute(pi, ref("du_"), "lost", currency="usd"))
+    assert reversal(did)[:2] == (0, "H-DISPUTE-MODE")
+    with db("hyperchat_readonly") as conn:
+        assert conn.execute("SELECT reason FROM public.payment_payout_blocks WHERE donation_id = %s",
+                            (did,)).fetchall() == [("accounting_hold",)]  # evaluated: no evaluation_pending

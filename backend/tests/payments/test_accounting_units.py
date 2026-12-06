@@ -416,3 +416,16 @@ def test_f8_every_0032_refusal_clause_is_in_the_0034_core():
     assert "{LOCK_DONATION_V2}" in core
     for message in messages:
         assert reworded.get(message, message) in core + lock, message
+
+
+def test_od1_w3_f2_a_stripe_lost_dispute_in_the_charge_currency_is_a_mode_hold_not_a_currency_hold():
+    """OD-1 (W4 B): Stripe deducts a dispute in the charge currency, so a non-INR Stripe donation's loss in its own
+    currency is held only by the refunds-only rule; a currency mismatch, and Razorpay's D4 rule, stay H-CURRENCY."""
+    pi = "pi_TESTf2" + "a" * 8
+    usd = donation(provider_payment_id=pi, currency="USD")
+    loss = dispute(ref="du_TESTf2", currency="USD", provider_payment_id=pi)
+    for mode in ("hold", "apply"):
+        assert accounting.evaluate_in_mode(usd, [loss], mode) == held("H-DISPUTE-MODE")
+    assert accounting.evaluate_in_mode(usd, [{**loss, "currency": "EUR"}], "apply") == held("H-CURRENCY")
+    assert accounting.evaluate_in_mode(donation(currency="USD"), [dispute(currency="USD")], "apply") == held(
+        "H-CURRENCY")  # Razorpay: D4 unchanged

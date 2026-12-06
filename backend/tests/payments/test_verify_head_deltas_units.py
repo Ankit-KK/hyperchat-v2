@@ -1474,3 +1474,35 @@ def test_the_invoice_scan_head_adds_only_its_role():
     changed = {k for k in snap if snap[k] != before[k]}
     assert changed <= {"roles", "schema_usage"}, changed
     assert found(at(SCAN_HEAD), SCAN_HEAD) == []
+
+
+REVERSALS_B_HEAD = "0084"  # W4 B reversal alerts and the fail-closed payout clearance
+FIXTURE_REVERSALS_B = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REVERSALS_B_HEAD}.json")).read_text(
+    encoding="utf-8"))
+REVERSALS_B_FNS = {"payment_payout_block_rows", "payment_payout_gate", "payment_payout_clearance_issue",
+                   "payment_payout_clearance_check", "payment_accounting_settle_failed", "payment_reversal_monitor",
+                   "payment_reversal_monitor_failed"}
+
+
+def test_the_reversals_b_head_adds_its_definers_and_clearances_and_moves_no_earlier_pin():
+    """Head 0084 (W4 B): seven new definers, the reversal monitor's run record, the append-only clearances (0034's guard), no receive definer or PAY-15
+    pin re-rendered; every other expectation is the invoice scan head's (0077)."""
+    before = snapshot.canonical(after_fields(SCAN_HEAD))
+    snap = snapshot.canonical(after_fields(REVERSALS_B_HEAD))
+    assert list(FIXTURE_REVERSALS_B["heads"]) == [REVERSALS_B_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REVERSALS_B["heads"][REVERSALS_B_HEAD]
+    assert snap == FIXTURE_REVERSALS_B["snapshots"][FIXTURE_REVERSALS_B["heads"][REVERSALS_B_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REVERSALS_B_HEAD) == FIXTURE_REVERSALS_B["behaviours"][
+        FIXTURE_REVERSALS_B["behaviour_heads"][REVERSALS_B_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == REVERSALS_B_FNS
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == REVERSALS_B_FNS
+    assert set(snap["definers"]) - set(before["definers"]) == REVERSALS_B_FNS
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        "payment_payout_clearances.payment_payout_clearances_guard",
+        "payment_payout_clearances.payment_payout_clearances_guard_truncate"}
+    assert snap["runtime_rights"]["payment_payout_clearances"] == []  # readonly SELECT only; the definer writes
+    assert snap["runtime_rights"]["payment_reversal_monitor_runs"] == []
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in REVERSALS_B_FNS} == before[k], k
+    assert snap["roles"] == before["roles"]
+    assert found(at(REVERSALS_B_HEAD), REVERSALS_B_HEAD) == []

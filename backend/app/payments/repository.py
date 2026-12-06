@@ -12,8 +12,10 @@ capture it cannot credit itself). Either all of it commits or none of it does. T
 own write to 'success', so confirm and the status poll only read.
 """
 
+import logging
 from datetime import datetime
 
+import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -21,6 +23,11 @@ from app.audio.repository import AI_RECENT_SQL
 from app.jobs.queue import enqueue
 from app.payments import accounting, rules
 from app.realtime import outbox
+
+log = logging.getLogger("hyperchat.payments")
+# OD-7 (W4 B): a settle error of these classes is the connection's or the server's, not the evidence's: it fails the
+# whole delivery (the provider retries it). Any other failure is the evaluation's and is rolled back to a savepoint.
+_TRANSIENT_CLASSES = ("08", "40", "53", "57", "58")
 
 # V2 provenance (the one rule): created by the checkout API, which always writes payment_account and
 # provider_order_id, and not imported (the ETL writes legacy_source_table and never payment_account; runtime roles
@@ -213,7 +220,7 @@ class PaymentRepository:
             if result["result"] == "completed":
                 await self._completed(cur, donation_id, streamer_id, result)
             elif result.get("integrity") and donation_id is not None:
-                await self._settle_accounting(cur, donation_id)  # evidence: today's in-transaction settle
+                await self._settle_safely(cur, donation_id)  # evidence: today's in-transaction settle
             return result
 
     async def _completed(self, cur, donation_id: str, streamer_id: str, result: dict) -> None:
@@ -231,7 +238,46 @@ class PaymentRepository:
             if auto:  # the donor total was credited by the donations credit writer (0031) in the definer's UPDATE
                 await enqueue(cur, "donation_audio", donation_id, {"donation_id": donation_id})
                 await outbox.emit_totals_changed(cur, streamer_id)
-        await self._settle_accounting(cur, donation_id)  # evidence may have arrived before the capture
+        await self._settle_safely(cur, donation_id)  # evidence may have arrived before the capture
+
+    async def _settle_safely(self, cur, donation_id: str) -> str | None:
+        """OD-7 (W4 B): settle inside a savepoint. An evaluation failure never loses the signed evidence or the
+        completion recorded in the same transaction: it rolls back to the savepoint, writes the critical
+        payment_reversal_failed fact (migration 0084; the donation stays blocked from payout as evaluation_pending)
+        and the delivery commits. python -m app.cli payment-accounting-sweep evaluates it again. A transient error re-raises."""
+        try:
+            async with cur.connection.transaction():
+                return await self._settle_accounting(cur, donation_id)
+        except psycopg.OperationalError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - every non-transient failure of the evaluation is contained here
+            sqlstate = getattr(exc, "sqlstate", None)
+            if isinstance(exc, psycopg.Error) and (sqlstate is None or sqlstate[:2] in _TRANSIENT_CLASSES
+                                                   or sqlstate == "55P03"):
+                raise
+            await cur.execute("SELECT public.payment_accounting_settle_failed(%s, %s) AS alerted",
+                              (donation_id, sqlstate))
+            log.error("accounting settle failed", extra={"donation_id": donation_id, "sqlstate": sqlstate,
+                                                         "error": type(exc).__name__})
+            return "failed"
+
+    async def sweep_accounting(self, limit: int = 100) -> dict:
+        """OD-7 (W4 B): evaluate again every paid V2 donation whose current evidence has no evaluation (the
+        evaluation_pending payout block), one transaction each, lock order L-1. Nothing while accounting is off."""
+        summary = {"pending": 0, "settled": 0, "failed": 0, "inactive": 0}
+        if not self.accounting:
+            return summary
+        async with self._conn() as conn, conn.cursor() as cur:
+            await cur.execute("SELECT DISTINCT donation_id::text FROM public.payment_payout_block_rows() "
+                              "WHERE reason = 'evaluation_pending' ORDER BY 1 LIMIT %s", (limit,))
+            pending = [r[0] for r in await cur.fetchall()]
+        summary["pending"] = len(pending)
+        for donation_id in pending:
+            async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+                await self._lock_accounting_state(cur)  # L-1: the first lock
+                outcome = await self._settle_safely(cur, donation_id)
+            summary["failed" if outcome == "failed" else "inactive" if outcome == "inactive" else "settled"] += 1
+        return summary
 
     @staticmethod
     async def _lock_accounting_state(cur) -> dict:
