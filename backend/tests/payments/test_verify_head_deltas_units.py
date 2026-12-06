@@ -1474,3 +1474,21 @@ def test_the_invoice_scan_head_adds_only_its_role():
     changed = {k for k in snap if snap[k] != before[k]}
     assert changed <= {"roles", "schema_usage"}, changed
     assert found(at(SCAN_HEAD), SCAN_HEAD) == []
+
+
+COUNTRIES_HEAD = "0089"  # Partner Program international agency support
+FIXTURE_COUNTRIES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{COUNTRIES_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_payout_countries_head_moves_no_payment_expectation():
+    """Head 0089 (Partner item 14, fail-closed): new partner tables, triggers and a reader only, none a payment object;
+    its expectations are the invoice scan head's exactly."""
+    snap = snapshot.canonical(after_fields(COUNTRIES_HEAD))
+    assert list(FIXTURE_COUNTRIES["heads"]) == [COUNTRIES_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_COUNTRIES["heads"][COUNTRIES_HEAD]
+    assert snap == FIXTURE_COUNTRIES["snapshots"][FIXTURE_COUNTRIES["heads"][COUNTRIES_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, COUNTRIES_HEAD) == FIXTURE_COUNTRIES["behaviours"][
+        FIXTURE_COUNTRIES["behaviour_heads"][COUNTRIES_HEAD]]
+    assert snap == snapshot.canonical(after_fields(SCAN_HEAD))
+    assert found(at(COUNTRIES_HEAD), COUNTRIES_HEAD) == []

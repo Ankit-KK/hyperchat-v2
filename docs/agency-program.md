@@ -234,3 +234,24 @@ Placeholders for open decisions (each refuses, never guesses):
 | D7 / OD-L3: a reversal after a reservation | a negative balance refuses submission and is listed for review; nothing is invalidated automatically |
 | OD-P7: partial payments (and payment itself) | not built: no `paid` state |
 
+
+## International agencies (migration 0089, fail-closed: no country enabled)
+
+PDP v2.0: global applications and dashboards from launch; agency payouts are enabled **country by country** after
+verification; money is never INR-assumed.
+
+- `agency_currency_precision`: the currencies agency money may use and their minor-unit digits, seeded with the
+  two-decimal currencies V2 already handles (INR, USD, EUR, GBP, AED, AUD, CAD, PHP). A threshold or an invoice in any
+  other currency is refused (`unknown_currency`, 422; a trigger on both tables backs the route). The database owner
+  adds a currency (append-only).
+- `agency_payout_countries`: per country, whether agency payouts are enabled, in which currencies, which verification
+  fields that country requires, and the evidence for the decision (corridor, bank route, KYB, tax counsel). The newest
+  row is in force; **no row means disabled**, and none ships. Owner-only, append-only.
+- `agency_payout_availability(agency)`: shown on the portal dashboard and the admin agency view as
+  `payouts: {available, reason, currencies}`; `country_not_enabled` is the "payments not yet available in your country"
+  state. Evidence and required fields are never returned.
+- An agency in a country without payouts may still submit invoices (coordinator 2026-12-06); they are reviewed, never
+  paid.
+
+Evidence needed before a country row is written (G2 / tax): the per-country corridor and bank route, KYB rules,
+withholding / tax treatment, the invoicing currency and who bears FX, and tax counsel's sign-off.
