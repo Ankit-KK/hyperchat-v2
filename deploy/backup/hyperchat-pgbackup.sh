@@ -3,6 +3,7 @@
 #
 #   HYPERCHAT_BACKUP_ENV=prod (default)  database hyperchat      cluster 17/hyperchat    -> /var/backups/hyperchat
 #   HYPERCHAT_BACKUP_ENV=dev             database hyperchat_dev  cluster 15/restoretest  -> /var/backups/hyperchat-dev
+#                                        (or cluster 17/hyperchat_dev with HYPERCHAT_BACKUP_CLUSTER=17/hyperchat_dev)
 #   HYPERCHAT_BACKUP_ENV=test            disposable test databases only (hc_backuptest_*), never under /var/backups
 #
 # One run writes one backup SET, all or nothing:

@@ -330,7 +330,7 @@ are never edited: record their fingerprints first (`sha256sum /etc/hyperchat/api
 6. **PostgreSQL isolation, production cluster only [APPROVAL]** — `bash deploy/postgres/setup_cluster.sh 17 hyperchat 5432`
    (from a root-only checkout). For `17/hyperchat` it makes the `hyperchat` map of the cluster's `pg_ident.conf`
    exactly `pg_ident.production.conf` (`sync_pg_ident.sh`: missing lines added, the DEV user's lines removed,
-   nothing duplicated); for `15/restoretest` exactly `pg_ident.conf`; any other cluster is refused. Preview the
+   nothing duplicated); for the DEV clusters `15/restoretest` and `17/hyperchat_dev` exactly `pg_ident.conf`; any other cluster is refused. Preview the
    change read-only first:
    `bash deploy/postgres/sync_pg_ident.sh deploy/postgres/pg_ident.production.conf /etc/postgresql/17/hyperchat/pg_ident.conf | diff /etc/postgresql/17/hyperchat/pg_ident.conf -`.
    Each changed file is backed up to `<file>.bak-<timestamp>` and its diff printed; the server must report no
