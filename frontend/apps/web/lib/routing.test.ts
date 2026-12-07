@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
 import { proxy } from "../proxy";
-import { securityHeaders } from "./headers";
+import { mediaOriginOf, securityHeaders } from "./headers";
 import {
   DEFAULT_HOST_MAP,
   normalizeHost,
@@ -112,6 +112,20 @@ describe("headers", () => {
     expect(securityHeaders("public", { ...opts, dev: true })["Content-Security-Policy"]).toContain(
       "'unsafe-eval'",
     );
+  });
+
+  it("lets only the public host play sounds, and only from the media bucket's https origin", () => {
+    const base = "https://acct.r2.cloudflarestorage.com/hyperchat-dev-media";
+    const media = { ...opts, mediaOrigin: mediaOriginOf(base) };
+    expect(securityHeaders("public", media)["Content-Security-Policy"]).toContain(
+      "media-src 'self' https://acct.r2.cloudflarestorage.com;",
+    );
+    for (const zone of ["auth", "dashboard", "overlay"] as const) {
+      expect(securityHeaders(zone, media)["Content-Security-Policy"]).not.toContain("media-src");
+    }
+    expect(securityHeaders("public", opts)["Content-Security-Policy"]).not.toContain("media-src");
+    expect(mediaOriginOf("http://acct.r2.cloudflarestorage.com/b")).toBeNull();
+    expect(mediaOriginOf(undefined)).toBeNull();
   });
 
   it("lets only the public host frame and call Razorpay Checkout", () => {
