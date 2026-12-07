@@ -26,6 +26,8 @@ vi.mock("./donor-api", () => ({
       "hypersounds",
       "soundboard",
       "preview",
+      "uploadGrant",
+      "upload",
     ].map((n) => [n, call(n)]),
   ),
   isStripe: (order: object) => "checkout_url" in order,
@@ -138,6 +140,8 @@ describe("the form", () => {
         amount: "100.50",
         currency: "INR",
         message: "hi",
+        voice_message_url: null,
+        media_url: null,
         hypersound_url: null,
         ai_kind: null,
         ai_prompt: null,
@@ -388,15 +392,16 @@ describe("sounds", () => {
   }
   const body = () => calls.find((c) => c.name === "checkout")!.args[1] as Record<string, unknown>;
 
-  it("offers only the kinds the creator takes, and no picker for a text-only creator", async () => {
+  it("offers only the kinds the creator takes; text and voice always", async () => {
     await open();
-    for (const label of ["Message", "HyperSound", "AI sound effect"]) {
+    for (const label of ["Message", "Voice message", "HyperSound", "AI sound effect"]) {
       expect(screen.getByRole("radio", { name: label })).toBeTruthy();
     }
     expect(screen.queryByRole("radio", { name: "AI music" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Picture" })).toBeNull(); // media uploads are off
     cleanup();
     await open(creator);
-    expect(screen.queryByText("What to send")).toBeNull();
+    expect(screen.getAllByRole("radio").map((r) => r.getAttribute("value"))).toEqual(["text", "voice"]);
   });
 
   it("sells only library sounds, never the creator's own board audio, and sends no message with one", async () => {
@@ -605,5 +610,187 @@ describe("sounds", () => {
       message: null,
       hypersound_url: null,
     });
+  });
+});
+
+describe("uploads", () => {
+  const VOICE_URL = "https://acct.r2.cloudflarestorage.com/media/voice-messages/tsukii_1_a.webm";
+  const MEDIA_URL = "https://acct.r2.cloudflarestorage.com/media/donation-media/tsukii_1_b.png";
+  const upPricing = {
+    ...pricing,
+    min_voice: 50,
+    min_media: 100,
+    voice_duration_tiers: [
+      { min_amount: 50, max_duration_seconds: 15 },
+      { min_amount: 150, max_duration_seconds: 30 },
+    ],
+  } as Pricing;
+  const upCreator = { ...creator, media_upload_enabled: true, media_max_file_size_mb: 1 } as Creator;
+  const recorders: { state: string; mimeType: string }[] = [];
+  const trackStops: number[] = [];
+
+  class FakeRecorder {
+    static isTypeSupported = (type: string) => type === "audio/webm;codecs=opus";
+    state = "inactive";
+    mimeType: string;
+    ondataavailable: ((e: { data: Blob }) => void) | null = null;
+    onstop: (() => void) | null = null;
+    constructor(_stream: unknown, opts: { mimeType: string }) {
+      this.mimeType = opts.mimeType;
+      recorders.push(this);
+    }
+    start() {
+      this.state = "recording";
+    }
+    stop() {
+      this.state = "inactive";
+      this.ondataavailable?.({ data: new Blob(["voice"], { type: "audio/webm" }) });
+      this.onstop?.();
+    }
+  }
+
+  beforeEach(() => {
+    recorders.length = 0;
+    trackStops.length = 0;
+    URL.createObjectURL = () => "blob:local";
+    URL.revokeObjectURL = () => {};
+    vi.stubGlobal("MediaRecorder", FakeRecorder);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => trackStops.push(1) }] }) },
+    });
+    answers.uploadGrant = (_slug, kind) => ok({ grant: `grant-${String(kind)}`, expires_at: "later" }, 201);
+  });
+
+  async function open(who: Creator = upCreator, amount = "200") {
+    render(<DonatePanel creator={who} pricing={upPricing} accent="#000" />);
+    await vi.waitFor(() =>
+      expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ravi" } });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: amount } });
+  }
+  const fileInput = () => document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const png = (bytes = 10) => new File([new Uint8Array(bytes)], "a.png", { type: "image/png" });
+  const body = () => calls.find((c) => c.name === "checkout")!.args[1] as Record<string, unknown>;
+
+  it("uploads the picture with a fresh grant, then sends its URL and no message", async () => {
+    answers.upload = () => ok({ media_url: MEDIA_URL, media_type: "image" }, 201);
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    expect(screen.getByText(/up to 1 MB/)).toBeTruthy();
+    const file = png();
+    fireEvent.change(fileInput(), { target: { files: [file] } });
+    expect(screen.getByRole("img", { name: "Preview of what you will send" })).toBeTruthy();
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+    send();
+    await vi.waitFor(() => expect(names()).toContain("checkout"));
+    expect(names().filter((n) => n.startsWith("upload"))).toEqual(["uploadGrant", "upload"]);
+    expect(calls.find((c) => c.name === "uploadGrant")!.args).toEqual(["tsukii", "media"]);
+    expect(calls.find((c) => c.name === "upload")!.args).toEqual([
+      "tsukii",
+      "media",
+      "grant-media",
+      file,
+      "image/png",
+    ]);
+    expect(body()).toMatchObject({ media_url: MEDIA_URL, voice_message_url: null, message: null });
+  });
+
+  it("refuses a picture of the wrong type or over the creator's limit before any upload", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.change(fileInput(), { target: { files: [png(1024 * 1024 + 1)] } });
+    expect(screen.getByText("The picture is too large. The maximum is 1 MB.")).toBeTruthy();
+    fireEvent.change(fileInput(), {
+      target: { files: [new File(["x"], "a.svg", { type: "image/svg+xml" })] },
+    });
+    expect(screen.getByText("Choose a JPG, PNG, WebP or GIF picture.")).toBeTruthy();
+    send();
+    expect(await screen.findByText("Choose a picture first.")).toBeTruthy();
+    expect(names()).not.toContain("uploadGrant");
+  });
+
+  it("shows the API's refusal of an upload and starts no payment", async () => {
+    answers.upload = () => fail(415, "File content does not match its type");
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.change(fileInput(), { target: { files: [png()] } });
+    send();
+    expect(await screen.findByText(/File content does not match its type/)).toBeTruthy();
+    expect(names()).not.toContain("checkout");
+  });
+
+  it("does not upload the same picture again when a refused checkout is sent again", async () => {
+    let n = 0;
+    answers.upload = () => ok({ media_url: MEDIA_URL, media_type: "image" }, 201);
+    answers.checkout = () => (++n === 1 ? fail(400, "Media requires minimum INR 100") : ok(rzpOrder, 201));
+    answers.status = () => status("pending");
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.change(fileInput(), { target: { files: [png()] } });
+    send();
+    expect(await screen.findByText(/Media requires minimum/)).toBeTruthy();
+    send();
+    await vi.waitFor(() => expect(names().filter((x) => x === "checkout")).toHaveLength(2));
+    expect(names().filter((x) => x === "upload")).toHaveLength(1);
+    expect(names().filter((x) => x === "uploadGrant")).toHaveLength(1);
+  });
+
+  it("records WebM/Opus within the amount's limit, plays it back, then uploads it as audio/webm", async () => {
+    answers.upload = () => ok({ voice_message_url: VOICE_URL }, 201);
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    expect(screen.getByText("Up to 30 seconds for this amount.")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
+    });
+    expect(recorders[0]!.mimeType).toBe("audio/webm;codecs=opus");
+    expect(screen.getByRole("status").textContent).toMatch(/Recording/);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+    });
+    expect(trackStops).toHaveLength(1); // the microphone is released
+    expect(screen.getByLabelText("Your voice message")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Record again" })).toBeTruthy();
+    send();
+    await vi.waitFor(() => expect(names()).toContain("checkout"));
+    const [, kind, grant, blob, type] = calls.find((c) => c.name === "upload")!.args;
+    expect([kind, grant, type]).toEqual(["voice", "grant-voice", "audio/webm;codecs=opus"]);
+    expect((blob as Blob).type).toBe("audio/webm");
+    expect(body()).toMatchObject({ voice_message_url: VOICE_URL, media_url: null, message: null });
+  });
+
+  it("stops the recording by itself at the amount's limit", async () => {
+    await open(upCreator, "60");
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    expect(screen.getByText("Up to 15 seconds for this amount.")).toBeTruthy();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(14_000);
+    });
+    expect(recorders[0]!.state).toBe("recording");
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(recorders[0]!.state).toBe("inactive");
+    expect(screen.getByLabelText("Your voice message")).toBeTruthy();
+  });
+
+  it("asks for a recording before any upload, and says so where recording is not possible", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    send();
+    expect(await screen.findByText("Record a voice message first.")).toBeTruthy();
+    expect(names()).not.toContain("uploadGrant");
+    cleanup();
+    vi.stubGlobal("MediaRecorder", undefined);
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    expect(screen.getByText(/cannot record voice messages/)).toBeTruthy();
   });
 });

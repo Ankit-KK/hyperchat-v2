@@ -5,12 +5,15 @@ import { useEffect, useRef, useState } from "react";
 import { failure, type Outcome } from "../../../components/forms";
 import { imageSrc, type Creator, type Pricing } from "./creator";
 import { donorApi } from "./donor-api";
+import { mediaLimitBytes } from "./uploads";
 
-/** What a donor sends with the payment. Voice messages and pictures come with uploads (phase 2b-2). */
-export type Kind = "text" | "hypersound" | "ai_sfx" | "ai_music";
+/** What a donor sends with the payment. */
+export type Kind = "text" | "voice" | "media" | "hypersound" | "ai_sfx" | "ai_music";
 
 export const KIND_LABELS: Record<Kind, string> = {
   text: "Message",
+  voice: "Voice message",
+  media: "Picture",
   hypersound: "HyperSound",
   ai_sfx: "AI sound effect",
   ai_music: "AI music",
@@ -20,6 +23,8 @@ export const KIND_LABELS: Record<Kind, string> = {
 export function kindsFor(creator: Creator): Kind[] {
   return [
     "text",
+    "voice", // no creator switch: the creator's voice tiers set its length
+    ...(creator.media_upload_enabled && mediaLimitBytes(creator) > 0 ? (["media"] as const) : []),
     ...(creator.hypersound_enabled ? (["hypersound"] as const) : []),
     ...(creator.ai_sfx_enabled ? (["ai_sfx"] as const) : []),
     ...(creator.ai_music_enabled ? (["ai_music"] as const) : []),
@@ -29,6 +34,8 @@ export function kindsFor(creator: Creator): Kind[] {
 export function minimumFor(prices: Pricing, kind: Kind): number {
   return {
     text: prices.min_text,
+    voice: prices.min_voice,
+    media: prices.min_media,
     hypersound: prices.min_hypersound,
     ai_sfx: prices.min_ai_sfx,
     ai_music: prices.min_ai_music,

@@ -14,6 +14,14 @@ import {
 } from "./donor-api";
 import type { Creator, Pricing } from "./creator";
 import { KIND_LABELS, kindsFor, minimumFor, SoundPicker, type Kind } from "./attachments";
+import {
+  ImagePicker,
+  mediaLimitBytes,
+  uploadAttachment,
+  VOICE_TYPE,
+  voiceMaxSeconds,
+  VoiceRecorder,
+} from "./uploads";
 import "./razorpay-checkout.css";
 
 /** The currencies the API takes (backend/app/public/pricing.py); anything else is a 400 there. */
@@ -98,6 +106,11 @@ function DonateForm({
   const kinds = kindsFor(creator);
   const [kind, setKind] = useState<Kind>("text");
   const [sound, setSound] = useState("");
+  const [recording, setRecording] = useState<Blob | null>(null);
+  const [picture, setPicture] = useState<File | null>(null);
+  // The last file uploaded and its URL (valid 23 h): a refused checkout tried again does not upload it again.
+  const uploaded = useRef<{ file: Blob; url: string } | null>(null);
+  const [stage, setStage] = useState<"upload" | "pay">("pay");
   const [currency, setCurrency] = useState<string>("INR");
   const [fetched, setFetched] = useState<{ currency: string; data: Pricing | null } | null>(null);
   const own = currency === (pricing?.currency ?? "INR") && pricing;
@@ -123,6 +136,8 @@ function DonateForm({
   }, [creator.slug, currency, own]);
 
   const limit = messageLimit(prices?.message_char_tiers, Number(amount) || 0);
+  const voiceMax =
+    kind === "voice" && prices ? voiceMaxSeconds(prices.voice_duration_tiers, Number(amount) || 0) : null;
   const stripeMinimum = chosen === "stripe" ? options?.stripe_minimums[currency] : undefined;
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -137,12 +152,35 @@ function DonateForm({
       const name = text(form, "name").trim();
       const message = text(form, "message").trim();
       if (kind === "hypersound" && !sound) return setOutcome({ tone: "error", text: "Choose a sound." });
+      const file = kind === "voice" ? recording : kind === "media" ? picture : null;
+      if (kind === "voice" && !file)
+        return setOutcome({ tone: "error", text: "Record a voice message first." });
+      if (kind === "media" && !file) return setOutcome({ tone: "error", text: "Choose a picture first." });
+      let fileUrl: string | null = null;
+      if (file) {
+        if (uploaded.current?.file === file) fileUrl = uploaded.current.url;
+        else {
+          setStage("upload");
+          const up = await uploadAttachment(
+            creator.slug,
+            kind as "voice" | "media",
+            file,
+            kind === "voice" ? VOICE_TYPE : file.type,
+          );
+          setStage("pay");
+          if (!up.ok) return setOutcome(up.outcome);
+          uploaded.current = { file, url: up.url };
+          fileUrl = up.url;
+        }
+      }
       // One attachment per donation, and a message only with a text one: the API refuses anything else.
       const result = await donorApi.checkout(creator.slug, {
         name,
         amount: text(form, "amount").trim(), // a decimal string: the API takes at most 2 decimals, exactly
         currency,
         message: kind === "text" ? message || null : null,
+        voice_message_url: kind === "voice" ? fileUrl : null,
+        media_url: kind === "media" ? fileUrl : null,
         hypersound_url: kind === "hypersound" ? sound : null,
         ai_kind: kind === "ai_sfx" ? "sfx" : kind === "ai_music" ? "music" : null,
         ai_prompt: kind === "ai_sfx" || kind === "ai_music" ? text(form, "prompt").trim() : null,
@@ -240,6 +278,15 @@ function DonateForm({
           </p>
         </div>
       )}
+      {kind === "voice" &&
+        (voiceMax === null ? (
+          <p className="text-sm text-muted-foreground">Loading the voice limits…</p>
+        ) : (
+          <VoiceRecorder maxSeconds={voiceMax} value={recording} onChange={setRecording} />
+        ))}
+      {kind === "media" && (
+        <ImagePicker limitBytes={mediaLimitBytes(creator)} value={picture} onChange={setPicture} />
+      )}
       {kind === "hypersound" && <SoundPicker creator={creator} value={sound} onChange={setSound} />}
       {(kind === "ai_sfx" || kind === "ai_music") && (
         <div className="space-y-1">
@@ -288,7 +335,7 @@ function DonateForm({
         aria-busy={pending}
         className="w-full sm:w-auto"
       >
-        {pending ? "Starting payment…" : "Send"}
+        {pending ? (stage === "upload" ? "Uploading…" : "Starting payment…") : "Send"}
       </Button>
     </form>
   );

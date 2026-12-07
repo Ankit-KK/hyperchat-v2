@@ -170,7 +170,7 @@ a client without JavaScript gets a blank 500 page.
 ### Sending a message (donor checkout)
 
 `[slug]/donate-panel.tsx` is the donor flow on the creator page; the visible copy says "message", never "donate".
-It covers text messages, HyperSounds and AI sounds (effects and music), paid with Razorpay or Stripe. Voice messages and pictures, which need uploads, come in a later PR.
+It covers text messages, voice messages, pictures, HyperSounds and AI sounds (effects and music), paid with Razorpay or Stripe.
 
 - Every donor call goes through `[slug]/donor-api.ts` without credentials. The API checks the `Origin` of
   checkout, attempts and confirm, so the public host's origin must be in the API's donor origin list.
@@ -187,6 +187,8 @@ It covers text messages, HyperSounds and AI sounds (effects and music), paid wit
 - "What to send" lists only what the creator has switched on (`hypersound_enabled`, `ai_sfx_enabled`, `ai_music_enabled`); the minimum shown is that kind's. One attachment per message, and only a text one carries a message, as the API requires.
 - HyperSounds come from the platform library (`GET /public/hypersounds`). With the creator's board on, only the library sounds the board shows, in its order and names (the API's `sellable` rule). A creator's own board audio is never offered. A preview asks `POST /streamers/{slug}/sounds/play` for a one-minute signed URL on click, and only then; the public CSP's `media-src` allows the media bucket's origin, taken from `HYPERCHAT_MEDIA_BASE_URL` at runtime (unset: no previews).
 - An AI sound takes a prompt of up to 500 characters; the API makes it after payment.
+- Voice messages are recorded in the browser as WebM/Opus (`MediaRecorder`; the only type the API takes), stopped at the amount's voice tier (the highest tier reached, else the lowest, as `rules.voice_max_seconds`). The donor hears it back before sending (a local `blob:` URL, so the public CSP's `media-src` also allows `blob:`). A browser that cannot record WebM/Opus (Safari) is told so. Pictures: JPG, PNG, WebP or GIF, up to the creator's limit capped at 10 MB, checked here and again by the API.
+- A file leaves the browser only when the form is sent: a fresh single-use grant (`POST .../upload-grant`), then the file as the raw body with its own Content-Type and the grant in `x-upload-grant` (never in a URL), then the checkout with the returned URL. A refused checkout sent again reuses that URL instead of uploading again. Uploads go to the API, so `connect-src` is unchanged.
 - The public host's CSP adds Razorpay Checkout: `frame-src https://api.razorpay.com https://checkout.razorpay.com`
   and `connect-src https://api.razorpay.com https://lumberjack.razorpay.com`. `checkout.js` loads under
   `'strict-dynamic'`. Razorpay publishes no host list. Checked 2026-12-06 under `next start`: Checkout loaded and
@@ -284,7 +286,7 @@ licensed replacement is a change to the `src` line in `font-config.css`.
 | 4 Creator pages           | discovery, a sitemap with creator pages, legacy OBS URL redirects (the `/{slug}` page, metadata and Open Graph image exist)                 |
 | 5 Onboarding              | invite acceptance, onboarding checklist, KYC, profile and background uploads with crop                                                      |
 | 6 Dashboard               | donations, moderation, settings and pricing, soundboard, OBS tokens, live updates                                                           |
-| 7 Donations and OBS       | voice and picture messages, alerts and goal overlays (text, HyperSound and AI messages with Razorpay and Stripe exist)                      |
+| 7 Donations and OBS       | alerts and goal overlays (every donor message kind, with Razorpay and Stripe, exists)                                                       |
 | 8 Administration          | the admin app's sign-in, passkey step-up and every admin screen                                                                             |
 | 9 Testing and security    | Playwright in CI against DEV, axe, Lighthouse budgets, CSP tightening                                                                       |
 | 10 Production preparation | the production rollout proposal for owner approval                                                                                          |

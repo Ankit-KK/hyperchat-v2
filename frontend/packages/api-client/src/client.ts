@@ -51,6 +51,10 @@ export type RequestOptions = {
   signal?: AbortSignal;
   init?: RequestInit;
   credentials?: RequestCredentials;
+  /** A raw request body with its own Content-Type (donor uploads), sent instead of a JSON body. */
+  raw?: { body: Blob; type: string };
+  /** This request's timeout, for a large upload; the client's default otherwise. */
+  timeoutMs?: number;
 };
 
 const WRITES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -77,10 +81,12 @@ export function createApiClient({
     const headers = new Headers(init?.headers);
     new Headers(opts.init?.headers).forEach((value, key) => headers.set(key, value));
     headers.set("accept", "application/json");
-    if (body !== undefined) headers.set("content-type", "application/json");
+    if (opts.raw) headers.set("content-type", opts.raw.type);
+    else if (body !== undefined) headers.set("content-type", "application/json");
     if (WRITES.has(method) && csrfToken) headers.set("x-csrf-token", csrfToken);
 
-    const timeout = AbortSignal.timeout(timeoutMs);
+    const ms = opts.timeoutMs ?? timeoutMs;
+    const timeout = AbortSignal.timeout(ms);
     const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
     let response: Response;
     try {
@@ -89,18 +95,18 @@ export function createApiClient({
         ...opts.init,
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: opts.raw ? opts.raw.body : body === undefined ? undefined : JSON.stringify(body),
         credentials: opts.credentials ?? "include",
         signal,
       });
     } catch (cause) {
-      if (timeout.aborted) return fail({ kind: "timeout", error: `No answer within ${timeoutMs} ms` });
+      if (timeout.aborted) return fail({ kind: "timeout", error: `No answer within ${ms} ms` });
       if (opts.signal?.aborted) throw cause; // the caller cancelled: not an API outcome
       return fail({ kind: "network", error: "The API could not be reached" });
     }
 
     const parsed: unknown = await response.json().catch(() => undefined);
-    if (timeout.aborted) return fail({ kind: "timeout", error: `No answer within ${timeoutMs} ms` });
+    if (timeout.aborted) return fail({ kind: "timeout", error: `No answer within ${ms} ms` });
     if (response.ok) {
       if (parsed === undefined && response.status !== 204) {
         // A success page that is not JSON (a proxy page, a cut-off body, a CSV route): never hand back no data.
