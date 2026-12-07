@@ -433,6 +433,46 @@ describe("sounds", () => {
     });
   });
 
+  it("shows the board's error instead of guessing the list when the board is on but cannot be read", async () => {
+    answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+    answers.soundboard = () => fail(503, "Service unavailable");
+    await open({ ...soundCreator, soundboard_enabled: true } as Creator);
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    expect(await screen.findByText(/Service unavailable/)).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "boom" })).toBeNull();
+  });
+
+  it("lists the library when the board answers 404 (off)", async () => {
+    answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+    answers.soundboard = () => fail(404, "Soundboard not enabled");
+    await open({ ...soundCreator, soundboard_enabled: true } as Creator);
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    expect(await screen.findByRole("radio", { name: "boom" })).toBeTruthy();
+  });
+
+  it("says so when a preview cannot be played", async () => {
+    vi.stubGlobal(
+      "Audio",
+      class {
+        src = "";
+        pause() {}
+        play() {
+          return Promise.reject(new Error("blocked"));
+        }
+      },
+    );
+    answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+    answers.preview = () => ok({ url: "https://signed.example/boom?sig=1", expires_in: 60 });
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    const play = await screen.findByRole("button", { name: "Play boom" });
+    await act(async () => {
+      fireEvent.click(play);
+    });
+    expect(await screen.findByText("The preview could not be played. Please try again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Play boom" })).toBeTruthy();
+  });
+
   it("asks for a sound before any checkout", async () => {
     answers.hypersounds = () => ok({ sounds: [lib("boom")] });
     await open();

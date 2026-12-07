@@ -82,7 +82,10 @@ export function SoundPicker({
     ]).then(([library, board]) => {
       if (!live) return;
       if (!library.ok) return setProblem(failure(library));
-      // A board the API cannot show (404 when it is off, or an error): the library alone, as the API then sells it.
+      // Only a 404 means no usable board (the API then sells the whole library). Any other failure: the API still
+      // sells only the board's sounds, so the list is not guessed.
+      const noBoard = !board || (!board.ok && board.error.kind === "http" && board.error.status === 404);
+      if (board && !board.ok && !noBoard) return setProblem(failure(board));
       setSounds(buyableSounds(library.data.sounds, board?.ok ? board.data.sounds : null));
     });
     return () => {
@@ -99,9 +102,14 @@ export function SoundPicker({
     if (!result.ok) return setProblem(failure(result));
     const player = (audio.current ??= new Audio());
     player.src = result.data.url; // signed for a minute: never stored, asked again for the next preview
+    const stopped = () => {
+      setPlaying(null);
+      setProblem({ tone: "error", text: "The preview could not be played. Please try again." });
+    };
     player.onended = () => setPlaying(null);
+    player.onerror = stopped;
     setPlaying(sound.audio_url);
-    void player.play().catch(() => setPlaying(null));
+    void player.play().catch(stopped);
   }
 
   if (problem && !sounds) return <Alert tone={problem.tone}>{problem.text}</Alert>;
@@ -138,7 +146,6 @@ export function SoundPicker({
               type="button"
               variant="secondary"
               size="sm"
-              aria-pressed={playing === sound.audio_url}
               aria-label={`${playing === sound.audio_url ? "Stop" : "Play"} ${sound.display_name}`}
               onClick={() => void preview(sound)}
             >
