@@ -228,6 +228,12 @@ def test_dev_site_unchanged_in_meaning():
     assert _proxy_targets(dev) == {"http://unix:/run/hyperchat-api.sock:"}
 
 
+def test_dev_site_enables_http2_in_a_form_nginx_1_24_accepts():
+    # DEV's own host runs Ubuntu 24.04's nginx 1.24, which has no "http2" directive; production keeps "http2 on;"
+    dev = [line.split("#", 1)[0].strip() for line in read("nginx/api.quicktestspace.site.conf").splitlines()]
+    assert "listen 443 ssl http2;" in dev and "http2 on;" not in dev
+
+
 # ── PostgreSQL ident maps ───────────────────────────────────────────────────────
 
 def _map(rel: str) -> set[tuple[str, ...]]:

@@ -83,6 +83,35 @@ def test_running_the_tools_as_another_user_without_root_is_refused_before_anythi
     assert not (tmp / "backups").exists() or not any((tmp / "backups").iterdir())
 
 
+DEV_PROFILE = {"HYPERCHAT_BACKUP_ENV": "dev", "HYPERCHAT_BACKUP_DB": "hyperchat_dev", "HYPERCHAT_BACKUP_PORT": "5433",
+               "HYPERCHAT_BACKUP_DIR": "/var/backups/hyperchat-dev",
+               "HYPERCHAT_BACKUP_WITNESS": "/var/lib/hyperchat-kyc/dev.witness"}
+
+
+@pytest.mark.parametrize("cluster", ["15/restoretest", "17/hyperchat_dev"])
+def test_dev_accepts_exactly_its_two_clusters_on_its_one_port(box, cluster):
+    """Oracle/PG17: DEV's own host is 17/hyperchat_dev on the same port; the guard passes and the next fixed check
+    (owner, host, run-as outside test) is what stops this test run, never the environment guard."""
+    tmp, bin_dir = box
+    r = run_script(env_for(tmp, bin_dir, **DEV_PROFILE, HYPERCHAT_BACKUP_CLUSTER=cluster))
+    assert r.returncode == 2 and "dev backs up" not in r.stderr and "fixed outside test" in r.stderr, r.stderr
+
+
+@pytest.mark.parametrize("cluster,port", [("17/hyperchat", "5433"), ("17/hyperchat", "5432"), ("17/hyperchat_dev", "5432"),
+                                          ("15/restoretest", "5432"), ("18/hyperchat_dev", "5433"),
+                                          ("15/hyperchat_dev", "5433"), ("17/restoretest", "5433")])
+def test_dev_refuses_production_and_any_third_cluster_or_port(box, cluster, port):
+    tmp, bin_dir = box
+    r = run_script(env_for(tmp, bin_dir, **{**DEV_PROFILE, "HYPERCHAT_BACKUP_PORT": port}, HYPERCHAT_BACKUP_CLUSTER=cluster))
+    assert r.returncode == 2 and "dev backs up hyperchat_dev" in r.stderr, r.stderr
+
+
+def test_without_a_cluster_setting_dev_keeps_the_shared_vps_cluster():
+    text = SCRIPT.read_text()  # absent HYPERCHAT_BACKUP_CLUSTER = today's DEV cluster, unchanged
+    assert re.search(r"dev\) +P_DB=hyperchat_dev; P_PORT=5433; P_CLUSTER=15/restoretest;", text)
+    assert 'CLUSTER="${HYPERCHAT_BACKUP_CLUSTER:-$P_CLUSTER}"' in text
+
+
 def test_outside_test_the_owner_host_and_run_as_are_fixed(box):
     tmp, bin_dir = box
     r = run_script(env_for(tmp, bin_dir, HYPERCHAT_BACKUP_ENV="prod", HYPERCHAT_BACKUP_DB="hyperchat",
