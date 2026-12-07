@@ -19,6 +19,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.core.proxy import cloudflare_country
+
 API_BASE = "https://api.stripe.com/v1"
 TIMEOUT_SECONDS = 10.0
 ACCOUNT = "stripe"  # donations.payment_account of every Stripe donation (migration 0058's provider-aware CHECK)
@@ -28,6 +30,8 @@ TOLERANCE_SECONDS = 300  # migration 0058's signature tolerance (Stripe's librar
 TWO_DECIMAL = frozenset({"INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "PHP"})
 # Id formats from Stripe's examples (UNCONFIRMED as rules): a prefix and a generous charset, as migration 0058 checks
 SESSION_ID = re.compile(r"^cs_[A-Za-z0-9_]{1,250}\Z")
+PAYMENT_INTENT = re.compile(r"^pi_[A-Za-z0-9_]{1,250}\Z")
+_STATUS = re.compile(r"^[a-z_]{1,40}\Z")
 _KEY = re.compile(r"^(sk|rk)_(test|live)_[A-Za-z0-9]{8,250}\Z")
 
 
@@ -68,13 +72,27 @@ def gateways(country: str | None, preferred: str | None = None) -> tuple[str, ..
 
 class StaticCountry:
     """The country resolver until a geo-IP vendor is chosen: a fixed, server-configured country (never the request's).
-    None (the default) means unknown, so Stripe is never offered. Startup refuses a fixed country in production."""
+    None (the default) means unknown, so Stripe is never offered. Startup refuses a fixed country in production.
+    `source` is what the routing record (migration 0076, donation_intents.country_source) stores for its answers."""
+
+    source = "static"
 
     def __init__(self, country: str | None = None) -> None:
         self.value = country
 
     async def country(self, client_ip: str | None) -> str | None:
         return self.value
+
+
+class CloudflareCountry:
+    """Register P-3 (W2): Cloudflare's CF-IPCountry, used only when HYPERCHAT_CLOUDFLARE_TRUST_ENABLED is on. The
+    header is vetted once, in app.core.proxy.UnixSocketProxyHeaders: trusted only when nginx's hop is a Cloudflare
+    edge; XX, T1, malformed or missing means None (unknown: Razorpay only)."""
+
+    source = "cloudflare"  # migration 0076 (W1): donation_intents.country_source
+
+    async def country(self, client_ip: str | None) -> str | None:
+        return cloudflare_country()
 
 
 class StripeClient:
@@ -89,19 +107,39 @@ class StripeClient:
                              success_url: str, cancel_url: str) -> Session:
         """POST /checkout/sessions: a hosted, card-only, one-line payment session bound to our order id
         (client_reference_id, which the webhook definer checks). Never retried; the returned session must be exactly
-        the one requested."""
+        the one requested.
+
+        Adaptive Pricing is off per session: the donor pays in the donation's own currency, never a Stripe-converted
+        one (W3 F-1/F-8: INR presentment with a conversion fee changed the disputed amount). Link is hidden: with it,
+        a card-only session still offered Link-funded Bank and Klarna (W3 F-7). Card wallets (Apple Pay, Google Pay)
+        are part of `card` and stay."""
         form = {
             "mode": "payment", "client_reference_id": order_id, "payment_method_types[0]": "card",
+            "adaptive_pricing[enabled]": "false", "wallet_options[link][display]": "never",
             "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": currency.lower(),
             "line_items[0][price_data][unit_amount]": str(amount),
             "line_items[0][price_data][product_data][name]": description,
             "metadata[order_id]": order_id, "success_url": success_url, "cancel_url": cancel_url,
         }
+        data = await self._call("POST", "/checkout/sessions", form, {"Idempotency-Key": f"hyperchat-{order_id}"})
+        status = 200
+        sid, url, total, cur = data.get("id"), data.get("url"), data.get("amount_total"), data.get("currency")
+        ap = data.get("adaptive_pricing")
+        adaptive = ap.get("enabled", True) if isinstance(ap, dict) else ap  # absent is fine; present must say off
+        if (not isinstance(sid, str) or not SESSION_ID.match(sid) or not isinstance(url, str)
+                or not url.startswith("https://") or type(total) is not int or total != amount
+                or cur != currency.lower() or data.get("client_reference_id") != order_id
+                or adaptive not in (None, False)):  # Stripe ignored the switch: never a converted presentment
+            raise StripeError("bad_response", status)
+        return Session(sid, url, total, currency)
+
+    async def _call(self, method: str, path: str, form: dict | None = None, headers: dict | None = None) -> dict:
+        """One request, never retried; the JSON object answered, or StripeError (the reasons in the module doc)."""
         try:
             async with httpx.AsyncClient(base_url=self._base_url, transport=self._transport, timeout=self._timeout,
                                          follow_redirects=False) as client:
-                response = await client.post("/checkout/sessions", data=form, headers={
-                    "Authorization": f"Bearer {self._key}", "Idempotency-Key": f"hyperchat-{order_id}"})
+                response = await client.request(method, path, data=form, headers={
+                    "Authorization": f"Bearer {self._key}", **(headers or {})})
         except httpx.HTTPError:
             raise StripeError("network") from None
         status = response.status_code
@@ -119,9 +157,49 @@ class StripeClient:
             raise StripeError("bad_response", status) from None
         if not isinstance(data, dict):
             raise StripeError("bad_response", status)
-        sid, url, total, cur = data.get("id"), data.get("url"), data.get("amount_total"), data.get("currency")
-        if (not isinstance(sid, str) or not SESSION_ID.match(sid) or not isinstance(url, str)
-                or not url.startswith("https://") or type(total) is not int or total != amount
-                or cur != currency.lower() or data.get("client_reference_id") != order_id):
-            raise StripeError("bad_response", status)
-        return Session(sid, url, total, currency)
+        return data
+
+    # ── W1 / migration 0076: the provider-level finality check (P-1 amended), with the read-only key (OD-S2) ──
+    async def session_state(self, session_id: str) -> SessionState:
+        """GET /checkout/sessions/{id}: the session's own status, payment status and PaymentIntent, as Stripe says."""
+        data = await self._call("GET", f"/checkout/sessions/{_safe(SESSION_ID, session_id)}")
+        return _session_state(data, session_id)
+
+    async def expire_session(self, session_id: str) -> None:
+        """POST /checkout/sessions/{id}/expire (checkout key): an open session can no longer be completed. Stripe
+        refuses it for a session that is not open (400, 'rejected'); the caller reads the state back either way."""
+        await self._call("POST", f"/checkout/sessions/{_safe(SESSION_ID, session_id)}/expire")
+
+    async def payment_intent_status(self, payment_intent: str) -> str:
+        """GET /payment_intents/{id}: its status ('canceled' is terminal: it can never be confirmed again)."""
+        data = await self._call("GET", f"/payment_intents/{_safe(PAYMENT_INTENT, payment_intent)}")
+        status = data.get("status")
+        if data.get("id") != payment_intent or not isinstance(status, str) or not _STATUS.match(status):
+            raise StripeError("bad_response", 200)
+        return status
+
+
+@dataclass(frozen=True)
+class SessionState:
+    id: str
+    status: str  # open | complete | expired
+    payment_status: str  # paid | unpaid | no_payment_required
+    payment_intent: str | None
+
+
+def _safe(pattern: re.Pattern, value: str) -> str:
+    """An id put in a URL path only when it matches its format (never a path of the caller's choosing)."""
+    if not isinstance(value, str) or not pattern.match(value):
+        raise StripeError("bad_response")
+    return value
+
+
+def _session_state(data: dict, session_id: str) -> SessionState:
+    status, paid, pi = data.get("status"), data.get("payment_status"), data.get("payment_intent")
+    if isinstance(pi, dict):  # expanded
+        pi = pi.get("id")
+    if (data.get("id") != session_id or not isinstance(status, str) or not _STATUS.match(status)
+            or not isinstance(paid, str) or not _STATUS.match(paid)
+            or not (pi is None or (isinstance(pi, str) and PAYMENT_INTENT.match(pi)))):
+        raise StripeError("bad_response", 200)
+    return SessionState(session_id, status, paid, pi)

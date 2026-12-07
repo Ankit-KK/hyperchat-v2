@@ -14,6 +14,7 @@ import json
 import secrets
 import time
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import psycopg
 import pytest
@@ -21,14 +22,16 @@ import pytest
 from app.cli import connection_factory
 from app.core.config import Settings
 from app.payments.service import GATEWAY_UNAVAILABLE
-from app.payments.stripe import Session, StaticCountry
+from app.payments.stripe import CloudflareCountry, Session, StaticCountry
 from app.soundboard.library import HypersoundLibrary
 from app.storage.memory import InMemoryObjectStore, StoredObject
 from tests.integration import (
     ORIGIN,
     DOMAIN,
+    FRONT,
     STRIPE_TEST_EVENT_PREFIX,
     accept_soundboard_terms,
+    assert_test_redirect,
     db,
     fixture_db,
     make_donation,
@@ -56,6 +59,8 @@ class FakeStripe:
         self.sessions: list[dict] = []
 
     async def create_session(self, *, order_id, amount, currency, description, success_url, cancel_url):
+        assert_test_redirect(success_url)  # every Stripe session any DB test creates (W3 F-6)
+        assert_test_redirect(cancel_url)
         sid = "cs_test_" + secrets.token_hex(12)
         self.sessions.append({"id": sid, "order_id": order_id, "amount": amount, "currency": currency,
                               "success_url": success_url, "cancel_url": cancel_url})
@@ -77,6 +82,9 @@ def stripe(app):
     """The real app with a fake Stripe, a trusted country outside India, and one provisioned TEST-ONLY secret."""
     fake = FakeStripe()
     app.app_state.payments.stripe, app.app_state.payments.countries = fake, StaticCountry("US")
+    # test-only: INR keeps these webhook and reversal tests on the fixtures they had before migration 0076; Settings
+    # refuses INR in HYPERCHAT_STRIPE_CURRENCY_MINIMUMS (OD-F1), so a deployment can never configure this
+    app.app_state.payments.stripe_minimums = {"INR": Decimal("1"), "USD": Decimal("1")}
     app.fake_stripe, app.secret = fake, new_secret()
     provision(app.secret)
     yield app
@@ -159,6 +167,8 @@ def test_stripe_checkout_writes_a_pending_stripe_donation_bound_through_order_lo
     made = stripe.fake_stripe.sessions[-1]
     assert (made["order_id"], made["amount"], made["currency"]) == (out["order_id"], 10000, "INR")
     assert out["status_token"] not in made["success_url"] + made["cancel_url"]
+    for url in (made["success_url"], made["cancel_url"]):  # W3 F-6: the app under test redirects to the test frontend
+        assert url.startswith(f"{FRONT}/authtest-st-co?order_id={out['order_id']}&payment=")
 
 
 @pytest.mark.parametrize("country", ["IN", None])
@@ -167,6 +177,20 @@ def test_stripe_checkout_from_india_or_an_unknown_country_is_refused_before_anyt
     stripe.app_state.payments.countries = StaticCountry(country)
     r = stripe.post(f"{P}/authtest-st-route/donations", json={"name": "Ravi", "amount": 100, "gateway": "stripe"},
                     headers={**ORIGIN, "cf-ipcountry": "US", "x-country": "US"})  # request values are never read
+    assert (r.status_code, r.json()) == (403, {"error": GATEWAY_UNAVAILABLE})
+    assert stripe.fake_stripe.sessions == []
+    with db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s", (sid,)).fetchone() == (0,)
+
+
+def test_a_spoofed_cloudflare_country_never_opens_stripe(stripe):
+    """Register P-3 (W2): with the Cloudflare provider wired, a client's own CF-IPCountry still counts for nothing
+    (the test client is not nginx's socket, and the trust gate is off)."""
+    sid = make_streamer("authtest-st-cf")
+    stripe.app_state.payments.countries = CloudflareCountry()
+    r = stripe.post(f"{P}/authtest-st-cf/donations", json={"name": "Ravi", "amount": 100, "gateway": "stripe"},
+                    headers={**ORIGIN, "cf-ipcountry": "US", "cf-connecting-ip": "203.0.113.9",
+                             "x-forwarded-for": "162.158.1.2"})
     assert (r.status_code, r.json()) == (403, {"error": GATEWAY_UNAVAILABLE})
     assert stripe.fake_stripe.sessions == []
     with db() as conn:
@@ -430,13 +454,21 @@ def test_stripe_sells_a_custom_sound_and_refuses_one_removed_while_the_session_i
         return await make_session(**kw)
 
     stripe.fake_stripe.create_session = remove_then_session
+    expired: list = []
+
+    async def expire_session(session_id):
+        expired.append(session_id)
+
+    stripe.fake_stripe.expire_session = expire_session
     r = stripe.post(f"{P}/{slug}/donations", headers=ORIGIN,
                     json={"name": "Ravi", "amount": 100, "gateway": "stripe", "hypersound_url": url})
     assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
     with db() as conn:
         assert conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s", (sid,)).fetchone() == (1,)
-    # the orphaned session: its id never reached the donor; a signed completion for it anyway is recorded and alerted
+    # the orphaned session: expired at once (#271), its id never reached the donor; a completion that still arrives
+    # is recorded and alerted
     session, intent = stripe.fake_stripe.sessions[-1], "pi_" + "TEST" + secrets.token_hex(8)
+    assert expired == [session["id"]]
     raw = event(session["id"], session["order_id"], intent=intent)
     r = post(stripe, raw, header(stripe.secret, raw))
     assert (r.status_code, r.json()) == (200, {"status": "unknown_order"})

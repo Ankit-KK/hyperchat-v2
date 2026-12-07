@@ -38,7 +38,7 @@ from app.payments.accounts import AccountHealth, PaymentAccounts
 from app.payments.razorpay import RazorpayClient
 from app.payments.repository import PaymentRepository
 from app.payments.service import PaymentService
-from app.payments.stripe import StaticCountry, StripeClient
+from app.payments.stripe import CloudflareCountry, StaticCountry, StripeClient
 from app.payments.switch import PreconditionError, require_hardening
 from app.bots.clients import TelegramClient
 from app.bots.discord import DiscordBot
@@ -54,6 +54,7 @@ from app.routers import (
     admin,
     agency,
     agency_invitations,
+    agency_invoices,
     agency_portal,
     admin_reads,
     auth,
@@ -85,7 +86,7 @@ from app.stepup.service import MfaService
 from app.soundboard.repository import SoundboardRepository
 from app.soundboard.service import SoundboardService
 from app.soundboard.playback import PlaybackRepository, PlaybackService
-from app.storage.r2 import build_object_store
+from app.storage.r2 import build_invoice_store, build_object_store
 from app.uploads.service import PublicCreators, UploadLimits, UploadService
 
 log = logging.getLogger("hyperchat.api")
@@ -107,6 +108,7 @@ async def lifespan(app: FastAPI):
             raise PreconditionError("Refusing to start: HYPERCHAT_PAYMENT_ACCOUNTING_ENABLED is true without a database")
         await require_hardening(app.state.db.connection)
     store = build_object_store(settings)  # None until every R2 variable is set and valid
+    app.state.invoice_store = build_invoice_store(settings)  # the private agency invoice store (0074) or None: 503
     app.state.hypersounds = HypersoundLibrary(store)
     payment_accounts = PaymentAccounts.from_settings(settings)
     if app.state.db.enabled:
@@ -168,7 +170,15 @@ async def lifespan(app: FastAPI):
             # migration 0058: Stripe Checkout (off without a key) and the trusted-country stub (unset: unknown)
             stripe=StripeClient(settings.stripe_secret_key.get_secret_value())
             if settings.stripe_secret_key and settings.stripe_secret_key.get_secret_value() else None,
-            countries=StaticCountry(settings.payment_static_country), frontend_url=settings.frontend_url)
+            # register P-3 (W2): Cloudflare's country only behind its trust gate (off by default)
+            countries=CloudflareCountry() if settings.cloudflare_trust_enabled
+            else StaticCountry(settings.payment_static_country), frontend_url=settings.frontend_url,
+            # migration 0076 (W1): the read-only rk_ key for attempt finality (OD-S2), Stripe's currencies and
+            # minimums (OD-F1 / OD-G1) and the routing record's IP pepper (OD-S01-3)
+            stripe_reader=StripeClient(settings.stripe_readonly_key.get_secret_value())
+            if settings.stripe_readonly_key and settings.stripe_readonly_key.get_secret_value() else None,
+            stripe_minimums=settings.stripe_currency_minimums,
+            ip_pepper=settings.routing_ip_pepper.get_secret_value() if settings.routing_ip_pepper else None)
         # Phase 9: channel authorization and client config; events are published by the worker.
         app.state.realtime = RealtimeService(
             enabled=settings.realtime_enabled, apps=PusherApps.from_settings(settings), repo=RealtimeRepository(conn),
@@ -304,6 +314,9 @@ def create_app() -> FastAPI:
     app.include_router(agency_portal.admin_agencies_router)
     app.include_router(agency_invitations.invitations_router)
     app.include_router(agency_invitations.affiliations_router)
+    app.include_router(agency_invoices.portal_invoices_router)
+    app.include_router(agency_invoices.admin_invoices_router)
+    app.include_router(agency_invoices.admin_agency_invoicing_router)
     app.include_router(uploads.router)
     app.include_router(soundboard.hypersounds_router)
     app.include_router(payments.checkout_router)
@@ -331,7 +344,8 @@ def create_app() -> FastAPI:
                        admin_origins=settings.admin_tier, public_origins=settings.donor_tier | settings.overlay_tier,
                        agency_origins=settings.agency_tier)
     # Outside even CORS: the client address (and scheme) of a request that came through nginx's Unix socket (NV5-2).
-    app.add_middleware(UnixSocketProxyHeaders)
+    # Register P-3 (W2): Cloudflare's viewer address and country only with the trust gate on (default off).
+    app.add_middleware(UnixSocketProxyHeaders, cloudflare=settings.cloudflare_trust_enabled)
     return app
 
 

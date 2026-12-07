@@ -8,6 +8,7 @@ import json
 import re
 import unicodedata
 import uuid
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -250,6 +251,15 @@ class Settings(BaseSettings):
     r2_public_base_url: str | None = None
     # S3 API endpoint; default https://<account_id>.r2.cloudflarestorage.com
     r2_endpoint: str | None = None
+    # ── Private agency invoice store (Partner Program, migration 0074): its OWN bucket and least-privilege key on the
+    #    same S3 endpoint, never public. Invoice routes answer 503 until all are set and the bucket differs from
+    #    r2_bucket. ──────────────
+    invoice_store_bucket: str | None = None
+    invoice_store_access_key_id: SecretStr | None = None
+    invoice_store_secret_access_key: SecretStr | None = None
+    # Owner decision D2 (migration 0077): the invoice PDF scanner (python -m app.agency.invoice_scan, its own unit and
+    # role). Off by default: then, or without the store, every invoice document stays quarantined.
+    invoice_scan_enabled: bool = False
 
     # ── Razorpay (app.payments): one account, 'primary' (D6); test vs live is the environment's job.
     #    Checkout is "on hold" until its key id and key secret are set; webhooks are refused (401) until its
@@ -266,6 +276,20 @@ class Settings(BaseSettings):
     # The trusted donor country until a geo-IP vendor is chosen: one fixed ISO 3166 alpha-2 code for every request,
     # for DEV testing only (refused in production). Unset = unknown = Stripe is never offered. Never a request value.
     payment_static_country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    # Register P-3 (W2): trust Cloudflare's CF-IPCountry and CF-Connecting-IP for requests whose nginx hop is a
+    # Cloudflare edge (app.core.proxy). OFF by default; turn on only after every V-CF step passes and the owner's go
+    # (docs/operations/cloudflare-country-validation.md). Off: country unknown, client address as today.
+    cloudflare_trust_enabled: bool = False
+    # W1 / migration 0076 (register OD-F1, OD-G1): the currencies Stripe takes and each one's minimum donation, a JSON
+    # object {"USD": "25.00", ...}. Empty (the default) = Stripe takes nothing. No minimum is built in: the values wait
+    # for the commercial validation (G4, G8). INR is refused here (OD-F1: INR stays on Razorpay until the owner says).
+    stripe_currency_minimums: dict[str, Decimal] = Field(default_factory=dict)
+    # OD-S2: a separate read-only restricted key (rk_, Checkout Sessions and PaymentIntents read) used to confirm that
+    # an attempt can no longer be paid before a gateway switch, and for the card-country risk signal (P-2). The checkout
+    # key above should itself be a restricted key with only Checkout Session write. Unset = no switch away from Stripe.
+    stripe_readonly_key: SecretStr | None = None
+    # OD-S01-3 (a): the pepper of the routing record's IP hash (HMAC-SHA256); unset = no IP hash is stored
+    routing_ip_pepper: SecretStr | None = None
 
     @model_validator(mode="after")
     def _refuse_stripe_keys_of_the_wrong_mode(self) -> "Settings":
@@ -279,6 +303,24 @@ class Settings(BaseSettings):
                              "secret or restricted key here")
         if self.payment_static_country and self.app_env == "production":
             raise ValueError("Refusing to start: HYPERCHAT_PAYMENT_STATIC_COUNTRY is for DEV and test only")
+        if self.payment_static_country and self.cloudflare_trust_enabled:
+            raise ValueError("Refusing to start: set HYPERCHAT_PAYMENT_STATIC_COUNTRY or "
+                             "HYPERCHAT_CLOUDFLARE_TRUST_ENABLED, not both")
+        readonly = _secret_value(self.stripe_readonly_key)
+        if readonly and (not readonly.startswith("rk_") or key_mode(readonly) != expected):
+            raise ValueError(f"Refusing to start: HYPERCHAT_STRIPE_READONLY_KEY must be a {expected}-mode Stripe "
+                             "restricted key (rk_) here")
+        from app.payments.stripe import TWO_DECIMAL
+        for currency, minimum in self.stripe_currency_minimums.items():
+            if currency == "INR":
+                raise ValueError("Refusing to start: HYPERCHAT_STRIPE_CURRENCY_MINIMUMS lists INR (OD-F1: INR stays "
+                                 "on Razorpay)")
+            if currency not in TWO_DECIMAL or not minimum > 0:
+                raise ValueError("Refusing to start: HYPERCHAT_STRIPE_CURRENCY_MINIMUMS needs supported currencies "
+                                 "with positive minimums")
+        pepper = _secret_value(self.routing_ip_pepper)
+        if pepper and len(pepper) < 32:
+            raise ValueError("Refusing to start: HYPERCHAT_ROUTING_IP_PEPPER needs at least 32 characters")
         return self
 
     # ── Didit identity verification (KYC PR3, app.kyc). Creator OWNERS verify their identity; starting one is
@@ -552,7 +594,7 @@ class Settings(BaseSettings):
     def google_enabled(self) -> bool:
         return bool(self.google_client_id and self.google_client_secret and self.google_redirect_uri)
 
-    @field_validator("r2_bucket", "r2_public_base_url", "r2_endpoint", mode="before")
+    @field_validator("r2_bucket", "r2_public_base_url", "r2_endpoint", "invoice_store_bucket", mode="before")
     @classmethod
     def _blank_is_unset(cls, value):
         if isinstance(value, str):
@@ -597,6 +639,24 @@ class Settings(BaseSettings):
     @property
     def r2_configured(self) -> bool:
         return not self.r2_config_problems()
+
+    def invoice_store_config_problems(self) -> list[str]:
+        """Names (never values) of the private invoice store variables that are missing or invalid."""
+        problems = []
+        if not self.r2_endpoint_url:
+            problems.append("HYPERCHAT_R2_ENDPOINT" if self.r2_endpoint else "HYPERCHAT_R2_ACCOUNT_ID")
+        if not _secret_value(self.invoice_store_access_key_id):
+            problems.append("HYPERCHAT_INVOICE_STORE_ACCESS_KEY_ID")
+        if not _secret_value(self.invoice_store_secret_access_key):
+            problems.append("HYPERCHAT_INVOICE_STORE_SECRET_ACCESS_KEY")
+        if not (self.invoice_store_bucket and _R2_BUCKET.match(self.invoice_store_bucket)
+                and self.invoice_store_bucket != self.r2_bucket):  # never the public media bucket
+            problems.append("HYPERCHAT_INVOICE_STORE_BUCKET")
+        return problems
+
+    @property
+    def invoice_store_configured(self) -> bool:
+        return not self.invoice_store_config_problems()
 
     @property
     def upload_grants_configured(self) -> bool:

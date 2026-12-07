@@ -88,7 +88,8 @@ class PaymentRepository:
         """The pending donation and its order_lookup row, together or not at all. order_lookup maps the provider's order
         (a Razorpay order or, migration 0058, a Stripe Checkout Session) to the donation: insert-only for the API
         (0056), it is how both receive definers find the donation."""
-        row = {"payment_provider": "razorpay", **row}
+        row = {"payment_provider": "razorpay", "intent_id": None, **row}
+        routing = row.pop("routing", None)
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             if row.get("soundboard_key"):
                 # The creator's soundboard lock (every hide, delete, replace and swap takes it): either this donation
@@ -99,16 +100,22 @@ class PaymentRepository:
                                   "AND s.audio_key = %s", (row["streamer_id"], row["soundboard_key"]))
                 if await cur.fetchone() is None:
                     raise SoundRemoved()
+            if routing is not None and row["intent_id"] is None:  # migration 0076: a new donation intent (OD-S01-3)
+                await cur.execute("INSERT INTO public.donation_intents (streamer_id, status_token_hash, country, "
+                                  "country_source, ip_hash) VALUES (%s, %s, %s, %s, %s) RETURNING id::text AS id",
+                                  (row["streamer_id"], row["status_token_hash"], routing["country"],
+                                   routing["country_source"], routing["ip_hash"]))
+                row["intent_id"] = (await cur.fetchone())["id"]
             await cur.execute("""
                 INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id,
                     payment_account, donor_name, amount, currency, amount_inr, message, payment_status,
                     moderation_status, voice_message_url, hypersound_url, media_url, media_type,
-                    ai_kind, ai_prompt, ai_seconds, status_token_hash, exchange_rate_inr, exchange_rate_id)
+                    ai_kind, ai_prompt, ai_seconds, status_token_hash, exchange_rate_inr, exchange_rate_id, intent_id)
                 VALUES (%(streamer_id)s, %(order_id)s, %(payment_provider)s, %(provider_order_id)s, %(payment_account)s,
                     %(donor_name)s, %(amount)s, %(currency)s, %(amount_inr)s, %(message)s, 'pending', 'pending',
                     %(voice_message_url)s, %(hypersound_url)s, %(media_url)s, %(media_type)s,
                     %(ai_kind)s, %(ai_prompt)s, %(ai_seconds)s, %(status_token_hash)s, %(exchange_rate_inr)s,
-                    %(exchange_rate_id)s)
+                    %(exchange_rate_id)s, %(intent_id)s)
                 RETURNING id::text AS id
             """, row)
             donation_id = (await cur.fetchone())["id"]

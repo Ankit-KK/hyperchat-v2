@@ -19,6 +19,7 @@ import psycopg
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 
 from etl import kyc_provider_account, kyc_provider_config, razorpay_webhook_secret
 
@@ -62,6 +63,12 @@ EXPECTED_TABLES = {
     "agency_commission_rates", "agency_commission_policy",  # 0068
     "agency_status_events",  # 0070
     "agency_commission_accruals",  # 0073
+    "agency_invoice_thresholds", "agency_commission_eligibility", "agency_payee_verifications",  # 0074
+    "agency_invoices", "agency_invoice_events",  # 0074
+    "ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",  # 0075
+    "ledger_payout_instruction_voids",  # 0075
+    "donation_intents", "payment_refund_confirmations",  # 0076 (W1)
+    "agency_invoice_document_scans",  # 0077
 }
 
 
@@ -819,7 +826,27 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0073 (commission accrual): readonly SELECT, the poster role's EXECUTE on the two posters; the
                 # migration's self-check pins them exactly
                 "agency_commission_accruals", "agency_commission_post(uuid)",
-                "agency_commission_post_pending(integer)")
+                "agency_commission_post_pending(integer)",
+                # 0074 (invoicing): app and readonly SELECT on three tables, readonly on the two markers, the four
+                # definers for app; the migration's self-check pins them exactly
+                "agency_invoice_thresholds", "agency_invoices", "agency_invoice_events",
+                "agency_commission_eligibility", "agency_payee_verifications",
+                "agency_invoice_threshold_set(uuid,uuid,text,bigint,text)",
+                "agency_invoice_submit(uuid,uuid,uuid,text,bigint,text,date,text,text,text,text,bigint,text,text)",
+                "agency_invoice_decide(uuid,uuid,text,text)", "agency_invoice_balance(uuid)",
+                # 0075 (ledger payout shadow): readonly SELECT on five tables, the ledger role's EXECUTE on the build;
+                # the migration's self-check pins them exactly
+                "ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
+                "ledger_payout_instruction_voids", "ledger_payout_shadow_build(uuid,timestamp with time zone)",
+                # 0076 (W1): app SELECT / INSERT on the intents, mark_final for app, the IP purge for app and worker,
+                # readonly SELECT on the refund confirmations and their admin definer for app; the migration's
+                # self-check pins them exactly
+                "donation_intents", "payment_attempt_mark_final(text,jsonb)", "donation_intents_purge_ip(boolean)",
+                "payment_refund_confirmations", "payment_refund_confirm(text,text,text,uuid)",
+                # 0077 (invoice scan, D2): app and readonly SELECT on the scan records, the scanner role's EXECUTE on
+                # its two definers; the migration's self-check pins them exactly
+                "agency_invoice_document_scans", "agency_invoice_scan_next()",
+                "agency_invoice_scan_result(bigint,text,text,text,jsonb)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -4306,6 +4333,7 @@ DONATION_DEFINERS_53 = {
     "payment_accounting_reconcile": "other", "payment_accounting_keep": "other",
     "payment_accounting_apply_evaluation": "other", "payment_accounting_revert": "other",
     "donation_audio_replay": "other",  # 0054: the replay re-arm (audio_played_at, audio_scheduled_at only)
+    "payment_attempt_mark_final": "other",  # 0076: attempt_finality of a failed Stripe attempt only
 }
 
 
@@ -4583,7 +4611,9 @@ def test_0057_every_outcome_the_definers_write_is_accepted_by_its_check(monkeypa
                                 "%s::regprocedure)", (RECEIVE_53, RECOVER_53)).fetchall())
         outcomes = _assigned_literals57(src["razorpay_webhook_receive"], "v_outcome") | _assigned_literals57(
             src["razorpay_webhook_receive"], "v_result")
-        assert outcomes == RECEIVE_OUTCOMES_57  # the inventory (the parse is complete; any change is reviewed here)
+        attempts = conn.execute("SELECT to_regprocedure('public.donation_intent_sibling_paid(uuid)') IS NOT NULL"
+                                ).fetchone()[0]  # 0076 (W1): a capture whose sibling attempt is already paid
+        assert outcomes == RECEIVE_OUTCOMES_57 | ({"duplicate_intent_capture"} if attempts else set())  # inventory
         assert _refused_by_checks57(conn, "payment_webhook_events", ("outcome",),
                                     [(o,) for o in sorted(outcomes)]) == []
         assert _refused_by_checks57(conn, "payment_webhook_events", ("outcome",), [("not_an_outcome",)]) == [
@@ -4614,7 +4644,10 @@ def test_0058_every_outcome_the_stripe_definer_writes_is_accepted_by_its_check(m
                             "unknown_order", "account_mismatch", "payment_mismatch", "amount_mismatch",
                             "currency_mismatch"} | ({"integrity_recorded", "integrity_mismatch",
                                                      "integrity_unknown_payment", "integrity_pending"}
-                                                    if stage_a else set())  # the inventory: any change is reviewed here
+                                                    if stage_a else set()) | (  # the inventory: reviewed here
+            {"duplicate_intent_capture"} if conn.execute(  # 0076 (W1): a capture whose sibling attempt is paid
+                "SELECT to_regprocedure('public.donation_intent_sibling_paid(uuid)') IS NOT NULL").fetchone()[0]
+            else set())
         assert _refused_by_checks57(conn, "payment_webhook_events", ("outcome",),
                                     [(o,) for o in sorted(outcomes)]) == []
 
@@ -5855,7 +5888,8 @@ def _ledger_state() -> tuple:
                        AND to_regprocedure('public.ledger_post_pending(integer)') IS NOT NULL,
                    to_regprocedure('public.ledger_rule_creator(bigint, integer, integer)') IS NOT NULL
                        AND to_regprocedure('public.ledger_rule_tds(bigint, integer)') IS NOT NULL,
-                   (SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'ledger%' AND NOT tgisinternal),
+                   (SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'ledger%' AND NOT tgisinternal
+                       AND tgrelid::regclass::text IN ('ledger_entries', 'ledger_creator_rates')),
                    has_schema_privilege('hyperchat_ledger', 'public', 'USAGE'),
                    to_regprocedure('public.ledger_post_donation(uuid)') IS NOT NULL
                        AND has_function_privilege('hyperchat_ledger', 'public.ledger_post_donation(uuid)', 'EXECUTE')
@@ -6290,5 +6324,172 @@ def test_agency_commission_accrual_round_trip(monkeypatch):
         assert not _accruals_table()
         command.upgrade(cfg, AGENCY_F)
         assert _accruals_table()
+    finally:
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program: invoicing (migration 0074) ──
+AGENCY_G = "0074"
+
+
+def _invoicing_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_invoices') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%agency.invoice.decide%' FROM pg_constraint "
+                             "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0])
+
+
+def test_agency_invoicing_round_trip_and_the_downgrade_refuses_while_a_threshold_exists(monkeypatch):
+    """Head-agnostic: steps to the accrual revision and back to the invoicing revision explicitly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, AGENCY_F)
+        assert _invoicing_state() == (False, False)
+        command.upgrade(cfg, AGENCY_G)
+        assert _invoicing_state() == (True, True)
+        with _owner() as conn:  # one append-only threshold row blocks the downgrade
+            admin = conn.execute("INSERT INTO public.users (email) VALUES ('migtest74-a@x.invalid') RETURNING id"
+                                 ).fetchone()[0]
+            agency = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES "
+                                  "('Invoicing migration test', 'IN') RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO public.agency_invoice_thresholds (agency_id, currency, minimum_minor, set_by, "
+                         "reason) VALUES (%s, 'INR', 100000, %s, 'migration test')", (agency, admin))
+        with pytest.raises(Exception, match="downgrade of 0074 stopped"):
+            command.downgrade(cfg, AGENCY_F)
+        assert _invoicing_state() == (True, True)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.agency_invoice_thresholds DISABLE TRIGGER "
+                         "agency_invoice_thresholds_append_only")
+            conn.execute("DELETE FROM public.agency_invoice_thresholds WHERE reason = 'migration test'")
+            conn.execute("ALTER TABLE public.agency_invoice_thresholds ENABLE TRIGGER "
+                         "agency_invoice_thresholds_append_only")
+            conn.execute("DELETE FROM public.agencies WHERE name = 'Invoicing migration test'")
+            conn.execute("DELETE FROM public.users WHERE email = 'migtest74-a@x.invalid'")
+        command.upgrade(cfg, "head")
+
+
+# ── Shared ledger W5: payout architecture, shadow only (migration 0075) ──
+PAYOUT = "0075"
+
+
+def _payout_tables() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.ledger_payout_instructions') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE proname = 'ledger_payout_shadow_build'").fetchone()[0])
+
+
+def test_ledger_payout_round_trip_and_the_downgrade_refuses_while_a_non_seed_rule_exists(monkeypatch):
+    """Head-agnostic: steps to the revision before 0075 and back to 0075 explicitly. The seed rows alone never block."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    before = ScriptDirectory.from_config(cfg).get_revision(PAYOUT).down_revision
+    try:
+        command.downgrade(cfg, before)
+        assert _payout_tables() == (False, 0)
+        command.upgrade(cfg, PAYOUT)
+        assert _payout_tables() == (True, 1)
+        with _owner() as conn:  # the 0072 seams are untouched and still refuse
+            with pytest.raises(Exception, match="OD-L3 is an open owner decision"):
+                conn.execute("SELECT public.ledger_carry_forward(gen_random_uuid(), 1)")
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.ledger_payout_rules (provider, payable, requires_funds_control, "
+                         "holdback_days, reserve_bp, reserve_days, effective_from, reason) VALUES ('razorpay', true, "
+                         "false, 7, 0, 0, now(), 'migration test rule')")
+        with pytest.raises(Exception, match="downgrade of 0075 stopped"):
+            command.downgrade(cfg, before)
+        assert _payout_tables() == (True, 1)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_payout_rules DISABLE TRIGGER ledger_payout_rules_append_only")
+            conn.execute("DELETE FROM public.ledger_payout_rules WHERE reason = 'migration test rule'")
+            conn.execute("ALTER TABLE public.ledger_payout_rules ENABLE TRIGGER ledger_payout_rules_append_only")
+# ── W1: donation intents and payment attempts (migration 0076) ──
+ATTEMPTS = "0076"
+
+
+def _attempts_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.donation_intents') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND "
+                             "table_name = 'donations' AND column_name IN ('intent_id', 'attempt_finality', "
+                             "'card_country')").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%duplicate_intent_capture%' FROM pg_constraint "
+                             "WHERE conname = 'payment_webhook_events_outcome_check'").fetchone()[0])
+
+
+def test_attempts_round_trip_and_the_downgrade_refuses_while_an_intent_exists(monkeypatch):
+    """Head-agnostic: steps to the payout revision (W5) and back to the attempts revision explicitly; the receive
+    definers' bodies come back as 0066 / 0071 left them."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+
+    def bodies():
+        with _owner() as conn:
+            return dict(conn.execute("SELECT proname::text, md5(prosrc) FROM pg_proc WHERE pronamespace = "
+                                     "'public'::regnamespace AND proname IN ('razorpay_webhook_receive', "
+                                     "'stripe_webhook_receive')").fetchall())
+    try:
+        command.downgrade(cfg, PAYOUT)
+        assert _attempts_state() == (False, 0, False)
+        before = bodies()
+        command.upgrade(cfg, ATTEMPTS)
+        assert _attempts_state() == (True, 3, True) and bodies() != before
+        with _owner() as conn:  # one intent blocks the downgrade
+            streamer = conn.execute("SELECT id FROM public.streamers LIMIT 1").fetchone()
+            if streamer is None:
+                streamer = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES "
+                                        "('migtest75', 'Migration test 75') RETURNING id").fetchone()
+            conn.execute("INSERT INTO public.donation_intents (streamer_id, status_token_hash, country_source) "
+                         "VALUES (%s, repeat('a', 64), 'migtest75')", streamer)
+        with pytest.raises(Exception, match="downgrade of 0076 stopped"):
+            command.downgrade(cfg, PAYOUT)
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.donation_intents WHERE country_source = 'migtest75'")
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest75'")
+        command.downgrade(cfg, PAYOUT)
+        assert _attempts_state() == (False, 0, False) and bodies() == before
+    finally:
+        with _owner() as conn:
+            if conn.execute("SELECT to_regclass('public.donation_intents') IS NOT NULL").fetchone()[0]:
+                conn.execute("DELETE FROM public.donation_intents WHERE country_source = 'migtest75'")
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest75'")
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program: invoice scan (migration 0077, owner decision D2) ──
+AGENCY_SCAN = "0077"
+
+
+def _scan_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_invoice_document_scans') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                             "WHERE conname = 'agency_invoices_document_state_check'").fetchone()[0],
+                conn.execute("SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.agency_invoices_guard()'::regprocedure"
+                             ).fetchone()[0],
+                conn.execute("SELECT has_schema_privilege('hyperchat_invoice_scan', 'public', 'USAGE')").fetchone()[0])
+
+
+def test_agency_invoice_scan_round_trip_restores_its_base_exactly(monkeypatch):
+    """Head-agnostic: down to its base revision and back. The downgrade restores the base document CHECK, its guard
+    body and the role's schema access exactly; the upgrade adds 'rejected' and changes the guard."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_SCAN).down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _scan_state()
+        assert before[0] is False and "rejected" not in before[1] and before[3] is False
+        command.upgrade(cfg, AGENCY_SCAN)
+        after = _scan_state()
+        assert after[0] is True and "'rejected'" in after[1] and after[2] != before[2] and after[3] is True
+        command.downgrade(cfg, base)
+        assert _scan_state() == before
     finally:
         command.upgrade(cfg, "head")

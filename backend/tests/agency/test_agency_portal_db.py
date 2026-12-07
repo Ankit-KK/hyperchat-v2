@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.core.config import get_settings
 from tests.agency.test_agency_applications_db import TERMS_SHA, TERMS_VERSION, apply
 from tests.integration import (
+    FRONT,
     DOMAIN,
     ORIGIN,
     PASSWORD,
@@ -284,7 +285,7 @@ def _gains(app, credentialed, csrf: str | None, keep) -> list:
     not, from either origin. An empty list: the credential grants nothing there."""
     gained = []
     for method, path in _routes(app, keep):
-        for origin in (PARTNERS, "https://hyperchat.space"):
+        for origin in (PARTNERS, FRONT):
             headers = {"origin": origin, **({"x-csrf-token": csrf} if csrf else {})}
             anon = new_browser(app).request(method, path, headers=headers, json={})
             got = credentialed.request(method, path, headers=headers, json={})
@@ -328,9 +329,10 @@ def test_cr11_only_the_agency_functions_touch_agency_identities(portal):
             "SELECT tgname FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN ('public.agency_accounts'::regclass, "
             "'public.agency_sessions'::regclass, 'public.agency_owner_invites'::regclass)")}
     # the invitation functions read an owner's account; closing an agency revokes its own portal sessions, and the
-    # 0070 session-insert trigger reads the account's agency (a closed agency gets no new session)
+    # 0070 session-insert trigger reads the account's agency (a closed agency gets no new session); the 0074 invoice
+    # submission checks that the submitting account belongs to the agency
     assert touching - {"agency_invitation_create", "agency_invitation_revoke", "agency_close",
-                       "agency_session_agency_open"} == {
+                       "agency_session_agency_open", "agency_invoice_submit"} == {
         "agency_owner_invite_issue", "agency_owner_invite_accept", "agency_owner_invite_withdraw"}
     assert triggers == {"agency_sessions_guard", "agency_sessions_agency_open"}
 

@@ -1331,6 +1331,9 @@ def _with_pg_temp(name: str) -> tuple:
     assert config[0] == _SP[0], name
     return (*_SPT, *config[1:])
 
+_W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
+              "ledger_payout_instruction_voids")  # 0075
+
 
 HEAD_DELTAS = {
     "0034": _delta("the base: every value above"),
@@ -1820,6 +1823,97 @@ HEAD_DELTAS = {
         relations={"agency_commission_accruals": {"data": False}},
         table_acls={"agency_commission_accruals": {"hyperchat_readonly": ("SELECT",)}},
         runtime_rights={"agency_commission_accruals": frozenset()},
+    ),
+    "0074": no_payment_delta("Partner Program invoicing (coordinator go 2026-12-04; fail-closed, nothing payable): "
+                             "agency_invoice_thresholds, agency_commission_eligibility, agency_payee_verifications, "
+                             "agency_invoices and agency_invoice_events (new tables, not TRIGGER_RELS; append-only "
+                             "via 0067's ledger_entries_append_only, unchanged, and an invoice transition guard), the "
+                             "threshold / submit / decide / balance definers (not pinned; they read ledger_entries "
+                             "and agency_commission_accruals, never write them), the step-up action CHECK widened"),
+    "0075": _delta(
+        "shared ledger W5, payout architecture SHADOW ONLY (owner approval 2026-12-05: OD-L2, OD-L3, L-ADJ-1, "
+        "L-WAIVE-1, OD-7; P-8): five append-only tables (0067's ledger_entries_append_only, unchanged; readonly SELECT "
+        "only; the verifier reads none of their rows), the owner-only figures and adjustment functions, the adjustment "
+        "insert guard, and ledger_payout_shadow_build (SECURITY DEFINER, EXECUTE hyperchat_ledger only), which writes a "
+        "draft shadow instruction or a blocked row plus a critical system_alerts row. Nothing of PAY-15, 0067 or 0072 "
+        "is replaced; the 0072 seams keep refusing.",
+        functions={"ledger_payout_figures": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record", "sql",
+                                                _SPT_ONLY, volatile="s"),  # RETURNS TABLE
+                   "ledger_payout_shadow_build": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record",
+                                                     "plpgsql", _SPT_ONLY),
+                   "ledger_shadow_adjustment_record": _fn(
+                       "p_streamer uuid, p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, "
+                       "p_evidence_sha256 text, p_actor uuid, p_approval_ref text", "record", "plpgsql", _SPT_ONLY),
+                   "ledger_adjustments_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        pins={"ledger_payout_figures": "ca27ff02290e23530655415f941609c5",  # md5(prosrc), read on PG17
+              "ledger_payout_shadow_build": "6bbbdb9fa15aa02e9ccb3e0765a804d8",
+              "ledger_shadow_adjustment_record": "bcb9cc087f0098921f1409975c57035a",
+              "ledger_adjustments_guard": "6e22257b5a6001d911f0d80dcba5db0b"},
+        triggers={**{(t, f"{t}_append_only{x}"): ("ledger_entries_append_only", "BEFORE", level, events)
+                     for t in _W5_TABLES
+                     for x, level, events in (("", "ROW", frozenset({"UPDATE", "DELETE"})),
+                                              ("_truncate", "STATEMENT", frozenset({"TRUNCATE"})))},
+                  ("ledger_adjustments", "ledger_adjustments_guard"):
+                  ("ledger_adjustments_guard", "BEFORE", "ROW", frozenset({"INSERT"}))},
+        definers=frozenset({"ledger_payout_shadow_build"}),
+        fn_acls={"ledger_payout_figures": frozenset(), "ledger_payout_shadow_build": frozenset({"hyperchat_ledger"}),
+                 "ledger_shadow_adjustment_record": frozenset(), "ledger_adjustments_guard": frozenset()},
+        relations={t: {"data": False} for t in _W5_TABLES},
+        table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _W5_TABLES},
+        runtime_rights={t: frozenset() for t in _W5_TABLES},
+    ),
+    "0076": _delta(
+        "W1 donation intents and payment attempts (Stripe and shared-ledger register 2026-12-05, P-1 amended): "
+        "donation_intents (the routing record, OD-S01-3 a; app SELECT / INSERT, readonly SELECT; data not read), "
+        "donations.intent_id / attempt_finality / card_country with one-open and one-paid partial unique indexes, the "
+        "donations_intent_guard trigger (OD-R1: no Stripe attempt for an India-routed or unknown-country intent; the "
+        "attempt columns frozen for the runtime roles), donation_intent_sibling_paid (EXECUTE nobody; the intent lock), "
+        "payment_attempt_mark_final (EXECUTE app; finality needs the signed checkout.session.expired event), "
+        "donation_intents_purge_ip (EXECUTE app and worker, as jobs_purge) and both receive definers re-created with "
+        "one branch: a capture of an intent whose other attempt is paid is 'duplicate_intent_capture' (recorded, "
+        "never credited, refund alert as a mismatch; OD-A3 a). Signatures, owners, search paths and ACLs of the "
+        "receive definers unchanged; the payment_refund_queue view reads system_alerts, payment_integrity_current and "
+        "payment_refund_confirmations (append-only, 0029's evidence guard; readonly SELECT; written only by "
+        "payment_refund_confirm, EXECUTE app, from the admin route: an active admin, a queued payment, pay_ or pi_).",
+        functions={"donations_intent_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "donation_intent_sibling_paid": _fn("p_donation uuid", "boolean", "plpgsql", _SPT_ONLY),
+                   "payment_attempt_mark_final": _fn("p_order_id text, p_provider jsonb", "text", "plpgsql",
+                                                     _SPT_ONLY),
+                   "donation_intents_purge_ip": _fn("p_dry_run boolean", "bigint", "plpgsql", _SPT_ONLY),
+                   "payment_refund_confirm": _fn("p_payment_id text, p_reason text, p_reference text, p_actor uuid",
+                                                 "record", "plpgsql", _SPT_ONLY)},  # RETURNS TABLE(o_result, ...)
+        pins={"donations_intent_guard": "bd2116d3565de67983957c2b866ed50c",  # md5(prosrc), read on PG17
+              "donation_intent_sibling_paid": "5e0d254e3d3b2c395b56643b38901e0a",
+              "payment_attempt_mark_final": "98a0c1e5835e6405c02958ab5684e812",
+              "donation_intents_purge_ip": "de5e5d6431f81c0270db4c25881c2cd3",
+              "razorpay_webhook_receive": "be0b7eb31b3d028e0643d136289edf00",
+              "stripe_webhook_receive": "b5b88f5c0f6383d63d0fef7ee7507d10",
+              "payment_refund_confirm": "12ab903027c8a366496db66ddc255017"},
+        triggers={("donations", "donations_intent_guard"):
+                  ("donations_intent_guard", "BEFORE", "ROW", frozenset({"INSERT", "UPDATE"})),
+                  ("payment_refund_confirmations", "payment_refund_confirmations_guard"):
+                  ("payment_evidence_guard", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("payment_refund_confirmations", "payment_refund_confirmations_guard_truncate"):
+                  ("payment_evidence_guard", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset({"payment_attempt_mark_final", "donation_intents_purge_ip", "payment_refund_confirm"}),
+        fn_acls={"donations_intent_guard": frozenset(), "donation_intent_sibling_paid": frozenset(),
+                 "payment_attempt_mark_final": frozenset({"hyperchat_app"}),
+                 "donation_intents_purge_ip": frozenset({"hyperchat_app", "hyperchat_worker"}),
+                 "payment_refund_confirm": frozenset({"hyperchat_app"})},
+        relations={"donation_intents": {"data": False}, "payment_refund_confirmations": {"data": False}},
+        table_acls={"donation_intents": {"hyperchat_app": ("SELECT", "INSERT"), "hyperchat_readonly": ("SELECT",)},
+                    "payment_refund_confirmations": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"donation_intents": frozenset({("hyperchat_app", "SELECT"), ("hyperchat_app", "INSERT")}),
+                        "payment_refund_confirmations": frozenset()},
+    ),
+    "0077": _delta(
+        "Partner Program invoice PDF gate (owner decision D2 2026-12-05; nothing payable): the new role "
+        "hyperchat_invoice_scan (LOGIN NOINHERIT, no edges, USAGE on schema public, no table access) with EXECUTE on "
+        "agency_invoice_scan_next / _result only, the append-only agency_invoice_document_scans (new table, not "
+        "TRIGGER_RELS) and agency_invoices_guard re-rendered from 0074 with one rule changed ('rejected', final). The "
+        "invoice objects are outside I10's scope; I10 sees the new role.",
+        roles={"hyperchat_invoice_scan": {"login": True, "inherit": False}},
+        schema_usage=frozenset({"hyperchat_invoice_scan"}),
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order

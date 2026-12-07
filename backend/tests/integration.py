@@ -33,8 +33,18 @@ TARGET = os.environ.get("HYPERCHAT_TEST_AUTH_DB", "")
 PG_HOST = os.environ.get("HYPERCHAT_TEST_PG_HOST", "/var/run/postgresql")
 requires_db = pytest.mark.skipif(not TARGET, reason="HYPERCHAT_TEST_AUTH_DB not set")
 
-FRONT = "https://hyperchat.space"
+# A reserved name (RFC 6761 .test), never the real site: checkout success/cancel URLs are built from it, and a
+# sandbox payment sent the donor's browser to the production frontend while this was https://hyperchat.space (W3 F-6).
+FRONT = "https://hyperchat.test"
 ORIGIN = {"origin": FRONT}
+TEST_HOSTS = ("localhost", "127.0.0.1", "::1")
+TEST_SUFFIXES = (".test", ".invalid", ".example", ".localhost")  # RFC 2606 / 6761
+
+
+def assert_test_redirect(url: str) -> None:
+    """A redirect URL built under test must name a reserved or loopback host, never a real HyperChat (or any) site."""
+    host = (urlparse(url).hostname or "").lower()
+    assert host in TEST_HOSTS or host.endswith(TEST_SUFFIXES), f"a test redirect points at a real host: {host!r}"
 DOMAIN = "@authtest.invalid"
 SLUG_PREFIX = "authtest-"
 PASSWORD = "Correct-Horse-9"
@@ -259,6 +269,24 @@ EVIDENCE_GUARDS = (("payment_integrity_events", "payment_integrity_events_guard"
                    ("payment_recovery_events", "payment_recovery_events_guard"))  # 0053
 
 
+def drop_synthetic_refund_confirmations(owner, name: str) -> None:
+    """0076 (W1): refund confirmations by synthetic admins (append-only, RESTRICT on users) go before the users, with
+    the evidence guard lifted only here, as the owner, in one transaction, on a scratch database (as below)."""
+    if owner.execute("SELECT to_regclass('public.payment_refund_confirmations') IS NULL").fetchone()[0]:
+        return
+    mine = "(SELECT id FROM public.users WHERE email::text LIKE %s)"
+    if not owner.execute(f"SELECT EXISTS (SELECT 1 FROM public.payment_refund_confirmations WHERE actor_user_id IN "
+                         f"{mine})", ("%" + DOMAIN,)).fetchone()[0]:
+        return
+    if name in NEVER_TOUCH or name == "hyperchat_dev":
+        raise RuntimeError(f"synthetic refund confirmations exist in {name}: the evidence guard is only ever lifted "
+                           "on a scratch database")
+    with owner.transaction():
+        owner.execute("ALTER TABLE public.payment_refund_confirmations DISABLE TRIGGER payment_refund_confirmations_guard")
+        owner.execute(f"DELETE FROM public.payment_refund_confirmations WHERE actor_user_id IN {mine}", ("%" + DOMAIN,))
+        owner.execute("ALTER TABLE public.payment_refund_confirmations ENABLE TRIGGER payment_refund_confirmations_guard")
+
+
 def drop_synthetic_payment_evidence() -> None:
     """Synthetic payment evidence (migration 0029: append-only for every role, RESTRICT on donations) goes before the
     synthetic donations. The evidence guards are lifted ONLY here, as the schema owner, inside one transaction (no
@@ -269,6 +297,7 @@ def drop_synthetic_payment_evidence() -> None:
     params = {"slug": SLUG_PREFIX + "%", "stripe": STRIPE_TEST_EVENT_PREFIX + "%"}
     with fixture_db() as owner:
         name = owner.execute("SELECT current_database()").fetchone()[0]
+        drop_synthetic_refund_confirmations(owner, name)
         found = owner.execute(f"SELECT EXISTS {synthetic_events} OR EXISTS (SELECT 1 FROM public.payment_integrity_events "
                               f"WHERE donation_id IN {SYNTHETIC_DONATIONS}) OR EXISTS (SELECT 1 FROM "
                               f"public.payment_recovery_events WHERE donation_id IN {SYNTHETIC_DONATIONS} OR order_id "
@@ -311,6 +340,28 @@ def cleanup_synthetic_agencies(owner) -> None:
         affiliations = "(SELECT id FROM public.agency_affiliations WHERE agency_id = ANY(%s))"
         owner.execute(f"DELETE FROM public.agency_affiliation_events WHERE affiliation_id IN {affiliations}",
                       (agencies,))
+        if owner.execute("SELECT to_regclass('public.agency_invoices')").fetchone()[0] is not None:  # 0074
+            owner.execute("ALTER TABLE public.agency_invoice_events DISABLE TRIGGER agency_invoice_events_append_only")
+            owner.execute("DELETE FROM public.agency_invoice_events WHERE invoice_id IN "
+                          "(SELECT id FROM public.agency_invoices WHERE agency_id = ANY(%s))", (agencies,))
+            owner.execute("ALTER TABLE public.agency_invoice_events ENABLE TRIGGER agency_invoice_events_append_only")
+            if owner.execute("SELECT to_regclass('public.agency_invoice_document_scans')").fetchone()[0] is not None:
+                owner.execute("ALTER TABLE public.agency_invoice_document_scans DISABLE TRIGGER "
+                              "agency_invoice_document_scans_guard")  # 0077: never removed, by any role
+                owner.execute("DELETE FROM public.agency_invoice_document_scans WHERE invoice_id IN "
+                              "(SELECT id FROM public.agency_invoices WHERE agency_id = ANY(%s))", (agencies,))
+                owner.execute("ALTER TABLE public.agency_invoice_document_scans ENABLE TRIGGER "
+                              "agency_invoice_document_scans_guard")
+            owner.execute("ALTER TABLE public.agency_invoices DISABLE TRIGGER agency_invoices_guard")
+            owner.execute("DELETE FROM public.agency_invoices WHERE agency_id = ANY(%s)", (agencies,))
+            owner.execute("ALTER TABLE public.agency_invoices ENABLE TRIGGER agency_invoices_guard")
+            for table, where in (("agency_invoice_thresholds", "agency_id = ANY(%s)"),
+                                 ("agency_payee_verifications", "agency_id = ANY(%s)"),
+                                 ("agency_commission_eligibility", "donation_id IN (SELECT donation_id FROM "
+                                  "public.agency_commission_accruals WHERE agency_id = ANY(%s))")):
+                owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+                owner.execute(f"DELETE FROM public.{table} WHERE {where}", (agencies,))
+                owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
         if owner.execute("SELECT to_regclass('public.agency_commission_accruals')").fetchone()[0] is not None:
             owner.execute("ALTER TABLE public.agency_commission_accruals DISABLE TRIGGER "
                           "agency_commission_accruals_append_only")  # append-only for every role (0073)
@@ -374,10 +425,23 @@ def cleanup_synthetic_rows() -> None:
                 owner.execute("DELETE FROM public.ledger_creator_rates WHERE streamer_id IN "
                               "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (SLUG_PREFIX + "%",))
                 owner.execute("ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_append_only")
+            if owner.execute("SELECT to_regclass('public.ledger_payout_instructions') IS NOT NULL").fetchone()[0]:  # 0075
+                creators = "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)"
+                for table, where in (("ledger_payout_instruction_voids", "instruction_id IN (SELECT id FROM "
+                                      f"public.ledger_payout_instructions WHERE streamer_id IN {creators})"),
+                                     ("ledger_payout_instructions", f"streamer_id IN {creators}"),
+                                     ("ledger_adjustments", f"streamer_id IN {creators}")):
+                    owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+                    owner.execute(f"DELETE FROM public.{table} WHERE {where}", (SLUG_PREFIX + "%",))
+                    owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
             owner.execute("ALTER TABLE public.donations DISABLE TRIGGER donations_credit_delete_guard")
             owner.execute("DELETE FROM public.donations WHERE streamer_id IN "
                           "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (SLUG_PREFIX + "%",))
             owner.execute("ALTER TABLE public.donations ENABLE TRIGGER donations_credit_delete_guard")
+            # 0076: the synthetic creators' donation intents (FK RESTRICT on streamers; their attempts went above)
+            if owner.execute("SELECT to_regclass('public.donation_intents') IS NOT NULL").fetchone()[0]:
+                owner.execute("DELETE FROM public.donation_intents WHERE streamer_id IN "
+                              "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (SLUG_PREFIX + "%",))
             # 0050: synthetic rate rows carry ECB dates before 2002 (no real one is that old); append-only for the
             # runtime roles, and referenced only by the synthetic donations deleted above
             owner.execute("DELETE FROM public.exchange_rates WHERE rate_date < '2002-01-01'")

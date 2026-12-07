@@ -121,6 +121,47 @@ stored, and there is no `upload_token` (D5: uploads use Phase 6 grants).
 | 502 | Razorpay or R2 unavailable |
 | 503 | `Payments for this creator are on hold` (no account, missing or refused credentials, Razorpay unreachable); `Donations are temporarily unavailable` (the creator may not accept new donations: migration 0020, e.g. an unverified new owner; never says why); uploads/library not configured |
 
+## 1a. Intents and attempts (W1, migration 0076; Stripe and shared-ledger register 2026-12-05, P-1 amended)
+Every checkout creates a **donation intent** (`public.donation_intents`) and its first **attempt** (the donations row).
+The intent is the routing record (OD-S01-3 a): the trusted country (never a request value), its source (`static`
+until a geo-IP reader exists) and `HMAC-SHA256(HYPERCHAT_ROUTING_IP_PEPPER, client IP)`; the IP itself is never stored
+and the hash is cleared 90 days later (`maintenance` purge `donation_intents_ip`). The database allows **at most one
+open and at most one paid attempt per intent** (partial unique indexes, the `donations_intent_guard` trigger under the
+intent's advisory lock) and refuses a Stripe attempt for an India-routed or unknown-country intent (OD-R1).
+- `GET /api/v1/public/streamers/{slug}/payment-options`: `{"gateways": [...], "stripe_minimums": {"USD": "25", ...}}`,
+  what the donor may pick before the first attempt (an international donor may pick either; India: Razorpay only).
+- `POST /api/v1/public/donations/{order_id}/attempts` (trusted Origin, `X-Status-Token`, the checkout rate limit),
+  body `{"gateway": "razorpay" | "stripe"}`; the same 404 as status for a wrong order or token:
+
+| Current attempt | Asked | Answer |
+|---|---|---|
+| any attempt paid | any | 409 `This donation is already paid.` |
+| open Razorpay | razorpay | 200, the **same** order (`"reused": true`; OD-S01-1) |
+| open Razorpay | stripe | 409 (blocked until V-RZP: a Razorpay order cannot be proven closed) |
+| open Stripe | any | expire the session (checkout key), read it back (read-only `rk_` key, OD-S2): it must be `expired` / `unpaid` and its PaymentIntent absent or `canceled`; `payment_attempt_mark_final` also requires the **signed** `checkout.session.expired` event of that session. Until it arrives: 409 (`being closed`, try again) |
+| closed (final) | any eligible | 201, a new attempt priced at today's rate; the donor's status token is unchanged (no `status_token` in the answer) |
+
+  What is relied on: an expired Checkout Session cannot be completed and a canceled PaymentIntent cannot be confirmed
+  (Stripe's documentation). That an expired session's PaymentIntent is canceled, and the restricted-key scopes, are
+  **UNCONFIRMED until the sandbox (W3)**. A new attempt re-checks the upload age, so a voice or media donation whose
+  upload is too old cannot switch (start a new donation).
+- **Duplicate capture (OD-A3 a)**: a capture of an attempt whose sibling is already paid is recorded as
+  `duplicate_intent_capture`, credits nothing and raises the critical `captured_without_donation` alert, so it is in
+  `public.payment_refund_queue` (`queued` → `operator_confirmed` → `refunded` / `refund_partial` only from signed
+  refund evidence, OD-S01-2; `evidence_overdue` 7 days after confirmation without it). For Stripe the operator asks
+  the partner (P-5): no refund API call exists. `operator_confirmed` comes only from
+  `POST /api/v1/admin/payments/refund-queue/{payment_id}/confirm` (admin session + CSRF; `pay_` or `pi_` id; body
+  `reason` and `reference`: a Razorpay `rfnd_` id, or for Stripe a `re_` id or the partner's reference). It writes one
+  append-only `payment_refund_confirmations` row (who, when, why, provider, reference) through the
+  `payment_refund_confirm` definer, which re-checks an active admin and that the payment is still `queued`; the queue
+  shows `operator_confirmed_by` and `refund_reference`. A payment already resolved through the older
+  captured-without-donation resolve route (`pay_` only) shows `resolved` with that resolution's reason, actor and
+  refund id, and cannot be confirmed again (409).
+- **Stripe eligibility (OD-F1, OD-G1)**: `HYPERCHAT_STRIPE_CURRENCY_MINIMUMS` lists the only currencies Stripe takes
+  and each minimum; nothing is built in and INR refuses to start. Stripe itself stays off until it is approved.
+- **Card country (P-2)**: `donations.card_country`, set once on a Stripe attempt, is a review signal only: nothing reads
+  it to hold, refuse or exclude a payment.
+
 ## 2. Status: `GET /api/v1/public/donations/{order_id}/status`
 Header `X-Status-Token: <token from checkout>`. The token is only read from this header, never from the URL.
 It is compared in constant time against the stored hash and is never logged.
@@ -644,7 +685,8 @@ reversal (the switch off), every figure equals the gross figure exactly.
 - **Read the current rates:** `SELECT * FROM public.exchange_rates ORDER BY id DESC LIMIT 1` (as `hyperchat_readonly`).
 
 ## Configuration (`/etc/hyperchat/api.env`, names only; see `deploy/api.env.example`)
-`HYPERCHAT_RAZORPAY_PRIMARY_{KEY_ID,KEY_SECRET,WEBHOOK_SECRET}`. `HYPERCHAT_PAYMENT_ACCOUNTING_ENABLED` stays unset
+`HYPERCHAT_RAZORPAY_PRIMARY_{KEY_ID,KEY_SECRET,WEBHOOK_SECRET}`; W1 (§1a): `HYPERCHAT_STRIPE_CURRENCY_MINIMUMS`,
+`HYPERCHAT_STRIPE_READONLY_KEY`, `HYPERCHAT_ROUTING_IP_PEPPER`. `HYPERCHAT_PAYMENT_ACCOUNTING_ENABLED` stays unset
 or `false` until an owner-approved activation (stage 6a-4 switch gate: a true setting needs migration 0035).
 - **One account, `primary` (D6)**: test vs live is the environment's job. **DEV: Razorpay test-mode keys. Production: live keys.** The `secondary` account was retired (migration 0018); a leftover `HYPERCHAT_RAZORPAY_SECONDARY_*` variable configures nothing.
 - **Account mapping**: `streamers.razorpay_account` is `primary` or NULL (no payment account: on hold). Migration 0010 filled it from the legacy secret-name columns; since 0018 both legacy pairs (`razorpay-keyid`/`razorpay-keysecret` and the `(test)` pair, which held test-mode keys) are `primary`, anything else is NULL. Legacy orders keep `donations.payment_account` NULL (legacy never recorded one; the creator's account applies); V2 orders record the account they were created on.

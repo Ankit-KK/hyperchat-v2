@@ -24,6 +24,9 @@ REMOVES = {
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/resolve"): "Agency affiliation refusals",
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/terminate"): "Agency partnership terminations",
     ("POST", "/api/v1/admin/agencies/{agency_id}/close"): "Agency closures",
+    # 0074: a restore makes an invalidated invoice approved again and a raised threshold lower again
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "Agency invoice invalidations and threshold raises",
+    ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "Agency invoice invalidations and threshold raises",
 }
 GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/creators"): "creates a creator",
@@ -36,6 +39,7 @@ GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/applications/{signup_id}/notes"): "notes only",
     ("POST", "/api/v1/admin/applications/{signup_id}/invite"): "grants (an invite)",
     ("POST", "/api/v1/admin/payments/captured-without-donation/{payment_id}/resolve"): "payment reconciliation",
+    ("POST", "/api/v1/admin/payments/refund-queue/{payment_id}/confirm"): "payment reconciliation (records a refund; never moves money)",
     ("POST", "/api/v1/admin/partner-keys"): "grants (a key)",
     ("POST", "/api/v1/admin/users/{user_id}/kyc/payout-hold/clear"): "lifts a hold",
     ("POST", "/api/v1/admin/agency-applications/{application_id}/approve"): "creates an agency",

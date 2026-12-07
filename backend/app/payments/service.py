@@ -12,11 +12,13 @@ Logs carry reason codes, order ids and account names only: never a key, secret, 
 the webhook payload or anything about the payer.
 """
 
+import contextlib
 import logging
 import re
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import psycopg
 
@@ -25,6 +27,16 @@ from app.audio.text import decode_html_entities
 from app.core.errors import ApiError
 from app.payments import rules, shadow
 from app.payments.accounts import HEALTH_TTL_SECONDS, AccountHealth, PaymentAccounts
+from app.payments.attempts import (
+    ATTEMPT_FIELDS,
+    OPEN_ATTEMPT_INDEX,
+    OPEN_ATTEMPT_SQLSTATE,
+    AttemptStore,
+    attempt_open,
+    ip_hash,
+    new_attempt,
+    stripe_refusal,
+)
 from app.payments.models import CheckoutRequest, ConfirmRequest
 from app.payments.razorpay import (
     ORDER_ID,
@@ -68,6 +80,11 @@ GATEWAY_UNAVAILABLE = "This payment method isn't available for you. Please choos
 _EVENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")  # \Z: $ would also match before a trailing "\n"
 
 
+def _with_token(answer: dict, token: str | None) -> dict:
+    """A first attempt hands out the donor's status token; a later attempt keeps it (migration 0076)."""
+    return {**answer, "status_token": token} if token else answer
+
+
 def _not_found() -> ApiError:
     return ApiError(404, NOT_FOUND, "order_not_found")
 
@@ -98,11 +115,16 @@ class PaymentService:
                  client: RazorpayClient, health: AccountHealth, library: HypersoundLibrary,
                  store: ObjectStore | None, limiter, alerts, now_ms=None, db_shadow: bool = False,
                  launch_gate=None, stripe: StripeClient | None = None, countries=None,
-                 frontend_url: str = "") -> None:
+                 frontend_url: str = "", stripe_reader: StripeClient | None = None,
+                 stripe_minimums: dict | None = None, ip_pepper: str | None = None) -> None:
         self.public, self.repo, self.accounts, self.client, self.health = public, repo, accounts, client, health
         # migration 0058: the Stripe client (None: Stripe not configured) and the trusted country resolver (never a
         # request value; app.payments.stripe.StaticCountry until a geo-IP vendor is chosen)
         self.stripe, self.countries = stripe, countries or StaticCountry()
+        # W1 / migration 0076 (app.payments.attempts): the read-only key's client (OD-S2), the Stripe currencies and
+        # minimums (OD-F1, OD-G1; empty = none) and the routing record's IP pepper (OD-S01-3)
+        self.stripe_reader, self.stripe_minimums, self.ip_pepper = stripe_reader, stripe_minimums or {}, ip_pepper
+        self.attempts = AttemptStore(getattr(repo, "_conn", None))  # unit-test fakes replace it
         self.frontend_url = frontend_url.rstrip("/")
         self.alerts = alerts  # app.alerts.Alerts: the shadow comparison's divergence alerts (0053: the definer writes refund alerts)
         self.library, self.store, self.limiter = library, store, limiter
@@ -120,29 +142,19 @@ class PaymentService:
     # ── POST /api/v1/public/streamers/{slug}/donations ──────────────────────
     async def checkout(self, slug: str, body: CheckoutRequest, client_ip: str | None = None) -> dict:
         creator = await self.public.donation_creator(slug)
-        if body.gateway == "stripe":  # migration 0058: routing decides, from a trusted country only
-            if "stripe" not in gateways(await self.countries.country(client_ip)):
-                security_event("payment_rejected", reason="gateway_not_allowed", streamer_slug=creator["streamer_slug"])
-                raise ApiError(403, GATEWAY_UNAVAILABLE, "gateway_unavailable")
-            if self.stripe is None:
-                raise ApiError(503, GATEWAY_UNAVAILABLE, "stripe_not_configured")
+        country = await self.countries.country(client_ip)  # migration 0058: a trusted country only, never the request's
+        if body.gateway == "stripe":
+            self._stripe_allowed(creator, country)
         try:
             currency = pricing.normalize_currency(body.currency)
         except pricing.UnsupportedCurrency:
             raise rules.bad_request("Unsupported currency", "unsupported_currency") from None
         name = rules.donor_name(body.name)
-        # migration 0050: one read of the newest rates prices this whole checkout, and the donation keeps that rate
-        rates = await self.public.repo.exchange_rates()
-        # SEC (finding 5): a non-INR donation needs a real, fresh fetched rate (not the built-in table): the webhook
-        # credits amount_inr, and migration 0056's guard refuses a forged one, so checkout must not create one it would
-        # reject. INR is 1:1 and unaffected.
-        if currency != "INR" and (rates.id is None or rates.rate_date is None
-                                  or rates.rate_date < datetime.now(UTC).date() - timedelta(days=RATE_FRESH_DAYS)):
-            security_event("payment_rejected", reason="exchange_rate_stale", streamer_slug=creator["streamer_slug"])
-            raise ApiError(503, "This currency isn't available right now. Please try again later or donate in INR.",
-                           "exchange_rate_unavailable")
+        rates = await self._rates(creator, currency)
         rate = rates.to_inr[currency]
         amount, amount_inr = rules.checked_amount(body.amount, rate)
+        if body.gateway == "stripe" and (refusal := stripe_refusal(self.stripe_minimums, currency, amount)):
+            raise refusal  # OD-F1 / OD-G1: configured currencies and minimums only
         if body.ai_prompt is not None and body.ai_kind is None:
             raise rules.bad_request("An AI prompt needs ai_kind (sfx or music)", "ai_kind_required")
         attached = [k for k, v in (("voice", body.voice_message_url), ("hypersound", body.hypersound_url),
@@ -161,9 +173,39 @@ class PaymentService:
         prompt = rules.sanitize(body.ai_prompt, limit=5000) if kind.startswith("ai_") else None
         self._refuse_offensive(creator, name, message or prompt)
         attachment = await self._attachment(creator, kind, body, amount_inr, name)
+        routing = {"country": country, "country_source": getattr(self.countries, "source", "unknown"),
+                   "ip_hash": ip_hash(self.ip_pepper, client_ip)}  # OD-S01-3 (a): the intent's routing record
+        return await self._start_attempt(creator, body.gateway, {
+            "donor_name": name, "amount": amount, "currency": currency, "amount_inr": amount_inr, "message": message,
+            **self._attached(attachment), "exchange_rate_inr": rate, "exchange_rate_id": rates.id}, routing=routing)
 
+    def _stripe_allowed(self, creator: dict, country: str | None) -> None:
+        if "stripe" not in gateways(country):  # migration 0058: routing decides
+            security_event("payment_rejected", reason="gateway_not_allowed", streamer_slug=creator["streamer_slug"])
+            raise ApiError(403, GATEWAY_UNAVAILABLE, "gateway_unavailable")
+        if self.stripe is None:
+            raise ApiError(503, GATEWAY_UNAVAILABLE, "stripe_not_configured")
+
+    async def _rates(self, creator: dict, currency: str):
+        # migration 0050: one read of the newest rates prices this whole checkout, and the donation keeps that rate
+        rates = await self.public.repo.exchange_rates()
+        # SEC (finding 5): a non-INR donation needs a real, fresh fetched rate (not the built-in table): the webhook
+        # credits amount_inr, and migration 0056's guard refuses a forged one, so checkout must not create one it would
+        # reject. INR is 1:1 and unaffected.
+        if currency != "INR" and (rates.id is None or rates.rate_date is None
+                                  or rates.rate_date < datetime.now(UTC).date() - timedelta(days=RATE_FRESH_DAYS)):
+            security_event("payment_rejected", reason="exchange_rate_stale", streamer_slug=creator["streamer_slug"])
+            raise ApiError(503, "This currency isn't available right now. Please try again later or donate in INR.",
+                           "exchange_rate_unavailable")
+        return rates
+
+    async def _start_attempt(self, creator: dict, gateway: str, fields: dict, *, routing: dict | None = None,
+                             intent_id: str | None = None, token_hash: str | None = None) -> dict:
+        """The provider order and the pending donation: a checkout's first attempt (routing: a new intent) or a later
+        attempt of an intent (intent_id and the donor's existing token hash; migration 0076)."""
+        amount, currency = fields["amount"], fields["currency"]
         settings = await self.repo.payment_settings(creator["id"])
-        stripe = body.gateway == "stripe"
+        stripe = gateway == "stripe"
         account = None if stripe else await self._checkout_account(creator, settings)
         if not settings["order_prefix"]:  # never expected since migration 0049; the payout system could not match it
             security_event("payment_on_hold", reason="order_prefix_missing", streamer_slug=creator["streamer_slug"])
@@ -172,11 +214,9 @@ class PaymentService:
             security_event("payment_on_hold", reason="checkout_not_ready", streamer_slug=creator["streamer_slug"])
             raise ApiError(503, ON_HOLD, "checkout_not_ready")
         order_id = rules.new_order_id(settings["order_prefix"], self._now_ms())
+        row = {"streamer_id": creator["id"], "order_id": order_id, **fields, "routing": routing, "intent_id": intent_id}
         if stripe:
-            return await self._stripe_checkout(creator, order_id, amount, currency, {
-                "streamer_id": creator["id"], "order_id": order_id, "donor_name": name, "amount": amount,
-                "currency": currency, "amount_inr": amount_inr, "message": message, **self._attached(attachment),
-                "exchange_rate_inr": rate, "exchange_rate_id": rates.id})
+            return await self._stripe_checkout(creator, order_id, amount, currency, row, token_hash)
         try:
             order = await self.client.create_order(account, amount=rules.subunits(amount), currency=currency,
                                                    receipt=rules.receipt(order_id))
@@ -191,23 +231,22 @@ class PaymentService:
                 raise rules.bad_request("This amount or currency cannot be paid", "razorpay_rejected") from None
             raise ApiError(502, UNAVAILABLE, "razorpay_unavailable") from None
         token = await self._create_donation(creator, {
-            "streamer_id": creator["id"], "order_id": order_id, "provider_order_id": order.id,
-            "payment_account": account.name, "donor_name": name, "amount": amount, "currency": currency,
-            "amount_inr": amount_inr, "message": message, **self._attached(attachment),
-            "exchange_rate_inr": rate, "exchange_rate_id": rates.id})
-        return {"order_id": order_id, "razorpay_order_id": order.id, "razorpay_key_id": account.key_id,
-                "amount": float(amount), "amount_subunits": order.amount, "currency": currency,
-                "status_token": token}
+            **row, "provider_order_id": order.id, "payment_account": account.name}, token_hash)
+        return _with_token({"order_id": order_id, "razorpay_order_id": order.id, "razorpay_key_id": account.key_id,
+                            "amount": float(amount), "amount_subunits": order.amount, "currency": currency}, token)
 
     @staticmethod
     def _attached(attachment: dict) -> dict:
         return {k: attachment.get(k) for k in ("voice_message_url", "hypersound_url", "media_url", "media_type",
                                                "ai_kind", "ai_prompt", "ai_seconds", "soundboard_key")}
 
-    async def _create_donation(self, creator: dict, row: dict) -> str:
+    async def _create_donation(self, creator: dict, row: dict, token_hash: str | None = None) -> str | None:
         """The pending donation (one insert path for both gateways, so 0053's guard and 0056's rate and timestamp
-        binding apply unchanged); returns the donor's status token."""
-        token, token_hash = rules.new_status_token()
+        binding apply unchanged); returns the donor's new status token, or None for a later attempt of an intent
+        (migration 0076: it keeps the donor's token)."""
+        token = None
+        if token_hash is None:
+            token, token_hash = rules.new_status_token()
         for kind, column in (("voice", "voice_message_url"), ("media", "media_url")):
             if row.get(column):  # again, right before the insert: the provider call above may have been slow
                 rules.check_upload_age(row[column], self._now_ms(), kind)
@@ -217,6 +256,10 @@ class PaymentService:
             security_event("payment_rejected", reason="hypersound_removed", streamer_slug=creator["streamer_slug"])
             raise rules.bad_request(rules.ATTACHMENT_ERRORS["hypersound"], "hypersound_url_invalid") from None
         except psycopg.Error as exc:
+            diag = getattr(exc, "diag", None)
+            if exc.sqlstate == OPEN_ATTEMPT_SQLSTATE or (
+                    exc.sqlstate == "23505" and getattr(diag, "constraint_name", None) == OPEN_ATTEMPT_INDEX):
+                raise attempt_open() from None  # migration 0076: a concurrent attempt of the same intent won
             if exc.sqlstate != INELIGIBLE:
                 raise
             # Became ineligible after the check above (status change, owner transfer): the unpaid order expires.
@@ -224,7 +267,8 @@ class PaymentService:
             raise donations_unavailable() from None
         return token
 
-    async def _stripe_checkout(self, creator: dict, order_id: str, amount: Decimal, currency: str, row: dict) -> dict:
+    async def _stripe_checkout(self, creator: dict, order_id: str, amount: Decimal, currency: str, row: dict,
+                               token_hash: str | None = None) -> dict:
         """Migration 0058: a hosted Checkout Session bound to our order id, then the pending Stripe donation (its
         session id in provider_order_id and order_lookup). Only the signed webhook completes it. The return pages carry
         the order id only, never the status token (the page already holds it)."""
@@ -245,10 +289,53 @@ class PaymentService:
             if exc.reason == "rejected":
                 raise rules.bad_request("This amount or currency cannot be paid", "stripe_rejected") from None
             raise ApiError(502, UNAVAILABLE, "stripe_unavailable") from None
-        token = await self._create_donation(creator, {
-            **row, "payment_provider": "stripe", "provider_order_id": session.id, "payment_account": STRIPE_ACCOUNT})
-        return {"order_id": order_id, "gateway": "stripe", "checkout_url": session.url, "amount": float(amount),
-                "amount_subunits": session.amount_total, "currency": currency, "status_token": token}
+        try:
+            token = await self._create_donation(creator, {
+                **row, "payment_provider": "stripe", "provider_order_id": session.id, "payment_account": STRIPE_ACCOUNT},
+                token_hash)
+        except ApiError:  # no donation row: the session must not stay payable (best effort; it expires in 24 h anyway)
+            with contextlib.suppress(StripeError):
+                await self.stripe.expire_session(session.id)
+            raise
+        return _with_token({"order_id": order_id, "gateway": "stripe", "checkout_url": session.url,
+                            "amount": float(amount), "amount_subunits": session.amount_total, "currency": currency},
+                           token)
+
+    # ── migration 0076: payment options and later attempts of an intent ─────
+    async def payment_options(self, slug: str, client_ip: str | None) -> dict:
+        """GET /api/v1/public/streamers/{slug}/payment-options: what the donor may choose before the first attempt
+        (P-1: an international donor picks either eligible provider), and Stripe's currencies and minimums."""
+        creator = await self.public.donation_creator(slug)
+        allowed = [g for g in gateways(await self.countries.country(client_ip)) if g != "stripe" or self.stripe]
+        stripe = {c: str(m) for c, m in sorted(self.stripe_minimums.items())} if "stripe" in allowed else {}
+        return {"gateways": allowed, "stripe_minimums": stripe}
+
+    async def attempt(self, order_id: str, token: str | None, gateway: str, client_ip: str | None) -> dict:
+        """POST /api/v1/public/donations/{order_id}/attempts (app.payments.attempts.new_attempt)."""
+        return await new_attempt(self, order_id, token, gateway, client_ip)
+
+    async def next_attempt(self, src: dict, gateway: str, client_ip: str | None) -> dict:
+        """A new attempt of src's intent with src's fields, priced at today's rate, the donor's token unchanged."""
+        creator = await self.public.donation_creator(src["streamer_slug"])
+        currency, amount = src["currency"], src["amount"]
+        if gateway == "stripe":
+            self._stripe_allowed(creator, await self.countries.country(client_ip))
+            if refusal := stripe_refusal(self.stripe_minimums, currency, amount):
+                raise refusal
+        rates = await self._rates(creator, currency)
+        rate = rates.to_inr[currency]
+        amount, amount_inr = rules.checked_amount(amount, rate)
+        kind = next((k for k, c in (("voice", "voice_message_url"), ("hypersound", "hypersound_url"),
+                                    ("media", "media_url")) if src[c]), f"ai_{src['ai_kind']}" if src["ai_kind"]
+                    else "text")
+        rules.check_minimum(creator, kind, amount, currency, rates.to_inr)
+        fields = {f: src[f] for f in ATTEMPT_FIELDS}
+        if kind == "hypersound":  # a new order and row: the sound must still be sellable, as at checkout
+            fields.update(await self._attachment(creator, kind, SimpleNamespace(hypersound_url=src["hypersound_url"]),
+                                                 amount_inr, src["donor_name"]))
+        return await self._start_attempt(creator, gateway, {
+            **fields, "amount": amount, "amount_inr": amount_inr, "exchange_rate_inr": rate,
+            "exchange_rate_id": rates.id}, intent_id=src["intent_id"], token_hash=src["status_token_hash"])
 
     @staticmethod
     def _refuse_offensive(creator: dict, name: str, text: str | None) -> None:

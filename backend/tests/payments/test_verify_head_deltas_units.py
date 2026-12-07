@@ -1369,3 +1369,108 @@ def test_the_accrual_head_adds_only_its_posters_and_table():
     for k in ("functions", "pins", "fn_acls"):
         assert {n: v for n, v in snap[k].items() if n not in ACCRUAL_FNS} == before[k], k
     assert found(at(ACCRUAL_HEAD), ACCRUAL_HEAD) == []
+
+
+INVOICING_HEAD = "0074"  # Partner Program invoicing
+FIXTURE_INVOICING = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{INVOICING_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_invoicing_head_moves_no_payment_expectation():
+    """Head 0074 (Partner Program invoicing, fail-closed): new partner tables and definers only, none a payment
+    object; its expectations are the accrual head's exactly (it reads the ledger, never writes it)."""
+    snap = snapshot.canonical(after_fields(INVOICING_HEAD))
+    assert list(FIXTURE_INVOICING["heads"]) == [INVOICING_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_INVOICING["heads"][INVOICING_HEAD]
+    assert snap == FIXTURE_INVOICING["snapshots"][FIXTURE_INVOICING["heads"][INVOICING_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, INVOICING_HEAD) == FIXTURE_INVOICING["behaviours"][
+        FIXTURE_INVOICING["behaviour_heads"][INVOICING_HEAD]]
+    assert snap == snapshot.canonical(after_fields(ACCRUAL_HEAD))
+    assert found(at(INVOICING_HEAD), INVOICING_HEAD) == []
+
+
+PAYOUT_HEAD = "0075"  # shared ledger W5, payout architecture (shadow only)
+FIXTURE_PAYOUT = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYOUT_HEAD}.json")).read_text(
+    encoding="utf-8"))
+PAYOUT_FNS = ("ledger_payout_figures", "ledger_payout_shadow_build", "ledger_shadow_adjustment_record",
+              "ledger_adjustments_guard")
+PAYOUT_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
+                 "ledger_payout_instruction_voids")
+
+
+def test_the_payout_head_adds_only_its_tables_and_functions():
+    """W5 (shadow only): five catalog-only relations guarded by 0067's append-only function, one definer for the
+    poster role, three owner-only functions; no PAY-15, 0067 or 0072 expectation moves; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(PAYOUT_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(PAYOUT_HEAD))
+    assert list(FIXTURE_PAYOUT["heads"]) == [PAYOUT_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_PAYOUT["heads"][PAYOUT_HEAD]
+    assert snap == FIXTURE_PAYOUT["snapshots"][FIXTURE_PAYOUT["heads"][PAYOUT_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, PAYOUT_HEAD) == FIXTURE_PAYOUT["behaviours"][
+        FIXTURE_PAYOUT["behaviour_heads"][PAYOUT_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == set(PAYOUT_FNS)
+    assert {n: snap["pins"][n] for n in PAYOUT_FNS} == verify.HEAD_DELTAS[PAYOUT_HEAD]["pins"]
+    assert set(snap["definers"]) - set(before["definers"]) == {"ledger_payout_shadow_build"}
+    assert {n: snap["fn_acls"][n] for n in PAYOUT_FNS} == {
+        n: (["hyperchat_ledger"] if n == "ledger_payout_shadow_build" else []) for n in PAYOUT_FNS}
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        *(f"{t}.{t}_append_only{x}" for t in PAYOUT_TABLES for x in ("", "_truncate")),
+        "ledger_adjustments.ledger_adjustments_guard"}
+    assert snap["no_data_relations"] == sorted({*before["no_data_relations"], *PAYOUT_TABLES})
+    for k in ("functions", "pins", "fn_acls"):  # the 0072 seams and every earlier pin are unchanged
+        assert {n: v for n, v in snap[k].items() if n not in PAYOUT_FNS} == before[k], k
+    assert found(at(PAYOUT_HEAD), PAYOUT_HEAD) == []
+
+
+ATTEMPTS_HEAD = "0076"  # W1 donation intents and payment attempts
+FIXTURE_ATTEMPTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{ATTEMPTS_HEAD}.json")).read_text(
+    encoding="utf-8"))
+ATTEMPT_FNS = {"donations_intent_guard", "donation_intent_sibling_paid", "payment_attempt_mark_final",
+               "donation_intents_purge_ip", "payment_refund_confirm"}
+
+
+def test_the_attempts_head_adds_its_guard_definers_and_table_and_repins_only_the_receive_definers():
+    """Head 0076 (W1): the five new functions, the donations and confirmations triggers, the two tables, and new pins for the two receive
+    definers (one added branch each); every other expectation is the payout head's (W5)."""
+    before = snapshot.canonical(after_fields(PAYOUT_HEAD))
+    snap = snapshot.canonical(after_fields(ATTEMPTS_HEAD))
+    assert list(FIXTURE_ATTEMPTS["heads"]) == [ATTEMPTS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_ATTEMPTS["heads"][ATTEMPTS_HEAD]
+    assert snap == FIXTURE_ATTEMPTS["snapshots"][FIXTURE_ATTEMPTS["heads"][ATTEMPTS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, ATTEMPTS_HEAD) == FIXTURE_ATTEMPTS["behaviours"][
+        FIXTURE_ATTEMPTS["behaviour_heads"][ATTEMPTS_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == ATTEMPT_FNS
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == ATTEMPT_FNS | {
+        "razorpay_webhook_receive", "stripe_webhook_receive"}
+    assert set(snap["definers"]) - set(before["definers"]) == {"payment_attempt_mark_final",
+                                                                "donation_intents_purge_ip", "payment_refund_confirm"}
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        "donations.donations_intent_guard", "payment_refund_confirmations.payment_refund_confirmations_guard",
+        "payment_refund_confirmations.payment_refund_confirmations_guard_truncate"}
+    assert snap["runtime_rights"]["donation_intents"] == [["hyperchat_app", "INSERT"], ["hyperchat_app", "SELECT"]]
+    assert snap["runtime_rights"]["payment_refund_confirmations"] == []  # readonly SELECT only; the definer writes
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in ATTEMPT_FNS} == before[k], k
+    assert snap["roles"] == before["roles"]
+    assert found(at(ATTEMPTS_HEAD), ATTEMPTS_HEAD) == []
+
+
+SCAN_HEAD = "0077"  # Partner Program invoice scan (D2)
+FIXTURE_SCAN = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SCAN_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_invoice_scan_head_adds_only_its_role():
+    """Head 0077 (owner decision D2): the scanner role (LOGIN NOINHERIT, schema USAGE) is the only expectation it adds;
+    every other expectation is the attempts head's (0076) exactly."""
+    snap = snapshot.canonical(after_fields(SCAN_HEAD))
+    assert list(FIXTURE_SCAN["heads"]) == [SCAN_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_SCAN["heads"][SCAN_HEAD]
+    assert snap == FIXTURE_SCAN["snapshots"][FIXTURE_SCAN["heads"][SCAN_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SCAN_HEAD) == FIXTURE_SCAN["behaviours"][
+        FIXTURE_SCAN["behaviour_heads"][SCAN_HEAD]]
+    before = snapshot.canonical(after_fields(ATTEMPTS_HEAD))
+    changed = {k for k in snap if snap[k] != before[k]}
+    assert changed <= {"roles", "schema_usage"}, changed
+    assert found(at(SCAN_HEAD), SCAN_HEAD) == []
