@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { proxy } from "../proxy";
 import { mediaOriginOf, securityHeaders } from "./headers";
 import {
@@ -152,6 +152,24 @@ describe("proxy", () => {
     expect(res.headers.get("x-middleware-rewrite")).toBe("https://dashboard.quicktestspace.site/dashboard");
     expect(res.headers.get("x-robots-tag")).toBe("noindex");
     expect(res.headers.get("content-security-policy")).toMatch(/'nonce-[A-Za-z0-9+/=]+'/);
+  });
+
+  it("takes the public host's media-src from HYPERCHAT_MEDIA_BASE_URL", async () => {
+    vi.stubEnv("HYPERCHAT_MEDIA_BASE_URL", "https://acct.r2.cloudflarestorage.com/hyperchat-dev-media");
+    vi.resetModules();
+    try {
+      const fresh = (await import("../proxy")).proxy;
+      const at = (url: string) => fresh(new NextRequest(url, { headers: { host: new URL(url).host } }));
+      expect(at("https://quicktestspace.site/tsukii").headers.get("content-security-policy")).toContain(
+        "media-src 'self' https://acct.r2.cloudflarestorage.com;",
+      );
+      expect(
+        at("https://dashboard.quicktestspace.site/").headers.get("content-security-policy"),
+      ).not.toContain("media-src");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 
   it("redirects the API's Google failure link to the sign-in page, error kept", () => {
