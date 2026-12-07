@@ -85,6 +85,18 @@ export const donorApi = {
         params: { order_id: orderId },
       }),
     ),
+  /** The platform's HyperSound library: the only sounds a donor can buy (a creator's own board audio is not sold). */
+  hypersounds: () => api.get("/api/v1/public/hypersounds", DONOR),
+  /** The creator's board, when it is on: it decides which library sounds this creator sells. */
+  soundboard: (slug: string) =>
+    api.get("/api/v1/public/streamers/{slug}/soundboard", { ...DONOR, params: { slug } }),
+  /** A short-lived signed URL to hear a sound before buying it (the API allows only what checkout would sell). */
+  preview: (slug: string, soundUrl: string) =>
+    api.post(
+      "/api/v1/public/streamers/{slug}/sounds/play",
+      { sound_url: soundUrl },
+      { ...DONOR, params: { slug } },
+    ),
   /** Another attempt of the same donation (no new token): an open Razorpay order comes back as it is (`reused`). */
   attempt: async (orderId: string, token: string, gateway: Gateway) =>
     cast<Order>(

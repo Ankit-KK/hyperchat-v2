@@ -13,11 +13,13 @@ import {
   type PaymentOptions,
 } from "./donor-api";
 import type { Creator, Pricing } from "./creator";
+import { KIND_LABELS, kindsFor, minimumFor, SoundPicker, type Kind } from "./attachments";
 import "./razorpay-checkout.css";
 
 /** The currencies the API takes (backend/app/public/pricing.py); anything else is a 400 there. */
 export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "PHP"] as const;
 export const POLL_MS = 5_000; // the status bucket (60/min per IP) is shared with payment-options
+export const AI_PROMPT_MAX = 500; // backend/app/payments/rules.py AI_PROMPT_MAX
 export const POLL_LIMIT = 36; // three minutes, then the donor is told the check continues server-side
 
 /** `first`: the order the first checkout returned, opened at once (a reload or a Stripe return has none). */
@@ -92,7 +94,10 @@ function DonateForm({
   options,
   onStarted,
 }: Omit<Props, "accent"> & { options: PaymentOptions | null; onStarted: (d: Donation) => void }) {
-  const ids = { currency: useId(), message: useId(), gateway: useId() };
+  const ids = { currency: useId(), message: useId(), prompt: useId() };
+  const kinds = kindsFor(creator);
+  const [kind, setKind] = useState<Kind>("text");
+  const [sound, setSound] = useState("");
   const [currency, setCurrency] = useState<string>("INR");
   const [fetched, setFetched] = useState<{ currency: string; data: Pricing | null } | null>(null);
   const own = currency === (pricing?.currency ?? "INR") && pricing;
@@ -131,11 +136,16 @@ function DonateForm({
       const form = new FormData(event.currentTarget);
       const name = text(form, "name").trim();
       const message = text(form, "message").trim();
+      if (kind === "hypersound" && !sound) return setOutcome({ tone: "error", text: "Choose a sound." });
+      // One attachment per donation, and a message only with a text one: the API refuses anything else.
       const result = await donorApi.checkout(creator.slug, {
         name,
         amount: text(form, "amount").trim(), // a decimal string: the API takes at most 2 decimals, exactly
         currency,
-        message: message || null,
+        message: kind === "text" ? message || null : null,
+        hypersound_url: kind === "hypersound" ? sound : null,
+        ai_kind: kind === "ai_sfx" ? "sfx" : kind === "ai_music" ? "music" : null,
+        ai_prompt: kind === "ai_sfx" || kind === "ai_music" ? text(form, "prompt").trim() : null,
         gateway: chosen,
       });
       if (!result.ok) return setOutcome(failure(result));
@@ -191,29 +201,63 @@ function DonateForm({
           </select>
         </div>
       </div>
+      {kinds.length > 1 && (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">What to send</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {kinds.map((k) => (
+              <label key={k} className="flex items-center gap-2 text-sm">
+                <input type="radio" name="kind" value={k} checked={kind === k} onChange={() => setKind(k)} />
+                {KIND_LABELS[k]}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       {prices && (
         <p className="text-sm text-muted-foreground">
-          Minimum {formatMoney(prices.min_text, prices.currency)}
-          {prices.tts_enabled && creator.tts_enabled
+          Minimum {formatMoney(minimumFor(prices, kind), prices.currency)}
+          {kind === "text" && prices.tts_enabled && creator.tts_enabled
             ? `; messages from ${formatMoney(prices.min_tts, prices.currency)} are read aloud on stream`
             : ""}
-          .
+          {kind === "ai_sfx" ? `; the sound plays for up to ${prices.ai_sfx_seconds} seconds` : ""}
+          {kind === "ai_music" ? `; the music plays for up to ${prices.ai_music_seconds} seconds` : ""}.
         </p>
       )}
-      <div className="space-y-1">
-        <Label htmlFor={ids.message}>Message (optional)</Label>
-        <textarea
-          id={ids.message}
-          name="message"
-          rows={3}
-          maxLength={limit}
-          aria-describedby={`${ids.message}-hint`}
-          className="w-full rounded-md border border-border bg-background px-3 py-2"
-        />
-        <p id={`${ids.message}-hint`} className="text-xs text-muted-foreground">
-          Up to {limit} characters for this amount.
-        </p>
-      </div>
+      {kind === "text" && (
+        <div className="space-y-1">
+          <Label htmlFor={ids.message}>Message (optional)</Label>
+          <textarea
+            id={ids.message}
+            name="message"
+            rows={3}
+            maxLength={limit}
+            aria-describedby={`${ids.message}-hint`}
+            className="w-full rounded-md border border-border bg-background px-3 py-2"
+          />
+          <p id={`${ids.message}-hint`} className="text-xs text-muted-foreground">
+            Up to {limit} characters for this amount.
+          </p>
+        </div>
+      )}
+      {kind === "hypersound" && <SoundPicker creator={creator} value={sound} onChange={setSound} />}
+      {(kind === "ai_sfx" || kind === "ai_music") && (
+        <div className="space-y-1">
+          <Label htmlFor={ids.prompt}>Describe the {kind === "ai_sfx" ? "sound" : "music"}</Label>
+          <textarea
+            id={ids.prompt}
+            name="prompt"
+            rows={2}
+            required
+            maxLength={AI_PROMPT_MAX}
+            aria-describedby={`${ids.prompt}-hint`}
+            className="w-full rounded-md border border-border bg-background px-3 py-2"
+          />
+          <p id={`${ids.prompt}-hint`} className="text-xs text-muted-foreground">
+            Up to {AI_PROMPT_MAX} characters. It is made after the payment and plays on stream when ready.
+          </p>
+        </div>
+      )}
       {both && (
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium">Pay with</legend>
