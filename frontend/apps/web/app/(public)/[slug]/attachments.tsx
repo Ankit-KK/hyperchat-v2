@@ -73,6 +73,8 @@ export function SoundPicker({
   const [problem, setProblem] = useState<Outcome>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
+  // Every click, Stop and unmount moves this on: an answer or audio event from an older preview then does nothing.
+  const turn = useRef(0);
 
   useEffect(() => {
     let live = true;
@@ -90,25 +92,33 @@ export function SoundPicker({
     });
     return () => {
       live = false;
+      turn.current++;
       audio.current?.pause();
     };
   }, [creator.slug, creator.soundboard_enabled]);
 
   async function preview(sound: Sound) {
+    const mine = ++turn.current;
+    const current = () => turn.current === mine;
     audio.current?.pause();
-    if (playing === sound.audio_url) return setPlaying(null);
+    if (playing === sound.audio_url) return setPlaying(null); // Stop
     setProblem(null);
+    setPlaying(sound.audio_url); // Stop is offered while the signed URL is asked for
     const result = await donorApi.preview(creator.slug, sound.audio_url);
-    if (!result.ok) return setProblem(failure(result));
+    if (!current()) return;
+    if (!result.ok) {
+      setPlaying(null);
+      return setProblem(failure(result));
+    }
     const player = (audio.current ??= new Audio());
     player.src = result.data.url; // signed for a minute: never stored, asked again for the next preview
     const stopped = () => {
+      if (!current()) return; // a newer preview or Stop interrupted this one: nothing failed
       setPlaying(null);
       setProblem({ tone: "error", text: "The preview could not be played. Please try again." });
     };
-    player.onended = () => setPlaying(null);
+    player.onended = () => current() && setPlaying(null);
     player.onerror = stopped;
-    setPlaying(sound.audio_url);
     void player.play().catch(stopped);
   }
 
