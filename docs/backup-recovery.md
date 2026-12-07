@@ -26,7 +26,7 @@ Repository-side backup, verification and recovery for HyperChat V2 (A3).
 | | Production | DEV |
 |---|---|---|
 | Database | `hyperchat` | `hyperchat_dev` |
-| Cluster | `17/hyperchat`, port 5432 | `15/restoretest`, port 5433 (shared VPS); `17/hyperchat_dev`, port 5433 (DEV's own host, PostgreSQL 17) |
+| Cluster | `17/hyperchat`, port 5432 | `17/hyperchat_dev`, port 5433 (DEV's own host, PostgreSQL 17, since 2026-12-07); before that `15/restoretest`, port 5433, on the shared VPS |
 | Tools | `/usr/lib/postgresql/17/bin` | the cluster's major: `/usr/lib/postgresql/15/bin` or `/usr/lib/postgresql/17/bin` |
 | Local directory | `/var/backups/hyperchat` (root 0700) | `/var/backups/hyperchat-dev` (root 0700) |
 | KYC witness | `/var/lib/hyperchat-kyc/prod.witness` | `/var/lib/hyperchat-kyc/dev.witness` |
@@ -480,7 +480,7 @@ Stop order is the reverse. The worker can stop at any time.
   one (`AssertPathExistsGlob`). Install them in **one** step, with `<cluster>` = `15-restoretest` (shared VPS) or
   `17-hyperchat_dev` (DEV's own host): `install -o root -g root -m 644 deploy/backup/hyperchat-dev-pgbackup.{service,timer} /etc/systemd/system/ && install -d -o root -g root -m 755 /etc/systemd/system/hyperchat-dev-pgbackup.service.d && install -o root -g root -m 644 deploy/backup/hyperchat-dev-pgbackup.service.d/cluster-<cluster>.conf /etc/systemd/system/hyperchat-dev-pgbackup.service.d/`.
   Never both drop-ins on one host. Then `systemctl daemon-reload`; `systemctl show -p Requires hyperchat-dev-pgbackup.service`
-  must name the host's cluster. On the shared VPS the S0-6 backup monitor pins the unit's hash: re-pin it in the same window.
+  must name the host's cluster. The S0-6 backup monitor (installed on DEV's host, not in this repository) pins the unit's hash: re-pin it in the same window.
 - **Sandbox (audit S7):** both backup units carry `NoNewPrivileges`, `ProtectSystem=strict` with `ReadWritePaths` for the environment's own backup directory only, `PrivateTmp` and `ProtectHome`.
   - **The backup script runs the PostgreSQL tools through `runuser -u postgres --`, never `sudo`.**
     - The host's sudo is sudo-rs, which refuses to run at all under `NoNewPrivileges`. The transient-unit probe of 2026-11-28 showed it on both clusters, with the message "the no new privileges flag is set, which prevents sudo from running as root".
