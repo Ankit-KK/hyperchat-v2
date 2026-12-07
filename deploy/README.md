@@ -26,9 +26,14 @@ the default; every other value is refused:
 | Isolation audit | `bash deploy/check_isolation.sh dev` | `HYPERCHAT_DEV_CLUSTER=17/hyperchat_dev bash deploy/check_isolation.sh dev` |
 | Port, socket, database, env files | 5433, `/var/run/postgresql`, `hyperchat_dev`, unchanged | the same |
 
-Preconditions for DEV's own host (not facts; each needs its own approval): a host with the VPS's operating system
-(Ubuntu 26.04, system `python3.14` for the release venv, distro nginx >= 1.25 for the vhost's `http2 on;`); only the
-DEV units, vhost (`api.quicktestspace.site.conf`), catch-all and the four DEV snippets are installed there, never a
+DEV's own host is the repurposed PAY-15 laboratory VM on Oracle Cloud (aarch64), with the two lab PostgreSQL clusters
+(`15/pay15test`, `17/pay15test`) kept on it, stopped (start mode manual) and never written by DEV. Its preconditions
+(not facts; each needs its own approval): Ubuntu 24.04 LTS as installed (no OS upgrade); `python3.14` and
+`python3.14-venv` from the deadsnakes PPA, the only packages that PPA may supply (apt preferences pin, signing key
+checked against Launchpad's recorded fingerprint; community-maintained, so its security updates are watched and
+applied by hand), with a hash-pinned standalone CPython build as the fallback; Ubuntu's nginx 1.24 (the DEV vhost uses
+`listen 443 ssl http2;`, which 1.24 and 1.25+ both accept; CI checks the DEV files on 1.24); PostgreSQL 15 and 17 from
+PGDG; only the DEV units, vhost (`api.quicktestspace.site.conf`), catch-all and the four DEV snippets are installed there, never a
 `hyperchat-prod-*` unit or `api.hyperchat.space*` file; the PostgreSQL 15 binaries stay installed while any DEV set
 taken on `15/restoretest` is in retention (docs/backup-recovery.md); `nginx_fingerprints.txt` records the VPS, so the new
 host gets its own install record. The PAY-15 6b gate kit (`deploy/pay15-6b/`) is bound to the VPS's DEV cluster and is
