@@ -567,6 +567,85 @@ describe("sounds", () => {
     expect(screen.getByRole("button", { name: "Play boom" })).toBeTruthy();
   });
 
+  describe("a preview interrupted before it settles", () => {
+    let audios: { src: string; played: boolean; reject?: (e: Error) => void }[];
+    beforeEach(() => {
+      audios = [];
+      vi.stubGlobal(
+        "Audio",
+        class {
+          src = "";
+          played = false;
+          reject?: (e: Error) => void;
+          onerror: (() => void) | null = null;
+          constructor() {
+            audios.push(this);
+          }
+          pause() {
+            this.reject?.(new DOMException("interrupted", "AbortError"));
+          }
+          play() {
+            this.played = true;
+            return new Promise<void>((_, reject) => (this.reject = reject)); // never settles on its own
+          }
+        },
+      );
+    });
+    const deferred = () => {
+      let resolve!: (r: Result) => void;
+      const promise = new Promise<Result>((r) => (resolve = r));
+      return { promise, resolve };
+    };
+
+    it("Stop before play() settles is not an error, and the button goes back to Play", async () => {
+      answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+      answers.preview = () => ok({ url: "https://signed.example/boom", expires_in: 60 });
+      await open();
+      fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+      const play = await screen.findByRole("button", { name: "Play boom" });
+      await act(async () => {
+        fireEvent.click(play);
+      });
+      expect(audios[0]!.played).toBe(true); // play() is pending
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Stop boom" }));
+      });
+      expect(screen.getByRole("button", { name: "Play boom" })).toBeTruthy();
+      expect(screen.queryByText(/could not be played/)).toBeNull();
+    });
+
+    it("an answer arriving after the picker is gone plays nothing", async () => {
+      const late = deferred();
+      answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+      answers.preview = () => late.promise as unknown as Result;
+      await open();
+      fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Play boom" }));
+      fireEvent.click(screen.getByRole("radio", { name: "Message" })); // the picker unmounts
+      await act(async () => late.resolve(ok({ url: "https://signed.example/boom", expires_in: 60 })));
+      expect(audios.some((a) => a.played)).toBe(false);
+    });
+
+    it("of two quick clicks, only the later sound plays, whatever order the answers come in", async () => {
+      const first = deferred();
+      answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("horn")] });
+      answers.preview = (_slug, url) =>
+        (String(url).includes("boom")
+          ? first.promise
+          : ok({ url: "https://signed.example/horn", expires_in: 60 })) as unknown as Result;
+      await open();
+      fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Play boom" }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Play horn" }));
+      });
+      await act(async () => first.resolve(ok({ url: "https://signed.example/boom", expires_in: 60 })));
+      expect(audios.filter((a) => a.played).map((a) => a.src)).toEqual(["https://signed.example/horn"]);
+      expect(screen.getByRole("button", { name: "Stop horn" })).toBeTruthy();
+      expect(screen.queryByText(/could not be played/)).toBeNull();
+    });
+  });
+
   it("asks for a sound before any checkout", async () => {
     answers.hypersounds = () => ok({ sounds: [lib("boom")] });
     await open();
