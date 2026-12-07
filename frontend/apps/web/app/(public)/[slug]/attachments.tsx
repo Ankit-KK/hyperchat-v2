@@ -78,6 +78,7 @@ export function SoundPicker({
 
   useEffect(() => {
     let live = true;
+    const previews = turn;
     void Promise.all([
       donorApi.hypersounds(),
       creator.soundboard_enabled ? donorApi.soundboard(creator.slug) : Promise.resolve(null),
@@ -92,7 +93,7 @@ export function SoundPicker({
     });
     return () => {
       live = false;
-      turn.current++;
+      previews.current++; // the counter itself, not a value read at mount: older previews must stop
       audio.current?.pause();
     };
   }, [creator.slug, creator.soundboard_enabled]);
