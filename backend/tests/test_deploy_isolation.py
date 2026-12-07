@@ -818,6 +818,21 @@ def test_the_audit_reads_devs_own_pg17_cluster_only_when_told(tmp_path, monkeypa
 
 
 @needs_bash
+def test_the_ledger_poster_ident_check_runs_on_devs_own_pg17_cluster(tmp_path, monkeypatch):
+    """0087 on 17/hyperchat_dev: the poster's ident row is checked in that cluster's map, and a wrong row fails it."""
+    fake_dev(tmp_path)
+    move_dev_cluster(tmp_path)
+    monkeypatch.setenv("HYPERCHAT_DEV_CLUSTER", "17/hyperchat_dev")
+    label = "only hyperchat-ledger maps to hyperchat_ledger_poster, and it to nothing else"
+    out = audit(tmp_path)
+    assert out.returncode == 0 and f"OK    {label}" in out.stdout.splitlines(), out.stdout
+    ident = tmp_path / "etc/postgresql/17/hyperchat_dev/pg_ident.conf"
+    ident.write_text(ident.read_text() + "hyperchat   hyperchat         hyperchat_ledger_poster\n")  # the API user
+    out = audit(tmp_path)
+    assert out.returncode == 1 and any(line.startswith(f"FAIL  {label}") for line in out.stdout.splitlines()), out.stdout
+
+
+@needs_bash
 @pytest.mark.parametrize("value", ["17/hyperchat", "18/hyperchat_dev", "15/hyperchat_dev", "", "17/hyperchat_dev "])
 def test_the_audit_refuses_any_other_dev_cluster(tmp_path, monkeypatch, value):
     fake_dev(tmp_path)
