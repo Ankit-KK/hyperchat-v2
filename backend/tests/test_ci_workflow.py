@@ -248,7 +248,7 @@ def test_every_external_image_and_apt_fetch_in_ci_goes_through_the_retry_helper(
                 for image in _IMAGE.findall(line):
                     images_seen += 1
                     assert image in pulled, (job, name, image)
-    assert images_seen >= 3 and apt_installs == 3  # nginx, ubuntu, postgres 15; all three apt installs (incl. the invoice-scan step): not vacuous
+    assert images_seen >= 3 and apt_installs == 4  # nginx, ubuntu, postgres 15; all four apt installs (incl. the invoice-scan step and the DEV files on 24.04): not vacuous
     helper = (REPO / APT).read_text(encoding="utf-8")
     assert "azure.archive.ubuntu.com" in helper and "ftp.debian.org" in helper  # the official-mirror fallbacks
     assert "--error-on=any" in helper and "trusted=yes" not in helper and "allow-unauthenticated" not in helper
