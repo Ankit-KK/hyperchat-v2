@@ -3385,6 +3385,49 @@ def test_stripe_refunds_reverse_disputes_stay_held_in_apply_mode_and_the_report_
     assert vdb.settle(did) == "hold"
     with vdb.owner() as c:
         assert c.execute("SELECT applied_reversed_paise, hold FROM public.donation_reversals WHERE donation_id = %s",
-                         (did,)).fetchone() == (2500, "H-DISPUTE-MODE")
+                         (did,)).fetchone() == (2500, "H-BOTH")  # OD-11 (a) (W4 C): a refund and a loss
     report = pre_a5c(vdb.verify())
     assert _no_violation(report), report["findings"]
+
+
+def _resolve_both(vdb, did, amount, run):
+    return vdb.one("SELECT public.payment_accounting_resolve_both(%s, %s, %s)", (did, amount, run))
+
+
+def test_stripe_resolve_both_is_the_audited_exception_and_i19_flags_a_tampered_amount(vdb):
+    """0085 (W4 C): the owner's resolve-both within [max(R, L), min(captured, R + L)] on the current evidence is the
+    audited exception (no violation, its run is resolve-both); an amount moved afterwards outside the bounds is I19."""
+    vdb.go("active", "apply")
+    sid = vdb.creator()
+    did, pi = _stripe_donation(vdb, sid)
+    _stripe_evidence(vdb, did, pi, "refund", "re_TESTvrf" + secrets.token_hex(4), "succeeded", 2500)
+    _stripe_evidence(vdb, did, pi, "dispute", "du_TESTvrf" + secrets.token_hex(4), "lost", 5000, deducted=5000)
+    assert vdb.settle(did) == "hold"
+    run = vdb.run("resolve-both", [did])
+    assert _resolve_both(vdb, did, 6000, run) == "resolved"
+    report = pre_a5c(vdb.verify())
+    assert _no_violation(report), report["findings"]
+    assert not found(report, "I19") and not found(report, "D-10"), report["findings"]
+    # an owner replays resolve-both statement for statement with an amount outside [5000, 7500]
+    did, pi = _stripe_donation(vdb, sid)
+    _stripe_evidence(vdb, did, pi, "refund", "re_TESTvrf" + secrets.token_hex(4), "succeeded", 2500)
+    _stripe_evidence(vdb, did, pi, "dispute", "du_TESTvrf" + secrets.token_hex(4), "lost", 5000, deducted=5000)
+    assert vdb.settle(did) == "hold"
+    run = vdb.run("resolve-both", [did])
+    with vdb.owner() as c, c.transaction():
+        c.execute("UPDATE public.donation_reversals SET applied_reversed_paise = 9000, hold = NULL, "
+                  "evaluated_at = now() WHERE donation_id = %s", (did,))
+        c.execute("INSERT INTO public.donation_credit_events (donation_id, streamer_id, donator_name_lower, cause, "
+                  "payment_status, moderation_status, credited_before, credited_after, delta_inr, delta_count, "
+                  "total_after, actor, reversed_before_paise, reversed_after_paise, hold_before, hold_after, "
+                  "evidence_refs, run_id) SELECT d.id, d.streamer_id, lower(d.donor_name), 'manual', d.payment_status, "
+                  "d.moderation_status, d.credited_inr, d.credited_inr, 0, 0, NULL, session_user, 0, 9000, "
+                  "'H-BOTH', NULL, NULL, %s FROM public.donations d WHERE d.id = %s", (run, did))
+        c.execute("SELECT set_config('hyperchat.accounting_ack', '1', true)")
+        c.execute("UPDATE public.donation_accounting_evaluations SET ack_fp = public.payment_evidence_fp(%s), "
+                  "ack_run = %s, outcome = 'resolved-both' WHERE donation_id = %s", (did, run, did))
+        c.execute("SELECT set_config('hyperchat.accounting_ack', '', true)")
+        c.execute("UPDATE public.donations SET updated_at = now() WHERE id = %s", (did,))
+    report = vdb.verify()
+    assert found(report, "I19", "structural", "resolve_both_bounds"), [(f["invariant"], f["detail"]) for f in report["findings"] if f["invariant"] in ("I4", "I19", "I12")]
+

@@ -75,7 +75,15 @@ STATUS_OF = {0: "clean", 1: "attention", 2: "violation"}
 ACCOUNTING_CAUSES = ("evaluation", "hold", "resolved", "manual", "activation", "revert")
 HOLD_CODES = frozenset(accounting.HOLDS + (accounting.DISPUTE_MODE_HOLD,))
 FLAG_CODES = frozenset({"F-BOTH", "F-OPEN"})
-RUN_COMMAND = {"activation": "reconcile", "revert": "revert", "keep": "resolve-keep", "apply": "resolve-apply"}
+RUN_COMMAND = {"activation": "reconcile", "revert": "revert", "keep": "resolve-keep", "apply": "resolve-apply",
+               "both": "resolve-both"}  # 0085 (W4 C): OD-11 (a)
+BOTH_HOLD = "H-BOTH"
+
+
+def _is_resolve_both(h) -> bool:
+    """0085's resolve-both history row: manual, no evidence references, releasing H-BOTH (a keep releases
+    H-DISPUTE-MODE)."""
+    return h["cause"] == "manual" and h["evidence_refs"] is None and h["hold_before"] == BOTH_HOLD
 RUNTIME_ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
                  "hyperchat_readonly")
 
@@ -1975,6 +1983,20 @@ HEAD_DELTAS = {
         runtime_rights={"payment_payout_clearances": frozenset(), "payment_reversal_monitor_runs": frozenset(),
                         "payment_evidence_mismatch_resolutions": frozenset()},
     ),
+    "0085": _delta(
+        "W4 C (OD-11 (a), OD-1 for Stripe; migration 0085): the hold vocabularies gain H-BOTH and the run commands "
+        "resolve-both (CHECKs, outside I10's scope); donation_accounting_core re-created from 0071's body (H-BOTH "
+        "accepted only for a Stripe refund plus a lost dispute, its acknowledgement kept like a keep's, a Stripe loss "
+        "counted in the charge currency, a Stripe clear reversal R or L, never both); the new owner-only "
+        "payment_accounting_resolve_both (no runtime EXECUTE) releases H-BOTH within [max(R, L), min(captured, R + L)] "
+        "under a scoped resolve-both run (I19). Razorpay rules, signatures and every other pin unchanged.",
+        functions={"payment_accounting_resolve_both": _fn("p_donation uuid, p_reversed bigint, p_run bigint", "text",
+                                                          "plpgsql", _SPT)},
+        pins={"donation_accounting_core": "14887715851df7bb3b6a493eff65a341",  # md5(prosrc), read on PG17
+              "payment_accounting_resolve_both": "f271d8f84d8e7c8e64b1aaef3e4a5413"},
+        definers=frozenset({"payment_accounting_resolve_both"}),
+        fn_acls={"payment_accounting_resolve_both": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
@@ -2963,7 +2985,7 @@ class Verifier:
             if h["cause"] in ("writer", "backfill", "hold") and after != before:
                 self.add("I4", "structural", "history", h["id"], donation=did, problem="reversal_changed_by_" +
                          h["cause"])
-            if h["cause"] == "manual" and h["evidence_refs"] is None and after != before:
+            if h["cause"] == "manual" and h["evidence_refs"] is None and after != before and not _is_resolve_both(h):
                 self.add("I4", "structural", "history", h["id"], donation=did, problem="keep_changed_reversal")
             if h["cause"] == "revert" and (after != 0 or h["hold_after"] is not None):
                 self.add("I4", "structural", "history", h["id"], donation=did, problem="revert_not_zero")
@@ -3077,8 +3099,8 @@ class Verifier:
             if h["cause"] not in ("manual", "activation", "revert") or h["run_id"] not in self.runs \
                     or not self.in_scope_donation(h["donation_id"], h["streamer_id"]):
                 continue
-            kind = "keep" if h["cause"] == "manual" and h["evidence_refs"] is None else (
-                "apply" if h["cause"] == "manual" else h["cause"])
+            kind = "both" if _is_resolve_both(h) else "keep" if h["cause"] == "manual" and h["evidence_refs"] is None \
+                else ("apply" if h["cause"] == "manual" else h["cause"])
             run = self.runs[h["run_id"]]
             info = self.valid_runs.get(h["run_id"])
             d = self.donations.get(h["donation_id"]) or {}
@@ -3096,8 +3118,9 @@ class Verifier:
             keep = next((h for h in self.budget.each(self.by_donation.get(did, ())) if h["run_id"] == ev["ack_run"]
                          and h["cause"] == "manual" and h["evidence_refs"] is None), None)
             d = self.donations.get(did) or {}
-            if keep is not None and (self.runs[ev["ack_run"]]["command"] != "resolve-keep" or not scope_covers(
-                    info, "resolve-keep", did, d.get("streamer_id"), bool(d.get("v2")), keep["created_at"])):
+            command = "resolve-both" if keep is not None and _is_resolve_both(keep) else "resolve-keep"
+            if keep is not None and (self.runs[ev["ack_run"]]["command"] != command or not scope_covers(
+                    info, command, did, d.get("streamer_id"), bool(d.get("v2")), keep["created_at"])):
                 self.add("D-10", "audit_integrity", "donation", did, problem="scope_mismatch", run=ev["ack_run"])
 
     def run_valid_for(self, rid, row, command) -> bool:
@@ -3200,6 +3223,11 @@ class Verifier:
             if refs is not None:
                 if command != "resolve-apply":
                     out.append("run")
+            elif _is_resolve_both(h):  # 0085: resolve-both may move the amount (I19 checks its bounds)
+                if command is None:
+                    out.append("run")
+                elif command != "resolve-both":
+                    out.append("both_run")
             else:  # a keep: the whole keep-operation contract (0034 l. 543-554)
                 if command is None:  # §2.2: a missing run is row_shape:run (and D-10's missing_run)
                     out.append("run")
@@ -3498,6 +3526,23 @@ class Verifier:
                     return
                 detail["ack"] = "mode_order_uncertain"  # fceadd95 continued here; the later checks still run
             # A1: no other outcome grants the keep exception; an unproven ack never makes the keep agree
+        if not agree and x_hold is None and e.hold == BOTH_HOLD and last_acct is not None \
+                and _is_resolve_both(last_acct) and last_acct["hold_after"] is None:
+            # 0085 (W4 C): the owner's resolve-both on this exact evidence is the audited exception, within I19's
+            # bounds [max(R, L), min(captured, R + L)] of the current evidence
+            if not (self.run_valid_for(last_acct["run_id"], last_acct, "resolve-both") and ev is not None
+                    and ev["ack_run"] == last_acct["run_id"] and ev["ack_fp"] == fp_now and fp_equal):
+                self.add("I19", "structural", "donation", did, problem="resolve_both_unauthorised",
+                         run=last_acct["run_id"])
+                return
+            refunds = accounting.processed_refunds_paise(donation, cur)
+            lost = accounting.lost_deductions_paise(donation, cur)
+            low, high = max(refunds, lost), min(accounting.captured_paise(donation), refunds + lost)
+            if x_applied != _paise(last_acct["reversed_after_paise"]) or not low <= x_applied <= high:
+                self.add("I19", "structural", "donation", did, problem="resolve_both_bounds", applied=x_applied,
+                         low=low, high=high, run=last_acct["run_id"])
+                return
+            agree, exception = True, "resolve-both"
         if not agree and last_acct is not None and last_acct["cause"] == "revert" and (x_applied, x_hold) == (0, None) \
                 and self.run_valid_for(last_acct["run_id"], last_acct, "revert"):
             if self.state != "active":

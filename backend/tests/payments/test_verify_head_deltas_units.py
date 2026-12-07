@@ -1510,3 +1510,26 @@ def test_the_reversals_b_head_adds_its_definers_and_clearances_and_moves_no_earl
         assert {n: v for n, v in snap[k].items() if n not in REVERSALS_B_FNS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(REVERSALS_B_HEAD), REVERSALS_B_HEAD) == []
+
+
+REVERSALS_C_HEAD = "0085"  # W4 C: OD-11 (a) H-BOTH and resolve-both
+FIXTURE_REVERSALS_C = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REVERSALS_C_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_reversals_c_head_adds_resolve_both_and_moves_only_the_core_pin():
+    """Head 0085 (W4 C): the owner-only resolve-both definer and a new core pin; nothing else moves (0084's)."""
+    before = snapshot.canonical(after_fields(REVERSALS_B_HEAD))
+    snap = snapshot.canonical(after_fields(REVERSALS_C_HEAD))
+    assert list(FIXTURE_REVERSALS_C["heads"]) == [REVERSALS_C_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REVERSALS_C["heads"][REVERSALS_C_HEAD]
+    assert snap == FIXTURE_REVERSALS_C["snapshots"][FIXTURE_REVERSALS_C["heads"][REVERSALS_C_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REVERSALS_C_HEAD) == FIXTURE_REVERSALS_C["behaviours"][
+        FIXTURE_REVERSALS_C["behaviour_heads"][REVERSALS_C_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == {"payment_accounting_resolve_both"}
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == {
+        "payment_accounting_resolve_both", "donation_accounting_core"}
+    assert set(snap["definers"]) - set(before["definers"]) == {"payment_accounting_resolve_both"}
+    assert snap["fn_acls"]["payment_accounting_resolve_both"] == []  # owner only
+    assert snap["triggers"] == before["triggers"] and snap["roles"] == before["roles"]
+    assert found(at(REVERSALS_C_HEAD), REVERSALS_C_HEAD) == []
