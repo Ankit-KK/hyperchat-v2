@@ -63,13 +63,13 @@ frontend/
 
 Only `*.env.example` files are committed. Copy one to `.env.local` in the same app for a local run.
 
-| App        | Variable                   | Meaning                                                                                                                                                                                                                      |
-| ---------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| web, admin | `NEXT_PUBLIC_API_BASE_URL` | API base URL, inlined at build time. Default and every non-production value: `https://api.quicktestspace.site`                                                                                                               |
-| web        | `MARKETING_ORIGIN`         | the marketing website's deployment, an https origin, read at build time. Required when `VERCEL_ENV=production`; unset elsewhere: `http://localhost:5174`                                                                     |
-| web        | `HYPERCHAT_MEDIA_BASE_URL` | the media bucket's S3 address `https://<account>.r2.cloudflarestorage.com/<bucket>`. The share card (opengraph-image) fetches a profile picture only from under it; unset: no picture. Required when `VERCEL_ENV=production` |
-| web        | `WEB_HOST_MAP`             | optional `host=zone,...` (zones `public`, `auth`, `dashboard`, `overlay`); unset uses the built-in map below                                                                                                                 |
-| admin      | `ADMIN_HOSTS`              | optional comma-separated hosts the admin app answers on; unset uses the built-in list below                                                                                                                                  |
+| App        | Variable                   | Meaning                                                                                                                                                                                                                                                                                                                  |
+| ---------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| web, admin | `NEXT_PUBLIC_API_BASE_URL` | API base URL, inlined at build time. Default and every non-production value: `https://api.quicktestspace.site`                                                                                                                                                                                                           |
+| web        | `MARKETING_ORIGIN`         | the marketing website's deployment, an https origin, read at build time. Required when `VERCEL_ENV=production`; unset elsewhere: `http://localhost:5174`                                                                                                                                                                 |
+| web        | `HYPERCHAT_MEDIA_BASE_URL` | the media bucket's S3 address `https://<account>.r2.cloudflarestorage.com/<bucket>`. The share card (opengraph-image) fetches a profile picture only from under it, and the public CSP's `media-src` allows its origin for HyperSound previews; unset: no picture and no previews. Required when `VERCEL_ENV=production` |
+| web        | `WEB_HOST_MAP`             | optional `host=zone,...` (zones `public`, `auth`, `dashboard`, `overlay`); unset uses the built-in map below                                                                                                                                                                                                             |
+| admin      | `ADMIN_HOSTS`              | optional comma-separated hosts the admin app answers on; unset uses the built-in list below                                                                                                                                                                                                                              |
 
 ## Hosts
 
@@ -170,7 +170,7 @@ a client without JavaScript gets a blank 500 page.
 ### Sending a message (donor checkout)
 
 `[slug]/donate-panel.tsx` is the donor flow on the creator page; the visible copy says "message", never "donate".
-It covers text messages paid with Razorpay or Stripe. Voice, media, HyperSound and AI messages come in a later PR.
+It covers text messages, HyperSounds and AI sounds (effects and music), paid with Razorpay or Stripe. Voice messages and pictures, which need uploads, come in a later PR.
 
 - Every donor call goes through `[slug]/donor-api.ts` without credentials. The API checks the `Origin` of
   checkout, attempts and confirm, so the public host's origin must be in the API's donor origin list.
@@ -184,6 +184,9 @@ It covers text messages paid with Razorpay or Stripe. Voice, media, HyperSound a
   three minutes, then says the check continues on the server.
 - Stripe returns to `/{slug}?order_id=…&payment=stripe|cancelled`. With the stored token the page resumes the
   status; without it (another tab or browser) it shows a neutral "being processed" note.
+- "What to send" lists only what the creator has switched on (`hypersound_enabled`, `ai_sfx_enabled`, `ai_music_enabled`); the minimum shown is that kind's. One attachment per message, and only a text one carries a message, as the API requires.
+- HyperSounds come from the platform library (`GET /public/hypersounds`). With the creator's board on, only the library sounds the board shows, in its order and names (the API's `sellable` rule). A creator's own board audio is never offered. A preview asks `POST /streamers/{slug}/sounds/play` for a one-minute signed URL on click, and only then; the public CSP's `media-src` allows the media bucket's origin, taken from `HYPERCHAT_MEDIA_BASE_URL` at runtime (unset: no previews).
+- An AI sound takes a prompt of up to 500 characters; the API makes it after payment.
 - The public host's CSP adds Razorpay Checkout: `frame-src https://api.razorpay.com https://checkout.razorpay.com`
   and `connect-src https://api.razorpay.com https://lumberjack.razorpay.com`. `checkout.js` loads under
   `'strict-dynamic'`. Razorpay publishes no host list. Checked 2026-12-06 under `next start`: Checkout loaded and
