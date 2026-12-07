@@ -720,6 +720,10 @@
    "from": "0001",
    "roles": []
   },
+  "public.payment_accounting_resolve_both(uuid,bigint,bigint)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.payment_accounting_revert(uuid,bigint)": {
    "from": "0001",
    "roles": []
@@ -4540,5 +4544,5 @@
    }
   }
  },
- "through": "0084"
+ "through": "0085"
 }
