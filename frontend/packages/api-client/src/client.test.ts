@@ -240,3 +240,46 @@ describe("requests", () => {
     await expect(api.get("/api/v1/public/streamers/{slug}")).rejects.toThrow("missing path parameter slug");
   });
 });
+
+describe("raw uploads", () => {
+  it("sends the blob as the body with its own type, never JSON, and keeps the grant header", async () => {
+    let sent: RequestInit | undefined;
+    const api = createApiClient({
+      baseUrl: BASE,
+      fetch: async (_url, init) => {
+        sent = init;
+        return new Response('{"voice_message_url":"u"}', { status: 201 });
+      },
+    });
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: "audio/webm" });
+    const result = await api.post("/api/v1/public/streamers/{slug}/uploads/voice", undefined, {
+      params: { slug: "tsukii" },
+      credentials: "omit",
+      raw: { body: blob, type: "audio/webm;codecs=opus" },
+      init: { headers: { "x-upload-grant": "g" } },
+    });
+    expect(result.ok).toBe(true);
+    expect(sent?.body).toBe(blob);
+    const headers = new Headers(sent?.headers);
+    expect(headers.get("content-type")).toBe("audio/webm;codecs=opus");
+    expect(headers.get("x-upload-grant")).toBe("g");
+    expect(sent?.credentials).toBe("omit");
+  });
+
+  it("uses a request's own timeout over the client's", async () => {
+    const api = createApiClient({
+      baseUrl: BASE,
+      timeoutMs: 5,
+      fetch: (_url, init) =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(() => resolve(new Response("{}", { status: 200 })), 40);
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        }),
+    });
+    expect((await api.get("/api/v1/public/config")).ok).toBe(false);
+    expect((await api.get("/api/v1/public/config", { timeoutMs: 500 })).ok).toBe(true);
+  });
+});
