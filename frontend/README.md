@@ -284,7 +284,7 @@ licensed replacement is a change to the `src` line in `font-config.css`.
 | 4 Creator pages           | discovery, a sitemap with creator pages, legacy OBS URL redirects (the `/{slug}` page, metadata and Open Graph image exist)                 |
 | 5 Onboarding              | invite acceptance, onboarding checklist, KYC, profile and background uploads with crop                                                      |
 | 6 Dashboard               | donations, moderation, settings and pricing, soundboard, OBS tokens, live updates                                                           |
-| 7 Donations and OBS       | voice, media, HyperSound and AI messages, alerts and goal overlays (text messages with Razorpay and Stripe exist)                           |
+| 7 Donations and OBS       | voice and picture messages, alerts and goal overlays (text, HyperSound and AI messages with Razorpay and Stripe exist)                      |
 | 8 Administration          | the admin app's sign-in, passkey step-up and every admin screen                                                                             |
 | 9 Testing and security    | Playwright in CI against DEV, axe, Lighthouse budgets, CSP tightening                                                                       |
 | 10 Production preparation | the production rollout proposal for owner approval                                                                                          |
