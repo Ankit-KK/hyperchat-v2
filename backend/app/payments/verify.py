@@ -1920,6 +1920,9 @@ HEAD_DELTAS = {
                              "partner definers for app, an AFTER trigger on agency_affiliations that rejects a refused "
                              "invitee's still-submitted application, app's EXECUTE on agency_invitation_redeem revoked; "
                              "no payment object, no commission"),
+    "0079": no_payment_delta("Partner Program agency owner password reset: agency_password_reset_tokens (new table, "
+                             "closed to the runtime roles, not TRIGGER_RELS) and two definers for hyperchat_auth "
+                             "(issue, redeem: password, link burn, agency session revocation); no payment object"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

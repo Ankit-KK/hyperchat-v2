@@ -29,12 +29,14 @@ SUBJECTS = {"reset-password": "Reset your HyperChat password", "invite": "You're
             "confirm-application": "Confirm your HyperChat creator application",
             "agency-owner-invite": "Your HyperChat Partner Program account",
             "confirm-application-agency": "Confirm your HyperChat creator application (agency invitation)",
-            "agency-invitation-not-eligible": "About your HyperChat agency invitation"}
+            "agency-invitation-not-eligible": "About your HyperChat agency invitation",
+            "agency-reset-password": "Reset your HyperChat partner portal password"}
 # Every invitation, an admin's included, is onboarding; a password reset is authentication (owner decision). An
 # account's address check is authentication; an application's is onboarding (migration 0051).
 TEMPLATE_CATEGORY = {"reset-password": "authentication", "invite": "onboarding", "verify-email": "authentication",
                      "confirm-application": "onboarding", "agency-owner-invite": "onboarding",
-                     "confirm-application-agency": "onboarding", "agency-invitation-not-eligible": "onboarding"}
+                     "confirm-application-agency": "onboarding", "agency-invitation-not-eligible": "onboarding",
+                     "agency-reset-password": "authentication"}
 assert TEMPLATE_CATEGORY.keys() == SUBJECTS.keys() and set(TEMPLATE_CATEGORY.values()) <= EMAIL_DEV_DOMAINS.keys()
 _MESSAGE_ID = re.compile(r"^[A-Za-z0-9._-]{1,100}\Z")  # Resend ids are UUIDs; anything else is not logged
 
@@ -54,6 +56,10 @@ TEXTS = {
     "invite": ("Open this link to accept the invitation and set your password:",
                "This invitation is for {to}. The link works once and expires in 7 days. If you weren't expecting "
                "it, ignore this email: nothing changes unless the link is used."),
+    "agency-reset-password": ("Open this link to choose a new password for your HyperChat partner portal account:",
+                              "This resets only the agency owner account, not any other HyperChat account. The link "
+                              "works once and expires in 1 hour. If you didn't request it, ignore this email: your "
+                              "password won't change."),
     "reset-password": ("Open this link to choose a new password:",
                        "The link expires in 1 hour. If you didn't request a password reset, ignore this email: "
                        "your password won't change."),

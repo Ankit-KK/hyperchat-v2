@@ -70,6 +70,7 @@ EXPECTED_TABLES = {
     "donation_intents", "payment_refund_confirmations",  # 0076 (W1)
     "agency_invoice_document_scans",  # 0077
     "agency_signup_context",  # 0078
+    "agency_password_reset_tokens",  # 0079
 }
 
 
@@ -850,7 +851,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_invoice_scan_result(bigint,text,text,text,jsonb)",
                 # 0078 (agency signups, CR-07): app's EXECUTE on four definers; the migration's self-check pins them
                 "agency_signup_context_set(uuid,text,text,text)", "agency_signup_context_agency(uuid)",
-                "agency_invitation_agency(text,text)", "agency_signup_redeem(uuid)")
+                "agency_invitation_agency(text,text)", "agency_signup_redeem(uuid)",
+                # 0079 (agency password reset): auth's EXECUTE on its two definers; the self-check pins them
+                "agency_password_reset_issue(text,text,integer)", "agency_password_reset_redeem(text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6541,5 +6544,48 @@ def test_agency_signups_round_trip_and_the_downgrade_refuses_while_a_context_exi
                 conn.execute("DELETE FROM public.user_signups WHERE id = %s", (sid,))  # the context goes with it
         command.downgrade(cfg, base)
         assert _signups_state() == before
+    finally:
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program: agency owner password reset (migration 0079) ──
+AGENCY_RESET = "0079"
+
+
+def _reset_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_password_reset_tokens') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE proname IN ('agency_password_reset_issue', "
+                             "'agency_password_reset_redeem')").fetchone()[0])
+
+
+def test_agency_password_reset_round_trip_and_the_downgrade_refuses_while_a_link_exists(monkeypatch):
+    """Head-agnostic: down to its base and back; the downgrade refuses, changing nothing, while a reset link exists."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_RESET).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _reset_state() == (False, 0)
+        command.upgrade(cfg, AGENCY_RESET)
+        assert _reset_state() == (True, 2)
+        with _owner() as conn:
+            gid = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Migtest Reset Agency', 'IN') RETURNING id"
+                               ).fetchone()[0]
+            acct = conn.execute("INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES "
+                                "(%s, 'migtest79@example.invalid', %s) RETURNING id", (gid, "x" * 40)).fetchone()[0]
+            conn.execute("INSERT INTO public.agency_password_reset_tokens (account_id, token_hash, expires_at) "
+                         "VALUES (%s, %s, now() + interval '1 hour')", (acct, "c" * 64))
+        try:
+            with pytest.raises(Exception, match="0079 downgrade refused"):
+                command.downgrade(cfg, base)
+            assert _reset_state() == (True, 2)
+        finally:
+            with _owner() as conn:
+                conn.execute("DELETE FROM public.agency_accounts WHERE id = %s", (acct,))  # the link goes with it
+                conn.execute("DELETE FROM public.agencies WHERE id = %s", (gid,))
+        command.downgrade(cfg, base)
+        assert _reset_state() == (False, 0)
     finally:
         command.upgrade(cfg, "head")

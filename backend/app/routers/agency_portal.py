@@ -8,7 +8,7 @@ import uuid
 from typing import Literal
 
 import psycopg
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
@@ -54,6 +54,17 @@ class AgencyAcceptIn(BaseModel):
     password: StrictStr = Field(max_length=1024)
 
 
+class AgencyForgotIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: StrictStr = Field(max_length=254)
+
+
+class AgencyResetIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: StrictStr = Field(max_length=256)
+    new_password: StrictStr = Field(max_length=1024)
+
+
 def _signed_in(response: Response, request: Request, token: str, csrf: str) -> dict:
     set_agency_cookie(response, agency_auth(request), token)
     return {"csrf_token": csrf}
@@ -75,6 +86,25 @@ async def agency_accept_invite(body: AgencyAcceptIn, request: Request, response:
     token, csrf = await svc.accept_invite(body.token, body.password, client_ip(request),
                                           request.headers.get("user-agent"))
     return _signed_in(response, request, token, csrf)
+
+
+@portal_router.post("/auth/password/forgot", status_code=202)
+async def agency_forgot_password(body: AgencyForgotIn, request: Request, background: BackgroundTasks) -> dict:
+    """Request an agency owner reset link (migration 0079). The same answer whether or not the address has an agency
+    account; the lookup and the email run after the response. Never touches a HyperChat (creator) account."""
+    svc = agency_auth(request)
+    require_agency_origin(request, required=True)
+    await svc.request_reset(body.email, client_ip(request), background.add_task, request.app.state.auth.sender)
+    return {"message": "If an agency account exists for this email, a reset link has been sent."}
+
+
+@portal_router.post("/auth/password/reset")
+async def agency_reset_password(body: AgencyResetIn, request: Request) -> dict:
+    """Spend a reset link once: sets the new password and signs every agency session of the account out."""
+    svc = agency_auth(request)
+    require_agency_origin(request, required=True)
+    await svc.reset_password(body.token, body.new_password, client_ip(request))
+    return {"message": "Password has been reset. You can now sign in to the partner portal with your new password."}
 
 
 @portal_router.get("/auth/session")

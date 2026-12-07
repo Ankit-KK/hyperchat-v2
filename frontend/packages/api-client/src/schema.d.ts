@@ -1239,6 +1239,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agency/auth/password/forgot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agency Forgot Password
+         * @description Request an agency owner reset link (migration 0079). The same answer whether or not the address has an agency
+         *     account; the lookup and the email run after the response. Never touches a HyperChat (creator) account.
+         */
+        post: operations["agency_forgot_password_api_v1_agency_auth_password_forgot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/auth/password/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agency Reset Password
+         * @description Spend a reset link once: sets the new password and signs every agency session of the account out.
+         */
+        post: operations["agency_reset_password_api_v1_agency_auth_password_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agency/auth/session": {
         parameters: {
             query?: never;
@@ -3306,6 +3347,11 @@ export interface components {
             /** Note */
             note: string;
         };
+        /** AgencyForgotIn */
+        AgencyForgotIn: {
+            /** Email */
+            email: string;
+        };
         /** AgencyInviteIn */
         AgencyInviteIn: {
             /** Agency Invite */
@@ -3317,6 +3363,13 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /** AgencyResetIn */
+        AgencyResetIn: {
+            /** New Password */
+            new_password: string;
+            /** Token */
+            token: string;
         };
         /** AmountTier */
         AmountTier: {
@@ -6849,6 +6902,76 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    agency_forgot_password_api_v1_agency_auth_password_forgot_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyForgotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agency_reset_password_api_v1_agency_auth_password_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyResetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

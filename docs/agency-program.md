@@ -65,6 +65,8 @@ Routes:
 | `GET /api/v1/admin/agencies[/{id}]` | admin | agencies with their owner account and latest owner invitation state |
 | `POST /api/v1/agency/auth/invites/accept` | agency origin | `{token, password}`: creates the owner account and signs it in |
 | `POST /api/v1/agency/auth/login`, `GET /auth/session`, `POST /auth/logout`, `GET /me` | agency origin | the portal session; writes need the session's CSRF token |
+| `POST /api/v1/agency/auth/password/forgot` | agency origin | `{email}`: always 202 with the same text; a link (1 hour, single use) is mailed to an active owner account of an agency that is not closed (migration 0079) |
+| `POST /api/v1/agency/auth/password/reset` | agency origin | `{token, new_password}`: sets the password and revokes every agency session of the account; never touches a HyperChat (creator) account |
 
 Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
 

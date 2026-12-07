@@ -9,7 +9,10 @@ Isolation, by construction:
 * origin: HYPERCHAT_AGENCY_ORIGINS (https://partners.hyperchat.space), disjoint from every other tier (startup
   check). Unset, the portal answers 503: it never falls back to the shared frontend origins. Every agency request
   that carries an Origin must carry an agency-tier one; writes need it plus the session's CSRF token;
-* database: every write runs as hyperchat_auth, the accounts only through agency_owner_invite_accept.
+* database: every write runs as hyperchat_auth, the accounts only through agency_owner_invite_accept and (0079)
+  agency_password_reset_redeem;
+* password reset (0079): its own links (agency_password_reset_tokens), rate-limit buckets and keys, email template and
+  portal routes; it never reads users or password_reset_tokens, and the creator reset never reads agency_accounts.
 
 No route here accepts an x-api-key (ClipWave) and no ClipWave route accepts an agency session.
 """
@@ -25,14 +28,34 @@ from fastapi import Request, Response
 from psycopg.rows import dict_row
 
 from app.auth.passwords import hash_password, validate_new_password, verify_password
-from app.auth.service import GENERIC_LOGIN_ERROR, TOO_MANY, AuthError
-from app.auth.tokens import constant_time_equal, csrf_token_for, email_throttle_key, new_token, sha256_hex
+from app.auth.email import render
+from app.auth.service import (
+    GENERIC_LOGIN_ERROR,
+    RESET_EMAIL_DEADLINE_SECONDS,
+    RESET_EMAIL_SLOTS,
+    TOO_MANY,
+    AuthError,
+)
+from app.auth.tokens import (
+    constant_time_equal,
+    csrf_token_for,
+    email_throttle_key,
+    new_hex_token,
+    new_token,
+    sha256_hex,
+)
 from app.security.audit import security_event
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # (key kind, bucket, attempts, window seconds); counted before the password check, as app.auth.service.LOGIN_LIMITS
 LOGIN_LIMITS = (("ip", "agency-auth:login", 20, 15 * 60), ("account", "agency-auth:login-account", 10, 15 * 60))
 ACCEPT_LIMIT = ("agency-auth:invite-accept", 20, 3600)
+# Password reset (0079): the creator reset's limits (app.auth.service), in agency buckets, so a person with both
+# accounts never throttles the other one.
+RESET_IP_LIMIT = ("agency-auth:reset", 10, 3600)
+RESET_EMAIL_LIMIT = ("agency-auth:reset", 3, 3600)
+RESET_CONFIRM_LIMIT = ("agency-auth:reset-confirm", 20, 3600)
+BAD_RESET = "Invalid or expired reset link. Please request a new one."
 NOT_CONFIGURED = AuthError(503, "The agency portal is not configured", "agency_portal_not_configured")
 BAD_INVITE = "Invalid or expired invite link"
 
@@ -124,6 +147,19 @@ class AgencyAuthRepository:
             row = await cur.fetchone()
             return AgencyPrincipal(**row) if row else None
 
+    async def issue_reset(self, email: str, token_hash: str, ttl_minutes: int) -> bool:
+        """A reset link for an active account (agency not closed) that still has this address; burns the older ones."""
+        async with self._auth() as conn, conn.cursor() as cur:
+            await cur.execute("SELECT public.agency_password_reset_issue(%s, %s, %s)", (email, token_hash, ttl_minutes))
+            return (await cur.fetchone())[0] == "issued"
+
+    async def redeem_reset(self, token_hash: str, password_hash: str) -> tuple[str, str | None, int]:
+        """(result, account id, sessions revoked): one transaction in the definer (single use, every session revoked)."""
+        async with self._auth() as conn, conn.cursor() as cur:
+            await cur.execute("SELECT o_result, o_account_id::text, o_revoked "
+                              "FROM public.agency_password_reset_redeem(%s, %s)", (token_hash, password_hash))
+            return await cur.fetchone()
+
     async def revoke(self, session_id: str) -> None:
         async with self._auth() as conn, conn.cursor() as cur:
             await cur.execute("UPDATE public.agency_sessions SET revoked_at = now() "
@@ -133,6 +169,7 @@ class AgencyAuthRepository:
 class AgencyAuthService:
     def __init__(self, settings, repo: AgencyAuthRepository, limiter) -> None:
         self.settings, self.repo, self.limiter = settings, repo, limiter
+        self.reset_slots = asyncio.Semaphore(RESET_EMAIL_SLOTS)  # per process, as the creator reset
 
     @property
     def secret(self) -> str:
@@ -189,6 +226,53 @@ class AgencyAuthService:
             raise AuthError(400, BAD_INVITE, "bad_invite_token")
         security_event("agency_invite_accepted", level=20, agency_account_id=account_id, client_ip=ip)
         return session_token, csrf
+
+    # ── password reset (migration 0079) ───────────────────────────────────────────────────────────────────────────
+    async def request_reset(self, email: str, ip: str | None, defer, sender) -> None:
+        """Always the same answer (no account enumeration): only the rate limits run on the response path, the same
+        for every address; the lookup, the link and the email run in `defer` after the response (as the creator
+        reset, security audit F11)."""
+        email = (email or "").strip().lower()
+        if not await self.limiter.hit_rate_limit(f"ip:{ip}", *RESET_IP_LIMIT):
+            raise AuthError(429, TOO_MANY, "ip_rate_limited")
+        if not email or not await self.limiter.hit_rate_limit(f"agency:{sha256_hex(email_throttle_key(email))}",
+                                                              *RESET_EMAIL_LIMIT):
+            return
+        defer(self.send_reset_link, email, ip, sender)
+
+    async def send_reset_link(self, email: str, ip: str | None, sender) -> None:
+        """After the response: a link to an existing active account of an agency that is not closed. Never raises;
+        logs no address, token or link. Shed when this process's slots are busy; bounded by the creator deadline."""
+        if self.reset_slots.locked():  # no await between this check and the acquire below
+            security_event("agency_password_reset_email_shed", level=40, reason="overloaded", client_ip=ip)
+            return
+        async with self.reset_slots:
+            try:
+                async with asyncio.timeout(RESET_EMAIL_DEADLINE_SECONDS):
+                    token = new_hex_token(32)
+                    if not await self.repo.issue_reset(email, sha256_hex(token), self.settings.reset_token_ttl_minutes):
+                        return  # no such account, inactive, or its agency closed: nothing is sent
+                    url = f"{self.settings.agency_link_url}/reset-password?token={token}"
+                    await sender.send(render("agency-reset-password", email, url))
+                security_event("agency_password_reset_requested", level=20, client_ip=ip)
+            except Exception as exc:  # noqa: BLE001 - background work: log and stop, never propagate
+                security_event("agency_password_reset_email_failed", level=40, reason=type(exc).__name__,
+                               client_ip=ip)
+
+    async def reset_password(self, token: str, new_password: str, ip: str | None) -> None:
+        err = validate_new_password(new_password or "", self.settings.password_min_length,
+                                    self.settings.password_max_length)
+        if err:
+            raise AuthError(400, err, "weak_password")
+        if not await self.limiter.hit_rate_limit(f"ip:{ip}", *RESET_CONFIRM_LIMIT):
+            raise AuthError(429, TOO_MANY, "ip_rate_limited")
+        password_hash = await asyncio.to_thread(hash_password, new_password)  # before any row lock
+        result, account_id, revoked = await self.repo.redeem_reset(sha256_hex(token or ""), password_hash)
+        if result != "reset":
+            security_event("agency_password_reset_rejected", reason=result, client_ip=ip)
+            raise AuthError(400, BAD_RESET, "bad_reset_token")
+        security_event("agency_password_reset_completed", level=20, agency_account_id=account_id, client_ip=ip,
+                       reason=f"sessions_revoked:{revoked}")
 
 
 # ── request plumbing ──────────────────────────────────────────────────────────────────────────────────────────────

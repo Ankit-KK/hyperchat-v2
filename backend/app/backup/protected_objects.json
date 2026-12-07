@@ -168,6 +168,18 @@
     "hyperchat_app"
    ]
   },
+  "public.agency_password_reset_issue(text,text,integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_auth"
+   ]
+  },
+  "public.agency_password_reset_redeem(text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_auth"
+   ]
+  },
   "public.agency_session_agency_open()": {
    "from": "0001",
    "roles": []
@@ -1487,6 +1499,28 @@
    }
   },
   "agency_owner_invites": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_password_reset_tokens": {
    "DELETE": {
     "from": "0001",
     "roles": []
@@ -4465,5 +4499,5 @@
    }
   }
  },
- "through": "0078"
+ "through": "0079"
 }

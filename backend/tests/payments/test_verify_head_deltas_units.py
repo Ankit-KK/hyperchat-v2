@@ -1492,3 +1492,21 @@ def test_the_signups_head_moves_no_payment_expectation():
         FIXTURE_SIGNUPS["behaviour_heads"][SIGNUPS_HEAD]]
     assert snap == snapshot.canonical(after_fields(SCAN_HEAD))
     assert found(at(SIGNUPS_HEAD), SIGNUPS_HEAD) == []
+
+
+RESET_HEAD = "0079"  # Partner Program agency owner password reset
+FIXTURE_RESET = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{RESET_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_agency_reset_head_moves_no_payment_expectation():
+    """Head 0079: a closed table and two hyperchat_auth definers, none a payment object; its expectations are the
+    signups head's (0078) exactly."""
+    snap = snapshot.canonical(after_fields(RESET_HEAD))
+    assert list(FIXTURE_RESET["heads"]) == [RESET_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_RESET["heads"][RESET_HEAD]
+    assert snap == FIXTURE_RESET["snapshots"][FIXTURE_RESET["heads"][RESET_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, RESET_HEAD) == FIXTURE_RESET["behaviours"][
+        FIXTURE_RESET["behaviour_heads"][RESET_HEAD]]
+    assert snap == snapshot.canonical(after_fields(SIGNUPS_HEAD))
+    assert found(at(RESET_HEAD), RESET_HEAD) == []
