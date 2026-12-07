@@ -62,8 +62,11 @@ LOCK_WAIT="${HYPERCHAT_BACKUP_LOCK_WAIT:-120s}"
 case "$ENV_NAME" in  # an environment backs up its own database into its own directory, nothing else
   prod) [[ "$DB" == hyperchat && "$PORT" == 5432 && "$CLUSTER" == 17/hyperchat && "$DIR" == /var/backups/hyperchat \
            && "$WITNESS" == /var/lib/hyperchat-kyc/prod.witness ]] || die "prod backs up hyperchat (17/hyperchat :5432) into /var/backups/hyperchat only" ;;
-  dev)  [[ "$DB" == hyperchat_dev && "$PORT" == 5433 && "$CLUSTER" == 15/restoretest && "$DIR" == /var/backups/hyperchat-dev \
-           && "$WITNESS" == /var/lib/hyperchat-kyc/dev.witness ]] || die "dev backs up hyperchat_dev (15/restoretest :5433) into /var/backups/hyperchat-dev only" ;;
+  # DEV: the shared VPS's 15/restoretest (default) or DEV's own PostgreSQL 17 host, selected by HYPERCHAT_BACKUP_CLUSTER
+  # (the unit's cluster drop-in); the same port, database, directory and witness either way.
+  dev)  [[ "$DB" == hyperchat_dev && "$PORT" == 5433 && ( "$CLUSTER" == 15/restoretest || "$CLUSTER" == 17/hyperchat_dev ) \
+           && "$DIR" == /var/backups/hyperchat-dev && "$WITNESS" == /var/lib/hyperchat-kyc/dev.witness ]] \
+        || die "dev backs up hyperchat_dev (15/restoretest or 17/hyperchat_dev, :5433) into /var/backups/hyperchat-dev only" ;;
   test) [[ "$DB" == hc_backuptest_* ]] || die "test backs up hc_backuptest_* databases only"
         [[ "$DIR" != /var/backups* && "$DIR" != /var/lib/hyperchat* ]] || die "test never writes under /var/backups"
         [[ -z "$WITNESS" || "$WITNESS" != /var/lib/hyperchat-kyc/* ]] || die "test never reads a real witness" ;;

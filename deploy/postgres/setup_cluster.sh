@@ -3,7 +3,8 @@
 #
 #   setup_cluster.sh <version> <cluster> <port> [databases...]
 #   setup_cluster.sh 17 hyperchat 5432 hyperchat          # production cluster, empty schema
-#   setup_cluster.sh 15 restoretest 5433 hyperchat_dev    # dev DB next to the restore source
+#   setup_cluster.sh 15 restoretest 5433 hyperchat_dev    # dev DB next to the restore source (the shared VPS)
+#   setup_cluster.sh 17 hyperchat_dev 5433 hyperchat_dev  # DEV on its own host (PostgreSQL 17, port unchanged)
 #
 # Never touches existing databases other than creating the listed ones (owned by hyperchat_owner).
 set -euo pipefail
@@ -14,7 +15,8 @@ CONF="/etc/postgresql/${VER}/${CLUSTER}"
 PSQL=(sudo -u postgres psql -X -v ON_ERROR_STOP=1 -h /var/run/postgresql -p "$PORT")
 
 if ! pg_lsclusters -h | awk '{print $1"/"$2}' | grep -qx "${VER}/${CLUSTER}"; then
-  pg_createcluster "$VER" "$CLUSTER" --port="$PORT" --start-conf=auto -- --data-checksums
+  # UTF8 / C.UTF-8 explicitly, as DEV's database on 15/restoretest: never the caller's locale (a C locale gives SQL_ASCII)
+  pg_createcluster "$VER" "$CLUSTER" --port="$PORT" --start-conf=auto --encoding=UTF8 --locale=C.UTF-8 -- --data-checksums
   pg_conftool "$VER" "$CLUSTER" set listen_addresses 'localhost'
 fi
 
@@ -22,7 +24,8 @@ fi
 case "$VER/$CLUSTER" in
   17/hyperchat)  IDENT="$HERE/pg_ident.production.conf" ;;  # the production API's users; no DEV user
   15/restoretest) IDENT="$HERE/pg_ident.conf" ;;
-  *) echo "setup_cluster: no ident map for cluster $VER/$CLUSTER (17/hyperchat or 15/restoretest)" >&2; exit 1 ;;
+  17/hyperchat_dev) IDENT="$HERE/pg_ident.conf" ;;  # DEV on its own host: the DEV map, never the production users
+  *) echo "setup_cluster: no ident map for cluster $VER/$CLUSTER (17/hyperchat, 15/restoretest or 17/hyperchat_dev)" >&2; exit 1 ;;
 esac
 
 # "start" also succeeds when the cluster is already running; it must run before the files change, so the
