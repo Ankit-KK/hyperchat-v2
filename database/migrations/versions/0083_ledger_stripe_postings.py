@@ -73,7 +73,8 @@ def _once(text: str, old: str, new: str) -> str:
 
 _LEDGER = _load("0067_ledger_foundation.py")
 CURRENCIES = _load("0065_exchange_rates_writer.py").CURRENCIES  # the columns of exchange_rates (INR per unit)
-EVERYONE = _LEDGER.EVERYONE
+# every runtime role at the base head, 0077's invoice scanner included (0067's list predates it), and PUBLIC
+EVERYONE = _load("0077_agency_invoice_scan.py").EVERYONE
 POST = "public.ledger_post_stripe_donation(uuid)"
 PENDING = "public.ledger_post_stripe_pending(integer)"
 UNSETTLED = "public.ledger_fx_unsettled(uuid, timestamp with time zone)"
