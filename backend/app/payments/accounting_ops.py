@@ -33,8 +33,11 @@ OWNER_ROLE = "hyperchat_owner"
 OPERATOR = re.compile(r"[a-z][a-z0-9._-]{1,62}")
 RUN_LIFE = timedelta(hours=1)
 EXIT = {"clean": 0, "failed": 1, "refused": 2, "planned": 3}
-COMMANDS = {"reconcile": "reconcile", "keep": "resolve-keep", "apply": "resolve-apply", "revert": "revert"}
-STATES_FOR = {"reconcile": ("active",), "keep": ("active", "frozen"), "apply": ("active",), "revert": ("frozen", "off")}
+COMMANDS = {"reconcile": "reconcile", "keep": "resolve-keep", "apply": "resolve-apply", "revert": "revert",
+            "both": "resolve-both"}  # 0085 (W4 C): OD-11 (a)
+STATES_FOR = {"reconcile": ("active",), "keep": ("active", "frozen"), "apply": ("active",), "revert": ("frozen", "off"),
+              "both": ("active",)}
+BOTH_HOLD = "H-BOTH"
 
 STATE = "SELECT state, dispute_mode, current_database() AS database FROM public.payment_accounting_state"
 DONATIONS = f"""SELECT d.id::text AS id, d.streamer_id::text AS streamer_id, d.amount, d.amount_inr,
@@ -53,6 +56,7 @@ CALLS = {
     "keep": "SELECT public.payment_accounting_keep(%(d)s, %(run)s)",
     "apply": "SELECT public.payment_accounting_apply_evaluation(%(d)s, %(reversed)s, %(flags)s, %(refs)s, %(run)s)",
     "revert": "SELECT public.payment_accounting_revert(%(d)s, %(run)s)",
+    "both": "SELECT public.payment_accounting_resolve_both(%(d)s, %(reversed)s, %(run)s)",
 }
 SET_STATE = "SELECT public.payment_accounting_set_state(%s, %s, %s, %s, NULL) AS outcome"
 
@@ -83,9 +87,11 @@ def validate(*, apply: bool, confirm: str | None, operator: str | None, reason: 
     return ids
 
 
-def plan_item(action: str, d: dict, rows: list, mode: str) -> dict | None:
+def plan_item(action: str, d: dict, rows: list, mode: str, amount: int | None = None) -> dict | None:
     """What `action` would change for one donation (pure), or None when nothing would change."""
     current = (d["applied"], d["hold"], sorted(d["flags"] or ()))
+    if action == "both":  # the owner's amount; the database re-derives and enforces its bounds
+        return {"donation": d["id"], "hold": d["hold"], "reversed": amount} if d["hold"] == BOTH_HOLD else None
     if action == "revert":
         return None if current[:2] == (0, None) else {"donation": d["id"], "from": list(current[:2]), "to": [0, None]}
     if action == "keep":
@@ -112,7 +118,7 @@ def connect(dsn: str | None):
     return conn
 
 
-def _plan(conn, action: str, ids: list | None) -> tuple[dict, list]:
+def _plan(conn, action: str, ids: list | None, amount: int | None = None) -> tuple[dict, list]:
     with conn.cursor(row_factory=dict_row) as cur:
         state = cur.execute(STATE).fetchone()
         donations = cur.execute(DONATIONS, {"ids": ids}).fetchall()
@@ -120,13 +126,16 @@ def _plan(conn, action: str, ids: list | None) -> tuple[dict, list]:
     by = {}
     for r in rows:
         by.setdefault(r["donation_id"], []).append(r)
-    items = [x for d in donations if (x := plan_item(action, d, by.get(d["id"], []), state["dispute_mode"]))]
+    items = [x for d in donations
+             if (x := plan_item(action, d, by.get(d["id"], []), state["dispute_mode"], amount))]
     return state, items
 
 
 def run_action(conn, action: str, *, apply: bool, confirm: str | None, operator: str | None, reason: str | None,
-               ids: list | None) -> dict:
-    state, items = _plan(conn, action, ids)
+               ids: list | None, amount: int | None = None) -> dict:
+    if (action == "both") != (amount is not None) or (action == "both" and (not ids or len(ids) != 1)):
+        raise Refusal("resolve both needs exactly one --donation and --amount (and --amount is only for both)")
+    state, items = _plan(conn, action, ids, amount)
     out = {"command": COMMANDS[action], "database": state["database"], "state": state["state"],
            "dispute_mode": state["dispute_mode"], "planned": items, "mode": "apply" if apply else "report"}
     if not apply:

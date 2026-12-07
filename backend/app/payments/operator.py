@@ -289,7 +289,8 @@ def main(argv: list[str] | None = None) -> int:
             w.add_argument("--mode", choices=("hold", "apply"))
         else:
             if name == "resolve":
-                w.add_argument("action", nargs="?", choices=("keep", "apply"))
+                w.add_argument("action", nargs="?", choices=("keep", "apply", "both"))
+                w.add_argument("--amount", type=int, help="resolve both: the reversal in minor units (OD-11 (a))")
             w.add_argument("--donation", action="append", help="limit to this donation id (repeatable)")
         w.add_argument("--apply", action="store_true", help="write (default: report only)")
         w.add_argument("--confirm-database", dest="confirm", help="must equal the connected database (with --apply)")
@@ -341,7 +342,7 @@ def run_writer(args) -> int:
     """6a-3: validate everything before connecting; report-only unless --apply; canonical JSON out."""
     action = {"resolve": getattr(args, "action", None)}.get(args.command, args.command)
     if action is None:
-        return _refuse("resolve needs an action: keep or apply")
+        return _refuse("resolve needs an action: keep, apply or both")
     try:
         ids = ops.validate(apply=args.apply, confirm=args.confirm, operator=args.operator, reason=args.reason,
                            donations=getattr(args, "donation", None))
@@ -357,7 +358,7 @@ def run_writer(args) -> int:
                                     operator=args.operator, reason=args.reason)
             else:
                 out = ops.run_action(conn, action, apply=args.apply, confirm=args.confirm, operator=args.operator,
-                                     reason=args.reason, ids=ids)
+                                     reason=args.reason, ids=ids, amount=getattr(args, "amount", None))
     except ops.Refusal as exc:
         return _refuse(str(exc))
     except psycopg.Error as exc:

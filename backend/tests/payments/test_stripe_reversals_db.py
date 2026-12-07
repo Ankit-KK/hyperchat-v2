@@ -15,6 +15,7 @@ import pytest
 from tests.integration import STRIPE_TEST_EVENT_PREFIX, db, fixture_db, requires_db, set_accounting
 from tests.payments.stripe_integrity_corpus import dispute_object, raw, refund_object
 from tests.payments.stripe_integrity_corpus import event as stripe_event
+from tests.payments.test_activation_db import _run
 from tests.payments.test_payments_db import totals
 from tests.payments.test_stripe_db import event, header, new_order, post, state, stripe  # noqa: F401 (fixture)
 
@@ -140,7 +141,7 @@ def test_a_lost_dispute_in_another_currency_and_a_refund_plus_a_loss_are_held(sa
     send(sapp, "refund.updated", refund(pi, ref(), "succeeded"))
     assert reversal(did)[:2] == (2500, None)
     send(sapp, "charge.dispute.closed", dispute(pi, ref("du_"), "lost"))
-    assert reversal(did)[:2] == (2500, "H-DISPUTE-MODE")  # the refund stays applied; the loss is never added
+    assert reversal(did)[:2] == (2500, "H-BOTH")  # OD-11 (a): the refund stays applied; the owner resolves the rest
 
 
 def test_a_won_dispute_and_inquiries_move_nothing(sapp):
@@ -330,3 +331,91 @@ def test_w4b_pending_evidence_adopted_on_completion_blocks_the_donation_at_once(
         rows = conn.execute("SELECT reason, provider_ref FROM public.payment_payout_blocks WHERE donation_id = %s",
                             (did,)).fetchall()
     assert ("chargeback_open", d1) in rows
+
+
+# ── OD-11 (a): H-BOTH and the owner's resolve-both (W4 C) ────────────────────────────────────────────────────────────
+
+RESOLVE = "SELECT public.payment_accounting_resolve_both(%s, %s, %s)"
+
+
+def _resolve(did: str, amount, run) -> str:
+    with fixture_db() as conn:
+        return conn.execute(RESOLVE, (did, amount, run)).fetchone()[0]
+
+
+def _blocks(did: str) -> list:
+    with db("hyperchat_readonly") as conn:
+        return [r[0] for r in conn.execute("SELECT reason FROM public.payment_payout_blocks WHERE donation_id = %s "
+                                           "ORDER BY 1", (did,)).fetchall()]
+
+
+def test_w4c_a_refund_and_a_lost_dispute_hold_h_both_until_the_owner_resolves_it_within_its_bounds(sapp):
+    set_accounting("active", "apply")
+    did, pi, sid = paid(sapp, "authtest-sr-w4c-both")
+    send(sapp, "refund.updated", refund(pi, ref(), "succeeded"))  # R = 2500
+    d1 = ref("du_")
+    send(sapp, "charge.dispute.closed", dispute(pi, d1, "lost", amount=5000))  # L = 5000 (withdrawn)
+    assert reversal(did)[:2] == (2500, "H-BOTH")
+    assert _blocks(did) == ["accounting_hold"]
+    run = _run("resolve-both", did)
+    for amount in (4999, 7501, None):  # outside [max(R, L), min(captured, R + L)] = [5000, 7500]
+        with pytest.raises(psycopg.errors.InvalidParameterValue):
+            _resolve(did, amount, run)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):  # the run must be resolve-both and cover the donation
+        _resolve(did, 6000, _run("resolve-keep", did))
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        _resolve(did, 6000, _run("resolve-both", paid(sapp, "authtest-sr-w4c-other")[0]))
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), db("hyperchat_app") as conn:
+        conn.execute(RESOLVE, (did, 6000, run))
+    from tests.payments.test_ledger_db import as_role
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), as_role("hyperchat_ledger") as conn:
+        conn.execute(RESOLVE, (did, 6000, run))
+    assert _resolve(did, 6000, run) == "resolved"
+    assert reversal(did) == (6000, None, ["F-BOTH"], Decimal("40.00"))
+    assert totals(sid) == [("Ravi", Decimal("40.00"), 1)]
+    assert _blocks(did) == []
+    with fixture_db() as conn:
+        assert conn.execute("SELECT cause, reversed_before_paise, reversed_after_paise, hold_before, hold_after, "
+                            "run_id FROM public.donation_credit_events WHERE donation_id = %s AND cause = 'manual'",
+                            (did,)).fetchone() == ("manual", 2500, 6000, "H-BOTH", None, run)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):  # nothing left to resolve
+        _resolve(did, 6000, run)
+    # the same evidence evaluated again: the resolution is acknowledged, not undone
+    from tests.payments.test_accounting_db import _settle
+    _settle(did)
+    assert reversal(did)[:2] == (6000, None)
+    # new evidence: held H-BOTH again, frozen at the resolved amount, and the payout block returns
+    send(sapp, "refund.created", refund(pi, ref(), "pending", amount=1000))
+    assert reversal(did)[:2] == (6000, "H-BOTH")
+    assert _blocks(did) == ["accounting_hold", "refund_pending"]
+
+
+def test_w4c_resolve_both_needs_dispute_mode_apply_and_an_active_state(sapp):
+    set_accounting("active", "hold")
+    did, pi, _ = paid(sapp, "authtest-sr-w4c-mode")
+    send(sapp, "refund.updated", refund(pi, ref(), "succeeded"))
+    send(sapp, "charge.dispute.closed", dispute(pi, ref("du_"), "lost", amount=5000))
+    assert reversal(did)[:2] == (2500, "H-BOTH")  # H-BOTH outranks the refunds-only H-DISPUTE-MODE
+    run = _run("resolve-both", did)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        _resolve(did, 6000, run)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):  # keep releases only H-DISPUTE-MODE
+        with fixture_db() as conn:
+            conn.execute("SELECT public.payment_accounting_keep(%s, %s)", (did, _run("resolve-keep", did)))
+    set_accounting("frozen")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        _resolve(did, 6000, _run("resolve-both", did))
+    assert reversal(did)[:2] == (2500, "H-BOTH")
+
+
+def test_w4c_the_core_accepts_h_both_only_for_a_stripe_refund_and_loss(sapp):
+    did, pi, _ = paid(sapp, "authtest-sr-w4c-core")
+    send(sapp, "refund.updated", refund(pi, ref(), "succeeded"))
+    with pytest.raises(psycopg.errors.InvalidParameterValue), db("hyperchat_app") as conn:  # no counted loss
+        conn.execute("SELECT public.donation_accounting_apply(%s, NULL, 'H-BOTH', '{}', '{}')", (did,))
+    from tests.payments.test_accounting_db import _creator, _evidence, _paid, _ref
+    rz, rpid = _paid(_creator())  # Razorpay: a refund and a loss is max(R, L), never H-BOTH
+    _evidence(rz, rpid, "refund", _ref("refund"), "processed", 2500)
+    _evidence(rz, rpid, "dispute", _ref("dispute"), "lost", at=1)
+    with pytest.raises(psycopg.errors.InvalidParameterValue), db("hyperchat_app") as conn:
+        conn.execute("SELECT public.donation_accounting_apply(%s, NULL, 'H-BOTH', '{}', '{}')", (rz,))

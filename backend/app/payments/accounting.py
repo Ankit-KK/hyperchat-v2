@@ -24,7 +24,9 @@ Rules (design: PAY-15 accounting plan sections 14.4 and 15, decisions PAY15-D2 t
     reference, a kind / status / phase or a counted amount that cannot be read), H-CURRENCY (a counted refund or dispute in another currency, any counted dispute on a non-INR Razorpay donation (OD-1: a
     Stripe lost dispute is in the charge currency and is held as H-DISPUTE-MODE while Stripe is refunds-only), a
     donation currency outside the supported eight), H-NO-DEDUCTION (a lost dispute without a deducted amount),
-    H-OVER-REFUND (R or L above the captured amount). With several, the first in that order is reported.
+    H-OVER-REFUND (R or L above the captured amount), H-BOTH (a Stripe donation with both a counted refund and a
+    counted lost dispute: OD-11 (a), released only by the owner's resolve-both). With several, the first in that
+    order is reported.
 The evaluation depends only on the set of current rows: their order and exact repeats change nothing.
 
 Stripe (Stripe reversals stage A; owner 2026-12-02, narrowed 2026-12-04): a donation whose completing payment is a
@@ -41,7 +43,7 @@ from decimal import Decimal
 from app.payments import integrity, rules, stripe_integrity
 from app.public import pricing
 
-HOLDS = ("H-CONFLICT", "H-CURRENCY", "H-NO-DEDUCTION", "H-OVER-REFUND")  # reporting priority
+HOLDS = ("H-CONFLICT", "H-CURRENCY", "H-NO-DEDUCTION", "H-OVER-REFUND", "H-BOTH")  # reporting priority
 PHASES = integrity.PHASES
 
 
@@ -152,6 +154,8 @@ def evaluate(donation: Mapping, evidence: Iterable[Mapping]) -> Evaluation:
         holds.add("H-OVER-REFUND")
     if refunds and disputes:
         flags.add("F-BOTH")
+        if stripe:  # OD-11 (a): a Stripe dispute may cover the whole charge or only the unrefunded rest; neither
+            holds.add("H-BOTH")  # max(R, L) nor R + L is provable, so the owner resolves it (resolve-both)
     hold = next((h for h in HOLDS if h in holds), None)
     if hold is not None:
         return Evaluation(None, hold, frozenset(flags))

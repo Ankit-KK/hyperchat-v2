@@ -429,3 +429,18 @@ def test_od1_w3_f2_a_stripe_lost_dispute_in_the_charge_currency_is_a_mode_hold_n
     assert accounting.evaluate_in_mode(usd, [{**loss, "currency": "EUR"}], "apply") == held("H-CURRENCY")
     assert accounting.evaluate_in_mode(donation(currency="USD"), [dispute(currency="USD")], "apply") == held(
         "H-CURRENCY")  # Razorpay: D4 unchanged
+
+
+def test_od11_a_stripe_refund_and_lost_dispute_hold_h_both_and_razorpay_keeps_the_larger():
+    """OD-11 (a) (W4 C): a Stripe dispute may cover the whole charge or only its unrefunded rest, so neither max(R, L)
+    nor R + L is provable: H-BOTH, which outranks the refunds-only H-DISPUTE-MODE. Razorpay keeps max(R, L)."""
+    pi = "pi_TESTboth" + "a" * 8
+    stripe = donation(provider_payment_id=pi)
+    both = [refund(ref="re_TESTboth", provider_payment_id=pi), dispute(ref="du_TESTboth", provider_payment_id=pi)]
+    for mode in ("hold", "apply"):
+        assert accounting.evaluate_in_mode(stripe, both, mode) == held("H-BOTH", "F-BOTH")
+    assert evaluate(stripe, both[:1]) == clear(2500)  # a refund alone stays a clear reversal
+    assert accounting.evaluate_in_mode(stripe, both[1:], "apply") == held("H-DISPUTE-MODE")  # refunds-only
+    over = [refund(ref="re_TESTboth", amount=20000, provider_payment_id=pi), both[1]]
+    assert evaluate(stripe, over) == held("H-OVER-REFUND", "F-BOTH")  # an evidence hold outranks H-BOTH
+    assert accounting.evaluate_in_mode(donation(), [refund(), dispute()], "apply") == clear(10000, "F-BOTH")
