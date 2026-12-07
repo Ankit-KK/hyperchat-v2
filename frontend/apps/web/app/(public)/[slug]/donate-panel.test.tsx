@@ -16,7 +16,17 @@ const call =
   };
 vi.mock("./donor-api", () => ({
   donorApi: Object.fromEntries(
-    ["paymentOptions", "pricing", "checkout", "confirm", "status", "attempt"].map((n) => [n, call(n)]),
+    [
+      "paymentOptions",
+      "pricing",
+      "checkout",
+      "confirm",
+      "status",
+      "attempt",
+      "hypersounds",
+      "soundboard",
+      "preview",
+    ].map((n) => [n, call(n)]),
   ),
   isStripe: (order: object) => "checkout_url" in order,
 }));
@@ -123,7 +133,16 @@ describe("the form", () => {
     expect(checkouts).toHaveLength(1);
     expect(checkouts[0]!.args).toEqual([
       "tsukii",
-      { name: "Ravi", amount: "100.50", currency: "INR", message: "hi", gateway: "razorpay" },
+      {
+        name: "Ravi",
+        amount: "100.50",
+        currency: "INR",
+        message: "hi",
+        hypersound_url: null,
+        ai_kind: null,
+        ai_prompt: null,
+        gateway: "razorpay",
+      },
     ]);
     expect(tokenStore.get("hc_1_abc")).toBe(TOKEN); // kept for this order only
   });
@@ -434,5 +453,132 @@ describe("the token store", () => {
     expect(tokenStore.get("../x")).toBeNull();
     sessionStorage.setItem("hyperchat:donation:hc_3", "not-a-token");
     expect(tokenStore.get("hc_3")).toBeNull();
+  });
+});
+
+describe("sounds", () => {
+  const BASE = "https://acct.r2.cloudflarestorage.com/media";
+  const lib = (name: string) => ({
+    id: name,
+    display_name: name,
+    audio_url: `${BASE}/hypersounds/${name}.mp3`,
+    thumb_url: null,
+  });
+  const soundCreator = {
+    ...creator,
+    hypersound_enabled: true,
+    ai_sfx_enabled: true,
+    ai_music_enabled: false,
+  } as Creator;
+  const soundPricing = { ...pricing, min_hypersound: 75, min_ai_sfx: 150, ai_sfx_seconds: 10 } as Pricing;
+
+  async function open(who: Creator = soundCreator) {
+    render(<DonatePanel creator={who} pricing={soundPricing} accent="#000" />);
+    await vi.waitFor(() =>
+      expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ravi" } });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "200" } });
+  }
+  const body = () => calls.find((c) => c.name === "checkout")!.args[1] as Record<string, unknown>;
+
+  it("offers only the kinds the creator takes, and no picker for a text-only creator", async () => {
+    await open();
+    for (const label of ["Message", "HyperSound", "AI sound effect"]) {
+      expect(screen.getByRole("radio", { name: label })).toBeTruthy();
+    }
+    expect(screen.queryByRole("radio", { name: "AI music" })).toBeNull();
+    cleanup();
+    await open(creator);
+    expect(screen.queryByText("What to send")).toBeNull();
+  });
+
+  it("sells only library sounds, never the creator's own board audio, and sends no message with one", async () => {
+    answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("airhorn")] });
+    answers.soundboard = () =>
+      ok({
+        sounds: [
+          { ...lib("airhorn"), display_name: "Horn!" },
+          {
+            id: "own",
+            display_name: "My laugh",
+            audio_url: `${BASE}/soundboards/tsukii/own.mp3`,
+            thumb_url: null,
+          },
+        ],
+      });
+    await open({ ...soundCreator, soundboard_enabled: true } as Creator);
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    expect(await screen.findByRole("radio", { name: "Horn!" })).toBeTruthy();
+    expect(screen.queryByText("My laugh")).toBeNull();
+    expect(screen.queryByText("boom")).toBeNull(); // not on this creator's board
+    expect(screen.queryByLabelText("Message (optional)")).toBeNull();
+    expect(screen.getByText(/Minimum ₹75/)).toBeTruthy();
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+    fireEvent.click(screen.getByRole("radio", { name: "Horn!" }));
+    send();
+    await vi.waitFor(() => expect(names()).toContain("checkout"));
+    expect(body()).toMatchObject({
+      hypersound_url: `${BASE}/hypersounds/airhorn.mp3`,
+      message: null,
+      ai_kind: null,
+      ai_prompt: null,
+    });
+  });
+
+  it("asks for a sound before any checkout", async () => {
+    answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    await screen.findByRole("radio", { name: "boom" });
+    send();
+    expect(await screen.findByText("Choose a sound.")).toBeTruthy();
+    expect(names()).not.toContain("checkout");
+  });
+
+  it("plays a preview from the URL the API signs, asked only on click", async () => {
+    const played: string[] = [];
+    vi.stubGlobal(
+      "Audio",
+      class {
+        src = "";
+        onended: (() => void) | null = null;
+        pause() {}
+        play() {
+          played.push(this.src);
+          return Promise.resolve();
+        }
+      },
+    );
+    answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+    answers.preview = () => ok({ url: "https://signed.example/boom?sig=1", expires_in: 60 });
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    const play = await screen.findByRole("button", { name: "Play boom" });
+    expect(names()).not.toContain("preview");
+    await act(async () => {
+      fireEvent.click(play);
+    });
+    expect(calls.find((c) => c.name === "preview")!.args).toEqual(["tsukii", `${BASE}/hypersounds/boom.mp3`]);
+    expect(played).toEqual(["https://signed.example/boom?sig=1"]);
+    expect(screen.getByRole("button", { name: "Stop boom" })).toBeTruthy();
+  });
+
+  it("sends an AI sound effect with its prompt and no message", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "AI sound effect" }));
+    const prompt = screen.getByLabelText("Describe the sound") as HTMLTextAreaElement;
+    expect(prompt.maxLength).toBe(500);
+    expect(screen.getByText(/up to 10 seconds/)).toBeTruthy();
+    fireEvent.change(prompt, { target: { value: "  thunder over a stadium " } });
+    send();
+    await vi.waitFor(() => expect(names()).toContain("checkout"));
+    expect(body()).toMatchObject({
+      ai_kind: "sfx",
+      ai_prompt: "thunder over a stadium",
+      message: null,
+      hypersound_url: null,
+    });
   });
 });

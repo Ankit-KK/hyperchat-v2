@@ -1,6 +1,23 @@
 import type { Zone } from "./hosts";
 
-export type HeaderOptions = { nonce: string; apiOrigin: string; dev: boolean; https: boolean };
+/** `mediaOrigin`: the media bucket's origin (signed HyperSound previews play from it); none means no previews. */
+export type HeaderOptions = {
+  nonce: string;
+  apiOrigin: string;
+  dev: boolean;
+  https: boolean;
+  mediaOrigin?: string | null;
+};
+
+/** The origin of `HYPERCHAT_MEDIA_BASE_URL` (`https://<account>.r2.cloudflarestorage.com/<bucket>`), https only. */
+export function mediaOriginOf(base: string | undefined): string | null {
+  try {
+    const url = new URL(base ?? "");
+    return url.protocol === "https:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
 
 const RAZORPAY_CONNECT = "https://api.razorpay.com https://lumberjack.razorpay.com";
 const RAZORPAY_FRAMES = "https://api.razorpay.com https://checkout.razorpay.com";
@@ -12,7 +29,7 @@ const RAZORPAY_FRAMES = "https://api.razorpay.com https://checkout.razorpay.com"
  */
 export function securityHeaders(
   zone: Zone,
-  { nonce, apiOrigin, dev, https }: HeaderOptions,
+  { nonce, apiOrigin, dev, https, mediaOrigin }: HeaderOptions,
 ): Record<string, string> {
   const csp = [
     "default-src 'self'",
@@ -29,6 +46,8 @@ export function securityHeaders(
       ? `connect-src 'self' ${apiOrigin} ${RAZORPAY_CONNECT}`
       : `connect-src 'self' ${apiOrigin}`,
     ...(zone === "public" ? [`frame-src ${RAZORPAY_FRAMES}`] : []),
+    // HyperSound previews: the API signs a bucket URL for a minute; only that bucket's origin may play audio.
+    ...(zone === "public" && mediaOrigin ? [`media-src 'self' ${mediaOrigin}`] : []),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
