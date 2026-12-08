@@ -773,3 +773,103 @@ export const partners = {
       }),
     ),
 };
+
+// ── Agency invoices (phase 5h): routers/agency_invoices.py, migration 0074. An approved invoice is a reviewed claim,
+// never a payment: nothing here pays an agency (no paid state, no payout). Amounts are integer minor units. ──
+export type AgencyInvoice = {
+  id: string;
+  currency: string;
+  amount_minor: number;
+  invoice_number: string;
+  invoice_date: string;
+  state: string; // submitted, under_review, approved, rejected, invalidated
+  document_state: string; // quarantined, clean, rejected
+  decision_reason: string | null;
+  decided_at: string | null;
+  created_at: string;
+  agency_id: string;
+  legal_name: string;
+  tax_id: string | null;
+  billing_address: string;
+  scan: { outcome: string; reason: string | null; uri: boolean; attempts: number } | null;
+};
+export type InvoiceBalance = {
+  balance: {
+    currency: string;
+    eligible_minor: number;
+    reserved_minor: number;
+    available_minor: number;
+    threshold_minor: number | null;
+  }[];
+  thresholds: {
+    id: string;
+    currency: string;
+    minimum_minor: number;
+    previous_minor: number | null;
+    set_by: string;
+    reason: string;
+    created_at: string;
+  }[];
+};
+export type Decision = "review" | "approve" | "reject" | "invalidate";
+
+export const invoices = {
+  list: async (state: string) =>
+    cast<{ invoices: AgencyInvoice[] }>(
+      await adminApi.get("/api/v1/admin/agency-invoices", { query: { state } }),
+    ),
+  negative: async () =>
+    cast<{
+      agencies: {
+        agency_id: string;
+        currency: string;
+        eligible_minor: number;
+        reserved_minor: number;
+        available_minor: number;
+      }[];
+    }>(await adminApi.get("/api/v1/admin/agency-invoices/negative-balances")),
+  decide: async (id: string, body: { action: Decision; reason: string | null }, grant: string | null) =>
+    cast<{ id: string; state: string }>(
+      await adminApi.post("/api/v1/admin/agency-invoices/{invoice_id}/decision", body, {
+        params: { invoice_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  /** A 60-second signed address of the PDF, served as an attachment (a download, never shown in the page). */
+  document: async (id: string) =>
+    cast<{ url: string; expires_in: number }>(
+      await adminApi.get("/api/v1/admin/agency-invoices/{invoice_id}/document", {
+        params: { invoice_id: id },
+      }),
+    ),
+  balance: async (agencyId: string) =>
+    cast<InvoiceBalance>(
+      await adminApi.get("/api/v1/admin/agencies/{agency_id}/invoice-balance", agencyIdParams(agencyId)),
+    ),
+  setThreshold: async (
+    agencyId: string,
+    body: { currency: string; minimum_minor: number; reason: string },
+    grant: string | null,
+  ) =>
+    cast<InvoiceBalance>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/invoice-thresholds", body, {
+        ...agencyIdParams(agencyId),
+        init: grantHeaders(grant),
+      }),
+    ),
+};
+const agencyIdParams = (id: string) => ({ params: { agency_id: id } });
+
+/** Integer minor units as a readable amount, with the currency's own number of decimals (INR 2, JPY 0). */
+export function decimalsOf(currency: string) {
+  try {
+    return (
+      new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits ??
+      2
+    );
+  } catch {
+    return 2;
+  }
+}
+export const major = (minor: number, currency: string) =>
+  `${(minor / 10 ** decimalsOf(currency)).toFixed(decimalsOf(currency))} ${currency}`;
