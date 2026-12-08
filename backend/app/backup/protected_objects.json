@@ -24,6 +24,10 @@
     "hyperchat_app"
    ]
   },
+  "public.agency_affiliation_was_active(uuid,timestamp with time zone)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.agency_application_approve(uuid,uuid)": {
    "from": "0001",
    "roles": [
@@ -46,11 +50,23 @@
    "from": "0001",
    "roles": []
   },
-  "public.agency_commission_countable(uuid)": {
+  "public.agency_commission_block_reason(uuid)": {
    "from": "0001",
    "roles": []
   },
-  "public.agency_commission_hold_releases_guard()": {
+  "public.agency_commission_held(uuid)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_commission_hold_lift(uuid,text,uuid,uuid,uuid[],integer,bigint,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_commission_hold_lift_items_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_commission_net_minor(uuid)": {
    "from": "0001",
    "roles": []
   },
@@ -92,7 +108,7 @@
    "from": "0001",
    "roles": []
   },
-  "public.agency_for_cause_decisions_guard()": {
+  "public.agency_for_cause_holds_guard()": {
    "from": "0001",
    "roles": []
   },
@@ -183,6 +199,10 @@
    "roles": [
     "hyperchat_app"
    ]
+  },
+  "public.agency_owner_record_audit()": {
+   "from": "0001",
+   "roles": []
   },
   "public.agency_password_reset_issue(text,text,integer)": {
    "from": "0001",
@@ -1360,7 +1380,32 @@
     "roles": []
    }
   },
-  "agency_commission_hold_releases": {
+  "agency_commission_hold_lift_items": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_commission_hold_lifts": {
    "DELETE": {
     "from": "0001",
     "roles": []

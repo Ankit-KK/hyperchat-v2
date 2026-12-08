@@ -182,7 +182,8 @@ _AGENCY_SQL = """
                         WHEN i.expires_at <= now() THEN 'expired' ELSE 'pending' END
             FROM public.agency_owner_invites i WHERE i.agency_id = g.id ORDER BY i.created_at DESC, i.id LIMIT 1)
            AS owner_invite,
-           EXISTS (SELECT 1 FROM public.agency_for_cause_holds h WHERE h.agency_id = g.id AND NOT EXISTS
+           EXISTS (SELECT 1 FROM public.agency_for_cause_holds h WHERE h.agency_id = g.id
+                   AND h.affiliation_id IS NULL AND NOT EXISTS
                    (SELECT 1 FROM public.agency_for_cause_decisions d WHERE d.hold_id = h.id)) AS for_cause_hold_open
     FROM public.agencies g
     JOIN public.agency_applications a ON a.agency_id = g.id

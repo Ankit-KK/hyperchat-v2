@@ -335,7 +335,8 @@ def test_cr11_only_the_agency_functions_touch_agency_identities(portal):
     assert touching - {"agency_invitation_create", "agency_invitation_revoke", "agency_close",
                        "agency_session_agency_open", "agency_invoice_submit"} == {
         "agency_owner_invite_issue", "agency_owner_invite_accept", "agency_owner_invite_withdraw",
-        "agency_password_reset_issue", "agency_password_reset_redeem"}
+        "agency_password_reset_issue", "agency_password_reset_redeem",
+        "agency_for_cause_holds_guard"}  # 0080: an agency-wide hold on a closed agency revokes its own sessions
     assert triggers == {"agency_sessions_guard", "agency_sessions_agency_open"}
 
 

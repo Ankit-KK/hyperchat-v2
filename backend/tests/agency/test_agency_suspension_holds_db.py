@@ -1,17 +1,19 @@
 """Partner Program (migration 0080): suspension and reinstatement (OD-P4), the OD-P5 restricted portal and for-cause
-holds, the owner-only decision and release records, and the races between a closure and a sign-in, a reset redemption
-or an invoice submission, and between reinstatement and an open hold. Real app, scratch database, synthetic rows; the
-accruals and eligibility markers are TEST-ONLY fixtures written as the owner (as in test_agency_invoicing_db)."""
+holds (agency-wide or one partnership; admin, owner), the owner's decisions and hold lifts, the block reason the funds
+work reads, and the races between a closure and a sign-in, a reset redemption or an invoice submission, and between
+reinstatement and an open hold. Real app, scratch database, synthetic rows; accruals, eligibility markers and ledger
+reversals are TEST-ONLY fixtures written as the owner (as in test_agency_invoicing_db)."""
 
 import itertools
-import uuid
 import threading
+import uuid
 
 import psycopg
 import pytest
 
 from app.auth.passwords import hash_password
-from tests.agency.test_agency_commission_rates_db import admin
+from tests.agency.test_agency_commission_rates_db import _mobile, admin
+from tests.agency.test_agency_invitations_db import application, invite, redeem
 from tests.agency.test_agency_invoicing_db import (
     INV,
     balance,
@@ -25,12 +27,18 @@ from tests.integration import DOMAIN, PASSWORD, db, fixture_db, new_browser, req
 
 pytestmark = requires_db
 AG = "/api/v1/admin/agencies"
+AFF = "/api/v1/admin/agency-affiliations"
 REFUSED = psycopg.errors.InsufficientPrivilege
 LOGIN, FORGOT, RESET = ("/api/v1/agency/auth/login", "/api/v1/agency/auth/password/forgot",
                         "/api/v1/agency/auth/password/reset")
-
-
 _SEQ = itertools.count()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_limits():
+    with fixture_db() as conn:
+        conn.execute("DELETE FROM public.rate_limits WHERE endpoint LIKE 'agency-auth:%'")
+    yield
 
 
 def _status(app, agency_id: str, action: str, local: str, **body):
@@ -44,23 +52,17 @@ def _admin_id(app, local: str) -> str:
         return conn.execute("SELECT id::text FROM public.users WHERE email = %s", (local + DOMAIN,)).fetchone()[0]
 
 
-@pytest.fixture(autouse=True)
-def _fresh_limits():
-    with fixture_db() as conn:
-        conn.execute("DELETE FROM public.rate_limits WHERE endpoint LIKE 'agency-auth:%'")
-    yield
-
-
 def _login(app, email: str):
     b = new_browser(app)
     return b, b.post(LOGIN, json={"email": email, "password": PASSWORD}, headers=AGENCY)
 
 
-def _open_hold(agency_id: str) -> str | None:
+def _open_hold(agency_id: str, affiliation: str | None = None) -> str | None:
     with fixture_db() as conn:
-        row = conn.execute("SELECT h.id::text FROM public.agency_for_cause_holds h WHERE h.agency_id = %s AND NOT EXISTS "
+        row = conn.execute("SELECT h.id::text FROM public.agency_for_cause_holds h WHERE h.agency_id = %s "
+                           "AND h.affiliation_id IS NOT DISTINCT FROM %s::uuid AND NOT EXISTS "
                            "(SELECT 1 FROM public.agency_for_cause_decisions d WHERE d.hold_id = h.id)",
-                           (agency_id,)).fetchone()
+                           (agency_id, affiliation)).fetchone()
     return row[0] if row else None
 
 
@@ -76,10 +78,11 @@ def _event(agency_id: str, action: str) -> str:
                             "ORDER BY created_at DESC LIMIT 1", (agency_id, action)).fetchone()[0]
 
 
-def _release(agency_id: str, basis: str, event: str | None = None, decision: str | None = None):
+def _lift(agency_id: str, basis: str, donations: list[str], count: int, net: int, event: str | None = None,
+          decision: str | None = None):
     with fixture_db() as conn:
-        conn.execute("INSERT INTO public.agency_commission_hold_releases (agency_id, basis, status_event_id, "
-                     "decision_id, note) VALUES (%s, %s, %s, %s, 'release (test)')", (agency_id, basis, event, decision))
+        return conn.execute("SELECT public.agency_commission_hold_lift(%s, %s, %s, %s, %s::uuid[], %s, %s, "
+                            "'lift (test)')", (agency_id, basis, event, decision, donations, count, net)).fetchone()[0]
 
 
 def _held(agency_id: str, aff: str, minor: int, reason: str) -> str:
@@ -96,61 +99,69 @@ def _held(agency_id: str, aff: str, minor: int, reason: str) -> str:
     return did
 
 
-def _countable(did: str) -> bool:
+def _reason(did: str) -> str | None:
     with fixture_db() as conn:
-        return conn.execute("SELECT public.agency_commission_countable(%s)", (did,)).fetchone()[0]
+        return conn.execute("SELECT public.agency_commission_block_reason(%s)", (did,)).fetchone()[0]
+
+
+def _second_affiliation(b, headers, local: str) -> str:
+    _, token = invite(b, headers, local + "-c2" + DOMAIN)
+    return redeem(token, application(local + "-c2", mobile=_mobile(local + "2")))[1]
 
 
 # ── suspension and reinstatement ─────────────────────────────────────────────────────────────────────────────────
 
-def test_a_suspended_agency_keeps_its_portal_but_cannot_invoice_until_reinstated(portal, store):  # noqa: F811
+def test_a_suspended_agency_keeps_its_portal_but_cannot_invite_or_invoice_until_reinstated(portal, store):  # noqa: F811
     b, headers, agency_id, aff = partner(portal, "ash-susp")
     assert _status(portal, agency_id, "suspend", "ash-susp", cause="admin_decision", note=" ").status_code == 400
     r = _status(portal, agency_id, "suspend", "ash-susp", cause="admin_decision", note="contract review")
     assert r.status_code == 200 and r.json()["agency"]["status"] == "suspended"
     assert r.json()["agency"]["for_cause_hold_open"] is False
     assert b.get("/api/v1/agency/dashboard", headers=AGENCY).status_code == 200  # OD-P4: the portal stays
+    assert b.post("/api/v1/agency/invitations", json={"email": "ash-susp-new" + DOMAIN},
+                  headers=headers).status_code != 201  # 0064: no new creator invitation while suspended
     up = b.post(f"{INV}/documents", json={"size": 100}, headers=headers)
     assert (up.status_code, up.json()["error"]) == (409, "A suspended or closed agency cannot submit invoices")
-    again = _status(portal, agency_id, "suspend", "ash-susp2", cause="admin_decision", note="twice")
+    again = _status(portal, agency_id, "suspend", "ash-susp", cause="admin_decision", note="twice")
     assert (again.status_code, again.json()["error"]) == (409, "Only an active agency can be suspended")
     r = _status(portal, agency_id, "reinstate", "ash-susp", note="review done")
     assert r.status_code == 200 and r.json()["agency"]["status"] == "active"
-    assert _status(portal, agency_id, "reinstate", "ash-susp2", note="twice").status_code == 409
+    assert _status(portal, agency_id, "reinstate", "ash-susp", note="twice").status_code == 409
     with fixture_db() as conn:
         assert [r[0] for r in conn.execute("SELECT action FROM public.agency_status_events WHERE agency_id = %s "
                                            "ORDER BY created_at", (agency_id,))] == ["suspended", "reinstated"]
     assert b.post(f"{INV}/documents", json={"size": 100}, headers=headers).status_code == 201
 
 
-def test_a_for_cause_suspension_opens_a_hold_only_the_owners_decision_lifts(portal):  # noqa: F811
-    _, _, agency_id, _ = partner(portal, "ash-fc")
+def test_a_for_cause_suspension_holds_until_the_owner_decides_and_only_the_owner_can(portal):  # noqa: F811
+    b, _, agency_id, _ = partner(portal, "ash-fc")
     r = _status(portal, agency_id, "suspend", "ash-fc", cause="for_cause", note="suspected fraud")
     assert r.json()["agency"]["for_cause_hold_open"] is True
+    assert b.get("/api/v1/agency/me", headers=AGENCY).status_code == 200  # a for-cause suspension does not lock out
     hold = _open_hold(agency_id)
     refused = _status(portal, agency_id, "reinstate", "ash-fc", note="too early")
     assert (refused.status_code, refused.json()["error"]) == (
         409, "A for-cause hold is open: only the owner's recorded decision can lift it")
-    for role in ("hyperchat_app", "hyperchat_auth", "hyperchat_worker"):  # no runtime role writes a decision
+    for role in ("hyperchat_app", "hyperchat_auth", "hyperchat_worker"):  # no runtime role writes a hold or decision
         with db(role) as conn, pytest.raises(REFUSED):
             conn.execute("INSERT INTO public.agency_for_cause_decisions (hold_id, decision, note) VALUES "
                          "(%s, 'released', 'x')", (hold,))
+        with db(role) as conn, pytest.raises(REFUSED):
+            conn.execute("INSERT INTO public.agency_for_cause_holds (agency_id, opened_by, note) VALUES "
+                         "(%s, 'owner', 'x')", (agency_id,))
     with fixture_db() as conn:
-        did = conn.execute("INSERT INTO public.agency_for_cause_decisions (hold_id, decision, note, recorded_by, "
-                           "created_at) VALUES (%s, 'released', '  cleared after audit ', 'someone-else', "
+        row = conn.execute("INSERT INTO public.agency_for_cause_decisions (hold_id, decision, note, recorded_by, "
+                           "created_at) VALUES (%s, 'withheld', '  withheld after audit ', 'someone-else', "
                            "'2020-01-01') RETURNING recorded_by, created_at > now() - interval '1 minute', note",
                            (hold,)).fetchone()
-        assert did[1] is True and did[2] == "cleared after audit" and did[0] != "someone-else"  # audit fields are ours
-        with pytest.raises(psycopg.errors.UniqueViolation):  # one decision per hold
-            conn.execute("INSERT INTO public.agency_for_cause_decisions (hold_id, decision, note) VALUES "
-                         "(%s, 'withheld', 'x')", (hold,))
+        assert row[1] is True and row[2] == "withheld after audit" and row[0] != "someone-else"  # audit fields ours
         with pytest.raises(Exception, match="append-only|cannot be"):  # final, for the owner too
-            conn.execute("UPDATE public.agency_for_cause_decisions SET decision = 'withheld' WHERE hold_id = %s", (hold,))
+            conn.execute("UPDATE public.agency_for_cause_decisions SET decision = 'released' WHERE hold_id = %s", (hold,))
     assert _open_hold(agency_id) is None
-    assert _status(portal, agency_id, "reinstate", "ash-fc", note="cleared").status_code == 200
+    assert _status(portal, agency_id, "reinstate", "ash-fc", note="decided").status_code == 200  # 'withheld' too
 
 
-# ── the shared access rule: restricted portal and for-cause lockout ─────────────────────────────────────────────────
+# ── the shared access rule: restricted portal, for-cause lockout, owner holds ───────────────────────────────────
 
 def test_a_closure_not_for_cause_leaves_a_restricted_portal_and_for_cause_locks_it(portal, store):  # noqa: F811
     b, headers, agency_id, aff = partner(portal, "ash-rp")
@@ -165,19 +176,36 @@ def test_a_closure_not_for_cause_leaves_a_restricted_portal_and_for_cause_locks_
         resp = rb.get(path, headers=AGENCY)
         assert (resp.status_code, resp.json()["error"]) == (
             403, "This closed agency can only view its balance and submit invoices"), path
-    # for cause: no sign-in, no reset link, nothing served; a hold is open
     _, _, other, _ = partner(portal, "ash-fcc")
     assert _status(portal, other, "close", "ash-fcc", cause="for_cause", note="breach").status_code == 200
     assert _login(portal, "ash-fcc" + DOMAIN)[1].status_code == 401
     sent = len(portal.app_state.auth.sender.sent)
     assert portal.post(FORGOT, json={"email": "ash-fcc" + DOMAIN}, headers=AGENCY).status_code == 202
     assert len(portal.app_state.auth.sender.sent) == sent
-    assert _open_hold(other) is not None
+    hold = _open_hold(other)
     with fixture_db() as conn:
         assert conn.execute("SELECT public.agency_portal_access(%s), public.agency_funds_hold(%s)",
                             (other, other)).fetchone() == ("none", "for_cause_hold")
         assert conn.execute("SELECT public.agency_portal_access(%s), public.agency_funds_hold(%s)",
                             (agency_id, agency_id)).fetchone() == ("restricted", None)
+    _decide(hold, "released")  # Q2.5: a for-cause closure stays locked out whatever the owner decides
+    assert _login(portal, "ash-fcc" + DOMAIN)[1].status_code == 401
+
+
+def test_an_owner_hold_on_a_closed_agency_ends_its_restricted_portal_and_its_sessions(portal):  # noqa: F811
+    _, _, agency_id, _ = partner(portal, "ash-own")
+    assert _status(portal, agency_id, "close", "ash-own", cause="admin_decision", note="ended").status_code == 200
+    rb, r = _login(portal, "ash-own" + DOMAIN)
+    assert r.status_code == 200 and rb.get("/api/v1/agency/me", headers=AGENCY).status_code == 200
+    with fixture_db() as conn:
+        with pytest.raises(psycopg.errors.CheckViolation):  # the owner's hold needs a note
+            conn.execute("INSERT INTO public.agency_for_cause_holds (agency_id, opened_by) VALUES (%s, 'owner')",
+                         (agency_id,))
+        conn.execute("INSERT INTO public.agency_for_cause_holds (agency_id, opened_by, note) VALUES "
+                     "(%s, 'owner', 'fraud found after the closure')", (agency_id,))
+        assert conn.execute("SELECT public.agency_portal_access(%s)", (agency_id,)).fetchone()[0] == "none"
+    assert rb.get("/api/v1/agency/me", headers=AGENCY).status_code == 401  # its live session is gone
+    assert _login(portal, "ash-own" + DOMAIN)[1].status_code == 401
 
 
 def test_a_restricted_agency_resets_its_password_and_a_for_cause_closure_kills_an_issued_link(portal):  # noqa: F811
@@ -195,49 +223,90 @@ def test_a_restricted_agency_resets_its_password_and_a_for_cause_closure_kills_a
                        headers=AGENCY).status_code == 400
 
 
-# ── releases, withholding and the balance ──────────────────────────────────────────────────────────────────────
+# ── what blocks an accrual, lifts, withholding, the balance ────────────────────────────────────────────────────
 
-def test_releases_lift_only_their_holds_and_never_a_pre_activation_one(portal, store):  # noqa: F811
-    b, headers, agency_id, aff = partner(portal, "ash-rel")
-    active = eligible(agency_id, aff, 1000)
+def test_a_for_cause_termination_holds_only_that_partnerships_amounts(portal):  # noqa: F811
+    b, headers, agency_id, aff = partner(portal, "ash-term")
+    other_aff = _second_affiliation(b, headers, "ash-term")
+    held_here, payable_there = eligible(agency_id, aff, 1000), eligible(agency_id, other_aff, 2000)
+    a, h = admin(portal, "ash-term-root")
+    assert a.post(f"{AFF}/{aff}/terminate", json={"cause": "for_cause", "note": "breach"}, headers=h).status_code == 200
+    assert _open_hold(agency_id, aff) is not None and _open_hold(agency_id) is None
+    assert (_reason(held_here), _reason(payable_there)) == ("for_cause_hold", None)
+    assert balance(b)["eligible_minor"] == 2000
+    assert _reason(str(uuid.uuid4())) == "unknown_accrual"  # never NULL for something that is not an accrual
+
+
+def test_every_lift_is_refused_until_g7_proves_an_affiliation_was_active(portal):  # noqa: F811
+    """Q3.1: hold_reason can hide 'affiliation_not_active' (0073 checks the agency first), and no affiliation can be
+    active before G7, so a lift must prove activation and is refused today. Also: explicit accruals, count and net."""
+    b, headers, agency_id, aff = partner(portal, "ash-lift")
     pre_activation = _held(agency_id, aff, 2000, "affiliation_not_active")
-    assert _status(portal, agency_id, "suspend", "ash-rel", cause="admin_decision", note="pause").status_code == 200
+    assert _status(portal, agency_id, "suspend", "ash-lift", cause="admin_decision", note="pause").status_code == 200
     during = _held(agency_id, aff, 4000, "agency_suspended")
-    assert (_countable(active), _countable(pre_activation), _countable(during)) == (True, False, False)
     with pytest.raises(Exception, match="basis"):  # not reinstated yet
-        _release(agency_id, "reinstatement", event=_event(agency_id, "suspended"))
-    with pytest.raises(Exception, match="basis"):  # not closed
-        _release(agency_id, "closure_not_for_cause", event=_event(agency_id, "suspended"))
+        _lift(agency_id, "reinstatement", [during], 1, 4000, event=_event(agency_id, "suspended"))
+    assert _status(portal, agency_id, "reinstate", "ash-lift", note="resumed").status_code == 200
+    reinstated = _event(agency_id, "reinstated")
+    with pytest.raises(Exception, match="expected 1 accrual"):  # the owner's figures must match what is named
+        _lift(agency_id, "reinstatement", [during], 1, 3999, event=reinstated)
+    with pytest.raises(Exception, match="expected 2 accrual"):  # a donation that is not this agency's accrual
+        _lift(agency_id, "reinstatement", [during, str(uuid.uuid4())], 2, 4000, event=reinstated)
+    with pytest.raises(Exception, match="never lifts"):  # affiliation_not_active is never lifted
+        _lift(agency_id, "reinstatement", [pre_activation], 1, 2000, event=reinstated)
+    with pytest.raises(Exception, match="not proven active at checkout"):  # G7 seam: refused today
+        _lift(agency_id, "reinstatement", [during], 1, 4000, event=reinstated)
     for role in ("hyperchat_app", "hyperchat_worker"):
         with db(role) as conn, pytest.raises(REFUSED):
-            conn.execute("INSERT INTO public.agency_commission_hold_releases (agency_id, basis, status_event_id, note) "
-                         "VALUES (%s, 'reinstatement', NULL, 'x')", (agency_id,))
-    assert _status(portal, agency_id, "reinstate", "ash-rel", note="resumed").status_code == 200
-    _release(agency_id, "reinstatement", event=_event(agency_id, "reinstated"))
-    after = _held(agency_id, aff, 8000, "agency_suspended")  # posted after the release: not covered by it
-    assert (_countable(during), _countable(pre_activation), _countable(after)) == (True, False, False)
-    assert balance(b)["eligible_minor"] == 5000  # 1000 accrued + 4000 released; never the pre-activation 2000
+            conn.execute("SELECT public.agency_commission_hold_lift(%s, 'reinstatement', %s, NULL, %s::uuid[], 1, 4000, "
+                         "'x')", (agency_id, reinstated, [during]))
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.agency_commission_hold_lifts WHERE agency_id = %s",
+                            (agency_id,)).fetchone()[0] == 0
+        held = {r[0]: r[1] for r in conn.execute("SELECT donation_id::text, reason FROM "
+                                                 "public.agency_commission_held(%s)", (agency_id,))}
+    assert held == {pre_activation: "affiliation_not_active", during: "agency_suspended"}
+    assert balance(b).get("eligible_minor", 0) == 0
 
 
-def test_a_withheld_decision_keeps_earlier_commission_out_for_good_and_a_released_one_lets_it_back(portal):  # noqa: F811
-    _, _, agency_id, aff = partner(portal, "ash-wh")
-    before = eligible(agency_id, aff, 1000)
+def test_withheld_blocks_even_accrued_commission_and_a_later_release_supersedes_it(portal):  # noqa: F811
+    b, _, agency_id, aff = partner(portal, "ash-wh")
+    before = eligible(agency_id, aff, 1000)  # 'accrued' before anything happened
     assert _status(portal, agency_id, "suspend", "ash-wh", cause="for_cause", note="audit").status_code == 200
     held = _held(agency_id, aff, 3000, "agency_suspended")
-    with pytest.raises(Exception, match="for-cause hold is open"):
-        _release(agency_id, "reinstatement", event=_event(agency_id, "suspended"))
-    _decide(_open_hold(agency_id), "withheld")
-    assert (_countable(before), _countable(held)) == (False, False)  # recorded, never deleted, never counted
-    with fixture_db() as conn:
-        assert conn.execute("SELECT count(*) FROM public.agency_commission_accruals WHERE agency_id = %s",
-                            (agency_id,)).fetchone()[0] == 2
-    _, _, other, aff2 = partner(portal, "ash-rl")
-    kept = eligible(other, aff2, 1000)
-    assert _status(portal, other, "close", "ash-rl", cause="for_cause", note="audit").status_code == 200
-    closed_hold = _held(other, aff2, 2000, "agency_closed")
-    decision = _decide(_open_hold(other), "released")
-    _release(other, "for_cause_decision", decision=decision)
-    assert (_countable(kept), _countable(closed_hold)) == (True, True)
+    assert (_reason(before), _reason(held)) == ("for_cause_hold", "for_cause_hold")
+    hold = _open_hold(agency_id)
+    _decide(hold, "withheld")
+    assert (_reason(before), _reason(held)) == ("withheld", "withheld")  # recorded, never deleted, never counted
+    assert balance(b).get("eligible_minor", 0) == 0
+    assert _status(portal, agency_id, "reinstate", "ash-wh", note="decided").status_code == 200
+    after = eligible(agency_id, aff, 500)  # new commission after the decision is normal
+    assert _reason(after) is None and balance(b)["eligible_minor"] == 500
+    _decide(hold, "released")  # the owner's later decision supersedes 'withheld'
+    assert (_reason(before), _reason(held)) == (None, "agency_suspended")  # the suspension hold still needs a lift
+    assert balance(b)["eligible_minor"] == 1500
+
+
+def test_a_refund_follows_its_accrual_whatever_was_held_when_it_posted(portal):  # noqa: F811
+    """Q3.3: a commission reversal is a ledger row of the same donation, subtracted whenever its accrual counts."""
+    b, _, agency_id, aff = partner(portal, "ash-ref")
+    did = eligible(agency_id, aff, 10000)
+    assert _status(portal, agency_id, "suspend", "ash-ref", cause="admin_decision", note="second").status_code == 200
+    with fixture_db() as conn:  # TEST-ONLY: a refund's commission reversal posted while the agency is suspended
+        conn.execute("INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
+                     "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, "
+                     "reversed_target_minor, agreement_id, rate_bp, rule_digest) VALUES "
+                     "(%s, gen_random_uuid(), 'component_reversal', 'commission', 'INR', 4000, 4000, 'razorpay', "
+                     "'primary', 'pay_TESTholds80', 1, 0, %s, 300, md5('t'))", (did, aff))
+    try:
+        assert _reason(did) is None and balance(b)["eligible_minor"] == 6000
+        with fixture_db() as conn:
+            assert conn.execute("SELECT public.agency_commission_net_minor(%s)", (did,)).fetchone()[0] == 6000
+    finally:
+        with fixture_db() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_entries DISABLE TRIGGER ledger_entries_append_only")
+            conn.execute("DELETE FROM public.ledger_entries WHERE provider_payment_id = 'pay_TESTholds80'")
+            conn.execute("ALTER TABLE public.ledger_entries ENABLE TRIGGER ledger_entries_append_only")
 
 
 # ── races ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -267,6 +336,7 @@ def _race(agency_id: str, cause: str, actor: str, racer) -> dict:
 
 def _session_row(account: str):
     import secrets
+
     from app.auth.tokens import sha256_hex
 
     def insert():
@@ -296,11 +366,11 @@ def test_a_reset_racing_a_for_cause_closure_is_refused(portal):  # noqa: F811
     token = portal.app_state.auth.sender.sent[-1].text.splitlines()[3].split("token=", 1)[1]
     new_hash = hash_password("Racing-Pass-80")
 
-    def redeem():
+    def redeem_():
         with db("hyperchat_auth") as conn:
             return conn.execute("SELECT o_result FROM public.agency_password_reset_redeem(%s, %s)",
                                 (sha256_hex(token), new_hash)).fetchone()[0]
-    assert _race(agency_id, "for_cause", _admin_id(portal, "ash-rrr-root"), redeem) == {"value": "bad_token"}
+    assert _race(agency_id, "for_cause", _admin_id(portal, "ash-rrr-root"), redeem_) == {"value": "bad_token"}
 
 
 def test_an_invoice_submission_racing_a_for_cause_closure_is_refused(portal, store):  # noqa: F811
@@ -331,7 +401,7 @@ def test_reinstatement_racing_the_owners_decision_never_slips_past_an_open_hold(
         assert _status(portal, agency_id, "reinstate", "ash-rri", note="early").status_code == 409
         conn.execute("COMMIT")
     assert _status(portal, agency_id, "reinstate", "ash-rri", note="decided").status_code == 200
-    # and a for-cause suspension racing a reinstatement waits for it, then suspends with a new hold
+    # a second suspension racing the first waits for it, then sees it: nothing doubled
     actor = _admin_id(portal, "ash-rri-root2")
     result, done = {}, threading.Event()
 
@@ -349,7 +419,7 @@ def test_reinstatement_racing_the_owners_decision_never_slips_past_an_open_hold(
         assert not done.wait(1.5)
         conn.execute("COMMIT")
     worker.join(10)
-    assert result == {"value": "not_active"}  # the second suspension saw the first, nothing doubled
+    assert result == {"value": "not_active"}
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.agency_status_events WHERE agency_id = %s "
                             "AND action = 'suspended'", (agency_id,)).fetchone()[0] == 2

@@ -73,7 +73,8 @@ EXPECTED_TABLES = {
     "agency_password_reset_tokens",  # 0079
     "agency_for_cause_holds",  # 0080
     "agency_for_cause_decisions",  # 0080
-    "agency_commission_hold_releases",  # 0080
+    "agency_commission_hold_lifts",  # 0080
+    "agency_commission_hold_lift_items",  # 0080
 }
 
 
@@ -857,9 +858,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_invitation_agency(text,text)", "agency_signup_redeem(uuid)",
                 # 0079 (agency password reset): auth's EXECUTE on its two definers; the self-check pins them
                 "agency_password_reset_issue(text,text,integer)", "agency_password_reset_redeem(text,text)",
-                # 0080 (suspension and holds): app and readonly SELECT on the three records, app's EXECUTE on suspend
+                # 0080 (suspension and holds): app and readonly SELECT on the four records, app's EXECUTE on suspend
                 # and reinstate, auth's on the access rule; the self-check pins them
-                "agency_for_cause_holds", "agency_for_cause_decisions", "agency_commission_hold_releases",
+                "agency_for_cause_holds", "agency_for_cause_decisions", "agency_commission_hold_lifts",
+                "agency_commission_hold_lift_items",
                 "agency_suspend(uuid,uuid,text,text)", "agency_reinstate(uuid,uuid,text)", "agency_portal_access(uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
@@ -6600,14 +6602,15 @@ def test_agency_password_reset_round_trip_and_the_downgrade_refuses_while_a_link
 
 # ── Partner Program: agency suspension, reinstatement and holds (migration 0080) ──
 AGENCY_HOLDS = "0080"
-_REDRAWN = ("agency_close", "agency_session_agency_open", "agency_invoice_balance", "agency_invoice_submit",
+_REDRAWN = ("agency_close", "agency_affiliation_terminate", "agency_session_agency_open", "agency_invoice_balance", "agency_invoice_submit",
             "agency_invoice_decide", "agency_password_reset_issue", "agency_password_reset_redeem")
 
 
 def _holds_state() -> tuple:
     with _owner() as conn:
         return (conn.execute("SELECT count(*) FROM pg_class WHERE relname IN ('agency_for_cause_holds', "
-                             "'agency_for_cause_decisions', 'agency_commission_hold_releases')").fetchone()[0],
+                             "'agency_for_cause_decisions', 'agency_commission_hold_lifts', "
+                             "'agency_commission_hold_lift_items')").fetchone()[0],
                 conn.execute("SELECT string_agg(proname || ':' || md5(prosrc), ',' ORDER BY proname) FROM pg_proc "
                              "WHERE pronamespace = 'public'::regnamespace AND proname = ANY(%s)",
                              (list(_REDRAWN),)).fetchone()[0],
@@ -6616,8 +6619,9 @@ def _holds_state() -> tuple:
 
 
 def test_agency_holds_round_trip_restores_every_redrawn_function_and_refuses_while_records_exist(monkeypatch):
-    """Head-agnostic: down to its base and back. The downgrade restores the seven redrawn functions byte for byte and
-    the status CHECK; it refuses, changing nothing, while a suspension event exists."""
+    """Head-agnostic: down to its base and back. The downgrade restores the eight redrawn functions byte for byte and
+    the status CHECK; it refuses, changing nothing, while a suspension event exists. The upgrade backfills a hold for a
+    for-cause closure recorded before it (Q2.4)."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
@@ -6626,14 +6630,20 @@ def test_agency_holds_round_trip_restores_every_redrawn_function_and_refuses_whi
         command.downgrade(cfg, base)
         before = _holds_state()
         assert before[0] == 0 and "suspended" not in before[2]
-        command.upgrade(cfg, AGENCY_HOLDS)
-        after = _holds_state()
-        assert after[0] == 3 and after[1] != before[1] and "'suspended'" in after[2]
-        with _owner() as conn:
-            gid = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Migtest Holds Agency', 'IN') "
-                               "RETURNING id").fetchone()[0]
+        with _owner() as conn:  # a for-cause closure recorded before 0080
+            gid = conn.execute("INSERT INTO public.agencies (name, country_code, status) VALUES "
+                               "('Migtest Holds Agency', 'IN', 'closed') RETURNING id").fetchone()[0]
             uid = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest80@example.invalid', 'admin') "
                                "RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO public.agency_status_events (agency_id, action, cause, previous_status, "
+                         "actor_user_id, note, affiliations_terminated, invitations_revoked, sessions_revoked) VALUES "
+                         "(%s, 'closed', 'for_cause', 'active', %s, 'before 0080', 0, 0, 0)", (gid, uid))
+        command.upgrade(cfg, AGENCY_HOLDS)
+        after = _holds_state()
+        assert after[0] == 4 and after[1] != before[1] and "'suspended'" in after[2]
+        with _owner() as conn:
+            assert conn.execute("SELECT opened_by, affiliation_id IS NULL FROM public.agency_for_cause_holds "
+                                "WHERE agency_id = %s", (gid,)).fetchall() == [("backfill", True)]
             conn.execute("INSERT INTO public.agency_status_events (agency_id, action, cause, previous_status, "
                          "actor_user_id, note, affiliations_terminated, invitations_revoked, sessions_revoked) VALUES "
                          "(%s, 'suspended', 'admin_decision', 'active', %s, 'migration test', 0, 0, 0)", (gid, uid))
@@ -6643,10 +6653,16 @@ def test_agency_holds_round_trip_restores_every_redrawn_function_and_refuses_whi
             assert _holds_state() == after
         finally:
             with _owner() as conn:
-                conn.execute("DELETE FROM public.agency_status_events WHERE agency_id = %s", (gid,))
-                conn.execute("DELETE FROM public.agencies WHERE id = %s", (gid,))
-                conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
+                conn.execute("ALTER TABLE public.agency_for_cause_holds DISABLE TRIGGER agency_for_cause_holds_append_only")
+                conn.execute("DELETE FROM public.agency_for_cause_holds WHERE agency_id = %s", (gid,))
+                conn.execute("ALTER TABLE public.agency_for_cause_holds ENABLE TRIGGER agency_for_cause_holds_append_only")
+                conn.execute("DELETE FROM public.agency_status_events WHERE agency_id = %s AND action <> 'closed'",
+                             (gid,))
         command.downgrade(cfg, base)
         assert _holds_state() == before
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.agency_status_events WHERE agency_id = %s", (gid,))
+            conn.execute("DELETE FROM public.agencies WHERE id = %s", (gid,))
+            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
     finally:
         command.upgrade(cfg, "head")

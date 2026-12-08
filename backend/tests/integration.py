@@ -336,6 +336,17 @@ def cleanup_synthetic_agencies(owner) -> None:
                   ("%" + DOMAIN,))
     agencies = [r[0] for r in owner.execute("SELECT agency_id FROM public.agency_applications "
                                             "WHERE contact_email LIKE %s AND agency_id IS NOT NULL", ("%" + DOMAIN,))]
+    if owner.execute("SELECT to_regclass('public.agency_for_cause_holds')").fetchone()[0] is not None:
+        for table, where in (  # 0080: append-only for every role; releases and decisions name holds and events
+                ("agency_commission_hold_lift_items", "lift_id IN (SELECT id FROM "
+                                                      "public.agency_commission_hold_lifts WHERE agency_id = ANY(%s))"),
+                ("agency_commission_hold_lifts", "agency_id = ANY(%s)"),
+                ("agency_for_cause_decisions", "hold_id IN (SELECT id FROM public.agency_for_cause_holds "
+                                               "WHERE agency_id = ANY(%s))"),
+                ("agency_for_cause_holds", "agency_id = ANY(%s)")):
+            owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+            owner.execute(f"DELETE FROM public.{table} WHERE {where}", (agencies,))
+            owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
     if owner.execute("SELECT to_regclass('public.agency_invitations')").fetchone()[0] is not None:
         affiliations = "(SELECT id FROM public.agency_affiliations WHERE agency_id = ANY(%s))"
         owner.execute(f"DELETE FROM public.agency_affiliation_events WHERE affiliation_id IN {affiliations}",
@@ -381,15 +392,6 @@ def cleanup_synthetic_agencies(owner) -> None:
         owner.execute("DELETE FROM public.agency_owner_invites WHERE agency_id = ANY(%s)", (agencies,))
         owner.execute("DELETE FROM public.agency_accounts WHERE agency_id = ANY(%s)", (agencies,))
     owner.execute("DELETE FROM public.agency_applications WHERE contact_email LIKE %s", ("%" + DOMAIN,))
-    if owner.execute("SELECT to_regclass('public.agency_for_cause_holds')").fetchone()[0] is not None:
-        for table, where in (  # 0080: append-only for every role; releases and decisions name holds and events
-                ("agency_commission_hold_releases", "agency_id = ANY(%s)"),
-                ("agency_for_cause_decisions", "hold_id IN (SELECT id FROM public.agency_for_cause_holds "
-                                               "WHERE agency_id = ANY(%s))"),
-                ("agency_for_cause_holds", "agency_id = ANY(%s)")):
-            owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
-            owner.execute(f"DELETE FROM public.{table} WHERE {where}", (agencies,))
-            owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
     if owner.execute("SELECT to_regclass('public.agency_status_events')").fetchone()[0] is not None:
         owner.execute("DELETE FROM public.agency_status_events WHERE agency_id = ANY(%s)", (agencies,))
     owner.execute("DELETE FROM public.agencies WHERE id = ANY(%s)", (agencies,))

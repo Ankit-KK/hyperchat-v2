@@ -84,26 +84,41 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
   - `restricted`: an agency closed not for cause (OD-P5). Only the balance and invoice routes answer (`GET /me`,
     `GET /auth/session`, `POST /auth/logout`, `GET /invoices`, `POST /invoices/documents`, `POST /invoices`,
     `GET /invoices/{id}/document`); every other agency route answers 403 `agency_restricted`, a new route included.
-  - `none`: an agency closed for cause (no sign-in, no reset link, no session).
+  - `none`: an agency closed for cause, closed with an agency-wide for-cause hold, or closed with no readable closure
+    record (no sign-in, no reset link, no session).
 
 ### Suspension, reinstatement and holds (migration 0080; OD-P4, OD-P5)
 
 | Route | Step-up | What it does |
 |---|---|---|
-| `POST /api/v1/admin/agencies/{id}/suspend` `{cause, note}` | `agency.suspend` `{cause}` | active -> suspended. The portal stays; no invoice upload or submission, no approval. Commission keeps being recorded, on hold. Cause `for_cause` opens a for-cause hold |
-| `POST /api/v1/admin/agencies/{id}/reinstate` `{note}` | `agency.reinstate` `{}` | suspended -> active; refused (409) while a for-cause hold is open. Releases nothing by itself |
+| `POST /api/v1/admin/agencies/{id}/suspend` `{cause, note}` | `agency.suspend` `{cause}` | active -> suspended. The portal stays; no new creator invitation, no invoice upload or submission, no approval. Commission keeps being recorded, on hold. Cause `for_cause` opens an agency-wide hold |
+| `POST /api/v1/admin/agencies/{id}/reinstate` `{note}` | `agency.reinstate` `{}` | suspended -> active; refused (409) while an agency-wide hold is open. Lifts no held commission by itself |
 
-- A closure with cause `for_cause` also opens a for-cause hold. While one is open: no invoice submission or approval
-  and no reinstatement.
-- Owner-only, append-only database records (no API, no runtime role; `recorded_by` and the time are the database's):
-  - `agency_for_cause_decisions`: `released` or `withheld`, with a note; closes the hold. `withheld` keeps every accrual
-    of the agency posted up to the decision out of every balance; nothing is deleted or cancelled.
-  - `agency_commission_hold_releases`: per agency, basis `reinstatement` (lifts `agency_suspended` holds),
-    `closure_not_for_cause` (lifts `agency_suspended` and `agency_closed` holds) or `for_cause_decision` (both, after a
-    `released` decision); covers accruals posted up to the release; refused while a hold is open. No release ever lifts
-    `affiliation_not_active`.
-- For the funds work: `agency_commission_countable(donation)`, `agency_funds_hold(agency)` and
-  `agency_portal_access(agency)`.
+- **Holds** (`agency_for_cause_holds`, append-only) cover a whole agency or one partnership. They are opened by:
+  - a `for_cause` suspension or closure (the whole agency);
+  - a `for_cause` termination of one partnership (that partnership only);
+  - the owner, at any time, with a note (also on a closed agency, where an agency-wide hold ends the restricted portal
+    and revokes live sessions);
+  - the 0080 backfill, for every for-cause closure and termination recorded before it.
+- **While an agency-wide hold is open:** no invoice submission or approval and no reinstatement.
+- **Owner decisions** (`agency_for_cause_decisions`, owner-only, append-only, the newest governs) are `released` or
+  `withheld`.
+  - `withheld` keeps every accrual the hold covers, posted up to the decision, blocked; that includes accruals recorded
+    as `accrued`. Nothing is cancelled, and a later `released` decision supersedes it.
+  - A for-cause closure stays locked out whatever is decided.
+- **Hold lifts** are owner-only, through `agency_commission_hold_lift(agency, basis, event, decision, donations[],
+  expected_count, expected_net_minor, note)`, bound to explicit accruals.
+  - The count and net (one currency) must match the owner's expected figures.
+  - Every accrual must have an affiliation proven active at checkout (`agency_affiliation_was_active`, a G7 seam that
+    answers false today). Every lift is therefore refused until G7.
+  - `affiliation_not_active` is never lifted.
+  - `agency_commission_held(agency)` lists what is still blocked and why.
+- **For the funds work:**
+  - `agency_commission_block_reason(donation)`: NULL, or `unknown_accrual` | `for_cause_hold` | `withheld` |
+    `agency_suspended` | `agency_closed` | `affiliation_not_active`. The invoice balance counts only NULL.
+  - `agency_funds_hold(agency)`: NULL | `suspended` | `for_cause_hold`.
+  - `agency_portal_access(agency)`.
+  - None of these replaces eligibility or the G7/G8 checks.
 
 Not built yet: a second agency user.
 
