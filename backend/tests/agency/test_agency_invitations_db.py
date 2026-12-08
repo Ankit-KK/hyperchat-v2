@@ -224,7 +224,7 @@ def test_the_dashboard_counts_only_this_agencys_records_by_coarse_status(portal)
     r = b.get(DASH, headers=AGENCY)
     assert r.status_code == 200, r.text
     assert r.json() == {
-        "agency": {"id": agency_id, "name": "Northwind Talent", "status": "active"},
+        "agency": {"id": agency_id, "name": "Northwind Talent", "status": "active", "portal_access": "full"},  # 0080
         "invitations": {"active": 1, "redeemed": 2, "closed": 1, "expired": 0, "revoked": 1, "total": 5},
         # review and identity stages are both "pending": the agency cannot tell an ambiguous match apart
         "affiliations": {"pending": 2, "active": 0, "closed": 1, "total": 3},
