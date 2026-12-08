@@ -463,10 +463,10 @@ function DonateForm({
           <textarea
             id={ids.message}
             name="message"
-            rows={3}
+            rows={2}
             maxLength={limit}
             aria-describedby={`${ids.message}-hint`}
-            className="w-full rounded-md border border-border bg-background px-3 py-2"
+            className="w-full rounded-md border border-border bg-background px-3 py-2 md:min-h-20"
           />
           <p id={`${ids.message}-hint`} className="text-xs text-muted-foreground">
             Up to {limit} characters for this amount.

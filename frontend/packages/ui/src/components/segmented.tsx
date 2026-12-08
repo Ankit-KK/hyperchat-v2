@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "../cn";
 
-/** `short`: a shorter visible label below `sm` (phones); the full `label` stays the radio's accessible name. */
+/** `short`: the visible label below `xl` (phones, tablets, narrow form cards); the full `label` stays the accessible name. */
 export type Segment<T extends string> = {
   value: T;
   label: string;
@@ -63,8 +63,8 @@ export function Segmented<T extends string>({
             )}
             {o.short ? (
               <>
-                <span className="sm:hidden">{o.short}</span>
-                <span className="hidden sm:inline">{o.label}</span>
+                <span className="xl:hidden">{o.short}</span>
+                <span className="hidden xl:inline">{o.label}</span>
               </>
             ) : (
               o.label

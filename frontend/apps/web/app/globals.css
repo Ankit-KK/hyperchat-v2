@@ -106,7 +106,7 @@
   .hc-scene-form {
     position: sticky;
     top: 16px;
-    padding: clamp(20px, 2vw, 32px);
+    padding: clamp(16px, 1.6vw, 28px);
     border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
     border-radius: 10px;
     background: color-mix(in srgb, var(--color-muted) 60%, transparent);

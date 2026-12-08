@@ -42,10 +42,12 @@ export function CreatorScene({
         <StreamPreview draft={draft} brandColor={creator.brand_color} background={background} />
       </div>
       <section aria-labelledby="send-heading" className="hc-scene-form">
-        <h2 id="send-heading" className="text-[clamp(1.375rem,2.4vw,2rem)] leading-tight">
+        <h2 id="send-heading" className="text-[clamp(1.25rem,2.4vw,2rem)] leading-tight">
           Send an interaction
         </h2>
-        <p className="mt-1 text-sm text-muted-foreground">It appears live on {creator.name}&apos;s stream.</p>
+        <p className="mt-1 hidden text-sm text-muted-foreground sm:block">
+          It appears live on {creator.name}&apos;s stream.
+        </p>
         <DonatePanel creator={creator} pricing={pricing} accent={accent} onDraft={setDraft} />
       </section>
       <div className="hc-scene-more">{more}</div>
