@@ -404,7 +404,8 @@ function CreatorKycView({
               Restrict…
             </Button>
           </form>
-          {view.grace_grants.some((g) => !g.revoked_at) && (
+          {/* kyc_revoke_grace ends only unrevoked grants that have not expired (expires_at > now()) */}
+          {view.grace_grants.some((g) => !g.revoked_at && Date.parse(g.expires_at) > Date.now()) && (
             <form
               className="flex flex-wrap items-end gap-2"
               onSubmit={(e) => {
