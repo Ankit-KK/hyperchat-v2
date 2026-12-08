@@ -493,7 +493,7 @@ function DonateForm({
                 <DialogDescription>{picker.hint}</DialogDescription>
                 <div className="mt-4">{picker.body}</div>
                 <DialogClose asChild>
-                  <Button className="mt-4 w-full">Done</Button>
+                  <Button className="hc-action mt-4 w-full">Done</Button>
                 </DialogClose>
               </DialogContent>
             </Dialog>
