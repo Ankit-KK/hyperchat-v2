@@ -6,7 +6,8 @@ export function ContactBlock({ contact }: { contact: Schemas["PublicContact"] | 
     return null;
   return (
     <address className="not-italic" aria-label="Contact">
-      <h2 className="mb-2 font-medium text-foreground">Contact</h2>
+      {/* Inter, as the footer's other group headings (the base style would set h2 in the display face). */}
+      <h2 className="mb-2 font-sans text-sm font-medium tracking-normal text-foreground">Contact</h2>
       {contact.name && <p>{contact.name}</p>}
       {contact.email && (
         <p>
