@@ -10,6 +10,7 @@
   .hc-creator-spread {
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
     grid-template-areas: "id send" "more send";
+    grid-template-rows: auto 1fr; /* the name row stays its own height beside the taller form */
   }
 }
 
