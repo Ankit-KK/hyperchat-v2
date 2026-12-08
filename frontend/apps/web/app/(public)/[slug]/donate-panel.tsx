@@ -174,7 +174,7 @@ function DonateForm({
   }
 
   return (
-    <form onSubmit={onSubmit} className="mt-5 space-y-4">
+    <form method="post" onSubmit={onSubmit} className="mt-5 space-y-4">
       <Field label="Your name" name="name" required maxLength={100} autoComplete="nickname" />
       <div className="grid grid-cols-[1fr_auto] gap-3">
         <Field
