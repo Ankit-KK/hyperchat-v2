@@ -112,6 +112,7 @@ function Keys({ ctx, guard }: { ctx: Ctx; guard: Guard }) {
   return (
     <section aria-label="Partner API keys" className="space-y-3 text-sm">
       <form
+        method="post"
         className="flex flex-wrap items-end gap-2"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
@@ -335,6 +336,7 @@ function ApplicationView({
                 Approve…
               </Button>
               <form
+                method="post"
                 className="flex flex-wrap items-end gap-2"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -488,6 +490,7 @@ function AgencyPanel({
       )}
       {a.status !== "closed" && (
         <form
+          method="post"
           className="flex flex-wrap items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault();
@@ -646,7 +649,11 @@ function PartnershipView({
             · {f.state} · match {f.match_result}
           </p>
           {f.state === "needs_admin_review" && (
-            <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => e.preventDefault()}>
+            <form
+              method="post"
+              className="flex flex-wrap items-end gap-2"
+              onSubmit={(e) => e.preventDefault()}
+            >
               <div className="flex flex-col gap-1">
                 <Label htmlFor={ids.note}>Note (required)</Label>
                 <Input
@@ -692,6 +699,7 @@ function PartnershipView({
           {(f.state === "needs_admin_review" || f.state === "pending_identity") && (
             <>
               <form
+                method="post"
                 className="flex flex-wrap items-end gap-2"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -760,6 +768,7 @@ function PartnershipView({
           )}
           {f.state !== "refused" && f.state !== "terminated" && (
             <form
+              method="post"
               className="flex flex-wrap items-end gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
