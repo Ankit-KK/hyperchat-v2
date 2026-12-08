@@ -135,6 +135,10 @@ EOF
     if ngx -t -q -c "$T/site-test.conf"; then echo "syntax $label: ok"; else echo "FAIL syntax $label"; fail=1; fi
 }
 syntax "dev site" api.quicktestspace.site.conf
+syntax "catch-all + dev (80 + 443)" 00-catchall.conf api.quicktestspace.site.conf
+# HYPERCHAT_NGINX_DEV_ONLY=1: DEV's own host (Ubuntu 24.04, nginx 1.24) has no production file, and 1.24 lacks the
+# production vhost's "http2 on;": only the rate-limit zones and the DEV/catch-all syntax above run there.
+if [ "${HYPERCHAT_NGINX_DEV_ONLY:-}" != 1 ]; then
 syntax "catch-all + dev + production bootstrap (port 80)" 00-catchall.conf api.quicktestspace.site.conf api.hyperchat.space.acme.conf
 syntax "catch-all + dev + production (80 + 443)" 00-catchall.conf api.quicktestspace.site.conf api.hyperchat.space.conf
 
@@ -145,7 +149,7 @@ syntax "catch-all + dev + production (80 + 443)" 00-catchall.conf api.quicktests
 # /api/v1/realtime/. A control proves the log would show a query string if one were written.
 P80=$((PORT + 2)); P443=$((PORT + 3)); STUB=$((PORT + 4))
 SECRET="obs_logcanary$$$RANDOM"; CONTROL="visiblecontrol$$$RANDOM"
-logsite() { site "$1" | sed -e "s#listen 80;#listen 127.0.0.1:$P80;#" -e "s#listen 443 ssl;#listen 127.0.0.1:$P443 ssl;#" \
+logsite() { site "$1" | sed -e "s#listen 80;#listen 127.0.0.1:$P80;#" -e "s#listen 443 ssl\( http2\)\{0,1\};#listen 127.0.0.1:$P443 ssl\1;#" \
     -e "s#/var/log/nginx/access.log#$T/logs/site-access.log#g" -e "s#/var/log/nginx/error.log#$T/logs/site-error.log#g" \
     -e "s#root /var/www/acme;#root $T/www;#" \
     -e "s#proxy_pass http://unix:/run/hyperchat-\(prod-\)\{0,1\}api\.sock:;#proxy_pass http://127.0.0.1:${UPSTREAM:-$STUB};#"
@@ -255,6 +259,7 @@ for host in api.hyperchat.space api.quicktestspace.site; do
 done
 echo "webhook limit: all five routes limited on both sites, own zone per site, other paths untouched"
 ngx -c "$T/logtest.conf" -s quit 2>/dev/null || true; sleep 0.3
+else echo "DEV-only mode: production syntax, access/error-log and webhook-limit checks not run (they load the production vhost)"; fi
 
 ngx -c "$T/nginx.conf" -s quit 2>/dev/null || true; sleep 0.3
 if [ "$(host_state)" = "$HOST_BEFORE" ]; then echo "host nginx state ($(host_dirs | tr '\n' ' ')): unchanged"
