@@ -158,13 +158,15 @@ function DonateForm({
   const [review, setReview] = useState<{ name: string; detail: string } | null>(null);
   // Enter in a text field opens the review, as Enter would submit a form; it never pays directly.
   const enterReviews = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== "Enter") return;
+    // Not while an input method is composing (Enter then confirms a word, e.g. on Hindi or Japanese keyboards).
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
     e.preventDefault();
     openReview();
   };
   function openReview() {
     const form = formRef.current;
-    if (!form || pending || !form.reportValidity()) return;
+    // Not before the payment options are known (Send is disabled until then), and never while sending.
+    if (!form || pending || !options || !form.reportValidity()) return;
     setOutcome(null);
     if (kind === "hypersound" && !sound) return setOutcome({ tone: "error", text: "Choose a sound." });
     if (kind === "voice" && !recording)
@@ -612,7 +614,7 @@ function DonationProgress({
   const state = status?.state;
   if (state === "confirmed") {
     return (
-      <Alert tone="info">
+      <Alert tone="info" className="mt-5">
         Thank you! Your message to {creator.name} is confirmed. {status?.message}
       </Alert>
     );

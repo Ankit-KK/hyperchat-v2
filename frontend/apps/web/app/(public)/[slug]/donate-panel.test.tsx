@@ -328,6 +328,23 @@ describe("the review sheet (package 1b)", () => {
     expect(presets()).toEqual(["₹500.00", "₹1,000.00", "₹2,500.00"]);
   });
 
+  it("does not open the review on Enter before the payment options have arrived", async () => {
+    answers.paymentOptions = () => new Promise(() => {}) as unknown as Result; // never answers
+    render(<DonatePanel creator={creator} pricing={pricing} accent="#4fb3a9" />);
+    fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ravi" } });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "100" } });
+    fireEvent.keyDown(screen.getByLabelText("Amount"), { key: "Enter" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("ignores Enter while an input method is composing a word", async () => {
+    await fill("120");
+    fireEvent.keyDown(screen.getByLabelText("Your name"), { key: "Enter", isComposing: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(screen.getByLabelText("Your name"), { key: "Enter" });
+    expect(await screen.findByRole("dialog", { name: "Review your interaction" })).toBeTruthy();
+  });
+
   it("does not open while the form is incomplete", async () => {
     await fill("120");
     fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "" } });
@@ -426,7 +443,7 @@ describe("Stripe", () => {
     });
     answers.status = () => status("confirmed", "Thanks!");
     const view = render(<DonatePanel creator={creator} pricing={pricing} accent="#000" />);
-    expect(await screen.findByText(/Thank you/)).toBeTruthy();
+    expect((await screen.findByText(/Thank you/)).closest("[role=status]")!.className).toMatch(/\bmt-5\b/); // spaced like the panel
     expect(calls.find((c) => c.name === "status")!.args).toEqual(["hc_2_s", TOKEN]);
     expect(tokenStore.get("hc_2_s")).toBeNull();
     // The token is gone now; a later render must keep the confirmed result, not fall back to "being processed".
