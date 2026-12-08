@@ -259,7 +259,7 @@ def test_every_lift_is_refused_until_g7_proves_an_affiliation_was_active(portal)
         _lift(agency_id, "reinstatement", [during], 1, 3999, event=reinstated)
     with pytest.raises(Exception, match="expected 2 accrual"):  # a donation that is not this agency's accrual
         _lift(agency_id, "reinstatement", [during, str(uuid.uuid4())], 2, 4000, event=reinstated)
-    with pytest.raises(Exception, match="never lifts"):  # affiliation_not_active is never lifted
+    with pytest.raises(Exception, match="never lifts"):  # only active_at_checkout lifts affiliation_not_active
         _lift(agency_id, "reinstatement", [pre_activation], 1, 2000, event=reinstated)
     with pytest.raises(Exception, match="not proven active at checkout"):  # G7 seam: refused today
         _lift(agency_id, "reinstatement", [during], 1, 4000, event=reinstated)
@@ -579,3 +579,24 @@ def test_a_decision_that_waited_withholds_what_was_posted_while_it_waited(portal
         conn.execute("COMMIT")
     worker.join(10)
     assert _reason(during) == "withheld"  # the decision is dated after its locks, so the accrual falls before it
+
+
+def test_the_active_at_checkout_basis_lifts_only_affiliation_not_active_and_waits_for_g7(portal):  # noqa: F811
+    """A donation checked out while the partnership was active but posted after its termination is held as
+    'affiliation_not_active' (the poster reads the state at posting). Only this basis lifts that reason, nothing else,
+    and only with the G7 proof, which the seam refuses today."""
+    _, _, agency_id, aff = partner(portal, "ash-aac")
+    late = _held(agency_id, aff, 3000, "affiliation_not_active")
+    suspended_row = _held(agency_id, aff, 1000, "agency_suspended")
+    with pytest.raises(Exception, match="not proven active at checkout"):  # the G7 seam: refused today
+        _lift(agency_id, "active_at_checkout", [late], 1, 3000)
+    with pytest.raises(Exception, match="never lifts"):  # this basis lifts nothing but affiliation_not_active
+        _lift(agency_id, "active_at_checkout", [suspended_row], 1, 1000)
+    with pytest.raises(Exception, match="basis"):  # it takes no status event and no decision
+        _lift(agency_id, "active_at_checkout", [late], 1, 3000, event=str(uuid.uuid4()))
+    with pytest.raises(Exception, match="basis"):
+        _lift(agency_id, "active_at_checkout", [late], 1, 3000, decision=str(uuid.uuid4()))
+    assert _status(portal, agency_id, "suspend", "ash-aac", cause="admin_decision", note="pause").status_code == 200
+    with pytest.raises(Exception, match="basis"):  # not for a suspended agency
+        _lift(agency_id, "active_at_checkout", [late], 1, 3000)
+    assert _reason(late) == "affiliation_not_active"

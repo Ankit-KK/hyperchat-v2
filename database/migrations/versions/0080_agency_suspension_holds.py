@@ -42,10 +42,12 @@ donations[], expected count, expected net, note), bound to explicit accruals wit
 currency) checked against the owner's expected figures; a difference refuses. Bases: 'reinstatement' (a reinstated
 event, the agency active) lifts 'agency_suspended' holds; 'closure_not_for_cause' (access 'restricted') lifts
 'agency_suspended' and 'agency_closed'; 'for_cause_decision' (a hold whose newest decision is 'released') lifts both.
-Every item must also prove the affiliation was active at the donation's checkout: agency_affiliation_was_active(), a
-seam that answers false until G7 (the identity check) adds an active state and its history, so EVERY lift is refused
-today. 'affiliation_not_active' is never lifted. Accruals posted later need another lift; agency_commission_held(agency)
-lists what is still blocked and why.
+'active_at_checkout' (no event, no decision; no open agency-wide hold and the agency active or 'restricted') lifts
+only 'affiliation_not_active', the one basis that does: a donation checked out while the partnership was active but
+posted after its termination (OD-P5 keeps pre-termination commission payable). Every item must also prove the
+affiliation was active at the donation's checkout: agency_affiliation_was_active(), a seam that answers false until G7
+(the identity check) adds an active state and its history, so EVERY lift is refused today. Accruals posted later need
+another lift; agency_commission_held(agency) lists what is still blocked and why.
 
 For the funds work (contract): agency_commission_block_reason(donation) -> NULL (nothing here blocks it) or the reason:
 'unknown_accrual' | 'for_cause_hold' | 'withheld' | the hold_reason of an on_hold row not lifted
@@ -371,7 +373,8 @@ TABLES_SQL = f"""
     CREATE TABLE public.{LIFTS} (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
         agency_id uuid NOT NULL REFERENCES public.agencies(id) ON DELETE RESTRICT,
-        basis text NOT NULL CHECK (basis IN ('reinstatement', 'closure_not_for_cause', 'for_cause_decision')),
+        basis text NOT NULL CHECK (basis IN ('reinstatement', 'closure_not_for_cause', 'for_cause_decision',
+                                            'active_at_checkout')),
         status_event_id uuid REFERENCES public.agency_status_events(id) ON DELETE RESTRICT,
         decision_id uuid REFERENCES public.{DECISIONS}(id) ON DELETE RESTRICT,
         currency character(3) NOT NULL CHECK (currency ~ '^[A-Z]{{3}}$'),
@@ -381,7 +384,7 @@ TABLES_SQL = f"""
         recorded_by text NOT NULL,
         created_at timestamptz NOT NULL DEFAULT now(),
         CHECK ((basis = 'for_cause_decision') = (decision_id IS NOT NULL)),
-        CHECK ((basis = 'for_cause_decision') = (status_event_id IS NULL))
+        CHECK ((basis IN ('for_cause_decision', 'active_at_checkout')) = (status_event_id IS NULL))
     );
     CREATE TABLE public.{ITEMS} (
         donation_id uuid PRIMARY KEY,  -- an accrual is lifted at most once
@@ -510,6 +513,8 @@ LIFT_SQL = f"""
                 WHERE d.id = p_decision AND h.agency_id = g.id AND d.decision = 'released'
                   AND NOT EXISTS (SELECT 1 FROM public.{DECISIONS} later WHERE later.hold_id = h.id
                                   AND (later.created_at, later.id) > (d.created_at, d.id)))
+            WHEN 'active_at_checkout' THEN p_status_event IS NULL AND p_decision IS NULL
+                AND (g.status = 'active' OR public.agency_portal_access(g.id) = 'restricted')
             ELSE false END;
         IF NOT COALESCE(ok, false) THEN
             RAISE EXCEPTION 'hold lift refused: its basis (%) does not hold for this agency', p_basis
@@ -537,15 +542,18 @@ LIFT_SQL = f"""
 # hold on its partnership, and an affiliation proven active at the donation's checkout (the G7 seam: refused today).
 ITEM_GUARD_SQL = f"""
     CREATE FUNCTION {ITEM_GUARD} RETURNS trigger LANGUAGE plpgsql {OWNER_FN} AS $$
-    DECLARE a public.agency_commission_accruals%ROWTYPE; l public.{LIFTS}%ROWTYPE;
+    DECLARE a public.agency_commission_accruals%ROWTYPE; l public.{LIFTS}%ROWTYPE; covered boolean;
     BEGIN
         SELECT * INTO l FROM public.{LIFTS} WHERE id = NEW.lift_id;
         SELECT * INTO a FROM public.agency_commission_accruals WHERE donation_id = NEW.donation_id;
-        IF NOT FOUND OR a.agency_id <> l.agency_id OR a.state <> 'on_hold' THEN
+        -- only 'active_at_checkout' lifts 'affiliation_not_active', and it lifts nothing else
+        covered := CASE WHEN l.basis = 'active_at_checkout' THEN a.hold_reason = 'affiliation_not_active'
+                        ELSE a.hold_reason = 'agency_suspended'
+                             OR (a.hold_reason = 'agency_closed' AND l.basis <> 'reinstatement') END;
+        IF a.donation_id IS NULL OR a.agency_id <> l.agency_id OR a.state <> 'on_hold' THEN
             RAISE EXCEPTION 'hold lift refused: % is not a held accrual of this agency', NEW.donation_id
                 USING ERRCODE = 'check_violation';
-        ELSIF NOT (a.hold_reason = 'agency_suspended'
-                   OR (a.hold_reason = 'agency_closed' AND l.basis <> 'reinstatement')) THEN
+        ELSIF NOT COALESCE(covered, false) THEN
             RAISE EXCEPTION 'hold lift refused: % is held for %, which basis % never lifts', NEW.donation_id,
                 a.hold_reason, l.basis USING ERRCODE = 'check_violation';
         ELSIF EXISTS (SELECT 1 FROM public.{HOLDS} h WHERE h.affiliation_id = a.affiliation_id
