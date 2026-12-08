@@ -1,0 +1,459 @@
+"use client";
+
+import { Alert, Button, Input, Label } from "@hyperchat/ui";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import {
+  ops,
+  outcomeOf,
+  readProblem,
+  type AdminDonation,
+  type Capture,
+  type Ctx,
+  type Job,
+  type PaymentHealth,
+  type Resolution,
+  type SystemAlert,
+} from "../lib/admin";
+import { Retry, when } from "./applications";
+import { useGuard } from "./approval";
+
+/**
+ * Operations and payments (phase 5f): donations, jobs, alerts, payment health and integrity are read only. The one
+ * change is recording how a captured payment without a donation was settled; it is always asked first and only
+ * records (the refund itself is made by hand in the Razorpay dashboard: the API never refunds). Confirming a queued
+ * refund is not offered: no route lists the refund queue (B5). Donor names and messages appear on screen only, never
+ * in a URL, a log or browser storage; stored media addresses are private and never loaded.
+ */
+type View = "donations" | "jobs" | "alerts" | "payments";
+const money = (paise: number | null, currency: string | null) =>
+  paise == null ? "" : `${(paise / 100).toFixed(2)} ${currency ?? ""}`.trim();
+
+export function Operations({ ctx }: { ctx: Ctx }) {
+  const [view, setView] = useState<View>("donations");
+  return (
+    <section aria-labelledby="ops-heading" className="space-y-4">
+      <h2 id="ops-heading" className="text-lg font-semibold">
+        Operations and payments
+      </h2>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Operations views">
+        {(
+          [
+            ["donations", "Donations"],
+            ["jobs", "Jobs"],
+            ["alerts", "Alerts"],
+            ["payments", "Payments"],
+          ] as const
+        ).map(([key, label]) => (
+          <Button
+            key={key}
+            size="sm"
+            variant={view === key ? "primary" : "secondary"}
+            aria-pressed={view === key}
+            onClick={() => setView(key)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      {view === "donations" && <Donations ctx={ctx} />}
+      {view === "jobs" && <Jobs ctx={ctx} />}
+      {view === "alerts" && <Alerts ctx={ctx} />}
+      {view === "payments" && <Payments ctx={ctx} />}
+    </section>
+  );
+}
+
+/** A read with the shell's session and passkey rules and a retry the administrator presses. */
+function useRead<T>(
+  ctx: Ctx,
+  read: () => Promise<import("@hyperchat/api-client").ApiResult<T>>,
+  deps: unknown[],
+) {
+  const [data, setData] = useState<T | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [asked, setAsked] = useState(0);
+  useEffect(() => {
+    let live = true;
+    void read().then((r) => {
+      if (!live) return;
+      const o = outcomeOf(r);
+      if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
+      setFailed(readProblem(r));
+      if (r.ok) setData(r.data);
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `read` is rebuilt each render; its inputs are `deps`
+  }, [ctx, asked, ...deps]);
+  const retry = failed && <Retry text={failed} onRetry={() => setAsked((n) => n + 1)} />;
+  return { data, retry, reread: () => setAsked((n) => n + 1) };
+}
+
+function Donations({ ctx }: { ctx: Ctx }) {
+  const id = useId();
+  const [streamer, setStreamer] = useState("");
+  const [search, setSearch] = useState("");
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [trail, setTrail] = useState<(string | null)[]>([]);
+  const { data, retry } = useRead(ctx, () => ops.donations(search, cursor), [search, cursor]);
+  return (
+    <section aria-label="Donations" className="space-y-3">
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          setTrail([]);
+          setCursor(null);
+          setSearch(streamer.trim().toLowerCase());
+        }}
+      >
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={id}>Creator address (optional)</Label>
+          <Input id={id} value={streamer} maxLength={64} onChange={(e) => setStreamer(e.target.value)} />
+        </div>
+        <Button type="submit" size="sm" variant="secondary">
+          Show
+        </Button>
+      </form>
+      {retry}
+      {data && data.donations.length === 0 && (
+        <p className="text-muted-foreground">No paid donations here.</p>
+      )}
+      {data && data.donations.length > 0 && (
+        <ul className="divide-y divide-border rounded-md border border-border text-sm">
+          {data.donations.map((d: AdminDonation) => (
+            <li key={d.donation_id} className="space-y-1 px-3 py-2">
+              <p>
+                <span className="font-medium">{d.donor_name}</span> · {d.amount} {d.currency} (net ₹
+                {d.net_inr}) to /{d.streamer_slug} · {d.moderation_status}
+                {d.reversal_flag ? ` · ${d.reversal_flag}` : ""}
+              </p>
+              <p className="text-muted-foreground">
+                {when(d.created_at)}
+                {d.voice_message_url ? " · voice message" : ""}
+                {d.hypersound_url ? " · HyperSound" : ""}
+                {d.media_url ? " · picture" : ""}
+                {d.ai_kind ? ` · AI ${d.ai_kind}` : ""}
+                {d.message && d.message_visible ? ` · "${d.message}"` : d.message ? " · message hidden" : ""}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={trail.length === 0}
+          onClick={() => {
+            setCursor(trail[trail.length - 1] ?? null);
+            setTrail((t) => t.slice(0, -1));
+          }}
+        >
+          Newer
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={!data?.has_more}
+          onClick={() => {
+            setTrail((t) => [...t, cursor]);
+            setCursor(data?.next_cursor ?? null);
+          }}
+        >
+          Older
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function Jobs({ ctx }: { ctx: Ctx }) {
+  const ids = { status: useId(), kind: useId() };
+  const [status, setStatus] = useState("failed");
+  const [kind, setKind] = useState("");
+  const { data, retry } = useRead(ctx, () => ops.jobs(status, kind), [status, kind]);
+  return (
+    <section aria-label="Jobs" className="space-y-3">
+      <div className="flex flex-wrap gap-2">
+        <Select
+          id={ids.status}
+          label="Status"
+          value={status}
+          onChange={setStatus}
+          options={[
+            ["failed", "Failed"],
+            ["queued", "Queued"],
+            ["running", "Running"],
+            ["succeeded", "Succeeded"],
+          ]}
+        />
+        <Select
+          id={ids.kind}
+          label="Kind"
+          value={kind}
+          onChange={setKind}
+          options={[
+            ["", "Any"],
+            ["donation_audio", "Alert audio"],
+            ["voice_transcription", "Transcription"],
+            ["moderator_notify", "Moderator message"],
+          ]}
+        />
+      </div>
+      {retry}
+      {data && data.jobs.length === 0 && <p className="text-muted-foreground">No jobs here.</p>}
+      {data && data.jobs.length > 0 && (
+        <ul className="divide-y divide-border rounded-md border border-border text-sm">
+          {data.jobs.map((j: Job) => (
+            <li key={j.id} className="px-3 py-2">
+              {j.kind} · {j.status} · attempt {j.attempts} of {j.max_attempts} · {when(j.created_at)}
+              {j.last_error ? ` · ${j.last_error}` : ""}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Alerts({ ctx }: { ctx: Ctx }) {
+  const id = useId();
+  const [kind, setKind] = useState("");
+  const { data, retry } = useRead(ctx, () => ops.alerts(kind), [kind]);
+  return (
+    <section aria-label="Alerts" className="space-y-3">
+      <Select
+        id={id}
+        label="Kind"
+        value={kind}
+        onChange={setKind}
+        options={[
+          ["", "Any"],
+          ["job_failed", "Job failed"],
+          ["payment_on_hold", "Payment on hold"],
+          ["captured_without_donation", "Captured without a donation"],
+          ["payment_capture_unfinalized", "Capture not finalized"],
+          ["authority_changed", "Authority changed"],
+          ["creator_created", "Creator created"],
+          ["ledger_payout_blocked", "Payout blocked"],
+        ]}
+      />
+      {retry}
+      {data && data.alerts.length === 0 && <p className="text-muted-foreground">No alerts here.</p>}
+      {data && data.alerts.length > 0 && (
+        <ul className="divide-y divide-border rounded-md border border-border text-sm">
+          {data.alerts.map((a: SystemAlert) => (
+            <li key={a.id} className="px-3 py-2">
+              <span className={a.severity === "critical" || a.severity === "error" ? "font-medium" : ""}>
+                {a.severity}
+              </span>{" "}
+              · {a.kind} · {a.code} · {when(a.created_at)}
+              {a.notified_at ? " · sent to Discord" : " · not delivered yet"}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Payments({ ctx }: { ctx: Ctx }) {
+  const { guard, panel } = useGuard(ctx);
+  const { data, retry, reread } = useRead(ctx, () => ops.integrity(), []);
+  const [health, setHealth] = useState<PaymentHealth | null>(null);
+  const [healthProblem, setHealthProblem] = useState<string | null>(null);
+  const [note, setNote] = useState<{ tone: "info" | "error"; text: ReactNode } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function checkHealth() {
+    setHealthProblem(null);
+    const r = await ops.health(); // asks Razorpay (cached): only on request, never on page load
+    const o = outcomeOf(r);
+    if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
+    if (r.ok) setHealth(r.data);
+    else setHealthProblem(readProblem(r));
+  }
+
+  async function resolve(c: Capture, body: Resolution) {
+    if (busy) return false;
+    setBusy(true);
+    setNote(null);
+    const r = await guard(
+      { action: "payments.capture.resolve", target: `payment:${c.payment_id}` },
+      body,
+      () => ops.resolve(c.payment_id, body),
+      { passkey: false, who: `${c.payment_id} (${money(c.amount_paise, c.currency)})` },
+    );
+    setBusy(false);
+    const o = outcomeOf(r);
+    if (o.kind === "signedOut" || o.kind === "passkey") {
+      ctx.recheck();
+      return false;
+    }
+    reread();
+    if (o.kind === "done") {
+      setNote({ tone: "info", text: `Recorded for ${c.payment_id}.` });
+      return true;
+    }
+    setNote({ tone: "error", text: o.text });
+    return false;
+  }
+
+  return (
+    <section aria-label="Payments" className="space-y-4 text-sm">
+      <div className="space-y-2">
+        <Button size="sm" variant="secondary" onClick={() => void checkHealth()}>
+          Check the payment account
+        </Button>
+        {healthProblem && <Alert tone="error">{healthProblem}</Alert>}
+        {health && (
+          <p>
+            {health.account}: {health.configured ? "configured" : "not configured"} · {health.mode} mode ·{" "}
+            {health.status} · checked {when(health.checked_at)}
+          </p>
+        )}
+      </div>
+      {retry}
+      {data && (
+        <>
+          <p className={data.needs_attention ? "font-medium" : ""}>
+            Integrity: {data.total} dispute or refund record(s), {data.attention} need attention.{" "}
+            {Object.entries(data.accounting.counts)
+              .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`)
+              .join(" · ")}
+          </p>
+          {data.items.filter((i) => i.attention).length > 0 && (
+            <ul className="space-y-1">
+              {data.items
+                .filter((i) => i.attention)
+                .map((i) => (
+                  <li key={i.provider_ref}>
+                    {i.kind} {i.provider_ref} · {i.status} · {money(i.amount_paise, i.currency)}
+                    {i.streamer_slug ? ` · /${i.streamer_slug}` : ""} · {when(i.received_at)}
+                  </li>
+                ))}
+            </ul>
+          )}
+          {panel}
+          <div aria-live="polite">{note && <Alert tone={note.tone}>{note.text}</Alert>}</div>
+          <section aria-labelledby="captures-heading" className="space-y-2">
+            <h3 id="captures-heading" className="font-semibold">
+              Captured without a donation ({data.captured_without_donation.length})
+            </h3>
+            <p className="text-muted-foreground">
+              Money Razorpay captured for an order HyperChat has no donation for. Refund it by hand in the
+              Razorpay dashboard, then record it here; recording never refunds anything. Confirming a queued
+              refund is not offered here: no route lists the refund queue.
+            </p>
+            <ul className="space-y-3">
+              {data.captured_without_donation.map((c) => (
+                <CaptureRow
+                  key={c.payment_id}
+                  capture={c}
+                  busy={busy}
+                  onResolve={(body) => resolve(c, body)}
+                />
+              ))}
+            </ul>
+          </section>
+        </>
+      )}
+    </section>
+  );
+}
+
+function CaptureRow({
+  capture: c,
+  busy,
+  onResolve,
+}: {
+  capture: Capture;
+  busy: boolean;
+  onResolve: (body: Resolution) => Promise<boolean>;
+}) {
+  const ids = { reason: useId(), refund: useId() };
+  const [reason, setReason] = useState<Resolution["reason"]>("refunded");
+  const [refund, setRefund] = useState("");
+  const stripe = c.payment_id.startsWith("pi_");
+  const valid = reason !== "refunded" || /^rfnd_[A-Za-z0-9]{1,40}$/.test(refund.trim());
+  return (
+    <li className="space-y-2 rounded-md border border-border p-3">
+      <p>
+        <span className="font-mono text-xs">{c.payment_id}</span> · {money(c.amount_paise, c.currency)} ·{" "}
+        {c.account} · {c.code} · {when(c.created_at)}
+      </p>
+      {stripe ? (
+        <p className="text-muted-foreground">A Stripe payment cannot be recorded here.</p>
+      ) : (
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!valid) return;
+            void onResolve(reason === "refunded" ? { reason, refund_id: refund.trim() } : { reason });
+          }}
+        >
+          <Select
+            id={ids.reason}
+            label="What happened"
+            value={reason}
+            onChange={(v) => setReason(v as Resolution["reason"])}
+            options={[
+              ["refunded", "Refunded by hand"],
+              ["not_charged", "Never charged"],
+              ["duplicate", "Duplicate"],
+            ]}
+          />
+          {reason === "refunded" && (
+            <div className="flex flex-col gap-1">
+              <Label htmlFor={ids.refund}>Razorpay refund id (rfnd_…)</Label>
+              <Input
+                id={ids.refund}
+                value={refund}
+                maxLength={45}
+                onChange={(e) => setRefund(e.target.value)}
+              />
+            </div>
+          )}
+          <Button type="submit" size="sm" variant="secondary" disabled={busy || !valid}>
+            Record…
+          </Button>
+        </form>
+      )}
+    </li>
+  );
+}
+
+function Select({
+  id,
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: [string, string][];
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <Label htmlFor={id}>{label}</Label>
+      <select
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-10 rounded-md border border-border bg-background px-3"
+      >
+        {options.map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}

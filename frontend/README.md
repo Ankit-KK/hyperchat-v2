@@ -396,6 +396,19 @@ screens yet beyond the signed-in shell; applications and invitations are the nex
 - Only statuses and labels are shown: the API returns no document number, PAN, name or provider payload, provider
   session ids are not displayed, and nothing goes into a URL, a log or browser storage.
 
+### Operations and payments (phase 5f)
+
+- Read only: paid donations (`/admin/donations`, by creator, cursor paging), jobs (`/admin/jobs`), alerts
+  (`/admin/alerts`), payment integrity (`/admin/payments/integrity`) and the payment account's health
+  (`/admin/payments/health`, asked only on request: it may call Razorpay). Donor names and messages appear on screen
+  only; a stored media address is private and never loaded.
+- The one change: recording how a captured payment without a donation was settled
+  (`POST /admin/payments/captured-without-donation/{id}/resolve`: refunded by hand with its `rfnd_` id, never
+  charged, or a duplicate). Always asked first, saying it only records and never refunds anything (the refund is
+  made by hand in the Razorpay dashboard). Stripe `pi_` payments cannot be recorded there.
+- Confirming a queued refund (`POST /admin/payments/refund-queue/{id}/confirm`) is not offered: no route lists the
+  refund queue (B5), so there is nothing to pick it from.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`

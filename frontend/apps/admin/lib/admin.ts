@@ -485,3 +485,111 @@ export const kyc = {
     ),
   preview: async () => cast<EnforcementPreview>(await adminApi.get("/api/v1/admin/kyc/enforcement/preview")),
 };
+
+// ── Operations and payments (phase 5f): admin_reads.py, admin.py, alerts.py, payments/integrity.py. All read only,
+// except recording how a captured payment without a donation was settled (it never moves money). ──
+export type AdminDonation = {
+  donation_id: string;
+  streamer_slug: string;
+  donor_name: string;
+  amount: number;
+  currency: string;
+  amount_inr: number;
+  net_inr: number;
+  message: string | null;
+  message_visible: boolean;
+  voice_message_url: string | null;
+  hypersound_url: string | null;
+  media_url: string | null;
+  ai_kind: string | null;
+  moderation_status: string;
+  reversal_flag: string | null;
+  created_at: string;
+};
+export type Job = {
+  id: string;
+  kind: string;
+  status: string;
+  attempts: number;
+  max_attempts: number;
+  last_error: string | null;
+  created_at: string;
+  completed_at: string | null;
+};
+export type SystemAlert = {
+  id: string;
+  source: string;
+  severity: string;
+  code: string;
+  kind: string;
+  created_at: string;
+  notified_at: string | null;
+};
+export type Capture = {
+  id: string;
+  created_at: string;
+  code: string;
+  payment_id: string;
+  order_id: string;
+  account: string;
+  amount_paise: number;
+  currency: string;
+  imported_donation_id: string | null;
+};
+export type Integrity = {
+  total: number;
+  attention: number;
+  needs_attention: boolean;
+  items: {
+    provider_ref: string;
+    kind: string;
+    status: string;
+    streamer_slug: string | null;
+    amount_paise: number | null;
+    currency: string | null;
+    attention: boolean;
+    received_at: string;
+  }[];
+  accounting: { counts: Record<string, number> };
+  refund_snapshots: { counts: Record<string, number> };
+  captured_without_donation: Capture[];
+};
+export type PaymentHealth = {
+  account: string;
+  configured: boolean;
+  mode: string;
+  status: string;
+  checked_at: string;
+};
+export type Resolution = { reason: "refunded" | "not_charged" | "duplicate"; refund_id?: string };
+
+export const ops = {
+  donations: async (streamer: string, cursor: string | null) =>
+    cast<{ donations: AdminDonation[]; next_cursor: string | null; has_more: boolean }>(
+      await adminApi.get("/api/v1/admin/donations", {
+        query: { limit: "50", ...(streamer ? { streamer } : {}), ...(cursor ? { cursor } : {}) },
+      }),
+    ),
+  jobs: async (status: string, kind: string) =>
+    cast<{ jobs: Job[] }>(
+      await adminApi.get("/api/v1/admin/jobs", {
+        query: { status, limit: "100", ...(kind ? { kind } : {}) },
+      }),
+    ),
+  alerts: async (kind: string) =>
+    cast<{ alerts: SystemAlert[] }>(
+      await adminApi.get("/api/v1/admin/alerts", { query: { limit: "100", ...(kind ? { kind } : {}) } }),
+    ),
+  health: async () => cast<PaymentHealth>(await adminApi.get("/api/v1/admin/payments/health")),
+  integrity: async () => cast<Integrity>(await adminApi.get("/api/v1/admin/payments/integrity")),
+  captures: async () =>
+    cast<{ captured_without_donation: Capture[] }>(
+      await adminApi.get("/api/v1/admin/payments/captured-without-donation"),
+    ),
+  resolve: async (paymentId: string, body: Resolution) =>
+    cast<{ payment_id: string; reason: string; refund_id: string | null; resolved_at: string }>(
+      await adminApi.post("/api/v1/admin/payments/captured-without-donation/{payment_id}/resolve", body, {
+        params: { payment_id: paymentId },
+      }),
+    ),
+};
