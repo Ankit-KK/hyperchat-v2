@@ -430,3 +430,15 @@ each project for the points marked "check".
    lists, so `*.vercel.app` URLs are never indexed even without protection.
 7. Before the dev hosts work end to end, the API must allow their origins. That is the post-soak backend change in
    review §6 G1-G2.
+8. Custom Soundboard uploads (phase 3d-2c) PUT the file from the browser straight to the media bucket, so the bucket
+   needs a CORS rule before they work. Nothing here changes a bucket; this is a later DEV step that needs the
+   owner's approval. The rule, on the media bucket only (not the backup bucket):
+   - AllowedOrigins: exactly the dashboard host, `https://dashboard.quicktestspace.site` on DEV
+     (`https://dashboard.hyperchat.space` only at the production cutover, on the production bucket). No wildcard,
+     and not the public, auth, overlay or admin hosts.
+   - AllowedMethods: `PUT` only. Playback needs no CORS rule: it uses a signed GET URL in a plain `<audio>` element.
+   - AllowedHeaders: `content-type` only, the one header the API signs besides the host and the length
+     (`soundboard/service.py` `required_headers`; the browser sets `Content-Length` itself).
+   - ExposeHeaders: none. MaxAgeSeconds: 3600 is enough.
+     Check it from the dashboard with one real upload on DEV after the rule is in place; a refused preflight shows as
+     "The file did not reach storage."

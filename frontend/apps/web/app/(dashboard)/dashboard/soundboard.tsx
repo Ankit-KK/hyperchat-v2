@@ -496,7 +496,10 @@ function ChangePanel({ slot, busy, tools }: { slot: Slot; busy: boolean; tools: 
           <p className="font-medium">Swap in a new sound</p>
           <p className="text-muted-foreground">
             A new sound, name and picture take this place. It uses one swap, and this place then waits before
-            it can be swapped again.
+            it can be swapped again.{" "}
+            {slot.source === "custom"
+              ? `${slot.display_name} and its picture are removed for good.`
+              : `${slot.display_name} is hidden, not deleted.`}
           </p>
           {block ? (
             <p>{block}</p>
