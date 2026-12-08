@@ -83,9 +83,10 @@ def test_writable_settings_are_the_legacy_allowlist_plus_the_pay14_pricing_field
     # migration 0047 (owner 2026-11-29): the HyperSound option's switches, the AI kinds' minimums and lengths
     ai_sound = {"hypersound_enabled", "ai_sfx_enabled", "ai_music_enabled", "ai_sfx_min_amount", "ai_music_min_amount",
                 "ai_sfx_seconds", "ai_music_seconds"}
-    assert len(legacy) == 23 and len(v.WRITABLE_SETTINGS) == 32
+    gp07 = {"preferred_gateway"}  # migration 9003 (GP-07): ranking only
+    assert len(legacy) == 23 and len(v.WRITABLE_SETTINGS) == 33
     assert set(v.WRITABLE_SETTINGS) == (legacy - set(v.SERVER_OWNED_SETTINGS) - retired - replaced | pay14 | per_mode
-                                        | ai_sound)
+                                        | ai_sound | gp07)
     assert not replaced & (set(v.WRITABLE_SETTINGS) | set(models.DashboardSettings.model_fields))
     assert not retired & (set(v.WRITABLE_SETTINGS) | set(models.DashboardSettings.model_fields))
     assert set(models.SettingsPatch.model_fields) == set(v.WRITABLE_SETTINGS)

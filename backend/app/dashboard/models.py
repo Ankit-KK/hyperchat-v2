@@ -69,6 +69,10 @@ class DashboardSettings(_Model):  # D-R1
     ai_music_min_amount: float | None  # null = the platform floor (Rs 150)
     ai_sfx_seconds: int
     ai_music_seconds: int
+    # GP-07 (migration 9003): the gateway the creator would like donors to see first; null = none. It only reorders
+    # what a donor is offered: the donor's country (India and unknown: Razorpay only) and each gateway's own
+    # eligibility always prevail, and it never makes a gateway available
+    preferred_gateway: Literal["razorpay", "stripe"] | None
 
 
 def _overlay(maximum: int):
@@ -128,6 +132,7 @@ class SettingsPatch(_Model):  # D-M1 body
     ai_music_min_amount: _Amount | None = None
     ai_sfx_seconds: Annotated[StrictInt, Field(ge=v.AI_SFX_SECONDS[0], le=v.AI_SFX_SECONDS[1])] | None = None
     ai_music_seconds: Annotated[StrictInt, Field(ge=v.AI_MUSIC_SECONDS[0], le=v.AI_MUSIC_SECONDS[1])] | None = None
+    preferred_gateway: Literal["razorpay", "stripe"] | None = None  # GP-07; JSON null clears it
 
     @model_validator(mode="before")
     @classmethod

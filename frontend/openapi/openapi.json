@@ -1439,6 +1439,21 @@
             "title": "Overlay Adjust Mode",
             "type": "boolean"
           },
+          "preferred_gateway": {
+            "anyOf": [
+              {
+                "enum": [
+                  "razorpay",
+                  "stripe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Gateway"
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -1530,7 +1545,8 @@
           "ai_sfx_min_amount",
           "ai_music_min_amount",
           "ai_sfx_seconds",
-          "ai_music_seconds"
+          "ai_music_seconds",
+          "preferred_gateway"
         ],
         "title": "DashboardSettings",
         "type": "object"
@@ -3849,6 +3865,21 @@
               }
             ],
             "title": "Overlay Adjust Mode"
+          },
+          "preferred_gateway": {
+            "anyOf": [
+              {
+                "enum": [
+                  "razorpay",
+                  "stripe"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Gateway"
           },
           "telegram_moderation_enabled": {
             "anyOf": [

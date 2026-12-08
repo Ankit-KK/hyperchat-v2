@@ -3830,6 +3830,8 @@ export interface components {
             name: string;
             /** Overlay Adjust Mode */
             overlay_adjust_mode: boolean;
+            /** Preferred Gateway */
+            preferred_gateway: ("razorpay" | "stripe") | null;
             /** Slug */
             slug: string;
             /** Status */
@@ -4510,6 +4512,8 @@ export interface components {
             message_min_amount?: number | null;
             /** Overlay Adjust Mode */
             overlay_adjust_mode?: boolean | null;
+            /** Preferred Gateway */
+            preferred_gateway?: ("razorpay" | "stripe") | null;
             /** Telegram Moderation Enabled */
             telegram_moderation_enabled?: boolean | null;
             /** Text Approval Required */

@@ -129,7 +129,9 @@ and the hash is cleared 90 days later (`maintenance` purge `donation_intents_ip`
 open and at most one paid attempt per intent** (partial unique indexes, the `donations_intent_guard` trigger under the
 intent's advisory lock) and refuses a Stripe attempt for an India-routed or unknown-country intent (OD-R1).
 - `GET /api/v1/public/streamers/{slug}/payment-options`: `{"gateways": [...], "stripe_minimums": {"USD": "25", ...}}`,
-  what the donor may pick before the first attempt (an international donor may pick either; India: Razorpay only).
+  what the donor may pick before the first attempt (an international donor may pick either; India: Razorpay only),
+  best first. GP-07: the creator's `preferred_gateway` (dashboard settings) moves that gateway to the front when it is
+  in the list; it never adds one. Checkout and attempts never read it.
 - `POST /api/v1/public/donations/{order_id}/attempts` (trusted Origin, `X-Status-Token`, the checkout rate limit),
   body `{"gateway": "razorpay" | "stripe"}`; the same 404 as status for a wrong order or token:
 
@@ -160,7 +162,13 @@ intent's advisory lock) and refuses a Stripe attempt for an India-routed or unkn
 - **Stripe eligibility (OD-F1, OD-G1)**: `HYPERCHAT_STRIPE_CURRENCY_MINIMUMS` lists the only currencies Stripe takes
   and each minimum; nothing is built in and INR refuses to start. Stripe itself stays off until it is approved.
 - **Card country (P-2)**: `donations.card_country`, set once on a Stripe attempt, is a review signal only: nothing reads
-  it to hold, refuse or exclude a payment.
+  it to hold, refuse or exclude a payment. After a signed paid completion commits, the webhook reads the PaymentIntent
+  and its latest charge with the read-only key (`HYPERCHAT_STRIPE_READONLY_KEY`) and stores
+  `payment_method_details.card.country`. A country other than the intent's routed country logs
+  `payment_card_country_mismatch` (ids and the two countries) for targeted review. Any failure logs
+  `payment_card_country_unavailable` with a reason and changes nothing, never the webhook's answer; a failed read is
+  not retried. **The read-only key needs Charges read** for this: the W3 sandbox key (Checkout Sessions and
+  PaymentIntents read) is refused on `/v1/charges` (reason `stripe_auth`).
 
 ## 2. Status: `GET /api/v1/public/donations/{order_id}/status`
 Header `X-Status-Token: <token from checkout>`. The token is only read from this header, never from the URL.

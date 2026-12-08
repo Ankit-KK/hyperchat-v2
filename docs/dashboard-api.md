@@ -115,6 +115,7 @@ legacy moderation fields replaced by migration 0046's three switches):
 | `goal_overlay_id` | integer 0–6 |
 | `brand_color` | `#RRGGBB` |
 | `el_voice_id` | 10–64 letters/digits; `""` or null clears it (stored as NULL) |
+| `preferred_gateway` | GP-07 (migration 9003): `"razorpay"`, `"stripe"` or null (no preference, clears it). Ranking only: it puts that gateway first in a donor's payment options when the donor may use it at all. Show the creator that the donor's country and each gateway's eligibility always prevail: a donor in India or of unknown country sees Razorpay only, and Stripe appears only while it is enabled and ready |
 | `message_min_amount` | PAY-14: JSON number in INR, 40 (the text platform floor) – 10,000; stored as `min_text_amount_inr`. Served `null` until set (the floor applies) |
 | `voice_min_amount` | PAY-14: JSON number in INR, 150 – 10,000 (owner decision 2026-11-25: voice notes incur paid transcription); stored as `min_voice_amount_inr` |
 | `media_min_amount` | PAY-14: JSON number in INR, 100 – 10,000 (owner decision 2026-11-25) |

@@ -34,6 +34,7 @@ from app.payments.attempts import (
     attempt_open,
     ip_hash,
     new_attempt,
+    record_card_signal,
     stripe_refusal,
 )
 from app.payments.models import CheckoutRequest, ConfirmRequest
@@ -302,7 +303,10 @@ class PaymentService:
         """GET /api/v1/public/streamers/{slug}/payment-options: what the donor may choose before the first attempt
         (P-1: an international donor picks either eligible provider), and Stripe's currencies and minimums."""
         creator = await self.public.donation_creator(slug)
-        allowed = [g for g in gateways(await self.countries.country(client_ip)) if g != "stripe" or self.stripe]
+        # GP-07: the creator's preference only reorders what the donor's country allows (gateways never adds one);
+        # every eligibility filter below still applies to it
+        allowed = [g for g in gateways(await self.countries.country(client_ip), creator.get("preferred_gateway"))
+                   if g != "stripe" or self.stripe]
         if "stripe" in allowed and self.launch_gate is not None and not (await self.launch_gate("stripe"))[0]:
             allowed.remove("stripe")  # W8 (T-GP-33): Stripe is offered only while its own readiness holds
         stripe = {c: str(m) for c, m in sorted(self.stripe_minimums.items())} if "stripe" in allowed else {}
@@ -568,7 +572,13 @@ class PaymentService:
         if not isinstance(payload, dict):
             raise ApiError(400, "Malformed payload", "webhook_malformed")
         result = await self.repo.stripe_receive(body, header, received_at, await self._stripe_hint(payload))
-        return self._answer(result)
+        answer = self._answer(result)
+        if result.get("result") == "completed" and result.get("donation_id"):  # P-2: committed, then the signal
+            data = payload.get("data")
+            session = data.get("object") if isinstance(data, dict) else None
+            pi = session.get("payment_intent") if isinstance(session, dict) else None
+            await record_card_signal(self, result["donation_id"], pi.get("id") if isinstance(pi, dict) else pi)
+        return answer
 
     async def _stripe_hint(self, payload: dict) -> dict:
         """For a paid completion of a known, unpaid Stripe donation: the moderation hint (OD-8; the database adds the
