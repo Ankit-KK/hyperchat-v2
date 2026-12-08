@@ -62,7 +62,7 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
   const [state, setState] = useState("submitted");
   const list = useList(ctx, () => invoices.list(state), [state]);
   const negative = useList(ctx, () => invoices.negative(), []);
-  const agencies = useList(ctx, () => partners.agencies(0), []);
+  const agencies = useList(ctx, () => partners.allAgencies(), []);
   const names = Object.fromEntries((agencies.data?.agencies ?? []).map((a) => [a.id, a.name]));
   const { busy, note, run } = useRun(ctx, () => {
     list.reread();
