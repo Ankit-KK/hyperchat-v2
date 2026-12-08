@@ -322,3 +322,45 @@ describe("partners and agencies", () => {
     expect(names()).not.toContain("revokeKey");
   });
 });
+
+describe("paging", () => {
+  const many = (n: number, from: number) =>
+    Array.from({ length: n }, (_, i) => ({ ...agency, id: `g${from + i}`, name: `Agency ${from + i}` }));
+
+  it("reaches the agencies past the first 50, offering Next while a full page comes back", async () => {
+    answers.agencies = (offset) => ok({ agencies: offset === 0 ? many(50, 0) : many(3, 50) });
+    await open(draft, "Agencies");
+    await screen.findByText("1-50");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    });
+    expect(await screen.findByRole("button", { name: "Manage Agency 52" })).toBeTruthy();
+    expect(calls.filter((c) => c.name === "agencies").map((c) => c.args)).toEqual([[0], [50]]);
+    expect(screen.getByText("51-53")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Next" }).matches(":disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Previous" }).matches(":disabled")).toBe(false);
+  });
+
+  it("pages applications by their total and partnerships by full pages, back to the start on a new filter", async () => {
+    answers.applications = (_status, offset) =>
+      ok({ applications: offset === 0 ? Array(50).fill(application) : [application], total: 51 });
+    await open(draft, "Agency applications");
+    expect(await screen.findByText("1-50 of 51")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    });
+    expect(await screen.findByText("51-51 of 51")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "all" } });
+    await vi.waitFor(() => expect(calls.at(-1)!.args).toEqual(["all", 0]));
+    cleanup();
+    answers.affiliations = (_state, offset) =>
+      ok({ affiliations: offset === 0 ? Array(50).fill(affiliation) : [] });
+    await open(draft, "Partnerships");
+    await screen.findByText("1-50");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    });
+    expect(await screen.findByText("none")).toBeTruthy();
+    expect(calls.filter((c) => c.name === "affiliations").at(-1)!.args).toEqual(["needs_admin_review", 50]);
+  });
+});
