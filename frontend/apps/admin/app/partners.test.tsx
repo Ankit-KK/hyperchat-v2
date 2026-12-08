@@ -341,6 +341,33 @@ describe("paging", () => {
     expect(screen.getByRole("button", { name: "Previous" }).matches(":disabled")).toBe(false);
   });
 
+  it("keeps the rows already shown when a page fails to load, labelled as the page they are, and retries it", async () => {
+    let failNext = true;
+    answers.agencies = (offset) =>
+      offset === 0
+        ? ok({ agencies: many(50, 0) })
+        : failNext
+          ? { ok: false, error: { kind: "network", error: "The API could not be reached" } }
+          : ok({ agencies: many(3, 50) });
+    await open(draft, "Agencies");
+    await screen.findByText("1-50");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    });
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+    // The first page's rows stay, still labelled 1-50 (never as the page that failed).
+    expect(screen.getByRole("button", { name: "Manage Agency 1" })).toBeTruthy();
+    expect(screen.getByText("1-50")).toBeTruthy();
+    expect(screen.queryByText("51-100")).toBeNull();
+    failNext = false;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    });
+    expect(await screen.findByRole("button", { name: "Manage Agency 52" })).toBeTruthy();
+    expect(screen.getByText("51-53")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("pages applications by their total and partnerships by full pages, back to the start on a new filter", async () => {
     answers.applications = (_status, offset) =>
       ok({ applications: offset === 0 ? Array(50).fill(application) : [application], total: 51 });
