@@ -476,7 +476,7 @@ done
 #    Skipped while neither the unit nor the tree of an app is installed.
 FRONTEND_SETTINGS_web="HYPERCHAT_MEDIA_BASE_URL HYPERCHAT_REVALIDATE_SECRET WEB_HOST_MAP"
 FRONTEND_SETTINGS_admin="ADMIN_HOSTS"
-FRONTEND_SETTINGS_agency="AGENCY_HOSTS"
+FRONTEND_SETTINGS_agency="AGENCY_HOSTS INVOICE_UPLOAD_ORIGIN"
 frontend_env_extra() {  # frontend_env_extra FILE APP: settings the app may not have
   local allowed="FRONTEND_SETTINGS_$2"
   grep -oE '^[[:space:]]*[A-Za-z0-9_]+=' "$1" | tr -d ' \t=' | grep -vxF -f <(printf '%s\n' ${!allowed}); return 0

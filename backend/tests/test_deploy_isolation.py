@@ -1134,7 +1134,7 @@ def test_the_acl_narrowing_script_refuses_hyperchat_and_system_databases_and_bad
 
 FRONTEND_APPS = {"web": 3000, "admin": 3001, "agency": 3003}
 FRONTEND_SETTINGS = {"web": {"HYPERCHAT_MEDIA_BASE_URL", "HYPERCHAT_REVALIDATE_SECRET", "WEB_HOST_MAP"},
-                     "admin": {"ADMIN_HOSTS"}, "agency": {"AGENCY_HOSTS"}}
+                     "admin": {"ADMIN_HOSTS"}, "agency": {"AGENCY_HOSTS", "INVOICE_UPLOAD_ORIGIN"}}
 BACKEND_ENV_EXAMPLES = ["api.env.example", "api.env.production.example", "stepup.env.example",
                         "stepup.env.production.example", "alert-delivery.env.example", "paymonitor.env.example",
                         "rates.env.example", "invscan.env.example"]
@@ -1305,3 +1305,24 @@ def test_the_audit_fails_each_broken_website_boundary(tmp_path, break_it, expect
     break_it(tmp_path)
     out = frontend_audit(tmp_path)
     assert out.returncode == 1 and any(o.startswith(f"FAIL  {expected}") for o in out.stdout.splitlines()), out.stdout
+
+
+# Read only at build time (next.config.ts), by every runtime, or inlined at build time: never in a runtime env file.
+NOT_RUNTIME = {"NODE_ENV", "VERCEL_ENV"}
+# Allowed before its code is on main: the page-refresh route (docs/frontend-revalidation.md), not merged yet.
+PENDING = {"web": {"HYPERCHAT_REVALIDATE_SECRET"}, "admin": set(), "agency": set()}
+
+
+@pytest.mark.parametrize("app", FRONTEND_APPS)
+def test_each_website_apps_runtime_settings_equal_its_allowed_list(app):
+    """The names an app reads from process.env at run time are exactly its env file's names (and the audit's list)."""
+    src = REPO / f"frontend/apps/{app}"
+    if not src.is_dir():
+        pytest.skip(f"apps/{app} is not on this branch yet")
+    read_names = set()
+    for f in [*src.rglob("*.ts"), *src.rglob("*.tsx")]:
+        if "node_modules" in f.parts or ".next" in f.parts or f.name == "next.config.ts" or ".test." in f.name:
+            continue
+        read_names |= set(re.findall(r"process\.env\.([A-Z][A-Z0-9_]*)", f.read_text(encoding="utf-8")))
+    runtime = {n for n in read_names if n not in NOT_RUNTIME and not n.startswith("NEXT_PUBLIC_")}
+    assert runtime | PENDING[app] == FRONTEND_SETTINGS[app], (app, runtime)

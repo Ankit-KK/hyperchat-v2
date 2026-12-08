@@ -180,8 +180,10 @@ secrets. The agency app is built once `apps/agency` is on main.
 2. Users `hyperchat-web`, `hyperchat-admin`, `hyperchat-agency`: system users, no shell, own group only, not in
    `www-data`, no `pg_ident` line.
 3. Copy the workflow's artifact to the host, check `sha256sum -c SHA256SUMS`, unpack each app to
-   `/opt/hyperchat-<app>/releases/<commit12>` (root-owned, `root:hyperchat-<app>` 0750 directories, no access for
-   other), the marketing build to `/opt/hyperchat-site/releases/<commit12>`. Point `current` at it.
+   `/opt/hyperchat-<app>/releases/<commit12>` (`root:hyperchat-<app>`, directories 0750, files 0640, no access for
+   other). The marketing build goes to `/opt/hyperchat-site/releases/<commit12>`, which only nginx reads:
+   `root:www-data` throughout, directories 0750, files 0640 (`/opt/hyperchat-site` itself included; the website apps
+   cannot see it, `InaccessiblePaths`). Point each `current` at its new release.
 4. Env files from the examples: `/etc/hyperchat-<app>/<app>.env`, `root:hyperchat-<app>` 0640.
 5. Units and the slice into `/etc/systemd/system`; `systemctl daemon-reload`; start each app (not yet enabled) and
    check it on its loopback port with a `Host:` header per zone.
@@ -215,6 +217,9 @@ secrets. The agency app is built once `apps/agency` is on main.
 - No `token=` or `order_id=` in `/var/log/nginx/access.log`.
 - `systemctl show hyperchat-frontend.slice -p MemoryCurrent -p CPUUsageNSec` within the caps.
 - `bash deploy/check_isolation.sh dev` passes, including the website section.
+- The marketing build: `find /opt/hyperchat-site \( ! -user root -o ! -group www-data -o -perm /0027 \) -print` prints
+  nothing, and `runuser -u www-data -- test -r /opt/hyperchat-site/current/dist/index.html` succeeds (nginx can read
+  it, nobody else).
 - The next scheduled backup, off-site copy and monitor run still pass; the backend smoke suites still pass.
 
 ### Open points
