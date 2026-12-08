@@ -599,3 +599,177 @@ export const ops = {
       }),
     ),
 };
+
+// ── Partners and agencies (phase 5g): routers/partners.py, agency.py, agency_portal.py, agency_invitations.py ──
+export type PartnerKey = {
+  id: string;
+  partner_slug: string;
+  key_prefix: string;
+  revoked: boolean;
+  last_used_at: string | null;
+  created_at: string;
+};
+export type AgencyApplication = {
+  id: string;
+  organization_name: string;
+  organization_type: string;
+  country_code: string;
+  representative_name: string;
+  contact_email: string;
+  website: string | null;
+  social_links: string[];
+  description: string;
+  created_at: string;
+  review_status: string; // submitted, approved, rejected
+  rejection_reason: string | null;
+  agency_id: string | null;
+};
+export type AgencyApplicationDetail = {
+  application: AgencyApplication;
+  events: { action: string; note: string | null; created_at: string }[];
+  agency: { id: string; name: string; status: string } | null;
+};
+export type Agency = {
+  id: string;
+  name: string;
+  country_code: string;
+  status: string; // active, suspended, closed
+  created_at: string;
+  contact_email: string;
+  owner_account_id: string | null;
+  owner_last_login_at: string | null;
+  owner_invite: string | null; // pending, accepted, revoked, expired
+};
+export type Affiliation = {
+  id: string;
+  agency_id: string;
+  agency_name: string;
+  applicant_name: string;
+  applicant_email: string;
+  state: string; // needs_admin_review, pending_identity, refused, terminated
+  match_result: string;
+  created_at: string;
+  decided_at: string | null;
+};
+export type AffiliationDetail = {
+  affiliation: Affiliation;
+  events: { action: string; note: string | null; created_at: string }[];
+};
+/**
+ * Commission rates as main returns them. Deliberately NOT read: above_domestic_break_even (PR #316 replaces it with
+ * fee, cost, break-even and margin fields); neither version is built on here.
+ */
+export type CommissionRates = {
+  rates: {
+    id: string;
+    rate_bp: number;
+    previous_rate_bp: number | null;
+    effective_from: string;
+    set_by: string;
+    reason: string;
+    created_at: string;
+  }[];
+  ceiling_bp: number | null;
+};
+
+export type CloseCause = "agency_request" | "admin_decision" | "for_cause";
+export type EndCause = CloseCause | "creator_request";
+const agencyId = (id: string) => ({ params: { agency_id: id } });
+
+export const partners = {
+  keys: async () => cast<{ keys: PartnerKey[] }>(await adminApi.get("/api/v1/admin/partner-keys")),
+  createKey: async (partner_slug: string, grant: string | null) =>
+    cast<{ api_key: string; key: PartnerKey }>(
+      await adminApi.post("/api/v1/admin/partner-keys", { partner_slug }, { init: grantHeaders(grant) }),
+    ),
+  revokeKey: async (id: string) =>
+    cast<{ key: PartnerKey; changed: boolean }>(
+      await adminApi.post("/api/v1/admin/partner-keys/{key_id}/revoke", undefined, {
+        params: { key_id: id },
+      }),
+    ),
+  applications: async (status: string, offset: number) =>
+    cast<{ applications: AgencyApplication[]; total: number }>(
+      await adminApi.get("/api/v1/admin/agency-applications", page(offset, { status })),
+    ),
+  application: async (id: string) =>
+    cast<AgencyApplicationDetail>(
+      await adminApi.get("/api/v1/admin/agency-applications/{application_id}", {
+        params: { application_id: id },
+      }),
+    ),
+  approve: async (id: string, grant: string | null) =>
+    cast<AgencyApplicationDetail>(
+      await adminApi.post("/api/v1/admin/agency-applications/{application_id}/approve", undefined, {
+        params: { application_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  reject: async (id: string, reason: string) =>
+    cast<AgencyApplicationDetail>(
+      await adminApi.post(
+        "/api/v1/admin/agency-applications/{application_id}/reject",
+        { reason },
+        {
+          params: { application_id: id },
+        },
+      ),
+    ),
+  agencies: async (offset: number) =>
+    cast<{ agencies: Agency[] }>(await adminApi.get("/api/v1/admin/agencies", page(offset))),
+  ownerInvite: async (id: string, grant: string | null) =>
+    cast<{ invite_id: string; expires_at: string; replaced: number; accept_url?: string }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/owner-invite", undefined, {
+        ...agencyId(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  close: async (id: string, body: { cause: CloseCause; note: string }, grant: string | null) =>
+    cast<{ agency: Agency }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/close", body, {
+        ...agencyId(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  affiliations: async (state: string, offset: number) =>
+    cast<{ affiliations: Affiliation[] }>(
+      await adminApi.get("/api/v1/admin/agency-affiliations", page(offset, { state })),
+    ),
+  affiliation: async (id: string) =>
+    cast<AffiliationDetail>(
+      await adminApi.get("/api/v1/admin/agency-affiliations/{affiliation_id}", {
+        params: { affiliation_id: id },
+      }),
+    ),
+  resolve: async (id: string, body: { decision: "clear" | "refuse"; note: string }, grant: string | null) =>
+    cast<AffiliationDetail>(
+      await adminApi.post("/api/v1/admin/agency-affiliations/{affiliation_id}/resolve", body, {
+        params: { affiliation_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  terminate: async (id: string, body: { cause: EndCause; note: string | null }, grant: string | null) =>
+    cast<AffiliationDetail>(
+      await adminApi.post("/api/v1/admin/agency-affiliations/{affiliation_id}/terminate", body, {
+        params: { affiliation_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+  rates: async (id: string) =>
+    cast<CommissionRates>(
+      await adminApi.get("/api/v1/admin/agency-affiliations/{affiliation_id}/commission-rates", {
+        params: { affiliation_id: id },
+      }),
+    ),
+  setRate: async (
+    id: string,
+    body: { rate_bp: number; effective_from: string; reason: string },
+    grant: string | null,
+  ) =>
+    cast<CommissionRates>(
+      await adminApi.post("/api/v1/admin/agency-affiliations/{affiliation_id}/commission-rates", body, {
+        params: { affiliation_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+};
