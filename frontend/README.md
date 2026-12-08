@@ -302,6 +302,145 @@ that text.
   answers them. The dashboard host's CSP adds the media bucket's origin to `connect-src` for the PUT (it is signed
   against the same R2 endpoint as the signed media URLs); no other host gains it.
 
+## Admin app (apps/admin): first slice (phase 5)
+
+The admin host's sign-in, sign-out, session, passkeys and the step-up wrapper (`docs/admin-stepup.md`). No admin
+screens yet beyond the signed-in shell; applications and invitations are the next slice.
+
+- **Fail closed.** Administration content shows only with a live session (`GET /auth/session`), the `admin` role,
+  a readable `GET /auth/mfa/status` and no `mfa_required`. Any other state shows sign-in, "not an administrator",
+  or "stays closed". The API checks every request again.
+- **Passkeys.** "Add a passkey" (`mfa.register`, stored pending until the operator approves its fingerprint) and
+  "Verify with your passkey" (`session.aal2`, this session's assurance). WebAuthn's JSON form is converted by hand
+  (`lib/webauthn.ts`), so no `parse*FromJSON` support is needed.
+- **Before any ceremony** the browser rebuilds the challenge from the canonical action the API sends
+  (`lib/canonical.ts`, byte for byte as `backend/app/stepup/canonical.py`; tested against
+  `backend/tests/stepup/canonical_vectors.json`) and refuses to sign unless it is exactly the action asked for, for
+  this administrator, this site, unexpired, in canonical form, with the challenge as its hash.
+- **Step-up wrapper** (`lib/stepup.ts` `withStepUp`): on `403 step_up_required` it shows the API's exact
+  `{action, target, params}` for approval, runs a ceremony for exactly that, checks the grant binds the same action,
+  target and parameter hash, and sends the request once more with `X-Step-Up-Grant`. Never a second retry. The grant
+  lives in a local variable only: never stored, logged, shown or reused for another request.
+- The shared client keeps a step-up error's `reason` and `step_up` (backend `app/stepup/grants.py`), which use
+  `reason` instead of `code`.
+- **Config before DEV:** the admin host must be in the API's `HYPERCHAT_ADMIN_ORIGINS`, and the verifier's
+  `HYPERCHAT_WEBAUTHN_ORIGINS` must name it (`docs/admin-stepup.md` "Admin host"): owner steps.
+
+### Applications and invitations (phase 5b)
+
+- **Applications** (`/admin/applications[/{id}]`): the review queue by status, then one application with its history
+  and invitation. Approve (`application.approve`, passkey), reject (a reason), reopen (`application.reopen`, passkey),
+  internal notes, and the account invitation (`application.invite`; sending again asks first, because the earlier
+  link stops working).
+- **Invitations** (`/admin/invites`, `POST /auth/invites`): open or all, revoke (asked first), and a new invitation.
+  An administrator invitation, or one linked to a creator, is approved with a passkey (`admin.invite`).
+- **Step-up:** each call names the action it expects, and the target when it knows it (`withStepUp`'s `expect`). If
+  the API names another, nothing is approved or sent. The approval step says in plain words what will happen and to
+  whom (`approval.tsx` `describe`), beside the exact values the passkey signs.
+- **While enforcement is not `active`** the API never asks for a passkey, so approving or reopening an application and
+  inviting an administrator or a creator-linked account show the same plain-words confirmation, with the values about
+  to be sent and "no passkey is used yet", and only a confirmation sends them. Once it is `active`, the single
+  passkey approval shows the API's own values. The account invitation never needs one (Q3) and names its email.
+- **Failed reads** say "Could not be loaded. Try again." with a retry button; only a change can "have gone through".
+- **Outcomes** (`lib/admin.ts` `outcomeOf`): `mfa_required` sends the administrator back to the passkey step, and a
+  lost session to sign-in. No change is shown as done before it is read back: every change re-reads the application
+  and the list. With no clear answer (no answer, a timeout, a server error) the screen reads again and says the change
+  may have gone through; it is never sent again by itself.
+- **Applicant data** stays in the page: the open application is component state, never a URL, a log or browser
+  storage. An invitation link (`accept_url`, only where `HYPERCHAT_AUTH_RETURN_INVITE_LINKS` is on, never in
+  production) is shown once, hidden until asked for, as the OBS links are.
+- The shared client gains a `query` option (URL-encoded), as the dashboard stack's client has it.
+
+### Creators and onboarding (phase 5c)
+
+- **Creators** (`/admin/creators` GET and POST, `…/owner`, `…/owner/transfer`, `…/activate|suspend|reactivate`,
+  `PUT …/soundboard`): search by name or address and status. New creator (`creator.create` on `creator:new`; it
+  starts pending, with no owner, on the "primary" account). Per creator: activate (`creator.activate`), suspend
+  (never a passkey route, but always asked first, with a required reason), reactivate (`creator.reactivate`),
+  owner (`creator.owner.assign`, or `creator.owner.transfer` with the current owner's id, which the API checks
+  first) and the Custom Soundboard (`creator.soundboard`).
+- Every change says in plain words what stops or starts and for whom (the public page, new donations, the old
+  owner's sessions and dashboard, OBS links), beside the exact values, then is sent once and the list read again. The
+  answer's `donation_block` is shown in words ("cannot take new donations yet: …").
+- **Onboarding** (`/admin/onboarding`, `/admin/onboarding/auto-activation`): read only. Each creator's open steps, and
+  the automatic activation switch with what ON means ("creators go live without a person activating them"). The API
+  offers no way to change it (only the operator, in the database), so nothing here does; no default is touched.
+- The approval panel has a third mode, "confirm", for a change no route binds to a passkey that is still always asked
+  first (suspend; session revocation in the users slice).
+
+### Accounts (phase 5d)
+
+- `/admin/users` (search by email or username, kind, state), `PATCH …/{id}` (`admin.user.change` on `user:{id}`,
+  with the account's resulting `{role, is_active, streamer_id}`), `PUT …/{id}/email` (`admin.user.email`, `{email}`
+  lower-cased) and `POST …/{id}/sessions/revoke` (no passkey route, always asked first).
+- Every change is asked first and says what stops working and for whom: any change signs the account out everywhere;
+  deactivating also stops sign-in and open reset links; an email change also ends reset and verification links,
+  removes Google sign-in links and leaves the new email unverified (no email is sent).
+- The API refuses changing your own kind, state or email, so those controls are not offered on your own account;
+  signing yourself out everywhere is allowed and says so. Administrators are added by invitation only, so that kind
+  is not offered.
+
+### KYC (phase 5e)
+
+- **Enforcement** (`/admin/kyc/enforcement`, `…/events`, `…/preview`): the state, the restore witness, open grace and
+  restrictions, the preview (who would lose new donations when enforcement is active) and recent events. No API route
+  changes enforcement, grants grace or lifts a restriction (operator only), so nothing here does.
+- **A creator's KYC** (`/admin/creators/{id}/kyc`): what blocks donations now and when active, the owner's
+  verification, grace and restrictions. Adding a restriction (`…/kyc/restrictions`) and ending grace
+  (`…/kyc/grace/revoke`) are not passkey routes but are always asked first, saying what stops and for whom. A
+  restriction is never sent twice: the API adds a new one on every call and only the operator can lift it, so an
+  unclear answer (e.g. "saved but the restore witness could not be written") is re-read, never retried.
+- **An account's verification** (`/admin/users/{id}/kyc`): state, PAN status, payout hold, attempt count. "Ask the
+  provider again" (`…/kyc/refresh`) is always asked first and says it never approves anyone. Releasing a payout hold
+  is `kyc.payout_hold.clear` (passkey once enforcement is active).
+- Only statuses and labels are shown: the API returns no document number, PAN, name or provider payload, provider
+  session ids are not displayed, and nothing goes into a URL, a log or browser storage.
+
+### Operations and payments (phase 5f)
+
+- Read only: paid donations (`/admin/donations`, by creator, cursor paging), jobs (`/admin/jobs`), alerts
+  (`/admin/alerts`), payment integrity (`/admin/payments/integrity`) and the payment account's health
+  (`/admin/payments/health`, asked only on request: it may call Razorpay). Donor names and messages appear on screen
+  only; a stored media address is private and never loaded.
+- The one change: recording how a captured payment without a donation was settled
+  (`POST /admin/payments/captured-without-donation/{id}/resolve`: refunded by hand with its `rfnd_` id, never
+  charged, or a duplicate). Always asked first, saying it only records and never refunds anything (the refund is
+  made by hand in the Razorpay dashboard). Stripe `pi_` payments cannot be recorded there.
+- Confirming a queued refund (`POST /admin/payments/refund-queue/{id}/confirm`) is not offered: no route lists the
+  refund queue (B5), so there is nothing to pick it from.
+
+### Partners and agencies (phase 5g)
+
+Against main's routes only. Nothing on these screens pays an agency or moves money; each action's words say what
+it does and does not do, checked against its route and database function (migrations 0062-0074).
+
+- **Agency applications** (`/admin/agency-applications[/{id}]`): approve (`agency.application.approve`: an active
+  agency, with no account, rate or invoice right and no email) and reject (asked first; no email; they may apply
+  again).
+- **Agencies** (`/admin/agencies[/{id}]`): the owner invitation (`agency.owner.invite`: an email to the contact
+  address; an earlier open one stops working) and closing (`agency.close`: final; its partnerships end, invitations are
+  withdrawn, its portal sessions end; no money moves, submitted invoices stay reviewable, nothing earned is cancelled).
+- **Partnerships** (`/admin/agency-affiliations[/{id}]`): clear (`agency.affiliation.clear`) or refuse (asked
+  first), end (`agency.affiliation.terminate`), and commission rates (`agency.commission.set`: prospective only;
+  nothing earlier changes and nothing is paid). The rate list shows rate, previous rate, start and reason only:
+  `above_domestic_break_even`, and the fee, cost, break-even and margin fields that PR #316 (0081) brings instead,
+  are not used. With no ceiling set the API refuses every new rate today, and the screen says so.
+- **Partner API keys** (`/admin/partner-keys`): a new key (`partner_key.create`) is shown once, hidden until asked
+  for; revoking one is asked first.
+
+### Agency invoices (phase 5h)
+
+- `/admin/agency-invoices` by state, with the agency's name, amount, date, legal name, tax id, billing address and
+  the document's scan. Decisions (`agency.invoice.decide`, `{action}`): start the review (only once the document's
+  scan passed), approve (a reviewed claim, never a payment: there is no paid state and no payout), reject and
+  invalidate (a reason is required; the reserved amount goes back to the agency's balance). No money moves.
+- The document is an untrusted PDF from the agency: `GET …/{id}/document` answers a 60-second signed address of an
+  attachment, so it downloads and is never shown in this page; a PDF with links carries a warning.
+- `/admin/agency-invoices/negative-balances` is shown as a warning; `/admin/agencies/{id}/invoice-balance` shows the
+  balance and the threshold history (there is no `GET …/invoice-thresholds` on main). A new threshold
+  (`agency.invoice_threshold.set`, entered in the currency's own decimals, sent in minor units) only controls when
+  the agency may submit an invoice.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`
