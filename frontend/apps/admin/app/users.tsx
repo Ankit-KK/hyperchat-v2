@@ -42,7 +42,12 @@ export function Users({ ctx }: { ctx: Ctx }) {
   const [asked, setAsked] = useState(0);
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
-  const { guard, panel } = useGuard(ctx);
+  const { guard, panel, cancel } = useGuard(ctx);
+  /** Another account (or none): an approval still open for the previous one is declined, never sent to this one. */
+  const pick = (id: string | null) => {
+    cancel();
+    setSelected(id);
+  };
   const ids = { q: useId(), role: useId(), active: useId() };
 
   useEffect(() => {
@@ -147,10 +152,11 @@ export function Users({ ctx }: { ctx: Ctx }) {
       {failed && <Retry text={failed} onRetry={() => setAsked((n) => n + 1)} />}
       {selected && current && (
         <UserPanel
+          key={current.id}
           user={current}
           self={current.id === ctx.admin}
           busy={busy}
-          onClose={() => setSelected(null)}
+          onClose={() => pick(null)}
           change={(patch) => {
             const next = {
               role: patch.role ?? current.role,
@@ -207,7 +213,7 @@ export function Users({ ctx }: { ctx: Ctx }) {
       {selected && list && !current && (
         <Alert>
           That account is no longer in this list.{" "}
-          <Button size="sm" variant="secondary" onClick={() => setSelected(null)}>
+          <Button size="sm" variant="secondary" onClick={() => pick(null)}>
             Close
           </Button>
         </Alert>
@@ -229,7 +235,7 @@ export function Users({ ctx }: { ctx: Ctx }) {
                 size="sm"
                 variant="secondary"
                 aria-label={`Manage ${u.email}`}
-                onClick={() => setSelected(u.id)}
+                onClick={() => pick(u.id)}
               >
                 Manage
               </Button>
