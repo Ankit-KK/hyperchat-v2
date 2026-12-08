@@ -4,24 +4,46 @@ import type { ApiResult } from "@hyperchat/api-client";
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { safeNext, siblingOrigin } from "../lib/hosts";
+import { SmokeyBackground } from "./smokey-background";
 
-/** The frame every auth page shares: one heading, one column. */
-export function AuthCard({ title, children }: { title: string; children: ReactNode }) {
+/**
+ * The frame every account page shares, from the website's signup design (hyperchat-frontend
+ * src/components/ui/login-form.tsx and login-form.css at 57a072f119): copper smoke on charcoal, one ivory card with an
+ * eyebrow line and a display heading. The card carries its own light tokens (packages/ui tokens.css .hc-surface-ivory),
+ * so Alert, Button, Input and links follow; fields get the underlined floating-label style there only (globals.css).
+ * The form is usable before, and without, the background.
+ */
+export function AuthCard({
+  title,
+  eyebrow = "HyperChat",
+  children,
+}: {
+  title: ReactNode;
+  eyebrow?: string;
+  children: ReactNode;
+}) {
   return (
-    <main className="mx-auto max-w-md px-4 py-16">
-      <h1 className="text-2xl font-semibold">{title}</h1>
-      <div className="mt-6 space-y-4">{children}</div>
+    <main className="hc-auth">
+      <SmokeyBackground />
+      <div className="hc-auth-card hc-surface-ivory">
+        <p className="hc-eyebrow">{eyebrow}</p>
+        <h1 className="hc-auth-title">{title}</h1>
+        <div className="mt-8 space-y-6">{children}</div>
+      </div>
     </main>
   );
 }
 
-/** A labelled input; `name` is the FormData key. */
+/**
+ * A labelled input; `name` is the FormData key. The blank placeholder lets the auth card float the label above a
+ * filled field (CSS :placeholder-shown); elsewhere it shows nothing.
+ */
 export function Field({ label, ...props }: { label: string } & ComponentProps<typeof Input>) {
   const id = useId();
   return (
-    <div className="space-y-1">
+    <div className="hc-field space-y-1">
       <Label htmlFor={id}>{label}</Label>
-      <Input id={id} {...props} />
+      <Input id={id} placeholder=" " {...props} />
     </div>
   );
 }
@@ -81,8 +103,25 @@ export function goToDashboard(next: string | null | undefined): boolean {
 
 export function SubmitButton({ pending, children }: { pending: boolean; children: ReactNode }) {
   return (
-    <Button type="submit" disabled={pending} aria-busy={pending} className="w-full">
+    <Button type="submit" disabled={pending} aria-busy={pending} className="hc-submit w-full">
       {children}
+      {/* The website's arrow (lucide ArrowRight, drawn inline); shown on the auth card only. */}
+      <svg
+        className="hc-arrow"
+        viewBox="0 0 24 24"
+        width="17"
+        height="17"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <path
+          d="M5 12h14M12 5l7 7-7 7"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </svg>
     </Button>
   );
 }
