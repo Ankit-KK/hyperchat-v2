@@ -169,7 +169,50 @@ describe("operations", () => {
     expect(await screen.findByText(/donation_audio · failed · attempt 3 of 3/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
     expect(await screen.findByText(/job_failed · job_failed/)).toBeTruthy();
-    expect(calls.find((c) => c.name === "jobs")!.args).toEqual(["failed", ""]);
+    expect(calls.find((c) => c.name === "jobs")!.args).toEqual(["failed", "", 0]);
+  });
+
+  it("pages jobs and alerts past 50, asking for the second page with offset 50", async () => {
+    const job = (n: number) => ({
+      id: `j${n}`,
+      kind: "donation_audio",
+      status: "failed",
+      attempts: 1,
+      max_attempts: 3,
+      last_error: `err_${n}`,
+      created_at: "2026-12-01T10:00:00Z",
+      completed_at: null,
+    });
+    const alert = (n: number) => ({
+      id: `x${n}`,
+      source: "worker",
+      severity: "error",
+      code: `code_${n}`,
+      kind: "job_failed",
+      created_at: "2026-12-01T10:00:00Z",
+      notified_at: null,
+    });
+    const pages =
+      <T,>(make: (n: number) => T) =>
+      (offset: unknown) =>
+        Array.from({ length: offset === 0 ? 50 : 1 }, (_, n) => make(Number(offset) + n + 1));
+    answers.jobs = (_s, _k, offset) => ok({ jobs: pages(job)(offset) });
+    answers.alerts = (_k, offset) => ok({ alerts: pages(alert)(offset) });
+    render(<Operations ctx={ctx} />);
+    for (const [tab, name, last] of [
+      ["Jobs", "jobs", /err_51/],
+      ["Alerts", "alerts", /code_51/],
+    ] as const) {
+      fireEvent.click(screen.getByRole("button", { name: tab }));
+      expect(await screen.findByText("1-50")).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      });
+      expect(await screen.findByText("51-51")).toBeTruthy();
+      expect(screen.getByText(last)).toBeTruthy();
+      expect(calls.filter((c) => c.name === name).map((c) => c.args.at(-1))).toEqual([0, 50]);
+      expect((screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
+    }
   });
 
   it("asks Razorpay for the account's health only on request", async () => {

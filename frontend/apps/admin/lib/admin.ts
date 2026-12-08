@@ -574,15 +574,17 @@ export const ops = {
         query: { limit: "50", ...(streamer ? { streamer } : {}), ...(cursor ? { cursor } : {}) },
       }),
     ),
-  jobs: async (status: string, kind: string) =>
+  jobs: async (status: string, kind: string, offset: number) =>
     cast<{ jobs: Job[] }>(
       await adminApi.get("/api/v1/admin/jobs", {
-        query: { status, limit: "100", ...(kind ? { kind } : {}) },
+        query: { status, limit: "50", offset: String(offset), ...(kind ? { kind } : {}) },
       }),
     ),
-  alerts: async (kind: string) =>
+  alerts: async (kind: string, offset: number) =>
     cast<{ alerts: SystemAlert[] }>(
-      await adminApi.get("/api/v1/admin/alerts", { query: { limit: "100", ...(kind ? { kind } : {}) } }),
+      await adminApi.get("/api/v1/admin/alerts", {
+        query: { limit: "50", offset: String(offset), ...(kind ? { kind } : {}) },
+      }),
     ),
   health: async () => cast<PaymentHealth>(await adminApi.get("/api/v1/admin/payments/health")),
   integrity: async () => cast<Integrity>(await adminApi.get("/api/v1/admin/payments/integrity")),

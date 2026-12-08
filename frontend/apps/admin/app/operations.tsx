@@ -16,6 +16,7 @@ import {
 } from "../lib/admin";
 import { plain } from "../lib/text";
 import { Retry, when } from "./applications";
+import { Pager, useList } from "./paging";
 import { useGuard } from "./approval";
 
 /**
@@ -179,7 +180,13 @@ function Jobs({ ctx }: { ctx: Ctx }) {
   const ids = { status: useId(), kind: useId() };
   const [status, setStatus] = useState("failed");
   const [kind, setKind] = useState("");
-  const { data, retry } = useRead(ctx, () => ops.jobs(status, kind), [status, kind]);
+  const [offset, setOffset] = useState(0);
+  const { data, shownOffset, retry } = useList<{ jobs: Job[] }>(
+    ctx,
+    () => ops.jobs(status, kind, offset),
+    [status, kind],
+    offset,
+  );
   return (
     <section aria-label="Jobs" className="space-y-3">
       <div className="flex flex-wrap gap-2">
@@ -187,7 +194,10 @@ function Jobs({ ctx }: { ctx: Ctx }) {
           id={ids.status}
           label="Status"
           value={status}
-          onChange={setStatus}
+          onChange={(v) => {
+            setStatus(v);
+            setOffset(0);
+          }}
           options={[
             ["failed", "Failed"],
             ["queued", "Queued"],
@@ -199,7 +209,10 @@ function Jobs({ ctx }: { ctx: Ctx }) {
           id={ids.kind}
           label="Kind"
           value={kind}
-          onChange={setKind}
+          onChange={(v) => {
+            setKind(v);
+            setOffset(0);
+          }}
           options={[
             ["", "Any"],
             ["donation_audio", "Alert audio"],
@@ -220,6 +233,7 @@ function Jobs({ ctx }: { ctx: Ctx }) {
           ))}
         </ul>
       )}
+      {data && <Pager offset={shownOffset} count={data.jobs.length} onPage={setOffset} />}
     </section>
   );
 }
@@ -227,14 +241,23 @@ function Jobs({ ctx }: { ctx: Ctx }) {
 function Alerts({ ctx }: { ctx: Ctx }) {
   const id = useId();
   const [kind, setKind] = useState("");
-  const { data, retry } = useRead(ctx, () => ops.alerts(kind), [kind]);
+  const [offset, setOffset] = useState(0);
+  const { data, shownOffset, retry } = useList<{ alerts: SystemAlert[] }>(
+    ctx,
+    () => ops.alerts(kind, offset),
+    [kind],
+    offset,
+  );
   return (
     <section aria-label="Alerts" className="space-y-3">
       <Select
         id={id}
         label="Kind"
         value={kind}
-        onChange={setKind}
+        onChange={(v) => {
+          setKind(v);
+          setOffset(0);
+        }}
         options={[
           ["", "Any"],
           ["job_failed", "Job failed"],
@@ -264,6 +287,7 @@ function Alerts({ ctx }: { ctx: Ctx }) {
           ))}
         </ul>
       )}
+      {data && <Pager offset={shownOffset} count={data.alerts.length} onPage={setOffset} />}
     </section>
   );
 }
