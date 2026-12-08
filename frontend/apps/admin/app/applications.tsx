@@ -381,6 +381,7 @@ function ApproveForm({
   }
   return (
     <form
+      method="post"
       onSubmit={(e) => void submit(e)}
       className="space-y-3 rounded-md border border-border p-3"
       aria-labelledby={`${ids.slug}-h`}
@@ -451,7 +452,7 @@ function TextForm({
     if (await onSend(text.trim())) setText("");
   }
   return (
-    <form onSubmit={(e) => void submit(e)} className="space-y-2" aria-labelledby={`${id}-h`}>
+    <form method="post" onSubmit={(e) => void submit(e)} className="space-y-2" aria-labelledby={`${id}-h`}>
       <h3 id={`${id}-h`} className="font-semibold">
         {title}
       </h3>
