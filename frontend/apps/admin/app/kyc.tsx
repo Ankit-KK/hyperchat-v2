@@ -252,7 +252,7 @@ function Picker({
       <h3 id={`${id}-h`} className="font-semibold">
         {title}
       </h3>
-      <form onSubmit={(e) => void submit(e)} className="flex flex-wrap items-end gap-2">
+      <form method="post" onSubmit={(e) => void submit(e)} className="flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1">
           <Label htmlFor={id}>{label}</Label>
           <Input
@@ -367,6 +367,7 @@ function CreatorKycView({
             </ul>
           )}
           <form
+            method="post"
             className="flex flex-wrap items-end gap-2"
             onSubmit={(e) => {
               e.preventDefault();
@@ -411,6 +412,7 @@ function CreatorKycView({
           </form>
           {graceOpen && (
             <form
+              method="post"
               className="flex flex-wrap items-end gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
@@ -522,6 +524,7 @@ function AccountKycView({ account, ctx, guard }: { account: AdminUser; ctx: Ctx;
           </Button>
           {view.payout_hold.held && (
             <form
+              method="post"
               className="flex flex-wrap items-end gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
