@@ -81,7 +81,8 @@ async function open() {
   render(<SettingsView creator={creator} />);
   await screen.findByRole("group", { name: "Minimum amounts (INR)" });
 }
-const save = () => fireEvent.submit(screen.getByRole("button", { name: /Save|No changes/ }).closest("form")!);
+const save = () =>
+  fireEvent.submit(screen.getByRole("button", { name: /^(Save [0-9]|No changes)/ }).closest("form")!);
 
 describe("settings", () => {
   it("sends only the changed field, never an untouched old value the current rules would refuse", async () => {
@@ -132,7 +133,7 @@ describe("settings", () => {
     expect(
       screen.getByText("Voice message cannot be empty. Enter an amount or undo the change."),
     ).toBeTruthy();
-    const saveButton = screen.getByRole("button", { name: /Save|No changes/ }) as HTMLButtonElement;
+    const saveButton = screen.getByRole("button", { name: /^(Save [0-9]|No changes)/ }) as HTMLButtonElement;
     expect(saveButton.disabled).toBe(false);
     await act(async () => save());
     expect(names()).not.toContain("saveSettings");
