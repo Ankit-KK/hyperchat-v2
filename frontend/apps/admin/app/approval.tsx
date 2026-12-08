@@ -54,6 +54,14 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Ask the verification provider again for ${who}'s newest result. It never approves anyone; it can record a decline or an expiry, which stops new donations to their creators and can hold their payouts.`;
     case "kyc.payout_hold.clear":
       return `Release the payout hold of ${who}: payouts held because they verified without a PAN card are no longer held, and the hold is not opened again for the same verification. Donations and the public page are not affected.`;
+    case "payments.capture.resolve": {
+      const how: Record<string, string> = {
+        refunded: `was refunded by hand in the Razorpay dashboard (refund ${s("refund_id")})`,
+        not_charged: "was never actually charged",
+        duplicate: "was a duplicate that needs no refund",
+      };
+      return `Record that the payment ${who} ${how[s("reason")] ?? s("reason")}. This only records it: it never refunds anything and moves no money. Make any refund in the Razorpay dashboard first.`;
+    }
     case "creator.soundboard":
       return p.enabled === true
         ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`
