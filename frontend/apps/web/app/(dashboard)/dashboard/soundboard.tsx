@@ -646,6 +646,7 @@ function SoundForm({
 
   return (
     <form
+      method="post"
       noValidate
       key={round}
       className="space-y-3"
