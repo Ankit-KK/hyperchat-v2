@@ -100,7 +100,12 @@ export function AdminShell({ credentials }: { credentials?: CredentialsContainer
                 {state.status.mfa_required ? (
                   <Alert>Verify with your passkey to open the administration screens.</Alert>
                 ) : (
-                  <AdminHome admin={state.user.id} credentials={credentials} recheck={load} />
+                  <AdminHome
+                    admin={state.user.id}
+                    enforcement={state.status.enforcement}
+                    credentials={credentials}
+                    recheck={load}
+                  />
                 )}
               </>
             )}
@@ -241,17 +246,19 @@ function Passkeys({
  */
 function AdminHome({
   admin,
+  enforcement,
   credentials,
   recheck,
 }: {
   admin: string;
+  enforcement: string;
   credentials?: CredentialsContainer;
   recheck: () => Promise<void> | void;
 }) {
   const [tab, setTab] = useState<"applications" | "invites">("applications");
   const ctx: Ctx = useMemo(
-    () => ({ admin, credentials, recheck: () => void recheck() }),
-    [admin, credentials, recheck],
+    () => ({ admin, enforcement, credentials, recheck: () => void recheck() }),
+    [admin, enforcement, credentials, recheck],
   );
   return (
     <section aria-labelledby="admin-home" className="space-y-4">

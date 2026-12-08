@@ -3,12 +3,9 @@
 import type { ApiResult } from "@hyperchat/api-client";
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { admin, outcomeOf, type Invite } from "../lib/admin";
-import { adminApi } from "../lib/api";
-import { withStepUp } from "../lib/stepup";
-import type { Ctx } from "./applications";
-import { when } from "./applications";
-import { SecretLink, useApproval } from "./approval";
+import { admin, outcomeOf, readProblem, type Ctx, type Invite } from "../lib/admin";
+import { Retry, when } from "./applications";
+import { SecretLink, useGuard } from "./approval";
 
 /**
  * Account invitations: the open (or all) invitations, revoking one (asked first), and a new one (POST /auth/invites).
@@ -32,7 +29,8 @@ export function Invites({ ctx }: { ctx: Ctx }) {
   const [link, setLink] = useState<string | null>(null);
   const [asked, setAsked] = useState(0);
   const filter = useId();
-  const { approve, panel } = useApproval();
+  const [failed, setFailed] = useState<string | null>(null);
+  const { guard, panel, active } = useGuard(ctx);
 
   useEffect(() => {
     let live = true;
@@ -40,8 +38,8 @@ export function Invites({ ctx }: { ctx: Ctx }) {
       if (!live) return;
       const o = outcomeOf(r);
       if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
+      setFailed(readProblem(r));
       if (r.ok) setInvites(r.data.invites);
-      else if (o.kind === "refused" || o.kind === "unsure") setNote({ tone: "error", text: o.text });
     });
     return () => {
       live = false;
@@ -75,24 +73,25 @@ export function Invites({ ctx }: { ctx: Ctx }) {
         Invitations
       </h2>
       <NewInvite
+        active={active}
         busy={busy}
         onSend={(body) =>
           run(
             () =>
-              withStepUp({
-                send: (g) => admin.createInvite(body, g),
-                expect: { action: "admin.invite", target: "invite" },
-                approve,
-                api: adminApi,
-                admin: ctx.admin,
-                credentials: ctx.credentials,
-              }) as ReturnType<typeof admin.createInvite>,
+              body.role === "admin" || body.streamer_id
+                ? guard(
+                    { action: "admin.invite", target: "invite" },
+                    { ...body, email: body.email.toLowerCase() },
+                    (g) => admin.createInvite(body, g),
+                  )
+                : admin.createInvite(body, null), // a plain creator-account invitation: never a passkey
             `Invitation sent to ${body.email}.`,
             (data) => data.accept_url && setLink(data.accept_url),
           )
         }
       />
       {panel}
+      {failed && <Retry text={failed} onRetry={() => setAsked((n) => n + 1)} />}
       <div aria-live="polite">{note && <Alert tone={note.tone}>{note.text}</Alert>}</div>
       {link && <SecretLink url={link} onDone={() => setLink(null)} />}
       <div className="flex flex-col gap-1">
@@ -183,9 +182,11 @@ function InviteRow({
 }
 
 function NewInvite({
+  active,
   busy,
   onSend,
 }: {
+  active: boolean;
   busy: boolean;
   onSend: (body: { email: string; role: string; streamer_id: string | null }) => Promise<boolean>;
 }) {
@@ -235,7 +236,10 @@ function NewInvite({
         </div>
       )}
       <p className="text-xs text-muted-foreground">
-        An administrator invitation, or one linked to a creator, is approved with your passkey first.
+        An administrator invitation, or one linked to a creator,{" "}
+        {active
+          ? "is approved with your passkey first."
+          : "is confirmed first (passkey approval is not switched on yet)."}
       </p>
       <Button type="submit" disabled={busy}>
         Send invitation…

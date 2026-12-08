@@ -131,6 +131,21 @@ export const admin = {
  * the passkey step. "unsure": no clear answer (no answer, a timeout or a server error): the change may have gone
  * through, so the screen reads again and says so, and never sends it again by itself. "refused": the API's own words.
  */
+/** What the screens share: the administrator, the passkey enforcement state the shell read, and `recheck`. */
+export type Ctx = {
+  admin: string;
+  enforcement: string; // "active": the API asks for passkey approvals; anything else: it does not yet
+  credentials?: CredentialsContainer;
+  recheck: () => void;
+};
+
+/** A failed READ (nothing was changed): the API's own words for a refusal, else a plain "try again". */
+export function readProblem(r: ApiResult<unknown>): string | null {
+  if (r.ok) return null;
+  const o = outcomeOf(r);
+  return o.kind === "refused" ? o.text : "Could not be loaded. Try again.";
+}
+
 export type Outcome =
   | { kind: "done" }
   | { kind: "signedOut" }

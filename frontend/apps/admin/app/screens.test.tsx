@@ -114,7 +114,7 @@ const mfa: Result = {
 };
 const names = () => calls.map((c) => c.name);
 const recheck = vi.fn();
-const ctx = { admin: "u1", recheck };
+const ctx = { admin: "u1", enforcement: "active", recheck };
 
 beforeEach(() => {
   calls.length = 0;
@@ -270,12 +270,13 @@ describe("applications", () => {
       });
     await openApplication();
     fireEvent.click(screen.getByRole("button", { name: "Send the invitation again…" }));
-    expect(screen.getByText(/stops the earlier invitation link/)).toBeTruthy();
+    expect(screen.getByText(/to tsukii@example.invalid stops the earlier invitation link/)).toBeTruthy();
     expect(names()).not.toContain("invite");
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Send it again" }));
+      fireEvent.click(screen.getByRole("button", { name: "Send it again to tsukii@example.invalid" }));
     });
-    expect(stepUps[0]!.expect).toEqual({ action: "application.invite", target: "application:s1" });
+    expect(stepUps).toEqual([]); // Q3: the invitation never needs a passkey
+    expect(calls.find((c) => c.name === "invite")!.args).toEqual(["s1", null]);
     expect(screen.getByText("Invitation link. It will not be shown again.")).toBeTruthy();
     expect(document.body.textContent).not.toContain("SECRET123");
     fireEvent.click(screen.getByRole("button", { name: "Show link" }));
@@ -322,5 +323,101 @@ describe("invitations", () => {
       "grant-1",
     ]);
     expect(names().filter((n) => n === "invites")).toHaveLength(2);
+  });
+});
+
+describe("while passkey enforcement is not active (draft)", () => {
+  const draft = { ...ctx, enforcement: "draft" };
+
+  it("confirms an approval in plain words with the values about to be sent, says no passkey is used, then sends once", async () => {
+    stepUp = { action: "application.approve", target: "application:s1", params: {} }; // never reached in draft
+    render(<Applications ctx={draft} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Tsukii's application" }));
+    await screen.findByRole("heading", { name: "Tsukii" });
+    expect(screen.getByText(/You confirm the exact values first/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Page address (slug)"), { target: { value: "tsukii" } });
+    await act(async () => {
+      fireEvent.submit(screen.getByRole("button", { name: "Approve…" }).closest("form")!);
+    });
+    const panel = within(screen.getByRole("region", { name: "Confirm this change" }));
+    expect(
+      panel.getByText(/create the creator "Tsukii" at \/tsukii .* for the applicant tsukii@example.invalid/),
+    ).toBeTruthy();
+    expect(panel.getByText(/No passkey is used yet/)).toBeTruthy();
+    expect(names()).not.toContain("approve");
+    await act(async () => {
+      fireEvent.click(panel.getByRole("button", { name: "Confirm and send" }));
+    });
+    expect(stepUps).toEqual([]);
+    expect(calls.filter((c) => c.name === "approve").map((c) => c.args)).toEqual([
+      ["s1", { slug: "tsukii", name: "Tsukii" }, null],
+    ]);
+  });
+
+  it("sends nothing when the confirmation is cancelled", async () => {
+    answers.application = () => ok(detail({ review_status: "rejected", rejection_reason: "no" }));
+    render(<Applications ctx={draft} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Tsukii's application" }));
+    const reopen = await screen.findByRole("button", { name: "Reopen for review" });
+    await act(async () => {
+      fireEvent.click(reopen);
+    });
+    expect(screen.getByText("Reopen this rejected application, so it can be reviewed again.")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    });
+    expect(names()).not.toContain("reopen");
+    expect(screen.getByText("The change was not confirmed.")).toBeTruthy();
+  });
+
+  it("confirms an administrator invitation first, but not a plain creator-account one", async () => {
+    render(<Invites ctx={draft} />);
+    await screen.findByText("new@example.invalid");
+    expect(screen.getByText(/is confirmed first \(passkey approval is not switched on yet\)/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "Boss@Example.invalid" } });
+    fireEvent.change(screen.getByLabelText("Account"), { target: { value: "admin" } });
+    await act(async () => {
+      fireEvent.submit(screen.getByRole("button", { name: "Send invitation…" }).closest("form")!);
+    });
+    expect(screen.getByText(/Invite boss@example.invalid as an ADMINISTRATOR/)).toBeTruthy();
+    expect(names()).not.toContain("createInvite");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Confirm and send" }));
+    });
+    expect(calls.filter((c) => c.name === "createInvite")).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText("Account"), { target: { value: "streamer" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "plain@example.invalid" } });
+    await act(async () => {
+      fireEvent.submit(screen.getByRole("button", { name: "Send invitation…" }).closest("form")!);
+    });
+    expect(screen.queryByRole("region", { name: "Confirm this change" })).toBeNull();
+    expect(calls.filter((c) => c.name === "createInvite").map((c) => c.args[1])).toEqual([null, null]);
+  });
+});
+
+describe("failed reads", () => {
+  it("say they could not be loaded, never that a change may have gone through, and retry on request", async () => {
+    answers.applications = () => noAnswer;
+    render(<Applications ctx={ctx} />);
+    expect(await screen.findByText("Could not be loaded. Try again.")).toBeTruthy();
+    expect(screen.queryByText(/gone through/)).toBeNull();
+    answers.applications = () => ok({ applications: [application], total: 1 });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    });
+    expect(await screen.findByRole("button", { name: "Open Tsukii's application" })).toBeTruthy();
+    expect(screen.queryByText("Could not be loaded. Try again.")).toBeNull();
+  });
+
+  it("covers one application and the invitations too", async () => {
+    answers.application = () => noAnswer;
+    render(<Applications ctx={ctx} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Tsukii's application" }));
+    expect(await screen.findByText("Could not be loaded. Try again.")).toBeTruthy();
+    cleanup();
+    answers.invites = () => noAnswer;
+    render(<Invites ctx={ctx} />);
+    expect(await screen.findByText("Could not be loaded. Try again.")).toBeTruthy();
+    expect(screen.queryByText(/gone through/)).toBeNull();
   });
 });
