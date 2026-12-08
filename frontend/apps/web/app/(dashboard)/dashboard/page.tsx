@@ -68,41 +68,53 @@ export default function DashboardShell() {
         {state.kind === "signedOut" && <Alert>You are not signed in.</Alert>}
         {state.kind === "error" && <Alert tone="error">{state.message}</Alert>}
         {state.kind === "signedIn" && (
-          <>
-            {/* The creator views' space is held while they load, so the Account section below does not jump down
-                the screen when they arrive (layout shift); it stays reachable by scrolling. */}
-            <div className="min-h-[75svh]">
-              <CreatorHome />
-            </div>
-            {/* One Account section for the signed-in person: outside CreatorHome, so sign-out stays reachable while
-                the creator pages load, fail or do not exist. */}
-            <section
-              aria-labelledby="account-heading"
-              className="space-y-6 rounded-[10px] border border-border/70 p-5 sm:p-6"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="space-y-1">
-                  <h2 id="account-heading" className="text-lg font-semibold">
-                    Account
-                  </h2>
-                  <p className="text-sm text-muted-foreground">Signed in as {state.user.email}.</p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" onClick={() => signOut(false)}>
-                    Sign out
-                  </Button>
-                  <Button variant="secondary" onClick={() => signOut(true)}>
-                    Sign out everywhere
-                  </Button>
-                </div>
-              </div>
-              {signOutError && <Alert tone="error">{signOutError}</Alert>}
-              <ChangePassword />
-            </section>
-          </>
+          // Account is the dashboard's own section (CreatorHome shows it when chosen, and below the message while the
+          // creator pages load, fail or do not exist), so sign-out is always reachable and never under other sections.
+          <CreatorHome
+            account={
+              <Account email={state.user.email} onSignOut={(all) => void signOut(all)} error={signOutError} />
+            }
+          />
         )}
       </div>
     </main>
+  );
+}
+
+/** The signed-in person's account: who is signed in, sign-out (here or everywhere) and the password form. */
+function Account({
+  email,
+  onSignOut,
+  error,
+}: {
+  email: string;
+  onSignOut: (everywhere: boolean) => void;
+  error: string | null;
+}) {
+  return (
+    <section
+      aria-labelledby="account-heading"
+      className="space-y-6 rounded-[10px] border border-border/70 p-5 sm:p-6"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <h2 id="account-heading" className="text-lg font-semibold">
+            Account
+          </h2>
+          <p className="text-sm text-muted-foreground">Signed in as {email}.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => onSignOut(false)}>
+            Sign out
+          </Button>
+          <Button variant="secondary" onClick={() => onSignOut(true)}>
+            Sign out everywhere
+          </Button>
+        </div>
+      </div>
+      {error && <Alert tone="error">{error}</Alert>}
+      <ChangePassword />
+    </section>
   );
 }
 

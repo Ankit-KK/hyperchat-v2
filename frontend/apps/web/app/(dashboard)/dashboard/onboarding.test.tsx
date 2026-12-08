@@ -164,6 +164,45 @@ describe("the creator home", () => {
   });
 });
 
+describe("the Account section", () => {
+  const account = (
+    <section aria-label="Account">
+      <button type="button">Sign out</button>
+    </section>
+  );
+
+  it("is its own entry in the navigation: not under Setup, shown when chosen, the same for every creator", async () => {
+    answers.creators = () =>
+      ok({
+        is_admin: false,
+        streamers: [
+          { id: "c1", slug: "tsukii", name: "Tsukii" },
+          { id: "c2", slug: "sensei", name: "Sensei" },
+        ],
+      });
+    await home(<CreatorHome account={account} />);
+    expect(screen.queryByRole("region", { name: "Account" })).toBeNull(); // Setup is shown, Account is not
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    expect(screen.getByRole("region", { name: "Account" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Set up Tsukii" })).toBeNull();
+    expect(screen.queryByLabelText("Creator page")).toBeNull(); // no creator switcher: Account is the person's
+    fireEvent.click(screen.getByRole("button", { name: "Interactions" }));
+    expect(screen.queryByRole("region", { name: "Account" })).toBeNull();
+  });
+
+  it.each([
+    ["the creator pages are loading", () => new Promise<Result>(() => {})],
+    ["the creator pages failed to load", () => fail(503, "Service unavailable")],
+    ["the account has no creator page", () => ok({ is_admin: false, streamers: [] })],
+  ])("keeps sign-out reachable while %s (there is no navigation then)", async (_case, answer) => {
+    answers.creators = answer as () => Result;
+    render(wrap(<CreatorHome account={account} />));
+    await act(async () => {});
+    expect(screen.queryByRole("navigation", { name: "Dashboard sections" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+  });
+});
+
 describe("my page link (C10)", () => {
   const tsukii = { id: "c1", slug: "tsukii", name: "Tsukii" };
   it("copies the page address built from the configured public address, and says so", async () => {
@@ -176,6 +215,8 @@ describe("my page link (C10)", () => {
     });
     expect(writeText).toHaveBeenCalledExactlyOnceWith("https://quicktestspace.site/tsukii");
     expect(screen.getByRole("status").textContent).toBe("Link to Tsukii's page copied.");
+    // The button says it too, in words (its name keeps the visible word).
+    expect(screen.getByRole("button", { name: "Copied: link to Tsukii's page" }).textContent).toBe("Copied");
   });
 
   it("shows the address to copy by hand when the clipboard is refused", async () => {

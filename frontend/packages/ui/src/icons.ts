@@ -10,6 +10,7 @@ export {
   AudioLines,
   Check,
   Copy,
+  Eye,
   EyeOff,
   Image as ImageIcon,
   Mic,

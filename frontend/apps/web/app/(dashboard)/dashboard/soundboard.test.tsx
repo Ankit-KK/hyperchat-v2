@@ -191,7 +191,7 @@ describe("Custom Soundboard board", () => {
   it("hides a sound and shows a hidden one at the first free place", async () => {
     await open();
     await act(async () => {
-      fireEvent.click(within(row("Sound h")).getByRole("button", { name: "Show" }));
+      fireEvent.click(within(row("Sound h")).getByRole("button", { name: "Show Sound h" }));
     });
     expect(calls.find((c) => c.name === "changeBoard")!.args[1]).toEqual({
       unhide: [{ id: "h", order_index: 3 }],
@@ -218,7 +218,7 @@ describe("Custom Soundboard board", () => {
     await open();
     answers.changeBoard = () => refused(409, "visible_cap", "At most 45 sounds can be visible");
     await act(async () => {
-      fireEvent.click(within(row("Sound h")).getByRole("button", { name: "Show" }));
+      fireEvent.click(within(row("Sound h")).getByRole("button", { name: "Show Sound h" }));
     });
     expect(screen.getByText("At most 45 sounds can be visible")).toBeTruthy();
     expect(screen.getByText("Sound a")).toBeTruthy();

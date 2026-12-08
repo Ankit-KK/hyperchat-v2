@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   Button,
+  Eye,
   EyeOff,
   IconButton,
   Input,
@@ -263,15 +264,13 @@ export function SoundboardView({ creator }: { creator: CreatorRef }) {
                 tools={tools}
               >
                 {!slot.is_locked && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
+                  <IconButton
+                    label={`Show ${slot.display_name}`}
                     disabled={busy || freeOrder === undefined}
                     onClick={() => void change({ unhide: [{ id: slot.id, order_index: freeOrder! }] })}
                   >
-                    Show
-                  </Button>
+                    <Eye size={16} />
+                  </IconButton>
                 )}
               </SoundRow>
             ))}

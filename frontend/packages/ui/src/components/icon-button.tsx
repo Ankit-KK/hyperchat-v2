@@ -16,6 +16,7 @@ export function IconButton({
     <button
       type={type ?? "button"}
       aria-label={label}
+      title={label} // sighted mouse users see the name too (an icon alone is not always obvious)
       className={cn(
         "inline-grid size-11 shrink-0 place-items-center rounded-full border border-border/70 bg-foreground/5",
         "text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50",

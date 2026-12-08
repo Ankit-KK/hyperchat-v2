@@ -16,6 +16,7 @@ describe("IconButton", () => {
     );
     const button = screen.getByRole("button", { name: "Record" });
     expect(button).toHaveAttribute("type", "button");
+    expect(button).toHaveAttribute("title", "Record"); // the same name on hover
     expect(button.querySelector("svg")!.closest("[aria-hidden=true]")).not.toBeNull();
     await userEvent.click(button);
     expect(onClick).toHaveBeenCalledExactlyOnceWith("clicked");

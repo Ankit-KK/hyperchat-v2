@@ -2,7 +2,7 @@
 
 import { Alert, Button, Check, Copy, Input } from "@hyperchat/ui";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { failure, type Outcome } from "../../../components/forms";
 import { usePublicOrigin } from "../../../components/public-origin";
 import { creatorApi, type Checklist, type CreatorRef, type KycStatus } from "./creator-api";
@@ -34,7 +34,8 @@ const STATE_LABELS: Record<string, string> = {
   blocked: "Blocked: contact support",
 };
 
-type Section = "setup" | "interactions" | "moderation" | "obs" | "soundboard" | "images" | "settings";
+type Section =
+  "setup" | "interactions" | "moderation" | "obs" | "soundboard" | "images" | "settings" | "account";
 const SECTIONS: [Section, string][] = [
   ["setup", "Setup"],
   ["interactions", "Interactions"],
@@ -43,10 +44,16 @@ const SECTIONS: [Section, string][] = [
   ["soundboard", "Soundboard"],
   ["images", "Images"],
   ["settings", "Settings"],
+  ["account", "Account"],
 ];
 
-/** Loads the creators the user can open; one is chosen at a time (a switcher only when there are several). */
-export function CreatorHome() {
+/**
+ * Loads the creators the user can open; one is chosen at a time (a switcher only when there are several).
+ * `account`: the signed-in person's Account section (sign-out, password), the last section in the navigation and
+ * shown only when chosen; while the creator pages load, fail or do not exist there is no navigation, so it is shown
+ * below that message, and sign-out is always reachable. It does not depend on the chosen creator.
+ */
+export function CreatorHome({ account }: { account?: ReactNode }) {
   const [creators, setCreators] = useState<CreatorRef[] | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
   const [section, setSection] = useState<Section>("setup");
@@ -65,13 +72,19 @@ export function CreatorHome() {
     };
   }, []);
 
-  if (problem) return <Alert tone={problem.tone}>{problem.text}</Alert>;
-  if (!creators) return <p className="text-muted-foreground">Loading your creator pages…</p>;
-  if (!creators.length) return <Alert>This account has no creator page yet.</Alert>;
+  const alone = (message: ReactNode) => (
+    <div className="space-y-8">
+      {message}
+      {account}
+    </div>
+  );
+  if (problem) return alone(<Alert tone={problem.tone}>{problem.text}</Alert>);
+  if (!creators) return alone(<p className="text-muted-foreground">Loading your creator pages…</p>);
+  if (!creators.length) return alone(<Alert>This account has no creator page yet.</Alert>);
   const current = creators.find((c) => c.id === chosen) ?? creators[0]!;
   return (
     <div className="space-y-8">
-      {creators.length > 1 && (
+      {creators.length > 1 && section !== "account" && (
         <div className="flex flex-col gap-1">
           <label htmlFor={switcher} className="text-sm font-medium">
             Creator page
@@ -121,6 +134,7 @@ export function CreatorHome() {
       {section === "soundboard" && <SoundboardView key={current.id} creator={current} />}
       {section === "images" && <Images key={current.id} creator={current} />}
       {section === "settings" && <SettingsView key={current.id} creator={current} />}
+      {section === "account" && account}
     </div>
   );
 }
@@ -160,12 +174,16 @@ export function PageLink({ creator }: { creator: CreatorRef }) {
         type="button"
         variant="secondary"
         onClick={() => void copy()}
-        aria-label={`Copy link to ${creator.name}'s page`}
+        aria-label={
+          state === "copied"
+            ? `Copied: link to ${creator.name}'s page`
+            : `Copy link to ${creator.name}'s page`
+        }
       >
         <span aria-hidden="true" className="mr-2 inline-flex">
           {state === "copied" ? <Check size={16} /> : <Copy size={16} />}
         </span>
-        Copy link
+        {state === "copied" ? "Copied" : "Copy link"}
       </Button>
       <p role="status" className="sr-only">
         {state === "copied" ? `Link to ${creator.name}'s page copied.` : ""}
