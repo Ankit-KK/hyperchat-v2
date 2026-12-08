@@ -12,3 +12,15 @@
     grid-template-areas: "id send" "more send";
   }
 }
+
+/*
+ * The creator page's main action (Send, Pay): Creator Edition's light copper with charcoal text, 7.58:1 (hover
+ * 9.35:1). The theme's copper button is 4.21:1, too low for body-size text (packages/ui tokens.css).
+ */
+.hc-action {
+  background-color: #e3a36a;
+  color: #221f1c;
+}
+.hc-action:hover:not(:disabled) {
+  background-color: #f2b885;
+}

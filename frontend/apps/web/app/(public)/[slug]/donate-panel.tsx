@@ -408,7 +408,7 @@ function DonateForm({
         size="lg"
         disabled={pending || !options}
         aria-busy={pending}
-        className="w-full justify-between"
+        className="hc-action w-full justify-between"
       >
         {pending ? (stage === "upload" ? "Uploading…" : "Starting payment…") : "Send"}
         {/* The total, as on the website's button; the button's name stays "Send" (the amount field says it). */}
@@ -449,6 +449,7 @@ function DonateForm({
               <Button variant="secondary">Back</Button>
             </DialogClose>
             <Button
+              className="hc-action"
               onClick={() => {
                 setReview(null);
                 formRef.current?.requestSubmit(); // the one checkout, through onSubmit
