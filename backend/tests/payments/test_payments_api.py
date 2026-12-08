@@ -507,14 +507,20 @@ def test_hypersound_from_the_library(client, world):
         assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
 
 
+def own_key(char: str, slug: str = "creator-a", ext: str = "mp3") -> str:
+    return f"soundboards/{slug}/{char * 8}-{char * 4}-{char * 4}-{char * 4}-{char * 12}.{ext}"
+
+
 def board_world(world) -> dict:
     """creator-a with a usable Custom Soundboard over five library sounds; one more (Loose) has no slot."""
     url = {}
     for name in ("Shown", "Hidden", "Replaced", "Unplaced", "Loose"):
         world.store.seed_library(f"hypersounds/{name}.mp3")
         url[name] = world.store.public_url(f"hypersounds/{name}.mp3")
-    url["custom"] = f"{BASE}/soundboards/creator-a/{HEX}.mp3"
-    url["override"] = f"{BASE}/soundboards/creator-a/{'c' * 32}.mp3"
+    for name, uid in (("custom", "b"), ("override", "c")):  # the creator's own audio, stored in the bucket
+        key = own_key(uid)
+        world.store.objects[key] = StoredObject(b"a", "audio/mpeg", "", {})
+        url[name] = world.store.public_url(key)
 
     def platform(i, name):
         return {"id": f"p{i}", "display_name": name, "audio_url": url[name], "audio_key": f"hypersounds/{name}.mp3",
@@ -534,17 +540,16 @@ def board_world(world) -> dict:
     return url
 
 
-@pytest.mark.parametrize("name", ["Shown", "Unplaced"])
-def test_a_usable_board_sells_its_visible_library_sounds(client, world, name):
+@pytest.mark.parametrize("name", ["Shown", "Unplaced", "custom", "override"])
+def test_a_usable_board_sells_its_visible_sounds(client, world, name):
     url = board_world(world)[name]
     assert checkout(client, amount=30, hypersound_url=url).status_code == 201
     assert world.repo.donations[-1]["hypersound_url"] == url
 
 
-@pytest.mark.parametrize("name", ["Hidden", "Loose", "Replaced", "override", "custom"])
+@pytest.mark.parametrize("name", ["Hidden", "Loose", "Replaced"])
 def test_a_usable_board_refuses_everything_else_before_any_order(client, world, name):
-    """Hidden, not on the board, or replaced by the creator; and (until Phase B) the creator's own audio, which OBS
-    would not play."""
+    """Hidden, not on the board, or a library sound the creator replaced with their own audio."""
     r = checkout(client, amount=30, hypersound_url=board_world(world)[name])
     assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
     assert world.razorpay.calls == [] and world.repo.donations == []
@@ -600,6 +605,47 @@ def test_a_slot_url_stored_unencoded_still_names_its_key(client, world):
     for sent in (stored, current):
         assert checkout(client, amount=30, hypersound_url=sent).status_code == 201
         assert world.repo.donations[-1]["hypersound_url"] == current and "%20" in current
+
+
+def own_row(world, key: str, *, visible: bool = True, url: str | None = None) -> str:
+    """creator-a's board holds exactly one custom row for `key`, and the object exists."""
+    url = url or world.store.public_url(key)
+    world.store.objects[key] = StoredObject(b"a", "audio/mpeg", "", {})
+    world.public_repo.rows["creator-a"]["soundboard_enabled"] = True
+    world.public_repo.slots = ([], [{"id": "s1", "platform_slot_id": None, "is_visible": visible, "order_index": 0,
+                                     "display_name": "C", "audio_url": url, "audio_key": key, "image_url": None}])
+    return url
+
+
+@pytest.mark.parametrize("case", ["hidden", "other_creator", "image", "missing_object", "url_names_another_key",
+                                  "board_off", "hypersounds_off"])
+def test_own_audio_is_sold_only_when_visible_owned_mp3_and_present(client, world, case):
+    key = own_key("d", slug="creator-b" if case == "other_creator" else "creator-a",
+                  ext="png" if case == "image" else "mp3")
+    url = own_row(world, key, visible=case != "hidden",
+                  url=world.store.public_url(own_key("e")) if case == "url_names_another_key" else None)
+    if case == "missing_object":  # a row from another bucket: nothing here to play
+        del world.store.objects[key]
+    if case in ("board_off", "hypersounds_off"):
+        flag = "soundboard_enabled" if case == "board_off" else "hypersound_enabled"
+        world.public_repo.rows["creator-a"][flag] = False
+    r = checkout(client, amount=30, hypersound_url=url)
+    assert r.status_code == (403 if case == "hypersounds_off" else 400), r.text
+    assert world.razorpay.calls == [] and world.repo.donations == []
+
+
+def test_own_audio_stored_under_an_earlier_base_is_recorded_under_the_current_one(client, world):
+    key = own_key("f")
+    current = own_row(world, key, url=f"{OLD}/{key}") and world.store.public_url(key)
+    assert checkout(client, amount=30, hypersound_url=f"{OLD}/{key}").status_code == 201
+    assert world.repo.donations[-1]["hypersound_url"] == current
+    assert world.repo.donations[-1]["soundboard_key"] == key
+
+
+def test_own_audio_has_the_hypersound_minimum(client, world):
+    url = own_row(world, own_key("d"))
+    r = checkout(client, amount=29, hypersound_url=url)
+    assert (r.status_code, r.json()) == (400, {"error": "HyperSounds require minimum INR 30"})
 
 
 def test_the_board_does_not_override_the_hypersound_switch(client, world):

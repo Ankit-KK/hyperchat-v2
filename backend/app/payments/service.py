@@ -18,6 +18,7 @@ import re
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import psycopg
 
@@ -48,14 +49,14 @@ from app.payments.razorpay import (
     signature_matches,
     webhook_json,
 )
-from app.payments.repository import PaymentRepository
+from app.payments.repository import PaymentRepository, SoundRemoved
 from app.payments.stripe import ACCOUNT as STRIPE_ACCOUNT
 from app.payments.stripe import SESSION_ID, StaticCountry, StripeClient, StripeError, gateways, minor_units
 from app.public import pricing
 from app.public.exchange_rates import RATE_FRESH_DAYS
 from app.public.service import PublicService, donations_unavailable
 from app.security.audit import security_event
-from app.soundboard.library import buyable_sounds
+from app.soundboard.library import buyable_key
 from app.soundboard.library import HypersoundLibrary
 from app.storage.r2 import ObjectStore, StorageError
 
@@ -237,7 +238,7 @@ class PaymentService:
     @staticmethod
     def _attached(attachment: dict) -> dict:
         return {k: attachment.get(k) for k in ("voice_message_url", "hypersound_url", "media_url", "media_type",
-                                               "ai_kind", "ai_prompt", "ai_seconds")}
+                                               "ai_kind", "ai_prompt", "ai_seconds", "soundboard_key")}
 
     async def _create_donation(self, creator: dict, row: dict, token_hash: str | None = None) -> str | None:
         """The pending donation (one insert path for both gateways, so 0053's guard and 0056's rate and timestamp
@@ -251,6 +252,9 @@ class PaymentService:
                 rules.check_upload_age(row[column], self._now_ms(), kind)
         try:
             await self.repo.create_donation({**row, "status_token_hash": token_hash})
+        except SoundRemoved:  # removed or hidden while the provider order was made: that order stays unpaid
+            security_event("payment_rejected", reason="hypersound_removed", streamer_slug=creator["streamer_slug"])
+            raise rules.bad_request(rules.ATTACHMENT_ERRORS["hypersound"], "hypersound_url_invalid") from None
         except psycopg.Error as exc:
             diag = getattr(exc, "diag", None)
             if exc.sqlstate == OPEN_ATTEMPT_SQLSTATE or (
@@ -326,6 +330,9 @@ class PaymentService:
                     else "text")
         rules.check_minimum(creator, kind, amount, currency, rates.to_inr)
         fields = {f: src[f] for f in ATTEMPT_FIELDS}
+        if kind == "hypersound":  # a new order and row: the sound must still be sellable, as at checkout
+            fields.update(await self._attachment(creator, kind, SimpleNamespace(hypersound_url=src["hypersound_url"]),
+                                                 amount_inr, src["donor_name"]))
         return await self._start_attempt(creator, gateway, {
             **fields, "amount": amount, "amount_inr": amount_inr, "exchange_rate_inr": rate,
             "exchange_rate_id": rates.id}, intent_id=src["intent_id"], token_hash=src["status_token_hash"])
@@ -361,11 +368,13 @@ class PaymentService:
         if kind == "hypersound":
             if not creator["hypersound_enabled"]:
                 raise ApiError(403, "HyperSounds are not enabled for this creator", "hypersound_disabled")
-            allowed = await buyable_sounds(creator, self.library, self.public.repo)  # also what a preview allows
-            key = allowed.get(body.hypersound_url)
+            key = await buyable_key(creator, body.hypersound_url, self.library, self.public.repo)  # as previews
             if key is None:
                 raise rules.bad_request(rules.ATTACHMENT_ERRORS["hypersound"], "hypersound_url_invalid")
-            return {"hypersound_url": self.library.store.public_url(key)}  # recorded under the current base
+            attachment = {"hypersound_url": self.library.store.public_url(key)}  # recorded under the current base
+            if key.startswith("soundboards/"):  # the creator can remove it: checked again at the insert
+                attachment["soundboard_key"] = key
+            return attachment
         if self.store is None:
             raise ApiError(503, "Uploads are not available", "uploads_not_configured")
         url = body.voice_message_url if kind == "voice" else body.media_url

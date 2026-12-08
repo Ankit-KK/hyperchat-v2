@@ -16,7 +16,7 @@ import pytest
 
 from app.payments.stripe import SessionState, StaticCountry
 from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_streamer, make_user, requires_db, signed_in
-from tests.payments.test_payments_db import client, rz_env, webhook  # noqa: F401 (fixtures)
+from tests.payments.test_payments_db import client, donations_of, hide, own_sound, rz_env, webhook  # noqa: F401
 from tests.payments.test_stripe_db import FakeStripe, event, header, post, stripe  # noqa: F401 (fixture)
 
 pytestmark = requires_db
@@ -342,3 +342,69 @@ def test_two_concurrent_attempts_of_one_intent_leave_exactly_one_open(both):
     with db() as conn:
         assert conn.execute("SELECT count(*) FROM public.donations WHERE intent_id = %s AND attempt_finality IS NULL",
                             (row(out["order_id"])["intent_id"],)).fetchone() == (1,)
+
+
+# ── a creator's own sound on every path: first attempt (both gateways) and a later attempt ──────────────────────────
+
+def own_sound_on(app, slug: str) -> tuple[str, str]:
+    """own_sound with the storage the payments service reads (the `both` app wires its own store)."""
+    payments = app.app_state.payments
+    sid, sound, url = own_sound(app, slug)
+    payments.store.objects[sound] = app.store.objects[sound]
+    return sid, url
+
+
+def buy_own(app, slug: str, url: str, gateway: str):
+    return app.post(f"{P}/{slug}/donations", headers=ORIGIN,
+                    json={"name": "Ravi", "amount": 100, "gateway": gateway, "hypersound_url": url})
+
+
+@pytest.mark.parametrize("gateway", ["razorpay", "stripe"])
+@pytest.mark.parametrize("case", ["hidden", "other_creator"])
+def test_a_first_attempt_refuses_a_hidden_or_another_creators_sound(both, gateway, case):
+    slug = f"authtest-at-own-{gateway[0]}{case[0]}"
+    sid, url = own_sound_on(both, slug)
+    if case == "hidden":
+        with db() as conn:
+            hide(conn, slug)
+    else:  # the sound is on another creator's board, not this one's
+        slug = slug + "-x"
+        make_streamer(slug)
+    r = buy_own(both, slug, url, gateway)
+    assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
+    assert both.fake_stripe.sessions == [] and donations_of(sid) == 0
+
+
+@pytest.mark.parametrize("change", ["hidden", "removed"])
+def test_a_later_attempt_rechecks_the_sound(both, change):
+    """A later attempt makes a new order and a new donation row: a sound hidden or removed since the first attempt
+    is refused like a new checkout, before any provider call."""
+    slug = f"authtest-at-own-later-{change[0]}"
+    sid, url = own_sound_on(both, slug)
+    r = buy_own(both, slug, url, "stripe")
+    assert r.status_code == 201, r.text
+    out = r.json()
+    attempt(both, out, "razorpay")  # Stripe expires it; the signed expiry closes it
+    expire_signed(both, out)
+    with db() as conn:
+        if change == "hidden":
+            hide(conn, slug)
+        else:
+            conn.execute("DELETE FROM public.streamer_soundboard_slots WHERE streamer_slug = %s", (slug,))
+    orders = len(both.fake.orders)
+    r = attempt(both, out, "razorpay")
+    assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
+    assert len(both.fake.orders) == orders and donations_of(sid) == 1
+
+
+def test_a_later_attempt_of_a_visible_own_sound_goes_through_the_locked_recheck(both):
+    slug = "authtest-at-own-later-ok"
+    sid, url = own_sound_on(both, slug)
+    out = buy_own(both, slug, url, "stripe").json()
+    attempt(both, out, "razorpay")
+    expire_signed(both, out)
+    r = attempt(both, out, "razorpay")
+    assert r.status_code == 201, r.text
+    with db() as conn:
+        assert conn.execute("SELECT hypersound_url FROM public.donations WHERE order_id = %s",
+                            (r.json()["order_id"],)).fetchone() == (url,)

@@ -1131,3 +1131,106 @@ def test_a_usable_board_limits_hypersounds_to_its_visible_slots(client):
     with db() as conn:
         assert conn.execute("SELECT hypersound_url FROM public.donations WHERE order_id = %s",
                             (out["order_id"],)).fetchone() == (url,)
+
+
+# ── a creator's own sound: sold while visible, refused when removed mid-checkout ──
+
+def own_sound(client, slug: str) -> tuple[str, str, str]:
+    """A creator with a usable board and one visible custom sound: (creator id, object key, URL)."""
+    sid = make_streamer(slug, user_id=make_user(slug + DOMAIN))
+    update_streamer(sid, soundboard_enabled=True)
+    accept_soundboard_terms(sid)
+    sound = f"soundboards/{slug}/0f8fad5b-d9cb-469f-a165-70867728950e.mp3"
+    client.store.objects[sound] = StoredObject(b"a", "audio/mpeg", "", {})
+    url = client.store.public_url(sound)
+    with db() as conn:
+        conn.execute("INSERT INTO public.streamer_soundboard_slots (streamer_slug, source, display_name, audio_key, "
+                     "audio_url, audio_duration_s, image_key, image_url, image_type, is_visible, order_index) VALUES "
+                     "(%s, 'custom', 'C', %s, %s, 2, 'authtest-i', 'https://cdn.example.test/i.png', 'png', true, 0)",
+                     (slug, sound, url))
+    return sid, sound, url
+
+
+def buy(client, slug: str, url: str):
+    return client.post(f"{P}/{slug}/donations", headers=ORIGIN,
+                       json={"name": "Ravi", "amount": 100, "hypersound_url": url})
+
+
+def hide(conn, slug: str) -> None:
+    conn.execute("UPDATE public.streamer_soundboard_slots SET is_visible = false, order_index = NULL "
+                 "WHERE streamer_slug = %s", (slug,))
+
+
+def donations_of(sid: str) -> int:
+    with db() as conn:
+        return conn.execute("SELECT count(*) FROM public.donations WHERE streamer_id = %s", (sid,)).fetchone()[0]
+
+
+def test_a_paid_custom_sound_plays(client):
+    from app.obs.queue import AudioQueue
+    from tests.jobs.test_jobs_db import factory, run
+
+    sid, key, url = own_sound(client, "authtest-pay-own")
+    out = checkout(client, "authtest-pay-own", hypersound_url=url)
+    payment = client.fake.captured(out["razorpay_order_id"], 10000)
+    assert webhook(client, "payment.captured", out, payment.id, event_id="authtest-own-1").json() == {
+        "status": "completed"}
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.donations SET audio_scheduled_at = now() WHERE order_id = %s", (out["order_id"],))
+    item = run(AudioQueue(factory()).claim(sid, "authtest-pay-own", client.store.public_url("").rstrip("/"),
+                                           client.store)).item
+    assert (item.kind, item.audio_url) == ("hypersound", client.store.presign_get(url))
+
+
+def test_a_sound_removed_while_the_order_is_made_is_not_recorded(client):
+    """The provider order exists by then. It stays unpaid and unknown to us: the donor never gets its id, and a
+    capture on it anyway raises the one refund alert."""
+    slug = "authtest-pay-gone"
+    sid, _, url = own_sound(client, slug)
+    make_order = client.fake.create_order
+    with db() as conn:
+        slot = conn.execute("SELECT id::text FROM public.streamer_soundboard_slots WHERE streamer_slug = %s",
+                            (slug,)).fetchone()[0]
+
+    async def remove_then_order(*args, **kw):
+        from app.soundboard.repository import SoundboardRepository
+        from tests.jobs.test_jobs_db import factory
+
+        await SoundboardRepository(factory()).delete_custom(sid, slug, slot)
+        return await make_order(*args, **kw)
+
+    client.fake.create_order = remove_then_order
+    r = buy(client, slug, url)
+    assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
+    assert donations_of(sid) == 0 and len(client.fake.orders) == 1
+    order = client.fake.orders[0]["id"]
+    with db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.order_lookup WHERE razorpay_order_id = %s",
+                            (order,)).fetchone() == (0,)
+    payment = client.fake.captured(order, 10000)
+    r = webhook(client, "payment.captured", {"razorpay_order_id": order}, payment.id, event_id="authtest-gone-1")
+    assert (r.status_code, r.json()) == (200, {"status": "unknown_order"})
+    with db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.system_alerts WHERE context->>'kind' = "
+                            "'captured_without_donation' AND context->>'payment_id' = %s",
+                            (payment.id,)).fetchone() == (1,)
+
+
+def test_checkout_waits_for_a_removal_in_progress_and_then_refuses(client):
+    """Truly concurrent: the removal holds the creator's soundboard lock, uncommitted, when checkout reaches the
+    insert."""
+    import threading
+
+    slug = "authtest-pay-lock"
+    sid, _, url = own_sound(client, slug)
+    result: list = []
+    with db() as conn, conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s::text, 0))", (f"hyperchat:soundboard:{sid}",))
+        hide(conn, slug)
+        buyer = threading.Thread(target=lambda: result.append(buy(client, slug, url)))
+        buyer.start()
+        buyer.join(timeout=3)
+        assert buyer.is_alive(), "checkout did not wait for the removal"
+    buyer.join(timeout=30)
+    assert (result[0].status_code, result[0].json()) == (400, {"error": "Invalid HyperSound"})
+    assert donations_of(sid) == 0

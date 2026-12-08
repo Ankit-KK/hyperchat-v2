@@ -11,7 +11,7 @@ setting is a fixed prefix and need not resolve. **Do not change it** on an envir
 | What | Where | Permission | Lifetime |
 |---|---|---|---|
 | Alert audio and donor image | `POST /api/v1/obs/audio/claim`, `GET /obs/audio/next` | OBS token | 120 s |
-| One sound, anonymous | `POST /api/v1/public/streamers/{slug}/sounds/play` `{sound_url}` | **exactly what checkout sells** (`soundboard/library.buyable_sounds`, used by both); trusted Origin (keeps other sites out, authenticates nobody) | 120 s |
+| One sound, anonymous | `POST /api/v1/public/streamers/{slug}/sounds/play` `{sound_url}` | **exactly what checkout sells** (`soundboard/library.buyable_key`, used by both); trusted Origin (keeps other sites out, authenticates nobody) | 120 s |
 | One own sound | `POST /api/v1/dashboard/streamers/{s}/soundboard/play` | owner, linked account or admin (CSRF) | 120 s |
 | One donation's media | `POST /api/v1/dashboard/streamers/{s}/donations/{id}/media` | same; that creator's paid donation | 120 s |
 | Telegram / Discord buttons | moderation messages | the creator's moderators, as before | 1 h |
