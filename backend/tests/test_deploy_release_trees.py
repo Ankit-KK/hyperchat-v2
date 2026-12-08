@@ -12,9 +12,10 @@ import pytest
 TOOL = Path(__file__).resolve().parents[2] / "deploy" / "tools" / "release-trees.sh"
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None or os.name == "nt", reason="needs a POSIX bash")
 # environment -> (API tree, alert delivery tree, payment monitor tree), relative to the fake root
-TREES = {"dev": ("opt/hyperchat", "opt/hyperchat-alerts", "opt/hyperchat-paymonitor", "opt/hyperchat-rates"),
+TREES = {"dev": ("opt/hyperchat", "opt/hyperchat-alerts", "opt/hyperchat-paymonitor", "opt/hyperchat-rates",
+                 "opt/hyperchat-invscan"),
          "prod": ("opt/hyperchat-prod", "opt/hyperchat-prod-alerts", "opt/hyperchat-prod-paymonitor",
-                  "opt/hyperchat-prod-rates")}
+                  "opt/hyperchat-prod-rates", "opt/hyperchat-prod-invscan")}
 OLD, NEW, PREV = "0123456789ab", "fedcba987654", "aaaabbbbcccc"
 
 

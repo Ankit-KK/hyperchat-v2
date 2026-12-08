@@ -5,8 +5,9 @@ The database definers decide every rule (balance, threshold, reservation, transi
 authenticate, check the uploaded document's metadata in the PRIVATE invoice store, and map the definers' results.
 
 Placeholders, each standing in for an open decision (see the migration): eligibility stays 0 until the funds-control
-reconciler exists (02 §8), so every submission is refused with its maximum eligible amount; documents stay quarantined
-(D2: no PDF validator or malware scanner), so no invoice reaches review and no document is served; approval needs an
+reconciler exists (02 §8), so every submission is refused with its maximum eligible amount; a document stays
+quarantined, never reviewed or served, until the D2 scanner (0077, app.agency.invoice_scan, off by default) stores a
+PASS; approval needs an
 agency verification (G7) nothing records yet; a negative balance (D7, OD-L3) refuses submission and is flagged.
 The portal shows aggregate balances only, never a creator or a donation (CR-02).
 """
@@ -39,6 +40,13 @@ SUBMIT_LIMIT = ("agency:invoice-submit", 30, 24 * 3600)
 _INVOICE_COLUMNS = ("id::text, currency, amount_minor, invoice_number, invoice_date, state, document_state, "
                     "decision_reason, decided_at, created_at")
 
+# The newest D2 scan attempt of an invoice's document (0077) for the admin list, or null: outcome pending | pass | reject
+# | retry, its reason code, whether the PDF links out (/URI: flagged for the reviewer, never a reject) and the attempts.
+_LATEST_SCAN = ("(SELECT jsonb_build_object('outcome', s.outcome, 'reason', s.reason, 'finished_at', s.finished_at, "
+                "'uri', COALESCE(s.evidence -> 'uri' = 'true'::jsonb, false), 'attempts', "
+                "(SELECT count(*) FROM public.agency_invoice_document_scans c WHERE c.invoice_id = i.id)) "
+                "FROM public.agency_invoice_document_scans s WHERE s.invoice_id = i.id ORDER BY s.id DESC LIMIT 1)")
+
 _SUBMIT_REFUSALS = {
     "not_authorized": (403, "This agency account cannot submit invoices"),
     "agency_inactive": (409, "A suspended or closed agency cannot submit invoices"),
@@ -57,7 +65,7 @@ _DECIDE_REFUSALS = {
     "reason_required": (400, "A reason is required to reject or invalidate"),
     "not_found": (404, "Invoice not found"),
     "invalid_transition": (409, "This invoice cannot take that decision in its current state"),
-    "document_unverified": (409, "The document has not passed validation (no validator exists yet: owner decision D2)"),
+    "document_unverified": (409, "The document has not passed validation (the PDF scan must pass first: owner decision D2)"),
     "agency_unverified": (409, "The agency's identity and payment details are not verified yet (G7)"),
     "agency_suspended": (409, "The agency is suspended: approval is held pending review"),
 }
@@ -295,8 +303,8 @@ async def admin_list_invoices(request: Request, current: CurrentUser = Depends(r
                               state: Literal["submitted", "under_review", "approved", "rejected", "invalidated",
                                              "all"] = Query("submitted")) -> dict:
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(f"SELECT {_INVOICE_COLUMNS}, agency_id::text, legal_name, tax_id, billing_address "
-                          "FROM public.agency_invoices WHERE %s = 'all' OR state = %s "
+        await cur.execute(f"SELECT {_INVOICE_COLUMNS}, agency_id::text, legal_name, tax_id, billing_address, "
+                          f"{_LATEST_SCAN} AS scan FROM public.agency_invoices i WHERE %s = 'all' OR state = %s "
                           "ORDER BY created_at DESC LIMIT 500", (state, state))
         return {"invoices": [_iso(r) for r in await cur.fetchall()]}
 

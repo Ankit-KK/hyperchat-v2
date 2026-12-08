@@ -68,6 +68,7 @@ EXPECTED_TABLES = {
     "ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",  # 0075
     "ledger_payout_instruction_voids",  # 0075
     "donation_intents", "payment_refund_confirmations",  # 0076 (W1)
+    "agency_invoice_document_scans",  # 0077
 }
 
 
@@ -841,7 +842,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # readonly SELECT on the refund confirmations and their admin definer for app; the migration's
                 # self-check pins them exactly
                 "donation_intents", "payment_attempt_mark_final(text,jsonb)", "donation_intents_purge_ip(boolean)",
-                "payment_refund_confirmations", "payment_refund_confirm(text,text,text,uuid)")
+                "payment_refund_confirmations", "payment_refund_confirm(text,text,text,uuid)",
+                # 0077 (invoice scan, D2): app and readonly SELECT on the scan records, the scanner role's EXECUTE on
+                # its two definers; the migration's self-check pins them exactly
+                "agency_invoice_document_scans", "agency_invoice_scan_next()",
+                "agency_invoice_scan_result(bigint,text,text,text,jsonb)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6453,4 +6458,38 @@ def test_attempts_round_trip_and_the_downgrade_refuses_while_an_intent_exists(mo
             if conn.execute("SELECT to_regclass('public.donation_intents') IS NOT NULL").fetchone()[0]:
                 conn.execute("DELETE FROM public.donation_intents WHERE country_source = 'migtest75'")
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest75'")
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program: invoice scan (migration 0077, owner decision D2) ──
+AGENCY_SCAN = "0077"
+
+
+def _scan_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_invoice_document_scans') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                             "WHERE conname = 'agency_invoices_document_state_check'").fetchone()[0],
+                conn.execute("SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.agency_invoices_guard()'::regprocedure"
+                             ).fetchone()[0],
+                conn.execute("SELECT has_schema_privilege('hyperchat_invoice_scan', 'public', 'USAGE')").fetchone()[0])
+
+
+def test_agency_invoice_scan_round_trip_restores_its_base_exactly(monkeypatch):
+    """Head-agnostic: down to its base revision and back. The downgrade restores the base document CHECK, its guard
+    body and the role's schema access exactly; the upgrade adds 'rejected' and changes the guard."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_SCAN).down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _scan_state()
+        assert before[0] is False and "rejected" not in before[1] and before[3] is False
+        command.upgrade(cfg, AGENCY_SCAN)
+        after = _scan_state()
+        assert after[0] is True and "'rejected'" in after[1] and after[2] != before[2] and after[3] is True
+        command.downgrade(cfg, base)
+        assert _scan_state() == before
+    finally:
         command.upgrade(cfg, "head")

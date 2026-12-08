@@ -20,6 +20,7 @@ BEGIN
       ('hyperchat_paymonitor', true),
       ('hyperchat_alertdelivery', true),
       ('hyperchat_rates', true),
+      ('hyperchat_invoice_scan', true),
       ('hyperchat_ledger', false)) AS t(name, can_login)
   LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) THEN
@@ -60,6 +61,9 @@ ALTER ROLE hyperchat_alertdelivery SET statement_timeout = '30s';
 -- F-1 (exchange-rate writer): the daily ECB fetch under its own role; no memberships in either direction.
 ALTER ROLE hyperchat_rates NOINHERIT CONNECTION LIMIT 2;
 ALTER ROLE hyperchat_rates SET statement_timeout = '30s';
+-- Migration 0077 (D2): the agency invoice PDF scanner under its own role; no memberships in either direction.
+ALTER ROLE hyperchat_invoice_scan NOINHERIT CONNECTION LIMIT 2;
+ALTER ROLE hyperchat_invoice_scan SET statement_timeout = '30s';
 -- Shared ledger L1 (shadow): NOLOGIN until a ledger process is deployed (then LOGIN, its own OS user and pg_ident).
 -- EXECUTE on the two ledger writers only, no table access, no memberships in either direction.
 ALTER ROLE hyperchat_ledger NOINHERIT NOLOGIN;
@@ -77,6 +81,7 @@ COMMENT ON ROLE hyperchat_alertdelivery IS 'Operator alert delivery to Discord (
 COMMENT ON ROLE hyperchat_ledger IS 'Shared earnings ledger poster (shadow, Razorpay only): EXECUTE on ledger_post_donation, ledger_post_pending, agency_commission_post and agency_commission_post_pending only (0073), no table access. NOLOGIN: nothing logs in as it in shadow mode.';
 COMMENT ON ROLE hyperchat_stepup IS 'Step-up (passkey) verifier only: records verified WebAuthn ceremonies, challenges, grants and session assurance (migration 0025). Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_rates IS 'Exchange-rate writer (F-1, migration 0065): EXECUTE on exchange_rates_record, exchange_rates_report_failure and exchange_rates_check_stale, SELECT on exchange_rates; no table write and no alert writer. Mapped only to its own OS user.';
+COMMENT ON ROLE hyperchat_invoice_scan IS 'Agency invoice PDF scanner (owner decision D2, migration 0077): EXECUTE on agency_invoice_scan_next and agency_invoice_scan_result only; no table access. Mapped only to its own OS user.';
 
 -- Re-assert (Strix run 13): every run puts each role's attributes back as designed and revokes any membership that
 -- touches a HyperChat role in either direction, except hyperchat_owner -> hyperchat_migrator (NOINHERIT, SET only,
@@ -103,6 +108,7 @@ BEGIN
       ('hyperchat_paymonitor',    'LOGIN',   'NOINHERIT'),
       ('hyperchat_alertdelivery', 'LOGIN',   'NOINHERIT'),
       ('hyperchat_rates',         'LOGIN',   'NOINHERIT'),
+      ('hyperchat_invoice_scan',  'LOGIN',   'NOINHERIT'),
       ('hyperchat_ledger',        'NOLOGIN', 'NOINHERIT')) AS t(name, login, inherit)
   LOOP
     EXECUTE format('ALTER ROLE %I %s %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',

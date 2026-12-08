@@ -31,7 +31,7 @@ def load():
 
 def test_every_marketing_name_is_reserved_and_the_earlier_entries_stay():
     assert set(MARKETING) <= RESERVED_SLUGS
-    assert {"admin", "api", "auth", "dashboard", "obs", "www", "renew-hyperchat-brand-ambassador"} <= RESERVED_SLUGS
+    assert {"admin", "api", "apply", "auth", "dashboard", "obs", "www", "renew-hyperchat-brand-ambassador"} <= RESERVED_SLUGS
     assert all(s == s.lower() for s in RESERVED_SLUGS)
 
 
