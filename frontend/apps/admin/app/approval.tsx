@@ -56,11 +56,11 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Release the payout hold of ${who}: payouts held because they verified without a PAN card are no longer held, and the hold is not opened again for the same verification. Donations and the public page are not affected.`;
     case "payments.capture.resolve": {
       const how: Record<string, string> = {
-        refunded: `was refunded by hand in the Razorpay dashboard (refund ${s("refund_id")})`,
-        not_charged: "was never actually charged",
-        duplicate: "was a duplicate that needs no refund",
+        refunded: `Record that the payment ${who} was refunded by hand in the Razorpay dashboard (refund ${s("refund_id")}).`,
+        not_charged: `Record that the payment ${who} was never charged, with no refund id.`,
+        duplicate: `Record the payment ${who} as a duplicate, with no refund id.`,
       };
-      return `Record that the payment ${who} ${how[s("reason")] ?? s("reason")}. This only records it: it never refunds anything and moves no money. Make any refund in the Razorpay dashboard first.`;
+      return `${how[s("reason")] ?? `Record the payment ${who} as ${s("reason")}.`} It then leaves this list. This only records it: it never refunds anything and moves no money. Make any refund in the Razorpay dashboard first.`;
     }
     case "creator.soundboard":
       return p.enabled === true

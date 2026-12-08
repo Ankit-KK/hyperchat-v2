@@ -522,6 +522,8 @@ export type SystemAlert = {
   severity: string;
   code: string;
   kind: string;
+  /** Entity ids and codes (alerts.py: never an address), plus delivery_* bookkeeping. */
+  context: Record<string, unknown> | null;
   created_at: string;
   notified_at: string | null;
 };
@@ -551,7 +553,9 @@ export type Integrity = {
     received_at: string;
   }[];
   accounting: { counts: Record<string, number> };
-  refund_snapshots: { counts: Record<string, number> };
+  refund_snapshots: {
+    counts: Record<string, number>; // missing_refund_evidence, pending_refunds, snapshot_behind, consistent, no_snapshot
+  };
   captured_without_donation: Capture[];
 };
 export type PaymentHealth = {
