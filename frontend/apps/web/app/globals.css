@@ -114,3 +114,7 @@
     transition: none;
   }
 }
+/* A page with its own background meets the footer directly: no plain strip between them. */
+main.hc-auth + footer {
+  margin-top: 0;
+}
