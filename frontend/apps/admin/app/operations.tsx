@@ -101,6 +101,7 @@ function Donations({ ctx }: { ctx: Ctx }) {
   return (
     <section aria-label="Donations" className="space-y-3">
       <form
+        method="post"
         className="flex flex-wrap items-end gap-2"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
@@ -410,6 +411,7 @@ function CaptureRow({
         <p className="text-muted-foreground">A Stripe payment cannot be recorded here.</p>
       ) : (
         <form
+          method="post"
           className="flex flex-wrap items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault();
