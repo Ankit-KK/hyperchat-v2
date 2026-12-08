@@ -302,6 +302,26 @@ that text.
   answers them. The dashboard host's CSP adds the media bucket's origin to `connect-src` for the PUT (it is signed
   against the same R2 endpoint as the signed media URLs); no other host gains it.
 
+### Creator dashboard: legal documents (L-B)
+
+The screen in front of the creator dashboard for the legal-acceptance API of PR #300 (migration 0091,
+`docs/legal-acceptance.md`); its types are that PR's `openapi.json` and `schema.d.ts`.
+
+- After sign-in the dashboard reads `GET /api/v1/me/terms` and opens only when `complete` is true. Otherwise it
+  lists every document: the Creator Terms with their own unticked box and button (`POST .../accept`), each notice
+  (Privacy Policy, Cancellation and Refund Policy) with its own "I have reviewed" button (`POST .../acknowledge`,
+  never consent). No accept-all, nothing pre-ticked, one request per document with exactly the version and hash
+  shown, and a link to the website's page with the version and effective date.
+- `legal_version_mismatch` reads the documents again and asks again; nothing is sent again by itself. A missing
+  version, a page this host cannot link, an unknown action, a failed read or a 503 keep the dashboard closed with
+  the document still listed and a "Try again" the creator presses.
+- Mid-session, any creator call that answers `legal_acceptance_required` or `legal_registry_unavailable` (one choke
+  point in `creator-api.ts`, CSV export included) brings the screen back. If the read then says complete, the screen
+  shows "Try again" rather than reopening into the same refusal.
+- Sign-out, the password change and identity verification stay reachable; the text says donations, overlays and
+  earnings are not affected. Each account records its own. The setup checklist shows the new `legal_accepted` row.
+- The Custom Soundboard's own terms are not part of this: still read only, with no accept button.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`

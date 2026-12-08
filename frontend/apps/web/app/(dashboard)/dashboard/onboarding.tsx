@@ -25,6 +25,7 @@ const CONDITION_LABELS: Record<string, string> = {
   no_restriction: "No restriction on the account",
   razorpay_account: "Payment account ready",
   lifecycle_eligible: "Ready to go live",
+  legal_accepted: "Legal documents reviewed",
 };
 const STATE_LABELS: Record<string, string> = {
   ok: "Done",
@@ -176,8 +177,8 @@ export function OnboardingChecklist({ creator }: { creator: CreatorRef }) {
 
 /**
  * W-3 (owner 2026-12-08): the website's Creator Terms and Privacy are the canonical policies; this card links to them
- * by the public host's full address and V2 never shows its own copy. Recording acceptance is package L-B: it waits for
- * the legal-acceptance API (migration 0091), so nothing here writes to today's /me/terms.
+ * by the public host's full address and V2 never shows its own copy. The account's own records of them are taken by
+ * the legal screen in front of the dashboard (legal.tsx, migration 0091), never here.
  */
 export function PoliciesCard() {
   const home = usePublicOrigin();
