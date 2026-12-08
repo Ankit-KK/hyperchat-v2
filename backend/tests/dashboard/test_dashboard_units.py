@@ -453,14 +453,16 @@ def test_invalid_moderators(body):
         models.ModeratorCreate.model_validate(body)
 
 
-# ── G5 terms ────────────────────────────────────────────────────────────────────
+# ── G5 legal documents (migration 0091: the version lives in the registry, never in code) ──────────────────
 
-def test_terms_version_is_the_legacy_server_constant():
-    assert v.TERMS_VERSION == "2026-07-03"  # legacy src/config/terms.ts CURRENT_TERMS_VERSION
-    assert models.TermsAccept.model_validate({"version": "2026-07-03"}).version == "2026-07-03"
-    for body in ({}, {"version": None}, {"version": 1}, {"version": "x" * 41}, {"version": "v", "is_admin": True}):
+def test_no_terms_version_in_code_and_the_record_body_names_version_and_hash():
+    assert not hasattr(v, "TERMS_VERSION")
+    ok = {"document_key": "creator_terms", "version": "2026-10-24", "sha256": "0" * 64}
+    assert models.TermsRecord.model_validate(ok).sha256 == "0" * 64
+    for body in ({}, {**ok, "sha256": None}, {**ok, "version": 1}, {**ok, "version": "x" * 41},
+                 {**ok, "sha256": "0" * 65}, {**ok, "sha256": "G" * 64}, {**ok, "accepted": True}):
         with pytest.raises(ValidationError):
-            models.TermsAccept.model_validate(body)
+            models.TermsRecord.model_validate(body)
 
 
 # ── T19 display name (D-M2a) ──────────────────────────────────────────────────────

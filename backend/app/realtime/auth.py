@@ -83,9 +83,11 @@ class RealtimeService:
         return self._sign(streamer["pusher_group"], socket_id, channel)
 
     async def authorize_session(self, user, socket_id: str, channel: str, slug: str, suffix: str,
-                                assure_admin=None, tag: str | None = None, session_id: str | None = None) -> dict:
+                                assure_admin=None, tag: str | None = None, session_id: str | None = None,
+                                require_legal=None) -> dict:
         """`assure_admin` (async, no arguments) runs when the access is an administrator's: the admin assurance rule
-        (app.auth.dependencies.require_admin_assurance)."""
+        (app.auth.dependencies.require_admin_assurance). `require_legal` (async, no arguments) runs for every other
+        access: the legal records (app.legal.access.require_legal_acceptance, migration 0091)."""
         await self.limit(f"user:{user.id}", RATE_CREDENTIAL)
         # NV-4b: only this session's own dashboard channel (the publisher sends to sessions with access right now)
         if suffix != "dashboard" or session_id is None or tag != "s" + session_tag(session_id):
@@ -103,6 +105,10 @@ class RealtimeService:
             if assure_admin is None:  # fail closed: a caller that cannot check assurance never signs for an admin
                 raise SecurityError(403, "Forbidden", "assurance_unchecked")
             await assure_admin()
+        else:
+            if require_legal is None:  # fail closed, as for assure_admin
+                raise SecurityError(403, "Forbidden", "legal_unchecked")
+            await require_legal()
         return self._sign(streamer["pusher_group"], socket_id, channel)
 
     async def dashboard_config(self, slug: str, session_id: str) -> dict:
