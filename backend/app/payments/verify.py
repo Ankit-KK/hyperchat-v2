@@ -1989,13 +1989,26 @@ HEAD_DELTAS = {
         "accepted only for a Stripe refund plus a lost dispute, its acknowledgement kept like a keep's, a Stripe loss "
         "counted in the charge currency, a Stripe clear reversal R or L, never both); the new owner-only "
         "payment_accounting_resolve_both (no runtime EXECUTE) releases H-BOTH within [max(R, L), min(captured, R + L)] "
-        "under a scoped resolve-both run (I19). Razorpay rules, signatures and every other pin unchanged.",
+        "under a scoped resolve-both run (I19). stripe_webhook_receive re-created with the charge.refunded branch: "
+        "the cumulative refund snapshot goes to the new stripe_charge_snapshots (owner, append-only, readonly "
+        "SELECT, never a money input), parsed by the new IMMUTABLE stripe_charge_parse (EXECUTE nobody). Razorpay "
+        "rules, signatures and every other pin unchanged.",
         functions={"payment_accounting_resolve_both": _fn("p_donation uuid, p_reversed bigint, p_run bigint", "text",
-                                                          "plpgsql", _SPT)},
+                                                          "plpgsql", _SPT),
+                   "stripe_charge_parse": _fn("p_raw bytea", "jsonb", "plpgsql", _SPT_ONLY, volatile="i")},
         pins={"donation_accounting_core": "14887715851df7bb3b6a493eff65a341",  # md5(prosrc), read on PG17
-              "payment_accounting_resolve_both": "f271d8f84d8e7c8e64b1aaef3e4a5413"},
+              "payment_accounting_resolve_both": "f271d8f84d8e7c8e64b1aaef3e4a5413",
+              "stripe_charge_parse": "40413224e51677f7276899359f9d154c",
+              "stripe_webhook_receive": "22b54dc76ddbfb81f07cc7fe32700072"},
+        triggers={("stripe_charge_snapshots", "stripe_charge_snapshots_guard"):
+                  ("payment_evidence_guard", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("stripe_charge_snapshots", "stripe_charge_snapshots_guard_truncate"):
+                  ("payment_evidence_guard", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
         definers=frozenset({"payment_accounting_resolve_both"}),
-        fn_acls={"payment_accounting_resolve_both": frozenset()},
+        fn_acls={"payment_accounting_resolve_both": frozenset(), "stripe_charge_parse": frozenset()},
+        relations={"stripe_charge_snapshots": {"data": False}},
+        table_acls={"stripe_charge_snapshots": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"stripe_charge_snapshots": frozenset()},
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order

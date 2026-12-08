@@ -71,6 +71,7 @@ EXPECTED_TABLES = {
     "agency_invoice_document_scans",  # 0077
     "payment_payout_clearances", "payment_reversal_monitor_runs",  # 0084 (W4 B)
     "payment_evidence_mismatch_resolutions",  # 0084 (W4 B)
+    "stripe_charge_snapshots",  # 0085 (W4 C)
 }
 
 
@@ -856,7 +857,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "payment_payout_clearance_issue(timestamp with time zone,timestamp with time zone,interval)",
                 "payment_payout_clearance_check(uuid,text)", "payment_accounting_settle_failed(uuid,text)",
                 "payment_reversal_monitor(bigint)", "payment_reversal_monitor_failed(text)",
-                "payment_reversal_monitor_runs", "payment_evidence_mismatch_resolutions")
+                "payment_reversal_monitor_runs", "payment_evidence_mismatch_resolutions",
+                # 0085 (W4 C): readonly SELECT on the charge snapshots; resolve-both and the parser owner only
+                "stripe_charge_snapshots", "payment_accounting_resolve_both(uuid,bigint,bigint)",
+                "stripe_charge_parse(bytea)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -4344,6 +4348,7 @@ DONATION_DEFINERS_53 = {
     "payment_accounting_apply_evaluation": "other", "payment_accounting_revert": "other",
     "donation_audio_replay": "other",  # 0054: the replay re-arm (audio_played_at, audio_scheduled_at only)
     "payment_attempt_mark_final": "other",  # 0076: attempt_finality of a failed Stripe attempt only
+    "payment_accounting_resolve_both": "other",  # 0085 (W4 C): updated_at only (the writer moves the credit)
 }
 
 
@@ -6559,6 +6564,7 @@ def _reversals_c_state() -> tuple:
                              "WHERE conname = 'donation_reversals_hold_check'").fetchone()[0],
                 conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%resolve-both%' FROM pg_constraint "
                              "WHERE conname = 'payment_accounting_runs_command_check'").fetchone()[0],
+                conn.execute("SELECT to_regclass('public.stripe_charge_snapshots') IS NOT NULL").fetchone()[0],
                 conn.execute("SELECT prosrc LIKE '%H-BOTH%' FROM pg_proc "
                              "WHERE oid = 'public.donation_accounting_core(uuid, bigint, text, text[], text[], text, "
                              "bigint)'::regprocedure").fetchone()[0])
@@ -6572,9 +6578,9 @@ def test_reversals_c_round_trip_and_the_downgrade_refuses_while_a_resolve_both_r
     base = ScriptDirectory.from_config(cfg).get_revision(REVERSALS_C).down_revision
     try:
         command.downgrade(cfg, base)
-        assert _reversals_c_state() == (False, False, False, False)
+        assert _reversals_c_state() == (False, False, False, False, False)
         command.upgrade(cfg, REVERSALS_C)
-        assert _reversals_c_state() == (True, True, True, True)
+        assert _reversals_c_state() == (True, True, True, True, True)
         with _owner() as conn:
             conn.execute("INSERT INTO public.payment_accounting_runs (command, operator, reason, scope, db_user) "
                          "VALUES ('resolve-both', 'migtest85', 'a migration test run', '{}', session_user)")

@@ -1064,6 +1064,10 @@
     "hyperchat_worker"
    ]
   },
+  "public.stripe_charge_parse(bytea)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.stripe_integrity_parse(bytea)": {
    "from": "0001",
    "roles": []
@@ -4105,6 +4109,30 @@
      "hyperchat_app",
      "hyperchat_worker"
     ]
+   }
+  },
+  "stripe_charge_snapshots": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
    }
   },
   "stripe_webhook_secrets": {

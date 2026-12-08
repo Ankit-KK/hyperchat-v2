@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0085": "54a9040e8aa9a3112f4f825e9c6cf2911c4474d06588bdd66d12d69ece9386bd"
+  "0085": "f9002112b47029ccf2fa89d123a61593ad40a1b65719b5975e11f78debf403a7"
  },
  "behaviours": {
-  "54a9040e8aa9a3112f4f825e9c6cf2911c4474d06588bdd66d12d69ece9386bd": {
+  "f9002112b47029ccf2fa89d123a61593ad40a1b65719b5975e11f78debf403a7": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -1320,6 +1320,50 @@
       "table|streamer_donator_totals|column_update_granted:c:hyperchat_stepup",
       "table|streamer_donator_totals|column_update_granted:c:hyperchat_worker"
      ],
+     "cols:stripe_charge_snapshots": [
+      "table|stripe_charge_snapshots|column_insert_granted:c:PUBLIC",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_app",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_auth",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_ledger",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_migrator",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_rates",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_readonly",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_stepup",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_worker",
+      "table|stripe_charge_snapshots|column_references_granted:c:PUBLIC",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_app",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_auth",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_ledger",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_migrator",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_rates",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_readonly",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_stepup",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_worker",
+      "table|stripe_charge_snapshots|column_update_granted:c:PUBLIC",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_app",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_auth",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_ledger",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_migrator",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_rates",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_readonly",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_stepup",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_worker"
+     ],
      "cols:stripe_webhook_secrets": [
       "table|stripe_webhook_secrets|column_insert_granted:c:PUBLIC",
       "table|stripe_webhook_secrets|column_insert_granted:c:hyperchat_alertdelivery",
@@ -2607,6 +2651,22 @@
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_readonly:EXECUTE",
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_stepup:EXECUTE"
      ],
+     "exec:stripe_charge_parse": [
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):PUBLIC:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_alertdelivery:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_app:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_auth:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_invoice_scan:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_ledger:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_lifecycle:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_migrator:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_paymonitor:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_payrecovery:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_rates:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_readonly:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_stepup:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_worker:EXECUTE"
+     ],
      "exec:stripe_integrity_parse": [
       "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):PUBLIC:EXECUTE",
       "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_alertdelivery:EXECUTE",
@@ -2898,6 +2958,9 @@
      "owner:streamers": [
       "relation|streamers|ownership:streamers"
      ],
+     "owner:stripe_charge_snapshots": [
+      "relation|stripe_charge_snapshots|ownership:stripe_charge_snapshots"
+     ],
      "owner:stripe_webhook_secrets": [
       "relation|stripe_webhook_secrets|ownership:stripe_webhook_secrets"
      ],
@@ -3129,6 +3192,9 @@
      ],
      "proisstrict:set_updated_at": [
       "function|set_updated_at|function_attr:proisstrict"
+     ],
+     "proisstrict:stripe_charge_parse": [
+      "function|stripe_charge_parse|function_attr:proisstrict"
      ],
      "proisstrict:stripe_integrity_parse": [
       "function|stripe_integrity_parse|function_attr:proisstrict"
@@ -3378,6 +3444,9 @@
      ],
      "prosecdef:set_updated_at": [
       "function|set_updated_at|security"
+     ],
+     "prosecdef:stripe_charge_parse": [
+      "function|stripe_charge_parse|security"
      ],
      "prosecdef:stripe_integrity_parse": [
       "function|stripe_integrity_parse|security"
@@ -5976,6 +6045,92 @@
       "table|streamer_donator_totals|table_update_granted:hyperchat_stepup",
       "table|streamer_donator_totals|table_update_granted:hyperchat_worker"
      ],
+     "rights:stripe_charge_snapshots": [
+      "table|stripe_charge_snapshots|table_delete_granted:PUBLIC",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_app",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_auth",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_ledger",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_migrator",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_rates",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_readonly",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_stepup",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_worker",
+      "table|stripe_charge_snapshots|table_insert_granted:PUBLIC",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_app",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_auth",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_ledger",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_migrator",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_rates",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_readonly",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_stepup",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_worker",
+      "table|stripe_charge_snapshots|table_references_granted:PUBLIC",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_app",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_auth",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_ledger",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_migrator",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_rates",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_readonly",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_stepup",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_worker",
+      "table|stripe_charge_snapshots|table_trigger_granted:PUBLIC",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_app",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_auth",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_ledger",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_migrator",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_rates",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_readonly",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_stepup",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_worker",
+      "table|stripe_charge_snapshots|table_truncate_granted:PUBLIC",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_app",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_auth",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_ledger",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_migrator",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_rates",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_readonly",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_stepup",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_worker",
+      "table|stripe_charge_snapshots|table_update_granted:PUBLIC",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_app",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_auth",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_ledger",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_migrator",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_rates",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_readonly",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_stepup",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_worker"
+     ],
      "rights:stripe_webhook_secrets": [
       "table|stripe_webhook_secrets|table_delete_granted:PUBLIC",
       "table|stripe_webhook_secrets|table_delete_granted:hyperchat_alertdelivery",
@@ -7707,6 +7862,59 @@
       "table|streamer_donator_totals|table_acl:streamer_donator_totals:hyperchat_worker:DELETE",
       "table|streamer_donator_totals|table_acl:streamer_donator_totals:hyperchat_worker:INSERT",
       "table|streamer_donator_totals|table_acl:streamer_donator_totals:hyperchat_worker:UPDATE"
+     ],
+     "tacl:stripe_charge_snapshots": [
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_alertdelivery:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_alertdelivery:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_alertdelivery:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_alertdelivery:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_app:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_app:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_app:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_app:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_auth:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_auth:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_auth:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_auth:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_invoice_scan:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_invoice_scan:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_invoice_scan:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_invoice_scan:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_ledger:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_ledger:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_ledger:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_ledger:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_lifecycle:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_lifecycle:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_lifecycle:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_lifecycle:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_migrator:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_migrator:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_migrator:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_migrator:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_paymonitor:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_paymonitor:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_paymonitor:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_paymonitor:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_payrecovery:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_payrecovery:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_payrecovery:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_payrecovery:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_rates:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_rates:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_rates:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_rates:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_readonly:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_readonly:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_readonly:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_stepup:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_stepup:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_stepup:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_stepup:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_worker:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_worker:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_worker:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_worker:UPDATE"
      ],
      "tacl:stripe_webhook_secrets": [
       "table|stripe_webhook_secrets|table_acl:stripe_webhook_secrets:hyperchat_alertdelivery:DELETE",
@@ -9141,6 +9349,50 @@
       "table|streamer_donator_totals|column_update_granted:c:hyperchat_stepup",
       "table|streamer_donator_totals|column_update_granted:c:hyperchat_worker"
      ],
+     "cols:stripe_charge_snapshots": [
+      "table|stripe_charge_snapshots|column_insert_granted:c:PUBLIC",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_app",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_auth",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_ledger",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_migrator",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_rates",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_readonly",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_stepup",
+      "table|stripe_charge_snapshots|column_insert_granted:c:hyperchat_worker",
+      "table|stripe_charge_snapshots|column_references_granted:c:PUBLIC",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_app",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_auth",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_ledger",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_migrator",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_rates",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_readonly",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_stepup",
+      "table|stripe_charge_snapshots|column_references_granted:c:hyperchat_worker",
+      "table|stripe_charge_snapshots|column_update_granted:c:PUBLIC",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_app",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_auth",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_ledger",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_migrator",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_rates",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_readonly",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_stepup",
+      "table|stripe_charge_snapshots|column_update_granted:c:hyperchat_worker"
+     ],
      "cols:stripe_webhook_secrets": [
       "table|stripe_webhook_secrets|column_insert_granted:c:PUBLIC",
       "table|stripe_webhook_secrets|column_insert_granted:c:hyperchat_alertdelivery",
@@ -10428,6 +10680,22 @@
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_readonly:EXECUTE",
       "function|set_updated_at|function_acl:set_updated_at():hyperchat_stepup:EXECUTE"
      ],
+     "exec:stripe_charge_parse": [
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):PUBLIC:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_alertdelivery:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_app:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_auth:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_invoice_scan:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_ledger:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_lifecycle:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_migrator:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_paymonitor:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_payrecovery:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_rates:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_readonly:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_stepup:EXECUTE",
+      "function|stripe_charge_parse|function_acl:stripe_charge_parse(p_raw bytea):hyperchat_worker:EXECUTE"
+     ],
      "exec:stripe_integrity_parse": [
       "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):PUBLIC:EXECUTE",
       "function|stripe_integrity_parse|function_acl:stripe_integrity_parse(p_raw bytea):hyperchat_alertdelivery:EXECUTE",
@@ -10719,6 +10987,9 @@
      "owner:streamers": [
       "relation|streamers|ownership:streamers"
      ],
+     "owner:stripe_charge_snapshots": [
+      "relation|stripe_charge_snapshots|ownership:stripe_charge_snapshots"
+     ],
      "owner:stripe_webhook_secrets": [
       "relation|stripe_webhook_secrets|ownership:stripe_webhook_secrets"
      ],
@@ -10950,6 +11221,9 @@
      ],
      "proisstrict:set_updated_at": [
       "function|set_updated_at|function_attr:proisstrict"
+     ],
+     "proisstrict:stripe_charge_parse": [
+      "function|stripe_charge_parse|function_attr:proisstrict"
      ],
      "proisstrict:stripe_integrity_parse": [
       "function|stripe_integrity_parse|function_attr:proisstrict"
@@ -11199,6 +11473,9 @@
      ],
      "prosecdef:set_updated_at": [
       "function|set_updated_at|security"
+     ],
+     "prosecdef:stripe_charge_parse": [
+      "function|stripe_charge_parse|security"
      ],
      "prosecdef:stripe_integrity_parse": [
       "function|stripe_integrity_parse|security"
@@ -13797,6 +14074,92 @@
       "table|streamer_donator_totals|table_update_granted:hyperchat_stepup",
       "table|streamer_donator_totals|table_update_granted:hyperchat_worker"
      ],
+     "rights:stripe_charge_snapshots": [
+      "table|stripe_charge_snapshots|table_delete_granted:PUBLIC",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_app",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_auth",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_ledger",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_migrator",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_rates",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_readonly",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_stepup",
+      "table|stripe_charge_snapshots|table_delete_granted:hyperchat_worker",
+      "table|stripe_charge_snapshots|table_insert_granted:PUBLIC",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_app",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_auth",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_ledger",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_migrator",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_rates",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_readonly",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_stepup",
+      "table|stripe_charge_snapshots|table_insert_granted:hyperchat_worker",
+      "table|stripe_charge_snapshots|table_references_granted:PUBLIC",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_app",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_auth",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_ledger",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_migrator",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_rates",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_readonly",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_stepup",
+      "table|stripe_charge_snapshots|table_references_granted:hyperchat_worker",
+      "table|stripe_charge_snapshots|table_trigger_granted:PUBLIC",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_app",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_auth",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_ledger",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_migrator",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_rates",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_readonly",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_stepup",
+      "table|stripe_charge_snapshots|table_trigger_granted:hyperchat_worker",
+      "table|stripe_charge_snapshots|table_truncate_granted:PUBLIC",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_app",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_auth",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_ledger",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_migrator",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_rates",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_readonly",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_stepup",
+      "table|stripe_charge_snapshots|table_truncate_granted:hyperchat_worker",
+      "table|stripe_charge_snapshots|table_update_granted:PUBLIC",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_alertdelivery",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_app",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_auth",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_invoice_scan",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_ledger",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_lifecycle",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_migrator",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_paymonitor",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_payrecovery",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_rates",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_readonly",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_stepup",
+      "table|stripe_charge_snapshots|table_update_granted:hyperchat_worker"
+     ],
      "rights:stripe_webhook_secrets": [
       "table|stripe_webhook_secrets|table_delete_granted:PUBLIC",
       "table|stripe_webhook_secrets|table_delete_granted:hyperchat_alertdelivery",
@@ -15529,6 +15892,59 @@
       "table|streamer_donator_totals|table_acl:streamer_donator_totals:hyperchat_worker:INSERT",
       "table|streamer_donator_totals|table_acl:streamer_donator_totals:hyperchat_worker:UPDATE"
      ],
+     "tacl:stripe_charge_snapshots": [
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_alertdelivery:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_alertdelivery:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_alertdelivery:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_alertdelivery:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_app:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_app:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_app:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_app:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_auth:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_auth:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_auth:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_auth:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_invoice_scan:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_invoice_scan:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_invoice_scan:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_invoice_scan:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_ledger:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_ledger:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_ledger:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_ledger:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_lifecycle:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_lifecycle:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_lifecycle:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_lifecycle:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_migrator:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_migrator:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_migrator:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_migrator:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_paymonitor:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_paymonitor:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_paymonitor:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_paymonitor:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_payrecovery:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_payrecovery:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_payrecovery:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_payrecovery:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_rates:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_rates:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_rates:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_rates:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_readonly:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_readonly:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_readonly:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_stepup:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_stepup:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_stepup:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_stepup:UPDATE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_worker:DELETE",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_worker:INSERT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_worker:SELECT",
+      "table|stripe_charge_snapshots|table_acl:stripe_charge_snapshots:hyperchat_worker:UPDATE"
+     ],
      "tacl:stripe_webhook_secrets": [
       "table|stripe_webhook_secrets|table_acl:stripe_webhook_secrets:hyperchat_alertdelivery:DELETE",
       "table|stripe_webhook_secrets|table_acl:stripe_webhook_secrets:hyperchat_alertdelivery:INSERT",
@@ -15649,10 +16065,10 @@
   }
  },
  "heads": {
-  "0085": "41e6b9d4f21c5cc1c9362562d8599d95fe11997f271b37d30a954d2ca1a69486"
+  "0085": "62b83503fab02f042ec3b47035e1540c64ca7189e493962c7f6a70ad515d2934"
  },
  "snapshots": {
-  "41e6b9d4f21c5cc1c9362562d8599d95fe11997f271b37d30a954d2ca1a69486": {
+  "62b83503fab02f042ec3b47035e1540c64ca7189e493962c7f6a70ad515d2934": {
    "column_acl": [
     [
      "donations",
@@ -16089,6 +16505,7 @@
      "hyperchat_app",
      "hyperchat_worker"
     ],
+    "stripe_charge_parse": [],
     "stripe_integrity_parse": [],
     "stripe_webhook_receive": [
      "hyperchat_app"
@@ -16859,6 +17276,16 @@
      "returns": "trigger",
      "strict": false
     },
+    "stripe_charge_parse": {
+     "args": "p_raw bytea",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "i",
+     "returns": "jsonb",
+     "strict": false
+    },
     "stripe_integrity_parse": {
      "args": "p_raw bytea",
      "lanname": "plpgsql",
@@ -16959,6 +17386,7 @@
     "payment_reversal_monitor_runs",
     "payment_webhook_secrets",
     "realtime_outbox",
+    "stripe_charge_snapshots",
     "stripe_webhook_secrets",
     "system_alerts"
    ],
@@ -16995,6 +17423,7 @@
     "realtime_outbox",
     "streamer_donator_totals",
     "streamers",
+    "stripe_charge_snapshots",
     "stripe_webhook_secrets",
     "system_alerts"
    ],
@@ -17074,8 +17503,9 @@
     "realtime_outbox_purge": "e622a8adc91405976fad7b518ffc729d",
     "realtime_outbox_state_guard": "f38605d7a38bcde8e7d52d12886a8813",
     "set_updated_at": "a09aad262b073272ea783771aa8e40de",
+    "stripe_charge_parse": "40413224e51677f7276899359f9d154c",
     "stripe_integrity_parse": "b99b9e73e317ef8babf1c9cd7eaf63ae",
-    "stripe_webhook_receive": "b5b88f5c0f6383d63d0fef7ee7507d10",
+    "stripe_webhook_receive": "22b54dc76ddbfb81f07cc7fe32700072",
     "stripe_webhook_secrets_audit": "8289418c64224b89761f6d464290a431",
     "stripe_webhook_signer": "7f07c71ef76ceb9c6bd8d45581750467",
     "system_alert_claim": "15acd646c27410ff8518f48c4c718de4",
@@ -17117,6 +17547,7 @@
     "realtime_outbox",
     "streamer_donator_totals",
     "streamers",
+    "stripe_charge_snapshots",
     "stripe_webhook_secrets",
     "system_alerts"
    ],
@@ -17151,6 +17582,7 @@
     "payment_webhook_secrets",
     "realtime_outbox",
     "streamer_donator_totals",
+    "stripe_charge_snapshots",
     "stripe_webhook_secrets",
     "system_alerts"
    ],
@@ -17260,6 +17692,7 @@
     "payment_webhook_secrets": [],
     "realtime_outbox": [],
     "streamer_donator_totals": [],
+    "stripe_charge_snapshots": [],
     "stripe_webhook_secrets": [],
     "system_alerts": []
    },
@@ -18627,6 +19060,46 @@
      [
       "streamer_donator_totals",
       "hyperchat_worker",
+      "SELECT"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "DELETE"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "INSERT"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "REFERENCES"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "SELECT"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "TRIGGER"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "TRUNCATE"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "UPDATE"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_readonly",
       "SELECT"
      ],
      [
@@ -20217,6 +20690,51 @@
       "SELECT"
      ],
      [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "DELETE"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "INSERT"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "MAINTAIN"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "REFERENCES"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "SELECT"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "TRIGGER"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "TRUNCATE"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_owner",
+      "UPDATE"
+     ],
+     [
+      "stripe_charge_snapshots",
+      "hyperchat_readonly",
+      "SELECT"
+     ],
+     [
       "stripe_webhook_secrets",
       "hyperchat_owner",
       "DELETE"
@@ -20344,6 +20862,7 @@
     "payment_webhook_secrets",
     "realtime_outbox",
     "streamer_donator_totals",
+    "stripe_charge_snapshots",
     "stripe_webhook_secrets",
     "system_alerts"
    ],
@@ -20854,6 +21373,23 @@
      "ROW",
      [
       "UPDATE"
+     ]
+    ],
+    "stripe_charge_snapshots.stripe_charge_snapshots_guard": [
+     "payment_evidence_guard",
+     "BEFORE",
+     "ROW",
+     [
+      "DELETE",
+      "UPDATE"
+     ]
+    ],
+    "stripe_charge_snapshots.stripe_charge_snapshots_guard_truncate": [
+     "payment_evidence_guard",
+     "BEFORE",
+     "STATEMENT",
+     [
+      "TRUNCATE"
      ]
     ],
     "stripe_webhook_secrets.stripe_webhook_secrets_audit": [

@@ -419,3 +419,48 @@ def test_w4c_the_core_accepts_h_both_only_for_a_stripe_refund_and_loss(sapp):
     _evidence(rz, rpid, "dispute", _ref("dispute"), "lost", at=1)
     with pytest.raises(psycopg.errors.InvalidParameterValue), db("hyperchat_app") as conn:
         conn.execute("SELECT public.donation_accounting_apply(%s, NULL, 'H-BOTH', '{}', '{}')", (rz,))
+
+
+# ── W4 C: charge.refunded snapshots (reconciliation only) ───────────────────────────────────────────────────────────
+
+def charge(pi: str, refunded: int, captured: int = 10000, currency: str = "inr", **over) -> dict:
+    """The fields of a signed charge.refunded object V2 reads (shape of the W3 sandbox body)."""
+    return {"object": "charge", "id": "ch_TEST" + pi[-8:], "payment_intent": pi, "amount": captured,
+            "amount_captured": captured, "amount_refunded": refunded, "currency": currency, "refunded": False,
+            "captured": True, "status": "succeeded", "livemode": False, **over}
+
+
+def snapshots(pi: str) -> list:
+    with fixture_db() as conn:
+        return conn.execute("SELECT donation_id::text, amount_captured, amount_refunded, currency FROM "
+                            "public.stripe_charge_snapshots WHERE provider_payment_id = %s ORDER BY recorded_at",
+                            (pi,)).fetchall()
+
+
+def test_w4c_a_charge_refunded_snapshot_is_recorded_and_settles_nothing(sapp):
+    did, pi, _ = paid(sapp, "authtest-sr-w4c-snap")
+    assert send(sapp, "charge.refunded", charge(pi, 2500)) == {"status": "integrity_recorded"}
+    assert snapshots(pi) == [(did, 10000, 2500, "INR")]
+    assert reversal(did) == (0, None, [], Decimal("100.00"))  # a snapshot is never a money input
+    lone = "pi_TEST" + secrets.token_hex(8)
+    assert send(sapp, "charge.refunded", charge(lone, 0)) == {"status": "integrity_recorded"}
+    assert snapshots(lone) == [(None, 10000, 0, "INR")]  # no donation completed by it (yet)
+    assert send(sapp, "charge.refunded", charge(pi, 20000)) == {"status": "no_order"}  # refunded above captured
+    assert send(sapp, "charge.refunded", charge(pi, 1000), livemode=True) == {"status": "account_mismatch"}
+    assert snapshots(pi) == [(did, 10000, 2500, "INR")]
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), fixture_db() as conn:  # append-only, even the owner
+        conn.execute("UPDATE public.stripe_charge_snapshots SET amount_refunded = 0 WHERE provider_payment_id = %s",
+                     (pi,))
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), db("hyperchat_app") as conn:
+        conn.execute("SELECT * FROM public.stripe_charge_snapshots")
+
+
+@pytest.mark.parametrize("over", [{}, {"amount_refunded": 10001}, {"amount_refunded": 2.5}, {"currency": "INR"},
+                                  {"payment_intent": "pi_"}, {"id": "txn_X"}, {"object": "refund"},
+                                  {"amount_captured": True}, {"payment_intent": {"id": "pi_X"}}])
+def test_w4c_the_sql_charge_parser_equals_the_python_twin(over):
+    from app.payments import stripe_integrity
+    body = stripe_event("charge.refunded", charge("pi_TESTtwin00000000", 2500, **over))
+    with fixture_db() as conn:
+        sql = conn.execute("SELECT public.stripe_charge_parse(%s)", (raw(body),)).fetchone()[0]
+    assert sql == stripe_integrity.parse_charge(body)

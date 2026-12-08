@@ -26,8 +26,18 @@ disputes stay refunds-only (0071's v_stripe), so no Stripe lost dispute is appli
   moves the total. New evidence changes the fingerprint, so the next evaluation holds H-BOTH again, frozen at the
   resolved amount.
 * payment_accounting_runs.command gains resolve-both.
+* stripe_charge_snapshots (new, append-only for every role: 0029's payment_evidence_guard; readonly SELECT; no runtime
+  rights): the cumulative refund snapshot (amount_captured, amount_refunded, currency) of every signed
+  `charge.refunded` event, with the donation its PaymentIntent completed at receive time (NULL if none). It is
+  reconciliation input only, never a money input.
+* stripe_charge_parse(p_raw bytea) -> jsonb: IMMUTABLE, owner, EXECUTE for nobody; the SQL twin of
+  app.payments.stripe_integrity.parse_charge (NULL unless a well-formed charge.refunded with 0 <= refunded <=
+  captured).
+* stripe_webhook_receive (CREATE OR REPLACE, 0076's body plus one branch): `charge.refunded` binds the signer's
+  environment as the refund branch does, takes the per-PaymentIntent key, records the snapshot (outcome
+  integrity_recorded; never `integrity` for the API, so nothing is settled) or no_order / account_mismatch.
 
-Downgrade refuses while any H-BOTH hold or history row or any resolve-both run exists; otherwise it restores 0071's
+Downgrade refuses while any H-BOTH hold or history row, any resolve-both run or any charge snapshot exists; otherwise it restores 0071's
 core byte for byte and the earlier vocabularies.
 """
 
@@ -46,6 +56,7 @@ EVERYONE = ("hyperchat_app, hyperchat_worker, hyperchat_auth, hyperchat_lifecycl
             "hyperchat_readonly, hyperchat_payrecovery, hyperchat_paymonitor, hyperchat_alertdelivery, "
             "hyperchat_rates, hyperchat_ledger, hyperchat_invoice_scan, PUBLIC")
 RESOLVE_BOTH = "public.payment_accounting_resolve_both(uuid, bigint, bigint)"
+CHARGE_PARSE = "public.stripe_charge_parse(bytea)"
 REFUSE = "USING ERRCODE = 'insufficient_privilege'"
 INVALID = "USING ERRCODE = 'invalid_parameter_value'"
 
@@ -63,7 +74,7 @@ def _once(text: str, old: str, new: str) -> str:
     return text.replace(old, new, 1)
 
 
-_M34, _M35, _M71 = (_sibling(n) for n in ("0034", "0035", "0071"))
+_M34, _M35, _M71, _M76 = (_sibling(n) for n in ("0034", "0035", "0071", "0076"))
 HOLDS_BEFORE = _M34.HOLDS
 HOLDS = HOLDS_BEFORE[:-1] + ", 'H-BOTH')"
 COMMANDS_BEFORE = "('reconcile', 'resolve-keep', 'resolve-apply', 'revert')"
@@ -103,6 +114,103 @@ CORE_NEW = _once(CORE_NEW, "OR p_reversed <> GREATEST(v_refunds, v_lost) THEN",
                  "OR (v_stripe AND v_refunds > 0 AND v_lost > 0)  -- OD-11 (a): Stripe R or L, never both (H-BOTH)\n"
                  "                   OR p_reversed <> (CASE WHEN v_stripe THEN v_refunds + v_lost "
                  "ELSE GREATEST(v_refunds, v_lost) END) THEN")
+
+# ── stripe_charge_snapshots: the charge.refunded branch (reconciliation only) ──
+_lit, _str, _int, _match = _M71._lit, _M71._str, _M71._int, _M71._match
+EPOCH_MAX, CHARGE_PATTERN, PI_PATTERN = _M71.EPOCH_MAX, _M71.CHARGE_PATTERN, _M71.PI_PATTERN
+O = "v_obj"
+CHARGE_PARSE_SQL = f"""
+    CREATE FUNCTION {CHARGE_PARSE.replace('(bytea)', '(p_raw bytea)')} RETURNS jsonb
+    LANGUAGE plpgsql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+    DECLARE
+        b json; {O} json; v_charge text; v_pi text; v_captured numeric; v_refunded numeric; v_currency text;
+        v_at numeric;
+    BEGIN
+        IF p_raw IS NULL THEN
+            RETURN NULL;
+        END IF;
+        BEGIN  -- strict UTF-8 JSON, valid as jsonb too (0071's rule)
+            b := pg_catalog.convert_from(p_raw, 'UTF8')::json;
+            PERFORM b::jsonb;
+        EXCEPTION WHEN data_exception OR program_limit_exceeded THEN
+            RETURN NULL;
+        END;
+        IF pg_catalog.json_typeof(b) IS DISTINCT FROM 'object' OR {_str("b -> 'type'")} IS DISTINCT FROM 'charge.refunded' THEN
+            RETURN NULL;
+        END IF;
+        {O} := b -> 'data' -> 'object';
+        IF pg_catalog.json_typeof({O}) IS DISTINCT FROM 'object' OR {_str(f"{O} -> 'object'")} IS DISTINCT FROM 'charge' THEN
+            RETURN NULL;
+        END IF;
+        v_charge := {_match(f"{O} -> 'id'", CHARGE_PATTERN)};
+        v_pi := {_match(f"{O} -> 'payment_intent'", PI_PATTERN)};
+        v_captured := {_int(f"{O} -> 'amount_captured'")};
+        v_refunded := {_int(f"{O} -> 'amount_refunded'")};
+        v_currency := pg_catalog.upper({_match(f"{O} -> 'currency'", '^[a-z]{3}$')});
+        IF v_charge IS NULL OR v_pi IS NULL OR v_currency IS NULL OR v_captured IS NULL OR v_refunded IS NULL
+           OR v_refunded < 0 OR v_refunded > v_captured THEN
+            RETURN NULL;
+        END IF;
+        v_at := {_int("b -> 'created'")};
+        IF NOT coalesce(v_at > 0 AND v_at < {EPOCH_MAX}, false) THEN
+            v_at := NULL;
+        END IF;
+        RETURN pg_catalog.jsonb_build_object('charge_id', v_charge, 'payment_id', v_pi, 'amount_captured', v_captured,
+                                             'amount_refunded', v_refunded, 'currency', v_currency,
+                                             'provider_event_at', v_at);
+    END $$
+"""
+SNAPSHOTS_SQL = f"""
+    CREATE TABLE public.stripe_charge_snapshots (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        webhook_event_id uuid NOT NULL UNIQUE REFERENCES public.payment_webhook_events(id) ON DELETE RESTRICT,
+        donation_id uuid REFERENCES public.donations(id) ON DELETE RESTRICT,
+        provider_charge_id text NOT NULL CHECK (provider_charge_id ~ '{CHARGE_PATTERN}'),
+        provider_payment_id text NOT NULL CHECK (provider_payment_id ~ '{PI_PATTERN}'),
+        amount_captured bigint NOT NULL CHECK (amount_captured >= 0),
+        amount_refunded bigint NOT NULL CHECK (amount_refunded >= 0),
+        currency text NOT NULL CHECK (currency ~ '^[A-Z]{{3}}$'),
+        provider_event_at timestamptz,
+        received_at timestamptz NOT NULL,
+        recorded_at timestamptz NOT NULL DEFAULT now(),
+        CONSTRAINT stripe_charge_snapshots_refunded CHECK (amount_refunded <= amount_captured)
+    )
+"""
+_SNAP_BRANCH = f"""            ELSIF v_type = 'charge.refunded' THEN
+                -- W4 C: the charge's cumulative refund snapshot (reconciliation only; never settled, never money)
+                v_snap := public.stripe_charge_parse(p_raw);
+                IF v_snap IS NULL THEN
+                    v_outcome := 'no_order';
+                ELSIF pg_catalog.cardinality(v_signers) = 0 THEN
+                    v_outcome := 'account_mismatch';  -- livemode is not the signing secret's environment, or Connect
+                ELSE
+                    v_intent := v_snap ->> 'payment_id';
+                    {_M71._PI_KEY.format('v_intent')}  -- one order with the completion
+                    SELECT dn.id INTO v_event_donation FROM public.donations dn
+                    WHERE dn.provider_payment_id = v_intent AND dn.payment_provider = 'stripe';
+                    v_outcome := 'integrity_recorded';
+                END IF;
+                v_result := v_outcome;
+            ELSIF v_type NOT IN"""
+_SNAP_RECORD = """                        coalesce((v_p ->> 'complete')::boolean, false), coalesce(p_received_at, pg_catalog.now()));
+            END IF;
+            IF v_snap IS NOT NULL AND v_outcome = 'integrity_recorded' THEN
+                INSERT INTO public.stripe_charge_snapshots (webhook_event_id, donation_id, provider_charge_id,
+                        provider_payment_id, amount_captured, amount_refunded, currency, provider_event_at, received_at)
+                VALUES (v_event, v_event_donation, v_snap ->> 'charge_id', v_snap ->> 'payment_id',
+                        (v_snap ->> 'amount_captured')::bigint, (v_snap ->> 'amount_refunded')::bigint,
+                        v_snap ->> 'currency',
+                        pg_catalog.to_timestamp((v_snap ->> 'provider_event_at')::double precision),
+                        coalesce(p_received_at, pg_catalog.now()));
+            END IF;
+"""
+RECEIVE_BEFORE = _M76.STRIPE_NEW  # 0076 (W1) re-rendered 0071's receive last
+RECEIVE_NEW = _once(RECEIVE_BEFORE, "v_pending boolean := false; v_match text; v_ok boolean;",
+                    "v_pending boolean := false; v_match text; v_ok boolean;\n        v_snap jsonb;")
+RECEIVE_NEW = _once(RECEIVE_NEW, "            ELSIF v_type NOT IN", _SNAP_BRANCH)
+RECEIVE_NEW = _once(RECEIVE_NEW, """                        coalesce((v_p ->> 'complete')::boolean, false), coalesce(p_received_at, pg_catalog.now()));
+            END IF;
+""", _SNAP_RECORD)
 
 # shortcut: resolve-both applies a dispute amount, so it needs dispute mode apply (03 section 4.3); a per-provider
 # Stripe mode (OD-2) would replace this one condition
@@ -188,11 +296,38 @@ def _vocabularies(holds: str, commands: str) -> None:
                f"ADD CONSTRAINT payment_accounting_runs_command_check CHECK (command IN {commands})")
 
 
+# the bodies this revision replaces, as registered at head 0084 (app.payments.verify HEAD_DELTAS 0071 / 0076)
+PINS_BEFORE = {"donation_accounting_core": "344c080272fd6ffda754413dcfc4579a",
+               "stripe_webhook_receive": "b5b88f5c0f6383d63d0fef7ee7507d10"}
+
+
 def upgrade() -> None:
+    checks = " OR ".join(f"(SELECT md5(prosrc) FROM pg_catalog.pg_proc WHERE proname = '{n}' "
+                         f"AND pronamespace = 'public'::regnamespace) IS DISTINCT FROM '{m}'"
+                         for n, m in PINS_BEFORE.items())
+    op.execute(f"""
+        DO $$
+        BEGIN
+            IF {checks} THEN
+                RAISE EXCEPTION '0085 stopped: the core or the Stripe receive is not the body registered at 0084 '
+                                '(another revision re-created it; render from that one)';
+            END IF;
+        END $$
+    """)
     _vocabularies(HOLDS, COMMANDS)
     op.execute(CORE_NEW)
     op.execute(RESOLVE_BOTH_SQL)
     op.execute(f"REVOKE ALL ON FUNCTION {RESOLVE_BOTH} FROM {EVERYONE}")
+    op.execute(CHARGE_PARSE_SQL)
+    op.execute(f"REVOKE ALL ON FUNCTION {CHARGE_PARSE} FROM {EVERYONE}")
+    op.execute(SNAPSHOTS_SQL)
+    op.execute("CREATE INDEX stripe_charge_snapshots_payment_idx ON public.stripe_charge_snapshots (provider_payment_id)")
+    for name, level, events in (("guard", "ROW", "UPDATE OR DELETE"), ("guard_truncate", "STATEMENT", "TRUNCATE")):
+        op.execute(f"CREATE TRIGGER stripe_charge_snapshots_{name} BEFORE {events} ON public.stripe_charge_snapshots "
+                   f"FOR EACH {level} EXECUTE FUNCTION public.payment_evidence_guard()")
+    op.execute(f"REVOKE ALL ON public.stripe_charge_snapshots FROM {EVERYONE}")
+    op.execute("GRANT SELECT ON public.stripe_charge_snapshots TO hyperchat_readonly")
+    op.execute(RECEIVE_NEW)
     op.execute(f"""
         DO $$
         BEGIN
@@ -217,12 +352,17 @@ def downgrade() -> None:
             IF EXISTS (SELECT 1 FROM public.donation_reversals WHERE hold = 'H-BOTH')
                OR EXISTS (SELECT 1 FROM public.donation_credit_events
                           WHERE hold_before = 'H-BOTH' OR hold_after = 'H-BOTH')
-               OR EXISTS (SELECT 1 FROM public.payment_accounting_runs WHERE command = 'resolve-both') THEN
-                RAISE EXCEPTION 'downgrade of 0085 stopped: an H-BOTH hold, its history or a resolve-both run exists '
+               OR EXISTS (SELECT 1 FROM public.payment_accounting_runs WHERE command = 'resolve-both')
+               OR EXISTS (SELECT 1 FROM public.stripe_charge_snapshots) THEN
+                RAISE EXCEPTION 'downgrade of 0085 stopped: an H-BOTH hold, its history, a resolve-both run or a '
+                                'charge snapshot exists '
                                 '(rollback of a deployed migration is a restore)';
             END IF;
         END $$
     """)
+    op.execute(RECEIVE_BEFORE)
+    op.execute("DROP TABLE public.stripe_charge_snapshots")
+    op.execute(f"DROP FUNCTION {CHARGE_PARSE}")
     op.execute(f"DROP FUNCTION {RESOLVE_BOTH}")
     op.execute(CORE_BEFORE)
     _vocabularies(HOLDS_BEFORE, COMMANDS_BEFORE)
