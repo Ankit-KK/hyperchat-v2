@@ -203,7 +203,7 @@ def test_only_a_confirmed_application_redeems_and_the_runtime_roles_reach_nothin
     submit(app, form("ags-priv-c", token))
     sid = signup("ags-priv-c" + DOMAIN)[0]
     with db() as conn:
-        assert conn.execute("SELECT public.agency_signup_redeem(%s)", (sid,)).fetchone()[0] == "not_confirmed"
+        assert conn.execute("SELECT public.agency_signup_redeem(%s, %s)", (sid, "0" * 64)).fetchone()[0] ==             "not_confirmed"
     assert statuses(b) == {iid: "active"}
     th = hashlib.sha256(token.encode()).hexdigest()
     for role in ("hyperchat_app", "hyperchat_worker", "hyperchat_readonly"):
@@ -213,4 +213,98 @@ def test_only_a_confirmed_application_redeems_and_the_runtime_roles_reach_nothin
             conn.execute("SELECT public.agency_invitation_redeem(%s, %s, %s, %s)", (th, sid, *AGREEMENT))
     for role in ("hyperchat_worker", "hyperchat_readonly", "hyperchat_auth"):
         with pytest.raises(REFUSED), db(role) as conn:
-            conn.execute("SELECT public.agency_signup_redeem(%s)", (sid,))
+            conn.execute("SELECT public.agency_signup_redeem(%s, %s)", (sid, "0" * 64))
+
+
+# ── consent: only a link whose email named the agency accepts it (coordinator review of #287) ──────────────────
+
+def fresh_limits() -> None:
+    with db() as conn:  # this file's form posts share one client IP (5 an hour)
+        conn.execute("DELETE FROM public.rate_limits WHERE endpoint LIKE 'signup:%'")
+
+
+def plain(local: str, mobile: str) -> dict:
+    return {"name": "Plain Creator", "email": local + DOMAIN, "mobile_number": mobile}
+
+
+def click(app, token: str) -> None:
+    r = app.post(S + "/confirm", json={"token": token}, headers=ORIGIN)
+    assert (r.status_code, r.json()) == (200, {"status": "confirmed"}), r.text
+
+
+def named(signup_id: str) -> list:
+    with fixture_db() as conn:
+        return [r[0] for r in conn.execute("SELECT agency_invite_hash FROM public.signup_confirm_tokens "
+                                           "WHERE signup_id = %s ORDER BY created_at", (signup_id,))]
+
+
+def test_an_old_plain_link_never_accepts_an_agency_once_the_email_limit_held_the_named_one_back(app):
+    fresh_limits()
+    b, headers, _ = owner(app, "ags-lim")
+    iid, token = invite(b, headers, "ags-lim-c" + DOMAIN)
+    sent = len(app.app_state.auth.sender.sent)
+    submit(app, plain("ags-lim-c", "+91 91111 55555"))  # email 1 of 3 this hour
+    for _ in range(2):  # emails 2 and 3: the address's limit is used up
+        assert app.post(S + "/resend", json={"email": "ags-lim-c" + DOMAIN}, headers=ORIGIN).status_code == 202
+    assert len(app.app_state.auth.sender.sent) == sent + 3
+    old_plain = app.app_state.auth.sender.last_token()
+    app.post(S, json=form("ags-lim-c", token, mobile="+91 91111 55555"), headers=ORIGIN)
+    assert len(app.app_state.auth.sender.sent) == sent + 3  # the limit held the agency email back
+    sid = signup("ags-lim-c" + DOMAIN)[0]
+    click(app, old_plain)
+    assert signup("ags-lim-c" + DOMAIN)[1] == "submitted" and affiliation(sid) is None  # confirmed, plain
+    assert statuses(b) == {iid: "active"}  # the invitation stays open
+
+
+def test_a_link_sent_before_the_invitation_was_recorded_never_accepts_it(app):
+    fresh_limits()
+    b, headers, _ = owner(app, "ags-win")
+    iid, token = invite(b, headers, "ags-win-c" + DOMAIN)
+    submit(app, plain("ags-win-c", "+91 91111 66666"))
+    before = app.app_state.auth.sender.last_token()
+    sid = signup("ags-win-c" + DOMAIN)[0]
+    with db() as conn:  # the window: the invitation recorded, the old plain link not yet replaced
+        assert conn.execute("SELECT public.agency_signup_context_set(%s, %s, %s, %s)",
+                            (sid, hashlib.sha256(token.encode()).hexdigest(), *AGREEMENT)).fetchone()[0] == "set"
+    assert named(sid) == [None]
+    click(app, before)
+    assert affiliation(sid) is None and statuses(b) == {iid: "active"}
+
+
+def test_the_named_link_redeems_and_records_what_it_named(app):
+    fresh_limits()
+    b, headers, _ = owner(app, "ags-nam")
+    iid, token = invite(b, headers, "ags-nam-c" + DOMAIN)
+    mail = submit(app, form("ags-nam-c", token, mobile="+91 91111 77777"))
+    assert mail.template == "confirm-application-agency"
+    sid = signup("ags-nam-c" + DOMAIN)[0]
+    assert named(sid) == [hashlib.sha256(token.encode()).hexdigest()]
+    confirm(app)
+    assert affiliation(sid)[0] == "pending_identity" and statuses(b) == {iid: "redeemed"}
+
+
+def test_a_link_that_named_one_invitation_never_redeems_another_and_no_writer_can_rename_it(app):
+    fresh_limits()
+    first, first_headers, _ = owner(app, "ags-ab1")
+    second, second_headers, _ = owner(app, "ags-ab2")
+    iid_a, token_a = invite(first, first_headers, "ags-ab-c" + DOMAIN)
+    iid_b, token_b = invite(second, second_headers, "ags-ab-c" + DOMAIN)
+    submit(app, form("ags-ab-c", token_a, mobile="+91 91111 88888"))
+    link = app.app_state.auth.sender.last_token()
+    sid = signup("ags-ab-c" + DOMAIN)[0]
+    hash_b = hashlib.sha256(token_b.encode()).hexdigest()
+    with db() as conn:  # the API's role can neither rename a link nor plant a name on a new one
+        with pytest.raises(REFUSED):
+            conn.execute("UPDATE public.signup_confirm_tokens SET agency_invite_hash = %s WHERE signup_id = %s",
+                         (hash_b, sid))
+    with db() as conn:
+        conn.execute("INSERT INTO public.signup_confirm_tokens (signup_id, token_hash, expires_at, agency_invite_hash) "
+                     "VALUES (%s, %s, now() + interval '1 hour', %s)", (sid, "f" * 64, hash_b))
+    assert named(sid)[-1] == hashlib.sha256(token_a.encode()).hexdigest()  # what A's context names, never B
+    with fixture_db() as conn:  # TEST-ONLY: the recorded invitation becomes B behind the link that named A
+        conn.execute("DELETE FROM public.signup_confirm_tokens WHERE token_hash = %s", ("f" * 64,))
+        conn.execute("UPDATE public.agency_signup_context SET invitation_token_hash = %s WHERE signup_id = %s",
+                     (hash_b, sid))
+    click(app, link)
+    assert affiliation(sid) is None
+    assert statuses(first) == {iid_a: "active"} and statuses(second) == {iid_b: "active"}

@@ -851,7 +851,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_invoice_scan_result(bigint,text,text,text,jsonb)",
                 # 0078 (agency signups, CR-07): app's EXECUTE on four definers; the migration's self-check pins them
                 "agency_signup_context_set(uuid,text,text,text)", "agency_signup_context_agency(uuid)",
-                "agency_invitation_agency(text,text)", "agency_signup_redeem(uuid)",
+                "agency_invitation_agency(text,text)", "agency_signup_redeem(uuid,text)",
                 # 0079 (agency password reset): auth's EXECUTE on its two definers; the self-check pins them
                 "agency_password_reset_issue(text,text,integer)", "agency_password_reset_redeem(text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
@@ -6515,7 +6515,10 @@ def _signups_state() -> tuple:
                              "'public.agency_invitation_redeem(text, uuid, text, text)', 'EXECUTE')").fetchone()[0],
                 conn.execute("SELECT count(*) FROM pg_proc WHERE proname IN ('agency_signup_context_set', "
                              "'agency_signup_context_agency', 'agency_invitation_agency', 'agency_signup_redeem', "
-                             "'agency_affiliation_refused_rejects_application')").fetchone()[0])
+                             "'agency_affiliation_refused_rejects_application', 'signup_confirm_tokens_agency_named')")
+                .fetchone()[0],
+                conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_name = 'signup_confirm_tokens' "
+                             "AND column_name = 'agency_invite_hash'").fetchone()[0])
 
 
 def test_agency_signups_round_trip_and_the_downgrade_refuses_while_a_context_exists(monkeypatch):
@@ -6528,9 +6531,9 @@ def test_agency_signups_round_trip_and_the_downgrade_refuses_while_a_context_exi
     try:
         command.downgrade(cfg, base)
         before = _signups_state()
-        assert before == (False, 0, True, 0)
+        assert before == (False, 0, True, 0, 0)
         command.upgrade(cfg, AGENCY_SIGNUPS)
-        assert _signups_state() == (True, 1, False, 5)
+        assert _signups_state() == (True, 1, False, 6, 1)
         with _owner() as conn:
             sid = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
                                "('M', 'migtest78@example.invalid', '+91 90000 78787') RETURNING id").fetchone()[0]
@@ -6538,7 +6541,7 @@ def test_agency_signups_round_trip_and_the_downgrade_refuses_while_a_context_exi
         try:
             with pytest.raises(Exception, match="0078 downgrade refused"):
                 command.downgrade(cfg, base)
-            assert _signups_state() == (True, 1, False, 5)
+            assert _signups_state() == (True, 1, False, 6, 1)
         finally:
             with _owner() as conn:
                 conn.execute("DELETE FROM public.user_signups WHERE id = %s", (sid,))  # the context goes with it
