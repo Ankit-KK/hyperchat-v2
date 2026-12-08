@@ -1128,3 +1128,180 @@ def test_the_acl_narrowing_script_refuses_hyperchat_and_system_databases_and_bad
     r = subprocess.run(["bash", str(DEPLOY / "postgres/narrow_database_acl.sh"), *args], capture_output=True,
                        text=True)
     assert r.returncode == 2 and r.stdout == "", (r.stdout, r.stderr)  # refused before touching anything (or root)
+
+
+# ── DEV website on Oracle (deploy/README.md "DEV website on Oracle") ─────────────────────────────────────────────────
+
+FRONTEND_APPS = {"web": 3000, "admin": 3001, "agency": 3003}
+FRONTEND_SETTINGS = {"web": {"HYPERCHAT_MEDIA_BASE_URL", "HYPERCHAT_REVALIDATE_SECRET", "WEB_HOST_MAP"},
+                     "admin": {"ADMIN_HOSTS"}, "agency": {"AGENCY_HOSTS"}}
+BACKEND_ENV_EXAMPLES = ["api.env.example", "api.env.production.example", "stepup.env.example",
+                        "stepup.env.production.example", "alert-delivery.env.example", "paymonitor.env.example",
+                        "rates.env.example", "invscan.env.example"]
+# Paths a website process must never see (the unit's InaccessiblePaths).
+FRONTEND_HIDDEN = {"/etc/hyperchat", "/opt/hyperchat", "/run/hyperchat-api.sock", "/run/hyperchat-stepup.sock",
+                   "/run/postgresql", "/var/lib/postgresql", "/etc/postgresql", "/var/backups", "/etc/letsencrypt",
+                   "/etc/nginx", "/var/lib/hyperchat-kyc"}
+
+
+def env_names(text: str) -> set[str]:
+    """Setting names in an env file or example, commented-out ones included."""
+    return set(re.findall(r"^\s*#?\s*([A-Z][A-Z0-9_]+)=", text, re.M))
+
+
+def unit_section(rel: str, section: str) -> dict[str, str]:
+    text = re.sub(r"\\\n\s*", " ", read(rel))
+    body = text.split(f"[{section}]", 1)[1].split("\n[", 1)[0]
+    return dict(line.split("=", 1) for line in body.splitlines() if "=" in line and not line.lstrip().startswith("#"))
+
+
+@pytest.mark.parametrize("app,port", FRONTEND_APPS.items())
+def test_each_website_app_runs_hardened_in_the_frontend_slice(app, port):
+    u, api = unit(f"systemd/hyperchat-{app}.service"), unit("systemd/hyperchat-api.service")
+    user = f"hyperchat-{app}"
+    assert (u["User"], u["Group"]) == (user, user) and u["Slice"] == "hyperchat-frontend.slice"
+    # the API unit's hardening, key for key; never MemoryDenyWriteExecute (Node's JIT)
+    for key in ("NoNewPrivileges", "PrivateTmp", "PrivateDevices", "ProtectSystem", "ProtectHome",
+                "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs", "ProtectControlGroups",
+                "ProtectClock", "ProtectHostname", "RestrictAddressFamilies", "RestrictNamespaces", "RestrictRealtime",
+                "RestrictSUIDSGID", "LockPersonality", "SystemCallArchitectures", "CapabilityBoundingSet",
+                "AmbientCapabilities", "UMask"):
+        assert u[key] == api[key], (app, key)
+    assert "MemoryDenyWriteExecute" not in u
+    assert int(u["OOMScoreAdjust"]) > 0 and u["MemoryMax"].endswith("M")  # ended before the backend and PostgreSQL
+    assert u["Restart"] == "on-failure" and "SupplementaryGroups" not in u
+    start = unit_section(f"systemd/hyperchat-{app}.service", "Unit")
+    assert int(start["StartLimitBurst"]) <= 5 and int(start["StartLimitIntervalSec"]) >= 300  # no restart loop
+    assert u["ExecStart"] == f"/opt/hyperchat-node/current/bin/node /opt/{user}/current/apps/{app}/server.js"
+    assert u["WorkingDirectory"] == f"/opt/{user}/current/apps/{app}"
+    assert f"HOSTNAME=localhost PORT={port}" in u["Environment"]  # loopback only (localhost); nginx is the way in
+    assert u["EnvironmentFile"] == f"-/etc/{user}/{app}.env"
+    assert u["CacheDirectory"] == user
+    assert u["BindPaths"] == f"/var/cache/{user}:/opt/{user}/current/apps/{app}/.next/cache"
+    hidden = {p.lstrip("-") for p in u["InaccessiblePaths"].split()}
+    assert FRONTEND_HIDDEN <= hidden, FRONTEND_HIDDEN - hidden
+    assert {f"/opt/hyperchat-{o}" for o in FRONTEND_APPS if o != app} <= hidden  # not the other apps' trees either
+    assert f"/opt/{user}" not in hidden and "/opt/hyperchat-node" not in hidden
+
+
+def test_the_frontend_slice_caps_all_three_apps_below_the_backend():
+    s = unit_section("systemd/hyperchat-frontend.slice", "Slice")
+    mb = lambda v: int(v.rstrip("M"))  # noqa: E731
+    assert int(s["CPUQuota"].rstrip("%")) <= 100  # at most one of the host's two CPUs
+    assert int(s["CPUWeight"]) < 100  # below every backend unit (default weight 100)
+    assert mb(s["MemoryHigh"]) < mb(s["MemoryMax"]) <= 1536 and mb(s["MemorySwapMax"]) <= 512
+    assert 0 < int(s["TasksMax"]) <= 1024
+    apps = sum(mb(unit(f"systemd/hyperchat-{a}.service")["MemoryMax"]) for a in FRONTEND_APPS)
+    assert apps <= mb(s["MemoryMax"])  # the per-app caps fit inside the shared one
+
+
+def test_no_website_env_or_unit_names_a_database_setting_or_a_backend_secret():
+    backend = set().union(*(env_names(read(rel)) for rel in BACKEND_ENV_EXAMPLES))
+    for app in FRONTEND_APPS:
+        names = env_names(read(f"{app}.env.example"))
+        assert names == FRONTEND_SETTINGS[app], app
+        unit_text = read(f"systemd/hyperchat-{app}.service")
+        names |= set(re.findall(r"\b([A-Z][A-Z0-9_]{2,})=", unit_text))
+        assert not names & backend, (app, names & backend)
+        assert not [n for n in names if re.search(r"DB|DATABASE|PG|POSTGRES|RAZORPAY|STRIPE|DIDIT|RESEND|SMTP|PUSHER|R2_|"
+                                                   r"ACCESS_KEY|PRIVATE|PASSWORD|TOKEN", n)], (app, names)
+        # the one secret: the page-refresh route's own, never a backend name (the worker's is ..._FRONTEND_...)
+        assert [n for n in names if "SECRET" in n] in ([], ["HYPERCHAT_REVALIDATE_SECRET"])
+    script = read("check_isolation.sh")
+    for app, settings in FRONTEND_SETTINGS.items():  # the audit enforces the same lists on the server
+        assert set(re.search(rf'FRONTEND_SETTINGS_{app}="([^"]*)"', script).group(1).split()) == settings
+
+
+def fake_frontend(root: Path, app: str = "web") -> None:
+    """One website app installed correctly next to the DEV API: its tree, unit, slice and env file."""
+    user = f"hyperchat-{app}"
+    release = root / f"opt/{user}/releases/abc123"
+    (release / f"apps/{app}/.next/cache").mkdir(parents=True)
+    (release / f"apps/{app}/server.js").write_text("")
+    (release / "RELEASE").write_text("abc123\n")
+    link(root / f"opt/{user}/current", release)
+    (root / f"etc/{user}").mkdir(parents=True)
+    (root / f"etc/{user}/{app}.env").write_text("HYPERCHAT_MEDIA_BASE_URL=https://example.invalid/bucket\n")
+    shutil.copy(DEPLOY / f"systemd/{user}.service", root / f"etc/systemd/system/{user}.service")
+    shutil.copy(DEPLOY / "systemd/hyperchat-frontend.slice", root / "etc/systemd/system/hyperchat-frontend.slice")
+    for path in [root / f"opt/{user}", *(root / f"opt/{user}").rglob("*"), root / f"etc/{user}",
+                 root / f"etc/{user}/{app}.env", root / f"etc/systemd/system/{user}.service",
+                 root / "etc/systemd/system/hyperchat-frontend.slice"]:
+        if not path.is_symlink():
+            path.chmod(0o750 if path.is_dir() else 0o640)
+
+
+def frontend_audit(root: Path) -> subprocess.CompletedProcess:
+    import grp
+    os.environ["HYPERCHAT_CHECK_FGROUP"] = grp.getgrgid(os.getgid()).gr_name
+    try:
+        return audit(root)
+    finally:
+        del os.environ["HYPERCHAT_CHECK_FGROUP"]
+
+
+@needs_bash
+def test_the_audit_skips_the_website_until_installed_then_passes_a_correct_install(tmp_path):
+    fake_dev(tmp_path)
+    out = audit(tmp_path)
+    for app in FRONTEND_APPS:
+        assert f"OK    hyperchat-{app} not installed (skipped)" in out.stdout
+    fake_frontend(tmp_path)
+    out = frontend_audit(tmp_path)
+    assert out.returncode == 0, out.stdout + out.stderr
+    for line in ("OK    hyperchat-web runs as hyperchat-web in hyperchat-frontend.slice from /opt/hyperchat-web",
+                 "OK    hyperchat-web is ended before the backend", "OK    hyperchat-web hides the backend's files",
+                 "OK    web.env names only web's settings", "OK    pg_ident never maps hyperchat-web",
+                 "OK    hyperchat-frontend.slice sets CPUQuota", "OK    current -> /opt/hyperchat-web/releases/abc123"):
+        assert any(o.startswith(line) for o in out.stdout.splitlines()), (line, out.stdout)
+
+
+def _web_env_with_a_database_setting(root):
+    (root / "etc/hyperchat-web/web.env").write_text("HYPERCHAT_DB_PASSWORD=x\n")
+
+
+def _web_unit_sees_postgres(root):
+    p = root / "etc/systemd/system/hyperchat-web.service"
+    p.write_text(p.read_text().replace(" -/run/postgresql", ""))
+
+
+def _web_unit_not_sacrificed_first(root):
+    p = root / "etc/systemd/system/hyperchat-web.service"
+    p.write_text(p.read_text().replace("OOMScoreAdjust=500", "OOMScoreAdjust=0"))
+
+
+def _web_outside_the_slice(root):
+    p = root / "etc/systemd/system/hyperchat-web.service"
+    p.write_text(p.read_text().replace("Slice=hyperchat-frontend.slice", "Slice=system.slice"))
+
+
+def _slice_without_cpu_quota(root):
+    p = root / "etc/systemd/system/hyperchat-frontend.slice"
+    p.write_text(p.read_text().replace("CPUQuota=100%", ""))
+
+
+def _web_mapped_to_a_database_role(root):
+    p = root / "etc/postgresql/15/restoretest/pg_ident.conf"
+    p.write_text(p.read_text() + "hyperchat hyperchat-web hyperchat_readonly\n")
+
+
+def _web_tree_open_to_other(root):
+    (root / "opt/hyperchat-web/releases/abc123/apps/web/server.js").chmod(0o644)
+
+
+@needs_bash
+@pytest.mark.parametrize("break_it,expected", [
+    (_web_env_with_a_database_setting, "web.env names only web's settings"),
+    (_web_unit_sees_postgres, "hyperchat-web hides the backend's files"),
+    (_web_unit_not_sacrificed_first, "hyperchat-web OOMScoreAdjust"),
+    (_web_outside_the_slice, "hyperchat-web unit:"),
+    (_slice_without_cpu_quota, "hyperchat-frontend.slice has no CPUQuota"),
+    (_web_mapped_to_a_database_role, "pg_ident never maps hyperchat-web"),
+    (_web_tree_open_to_other, "release tree /opt/hyperchat-web"),
+])
+def test_the_audit_fails_each_broken_website_boundary(tmp_path, break_it, expected):
+    fake_dev(tmp_path)
+    fake_frontend(tmp_path)
+    break_it(tmp_path)
+    out = frontend_audit(tmp_path)
+    assert out.returncode == 1 and any(o.startswith(f"FAIL  {expected}") for o in out.stdout.splitlines()), out.stdout

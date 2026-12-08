@@ -1,0 +1,64 @@
+[Unit]
+Description=HyperChat v2 DEV website: web app (public site, auth, dashboard and overlay hosts; Next.js standalone server)
+Documentation=file:deploy/README.md
+Wants=network-online.target
+After=network-online.target
+# A crash loop stops after 5 starts in 5 minutes instead of competing with the backend for CPU.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=hyperchat-web
+Group=hyperchat-web
+# One shared budget for all three apps (hyperchat-frontend.slice), plus this app's own memory cap.
+Slice=hyperchat-frontend.slice
+WorkingDirectory=/opt/hyperchat-web/current/apps/web
+# No secrets and no database settings: only what deploy/web.env.example names ("-": the file is optional).
+EnvironmentFile=-/etc/hyperchat-web/web.env
+# HOSTNAME=localhost, not 127.0.0.1: the web app's proxy rewrites to the server's own host name, which must be one
+# its host map knows (checked 2026-12-09: bound to 127.0.0.1, the auth, dashboard and overlay zones answered 404).
+# On the DEV host localhost is 127.0.0.1 only (/etc/hosts), so the apps still listen on loopback IPv4 alone.
+Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=localhost PORT=3000 NODE_OPTIONS=--max-old-space-size=512
+ExecStart=/opt/hyperchat-node/current/bin/node /opt/hyperchat-web/current/apps/web/server.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+# The kernel ends a frontend before the backend (0) or PostgreSQL (-900) when memory runs out.
+OOMScoreAdjust=500
+MemoryMax=768M
+
+# Next.js's disposable on-disk cache. The release stays root-owned and read-only; it ships an empty .next/cache
+# directory, and systemd mounts this app's own cache directory (/var/cache/hyperchat-web) over it.
+CacheDirectory=hyperchat-web
+BindPaths=/var/cache/hyperchat-web:/opt/hyperchat-web/current/apps/web/.next/cache
+
+# Hardening (as hyperchat-api.service; no MemoryDenyWriteExecute: Node's JIT needs writable code pages)
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+# Never readable: backend environments and code, the other apps' trees, the API and verifier sockets, PostgreSQL.
+InaccessiblePaths=-/etc/hyperchat -/etc/hyperchat-alerts -/etc/hyperchat-paymonitor -/etc/hyperchat-rates -/etc/hyperchat-invscan -/etc/hyperchat-stepup -/etc/hyperchat-offsite -/etc/hyperchat-prod \
+    -/opt/hyperchat -/opt/hyperchat-alerts -/opt/hyperchat-paymonitor -/opt/hyperchat-rates -/opt/hyperchat-invscan -/opt/hyperchat-stepup -/opt/hyperchat-backup-tools -/opt/hyperchat-site \
+    -/run/hyperchat-api.sock -/run/hyperchat-stepup.sock -/run/postgresql -/var/lib/postgresql -/etc/postgresql -/var/backups -/var/lib/hyperchat-kyc -/etc/letsencrypt -/etc/nginx \
+    -/opt/hyperchat-admin -/opt/hyperchat-agency -/etc/hyperchat-admin -/etc/hyperchat-agency
+
+[Install]
+WantedBy=multi-user.target

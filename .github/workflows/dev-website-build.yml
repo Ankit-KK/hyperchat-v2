@@ -1,0 +1,185 @@
+# DEV website on Oracle (deploy/README.md "DEV website on Oracle"): build the release artifacts on linux-arm64, the
+# DEV host's architecture (Next.js's standalone output carries native packages such as sharp for the build machine).
+# Manual only. It builds, starts each app and checks one page per zone, then uploads tarballs with SHA-256 sums. It
+# deploys nothing, holds no secret and reaches no server; installing an artifact is a separate, approved server step.
+name: DEV website build (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      v2_commit:
+        description: "hyperchat-v2 commit to build (full 40-character SHA)"
+        required: true
+      site_commit:
+        description: "hyperchat-frontend (marketing website) commit to build unchanged (full 40-character SHA)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-website-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and check (linux-arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      V2_COMMIT: ${{ inputs.v2_commit }}
+      SITE_COMMIT: ${{ inputs.site_commit }}
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - name: Validate the inputs (full SHAs only; never interpolated into a script)
+        run: |
+          set -euo pipefail
+          for v in "$V2_COMMIT" "$SITE_COMMIT"; do
+            [[ "$v" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full lowercase commit SHA: $v"; exit 1; }
+          done
+          [ "$(uname -m)" = aarch64 ] || { echo "runner is $(uname -m), not aarch64"; exit 1; }
+
+      - name: Check out hyperchat-v2 at the given commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.v2_commit }}
+          path: v2
+          persist-credentials: false
+
+      - name: Check out the marketing website at the given commit (read-only, public repository)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/hyperchat-frontend
+          ref: ${{ inputs.site_commit }}
+          path: site
+          persist-credentials: false
+
+      - name: Confirm both checkouts are exactly the requested commits
+        run: |
+          set -euo pipefail
+          [ "$(git -C v2 rev-parse HEAD)" = "$V2_COMMIT" ]
+          [ "$(git -C site rev-parse HEAD)" = "$SITE_COMMIT" ]
+
+      - name: Node (frontend/.nvmrc, the version the host runs)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: v2/frontend/.nvmrc
+
+      - name: Install the frontend workspace (pinned pnpm, frozen lockfile)
+        working-directory: v2/frontend
+        run: corepack enable && pnpm install --frozen-lockfile
+
+      - name: Build the apps as standalone servers for DEV
+        working-directory: v2/frontend
+        env:
+          NEXT_OUTPUT_STANDALONE: "1"
+          NEXT_PUBLIC_API_BASE_URL: https://api.quicktestspace.site
+          MARKETING_ORIGIN: http://127.0.0.1:8081
+        run: |
+          set -euo pipefail
+          APPS="web admin"
+          [ -d apps/agency ] && APPS="$APPS agency"  # the partner portal, once PR 321 is merged
+          echo "APPS=$APPS" >> "$GITHUB_ENV"
+          for app in $APPS; do pnpm --filter "@hyperchat/$app" build; done
+
+      - name: Assemble one release folder per app
+        run: |
+          set -euo pipefail
+          mkdir -p out rel
+          for app in $APPS; do
+            src="v2/frontend/apps/$app"; dst="rel/$app"
+            [ -f "$src/.next/standalone/apps/$app/server.js" ] || { echo "no standalone server for $app"; exit 1; }
+            cp -a "$src/.next/standalone" "$dst"
+            cp -a "$src/.next/static" "$dst/apps/$app/.next/static"  # not copied by Next.js (output docs)
+            [ ! -d "$src/public" ] || cp -a "$src/public" "$dst/apps/$app/public"
+            # An empty mount point: the unit binds the app's own /var/cache directory over it (deploy/systemd).
+            rm -rf "$dst/apps/$app/.next/cache" && mkdir "$dst/apps/$app/.next/cache"
+            # Native packages must be the host's: no other platform's prebuilt binary may ship.
+            if find "$dst" -path '*node_modules*' -name '*.node' | grep -q .; then
+              find "$dst" -path '*node_modules*' -type d \( -name '*-linux-x64*' -o -name '*-darwin-*' -o -name '*-win32-*' -o -name '*musl*' \) \
+                | grep . && { echo "foreign native package in $app"; exit 1; } || true
+            fi
+            printf '%s\n' "$V2_COMMIT" > "$dst/RELEASE"
+          done
+
+      - name: Build the marketing website unchanged (its own lockfile and build script)
+        working-directory: site
+        env:
+          VITE_SITE_URL: https://quicktestspace.site  # VITE_SEO_INDEXABLE stays unset: every page carries noindex
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+          mkdir -p ../rel/site && cp -a dist ../rel/site/dist
+          printf '%s\n' "$SITE_COMMIT" > ../rel/site/RELEASE
+
+      - name: Start each artifact and check one page per zone
+        run: |
+          set -euo pipefail
+          # The marketing site as deploy/nginx/hyperchat-site-internal.conf serves it (clean URLs, its 404 page); a small
+          # Node static server stands in for nginx here, which this runner image may not have.
+          cat > site-server.mjs <<'EOF'
+          import { createServer } from "node:http";
+          import { readFile } from "node:fs/promises";
+          import { join, normalize } from "node:path";
+          const root = process.argv[2];
+          createServer(async (req, res) => {
+            const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^(\.\.[/\\])+/, "");
+            for (const candidate of [path, `${path}.html`, join(path, "index.html")]) {
+              try { const body = await readFile(join(root, candidate)); res.writeHead(200); return res.end(body); } catch {}
+            }
+            res.writeHead(404); res.end(await readFile(join(root, "404.html")).catch(() => ""));
+          }).listen(8081, "127.0.0.1");
+          EOF
+          node site-server.mjs rel/site/dist > site.log 2>&1 &
+          start() {  # $1 = app, $2 = port
+            (cd "rel/$1/apps/$1" && NODE_ENV=production HOSTNAME=localhost PORT="$2" node server.js > "../../../../$1.log" 2>&1 &)
+          }
+          start web 3000; start admin 3001
+          case " $APPS " in *" agency "*) start agency 3003 ;; esac
+          PORTS="3000 3001 8081"; case " $APPS " in *" agency "*) PORTS="$PORTS 3003" ;; esac
+          for port in $PORTS; do
+            for _ in $(seq 1 30); do curl -s -o /dev/null "http://localhost:$port/" && break; sleep 1; done
+          done
+          fail=0
+          code() { curl -s -o /dev/null -w '%{http_code}' -H "Host: $1" "http://localhost:$2$3"; }  # as the units bind
+          expect() {  # $1 = label, $2 = allowed codes (regex), $3 = host, $4 = port, $5 = path
+            local c; c="$(code "$3" "$4" "$5")"
+            if [[ "$c" =~ ^($2)$ ]]; then echo "ok   $1: $c"; else echo "FAIL $1: $c (want $2)"; fail=1; fi
+          }
+          expect "public: marketing home forwarded"   "200"      quicktestspace.site 3000 /
+          expect "public: marketing page forwarded"   "200"      quicktestspace.site 3000 /features
+          expect "www: to the apex"                   "308"      www.quicktestspace.site 3000 /
+          expect "auth: sign-in page"                 "200"      auth.quicktestspace.site 3000 /
+          expect "auth: forgot-password page"         "200"      auth.quicktestspace.site 3000 /forgot-password
+          expect "dashboard: entry"                   "200|307"  dashboard.quicktestspace.site 3000 /
+          expect "overlay: entry"                     "200"      overlay.quicktestspace.site 3000 /
+          expect "admin: its own host"                "200"      admin.quicktestspace.site 3001 /
+          expect "admin: any other host"              "404"      quicktestspace.site 3001 /
+          case " $APPS " in *" agency "*) expect "partners: its own host" "200|307" partners.quicktestspace.site 3003 / ;; esac
+          if [ "$fail" -ne 0 ]; then tail -n 40 web.log admin.log || true; exit 1; fi
+
+      - name: Package with SHA-256 sums
+        run: |
+          set -euo pipefail
+          mtime="@$(git -C v2 log -1 --format=%ct)"
+          for part in $APPS site; do
+            tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="$mtime" -C rel -czf "out/hyperchat-$part-${V2_COMMIT:0:12}.tar.gz" "$part"
+          done
+          {
+            echo "v2_commit $V2_COMMIT"
+            echo "site_commit $SITE_COMMIT"
+            echo "node $(node --version)"
+            echo "arch $(uname -m)"
+            echo "api https://api.quicktestspace.site"
+          } > out/MANIFEST.txt
+          (cd out && sha256sum hyperchat-*.tar.gz MANIFEST.txt > SHA256SUMS)
+          cat out/SHA256SUMS
+
+      - name: Upload the release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-website-${{ inputs.v2_commit }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14

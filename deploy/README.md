@@ -46,9 +46,194 @@ Two host facts the repository does not show:
 The PAY-15 6b gate kit (`deploy/pay15-6b/`) is bound to the VPS's DEV cluster and is
 not used on the new host.
 
+## DEV website on Oracle
+
+**Status: files only.** Nothing here is installed, deployed or switched on; no DNS record points to it. Every install
+and DNS step below needs its own approval. The design and its review are kept with the
+coordination records.
+
+The complete DEV website (marketing pages, creator pages, sign-in, creator dashboard, admin, partner portal, OBS
+overlays) runs on DEV's own host beside the API. The marketing website stays its own repository and is served from
+its pinned build, unchanged.
+
+### Hosts
+
+| Host | Served by | DEV password |
+|---|---|---|
+| `quicktestspace.site` | web app (`hyperchat-web`, 127.0.0.1:3000), zone public; marketing paths forwarded to the marketing build | yes |
+| `www.quicktestspace.site` | nginx: 308 to the apex | no (redirect only) |
+| `auth.quicktestspace.site` | web app, zone auth | yes |
+| `dashboard.quicktestspace.site` | web app, zone dashboard | yes |
+| `overlay.quicktestspace.site` | web app, zone overlay (OBS browser sources) | **no** |
+| `admin.quicktestspace.site` | admin app (`hyperchat-admin`, 127.0.0.1:3001) | yes |
+| `partners.quicktestspace.site` | agency app (`hyperchat-agency`, 127.0.0.1:3003; PR 321) | yes |
+| `api.quicktestspace.site` | FastAPI, unchanged (`api.quicktestspace.site.conf`) | **no** |
+
+`app.quicktestspace.site` is in the web app's built-in host map but has no DNS record and no vhost; it is removed from
+the API's settings at activation. The marketing build is served by `hyperchat-site-internal.conf` on 127.0.0.1:8081
+(clean URLs, its 404 page, its four permanent redirects, immutable `/assets/`), and the web app forwards its fixed
+allow-list there (`MARKETING_ORIGIN=http://127.0.0.1:8081`, `apps/web/lib/marketing.ts`). Creator slugs never clash
+with those paths: every forwarded name is in the backend's `RESERVED_SLUGS`.
+
+### Files
+
+| File | What |
+|---|---|
+| `systemd/hyperchat-frontend.slice` | one budget for all three apps: MemoryHigh 1280M, MemoryMax 1536M, MemorySwapMax 256M, CPUQuota 100% (one of two CPUs), CPUWeight 20, TasksMax 512 |
+| `systemd/hyperchat-{web,admin,agency}.service` | Next.js standalone `server.js` on loopback (`HOSTNAME=localhost`), own user, the API unit's hardening (not MemoryDenyWriteExecute), OOMScoreAdjust 500, per-app MemoryMax, start limit 5 in 300 s, every backend path in InaccessiblePaths |
+| `{web,admin,agency}.env.example` | runtime names only; no database setting or backend secret (tested) |
+| `nginx/quicktestspace.site.conf`, `admin.…`, `partners.…` | the vhosts: one certificate `quicktestspace.site` for the seven names |
+| `nginx/hyperchat-site-internal.conf` | the marketing build on 127.0.0.1:8081 |
+| `nginx/conf.d/hyperchat-frontend.conf` | http-context page limit and no-query log format; goes to `/etc/nginx/conf.d/`, which loads before every site |
+| `nginx/snippets/hyperchat-frontend-*.conf` | shared TLS, headers, password, logs, limits and proxy settings |
+| `nginx/snippets/hyperchat-public-limit-zone.conf` | the API's public zone no longer counts the real local peer 127.0.0.1 |
+| `.github/workflows/dev-website-build.yml` | manual arm64 build of the artifacts |
+
+### Sessions, cookies, origins and CSRF
+
+- **The session cookie belongs to the API host only.** It is `__Host-hc_session` (no `Domain`, `Secure`, `HttpOnly`,
+  `Path=/`) on `api.quicktestspace.site`; no frontend host ever holds or reads it. Every authenticated call is a
+  browser request to the API with `credentials: "include"` and the `x-csrf-token` header. The agency portal has its
+  own cookie and CSRF token (PR 321).
+- **SameSite:** every frontend host and the API share the registrable domain `quicktestspace.site`, so they are
+  same-site and `HYPERCHAT_SESSION_COOKIE_SAMESITE=lax` works, as in production. DEV is `none` today, for frontends on
+  `localhost`; `lax` ends that (owner decision at activation).
+- **Origins per surface** (`docs/admin-auth-boundary.md`, "Origin tiers"); the CSRF Origin check uses the same lists:
+
+| API setting | Origins | Checked for |
+|---|---|---|
+| `HYPERCHAT_SESSION_ORIGINS` | `https://auth.quicktestspace.site`, `https://dashboard.quicktestspace.site` | credentialed CORS and the CSRF Origin check of every non-admin session request, login, invite acceptance |
+| `HYPERCHAT_DONOR_ORIGINS` | `https://quicktestspace.site`, `https://auth.quicktestspace.site` | Origin check of checkout, attempts, confirm, upload grants, signups (`/confirm-application` is on the auth host); CORS without credentials |
+| `HYPERCHAT_OVERLAY_ORIGINS` | `https://overlay.quicktestspace.site` | the OBS-token Origin gate; CORS without credentials |
+| `HYPERCHAT_ADMIN_ORIGINS` | `https://admin.quicktestspace.site` | the only credentialed origin on admin and MFA routes; admin sessions answer only there |
+| `HYPERCHAT_AGENCY_ORIGINS` | `https://partners.quicktestspace.site` | the partner portal's session and CSRF Origin check |
+| `HYPERCHAT_FRONTEND_URL`, `HYPERCHAT_PUBLIC_URL` | `https://quicktestspace.site` | links the API builds (Stripe returns, creator pages) |
+| `HYPERCHAT_AUTH_URL`, `HYPERCHAT_DASHBOARD_URL` | `https://auth.quicktestspace.site`, `https://dashboard.quicktestspace.site` | email links, the Didit return page |
+| `HYPERCHAT_ALLOWED_ORIGINS` | drop `https://app.quicktestspace.site` | the flat list, now covered by the tiers |
+
+  Also at activation: `HYPERCHAT_GOOGLE_REDIRECT_ORIGINS` (the auth host); the worker's
+  `HYPERCHAT_FRONTEND_REVALIDATE_URL=http://localhost:3000/api/revalidate` and `HYPERCHAT_FRONTEND_REVALIDATE_SECRET`
+  once the refresh route is deployed (`localhost`, not `127.0.0.1`: the route answers only on hosts the web app maps
+  as public); the step-up verifier's `HYPERCHAT_WEBAUTHN_ORIGINS=https://admin.quicktestspace.site` (RP id unchanged,
+  `quicktestspace.site`, so passkeys stay valid). R2 CORS (owner, Cloudflare): media `PUT` from the apex and the
+  dashboard host; invoices from the partner host.
+
+### What keeps working behind the DEV password
+
+The password (HTTP basic auth, one file typed by the owner) covers every frontend host except `overlay.` and `www.`
+(a redirect). nginx clears the `Authorization` header before proxying, so the password never reaches an app.
+- **Provider webhooks** (Razorpay, Stripe, Didit, Telegram, Discord) go to `api.`, which has no password.
+- **Google sign-in:** the callback is on `api.` (`HYPERCHAT_GOOGLE_REDIRECT_URI` unchanged), then the browser is sent
+  to the auth host, where it already holds the password.
+- **Razorpay and Stripe Checkout** run in the tester's browser; Stripe's return to `/{slug}` and Razorpay's in-page
+  result come back to the same browser.
+- **Didit's return page** (`dashboard./kyc/return`) opens in the same browser.
+- **Email links** (auth host): the tester's browser asks once. A mail scanner gets 401; tokens are redeemed only by a
+  click, never on page load, so nothing is used up.
+- **OBS browser sources** cannot send a password, so `overlay.` has none; every overlay page needs a valid OBS token
+  and the host is noindex.
+- **Let's Encrypt:** port 80 serves `/.well-known/acme-challenge/` with no password.
+- **Server-side rendering** reaches the API through local nginx (an `/etc/hosts` line maps `api.quicktestspace.site`
+  to `127.0.0.1`); the API's public limit does not count that real peer, and a header can never claim it
+  (`tests/e2e/nginx_ratelimit_check.sh`).
+
+### Headers and logs
+
+| Header | Set by |
+|---|---|
+| `Strict-Transport-Security`, `X-Content-Type-Options`, `X-Robots-Tag: noindex, nofollow` | nginx only (`hyperchat-frontend-server.conf`); the apps' copies are hidden |
+| `Content-Security-Policy` (per-request nonce), `X-Frame-Options`, `Referrer-Policy`, `Cache-Control` | the apps only |
+| `Cache-Control` on the marketing `/assets/` | the internal marketing server only |
+
+`robots.txt` answers `Disallow: /` on every frontend host. Access logs never carry a query string or referrer (email
+tokens, order ids); error logs only at `crit`. `/api/revalidate` answers 404 from outside.
+
+### Resources
+
+| | Measured (DEV host, read-only, 2026-12-08 22:42Z) | Estimate (not measured) |
+|---|---|---|
+| CPU | 2 cores, aarch64, load about 0.1 | the apps mostly idle; short rendering bursts, capped at one core |
+| Memory | 11.9 GB, 10.9 GB available; swap 4 GB unused | web 150-350 MB, admin and agency 100-200 MB each; hard cap 1.5 GB for all three |
+| Backend memory peaks | API 296 MiB (cap 1 GiB), worker 111 MiB, alert delivery 66 MiB, nginx 9 MiB, PostgreSQL 36 MiB (`shared_buffers` 128 MB) | unchanged by the website |
+| Disk | 96 GB, 87 GB free; `/opt` 1.5 GB | about 50-150 MB per release, three kept per app: under 1 GB |
+| Release size | admin standalone 23 MB, static 0.9 MB (local x86-64 build, 2026-12-09) | arm64 similar, to be read from the first workflow run |
+
+PostgreSQL keeps `OOMScoreAdjust=-900` and the backend 0; the apps run at +500, so the kernel ends one of them first.
+The slice caps them at one CPU and 1.5 GB together; no backend unit has a CPUWeight, so the slice's 20 yields to all
+of them. The host's disk scheduler is `none`, so `IOWeight` may have no effect and is not relied on. Releases are
+rebuildable and not backed up; the apps write only their `/var/cache/hyperchat-*` directory.
+
+### Build (no server involved)
+
+`.github/workflows/dev-website-build.yml`, started by hand with two full commit SHAs (this repository, the marketing
+website). It runs on `ubuntu-24.04-arm` because the standalone output carries native packages for the build machine
+(`sharp` is traced, checked on a local build), with Node from `frontend/.nvmrc`, the frozen lockfile, the DEV API
+built in, `MARKETING_ORIGIN=http://127.0.0.1:8081`, and the marketing site built with its own `npm ci` and
+`npm run build` (`VITE_SITE_URL=https://quicktestspace.site`, never indexable). It starts every app, checks a page per
+zone, and uploads one tarball per app plus `SHA256SUMS` and `MANIFEST.txt`. It has `contents: read` only and no
+secrets. The agency app is built once `apps/agency` is on main.
+
+### Install (server, each step approved; nothing below has been run)
+
+1. Node: the official `node-v<.nvmrc>-linux-arm64.tar.xz`, checked against the release's signed `SHASUMS256.txt`,
+   unpacked root-owned to `/opt/hyperchat-node/<version>`; `/opt/hyperchat-node/current` points at it.
+2. Users `hyperchat-web`, `hyperchat-admin`, `hyperchat-agency`: system users, no shell, own group only, not in
+   `www-data`, no `pg_ident` line.
+3. Copy the workflow's artifact to the host, check `sha256sum -c SHA256SUMS`, unpack each app to
+   `/opt/hyperchat-<app>/releases/<commit12>` (root-owned, `root:hyperchat-<app>` 0750 directories, no access for
+   other), the marketing build to `/opt/hyperchat-site/releases/<commit12>`. Point `current` at it.
+4. Env files from the examples: `/etc/hyperchat-<app>/<app>.env`, `root:hyperchat-<app>` 0640.
+5. Units and the slice into `/etc/systemd/system`; `systemctl daemon-reload`; start each app (not yet enabled) and
+   check it on its loopback port with a `Host:` header per zone.
+6. `/etc/hosts`: `127.0.0.1 api.quicktestspace.site`.
+7. The owner types the DEV password into `/etc/nginx/hyperchat-dev.htpasswd` (`root:www-data` 0640).
+8. DNS (owner) for the seven names; then one certificate with certbot's webroot (`/var/www/acme`), cert name
+   `quicktestspace.site`; renewal dry run.
+9. The site files into `sites-available` and `sites-enabled`, the snippets into `snippets/`, the http-context file
+   into `conf.d/`; `nginx -t`; reload. Run `bash deploy/check_isolation.sh dev`.
+10. The API settings above, in one approved window, after a backup of each env file; restart the API and worker.
+11. `systemctl enable` the three apps.
+
+### Switch and rollback
+
+- **New release:** unpack to a new `releases/<commit12>` (checked), point `current` at it, restart the app, verify.
+  Keep the last three releases.
+- **Rollback of a release:** point `current` at the previous release and restart (seconds).
+- **Rollback of the whole website:** disable and stop the three apps, remove the three vhosts and reload nginx, put
+  the backed-up API env files back and restart the API and worker. The API, PostgreSQL, the backups and the API vhost
+  are untouched by every step. The API's local exemption may stay (it only stops counting 127.0.0.1).
+
+### Verify
+
+- Each host answers as its zone; `www.` 308 to the apex; `robots.txt` disallows everywhere.
+- `ss -ltn` shows the apps on `127.0.0.1:3000`, `:3001`, `:3003` and the marketing server on `127.0.0.1:8081`, nothing
+  on another address.
+- Without the password: 401 on every host but `overlay.` and `api.`; ACME on port 80 served.
+- One copy each of HSTS, `X-Content-Type-Options` and `X-Robots-Tag` per response; one CSP from the app.
+- An unsigned webhook still gets the API's own refusal, not nginx's 401.
+- The API sees server-side reads from 127.0.0.1 and does not rate-limit them.
+- No `token=` or `order_id=` in `/var/log/nginx/access.log`.
+- `systemctl show hyperchat-frontend.slice -p MemoryCurrent -p CPUUsageNSec` within the caps.
+- `bash deploy/check_isolation.sh dev` passes, including the website section.
+- The next scheduled backup, off-site copy and monitor run still pass; the backend smoke suites still pass.
+
+### Open points
+
+- **ARM64 is not verified** until the workflow has run once; the local checks ran on Windows x86-64.
+- The apps bind `HOSTNAME=localhost`, not `127.0.0.1`: bound to `127.0.0.1`, the web app's proxy rewrites to a host
+  name its map does not know and the auth, dashboard and overlay zones answer 404 (checked locally 2026-12-09; with
+  `localhost` all three answer 200). On the DEV host `localhost` is 127.0.0.1 only; Verify checks it.
+- The apex and `www` of `quicktestspace.site` point to another server today; the owner confirms what is there before
+  any DNS change.
+- The public IP is ephemeral: if it is ever lost, every A record must change and certificate renewal fails meanwhile.
+- `BindPaths` over the release's `.next/cache` under `ProtectSystem=strict`, and the cache write path itself, are
+  checked on the first install.
+
 ## Contents
 ```
 systemd/hyperchat-api.service   API unit (runs as user hyperchat, hardened, never root)
+systemd/hyperchat-{web,admin,agency}.service, hyperchat-frontend.slice  DEV website apps and their
+                                shared budget ("DEV website on Oracle"; not installed)
 systemd/hyperchat[-prod]-api.socket  the API's only listener: /run/hyperchat[-prod]-api.sock, root:www-data 0660
                                 (security audit run-5, NV5-2: only nginx and root can connect; no TCP port)
 systemd/hyperchat-cleanup.{service,timer}  daily cleanup of expired auth/security rows (03:15 UTC)
