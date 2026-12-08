@@ -72,7 +72,7 @@ const creatorView = (over: object = {}) => ({
     {
       id: "g1",
       granted_at: "2026-12-01T00:00:00Z",
-      expires_at: "2026-12-20T00:00:00Z",
+      expires_at: "2099-12-20T00:00:00Z",
       granted_by: "op",
       reason: "legacy",
       revoked_at: null,
@@ -306,5 +306,54 @@ describe("KYC", () => {
     answers.enforcement = () => ({ ok: false, error: { kind: "network", error: "x" } });
     render(<Kyc ctx={draft} />);
     expect(await screen.findByText("Could not be loaded. Try again.")).toBeTruthy();
+  });
+});
+
+describe("KYC review fixes", () => {
+  it("offers to end grace only while a grant is unrevoked and not expired", async () => {
+    answers.creator = () =>
+      ok(
+        creatorView({
+          grace_grants: [
+            {
+              id: "g0",
+              granted_at: "2026-01-01T00:00:00Z",
+              expires_at: "2026-02-01T00:00:00Z",
+              granted_by: "op",
+              reason: "old",
+              revoked_at: null,
+              revoke_reason: null,
+            },
+          ],
+        }),
+      );
+    const view = await pickCreator();
+    expect(view.queryByRole("button", { name: "End grace…" })).toBeNull();
+  });
+
+  it("with both views open, starting a second change declines the first, and neither stays busy", async () => {
+    const creator = await pickCreator();
+    fireEvent.change(screen.getByLabelText("Email or username"), { target: { value: "ravi" } });
+    await act(async () => {
+      fireEvent.submit(screen.getByLabelText("Email or username").closest("form")!);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "ravi@example.invalid" }));
+    });
+    const account = within(await screen.findByRole("region", { name: "ravi@example.invalid" }));
+    await act(async () => {
+      fireEvent.submit(creator.getByRole("button", { name: "Restrict…" }).closest("form")!);
+    });
+    expect(screen.getByText(/stops taking new donations and cannot be activated/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(account.getByRole("button", { name: "Ask the provider again…" }));
+    });
+    expect(screen.queryByText(/stops taking new donations and cannot be activated/)).toBeNull(); // the first is declined
+    expect(screen.getByText("The change was not confirmed.")).toBeTruthy(); // and the creator view is told so
+    expect(creator.getByRole("button", { name: "Restrict…" }).matches(":disabled")).toBe(false); // not left busy
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Confirm and send" }));
+    });
+    expect(names().filter((n) => n === "restrict" || n === "refresh")).toEqual(["refresh"]);
   });
 });
