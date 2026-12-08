@@ -282,6 +282,7 @@ function ApplicationView({
           />
           <TextForm
             title="Reject"
+            max={500}
             label="Reason (the applicant may be told)"
             action="Reject"
             required
@@ -429,6 +430,7 @@ function TextForm({
   label,
   action,
   required,
+  max = 2000,
   busy,
   onSend,
 }: {
@@ -436,6 +438,8 @@ function TextForm({
   label: string;
   action: string;
   required?: boolean;
+  /** The API's own limit for this text (ApplicationReject.reason: 500; notes: 2000). */
+  max?: number;
   busy: boolean;
   onSend: (text: string) => Promise<boolean>;
 }) {
@@ -456,7 +460,7 @@ function TextForm({
         id={id}
         value={text}
         onChange={(e) => setText(e.target.value)}
-        maxLength={2000}
+        maxLength={max}
         rows={2}
         className="w-full rounded-md border border-border bg-background p-2 text-sm"
       />

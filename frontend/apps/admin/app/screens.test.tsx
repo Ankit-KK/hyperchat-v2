@@ -214,9 +214,13 @@ describe("applications", () => {
   it("with no clear answer reads again, says it may have gone through, and never resends", async () => {
     answers.reject = () => noAnswer;
     await openApplication();
-    fireEvent.change(screen.getByLabelText("Reason (the applicant may be told)"), {
-      target: { value: "Not a fit" },
-    });
+    const reason = screen.getByLabelText("Reason (the applicant may be told)") as HTMLTextAreaElement;
+    expect(reason.maxLength).toBe(500); // the API's ApplicationReject limit; notes keep 2000
+    const note = screen.getByLabelText(
+      "Note (admins only; never shown to the applicant)",
+    ) as HTMLTextAreaElement;
+    expect(note.maxLength).toBe(2000);
+    fireEvent.change(reason, { target: { value: "Not a fit" } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Reject" }));
     });
