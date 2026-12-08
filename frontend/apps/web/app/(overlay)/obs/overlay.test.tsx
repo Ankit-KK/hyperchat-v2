@@ -111,6 +111,13 @@ describe("the OBS token", () => {
     expect(window.location.href).not.toContain(TOKEN);
     expect(takeToken()).toBe(TOKEN); // a second effect run still has it, in memory
     forgetToken();
+    window.history.replaceState(null, "", `/alerts#token=${TOKEN}`);
+    vi.stubGlobal("obsstudio", { pluginVersion: "2.24.0" }); // inside OBS: a refresh reloads the current URL
+    expect(takeToken()).toBe(TOKEN);
+    expect(window.location.hash).toBe(`#token=${TOKEN}`); // kept, so a refresh still works
+    expect(sessionStorage.length + localStorage.length).toBe(0);
+    vi.unstubAllGlobals();
+    forgetToken();
     window.history.replaceState(null, "", `/alerts?token=${TOKEN}`);
     expect(takeToken()).toBeNull();
     forgetToken();

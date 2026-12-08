@@ -6,7 +6,9 @@ import type { LiveChannel } from "../../../lib/pusher";
 
 /**
  * The overlay host's API calls (phase 4). An OBS link carries its token in the URL #fragment, which the browser never
- * sends: it is read once, removed from the address bar, kept in memory only, and sent as x-obs-token. Never a query
+ * sends: it is read once, kept in memory only, and sent as x-obs-token. In a normal browser the fragment then leaves
+ * the address bar; inside OBS (window.obsstudio, set by obs-browser before page scripts run) it stays, because OBS
+ * reloads the page's current URL on a refresh and there is no address bar to hide it from. Never a query
  * string, a log or browser storage. Every call is `credentials: "omit"`: the API answers the overlay origin without
  * cookies (public CORS tier), and a session cookie next to a token is refused (two_credentials). The OBS answers are
  * untyped dicts in the OpenAPI document, so they are typed here from backend/app/obs/service.py.
@@ -36,11 +38,12 @@ export type Goal = Schemas["Goal"];
 const TOKEN = /^obs_[0-9a-f]{64}$|^[A-Za-z0-9_-]{16,200}$/; // backend/app/obs/static/player.js
 let taken: string | null | undefined; // read once per page load: a second effect run finds the fragment gone
 
-/** The token from #token=…, then the fragment leaves the address bar. null when missing or malformed. */
+/** The token from #token=…; outside OBS the fragment then leaves the address bar. null when missing or malformed. */
 export function takeToken(): string | null {
   if (taken !== undefined) return taken;
   const value = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
-  if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
+  const inObs = "obsstudio" in window; // OBS refreshes reload the current URL: the token must survive them
+  if (window.location.hash && !inObs) window.history.replaceState(null, "", window.location.pathname);
   taken = TOKEN.test(value) ? value : null;
   return taken;
 }
