@@ -184,7 +184,8 @@ describe("agency invoices", () => {
 
   it("sets a threshold in minor units, saying it only controls when an invoice may be submitted", async () => {
     render(<Invoices ctx={active} />);
-    fireEvent.change(await screen.findByLabelText("Agency"), { target: { value: "g1" } });
+    await screen.findByRole("option", { name: /Bright Talent/ }); // the agency list must have loaded first
+    fireEvent.change(screen.getByLabelText("Agency"), { target: { value: "g1" } });
     expect(await screen.findByText(/INR: available 7499.50 INR/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Minimum balance to invoice"), { target: { value: "5000.25" } });
     fireEvent.change(screen.getByLabelText("Reason (required)"), { target: { value: "policy" } });
@@ -204,7 +205,8 @@ describe("agency invoices", () => {
 
   it("says what a threshold does before it is sent", async () => {
     render(<Invoices ctx={draft} />);
-    fireEvent.change(await screen.findByLabelText("Agency"), { target: { value: "g1" } });
+    await screen.findByRole("option", { name: /Bright Talent/ }); // the agency list must have loaded first
+    fireEvent.change(screen.getByLabelText("Agency"), { target: { value: "g1" } });
     await screen.findByText(/INR: available/);
     fireEvent.change(screen.getByLabelText("Minimum balance to invoice"), { target: { value: "100" } });
     fireEvent.change(screen.getByLabelText("Reason (required)"), { target: { value: "policy" } });
