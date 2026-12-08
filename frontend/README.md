@@ -237,10 +237,11 @@ overlay, goal, accent colour) and the display name (`PUT .../name`, its own writ
 - Tiers (PAY-14): message length by amount (`message_char_tiers`) and voice message length by amount
   (`voice_tiers`), each its own save that sends only that list, whole. Up to 5 tiers of whole rupees 0-10,000, 50-500
   characters or 5-30 seconds, each tier higher in both than the one before (`dashboard/validation.py`, repeated here
-  as UX only). The text says what checkout does (`payments/rules.py`): no message tiers means no character limit, and
-  so does an amount below the lowest message tier; no voice tiers means HyperChat's standard lengths apply, and an
-  amount below the lowest voice tier gets the lowest tier's length. Stored entries in an older form are named, not
-  shown, and replaced when the list is saved.
+  as UX only). The text says what checkout does (`payments/rules.py`): with no message tiers, or below the lowest
+  one, a message can be up to the standard 500 characters (`MESSAGE_MAX`, to which every message is cut); no voice
+  tiers means HyperChat's standard lengths apply, and an amount below the lowest voice tier gets the lowest tier's
+  length. Stored entries in an older form are named, not shown, and replaced by the next save (Save is enabled for
+  that even with no edit).
 
 ### Creator dashboard: moderation (phase 3d-1)
 

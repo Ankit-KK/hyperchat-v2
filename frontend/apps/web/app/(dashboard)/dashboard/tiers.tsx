@@ -10,7 +10,7 @@ import { creatorApi, type CreatorRef, type Settings } from "./creator-api";
  * save: the PATCH carries only that list, and replaces it whole. The checks below repeat backend/app/dashboard/
  * validation.py (TIERS_MAX, CHAR_TIER_RANGE, VOICE_TIER_SECONDS, PRICING_MAX_INR, strictly increasing) as UX only;
  * the API is the authority and its refusal is shown as it words it. What an empty list or an amount below the lowest
- * tier means is payments/rules.py (message_char_limit, voice_max_seconds).
+ * tier means is payments/rules.py (message_char_limit, voice_max_seconds, and sanitize cutting every message to MESSAGE_MAX).
  */
 export type TierKind = "message_char_tiers" | "voice_tiers";
 const MAX_TIERS = 5;
@@ -21,8 +21,8 @@ export const TIER_SPEC = {
     size: "max_chars",
     unit: "characters",
     range: [50, 500],
-    empty: "No tiers: a message of any amount has no character limit.",
-    below: "A message below your lowest tier has no character limit.",
+    empty: "No tiers: a message of any amount can be up to HyperChat's standard 500 characters.",
+    below: "A message below your lowest tier can be up to HyperChat's standard 500 characters.",
   },
   voice_tiers: {
     title: "Voice message length by amount",
@@ -86,7 +86,9 @@ export function TierEditor({
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(null);
   const rows = draft ?? initial.rows;
-  const changed = draft !== null && JSON.stringify(draft) !== JSON.stringify(initial.rows);
+  // stored entries in an older form are replaced by any save, even of the same rows
+  const changed =
+    initial.skipped || (draft !== null && JSON.stringify(draft) !== JSON.stringify(initial.rows));
   const problem = tierProblem(kind, rows);
 
   const set = (next: Row[]) => {
@@ -121,7 +123,7 @@ export function TierEditor({
         From each amount (INR) up, a {kind === "voice_tiers" ? "voice message" : "message"} can be this many{" "}
         {spec.unit}. {rows.length ? spec.below : spec.empty}
       </p>
-      {initial.skipped && draft === null && (
+      {initial.skipped && (
         <Alert tone="info">
           Some saved tiers are in an older form and are not shown here. Saving this list replaces all of them.
         </Alert>
