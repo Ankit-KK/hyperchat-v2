@@ -23,8 +23,8 @@ const NAMES: Record<string, string> = {
 };
 const nameOf = (doc: LegalDocument) => NAMES[doc.document_key] ?? doc.document_key;
 const UNAVAILABLE =
-  "The legal documents are not available right now, so your dashboard cannot open yet. Your page, donations, " +
-  "overlays and earnings are not affected. Please try again later.";
+  "The legal documents are not available right now, so your dashboard cannot open yet. If your page is already " +
+  "live, its donations, overlays and earnings are not affected. Please try again later.";
 
 type Shown = LegalDocument & { version: string; sha256: string; public_path: string; effective_at: string };
 /** A document this screen can show and record: a current version, a known action and a page on the website. */
@@ -163,8 +163,8 @@ function LegalReview({
       </h2>
       <p className="text-sm">
         Before you use your dashboard, please review the documents below. Each person with access to a creator
-        page records their own review. Donations, overlays and earnings are not affected: your page keeps
-        taking donations and your alerts keep playing while you do this.
+        page records their own review. If your page is already live, it keeps taking donations, your alerts
+        keep playing and your earnings are not affected while you do this.
       </p>
       {note && <Alert>{note}</Alert>}
       {missing && <Alert tone="error">{UNAVAILABLE}</Alert>}

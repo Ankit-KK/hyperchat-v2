@@ -318,7 +318,7 @@ The screen in front of the creator dashboard for the legal-acceptance API of PR 
 - Mid-session, any creator call that answers `legal_acceptance_required` or `legal_registry_unavailable` (one choke
   point in `creator-api.ts`, CSV export included) brings the screen back. If the read then says complete, the screen
   shows "Try again" rather than reopening into the same refusal.
-- Sign-out, the password change and identity verification stay reachable; the text says donations, overlays and
+- Sign-out, the password change and identity verification stay reachable; the text says that, if the page is already live, donations, overlays and
   earnings are not affected. Each account records its own. The setup checklist shows the new `legal_accepted` row.
 - The Custom Soundboard's own terms are not part of this: still read only, with no accept button.
 
