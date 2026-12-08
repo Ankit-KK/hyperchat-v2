@@ -280,10 +280,13 @@ describe("Custom sounds (3d-2c)", () => {
     expect(screen.getByText(/Swaps: 4 of 15 used in the last 7 days/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Change Sound c" }));
     expect(within(row("Sound c")).getByText(/This place can be swapped again/)).toBeTruthy();
+    expect(within(row("Sound c")).getByText(/Sound c and its picture are removed for good/)).toBeTruthy(); // own
     expect(within(row("Sound c")).queryByRole("button", { name: "Swap in this sound" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Change Sound a" }));
     const a = within(row("Sound a"));
     expect(a.getByText(/It uses one swap/)).toBeTruthy();
+    expect(a.getByText(/Sound a is hidden, not deleted/)).toBeTruthy(); // HyperChat's sound
+    expect(a.queryByText(/removed for good/)).toBeNull();
     fireEvent.change(a.getByLabelText("Name"), { target: { value: "Boom" } });
     const audio = mp3();
     const image = png();
@@ -321,7 +324,7 @@ describe("Custom sounds (3d-2c)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Change Sound c" }));
     const c = within(row("Sound c"));
     fireEvent.click(c.getByRole("button", { name: "Delete…" }));
-    expect(c.getByText(/removed for good/)).toBeTruthy();
+    expect(c.getByText(/Sound c and its files are removed for good. This cannot be undone/)).toBeTruthy();
     expect(names()).not.toContain("deleteSound");
     await act(async () => {
       fireEvent.click(c.getByRole("button", { name: "Delete this sound" }));
