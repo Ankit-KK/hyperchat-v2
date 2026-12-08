@@ -326,6 +326,26 @@ screens yet beyond the signed-in shell; applications and invitations are the nex
 - **Config before DEV:** the admin host must be in the API's `HYPERCHAT_ADMIN_ORIGINS`, and the verifier's
   `HYPERCHAT_WEBAUTHN_ORIGINS` must name it (`docs/admin-stepup.md` "Admin host"): owner steps.
 
+### Applications and invitations (phase 5b)
+
+- **Applications** (`/admin/applications[/{id}]`): the review queue by status, then one application with its history
+  and invitation. Approve (`application.approve`, passkey), reject (a reason), reopen (`application.reopen`, passkey),
+  internal notes, and the account invitation (`application.invite`; sending again asks first, because the earlier
+  link stops working).
+- **Invitations** (`/admin/invites`, `POST /auth/invites`): open or all, revoke (asked first), and a new invitation.
+  An administrator invitation, or one linked to a creator, is approved with a passkey (`admin.invite`).
+- **Step-up:** each call names the action it expects, and the target when it knows it (`withStepUp`'s `expect`). If
+  the API names another, nothing is approved or sent. The approval step says in plain words what will happen and to
+  whom (`approval.tsx` `describe`), beside the exact values the passkey signs.
+- **Outcomes** (`lib/admin.ts` `outcomeOf`): `mfa_required` sends the administrator back to the passkey step, and a
+  lost session to sign-in. No change is shown as done before it is read back: every change re-reads the application
+  and the list. With no clear answer (no answer, a timeout, a server error) the screen reads again and says the change
+  may have gone through; it is never sent again by itself.
+- **Applicant data** stays in the page: the open application is component state, never a URL, a log or browser
+  storage. An invitation link (`accept_url`, only where `HYPERCHAT_AUTH_RETURN_INVITE_LINKS` is on, never in
+  production) is shown once, hidden until asked for, as the OBS links are.
+- The shared client gains a `query` option (URL-encoded), as the dashboard stack's client has it.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`

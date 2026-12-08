@@ -12,6 +12,7 @@ const WANT: StepUpAction = {
   target: "creator:c1",
   params: { expected_status: "pending" },
 };
+const EXPECT = { action: WANT.action, target: WANT.target };
 const PURPOSE: Record<string, string> = { "session.aal2": "session", "mfa.register": "register" };
 
 /** What the verifier would issue for `asked` (its canonical text and the challenge over it). */
@@ -116,7 +117,14 @@ describe("withStepUp", () => {
     };
     const approve = vi.fn(async () => true);
     const logs = vi.spyOn(console, "log");
-    const r = await withStepUp(send, approve, api, ADMIN, credentials as never);
+    const r = await withStepUp({
+      send,
+      expect: EXPECT,
+      approve: approve,
+      api,
+      admin: ADMIN,
+      credentials: credentials as never,
+    });
     expect(r).toEqual(ok({ result: "activated" }));
     expect(approve).toHaveBeenCalledWith(WANT);
     expect(calls[0]).toEqual({ path: "/api/v1/auth/mfa/assertion/options", body: WANT });
@@ -130,14 +138,28 @@ describe("withStepUp", () => {
 
   it("never retries more than once, even when the API asks again", async () => {
     const send = vi.fn(async () => stepUpRequired(WANT));
-    const r = await withStepUp(send, async () => true, api, ADMIN, credentials as never);
+    const r = await withStepUp({
+      send,
+      expect: EXPECT,
+      approve: async () => true,
+      api,
+      admin: ADMIN,
+      credentials: credentials as never,
+    });
     expect(send).toHaveBeenCalledTimes(2);
     expect(!r.ok && r.error.kind === "http" && r.error.reason).toBe("step_up_required");
   });
 
   it("sends nothing more when the administrator declines", async () => {
     const send = vi.fn(async () => stepUpRequired(WANT));
-    const r = await withStepUp(send, async () => false, api, ADMIN, credentials as never);
+    const r = await withStepUp({
+      send,
+      expect: EXPECT,
+      approve: async () => false,
+      api,
+      admin: ADMIN,
+      credentials: credentials as never,
+    });
     expect(send).toHaveBeenCalledTimes(1);
     expect(calls).toEqual([]);
     expect(!r.ok && r.error.kind === "http" && r.error.code).toBe("step_up_not_approved");
@@ -153,7 +175,14 @@ describe("withStepUp", () => {
     ]) {
       answers["/api/v1/auth/mfa/assertion/options"] = tamper;
       const send = vi.fn(async (grant: string | null) => (grant ? ok({}) : stepUpRequired(WANT)));
-      const r = await withStepUp(send, async () => true, api, ADMIN, credentials as never);
+      const r = await withStepUp({
+        send,
+        expect: EXPECT,
+        approve: async () => true,
+        api,
+        admin: ADMIN,
+        credentials: credentials as never,
+      });
       expect(send).toHaveBeenCalledTimes(1);
       expect(!r.ok && r.error.error).toMatch(/Passkey approval stopped/);
     }
@@ -164,7 +193,14 @@ describe("withStepUp", () => {
     answers["/api/v1/auth/mfa/assertion/verify"] = () =>
       ok({ grant_id: GRANT, action: WANT.action, target: WANT.target, params_hash: "0".repeat(64) });
     const send = vi.fn(async (grant: string | null) => (grant ? ok({}) : stepUpRequired(WANT)));
-    const r = await withStepUp(send, async () => true, api, ADMIN, credentials as never);
+    const r = await withStepUp({
+      send,
+      expect: EXPECT,
+      approve: async () => true,
+      api,
+      admin: ADMIN,
+      credentials: credentials as never,
+    });
     expect(send).toHaveBeenCalledTimes(1);
     expect(!r.ok && r.error.error).toMatch(/does not match/);
   });
@@ -186,16 +222,64 @@ describe("withStepUp", () => {
       { ok: false, error: { kind: "network", error: "x" } } as ApiResult<unknown>,
     ]) {
       const send = vi.fn(async () => answer);
-      expect(await withStepUp(send, async () => true, api, ADMIN, credentials as never)).toBe(answer);
+      expect(
+        await withStepUp({
+          send,
+          expect: EXPECT,
+          approve: async () => true,
+          api,
+          admin: ADMIN,
+          credentials: credentials as never,
+        }),
+      ).toBe(answer);
       expect(send).toHaveBeenCalledTimes(1);
     }
     expect(calls).toEqual([]);
   });
 
+  it("stops before the approval when the API names another action or target than the caller expects", async () => {
+    for (const expected of [
+      { action: "application.approve" },
+      { action: WANT.action, target: "creator:other" },
+    ]) {
+      const send = vi.fn(async () => stepUpRequired(WANT));
+      const approve = vi.fn(async () => true);
+      const r = await withStepUp({
+        send,
+        expect: expected,
+        approve,
+        api,
+        admin: ADMIN,
+        credentials: credentials as never,
+      });
+      expect(approve).not.toHaveBeenCalled();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(!r.ok && r.error.error).toMatch(/different action/);
+    }
+    expect(calls).toEqual([]);
+    const send = vi.fn(async (grant: string | null) => (grant ? ok({}) : stepUpRequired(WANT)));
+    const r = await withStepUp({
+      send,
+      expect: { action: WANT.action },
+      approve: async () => true,
+      api,
+      admin: ADMIN,
+      credentials: credentials as never,
+    });
+    expect(r.ok).toBe(true); // the action alone is enough when the caller does not know the target
+  });
+
   it("refuses a passkey for another site", async () => {
     vi.stubGlobal("location", { hostname: "evil.example" });
     const send = vi.fn(async () => stepUpRequired(WANT));
-    const r = await withStepUp(send, async () => true, api, ADMIN, credentials as never);
+    const r = await withStepUp({
+      send,
+      expect: EXPECT,
+      approve: async () => true,
+      api,
+      admin: ADMIN,
+      credentials: credentials as never,
+    });
     expect(!r.ok && r.error.error).toMatch(/another site/);
     expect(credentials.get).not.toHaveBeenCalled();
   });

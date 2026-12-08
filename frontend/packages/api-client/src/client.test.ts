@@ -132,6 +132,18 @@ describe("results", () => {
     });
   });
 
+  it("URL-encodes query values", async () => {
+    let seen = "";
+    server.use(
+      http.get(`${BASE}/api/v1/admin/applications`, ({ request }) => {
+        seen = new URL(request.url).search;
+        return HttpResponse.json({ applications: [], total: 0 });
+      }),
+    );
+    await client().get("/api/v1/admin/applications", { query: { status: "a b&c", limit: "50" } });
+    expect(seen).toBe("?status=a+b%26c&limit=50");
+  });
+
   it("maps the API's { error, code } body and the HTTP status", async () => {
     server.use(
       http.get(`${BASE}/api/v1/public/streamers/x`, () =>

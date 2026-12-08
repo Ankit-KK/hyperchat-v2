@@ -2,9 +2,11 @@
 
 import type { SignedIn } from "@hyperchat/api-client";
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { adminApi } from "../lib/api";
 import { registerPasskey, verifySession } from "../lib/stepup";
+import { Applications, type Ctx } from "./applications";
+import { Invites } from "./invites";
 
 /**
  * The admin host's first slice (phase 5): sign-in, sign-out, the session, passkeys and the session's assurance. Fails
@@ -98,14 +100,7 @@ export function AdminShell({ credentials }: { credentials?: CredentialsContainer
                 {state.status.mfa_required ? (
                   <Alert>Verify with your passkey to open the administration screens.</Alert>
                 ) : (
-                  <section aria-labelledby="admin-home" className="space-y-2">
-                    <h2 id="admin-home" className="text-lg font-semibold">
-                      Administration
-                    </h2>
-                    <p className="text-muted-foreground">
-                      Applications, invitations and the other screens arrive in the next slices.
-                    </p>
-                  </section>
+                  <AdminHome admin={state.user.id} credentials={credentials} recheck={load} />
                 )}
               </>
             )}
@@ -241,6 +236,55 @@ function Passkeys({
         </Button>
       </div>
       {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
+    </section>
+  );
+}
+
+/**
+ * The administration screens (phase 5b: applications and invitations). `recheck` reads the session and the passkey
+ * status again: a lost session lands on sign-in, mfa_required on the passkey step, both closing these screens.
+ */
+function AdminHome({
+  admin,
+  credentials,
+  recheck,
+}: {
+  admin: string;
+  credentials?: CredentialsContainer;
+  recheck: () => Promise<void> | void;
+}) {
+  const [tab, setTab] = useState<"applications" | "invites">("applications");
+  const ctx: Ctx = useMemo(
+    () => ({ admin, credentials, recheck: () => void recheck() }),
+    [admin, credentials, recheck],
+  );
+  return (
+    <section aria-labelledby="admin-home" className="space-y-4">
+      <h2 id="admin-home" className="sr-only">
+        Administration
+      </h2>
+      <nav aria-label="Administration sections">
+        <ul className="flex gap-2 border-b border-border">
+          {(
+            [
+              ["applications", "Applications"],
+              ["invites", "Invitations"],
+            ] as const
+          ).map(([key, label]) => (
+            <li key={key}>
+              <button
+                type="button"
+                aria-current={tab === key ? "page" : undefined}
+                onClick={() => setTab(key)}
+                className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === key ? "border-primary font-medium" : "border-transparent text-muted-foreground"}`}
+              >
+                {label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      {tab === "applications" ? <Applications ctx={ctx} /> : <Invites ctx={ctx} />}
     </section>
   );
 }
