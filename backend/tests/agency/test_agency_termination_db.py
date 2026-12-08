@@ -112,7 +112,13 @@ def test_closing_an_agency_ends_its_partnerships_invitations_and_portal_access_a
     login = new_browser(portal).post("/api/v1/agency/auth/login",
                                      json={"email": "atm-close" + DOMAIN, "password": "Correct-Horse-9"},
                                      headers=AGENCY)
-    assert login.status_code == 401  # and the owner cannot sign back in
+    # 0080 (OD-P5): a closure not for cause leaves the owner a restricted portal (balance and invoices only)
+    assert login.status_code == 200
+    restricted = new_browser(portal)
+    restricted.post("/api/v1/agency/auth/login", json={"email": "atm-close" + DOMAIN, "password": "Correct-Horse-9"},
+                    headers=AGENCY)
+    assert restricted.get("/api/v1/agency/me", headers=AGENCY).json()["agency"]["portal_access"] == "restricted"
+    assert restricted.get("/api/v1/agency/dashboard", headers=AGENCY).status_code == 403
     with fixture_db() as conn:
         assert conn.execute("SELECT state, termination_cause FROM public.agency_affiliations WHERE id = %s",
                             (aff,)).fetchone() == ("terminated", "agency_closed")
@@ -120,8 +126,8 @@ def test_closing_an_agency_ends_its_partnerships_invitations_and_portal_access_a
                             (open_inv,)).fetchone()[0] is True
         assert conn.execute("SELECT count(*) FROM public.agency_sessions s JOIN public.agency_accounts c "
                             "ON c.id = s.account_id WHERE c.agency_id = %s AND s.revoked_at IS NULL",
-                            (agency_id,)).fetchone()[0] == 0
-        event = conn.execute("SELECT action, cause, previous_status, note, affiliations_terminated, "
+                            (agency_id,)).fetchone()[0] == 2  # only the two restricted sign-ins after the closure
+        event =conn.execute("SELECT action, cause, previous_status, note, affiliations_terminated, "
                              "invitations_revoked, sessions_revoked FROM public.agency_status_events "
                              "WHERE agency_id = %s", (agency_id,)).fetchone()
         with pytest.raises(REFUSED):  # final: a closed agency is never reopened, even as the owner
@@ -248,7 +254,7 @@ def _race(portal, local: str, hold, after) -> tuple:  # noqa: F811
     result, done = {}, threading.Event()
     with db() as conn:
         conn.execute("BEGIN")
-        assert conn.execute("SELECT public.agency_close(%s, %s, 'admin_decision', 'race')",
+        assert conn.execute("SELECT public.agency_close(%s, %s, 'for_cause', 'race')",
                             (agency_id, actor)).fetchone()[0] == "closed"
         worker = threading.Thread(target=lambda: (result.update(value=after(ctx)), done.set()))
         worker.start()

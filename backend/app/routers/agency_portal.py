@@ -181,7 +181,9 @@ _AGENCY_SQL = """
            (SELECT CASE WHEN i.accepted_at IS NOT NULL THEN 'accepted' WHEN i.revoked_at IS NOT NULL THEN 'revoked'
                         WHEN i.expires_at <= now() THEN 'expired' ELSE 'pending' END
             FROM public.agency_owner_invites i WHERE i.agency_id = g.id ORDER BY i.created_at DESC, i.id LIMIT 1)
-           AS owner_invite
+           AS owner_invite,
+           EXISTS (SELECT 1 FROM public.agency_for_cause_holds h WHERE h.agency_id = g.id AND NOT EXISTS
+                   (SELECT 1 FROM public.agency_for_cause_decisions d WHERE d.hold_id = h.id)) AS for_cause_hold_open
     FROM public.agencies g
     JOIN public.agency_applications a ON a.agency_id = g.id
     LEFT JOIN public.agency_accounts acct ON acct.agency_id = g.id
@@ -283,14 +285,83 @@ _CLOSE_REFUSALS = {
 }
 
 
+class AgencySuspendIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cause: Literal["agency_request", "admin_decision", "for_cause"]
+    note: StrictStr = Field(min_length=1, max_length=500)
+
+
+class AgencyReinstateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: StrictStr = Field(min_length=1, max_length=500)
+
+
+_STATUS_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can change an agency's status"),
+    "bad_request": (400, "cause must be agency_request, admin_decision or for_cause"),
+    "reason_required": (400, "note is required (at most 500 characters)"),
+    "not_found": (404, "Agency not found"),
+    "not_active": (409, "Only an active agency can be suspended"),
+    "not_suspended": (409, "Only a suspended agency can be reinstated"),
+    "for_cause_hold": (409, "A for-cause hold is open: only the owner's recorded decision can lift it"),
+}
+
+
+async def _status_change(request: Request, grant, sql: str, params: tuple, done: str) -> None:
+    class _Refused(Exception):
+        pass
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            await consume(cur, grant)
+            await cur.execute(sql, params)
+            result = (await cur.fetchone())[0]
+            if result != done:
+                raise _Refused(result)
+    except _Refused as refused:
+        status, message = _STATUS_REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused)) from None
+
+
+@admin_agencies_router.post("/{agency_id}/suspend")
+async def suspend_agency(agency_id: str, body: AgencySuspendIn, request: Request,
+                         current: CurrentUser = Depends(require_admin),
+                         stepup: StepUp = Depends(step_up("agency.suspend"))) -> dict:
+    """Suspend an active agency (OD-P4; step-up agency.suspend on agency:{id} with {cause}). Its commission keeps being
+    recorded, on hold; it cannot submit invoices and none is approved. Cause for_cause also opens a for-cause hold
+    (OD-P5) that only the owner's recorded decision closes."""
+    agency_id = _agency_id(agency_id)
+    grant = stepup.bind(f"agency:{uid(agency_id)}", {"cause": body.cause})
+    await _status_change(request, grant, "SELECT public.agency_suspend(%s, %s, %s, %s)",
+                         (agency_id, current.user.id, body.cause, body.note), "suspended")
+    security_event("agency_suspended", level=20, user_id=current.user.id, agency_id=agency_id, reason=body.cause,
+                   client_ip=client_ip(request))
+    return {"agency": (await _agencies(request, "g.id = %s", (agency_id,)))[0]}
+
+
+@admin_agencies_router.post("/{agency_id}/reinstate")
+async def reinstate_agency(agency_id: str, body: AgencyReinstateIn, request: Request,
+                           current: CurrentUser = Depends(require_admin),
+                           stepup: StepUp = Depends(step_up("agency.reinstate"))) -> dict:
+    """Reinstate a suspended agency (step-up agency.reinstate on agency:{id}); refused while a for-cause hold is open.
+    Held commission is not released by this: the owner records the release (OD-P4)."""
+    agency_id = _agency_id(agency_id)
+    grant = stepup.bind(f"agency:{uid(agency_id)}", {})
+    await _status_change(request, grant, "SELECT public.agency_reinstate(%s, %s, %s)",
+                         (agency_id, current.user.id, body.note), "reinstated")
+    security_event("agency_reinstated", level=20, user_id=current.user.id, agency_id=agency_id,
+                   client_ip=client_ip(request))
+    return {"agency": (await _agencies(request, "g.id = %s", (agency_id,)))[0]}
+
+
 @admin_agencies_router.post("/{agency_id}/close")
 async def close_agency(agency_id: str, body: AgencyCloseIn, request: Request,
                        current: CurrentUser = Depends(require_admin),
                        stepup: StepUp = Depends(step_up("agency.close"))) -> dict:
     """End the partnership with an agency (step-up agency.close on agency:{id} with {cause}; final): it becomes
     closed, its open partnerships are terminated, its open invitations and owner invitations revoked and its portal
-    sessions revoked, in one transaction (audited with the cause). No commission, hold or invoice effect (OD-P4, OD-P5
-    open)."""
+    sessions revoked, in one transaction (audited with the cause). Commission earned before stays (OD-P5); a closure
+    not for cause leaves the owner a restricted portal (balance and invoice submission), a closure for cause locks the
+    portal and opens a for-cause hold (0080)."""
     agency_id = _agency_id(agency_id)
     grant = stepup.bind(f"agency:{uid(agency_id)}", {"cause": body.cause})
 

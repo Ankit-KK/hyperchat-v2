@@ -180,7 +180,7 @@ async def invoice_document_upload(body: DocumentIn, request: Request,
                                   principal: AgencyPrincipal = Depends(require_agency)) -> dict:
     """A presigned PUT into the private store's quarantine prefix, for one PDF of exactly `size` bytes."""
     store = _store(request)
-    if principal.agency_status != "active":
+    if principal.agency_status != "active" and principal.access != "restricted":  # OD-P5 restricted portal (0080)
         raise AuthError(409, "A suspended or closed agency cannot submit invoices", "agency_inactive")
     if not await agency_auth(request).limiter.hit_rate_limit(f"agency:{principal.agency_id}", *UPLOAD_LIMIT):
         raise AuthError(429, "Too many uploads today. Please try again tomorrow.", "rate_limited")

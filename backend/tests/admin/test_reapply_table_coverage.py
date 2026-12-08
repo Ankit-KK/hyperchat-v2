@@ -24,6 +24,7 @@ REMOVES = {
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/resolve"): "Agency affiliation refusals",
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/terminate"): "Agency partnership terminations",
     ("POST", "/api/v1/admin/agencies/{agency_id}/close"): "Agency closures",
+    ("POST", "/api/v1/admin/agencies/{agency_id}/suspend"): "Agency suspensions",  # 0080
     # 0074: a restore makes an invalidated invoice approved again and a raised threshold lower again
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "Agency invoice invalidations and threshold raises",
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "Agency invoice invalidations and threshold raises",
@@ -33,6 +34,7 @@ GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/creators/{streamer_id}/owner"): "assigns an owner to an unclaimed creator",
     ("POST", "/api/v1/admin/creators/{streamer_id}/activate"): "grants",
     ("POST", "/api/v1/admin/creators/{streamer_id}/reactivate"): "grants",
+    ("POST", "/api/v1/admin/agencies/{agency_id}/reinstate"): "grants (0080: refused while a for-cause hold is open)",
     ("POST", "/api/v1/admin/applications/{signup_id}/approve"): "creates a creator",
     ("POST", "/api/v1/admin/applications/{signup_id}/reject"): "an application holds no authority",
     ("POST", "/api/v1/admin/applications/{signup_id}/reopen"): "an application holds no authority",

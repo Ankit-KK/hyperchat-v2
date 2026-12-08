@@ -54,8 +54,9 @@ export interface paths {
          * Close Agency
          * @description End the partnership with an agency (step-up agency.close on agency:{id} with {cause}; final): it becomes
          *     closed, its open partnerships are terminated, its open invitations and owner invitations revoked and its portal
-         *     sessions revoked, in one transaction (audited with the cause). No commission, hold or invoice effect (OD-P4, OD-P5
-         *     open).
+         *     sessions revoked, in one transaction (audited with the cause). Commission earned before stays (OD-P5); a closure
+         *     not for cause leaves the owner a restricted portal (balance and invoice submission), a closure for cause locks the
+         *     portal and opens a for-cause hold (0080).
          */
         post: operations["close_agency_api_v1_admin_agencies__agency_id__close_post"];
         delete?: never;
@@ -117,6 +118,49 @@ export interface paths {
          *     application's contact address. Accepting it creates the agency owner account (agency portal only).
          */
         post: operations["invite_agency_owner_api_v1_admin_agencies__agency_id__owner_invite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agencies/{agency_id}/reinstate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reinstate Agency
+         * @description Reinstate a suspended agency (step-up agency.reinstate on agency:{id}); refused while a for-cause hold is open.
+         *     Held commission is not released by this: the owner records the release (OD-P4).
+         */
+        post: operations["reinstate_agency_api_v1_admin_agencies__agency_id__reinstate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agencies/{agency_id}/suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suspend Agency
+         * @description Suspend an active agency (OD-P4; step-up agency.suspend on agency:{id} with {cause}). Its commission keeps being
+         *     recorded, on hold; it cannot submit invoices and none is approved. Cause for_cause also opens a for-cause hold
+         *     (OD-P5) that only the owner's recorded decision closes.
+         */
+        post: operations["suspend_agency_api_v1_admin_agencies__agency_id__suspend_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3364,12 +3408,27 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** AgencyReinstateIn */
+        AgencyReinstateIn: {
+            /** Note */
+            note: string;
+        };
         /** AgencyResetIn */
         AgencyResetIn: {
             /** New Password */
             new_password: string;
             /** Token */
             token: string;
+        };
+        /** AgencySuspendIn */
+        AgencySuspendIn: {
+            /**
+             * Cause
+             * @enum {string}
+             */
+            cause: "agency_request" | "admin_decision" | "for_cause";
+            /** Note */
+            note: string;
         };
         /** AmountTier */
         AmountTier: {
@@ -4881,6 +4940,80 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reinstate_agency_api_v1_admin_agencies__agency_id__reinstate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyReinstateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suspend_agency_api_v1_admin_agencies__agency_id__suspend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencySuspendIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

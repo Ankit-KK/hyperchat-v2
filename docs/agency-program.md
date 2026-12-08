@@ -77,10 +77,35 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
   resolves nothing.
 - Database: no runtime role inserts an account (only `agency_owner_invite_accept`, EXECUTE `hyperchat_auth`); only
   `hyperchat_auth` can read a password hash or token hash; a session can only slide while live or be revoked once.
-- A closed agency's or inactive account's sessions stop resolving immediately.
+- An inactive account's sessions stop resolving immediately, and so do an agency's when its access becomes `none`.
+- Access (migration 0080) is one database rule, `agency_portal_access(agency)`, used by sign-in, the session insert,
+  every request and the password reset:
+  - `full`: an active or suspended agency.
+  - `restricted`: an agency closed not for cause (OD-P5). Only the balance and invoice routes answer (`GET /me`,
+    `GET /auth/session`, `POST /auth/logout`, `GET /invoices`, `POST /invoices/documents`, `POST /invoices`,
+    `GET /invoices/{id}/document`); every other agency route answers 403 `agency_restricted`, a new route included.
+  - `none`: an agency closed for cause (no sign-in, no reset link, no session).
 
-Not built yet: agency password reset (an admin can re-issue nothing once the owner exists), suspension and closure
-routes, a second agency user.
+### Suspension, reinstatement and holds (migration 0080; OD-P4, OD-P5)
+
+| Route | Step-up | What it does |
+|---|---|---|
+| `POST /api/v1/admin/agencies/{id}/suspend` `{cause, note}` | `agency.suspend` `{cause}` | active -> suspended. The portal stays; no invoice upload or submission, no approval. Commission keeps being recorded, on hold. Cause `for_cause` opens a for-cause hold |
+| `POST /api/v1/admin/agencies/{id}/reinstate` `{note}` | `agency.reinstate` `{}` | suspended -> active; refused (409) while a for-cause hold is open. Releases nothing by itself |
+
+- A closure with cause `for_cause` also opens a for-cause hold. While one is open: no invoice submission or approval
+  and no reinstatement.
+- Owner-only, append-only database records (no API, no runtime role; `recorded_by` and the time are the database's):
+  - `agency_for_cause_decisions`: `released` or `withheld`, with a note; closes the hold. `withheld` keeps every accrual
+    of the agency posted up to the decision out of every balance; nothing is deleted or cancelled.
+  - `agency_commission_hold_releases`: per agency, basis `reinstatement` (lifts `agency_suspended` holds),
+    `closure_not_for_cause` (lifts `agency_suspended` and `agency_closed` holds) or `for_cause_decision` (both, after a
+    `released` decision); covers accruals posted up to the release; refused while a hold is open. No release ever lifts
+    `affiliation_not_active`.
+- For the funds work: `agency_commission_countable(donation)`, `agency_funds_hold(agency)` and
+  `agency_portal_access(agency)`.
+
+Not built yet: a second agency user.
 
 ## Creator invitations, affiliations and existing-creator protection (G03; G04's email/account half)
 

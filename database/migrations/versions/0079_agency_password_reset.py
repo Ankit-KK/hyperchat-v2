@@ -48,21 +48,7 @@ def _load(name: str):
 RUNTIME = (*_load("0074_agency_invoicing.py").RUNTIME, "hyperchat_invoice_scan")  # 0077 added the scanner role
 EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
 
-
-def upgrade() -> None:
-    op.execute(f"""
-        CREATE TABLE public.{TABLE} (
-            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            account_id uuid NOT NULL REFERENCES public.agency_accounts(id) ON DELETE CASCADE,
-            token_hash text NOT NULL UNIQUE CHECK (token_hash ~ '^[0-9a-f]{{64}}$'),
-            created_at timestamptz NOT NULL DEFAULT now(),
-            expires_at timestamptz NOT NULL,
-            used_at timestamptz,
-            CHECK (expires_at > created_at AND expires_at <= created_at + interval '2 hours')
-        )
-    """)
-    op.execute(f"CREATE INDEX {TABLE}_open_idx ON public.{TABLE} (account_id) WHERE used_at IS NULL")
-    op.execute(f"""
+ISSUE_SQL = f"""
         CREATE FUNCTION {ISSUE.replace("(text, text, integer)", "")}(p_email text, p_token_hash text,
                                                                      p_ttl_minutes integer)
         RETURNS text LANGUAGE plpgsql {DEFINER} AS $$
@@ -82,8 +68,9 @@ def upgrade() -> None:
             VALUES (acct, p_token_hash, now() + make_interval(mins => p_ttl_minutes));
             RETURN 'issued';
         END $$
-    """)
-    op.execute(f"""
+    """
+
+REDEEM_SQL = f"""
         CREATE FUNCTION {REDEEM.replace("(text, text)", "")}(p_token_hash text, p_password_hash text)
         RETURNS TABLE (o_result text, o_account_id uuid, o_revoked integer) LANGUAGE plpgsql {DEFINER} AS $$
         DECLARE acct uuid; n integer;
@@ -114,7 +101,24 @@ def upgrade() -> None:
             GET DIAGNOSTICS n = ROW_COUNT;
             RETURN QUERY SELECT 'reset'::text, acct, n;
         END $$
+    """
+
+
+def upgrade() -> None:
+    op.execute(f"""
+        CREATE TABLE public.{TABLE} (
+            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+            account_id uuid NOT NULL REFERENCES public.agency_accounts(id) ON DELETE CASCADE,
+            token_hash text NOT NULL UNIQUE CHECK (token_hash ~ '^[0-9a-f]{{64}}$'),
+            created_at timestamptz NOT NULL DEFAULT now(),
+            expires_at timestamptz NOT NULL,
+            used_at timestamptz,
+            CHECK (expires_at > created_at AND expires_at <= created_at + interval '2 hours')
+        )
     """)
+    op.execute(f"CREATE INDEX {TABLE}_open_idx ON public.{TABLE} (account_id) WHERE used_at IS NULL")
+    op.execute(ISSUE_SQL)
+    op.execute(REDEEM_SQL)
 
     # 0007's default privileges gave app and worker full DML on the new table; take it back, as 0063 does
     op.execute(f"REVOKE ALL ON public.{TABLE} FROM {EVERYONE}")

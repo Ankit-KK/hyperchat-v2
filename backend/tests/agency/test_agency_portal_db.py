@@ -85,8 +85,8 @@ def owner(app, local: str):
 def test_invite_accept_sign_in_and_out(portal):
     b, headers, agency_id = owner(portal, "ag-portal")
     me = b.get("/api/v1/agency/me", headers=AGENCY)
-    assert me.status_code == 200 and me.json()["agency"] == {"id": agency_id, "name": "Northwind Talent",
-                                                               "status": "active"}
+    assert me.status_code == 200 and me.json()["agency"] == {"id": agency_id, "name": "Northwind Talent",  # 0080
+                                                               "status": "active", "portal_access": "full"}
     assert me.json()["account"]["email"] == "ag-portal" + DOMAIN
     assert b.post("/api/v1/agency/auth/logout", headers=headers).status_code == 200
     assert b.get("/api/v1/agency/me", headers=AGENCY).status_code == 401

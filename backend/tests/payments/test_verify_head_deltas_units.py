@@ -1510,3 +1510,21 @@ def test_the_agency_reset_head_moves_no_payment_expectation():
         FIXTURE_RESET["behaviour_heads"][RESET_HEAD]]
     assert snap == snapshot.canonical(after_fields(SIGNUPS_HEAD))
     assert found(at(RESET_HEAD), RESET_HEAD) == []
+
+
+HOLDS_HEAD = "0080"  # Partner Program suspension, reinstatement and holds
+FIXTURE_HOLDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{HOLDS_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_agency_holds_head_moves_no_payment_expectation():
+    """Head 0080: partner tables and functions only (the pinned commission poster untouched); its expectations are the
+    reset head's (0079) exactly."""
+    snap = snapshot.canonical(after_fields(HOLDS_HEAD))
+    assert list(FIXTURE_HOLDS["heads"]) == [HOLDS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_HOLDS["heads"][HOLDS_HEAD]
+    assert snap == FIXTURE_HOLDS["snapshots"][FIXTURE_HOLDS["heads"][HOLDS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, HOLDS_HEAD) == FIXTURE_HOLDS["behaviours"][
+        FIXTURE_HOLDS["behaviour_heads"][HOLDS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(RESET_HEAD))
+    assert found(at(HOLDS_HEAD), HOLDS_HEAD) == []

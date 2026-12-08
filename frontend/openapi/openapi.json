@@ -481,6 +481,22 @@
         "title": "AgencyLoginIn",
         "type": "object"
       },
+      "AgencyReinstateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "AgencyReinstateIn",
+        "type": "object"
+      },
       "AgencyResetIn": {
         "additionalProperties": false,
         "properties": {
@@ -500,6 +516,32 @@
           "new_password"
         ],
         "title": "AgencyResetIn",
+        "type": "object"
+      },
+      "AgencySuspendIn": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "enum": [
+              "agency_request",
+              "admin_decision",
+              "for_cause"
+            ],
+            "title": "Cause",
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cause",
+          "note"
+        ],
+        "title": "AgencySuspendIn",
         "type": "object"
       },
       "AmountTier": {
@@ -4947,7 +4989,7 @@
     },
     "/api/v1/admin/agencies/{agency_id}/close": {
       "post": {
-        "description": "End the partnership with an agency (step-up agency.close on agency:{id} with {cause}; final): it becomes\nclosed, its open partnerships are terminated, its open invitations and owner invitations revoked and its portal\nsessions revoked, in one transaction (audited with the cause). No commission, hold or invoice effect (OD-P4, OD-P5\nopen).",
+        "description": "End the partnership with an agency (step-up agency.close on agency:{id} with {cause}; final): it becomes\nclosed, its open partnerships are terminated, its open invitations and owner invitations revoked and its portal\nsessions revoked, in one transaction (audited with the cause). Commission earned before stays (OD-P5); a closure\nnot for cause leaves the owner a restricted portal (balance and invoice submission), a closure for cause locks the\nportal and opens a for-cause hold (0080).",
         "operationId": "close_agency_api_v1_admin_agencies__agency_id__close_post",
         "parameters": [
           {
@@ -5139,6 +5181,116 @@
           }
         },
         "summary": "Invite Agency Owner",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/reinstate": {
+      "post": {
+        "description": "Reinstate a suspended agency (step-up agency.reinstate on agency:{id}); refused while a for-cause hold is open.\nHeld commission is not released by this: the owner records the release (OD-P4).",
+        "operationId": "reinstate_agency_api_v1_admin_agencies__agency_id__reinstate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyReinstateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reinstate Agency Api V1 Admin Agencies  Agency Id  Reinstate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reinstate Agency",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/suspend": {
+      "post": {
+        "description": "Suspend an active agency (OD-P4; step-up agency.suspend on agency:{id} with {cause}). Its commission keeps being\nrecorded, on hold; it cannot submit invoices and none is approved. Cause for_cause also opens a for-cause hold\n(OD-P5) that only the owner's recorded decision closes.",
+        "operationId": "suspend_agency_api_v1_admin_agencies__agency_id__suspend_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencySuspendIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Suspend Agency Api V1 Admin Agencies  Agency Id  Suspend Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Suspend Agency",
         "tags": [
           "agency"
         ]
