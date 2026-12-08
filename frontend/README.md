@@ -337,6 +337,11 @@ screens yet beyond the signed-in shell; applications and invitations are the nex
 - **Step-up:** each call names the action it expects, and the target when it knows it (`withStepUp`'s `expect`). If
   the API names another, nothing is approved or sent. The approval step says in plain words what will happen and to
   whom (`approval.tsx` `describe`), beside the exact values the passkey signs.
+- **While enforcement is not `active`** the API never asks for a passkey, so approving or reopening an application and
+  inviting an administrator or a creator-linked account show the same plain-words confirmation, with the values about
+  to be sent and "no passkey is used yet", and only a confirmation sends them. Once it is `active`, the single
+  passkey approval shows the API's own values. The account invitation never needs one (Q3) and names its email.
+- **Failed reads** say "Could not be loaded. Try again." with a retry button; only a change can "have gone through".
 - **Outcomes** (`lib/admin.ts` `outcomeOf`): `mfa_required` sends the administrator back to the passkey step, and a
   lost session to sign-in. No change is shown as done before it is read back: every change re-reads the application
   and the list. With no clear answer (no answer, a timeout, a server error) the screen reads again and says the change

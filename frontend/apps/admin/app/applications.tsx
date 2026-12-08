@@ -3,17 +3,22 @@
 import type { ApiResult } from "@hyperchat/api-client";
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { admin, outcomeOf, type Application, type ApplicationDetail } from "../lib/admin";
-import { adminApi } from "../lib/api";
-import { withStepUp } from "../lib/stepup";
-import { SecretLink, useApproval } from "./approval";
+import {
+  admin,
+  outcomeOf,
+  readProblem,
+  type Application,
+  type ApplicationDetail,
+  type Ctx,
+} from "../lib/admin";
+import { SecretLink, useGuard } from "./approval";
 
 /**
  * Creator applications: the review queue and one application at a time. Nothing is shown as done until the API's
  * answer is read back: every change re-reads the application and the list. The selected application lives in this
  * view's state only, never in the page URL; nothing here is logged or kept in browser storage.
  */
-export type Ctx = { admin: string; credentials?: CredentialsContainer; recheck: () => void };
+export type { Ctx };
 type Note = { tone: "info" | "error"; text: ReactNode } | null;
 
 const STATUSES: [string, string][] = [
@@ -43,7 +48,7 @@ export function Applications({ ctx }: { ctx: Ctx }) {
       if (!live) return;
       const o = outcomeOf(r);
       if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
-      if (!r.ok) return setProblem(o.kind === "refused" || o.kind === "unsure" ? o.text : null);
+      if (!r.ok) return setProblem(readProblem(r));
       setProblem(null);
       setList(r.data);
     });
@@ -84,7 +89,7 @@ export function Applications({ ctx }: { ctx: Ctx }) {
           ))}
         </select>
       </div>
-      {problem && <Alert tone="error">{problem}</Alert>}
+      {problem && <Retry text={problem} onRetry={() => setAsked((n) => n + 1)} />}
       {list && list.applications.length === 0 && (
         <p className="text-muted-foreground">No applications here.</p>
       )}
@@ -153,7 +158,8 @@ function ApplicationView({
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState<string | null>(null);
   const [asked, setAsked] = useState(0);
-  const { approve, panel } = useApproval();
+  const [failed, setFailed] = useState<string | null>(null);
+  const { guard, panel, active } = useGuard(ctx);
 
   useEffect(() => {
     let live = true;
@@ -161,8 +167,8 @@ function ApplicationView({
       if (!live) return;
       const o = outcomeOf(r);
       if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
+      setFailed(readProblem(r));
       if (r.ok) setDetail(r.data);
-      else if (o.kind === "refused" || o.kind === "unsure") setNote({ tone: "error", text: o.text });
     });
     return () => {
       live = false;
@@ -191,15 +197,7 @@ function ApplicationView({
     setNote({ tone: "error", text: o.text });
     return false;
   }
-  const step = <T,>(action: string, send: (grant: string | null) => Promise<ApiResult<T>>) =>
-    withStepUp({
-      send,
-      expect: { action, target: `application:${id}` },
-      approve,
-      api: adminApi,
-      admin: ctx.admin,
-      credentials: ctx.credentials,
-    }) as Promise<ApiResult<T>>;
+  const target = `application:${id}`;
 
   if (!detail)
     return (
@@ -207,7 +205,9 @@ function ApplicationView({
         <Button size="sm" variant="secondary" onClick={onBack}>
           Back to the list
         </Button>
-        {note ? (
+        {failed ? (
+          <Retry text={failed} onRetry={() => setAsked((n) => n + 1)} />
+        ) : note ? (
           <Alert tone={note.tone}>{note.text}</Alert>
         ) : (
           <p className="text-muted-foreground">Loading…</p>
@@ -259,16 +259,23 @@ function ApplicationView({
         )}
       </dl>
       {panel}
+      {failed && <Retry text={failed} onRetry={() => setAsked((n) => n + 1)} />}
       <div aria-live="polite">{note && <Alert tone={note.tone}>{note.text}</Alert>}</div>
       {link && <SecretLink url={link} onDone={() => setLink(null)} />}
       {reviewable && (
         <>
           <ApproveForm
             application={a}
+            active={active}
             busy={busy}
             onSend={(body) =>
               run(
-                () => step("application.approve", (g) => admin.approve(id, body, g)),
+                () =>
+                  guard(
+                    { action: "application.approve", target },
+                    { ...body, razorpay_account: "primary", email: a.email.trim().toLowerCase() },
+                    (g) => admin.approve(id, body, g),
+                  ),
                 "Approved. The creator was created, not live yet.",
               )
             }
@@ -290,17 +297,22 @@ function ApplicationView({
           action="Reopen for review"
           busy={busy}
           onSend={(text) =>
-            run(() => step("application.reopen", (g) => admin.reopen(id, text || null, g)), "Reopened.")
+            run(
+              () =>
+                guard({ action: "application.reopen", target }, {}, (g) => admin.reopen(id, text || null, g)),
+              "Reopened.",
+            )
           }
         />
       )}
       {a.review_status === "approved" && !detail.invite?.accepted_at && (
         <InviteButton
+          email={a.email}
           again={!!detail.invite && !detail.invite.revoked_at}
           busy={busy}
           onSend={() =>
             run(
-              () => step("application.invite", (g) => admin.invite(id, g)),
+              () => admin.invite(id, null), // Q3: never a passkey, in any state
               "Invitation sent to the applicant.",
               (data) => data.accept_url && setLink(data.accept_url),
             )
@@ -339,10 +351,12 @@ function ApplicationView({
 
 function ApproveForm({
   application,
+  active,
   busy,
   onSend,
 }: {
   application: Application;
+  active: boolean;
   busy: boolean;
   onSend: (body: {
     slug: string;
@@ -374,7 +388,10 @@ function ApproveForm({
         Approve
       </h3>
       <p className="text-sm text-muted-foreground">
-        Creates the creator, not live until it is activated. Your passkey approves the exact values first.
+        Creates the creator, not live until it is activated.{" "}
+        {active
+          ? "Your passkey approves the exact values first."
+          : "You confirm the exact values first (passkey approval is not switched on yet)."}
       </p>
       <Field id={ids.slug} name="slug" label="Page address (slug)" required />
       <Field id={ids.name} name="name" label="Creator name" defaultValue={application.name} required />
@@ -451,10 +468,12 @@ function TextForm({
 }
 
 function InviteButton({
+  email,
   again,
   busy,
   onSend,
 }: {
+  email: string;
   again: boolean;
   busy: boolean;
   onSend: () => Promise<boolean>;
@@ -468,7 +487,9 @@ function InviteButton({
     );
   return (
     <div className="space-y-2">
-      {again && <p className="text-sm">Sending it again stops the earlier invitation link from working.</p>}
+      {again && (
+        <p className="text-sm">Sending it again to {email} stops the earlier invitation link from working.</p>
+      )}
       <div className="flex gap-2">
         <Button
           disabled={busy}
@@ -477,7 +498,7 @@ function InviteButton({
             void onSend();
           }}
         >
-          {again ? "Send it again" : "Send the account invitation"}
+          {again ? `Send it again to ${email}` : `Send the account invitation to ${email}`}
         </Button>
         {again && (
           <Button variant="secondary" disabled={busy} onClick={() => setConfirming(false)}>
@@ -485,6 +506,18 @@ function InviteButton({
           </Button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** A failed read: what went wrong, and a retry the administrator presses (nothing is retried by itself). */
+export function Retry({ text, onRetry }: { text: string; onRetry: () => void }) {
+  return (
+    <div className="space-y-2">
+      <Alert tone="error">{text}</Alert>
+      <Button size="sm" variant="secondary" onClick={onRetry}>
+        Try again
+      </Button>
     </div>
   );
 }
