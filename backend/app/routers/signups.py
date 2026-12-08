@@ -101,11 +101,11 @@ async def send_confirmation(request: Request, repo: SignupRepository, signup_id:
             security_event("signup_confirmation_not_sent", reason="address_rate_limited", client_ip=ip)
             return
         token = new_hex_token(32)
-        to = await repo.create_confirm_token(signup_id, sha256_hex(token), CONFIRM_TTL_MINUTES)
-        if to is None:
+        created = await repo.create_confirm_token(signup_id, sha256_hex(token), CONFIRM_TTL_MINUTES)
+        if created is None:
             return  # confirmed or purged meanwhile
+        to, agency = created  # 0078: only a link whose email named the agency accepts it
         url = f"{request.app.state.settings.auth_link_url}/confirm-application?token={token}"
-        agency = await repo.context_agency(signup_id)  # 0078: confirming accepts the agency link, so it is named
         await auth.sender.send(render("confirm-application-agency", to, url, AgencyName=agency) if agency
                                else render("confirm-application", to, url))
         security_event("signup_confirmation_sent", level=20, signup_id=signup_id, client_ip=ip)
