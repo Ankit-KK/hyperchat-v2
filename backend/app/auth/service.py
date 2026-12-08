@@ -57,6 +57,7 @@ EMAIL_TOKEN_TTL_MINUTES = 60
 VERIFY_IP_LIMIT = ("auth:verify-email", 10, 3600)  # resend / sign-in-triggered sends per client address per hour
 VERIFY_ACCOUNT_LIMIT = ("auth:verify-email", 3, 3600)  # per account (the #200 email fold) per hour
 VERIFY_CONFIRM_LIMIT = ("auth:verify-confirm", 20, 3600)  # link redemptions per client address per hour
+ADMIN_SITE_ONLY = "Administrators sign in on the admin site."
 CHECK_EMAIL = "Check your email: we sent you a link to confirm your address. Open it, then sign in again."
 BAD_VERIFY_LINK = "This confirmation link is invalid or has expired. Sign in again to get a new one."
 RESET_EMAIL_DEADLINE_SECONDS = 15.0
@@ -172,8 +173,8 @@ class AuthService:
         return session, user
 
     # ── login ──────────────────────────────────────────────────────────────
-    async def login(self, email: str, password: str, ip: str | None, user_agent: str | None
-                    ) -> tuple[User, IssuedSession]:
+    async def login(self, email: str, password: str, ip: str | None, user_agent: str | None,
+                    origin: str | None = None) -> tuple[User, IssuedSession]:
         email = (email or "").strip()
         account = f"acct:{sha256_hex(email_throttle_key(email))}"
         keys = {"ip": f"ip:{ip}", "account_ip": f"{account}:ip:{ip}", "account": account}
@@ -197,6 +198,11 @@ class AuthService:
             security_event("login_rejected", reason="bad_credentials" if user else "unknown_account",
                            user_id=user.id if user else None, client_ip=ip)
             raise AuthError(401, GENERIC_LOGIN_ERROR, "bad_credentials")
+        if user.role == "admin" and self.settings.admin_tier_enforced and origin not in self.settings.admin_tier:
+            # B9: an admin session issued on the auth or dashboard host would be hidden there (treated as signed out)
+            # and that page could not end it either, so none is created. Only after the right password.
+            security_event("login_rejected", reason="admin_off_admin_origin", user_id=user.id, client_ip=ip)
+            raise AuthError(403, ADMIN_SITE_ONLY, "admin_off_admin_origin")
         if user.legacy and user.email_verified_at is None and user.role != "admin":
             # 0051, owner "Verify on first sign-in": an imported account proves its address before its first session.
             # Only after the right password, so it tells nothing to someone who does not have it.

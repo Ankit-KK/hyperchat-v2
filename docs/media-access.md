@@ -11,6 +11,7 @@ setting is a fixed prefix and need not resolve. **Do not change it** on an envir
 | What | Where | Permission | Lifetime |
 |---|---|---|---|
 | Alert audio and donor image | `POST /api/v1/obs/audio/claim`, `GET /obs/audio/next` | OBS token | 120 s |
+| The alert overlay's donor picture | `POST /api/v1/obs/donations/{id}/picture` | OBS token; that creator's paid, approved donation claimed for playback in the last 5 minutes, own upload only | 120 s |
 | One sound, anonymous | `POST /api/v1/public/streamers/{slug}/sounds/play` `{sound_url}` | **exactly what checkout sells** (`soundboard/library.buyable_sounds`, used by both); trusted Origin (keeps other sites out, authenticates nobody) | 120 s |
 | One own sound | `POST /api/v1/dashboard/streamers/{s}/soundboard/play` | owner, linked account or admin (CSRF) | 120 s |
 | One donation's media | `POST /api/v1/dashboard/streamers/{s}/donations/{id}/media` | same; that creator's paid donation | 120 s |
@@ -99,4 +100,5 @@ cannot show protected media and is not a rollback target once the bucket is clos
 * No frontend code plays audio. When it does, add `media-src https://<account id>.r2.cloudflarestorage.com` to
   `apps/web/lib/headers.ts` (and the admin policy if it plays media). The admin app's `img-src 'self' data:` shows no
   remote pictures, as before.
-* A future alerts overlay cannot show a donor image from `audio-now-playing` (identifiers only). Decide when it is built.
+* The alerts overlay shows a donor image by asking `POST /api/v1/obs/donations/{id}/picture` for the donation that
+  `audio-now-playing` names: the event keeps carrying identifiers only, and each request signs one item.

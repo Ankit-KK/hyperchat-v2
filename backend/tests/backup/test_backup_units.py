@@ -10,6 +10,9 @@ from tests.backup.helpers import REPO
 BACKUP = REPO / "deploy/backup"
 
 
+DROPIN_DIR = "hyperchat-dev-pgbackup.service.d"
+
+
 def unit(name: str) -> dict[str, str]:
     out, section = {}, None
     for line in (BACKUP / name).read_text().splitlines():
@@ -27,7 +30,8 @@ def test_each_environment_has_its_own_backup_unit_and_time():
     assert prod["[Service]Environment"] == "HYPERCHAT_BACKUP_ENV=prod"
     assert dev["[Service]Environment"] == "HYPERCHAT_BACKUP_ENV=dev"
     assert prod["[Unit]Requires"] == "postgresql@17-hyperchat.service"
-    assert dev["[Unit]Requires"] == "postgresql@15-restoretest.service"
+    assert "[Unit]Requires" not in dev and "[Unit]After" not in dev  # in the cluster drop-in (below)
+    assert dev["[Unit]AssertPathExistsGlob"] == f"/etc/systemd/system/{DROPIN_DIR}/cluster-*.conf"
     assert prod["[Service]ExecStart"] == dev["[Service]ExecStart"] == "/usr/local/sbin/hyperchat-pgbackup"
     times = {unit(t)["[Timer]OnCalendar"] for t in ("hyperchat-pgbackup.timer", "hyperchat-dev-pgbackup.timer")}
     assert times == {"*-*-* 02:30:00 UTC", "*-*-* 02:00:00 UTC"}  # production's time unchanged; no overlap
@@ -74,7 +78,35 @@ def test_offsite_timers_run_after_their_backups():
 
 
 def test_backup_files_hold_no_credentials_or_endpoints():
-    for path in BACKUP.iterdir():
+    for path in (p for p in BACKUP.rglob("*") if p.is_file()):
         text = path.read_text()
         assert not re.search(r"(?m)^HYPERCHAT_OFFSITE_(ACCESS_KEY_ID|SECRET_ACCESS_KEY|ENDPOINT|BUCKET)=\S", text), path
         assert "r2.cloudflarestorage.com/" not in text and "AKIA" not in text, path
+
+
+# ── DEV's cluster drop-ins (Oracle / PostgreSQL 17 relocation) ───────────────────────────────────────────────────────
+
+def test_dev_backup_cluster_dependency_lives_in_exactly_one_of_two_drop_ins():
+    drop_ins = sorted(p.name for p in (BACKUP / DROPIN_DIR).iterdir())
+    assert drop_ins == ["cluster-15-restoretest.conf", "cluster-17-hyperchat_dev.conf"]
+    old = unit(f"{DROPIN_DIR}/cluster-15-restoretest.conf")  # the shared VPS: exactly the two lines the unit had
+    assert old == {"[Unit]After": "postgresql@15-restoretest.service",
+                   "[Unit]Requires": "postgresql@15-restoretest.service"}
+    new = unit(f"{DROPIN_DIR}/cluster-17-hyperchat_dev.conf")  # DEV's own host: its cluster and the script's setting
+    assert new == {"[Unit]After": "postgresql@17-hyperchat_dev.service",
+                   "[Unit]Requires": "postgresql@17-hyperchat_dev.service",
+                   "[Service]Environment": "HYPERCHAT_BACKUP_CLUSTER=17/hyperchat_dev"}
+    script = (BACKUP / "hyperchat-pgbackup.sh").read_text()  # the drop-in's cluster is one the dev guard accepts
+    assert '"$CLUSTER" == 15/restoretest || "$CLUSTER" == 17/hyperchat_dev' in script
+
+
+def test_the_dev_backup_unit_and_its_cluster_drop_in_are_installed_together():
+    """Without its drop-in the reinstalled unit would silently lose its cluster dependency: the unit asserts that a
+    cluster drop-in exists, and the documented install step installs the unit and one drop-in in the same command."""
+    assert unit("hyperchat-dev-pgbackup.service")["[Unit]AssertPathExistsGlob"].endswith(f"{DROPIN_DIR}/cluster-*.conf")
+    doc = (REPO / "docs/backup-recovery.md").read_text()
+    steps = [line for line in doc.splitlines()
+             if "install " in line and ("hyperchat-dev-pgbackup." in line or "{,dev-}pgbackup" in line)]
+    assert steps, "no install step for the DEV backup unit"
+    for line in steps:
+        assert f"{DROPIN_DIR}/cluster-" in line, line  # unit and drop-in in one step, never the unit alone

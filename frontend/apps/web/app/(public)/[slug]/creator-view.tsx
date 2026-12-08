@@ -1,5 +1,5 @@
-import { Button } from "@hyperchat/ui";
 import { accentColor, formatAmount, imageSrc, type Creator, type Goal, type Pricing } from "./creator";
+import { DonatePanel } from "./donate-panel";
 
 type Props = { creator: Creator; pricing: Pricing | null; goal: Goal | null };
 
@@ -56,15 +56,8 @@ export function CreatorView({ creator, pricing, goal }: Props) {
           <h2 id="send-heading" className="text-2xl">
             Interact with {creator.name}
           </h2>
-          <p className="mt-2 text-muted-foreground">
-            Send a message, a voice note or a sound that plays live on stream.
-          </p>
-          <Button size="lg" className="mt-5 w-full sm:w-auto" disabled aria-describedby="send-soon">
-            Send an interaction
-          </Button>
-          <p id="send-soon" className="mt-2 text-sm text-muted-foreground">
-            Coming soon: sending interactions from this page is not open yet.
-          </p>
+          <p className="mt-2 text-muted-foreground">Send a message that appears live on stream.</p>
+          <DonatePanel creator={creator} pricing={pricing} accent={accent} />
         </section>
 
         <div className="flex flex-col gap-6">
