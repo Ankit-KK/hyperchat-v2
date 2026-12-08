@@ -91,6 +91,7 @@ export function Users({ ctx }: { ctx: Ctx }) {
         Accounts
       </h2>
       <form
+        method="post"
         className="flex flex-wrap items-end gap-2"
         onSubmit={(e) => {
           e.preventDefault();
@@ -326,6 +327,7 @@ function UserPanel({
         <>
           {u.role !== "admin" && (
             <form
+              method="post"
               className="flex flex-wrap items-end gap-2"
               onSubmit={(e: FormEvent) => {
                 e.preventDefault();
@@ -359,6 +361,7 @@ function UserPanel({
             {u.is_active ? "Deactivate…" : "Reactivate…"}
           </Button>
           <form
+            method="post"
             className="flex flex-wrap items-end gap-2"
             onSubmit={async (e: FormEvent) => {
               e.preventDefault();
@@ -390,6 +393,7 @@ function UserPanel({
             )}
           </form>
           <form
+            method="post"
             className="flex flex-wrap items-end gap-2"
             onSubmit={async (e: FormEvent) => {
               e.preventDefault();
