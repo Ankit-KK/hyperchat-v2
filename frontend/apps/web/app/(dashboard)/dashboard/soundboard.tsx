@@ -2,8 +2,8 @@
 
 import { Alert, Button, Input } from "@hyperchat/ui";
 import type { ApiResult } from "@hyperchat/api-client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { failure, type Outcome } from "../../../components/forms";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { FILE_INPUT, failure, type Outcome } from "../../../components/forms";
 import {
   creatorApi,
   type Board,
@@ -11,10 +11,37 @@ import {
   type CreatorRef,
   type Slot,
   type SoundboardTerms,
+  type SoundFiles,
+  type SoundKind,
 } from "./creator-api";
+import { when } from "./interactions";
 
 const ORDER_MAX = 45; // backend/app/soundboard/rules.py ORDER_MAX and VISIBLE_MAX
 const NAME_MAX = 60; // rules.NAME_MAX
+/** The API's file rules (backend/app/soundboard/rules.py): checked here first, and again there on the bytes. */
+const FILE_RULES: Record<SoundKind, { types: string[]; maxBytes: number; label: string; hint: string }> = {
+  audio: {
+    types: ["audio/mpeg", "audio/mp3"],
+    maxBytes: 1_500_000,
+    label: "Sound",
+    hint: "MP3, at most 7 seconds and 1.5 MB.",
+  },
+  image: {
+    types: ["image/gif", "image/png", "image/jpeg", "image/webp"],
+    maxBytes: 3_000_000,
+    label: "Picture",
+    hint: "GIF, PNG, JPEG or WebP, up to 3 MB.",
+  },
+};
+
+export function soundFileProblem(kind: SoundKind, file: File | null): string | null {
+  const rule = FILE_RULES[kind];
+  if (!file) return `Choose a ${rule.label.toLowerCase()}.`;
+  if (!rule.types.includes(file.type) || file.size === 0 || file.size > rule.maxBytes)
+    return `${rule.label}: ${rule.hint}`;
+  return null;
+}
+
 const GATE_CODES = new Set(["soundboard_disabled", "soundboard_terms_required"]); // service._enabled
 
 /** Why the board cannot be used, as plain text. There is no accept control here (owner decision, 3d-2b). */
@@ -31,7 +58,10 @@ const codeOf = (r: ApiResult<unknown>) => (!r.ok && r.error.kind === "http" ? r.
  * sounds are private objects: the board answers signed picture URLs, and a sound is played through POST /play on
  * each click; neither is stored. When the API closes the gate (not enabled, terms not accepted or revoked), the whole
  * section says so, with nothing to accept.
- * Custom sound uploads, swaps, replacements and deletion come in 3d-2c.
+ * Custom sounds (3d-2c): a new sound, a swap into a swappable place, a new sound file or picture, and deletion. Files
+ * go straight to storage with the API's one-use PUT URL and are then confirmed by the API, which checks the bytes.
+ * Replacing, swapping and deleting say what they do before the button that does it. The swap budget and cooldowns
+ * are the API's, shown as answered.
  */
 export function SoundboardView({ creator }: { creator: CreatorRef }) {
   const [terms, setTerms] = useState<SoundboardTerms | null>(null);
@@ -86,6 +116,12 @@ export function SoundboardView({ creator }: { creator: CreatorRef }) {
   }
   const change = (changes: BoardChanges) => write(() => creatorApi.changeBoard(creator.id, changes));
   const rename = (slot: Slot, name: string) => change({ update: [{ id: slot.id, display_name: name }] });
+  const tools: Tools = {
+    replace: (slot, kind, file) => write(() => creatorApi.replaceSoundFile(creator.id, slot.id, kind, file)),
+    swap: (slot, files) => write(() => creatorApi.swapSound(creator.id, slot.swappable_index!, files)),
+    remove: (slot) => write(() => creatorApi.deleteSound(creator.id, slot.id)),
+    swapBlock: () => null,
+  };
 
   if (closed) {
     return (
@@ -108,6 +144,13 @@ export function SoundboardView({ creator }: { creator: CreatorRef }) {
     );
   }
 
+  const { budget } = board;
+  const spent = budget.swaps_used >= budget.swaps_limit;
+  tools.swapBlock = (slot) => {
+    if (spent) return "No swaps left for now.";
+    const until = budget.slot_cooldowns[String(slot.swappable_index)];
+    return until ? `This place can be swapped again ${when(until)}.` : null;
+  };
   const used = new Set(board.active.map((s) => s.order_index));
   const freeOrder = Array.from({ length: ORDER_MAX + 1 }, (_, i) => i).find((i) => !used.has(i));
 
@@ -141,6 +184,11 @@ export function SoundboardView({ creator }: { creator: CreatorRef }) {
           The sounds viewers can pick, in this order. Locked sounds stay as they are. At most {ORDER_MAX} are
           shown.
         </p>
+        <p className="text-sm">
+          Swaps: {budget.swaps_used} of {budget.swaps_limit} used in the last {budget.window_days} days.
+          {budget.next_budget_slot_frees_at &&
+            ` One more frees up ${when(budget.next_budget_slot_frees_at)}.`}
+        </p>
         {problem && <Alert tone={problem.tone}>{problem.text}</Alert>}
         {board.active.length === 0 ? (
           <p className="text-muted-foreground">No sounds are shown.</p>
@@ -153,6 +201,7 @@ export function SoundboardView({ creator }: { creator: CreatorRef }) {
                 slot={slot}
                 busy={busy}
                 onRename={rename}
+                tools={tools}
               >
                 {!slot.is_locked && (
                   <>
@@ -207,6 +256,7 @@ export function SoundboardView({ creator }: { creator: CreatorRef }) {
                 slot={slot}
                 busy={busy}
                 onRename={rename}
+                tools={tools}
               >
                 {!slot.is_locked && (
                   <Button
@@ -226,6 +276,19 @@ export function SoundboardView({ creator }: { creator: CreatorRef }) {
         {freeOrder === undefined && (
           <p className="text-sm text-muted-foreground">Hide a sound first: the board is full.</p>
         )}
+      </section>
+      <section aria-labelledby="add-heading" className="space-y-3">
+        <h2 id="add-heading" className="text-lg font-semibold">
+          Add a sound
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          It starts under Hidden sounds: show it on the board when you want.
+        </p>
+        <SoundForm
+          busy={busy}
+          action="Add sound"
+          onSend={(files) => write(() => creatorApi.addSound(creator.id, files))}
+        />
       </section>
       <section aria-labelledby="restore-heading" className="space-y-3">
         <h2 id="restore-heading" className="text-lg font-semibold">
@@ -276,15 +339,18 @@ function SoundRow({
   slot,
   busy,
   onRename,
+  tools,
   children,
 }: {
   creator: CreatorRef;
   slot: Slot;
   busy: boolean;
   onRename: (slot: Slot, name: string) => Promise<boolean>;
+  tools: Tools;
   children?: ReactNode;
 }) {
   const [renaming, setRenaming] = useState(false);
+  const [changing, setChanging] = useState(false);
   const [name, setName] = useState(slot.display_name);
   const [problem, setProblem] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -381,9 +447,237 @@ function SoundRow({
             </Button>
           )}
           {children}
+          {!slot.is_locked && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setChanging((c) => !c)}
+              aria-expanded={changing}
+              aria-label={`Change ${slot.display_name}`}
+            >
+              {changing ? "Close" : "Change…"}
+            </Button>
+          )}
         </div>
       )}
+      {changing && <ChangePanel slot={slot} busy={busy} tools={tools} />}
       {problem && <Alert tone="error">{problem}</Alert>}
     </li>
+  );
+}
+
+type Tools = {
+  replace: (slot: Slot, kind: SoundKind, file: File) => Promise<boolean>;
+  swap: (slot: Slot, files: SoundFiles) => Promise<boolean>;
+  remove: (slot: Slot) => Promise<boolean>;
+  /** Why this slot cannot be swapped now (the API's budget or cooldown), or null. */
+  swapBlock: (slot: Slot) => string | null;
+};
+
+/** What can change on one unlocked sound. Each part says what it does above the button that does it. */
+function ChangePanel({ slot, busy, tools }: { slot: Slot; busy: boolean; tools: Tools }) {
+  const [deleting, setDeleting] = useState(false);
+  const block = slot.swappable_index != null ? tools.swapBlock(slot) : null;
+  return (
+    <div className="space-y-4 rounded-md border border-border p-3">
+      {(["audio", "image"] as const).map((kind) => (
+        <ReplaceFile
+          key={kind}
+          kind={kind}
+          slot={slot}
+          busy={busy}
+          onSend={(file) => tools.replace(slot, kind, file)}
+        />
+      ))}
+      {slot.swappable_index != null && (
+        <div className="space-y-2">
+          <p className="font-medium">Swap in a new sound</p>
+          <p className="text-muted-foreground">
+            A new sound, name and picture take this place. It uses one swap, and this place then waits before
+            it can be swapped again.
+          </p>
+          {block ? (
+            <p>{block}</p>
+          ) : (
+            <SoundForm busy={busy} action="Swap in this sound" onSend={(files) => tools.swap(slot, files)} />
+          )}
+        </div>
+      )}
+      {slot.source === "custom" && (
+        <div className="space-y-2">
+          <p className="font-medium">Delete</p>
+          {deleting ? (
+            <>
+              <p>{slot.display_name} and its files are removed for good. This cannot be undone.</p>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={busy}
+                  onClick={() => void tools.remove(slot)}
+                >
+                  Delete this sound
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => setDeleting(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setDeleting(true)}
+            >
+              Delete…
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FileField({
+  kind,
+  onPick,
+  busy,
+}: {
+  kind: SoundKind;
+  onPick: (file: File | null) => void;
+  busy: boolean;
+}) {
+  const id = useId();
+  const rule = FILE_RULES[kind];
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="block text-xs font-medium">
+        {rule.label}
+      </label>
+      <input
+        id={id}
+        type="file"
+        accept={rule.types.join(",")}
+        disabled={busy}
+        onChange={(e) => onPick(e.target.files?.[0] ?? null)}
+        className={FILE_INPUT}
+      />
+      <p className="text-xs text-muted-foreground">{rule.hint}</p>
+    </div>
+  );
+}
+
+/** A new sound file or picture for one sound: the old one is replaced (and removed) when the API accepts it. */
+function ReplaceFile({
+  kind,
+  slot,
+  busy,
+  onSend,
+}: {
+  kind: SoundKind;
+  slot: Slot;
+  busy: boolean;
+  onSend: (file: File) => Promise<boolean>;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [round, setRound] = useState(0); // a new file input after a send
+  const bad = file ? soundFileProblem(kind, file) : null;
+  const what = kind === "audio" ? "sound file" : "picture";
+  return (
+    <div className="space-y-2">
+      <p className="font-medium">New {what}</p>
+      <p className="text-muted-foreground">
+        The {what} of {slot.display_name} is replaced, and the old one is removed.
+      </p>
+      <FileField key={round} kind={kind} busy={busy} onPick={setFile} />
+      {bad && <p className="text-xs text-destructive">{bad}</p>}
+      <Button
+        type="button"
+        size="sm"
+        disabled={busy || !file || Boolean(bad)}
+        onClick={() => void onSend(file!).then((ok) => ok && (setFile(null), setRound((n) => n + 1)))}
+      >
+        Replace the {what}
+      </Button>
+    </div>
+  );
+}
+
+/** Name, sound and picture for a new sound or a swap; checked here before anything is uploaded. */
+function SoundForm({
+  busy,
+  action,
+  onSend,
+}: {
+  busy: boolean;
+  action: string;
+  onSend: (files: SoundFiles) => Promise<boolean>;
+}) {
+  const [name, setName] = useState("");
+  const [audio, setAudio] = useState<File | null>(null);
+  const [image, setImage] = useState<File | null>(null);
+  const [round, setRound] = useState(0);
+  const [tried, setTried] = useState(false);
+  const nameId = useId();
+  const trimmed = name.trim();
+  const problems = [
+    trimmed.length === 0
+      ? "Enter a name."
+      : trimmed.length > NAME_MAX
+        ? `Name: at most ${NAME_MAX} characters.`
+        : null,
+    soundFileProblem("audio", audio),
+    soundFileProblem("image", image),
+  ].filter(Boolean);
+
+  return (
+    <form
+      noValidate
+      key={round}
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setTried(true);
+        if (problems.length || !audio || !image) return;
+        void onSend({ display_name: trimmed, audio, image }).then((ok) => {
+          if (!ok) return;
+          setName("");
+          setAudio(null);
+          setImage(null);
+          setTried(false);
+          setRound((n) => n + 1);
+        });
+      }}
+    >
+      <div className="space-y-1">
+        <label htmlFor={nameId} className="block text-xs font-medium">
+          Name
+        </label>
+        <Input id={nameId} value={name} onChange={(e) => setName(e.target.value)} disabled={busy} />
+      </div>
+      <FileField kind="audio" busy={busy} onPick={setAudio} />
+      <FileField kind="image" busy={busy} onPick={setImage} />
+      {tried && problems.length > 0 && (
+        <ul className="text-xs text-destructive">
+          {problems.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      )}
+      <Button type="submit" size="sm" disabled={busy}>
+        {busy ? "Uploading…" : action}
+      </Button>
+    </form>
   );
 }

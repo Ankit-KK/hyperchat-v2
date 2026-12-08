@@ -11,7 +11,17 @@ const refused = (status: number, code: string, error = "Refused"): Result => ({
   ok: false,
   error: { kind: "http", status, error, code },
 });
-const API = ["soundboardTerms", "board", "changeBoard", "restoreBoard", "playSound"];
+const API = [
+  "soundboardTerms",
+  "board",
+  "changeBoard",
+  "restoreBoard",
+  "playSound",
+  "addSound",
+  "swapSound",
+  "replaceSoundFile",
+  "deleteSound",
+];
 vi.mock("./creator-api", () => ({
   creatorApi: Object.fromEntries(
     API.map((name) => [
@@ -53,15 +63,19 @@ const slot = (id: string, order: number | null, over: object = {}) => ({
   ...over,
 });
 const board = () => ({
-  active: [slot("a", 0), slot("b", 1, { is_locked: true }), slot("c", 2, { source: "custom" })],
+  active: [
+    slot("a", 0, { swappable_index: 1 }),
+    slot("b", 1, { is_locked: true }),
+    slot("c", 2, { source: "custom", swappable_index: 3 }),
+  ],
   hidden: [slot("h", null)],
   revision: 1,
   budget: {
-    swaps_used: 0,
+    swaps_used: 4,
     swaps_limit: 15,
     window_days: 7,
     next_budget_slot_frees_at: null,
-    slot_cooldowns: {},
+    slot_cooldowns: { "3": "2026-12-09T10:00:00Z" },
   },
 });
 const names = () => calls.map((c) => c.name);
@@ -76,6 +90,11 @@ beforeEach(() => {
     changeBoard: () => ok({ visible_count: 3 }),
     restoreBoard: () => ok({ restored: true }),
     playSound: () => ok({ url: "https://bucket/signed-sound", expires_in: 120 }),
+    addSound: () => ok({ slot_id: "new" }),
+    swapSound: () =>
+      ok({ slot_id: "a", slot_cooldown_ends_at: "2026-12-09T10:00:00Z", swaps_used: 5, swaps_limit: 15 }),
+    replaceSoundFile: () => ok({ result: "replaced" }),
+    deleteSound: () => ok({ result: "removed" }),
   };
   vi.stubGlobal(
     "Audio",
@@ -223,5 +242,98 @@ describe("Custom Soundboard board", () => {
     });
     expect(calls.find((c) => c.name === "playSound")!.args).toEqual(["c1", "https://bucket/sounds/c.mp3"]);
     expect(played).toEqual(["https://bucket/signed-sound"]);
+  });
+});
+
+const mp3 = () => new File([new Uint8Array(1000)], "laugh.mp3", { type: "audio/mpeg" });
+const png = () => new File([new Uint8Array(1000)], "laugh.png", { type: "image/png" });
+const pick = (input: HTMLElement, file: File) => fireEvent.change(input, { target: { files: [file] } });
+
+describe("Custom sounds (3d-2c)", () => {
+  it("adds a sound only with a name, an MP3 and a picture that pass the API's rules", async () => {
+    await open();
+    const form = within(screen.getByRole("region", { name: "Add a sound" }));
+    pick(form.getByLabelText("Sound"), new File(["x"], "a.wav", { type: "audio/wav" }));
+    await act(async () => {
+      fireEvent.click(form.getByRole("button", { name: "Add sound" }));
+    });
+    expect(form.getByText("Enter a name.")).toBeTruthy();
+    expect(form.getByText(/Sound: MP3, at most 7 seconds/)).toBeTruthy();
+    expect(names()).not.toContain("addSound");
+    fireEvent.change(form.getByLabelText("Name"), { target: { value: " My laugh " } });
+    const audio = mp3();
+    const image = png();
+    pick(form.getByLabelText("Sound"), audio);
+    pick(form.getByLabelText("Picture"), image);
+    await act(async () => {
+      fireEvent.click(form.getByRole("button", { name: "Add sound" }));
+    });
+    expect(calls.find((c) => c.name === "addSound")!.args).toEqual([
+      "c1",
+      { display_name: "My laugh", audio, image },
+    ]);
+    expect(names().filter((n) => n === "board")).toHaveLength(2);
+  });
+
+  it("shows the API's swap budget and a place's cooldown, and swaps only an open place", async () => {
+    await open();
+    expect(screen.getByText(/Swaps: 4 of 15 used in the last 7 days/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Change Sound c" }));
+    expect(within(row("Sound c")).getByText(/This place can be swapped again/)).toBeTruthy();
+    expect(within(row("Sound c")).queryByRole("button", { name: "Swap in this sound" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Change Sound a" }));
+    const a = within(row("Sound a"));
+    expect(a.getByText(/It uses one swap/)).toBeTruthy();
+    fireEvent.change(a.getByLabelText("Name"), { target: { value: "Boom" } });
+    const audio = mp3();
+    const image = png();
+    pick(a.getAllByLabelText("Sound")[1]!, audio); // [0] is the panel's "new sound file"
+    pick(a.getAllByLabelText("Picture")[1]!, image);
+    await act(async () => {
+      fireEvent.click(a.getByRole("button", { name: "Swap in this sound" }));
+    });
+    expect(calls.find((c) => c.name === "swapSound")!.args).toEqual([
+      "c1",
+      1,
+      { display_name: "Boom", audio, image },
+    ]);
+  });
+
+  it("replaces a sound file after saying the old one is removed", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Change Sound a" }));
+    const a = within(row("Sound a"));
+    expect(a.getByText("The sound file of Sound a is replaced, and the old one is removed.")).toBeTruthy();
+    const button = a.getByRole("button", { name: "Replace the sound file" });
+    expect(button.matches(":disabled")).toBe(true);
+    const file = mp3();
+    pick(a.getAllByLabelText("Sound")[0]!, file);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(calls.find((c) => c.name === "replaceSoundFile")!.args).toEqual(["c1", "a", "audio", file]);
+  });
+
+  it("deletes only the creator's own sounds, after a confirmation", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Change Sound a" }));
+    expect(within(row("Sound a")).queryByRole("button", { name: "Delete…" })).toBeNull(); // HyperChat's sound
+    fireEvent.click(screen.getByRole("button", { name: "Change Sound c" }));
+    const c = within(row("Sound c"));
+    fireEvent.click(c.getByRole("button", { name: "Delete…" }));
+    expect(c.getByText(/removed for good/)).toBeTruthy();
+    expect(names()).not.toContain("deleteSound");
+    await act(async () => {
+      fireEvent.click(c.getByRole("button", { name: "Delete this sound" }));
+    });
+    expect(calls.find((c) => c.name === "deleteSound")!.args).toEqual(["c1", "c"]);
+  });
+
+  it("uploads nothing when the board is not usable", async () => {
+    answers.soundboardTerms = () => ok(terms({ accepted: false, usable: false }));
+    render(<SoundboardView creator={creator} />);
+    await screen.findByText("The Custom Soundboard is not available yet.");
+    expect(screen.queryByLabelText("Sound")).toBeNull();
+    expect(names()).toEqual(["soundboardTerms"]);
   });
 });
