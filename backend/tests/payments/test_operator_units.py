@@ -1,5 +1,6 @@
 """PAY-15 stage 6a-3 without a database: argument validation, the pure plan, and refusing before any connection."""
 
+import uuid
 import json
 from decimal import Decimal
 
@@ -116,3 +117,17 @@ def test_state_apply_always_binds_the_operator_and_the_trimmed_reason():
 
 def test_the_exit_codes_are_d7():
     assert ops.EXIT == {"clean": 0, "failed": 1, "refused": 2, "planned": 3}
+
+
+def test_resolve_both_needs_exactly_one_donation_and_an_amount_and_only_both_takes_an_amount():
+    """0085 (W4 C): resolve-both releases one H-BOTH donation at the owner's amount (the database enforces its
+    bounds); the argument rule is checked before anything is read."""
+    from app.payments import accounting_ops as ops
+    one, two = [str(uuid.uuid4())], [str(uuid.uuid4()), str(uuid.uuid4())]
+    for action, ids, amount in (("both", one, None), ("both", None, 5000), ("both", two, 5000), ("keep", one, 5000)):
+        with pytest.raises(ops.Refusal):
+            ops.run_action(None, action, apply=False, confirm=None, operator=None, reason=None, ids=ids, amount=amount)
+    assert ops.plan_item("both", {"id": "d", "applied": 0, "hold": "H-BOTH", "flags": []}, [], "apply", 5000) == {
+        "donation": "d", "hold": "H-BOTH", "reversed": 5000}
+    assert ops.plan_item("both", {"id": "d", "applied": 0, "hold": "H-DISPUTE-MODE", "flags": []}, [], "apply",
+                         5000) is None
