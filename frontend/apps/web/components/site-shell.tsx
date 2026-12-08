@@ -5,6 +5,7 @@
  * (with src/lib/brand.ts's colours for charcoal surfaces). Its animations, mascot and footer characters are not copied.
  * Every target is a website page V2 forwards (lib/marketing.ts; site-shell.test.tsx checks that).
  */
+import { PhoneMenu } from "./phone-menu";
 
 export const MENU = [
   { href: "/features", text: "Features" },
@@ -79,7 +80,7 @@ export function SiteHeader({ home, menu = false }: { home: string | null; menu?:
   const logo = <Wordmark className="h-6 w-auto sm:h-7" />;
   return (
     <header className="border-b border-border">
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-4">
+      <div className="mx-auto flex max-w-5xl items-center justify-between gap-x-6 gap-y-3 px-4 py-3 sm:flex-wrap sm:py-4">
         {home === null ? (
           <span role="img" aria-label="HyperChat">
             {logo}
@@ -90,17 +91,36 @@ export function SiteHeader({ home, menu = false }: { home: string | null; menu?:
           </a>
         )}
         {menu && home !== null && (
-          <nav aria-label="Main navigation">
-            <ul className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-              {MENU.map((link) => (
-                <li key={link.href}>
-                  <a href={`${home}${link.href}`} className="text-muted-foreground hover:text-foreground">
-                    {link.text}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </nav>
+          <>
+            {/* Phones: one row, the links behind Menu (F1). From sm: the links in the row, as before. */}
+            <PhoneMenu>
+              <div>
+                <ul className="flex flex-col text-sm">
+                  {MENU.map((link) => (
+                    <li key={link.href}>
+                      <a
+                        href={`${home}${link.href}`}
+                        className="block rounded-md px-3 py-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        {link.text}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </PhoneMenu>
+            <nav aria-label="Main navigation" className="hidden sm:block">
+              <ul className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+                {MENU.map((link) => (
+                  <li key={link.href}>
+                    <a href={`${home}${link.href}`} className="text-muted-foreground hover:text-foreground">
+                      {link.text}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          </>
         )}
       </div>
     </header>

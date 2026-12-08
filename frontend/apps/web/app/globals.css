@@ -2,18 +2,6 @@
 @import "@hyperchat/ui/preset.css";
 @source "../../../packages/ui/src";
 
-/* The creator page (Creator Edition): name row, form, then the rest on phones; two columns from lg. */
-.hc-creator-spread {
-  grid-template-areas: "id" "send" "more";
-}
-@media (min-width: 1024px) {
-  .hc-creator-spread {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-    grid-template-areas: "id send" "more send";
-    grid-template-rows: auto 1fr; /* the name row stays its own height beside the taller form */
-  }
-}
-
 /*
  * The creator page's main action (Send, Pay): Creator Edition's light copper with charcoal text, 7.58:1 (hover
  * 9.35:1). The theme's copper button is 4.21:1, too low for body-size text (packages/ui tokens.css).
@@ -60,5 +48,92 @@
   }
   50% {
     transform: scaleY(1);
+  }
+}
+
+/*
+ * The creator page as one scene (owner's layout brief 2026-12-08; Creator Edition direction).
+ * Phones: one small identity row, the form first (no card chrome), then the on-stream preview, goal and prices.
+ * md and up: the identity, preview and secondary cards on the left, the form card on the right, sticky, so the
+ * profile, form and preview share the first screen. The width grows with the screen up to a readable maximum; the
+ * form column keeps a readable width while the preview takes the rest.
+ */
+.hc-creator {
+  width: 100%;
+  max-width: 1760px;
+  margin-inline: auto;
+  padding: 12px 16px 28px;
+}
+.hc-scene {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "id" "form" "stage" "more";
+}
+.hc-scene-id {
+  grid-area: id;
+  padding-bottom: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+}
+.hc-scene-stage {
+  grid-area: stage;
+  min-width: 0;
+}
+.hc-scene-form {
+  grid-area: form;
+  min-width: 0;
+}
+.hc-scene-more {
+  grid-area: more;
+  min-width: 0;
+}
+@media (min-width: 768px) {
+  .hc-creator {
+    padding: 24px clamp(20px, 3vw, 56px) 40px;
+  }
+  .hc-scene {
+    column-gap: clamp(20px, 2.5vw, 48px);
+    row-gap: 20px;
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 400px);
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas: "id form" "stage form" "more form";
+    align-items: start;
+  }
+  .hc-scene-id {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  .hc-scene-form {
+    position: sticky;
+    top: 16px;
+    padding: clamp(20px, 2vw, 32px);
+    border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--color-muted) 60%, transparent);
+  }
+}
+@media (min-width: 1024px) {
+  .hc-scene {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 440px);
+  }
+}
+@media (min-width: 1440px) {
+  .hc-scene {
+    grid-template-columns: minmax(0, 1fr) minmax(440px, 500px);
+  }
+}
+/* Phones: the main action stays reachable at the bottom; focused fields scroll clear of it. */
+@media (max-width: 767px) {
+  .hc-sticky-action {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    margin-inline: -16px;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--color-background) 94%, transparent);
+    border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+  }
+  html:has(.hc-sticky-action) {
+    scroll-padding-bottom: 96px;
   }
 }

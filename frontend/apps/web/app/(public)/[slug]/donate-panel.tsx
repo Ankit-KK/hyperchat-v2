@@ -29,6 +29,7 @@ import {
   type PaymentOptions,
 } from "./donor-api";
 import type { Creator, Pricing } from "./creator";
+import type { Draft } from "./stream-preview";
 import { KIND_LABELS, kindsFor, minimumFor, SoundPicker, type Kind } from "./attachments";
 import {
   ImagePicker,
@@ -75,13 +76,19 @@ export const POLL_LIMIT = 36; // three minutes, then the donor is told the check
 
 /** `first`: the order the first checkout returned, opened at once (a reload or a Stripe return has none). */
 type Donation = { orderId: string; token: string; gateway: Gateway; name: string; first?: Order };
-type Props = { creator: Creator; pricing: Pricing | null; accent: string };
+type Props = {
+  creator: Creator;
+  pricing: Pricing | null;
+  accent: string;
+  /** Told the viewer's draft as it changes (the on-stream preview reads it); never sent anywhere. */
+  onDraft?: (draft: Draft) => void;
+};
 
 /**
  * The donation flow of a creator page (Phase 2 spine: text donations). Success is shown only when the API's status
  * says `confirmed`; one POST /donations per donation, later tries go through /attempts with the same token.
  */
-export function DonatePanel({ creator, pricing, accent }: Props) {
+export function DonatePanel({ creator, pricing, accent, onDraft }: Props) {
   const [options, setOptions] = useState<PaymentOptions | null>(null);
   const [picked, setDonation] = useState<Donation | null>(null);
   // The Stripe return: /{slug}?order_id=…&payment=stripe|cancelled. Read on the client only (the server sees "").
@@ -120,7 +127,15 @@ export function DonatePanel({ creator, pricing, accent }: Props) {
       />
     );
   }
-  return <DonateForm creator={creator} pricing={pricing} options={options} onStarted={setDonation} />;
+  return (
+    <DonateForm
+      creator={creator}
+      pricing={pricing}
+      options={options}
+      onStarted={setDonation}
+      onDraft={onDraft}
+    />
+  );
 }
 
 const noSubscribe = () => () => {};
@@ -144,8 +159,11 @@ function DonateForm({
   pricing,
   options,
   onStarted,
+  onDraft,
 }: Omit<Props, "accent"> & { options: PaymentOptions | null; onStarted: (d: Donation) => void }) {
   const ids = { currency: useId(), message: useId(), prompt: useId() };
+  // The name and message are read for the preview as they are typed (the form itself stays uncontrolled).
+  const [typed, setTyped] = useState({ name: "", message: "" });
   const kinds = kindsFor(creator);
   const [kind, setKind] = useState<Kind>("text");
   const [sound, setSound] = useState("");
@@ -232,6 +250,19 @@ function DonateForm({
   const voiceMax =
     kind === "voice" && prices ? voiceMaxSeconds(prices.voice_duration_tiers, Number(amount) || 0) : null;
   const stripeMinimum = chosen === "stripe" ? options?.stripe_minimums[currency] : undefined;
+  // Read aloud at this amount: the creator's TTS minimum from the pricing call (the preview's alert line).
+  const spoken = !!prices && prices.tts_enabled && !!creator.tts_enabled && Number(amount) >= prices.min_tts;
+  useEffect(() => {
+    onDraft?.({
+      name: typed.name.trim(),
+      amount: Number(amount) || 0,
+      currency,
+      kind,
+      message: typed.message.trim(),
+      picture: pictureUrl,
+      spoken,
+    });
+  }, [onDraft, typed, amount, currency, kind, pictureUrl, spoken]);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -306,7 +337,17 @@ function DonateForm({
   }
 
   return (
-    <form method="post" ref={formRef} onSubmit={onSubmit} className="mt-5 space-y-4">
+    <form
+      method="post"
+      ref={formRef}
+      onSubmit={onSubmit}
+      onChange={(e) => {
+        const t: EventTarget = e.target;
+        if (!(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement)) return;
+        if (t.name === "name" || t.name === "message") setTyped((d) => ({ ...d, [t.name]: t.value }));
+      }}
+      className="mt-4 space-y-3 md:space-y-4"
+    >
       <Field
         label="Your name"
         name="name"
@@ -458,23 +499,26 @@ function DonateForm({
         </p>
       )}
       {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
-      <Button
-        ref={sendRef}
-        type="button"
-        onClick={openReview}
-        size="lg"
-        disabled={pending || !options}
-        aria-busy={pending}
-        className="hc-action w-full justify-between"
-      >
-        {pending ? (stage === "upload" ? "Uploading…" : "Starting payment…") : "Send"}
-        {/* The total, as on the website's button; the button's name stays "Send" (the amount field says it). */}
-        {!pending && total && (
-          <span aria-hidden="true" className="tabular-nums">
-            {total}
-          </span>
-        )}
-      </Button>
+      {/* Phones: the main action stays reachable at the bottom (sticky; focused fields scroll clear of it). */}
+      <div className="hc-sticky-action">
+        <Button
+          ref={sendRef}
+          type="button"
+          onClick={openReview}
+          size="lg"
+          disabled={pending || !options}
+          aria-busy={pending}
+          className="hc-action w-full justify-between"
+        >
+          {pending ? (stage === "upload" ? "Uploading…" : "Starting payment…") : "Send"}
+          {/* The total, as on the website's button; the button's name stays "Send" (the amount field says it). */}
+          {!pending && total && (
+            <span aria-hidden="true" className="tabular-nums">
+              {total}
+            </span>
+          )}
+        </Button>
+      </div>
       <Dialog open={!!review} onOpenChange={(open) => !open && setReview(null)}>
         <DialogContent
           layout="sheet"

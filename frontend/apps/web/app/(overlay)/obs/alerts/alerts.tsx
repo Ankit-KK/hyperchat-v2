@@ -114,7 +114,8 @@ export function AlertBox({
 }: {
   alert: Alert;
   picture: string | null;
-  settings: OverlaySettings | null;
+  /** Only the two settings the box reads, so the creator page can show it with the public creator's colour. */
+  settings: Pick<OverlaySettings, "brand_color" | "alert_box_scale"> | null;
   guide: boolean;
 }) {
   const accent = colour(settings?.brand_color);

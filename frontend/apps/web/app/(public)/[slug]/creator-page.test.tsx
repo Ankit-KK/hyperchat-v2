@@ -139,7 +139,8 @@ describe("creator page", () => {
     serve({ ...creator, brand_logo_url: null, background_url: null });
     const { container } = render(await CreatorPage(params()));
     expect(container.querySelectorAll("img")).toHaveLength(0);
-    expect(container.querySelector(".aspect-video")).toBeNull(); // no empty picture box (review 1b, point 8)
+    expect(container.querySelector("img")).toBeNull(); // no picture and no empty picture box (review 1b, point 8)
+    expect(screen.getByText(/On stream: your draft/)).toBeTruthy(); // the preview frame shows the alert instead
     expect(screen.getByTestId("profile-placeholder").textContent).toBe("T");
     await expectAccessible(container);
   });
@@ -148,7 +149,8 @@ describe("creator page", () => {
     serve({ ...creator, brand_logo_url: "/assets/tsukii-logo.png", background_url: "/assets/tsukii-bg.jpg" });
     const { container } = render(await CreatorPage(params()));
     expect(container.querySelectorAll("img")).toHaveLength(0);
-    expect(container.querySelector(".aspect-video")).toBeNull(); // no empty picture box (review 1b, point 8)
+    expect(container.querySelector("img")).toBeNull(); // no picture and no empty picture box (review 1b, point 8)
+    expect(screen.getByText(/On stream: your draft/)).toBeTruthy(); // the preview frame shows the alert instead
   });
 
   it("hides the goal when none is active, and pricing when its call fails", async () => {
