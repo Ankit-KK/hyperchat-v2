@@ -119,7 +119,7 @@ export function Kyc({ ctx }: { ctx: Ctx }) {
 type Guard = ReturnType<typeof useGuard>["guard"];
 
 /** One change at a time, read back whatever the answer; the session or passkey state goes back to the shell. */
-function useRun(ctx: Ctx, reread: () => void) {
+export function useRun(ctx: Ctx, reread: () => void) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
   async function run<T>(send: () => Promise<ApiResult<T>>, done: (data: T) => string) {

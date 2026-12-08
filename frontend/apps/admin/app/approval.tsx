@@ -62,6 +62,44 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       };
       return `${how[s("reason")] ?? `Record the payment ${who} as ${s("reason")}.`} It then leaves this list. This only records it: it never refunds anything and moves no money. Make any refund in the Razorpay dashboard first.`;
     }
+    // Partners and agencies (0062-0074): no action here pays an agency or moves money.
+    case "partner_key.create":
+      return `Create a new API key for the partner "${s("partner_slug")}". The key is shown once, here, and only its hash is kept. The partner's existing keys keep working until you revoke them.`;
+    case "partner_key.revoke":
+      return `Revoke the API key ${who} for good: requests with it are refused from now on. The partner's other keys keep working.`;
+    case "agency.application.approve":
+      return `Approve the agency application of "${s("organization_name")}" (contact ${s("email")}): an active agency is created. It gets no account, no commission rate and no right to invoice yet, and no email is sent.`;
+    case "agency.application.reject":
+      return `Reject the agency application of ${who}, with the reason given. No email is sent, and they may apply again.`;
+    case "agency.owner.invite":
+      return `Email an owner invitation for ${who} to ${s("email")}. Any earlier open owner invitation stops working. The owner account is created only if they accept within 7 days.`;
+    case "agency.close":
+      return `Close ${who} for good (cause: ${s("cause")}). It can never reopen; every partnership it has with a creator ends; its open invitations are withdrawn; everyone signed in to its portal is signed out and cannot sign in again. No money moves: invoices already submitted stay reviewable and nothing it has earned is cancelled.`;
+    case "agency.affiliation.clear":
+      return `Clear the partnership ${who}: it moves on to the creator's identity check. Nothing becomes active yet, no commission is earned and no money moves.`;
+    case "agency.affiliation.refuse":
+      return `Refuse the partnership ${who}: the agency sees the invitation as closed, with no reason given. No email is sent and no money moves.`;
+    case "agency.affiliation.terminate":
+      return `End the partnership ${who} for good (cause: ${s("cause")}): from now on it earns no commission and no new rate can be set. Its history stays and nothing earned before is cancelled. No money moves.`;
+    case "agency.commission.set": {
+      const from = Number(p.effective_from);
+      const date =
+        Number.isFinite(from) && from > 0
+          ? new Date(from * 1000).toLocaleString("en-IN")
+          : s("effective_from");
+      return `Set the commission rate of the partnership ${who} to ${Number(p.rate_bp) / 100}% (${s("rate_bp")} basis points) from ${date}. Earlier rates, earlier earnings and invoices are not changed, and nothing is paid. Commission recorded from that date is held, as all agency earnings are today.`;
+    }
+    case "agency.invoice_threshold.set":
+      return `Set the balance ${who} must reach before it can submit an invoice in ${s("currency")} to ${Number(p.minimum_minor) / 100} ${s("currency")} (${s("minimum_minor")} in minor units). It only controls when the agency may submit an invoice; it moves no money and pays nothing.`;
+    case "agency.invoice.decide": {
+      const what: Record<string, string> = {
+        review: `Start reviewing the invoice ${who}.`,
+        approve: `Mark the invoice ${who} as an approved claim. This is not a payment: nothing is paid to the agency, by this or by anything else here.`,
+        reject: `Reject the invoice ${who}: the amount it reserved goes back to the agency's available balance.`,
+        invalidate: `Withdraw the approval of the invoice ${who}: the amount it reserved goes back to the agency's available balance.`,
+      };
+      return `${what[s("action")] ?? `"${s("action")}" the invoice ${who}.`} No money moves.`;
+    }
     case "creator.soundboard":
       return p.enabled === true
         ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`
@@ -197,7 +235,17 @@ export function useGuard(ctx: Ctx) {
 }
 
 /** An invitation link: shown once, hidden until asked for, copied without being shown, kept in memory only. */
-export function SecretLink({ url, onDone }: { url: string; onDone: () => void }) {
+export function SecretLink({
+  url,
+  onDone,
+  label = "Invitation link",
+  noun = "link",
+}: {
+  url: string;
+  onDone: () => void;
+  label?: string;
+  noun?: string;
+}) {
   const [shown, setShown] = useState(false);
   const [copied, setCopied] = useState(false);
   async function copy() {
@@ -210,7 +258,7 @@ export function SecretLink({ url, onDone }: { url: string; onDone: () => void })
   }
   return (
     <div className="space-y-2 rounded-md border border-border p-3 text-sm">
-      <p className="font-medium">Invitation link. It will not be shown again.</p>
+      <p className="font-medium">{label}. It will not be shown again.</p>
       {shown ? (
         <code className="block break-all rounded-md bg-muted p-2 text-xs">{url}</code>
       ) : (
@@ -218,17 +266,17 @@ export function SecretLink({ url, onDone }: { url: string; onDone: () => void })
       )}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" onClick={() => void copy()}>
-          Copy link
+          Copy {noun}
         </Button>
         <Button size="sm" variant="secondary" onClick={() => setShown((s) => !s)}>
-          {shown ? "Hide link" : "Show link"}
+          {shown ? `Hide ${noun}` : `Show ${noun}`}
         </Button>
         <Button size="sm" onClick={onDone}>
           Done
         </Button>
       </div>
       <p aria-live="polite" className="text-xs">
-        {copied && "Link copied."}
+        {copied && `${noun[0]!.toUpperCase()}${noun.slice(1)} copied.`}
       </p>
     </div>
   );

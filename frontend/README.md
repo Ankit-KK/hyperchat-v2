@@ -269,6 +269,25 @@ screens yet beyond the signed-in shell; applications and invitations are the nex
 - Confirming a queued refund (`POST /admin/payments/refund-queue/{id}/confirm`) is not offered: no route lists the
   refund queue (B5), so there is nothing to pick it from.
 
+### Partners and agencies (phase 5g)
+
+Against main's routes only. Nothing on these screens pays an agency or moves money; each action's words say what
+it does and does not do, checked against its route and database function (migrations 0062-0074).
+
+- **Agency applications** (`/admin/agency-applications[/{id}]`): approve (`agency.application.approve`: an active
+  agency, with no account, rate or invoice right and no email) and reject (asked first; no email; they may apply
+  again).
+- **Agencies** (`/admin/agencies[/{id}]`): the owner invitation (`agency.owner.invite`: an email to the contact
+  address; an earlier open one stops working) and closing (`agency.close`: final; its partnerships end, invitations are
+  withdrawn, its portal sessions end; no money moves, submitted invoices stay reviewable, nothing earned is cancelled).
+- **Partnerships** (`/admin/agency-affiliations[/{id}]`): clear (`agency.affiliation.clear`) or refuse (asked
+  first), end (`agency.affiliation.terminate`), and commission rates (`agency.commission.set`: prospective only;
+  nothing earlier changes and nothing is paid). The rate list shows rate, previous rate, start and reason only:
+  `above_domestic_break_even`, and the fee, cost, break-even and margin fields that PR #316 (0081) brings instead,
+  are not used. With no ceiling set the API refuses every new rate today, and the screen says so.
+- **Partner API keys** (`/admin/partner-keys`): a new key (`partner_key.create`) is shown once, hidden until asked
+  for; revoking one is asked first.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`
