@@ -84,8 +84,11 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
   - `restricted`: an agency closed not for cause (OD-P5). Only the balance and invoice routes answer (`GET /me`,
     `GET /auth/session`, `POST /auth/logout`, `GET /invoices`, `POST /invoices/documents`, `POST /invoices`,
     `GET /invoices/{id}/document`); every other agency route answers 403 `agency_restricted`, a new route included.
-  - `none`: an agency closed for cause, closed with an agency-wide for-cause hold, or closed with no readable closure
-    record (no sign-in, no reset link, no session).
+  - `none`: no sign-in, no reset link, no session, for an agency:
+    - closed for cause, whatever the owner decides;
+    - closed while an agency-wide hold is open, or while its newest decision is `withheld` with no reinstatement of the
+      agency after it (a `released` decision, or a reinstatement after `withheld`, gives restricted access back);
+    - closed with no readable closure record.
 
 ### Suspension, reinstatement and holds (migration 0080; OD-P4, OD-P5)
 
@@ -98,7 +101,7 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
   - a `for_cause` suspension or closure (the whole agency);
   - a `for_cause` termination of one partnership (that partnership only);
   - the owner, at any time, with a note (also on a closed agency, where an agency-wide hold ends the restricted portal
-    and revokes live sessions);
+    until the owner releases it, and revokes live sessions);
   - the 0080 backfill, for every for-cause closure and termination recorded before it.
 - **While an agency-wide hold is open:** no invoice submission or approval and no reinstatement.
 - **Owner decisions** (`agency_for_cause_decisions`, owner-only, append-only, the newest governs) are `released` or

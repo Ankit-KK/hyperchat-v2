@@ -127,7 +127,7 @@ def test_closing_an_agency_ends_its_partnerships_invitations_and_portal_access_a
         assert conn.execute("SELECT count(*) FROM public.agency_sessions s JOIN public.agency_accounts c "
                             "ON c.id = s.account_id WHERE c.agency_id = %s AND s.revoked_at IS NULL",
                             (agency_id,)).fetchone()[0] == 2  # only the two restricted sign-ins after the closure
-        event =conn.execute("SELECT action, cause, previous_status, note, affiliations_terminated, "
+        event = conn.execute("SELECT action, cause, previous_status, note, affiliations_terminated, "
                              "invitations_revoked, sessions_revoked FROM public.agency_status_events "
                              "WHERE agency_id = %s", (agency_id,)).fetchone()
         with pytest.raises(REFUSED):  # final: a closed agency is never reopened, even as the owner

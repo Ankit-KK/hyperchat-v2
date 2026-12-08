@@ -6602,8 +6602,10 @@ def test_agency_password_reset_round_trip_and_the_downgrade_refuses_while_a_link
 
 # ── Partner Program: agency suspension, reinstatement and holds (migration 0080) ──
 AGENCY_HOLDS = "0080"
-_REDRAWN = ("agency_close", "agency_affiliation_terminate", "agency_session_agency_open", "agency_invoice_balance", "agency_invoice_submit",
-            "agency_invoice_decide", "agency_password_reset_issue", "agency_password_reset_redeem")
+_REDRAWN = ("agency_close", "agency_affiliation_terminate", "agency_session_agency_open", "agency_invoice_balance",
+            "agency_invoice_submit",
+            "agency_invoice_decide", "agency_invoice_threshold_set", "agency_password_reset_issue",
+            "agency_password_reset_redeem")
 
 
 def _holds_state() -> tuple:
@@ -6619,7 +6621,7 @@ def _holds_state() -> tuple:
 
 
 def test_agency_holds_round_trip_restores_every_redrawn_function_and_refuses_while_records_exist(monkeypatch):
-    """Head-agnostic: down to its base and back. The downgrade restores the eight redrawn functions byte for byte and
+    """Head-agnostic: down to its base and back. The downgrade restores the nine redrawn functions byte for byte and
     the status CHECK; it refuses, changing nothing, while a suspension event exists. The upgrade backfills a hold for a
     for-cause closure recorded before it (Q2.4)."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)

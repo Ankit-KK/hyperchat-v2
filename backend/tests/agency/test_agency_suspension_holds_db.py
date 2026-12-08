@@ -210,6 +210,9 @@ def test_an_owner_hold_on_a_closed_agency_ends_its_restricted_portal_and_its_ses
         assert conn.execute("SELECT public.agency_portal_access(%s)", (agency_id,)).fetchone()[0] == "none"
     assert rb.get("/api/v1/agency/me", headers=AGENCY).status_code == 401  # its live session is gone
     assert _login(portal, "ash-own" + DOMAIN)[1].status_code == 401
+    _decide(_open_hold(agency_id), "released")  # released: restricted access is back, through a new sign-in only
+    assert rb.get("/api/v1/agency/me", headers=AGENCY).status_code == 401
+    assert _login(portal, "ash-own" + DOMAIN)[1].status_code == 200
 
 
 def test_a_restricted_agency_resets_its_password_and_a_for_cause_closure_kills_an_issued_link(portal):  # noqa: F811
@@ -530,3 +533,49 @@ def test_a_refund_on_a_blocked_accrual_counts_neither_it_nor_its_reversal(portal
             conn.execute("ALTER TABLE public.ledger_entries DISABLE TRIGGER ledger_entries_append_only")
             conn.execute("DELETE FROM public.ledger_entries WHERE provider_payment_id = 'pay_TESTholds80b'")
             conn.execute("ALTER TABLE public.ledger_entries ENABLE TRIGGER ledger_entries_append_only")
+
+
+# ── review round: access after a decided hold, and decision time (coordinator 2026-12-08) ──────────────────────
+
+def _access(agency_id: str) -> str:
+    with fixture_db() as conn:
+        return conn.execute("SELECT public.agency_portal_access(%s)", (agency_id,)).fetchone()[0]
+
+
+@pytest.mark.parametrize("decision, reinstate, expected", [("released", True, "restricted"),
+                                                         ("withheld", True, "restricted"),
+                                                         ("withheld", False, "none")])
+def test_a_closure_on_request_after_a_decided_hold(portal, decision, reinstate, expected):  # noqa: F811
+    local = f"ash-acc-{decision[:3]}{int(reinstate)}"
+    _, _, agency_id, aff = partner(portal, local)
+    before = eligible(agency_id, aff, 1000)
+    assert _status(portal, agency_id, "suspend", local, cause="for_cause", note="audit").status_code == 200
+    _decide(_open_hold(agency_id), decision)
+    if reinstate:
+        assert _status(portal, agency_id, "reinstate", local, note="decided").status_code == 200
+    assert _status(portal, agency_id, "close", local, cause="agency_request", note="ended").status_code == 200
+    assert _access(agency_id) == expected
+    assert (_login(portal, local + DOMAIN)[1].status_code == 200) is (expected == "restricted")
+    if decision == "withheld":
+        assert _reason(before) == "withheld"  # restricted access gives nothing withheld back
+
+
+def test_a_decision_that_waited_withholds_what_was_posted_while_it_waited(portal):  # noqa: F811
+    _, _, agency_id, aff = partner(portal, "ash-wait")
+    assert _status(portal, agency_id, "suspend", "ash-wait", cause="for_cause", note="audit").status_code == 200
+    hold = _open_hold(agency_id)
+    done = threading.Event()
+
+    def decide():
+        _decide(hold, "withheld")
+        done.set()
+    with fixture_db() as conn:
+        conn.execute("BEGIN")
+        conn.execute("SELECT pg_advisory_xact_lock(1634299497, hashtext(%s::text))", (agency_id,))  # 0074's lock
+        worker = threading.Thread(target=decide)
+        worker.start()
+        assert not done.wait(1.5), "the decision did not wait for the lock"
+        during = eligible(agency_id, aff, 700)  # posted while the decision waits
+        conn.execute("COMMIT")
+    worker.join(10)
+    assert _reason(during) == "withheld"  # the decision is dated after its locks, so the accrual falls before it

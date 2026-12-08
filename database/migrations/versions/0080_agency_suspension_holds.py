@@ -11,9 +11,10 @@ agency_commission_rate_at are untouched): a suspended agency's commission is sti
 
 Access, one rule for every way in:
 * agency_portal_access(agency) -> 'full' (active or suspended) | 'restricted' (closed, its newest closure's cause is
-  agency_request or admin_decision, and no agency-wide hold was ever opened on it: OD-P5, the pre-termination balance
-  and invoice submission only) | 'none' (closed for cause, closed with an agency-wide hold, or closed with no readable
-  closure record). Sign-in, the session-insert trigger (0070, redrawn), session resolve and the password reset (0079,
+  agency_request or admin_decision, and no agency-wide hold blocks it: OD-P5, the pre-termination balance and invoice
+  submission only) | 'none' (closed for cause whatever is decided; closed with an agency-wide hold that is open, or
+  whose newest decision is 'withheld' with no reinstatement of the agency after it; or closed with no readable closure
+  record). Decisions and reinstatements are dated with clock_timestamp() after their locks. Sign-in, the session-insert trigger (0070, redrawn), session resolve and the password reset (0079,
   redrawn) all ask it after taking their lock, in a later statement (a fresh snapshot sees what committed meanwhile).
 
 Suspension (OD-P4): agency_suspend / agency_reinstate (SECURITY DEFINER, EXECUTE hyperchat_app; an active admin, step-up
@@ -25,7 +26,8 @@ while an agency-wide for-cause hold is open.
 For-cause holds (OD-P5): agency_for_cause_holds, on a whole agency or on one affiliation, opened by an admin's
 for_cause suspension or closure (agency-wide) or for_cause termination of one partnership (that affiliation; 0070's
 agency_affiliation_terminate, redrawn), by the owner at any time (an owner-only row, a note required; also on a closed
-agency: an agency-wide hold then ends its restricted access and revokes its live portal sessions), and by this
+agency: an agency-wide hold then ends its restricted access until the owner releases it, and revokes its live portal
+sessions), and by this
 migration's backfill for every existing for_cause closure and termination. Holds are append-only; one is open until a
 decision is recorded on it.
 * agency_for_cause_decisions (owner-only, append-only): 'released' or 'withheld' with a note; the newest decision of a
@@ -397,10 +399,20 @@ ACCESS_SQL = f"""
                     WHEN (SELECT e.cause FROM public.agency_status_events e
                           WHERE e.agency_id = g.id AND e.action = 'closed'
                           ORDER BY e.created_at DESC, e.id DESC LIMIT 1) IN ('agency_request', 'admin_decision')
-                         AND NOT EXISTS (SELECT 1 FROM public.{HOLDS} h WHERE h.agency_id = g.id
-                                         AND h.affiliation_id IS NULL)
+                         -- an agency-wide hold locks it out while open, or while its newest decision is 'withheld'
+                         -- and no reinstatement of the agency came after that decision
+                         AND NOT EXISTS (
+                             SELECT 1 FROM public.{HOLDS} h
+                             LEFT JOIN LATERAL (SELECT d.decision, d.created_at FROM public.{DECISIONS} d
+                                                WHERE d.hold_id = h.id ORDER BY d.created_at DESC, d.id DESC
+                                                LIMIT 1) last ON true
+                             WHERE h.agency_id = g.id AND h.affiliation_id IS NULL
+                               AND (last.decision IS NULL
+                                    OR (last.decision = 'withheld' AND NOT EXISTS (
+                                        SELECT 1 FROM public.agency_status_events r WHERE r.agency_id = g.id
+                                        AND r.action = 'reinstated' AND r.created_at > last.created_at))))
                          THEN 'restricted'
-                    ELSE 'none' END  -- for cause, an agency-wide hold, or no readable closure record: fail closed
+                    ELSE 'none' END  -- for cause, a blocking hold, or no readable closure record: fail closed
         FROM public.agencies g WHERE g.id = p_agency
     $$
 """
@@ -480,10 +492,11 @@ LIFT_SQL = f"""
     DECLARE g public.agencies%ROWTYPE; n integer; total bigint; cur text[]; lift uuid; ok boolean;
     BEGIN
         SELECT * INTO g FROM public.agencies WHERE id = p_agency FOR UPDATE;
-        {_ADVISORY.format(agency='p_agency')}
         IF NOT FOUND THEN
             RAISE EXCEPTION 'hold lift refused: no such agency' USING ERRCODE = 'check_violation';
-        ELSIF {_OPEN_AGENCY_HOLD.format(agency='g.id')} THEN
+        END IF;
+        {_ADVISORY.format(agency='p_agency')}
+        IF {_OPEN_AGENCY_HOLD.format(agency='g.id')} THEN
             RAISE EXCEPTION 'hold lift refused: an agency-wide for-cause hold is open' USING ERRCODE = 'check_violation';
         END IF;
         ok := CASE p_basis
@@ -565,11 +578,13 @@ DECISION_GUARD_SQL = f"""
     DECLARE ag uuid;
     BEGIN
         NEW.recorded_by := session_user;
-        NEW.created_at := now();
         NEW.note := btrim(NEW.note);
         SELECT agency_id INTO ag FROM public.{HOLDS} WHERE id = NEW.hold_id;
         PERFORM 1 FROM public.agencies WHERE id = ag FOR SHARE;
         {_ADVISORY.format(agency='ag')}
+        -- the real time, taken after both locks: an accrual posted while this decision waited is before it, and
+        -- decisions (and reinstatements, dated the same way) order as they committed
+        NEW.created_at := clock_timestamp();
         RETURN NEW;
     END $$
 """
@@ -659,8 +674,10 @@ REINSTATE_SQL = f"""
         PERFORM public.stepup_authorize('{REINSTATE_ACTION}', 'agency:' || g.id, '{{}}'::jsonb, 'agencies.reinstate');
         UPDATE public.agencies SET status = 'active' WHERE id = g.id;
         INSERT INTO public.agency_status_events (agency_id, action, cause, previous_status, actor_user_id, note,
-                                                 affiliations_terminated, invitations_revoked, sessions_revoked)
-        VALUES (g.id, 'reinstated', 'admin_decision', g.status, p_actor, note, 0, 0, 0);
+                                                 affiliations_terminated, invitations_revoked, sessions_revoked,
+                                                 created_at)
+        VALUES (g.id, 'reinstated', 'admin_decision', g.status, p_actor, note, 0, 0, 0, clock_timestamp());
+        -- (dated after its locks, as decisions are: agency_portal_access compares the two)
         RETURN 'reinstated';
     END $$
 """
