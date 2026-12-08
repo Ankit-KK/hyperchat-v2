@@ -57,6 +57,9 @@ function useList<T>(ctx: Ctx, read: () => Promise<ApiResult<T>>, deps: unknown[]
   return { data, reread, retry: failed && <Retry text={failed} onRetry={reread} /> };
 }
 
+/** backend/app/routers/agency_invoices.py admin_list_invoices: ORDER BY created_at DESC LIMIT 500, no paging. */
+export const INVOICE_LIST_CAP = 500;
+
 export function Invoices({ ctx }: { ctx: Ctx }) {
   const { guard, panel, cancel } = useGuard(ctx);
   const [state, setState] = useState("submitted");
@@ -108,6 +111,14 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
         </select>
       </div>
       {list.retry}
+      {list.data && list.data.invoices.length >= INVOICE_LIST_CAP && (
+        // The API lists at most the newest 500 and takes no page parameters (routers/agency_invoices.py): say so,
+        // never let a cut list look complete.
+        <Alert tone="info">
+          Showing the newest {INVOICE_LIST_CAP} invoices, the most the API returns. Choose a narrower state to
+          see older ones.
+        </Alert>
+      )}
       {list.data && list.data.invoices.length === 0 && (
         <p className="text-muted-foreground">No invoices here.</p>
       )}

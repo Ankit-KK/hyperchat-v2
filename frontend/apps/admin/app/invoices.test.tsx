@@ -107,6 +107,21 @@ afterEach(() => {
 });
 
 describe("agency invoices", () => {
+  it("says when the list is cut at the API's 500 (it has no paging), and not before", async () => {
+    answers.list = () =>
+      ok({
+        invoices: Array.from({ length: 500 }, (_, n) => invoice({ id: `inv${n}`, invoice_number: `N-${n}` })),
+      });
+    render(<Invoices ctx={draft} />);
+    expect(await screen.findByText(/Showing the newest 500 invoices/)).toBeTruthy();
+    cleanup();
+    answers.list = () => ok({ invoices: Array.from({ length: 499 }, (_, n) => invoice({ id: `inv${n}` })) });
+    render(<Invoices ctx={draft} />);
+    await vi.waitFor(() => expect(names()).toContain("list"));
+    await vi.waitFor(() => expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0));
+    expect(screen.queryByText(/Showing the newest 500 invoices/)).toBeNull();
+  });
+
   it("approves only as a claim, saying it is not a payment, through agency.invoice.decide on that invoice", async () => {
     render(<Invoices ctx={active} />);
     const approve = await screen.findByRole("button", { name: "Approve as a claim (not a payment)…" });
