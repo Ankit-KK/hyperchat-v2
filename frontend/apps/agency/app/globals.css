@@ -134,6 +134,9 @@
   --hc-color-ring: #b8702f;
   --hc-color-primary: #221f1c;
   --hc-color-primary-foreground: #f3ede2;
+  /* As packages/ui tokens.css: the Button fills with primary-fill; the dark button, hover as opacity-90 gave. */
+  --hc-color-primary-fill: #221f1c;
+  --hc-color-primary-fill-hover: #373430;
   --hc-color-accent: #75451d;
   --hc-color-destructive: #9b2c1c;
   --hc-color-destructive-foreground: #f3ede2;
