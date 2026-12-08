@@ -132,6 +132,15 @@ describe("headers", () => {
       "media-src 'self' https://acct.r2.cloudflarestorage.com;",
     );
     expect(securityHeaders("dashboard", opts)["Content-Security-Policy"]).not.toContain("media-src");
+    // Soundboard uploads: the dashboard may PUT to the media bucket's origin; no other host gains it.
+    expect(securityHeaders("dashboard", media)["Content-Security-Policy"]).toContain(
+      "connect-src 'self' https://api.quicktestspace.site wss://*.pusher.com https://acct.r2.cloudflarestorage.com;",
+    );
+    for (const zone of ["public", "auth", "overlay"] as const) {
+      const csp = securityHeaders(zone, media)["Content-Security-Policy"]!;
+      const connect = csp.split("; ").find((d) => d.startsWith("connect-src"));
+      expect(connect).not.toContain("r2.cloudflarestorage.com");
+    }
     for (const zone of ["auth", "overlay"] as const) {
       expect(securityHeaders(zone, media)["Content-Security-Policy"]).not.toContain("media-src");
     }

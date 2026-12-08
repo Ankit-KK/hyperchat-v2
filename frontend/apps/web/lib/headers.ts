@@ -44,11 +44,12 @@ export function securityHeaders(
     // Donor checkout runs on the public host only: Razorpay Checkout's frame and its API (checkout.js itself loads
     // under 'strict-dynamic'). Razorpay publishes no host list; a real payment on DEV is still to be checked.
     // The dashboard's live moderation updates: Pusher's websocket (ws-<cluster>.pusher.com; the cluster comes from
-    // the API at runtime, so the host is a wildcard). Dashboard host only.
+    // the API at runtime, so the host is a wildcard). Dashboard host only. Also the dashboard's soundboard uploads:
+    // a presigned PUT signed against the same R2 endpoint as the signed media, so exactly the media bucket's origin.
     zone === "public"
       ? `connect-src 'self' ${apiOrigin} ${RAZORPAY_CONNECT}`
       : zone === "dashboard"
-        ? `connect-src 'self' ${apiOrigin} ${PUSHER_CONNECT}`
+        ? `connect-src 'self' ${apiOrigin} ${PUSHER_CONNECT}${mediaOrigin ? ` ${mediaOrigin}` : ""}`
         : `connect-src 'self' ${apiOrigin}`,
     ...(zone === "public" ? [`frame-src ${RAZORPAY_FRAMES}`] : []),
     // Public host only. HyperSound previews: the API signs a bucket URL for a minute, so only that bucket's origin.

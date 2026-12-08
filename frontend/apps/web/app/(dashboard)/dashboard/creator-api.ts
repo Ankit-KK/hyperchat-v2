@@ -67,6 +67,52 @@ export type SoundboardTerms = Schemas["app__soundboard__models__TermsStatus"];
 export type Board = Schemas["Board"];
 export type Slot = Schemas["Slot"];
 export type BoardChanges = Partial<Schemas["SoundboardChanges"]>; // each list defaults to [] on the server
+export type SoundKind = "audio" | "image";
+export type SoundFiles = { display_name: string; audio: File; image: File };
+const UPLOAD_TIMEOUT_MS = 60_000; // up to 3 MB straight to storage: one attempt, never retried
+const UPLOAD_FAILED: ApiResult<never> = {
+  ok: false,
+  error: { kind: "network", error: "The file did not reach storage. Please try again." },
+};
+
+/**
+ * One file to the media bucket: the API answers a five-minute PUT URL for a key of its own making, the file goes
+ * there with exactly the signed headers, and the key is then confirmed by the create, swap or replace call (which
+ * checks the bytes). The PUT URL is a credential: it stays in this function and is never stored or logged.
+ */
+async function uploadSoundFile(streamer: string, kind: SoundKind, file: File): Promise<ApiResult<string>> {
+  const ticket = await browserApi.post(
+    "/api/v1/dashboard/streamers/{streamer}/soundboard/uploads",
+    { kind, content_type: file.type, content_length: file.size },
+    { params: { streamer } },
+  );
+  if (!ticket.ok) return ticket;
+  try {
+    const put = await fetch(ticket.data.upload_url, {
+      method: "PUT",
+      headers: ticket.data.required_headers,
+      body: file,
+      credentials: "omit",
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    });
+    if (!put.ok) return UPLOAD_FAILED;
+  } catch {
+    return UPLOAD_FAILED;
+  }
+  return { ok: true, status: 200, data: ticket.data.key };
+}
+
+async function uploadPair(streamer: string, sound: SoundFiles) {
+  const audio = await uploadSoundFile(streamer, "audio", sound.audio);
+  if (!audio.ok) return audio;
+  const image = await uploadSoundFile(streamer, "image", sound.image);
+  if (!image.ok) return image;
+  return {
+    ok: true as const,
+    status: 200,
+    data: { display_name: sound.display_name, audio_key: audio.data, image_key: image.data },
+  };
+}
 export type Transcription = { status: string; transcript: string | null };
 export type ImageKind = "profile" | "background";
 export type CurrentImage = {
@@ -190,6 +236,41 @@ export const creatorApi = {
   restoreBoard: (streamer: string) =>
     browserApi.post("/api/v1/dashboard/streamers/{streamer}/soundboard/restore-defaults", undefined, {
       params: { streamer },
+    }),
+  /** A new sound of the creator's own (both files uploaded first). */
+  addSound: async (streamer: string, sound: SoundFiles) => {
+    const body = await uploadPair(streamer, sound);
+    if (!body.ok) return body;
+    return browserApi.post("/api/v1/dashboard/streamers/{streamer}/soundboard/slots", body.data, {
+      params: { streamer },
+    });
+  },
+  /** A new sound in a swappable place: spends one swap of the API's budget and starts that place's cooldown. */
+  swapSound: async (streamer: string, index: number, sound: SoundFiles) => {
+    const body = await uploadPair(streamer, sound);
+    if (!body.ok) return body;
+    return browserApi.put("/api/v1/dashboard/streamers/{streamer}/soundboard/swappable/{index}", body.data, {
+      params: { streamer, index: String(index) },
+    });
+  },
+  replaceSoundFile: async (streamer: string, slotId: string, kind: SoundKind, file: File) => {
+    const key = await uploadSoundFile(streamer, kind, file);
+    if (!key.ok) return key;
+    return kind === "audio"
+      ? browserApi.patch(
+          "/api/v1/dashboard/streamers/{streamer}/soundboard/slots/{slot_id}/audio",
+          { audio_key: key.data },
+          { params: { streamer, slot_id: slotId } },
+        )
+      : browserApi.patch(
+          "/api/v1/dashboard/streamers/{streamer}/soundboard/slots/{slot_id}/image",
+          { image_key: key.data },
+          { params: { streamer, slot_id: slotId } },
+        );
+  },
+  deleteSound: (streamer: string, slotId: string) =>
+    browserApi.delete("/api/v1/dashboard/streamers/{streamer}/soundboard/slots/{slot_id}", {
+      params: { streamer, slot_id: slotId },
     }),
   /** A two-minute signed URL for one of the board's own sounds: asked on each click, never stored. */
   playSound: (streamer: string, soundUrl: string) =>

@@ -285,7 +285,15 @@ that text.
 - Changes are one `PATCH .../soundboard` each (hide, show at the first free place, rename, move), then the board is
   read again. A move exchanges places with the nearest movable sound in one `reorder`; locked sounds keep their place
   and have only Play. Restore defaults asks first (`POST .../restore-defaults`).
-- Custom sound uploads, swaps, replacements and deletion are phase 3d-2c.
+- Custom sounds (phase 3d-2c): add a sound (it starts hidden), swap a new sound into a swappable place, give a sound
+  a new sound file or picture, and delete the creator's own sounds. Each file is checked here against
+  `soundboard/rules.py` (MP3 up to 1.5 MB and 7 s; GIF, PNG, JPEG or WebP up to 3 MB), then `POST .../uploads` gives a
+  five-minute PUT URL for a key of the API's making, the file goes straight to the bucket with exactly the signed
+  headers and no cookies, and the create, swap or replace call confirms the key (the API checks the bytes). The PUT URL
+  is never stored or logged, and a failed upload is never retried by itself. Replacing, swapping and deleting say
+  what they do before the button that does it. The swap budget and each place's cooldown are shown as the board
+  answers them. The dashboard host's CSP adds the media bucket's origin to `connect-src` for the PUT (it is signed
+  against the same R2 endpoint as the signed media URLs); no other host gains it.
 
 ## Sharing the apex with the marketing website
 
