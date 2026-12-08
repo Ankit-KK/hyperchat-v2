@@ -5,30 +5,30 @@ later, the background worker. The frontend is deployed separately (Vercel).
 
 | Environment | API host | Database | Status |
 |---|---|---|---|
-| v2 development | `api.quicktestspace.site` | `hyperchat_dev` on cluster `15/restoretest` (port 5433); planned move: `17/hyperchat_dev` (port 5433) on its own host (see "DEV on its own host") | running; the only environment for development and testing |
+| v2 development | `api.quicktestspace.site` | `hyperchat_dev` on cluster `17/hyperchat_dev` (port 5433), on DEV's own host since 2026-12-07 (see "DEV on its own host") | running; the only environment for development and testing |
 | production | `api.hyperchat.space` | `hyperchat` on cluster `17/hyperchat` (port 5432) | reserved: deployed and idle until the final cutover phase |
 
 The development API trusts only development frontend origins (`HYPERCHAT_FRONTEND_URL=https://app.quicktestspace.site`,
 `HYPERCHAT_ALLOWED_ORIGINS=http://localhost:5173`); it never trusts the production site.
 
-`hyperchat_restore_test` (also on `15/restoretest`) is the read-only restore of the legacy
+`hyperchat_restore_test` (on the stopped, retained `15/restoretest` cluster on the production VPS) is the read-only restore of the legacy
 production dump. It is a migration source only and never an application database.
 
 ### DEV on its own host (PostgreSQL 17)
-Owner directive 2026-12-07: DEV moves from the shared VPS to a host of its own with PostgreSQL 17; production keeps its
-own host and is not part of this. The tooling supports both DEV placements with one explicit setting, today's value as
-the default; every other value is refused:
+**Done 2026-12-07:** DEV runs on a host of its own with PostgreSQL 17; the VPS serves production only, and its DEV
+cluster `15/restoretest` is stopped and kept. PostgreSQL 17 is the only target version. The tooling still defaults to the
+old placement, so on DEV's host every command passes the 17 setting below; every other value is refused:
 
-| | Shared VPS (today, default) | DEV's own host |
+| | Shared VPS (until 2026-12-07; still the tools' default) | DEV's own host (current) |
 |---|---|---|
 | Cluster | `15/restoretest` :5433 | `17/hyperchat_dev` :5433 (`setup_cluster.sh 17 hyperchat_dev 5433 hyperchat_dev`: UTF8, C.UTF-8, DEV ident map) |
 | Backup unit drop-in | `hyperchat-dev-pgbackup.service.d/cluster-15-restoretest.conf` | `.../cluster-17-hyperchat_dev.conf` (sets `HYPERCHAT_BACKUP_CLUSTER`) |
 | Isolation audit | `bash deploy/check_isolation.sh dev` | `HYPERCHAT_DEV_CLUSTER=17/hyperchat_dev bash deploy/check_isolation.sh dev` |
 | Port, socket, database, env files | 5433, `/var/run/postgresql`, `hyperchat_dev`, unchanged | the same |
 
-DEV's own host is the repurposed PAY-15 laboratory VM on Oracle Cloud (aarch64), with the two lab PostgreSQL clusters
-(`15/pay15test`, `17/pay15test`) kept on it, stopped (start mode manual) and never written by DEV. Its preconditions
-(not facts; each needs its own approval): Ubuntu 24.04 LTS as installed (no OS upgrade); `python3.14` and
+DEV's own host is a VM on Oracle Cloud (aarch64). It was earlier used for PAY-15 database testing; those two old
+clusters (`15/pay15test`, `17/pay15test`) stay on it, stopped (start mode manual) and never written by DEV. Its setup
+as planned before the move (installed 2026-12-07): Ubuntu 24.04 LTS as installed (no OS upgrade); `python3.14` and
 `python3.14-venv` from the deadsnakes PPA, the only packages that PPA may supply (apt preferences pin, signing key
 checked against Launchpad's recorded fingerprint; community-maintained, so its security updates are watched and
 applied by hand), with a hash-pinned standalone CPython build as the fallback; Ubuntu's nginx 1.24 (the DEV vhost uses
@@ -36,7 +36,14 @@ applied by hand), with a hash-pinned standalone CPython build as the fallback; U
 PGDG; only the DEV units, vhost (`api.quicktestspace.site.conf`), catch-all and the four DEV snippets are installed there, never a
 `hyperchat-prod-*` unit or `api.hyperchat.space*` file; the PostgreSQL 15 binaries stay installed while any DEV set
 taken on `15/restoretest` is in retention (docs/backup-recovery.md); `nginx_fingerprints.txt` records the VPS, so the new
-host gets its own install record. The PAY-15 6b gate kit (`deploy/pay15-6b/`) is bound to the VPS's DEV cluster and is
+host gets its own install record.
+
+Two host facts the repository does not show:
+- `setup_cluster.sh` grants CONNECT on the new database to every application role, including `hyperchat_invoice_scan`.
+  On DEV that grant is deliberately revoked until the invoice scanner is approved; activating the scanner grants it again.
+- The DEV backup monitor (S0-6) is installed on DEV's host but is not in this repository.
+
+The PAY-15 6b gate kit (`deploy/pay15-6b/`) is bound to the VPS's DEV cluster and is
 not used on the new host.
 
 ## Contents
@@ -110,7 +117,7 @@ api.env.production.example      template for /etc/hyperchat-prod/api.env (PRODUC
 ## API sockets (security audit run-5, NV5-2)
 Each API listens only on a Unix socket that systemd owns: `hyperchat-api.socket` (`/run/hyperchat-api.sock`, DEV) and
 `hyperchat-prod-api.socket` (`/run/hyperchat-prod-api.sock`), both `root:www-data 0660`, handed to uvicorn as fd 3.
-DEV and production share this VPS, and 127.0.0.1 is shared by every OS user on it, so a loopback TCP port let the DEV
+DEV and production shared one VPS until 2026-12-07, and 127.0.0.1 is shared by every OS user on a host, so a loopback TCP port let the DEV
 user (or anything running as it) connect to production and forge `X-Forwarded-For`. Now only nginx (group www-data)
 and root can connect; `app.core.proxy` takes the right-most `X-Forwarded-For` hop from a socket peer, and a socket peer
 without the header is a local deploy check. No OS user but nginx may be in group www-data (`check_isolation.sh`).
@@ -289,7 +296,7 @@ DEV alert delivery posts as its own payment-alert bot, never the API's bot. Its 
 
 ## Production API (`api.hyperchat.space`)
 Reserved for the final cutover phase: V2 is developed and tested against DEV only. Production runs
-next to DEV on the same VPS, fully separated:
+on its own VPS; until 2026-12-07 DEV ran next to it there, fully separated as below:
 
 | | DEV | PRODUCTION |
 |---|---|---|
@@ -299,7 +306,7 @@ next to DEV on the same VPS, fully separated:
 | Releases / current | `/opt/hyperchat/releases/<commit>`, `/opt/hyperchat/current` | `/opt/hyperchat-prod/releases/<commit>`, `/opt/hyperchat-prod/current` |
 | Environment file | `/etc/hyperchat/api.env` | `/etc/hyperchat-prod/api.env` (root:hyperchat-prod 0640) |
 | systemd | `hyperchat-api`, `hyperchat-worker` (Phase 8), `hyperchat-cleanup.timer` | `hyperchat-prod-api`, `hyperchat-prod-worker` (not installed yet, below), `hyperchat-prod-cleanup.timer` |
-| Database | `hyperchat_dev`, cluster `15/restoretest` :5433 (on its own host: `17/hyperchat_dev` :5433) | `hyperchat`, cluster `17/hyperchat` :5432 |
+| Database | `hyperchat_dev`, cluster `17/hyperchat_dev` :5433 on DEV's own host (`15/restoretest` on the VPS until 2026-12-07) | `hyperchat`, cluster `17/hyperchat` :5432 |
 | Ident map | `pg_ident.conf` | `pg_ident.production.conf` (the DEV user has no mapping) |
 | Rate-limit zone | `hyperchat_public` | `hyperchat_public_prod` |
 
