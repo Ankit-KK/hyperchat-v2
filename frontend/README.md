@@ -223,6 +223,18 @@ shows the last creator's data.
   (`PUT .../images/profile|background`, JPG/PNG/WebP, 5 and 10 MB, one at a time). The API checks, crops (16:9 around
   the centre for the background, at least 1920 x 1080) and resizes; its refusal is shown. No crop rectangle yet.
 
+### Creator dashboard: settings (phase 3c)
+
+The Settings section edits `GET/PATCH .../settings` in groups (what viewers can send, minimum amounts, moderation,
+overlay, goal, accent colour) and the display name (`PUT .../name`, its own write; the API reports the changes left).
+
+- The form keeps only what the creator edits. Save sends the fields whose value differs from what the API last
+  answered, never the rest, so an older value the current rules would refuse (a minimum below today's floor for new
+  values) is never sent again and never blocks saving another field. No floor is copied here: the API decides, and its
+  refusal is shown as it words it, with the edits kept.
+- An emptied amount stays as stored (the API takes no null there); only the voice ID can be cleared.
+- Not yet: editing the message-length and voice-length tiers.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`

@@ -31,6 +31,9 @@ vi.mock("./interactions", () => ({
 vi.mock("./images", () => ({
   Images: ({ creator }: { creator: { name: string } }) => <p>images of {creator.name}</p>,
 }));
+vi.mock("./settings", () => ({
+  SettingsView: ({ creator }: { creator: { name: string } }) => <p>settings of {creator.name}</p>,
+}));
 const { CreatorHome, KycReturn } = await import("./onboarding");
 
 const HOME = "https://quicktestspace.site";
@@ -148,6 +151,8 @@ describe("the creator home", () => {
     expect(nav.getByRole("button", { name: "Interactions" }).getAttribute("aria-current")).toBe("page");
     fireEvent.click(nav.getByRole("button", { name: "Images" }));
     expect(screen.getByText("images of Tsukii")).toBeTruthy();
+    fireEvent.click(nav.getByRole("button", { name: "Settings" }));
+    expect(screen.getByText("settings of Tsukii")).toBeTruthy();
   });
 
   it("shows nothing for a member without a checklist (403)", async () => {

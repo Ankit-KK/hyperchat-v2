@@ -38,6 +38,8 @@ const cast = <T>(result: ApiResult<unknown>) => result as ApiResult<T>;
 
 export type Interaction = Schemas["DonationItem"];
 export type InteractionStats = Schemas["DonationStats"];
+export type Settings = Schemas["DashboardSettings"];
+export type SettingsPatch = Schemas["SettingsPatch"];
 export type ImageKind = "profile" | "background";
 export type CurrentImage = {
   url: string | null;
@@ -81,6 +83,13 @@ export const creatorApi = {
   stats: (streamer: string) =>
     browserApi.get("/api/v1/dashboard/streamers/{streamer}/donations/stats", { params: { streamer } }),
   exportCsv,
+  settings: (streamer: string) =>
+    browserApi.get("/api/v1/dashboard/streamers/{streamer}/settings", { params: { streamer } }),
+  /** Only the changed fields: an absent field is left as it is (and an old value is never re-checked). */
+  saveSettings: (streamer: string, changes: SettingsPatch) =>
+    browserApi.patch("/api/v1/dashboard/streamers/{streamer}/settings", changes, { params: { streamer } }),
+  rename: (streamer: string, name: string) =>
+    browserApi.put("/api/v1/dashboard/streamers/{streamer}/name", { name }, { params: { streamer } }),
   images: async (streamer: string) =>
     cast<Record<ImageKind, CurrentImage>>(
       await browserApi.get("/api/v1/streamers/{streamer}/images", { params: { streamer } }),
