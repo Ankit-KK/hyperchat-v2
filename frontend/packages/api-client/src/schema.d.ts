@@ -54,8 +54,9 @@ export interface paths {
          * Close Agency
          * @description End the partnership with an agency (step-up agency.close on agency:{id} with {cause}; final): it becomes
          *     closed, its open partnerships are terminated, its open invitations and owner invitations revoked and its portal
-         *     sessions revoked, in one transaction (audited with the cause). No commission, hold or invoice effect (OD-P4, OD-P5
-         *     open).
+         *     sessions revoked, in one transaction (audited with the cause). Commission earned before stays (OD-P5); a closure
+         *     not for cause leaves the owner a restricted portal (balance and invoice submission), a closure for cause locks the
+         *     portal and opens a for-cause hold (0080).
          */
         post: operations["close_agency_api_v1_admin_agencies__agency_id__close_post"];
         delete?: never;
@@ -102,6 +103,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/margins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agency Margins
+         * @description Estimated and actual commission margins of one agency (0081, admin only; nothing of this reaches the agency
+         *     portal or a creator): per partnership and currency, the summary, and the agency's renegotiation warnings. The cost
+         *     is estimated on the gross as recognized, before refunds (a provider may keep its fee); platform and commission are
+         *     net of refunds.
+         */
+        get: operations["agency_margins_api_v1_admin_agencies__agency_id__margins_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agencies/{agency_id}/owner-invite": {
         parameters: {
             query?: never;
@@ -123,6 +147,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/reinstate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reinstate Agency
+         * @description Reinstate a suspended agency (step-up agency.reinstate on agency:{id}); refused while a for-cause hold is open.
+         *     Held commission is not released by this: the owner records the release (OD-P4).
+         */
+        post: operations["reinstate_agency_api_v1_admin_agencies__agency_id__reinstate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agencies/{agency_id}/suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suspend Agency
+         * @description Suspend an active agency (OD-P4; step-up agency.suspend on agency:{id} with {cause}). Its commission keeps being
+         *     recorded, on hold; it cannot submit invoices and none is approved. Cause for_cause also opens a for-cause hold
+         *     (OD-P5) that only the owner's recorded decision closes.
+         */
+        post: operations["suspend_agency_api_v1_admin_agencies__agency_id__suspend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agency-affiliations": {
         parameters: {
             query?: never;
@@ -135,6 +202,27 @@ export interface paths {
          * @description Affiliation records, newest first; state: needs_admin_review (default), pending_identity, refused or all.
          */
         get: operations["list_affiliations_api_v1_admin_agency_affiliations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-affiliations/margin-warnings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Margin Warnings
+         * @description OD-P8-3 renegotiation warnings (admin only): the creator's fee now below the rate in force, or the margin now
+         *     below zero (or below the owner-approved minimum) at current costs. The alert itself is the 0088 monitor's.
+         */
+        get: operations["margin_warnings_api_v1_admin_agency_affiliations_margin_warnings_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -864,6 +952,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/kyc/identity-matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Identity Matches
+         * @description The identity match queue (0082): open cases first, then resolved ones with the decision and reason.
+         */
+        get: operations["identity_matches_api_v1_admin_kyc_identity_matches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/kyc/identity-matches/{case_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Identity Match
+         * @description Record the reviewer's decision (step-up kyc.identity_match.resolve on identity-match-case:{id} with
+         *     {decision}). It records the decision only: any change to either account uses the existing admin actions.
+         */
+        post: operations["resolve_identity_match_api_v1_admin_kyc_identity_matches__case_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/onboarding": {
         parameters: {
             query?: never;
@@ -1233,6 +1362,47 @@ export interface paths {
         put?: never;
         /** Agency Logout */
         post: operations["agency_logout_api_v1_agency_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/auth/password/forgot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agency Forgot Password
+         * @description Request an agency owner reset link (migration 0079). The same answer whether or not the address has an agency
+         *     account; the lookup and the email run after the response. Never touches a HyperChat (creator) account.
+         */
+        post: operations["agency_forgot_password_api_v1_agency_auth_password_forgot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/auth/password/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agency Reset Password
+         * @description Spend a reset link once: sets the new password and signs every agency session of the account out.
+         */
+        post: operations["agency_reset_password_api_v1_agency_auth_password_reset_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2651,6 +2821,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/signups/agency-invitation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agency Invitation
+         * @description The form's prefill for an agency link: the inviting agency's name and the agreement to accept. 404 for a link
+         *     that is unknown, used, revoked, expired or from an agency that is not active. Never the invited address.
+         */
+        post: operations["agency_invitation_api_v1_public_signups_agency_invitation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/signups/confirm": {
         parameters: {
             query?: never;
@@ -2663,7 +2854,8 @@ export interface paths {
         /**
          * Confirm Signup
          * @description Redeem a confirmation link (single use, 1 hour). 400 with code email_not_verified when it is unknown, used,
-         *     replaced by a newer one or expired.
+         *     replaced by a newer one or expired. A recorded agency invitation is redeemed in the same transaction; whatever
+         *     its outcome, the answer is the same (OD-P1).
          */
         post: operations["confirm_signup_api_v1_public_signups_confirm_post"];
         delete?: never;
@@ -3304,12 +3496,44 @@ export interface components {
             /** Note */
             note: string;
         };
+        /** AgencyForgotIn */
+        AgencyForgotIn: {
+            /** Email */
+            email: string;
+        };
+        /** AgencyInviteIn */
+        AgencyInviteIn: {
+            /** Agency Invite */
+            agency_invite: string;
+        };
         /** AgencyLoginIn */
         AgencyLoginIn: {
             /** Email */
             email: string;
             /** Password */
             password: string;
+        };
+        /** AgencyReinstateIn */
+        AgencyReinstateIn: {
+            /** Note */
+            note: string;
+        };
+        /** AgencyResetIn */
+        AgencyResetIn: {
+            /** New Password */
+            new_password: string;
+            /** Token */
+            token: string;
+        };
+        /** AgencySuspendIn */
+        AgencySuspendIn: {
+            /**
+             * Cause
+             * @enum {string}
+             */
+            cause: "agency_request" | "admin_decision" | "for_cause";
+            /** Note */
+            note: string;
         };
         /** AmountTier */
         AmountTier: {
@@ -3814,6 +4038,13 @@ export interface components {
         Hypersounds: {
             /** Sounds */
             sounds: components["schemas"]["Hypersound"][];
+        };
+        /** IdentityResolve */
+        IdentityResolve: {
+            /** Decision */
+            decision: string;
+            /** Reason */
+            reason: string;
         };
         /** ImageReplace */
         ImageReplace: {
@@ -4325,6 +4556,14 @@ export interface components {
         };
         /** SignupRequest */
         SignupRequest: {
+            /** Accept Agreement */
+            accept_agreement?: boolean | null;
+            /** Agency Invite */
+            agency_invite?: string | null;
+            /** Agreement Sha256 */
+            agreement_sha256?: string | null;
+            /** Agreement Version */
+            agreement_version?: string | null;
             /** Email */
             email: string;
             /** Instagram Handle */
@@ -4800,6 +5039,39 @@ export interface operations {
             };
         };
     };
+    agency_margins_api_v1_admin_agencies__agency_id__margins_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     invite_agency_owner_api_v1_admin_agencies__agency_id__owner_invite_post: {
         parameters: {
             query?: never;
@@ -4813,6 +5085,80 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reinstate_agency_api_v1_admin_agencies__agency_id__reinstate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyReinstateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suspend_agency_api_v1_admin_agencies__agency_id__suspend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencySuspendIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4864,6 +5210,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    margin_warnings_api_v1_admin_agency_affiliations_margin_warnings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -6196,6 +6564,61 @@ export interface operations {
             };
         };
     };
+    identity_matches_api_v1_admin_kyc_identity_matches_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    resolve_identity_match_api_v1_admin_kyc_identity_matches__case_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityResolve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     onboarding_progress_api_v1_admin_onboarding_get: {
         parameters: {
             query?: {
@@ -6834,6 +7257,76 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    agency_forgot_password_api_v1_agency_auth_password_forgot_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyForgotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agency_reset_password_api_v1_agency_auth_password_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyResetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -9407,6 +9900,39 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agency_invitation_api_v1_public_signups_agency_invitation_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyInviteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
