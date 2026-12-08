@@ -17,9 +17,16 @@ so only the mailbox click (the confirmation email names the agency) proves the c
   unexpired, bound to the application's address and the agency active; else NULL. The confirmation email names it.
 * agency_invitation_agency(token_hash, email) (hyperchat_app): the same for a link (email NULL: any address). The
   form's prefill reads it; with an address, it decides whether the "not eligible" email may be sent.
-* agency_signup_redeem(signup) (hyperchat_app): for a confirmed application with a recorded invitation, 0064's
-  agency_invitation_redeem; 'none' without one, 'not_confirmed' before confirmation. hyperchat_app loses EXECUTE on
-  agency_invitation_redeem itself, so nothing redeems an unconfirmed application.
+* signup_confirm_tokens.agency_invite_hash: what a confirmation link's email named. A trigger
+  (signup_confirm_tokens_agency_named) sets it at INSERT, whatever the writer sends, to the recorded invitation while
+  agency_signup_context_agency names it, else NULL, and refuses any later change. The email is rendered from the same
+  transaction, so a link names an agency exactly when its email did.
+* agency_signup_redeem(signup, confirm_token_hash) (hyperchat_app): for a confirmed application with a recorded
+  invitation, 0064's agency_invitation_redeem, but only when the link that was clicked named that invitation; a plain
+  link (sent before the invitation was recorded, or while the email limit held a new one back) or a link naming
+  another invitation answers 'not_named': the application is confirmed plain and the invitation stays open. 'none'
+  without an invitation, 'not_confirmed' before confirmation. hyperchat_app loses EXECUTE on agency_invitation_redeem
+  itself, so nothing redeems an unconfirmed application.
 * OD-P2 (trigger agency_affiliation_refused_rejects_application on agency_affiliations): when an affiliation is
   refused (an exact match at redemption, or an admin refusing an ambiguous one), the application it came from is
   rejected if it is still 'submitted' and confirmed, by nobody (reviewed_by NULL), with a fixed reason and an
@@ -45,8 +52,9 @@ TABLE = "agency_signup_context"
 APP_FUNCTIONS = ("public.agency_signup_context_set(uuid, text, text, text)",
                  "public.agency_signup_context_agency(uuid)",
                  "public.agency_invitation_agency(text, text)",
-                 "public.agency_signup_redeem(uuid)")
+                 "public.agency_signup_redeem(uuid, text)")
 TRIGGER_FUNCTION = "public.agency_affiliation_refused_rejects_application()"
+NAMED_FUNCTION = "public.signup_confirm_tokens_agency_named()"  # what a confirmation link named
 REDEEM = "public.agency_invitation_redeem(text, uuid, text, text)"
 REJECTION_REASON = ("Not eligible through an agency invitation: this applicant already has a HyperChat account or "
                     "application (OD-P2).")
@@ -111,7 +119,7 @@ def upgrade() -> None:
         $$
     """)
     op.execute(f"""
-        CREATE FUNCTION public.agency_signup_redeem(p_signup uuid) RETURNS text
+        CREATE FUNCTION public.agency_signup_redeem(p_signup uuid, p_confirm_token_hash text) RETURNS text
         LANGUAGE plpgsql {DEFINER} AS $$
         DECLARE c public.{TABLE}%ROWTYPE; r text;
         BEGIN
@@ -122,6 +130,12 @@ def upgrade() -> None:
             IF NOT EXISTS (SELECT 1 FROM public.user_signups WHERE id = p_signup AND email_confirmed_at IS NOT NULL)
             THEN
                 RETURN 'not_confirmed';
+            END IF;
+            -- consent: only a link whose email named this very invitation accepts it
+            IF NOT EXISTS (SELECT 1 FROM public.signup_confirm_tokens t WHERE t.signup_id = p_signup
+                           AND t.token_hash = p_confirm_token_hash AND t.agency_invite_hash = c.invitation_token_hash)
+            THEN
+                RETURN 'not_named';
             END IF;
             SELECT o_result INTO r FROM {REDEEM.replace("(text, uuid, text, text)", "")}(
                 c.invitation_token_hash, p_signup, c.agreement_version, c.agreement_sha256);
@@ -147,9 +161,26 @@ def upgrade() -> None:
     """)
     op.execute(f"CREATE TRIGGER agency_affiliation_refused_rejects_application AFTER INSERT OR UPDATE OF state "
                f"ON public.agency_affiliations FOR EACH ROW EXECUTE FUNCTION {TRIGGER_FUNCTION}")
+    op.execute("ALTER TABLE public.signup_confirm_tokens ADD COLUMN agency_invite_hash text "
+               "CHECK (agency_invite_hash ~ '^[0-9a-f]{64}$')")
+    op.execute(f"""
+        CREATE FUNCTION {NAMED_FUNCTION} RETURNS trigger LANGUAGE plpgsql {DEFINER} AS $$
+        BEGIN
+            IF TG_OP = 'INSERT' THEN
+                NEW.agency_invite_hash := CASE WHEN public.agency_signup_context_agency(NEW.signup_id) IS NOT NULL
+                    THEN (SELECT c.invitation_token_hash FROM public.{TABLE} c WHERE c.signup_id = NEW.signup_id) END;
+            ELSIF NEW.agency_invite_hash IS DISTINCT FROM OLD.agency_invite_hash THEN
+                RAISE EXCEPTION 'what a confirmation link named never changes' USING ERRCODE = 'insufficient_privilege';
+            END IF;
+            RETURN NEW;
+        END $$
+    """)
+    op.execute(f"CREATE TRIGGER signup_confirm_tokens_agency_named BEFORE INSERT OR UPDATE ON "
+               f"public.signup_confirm_tokens FOR EACH ROW EXECUTE FUNCTION {NAMED_FUNCTION}")
 
     op.execute(f"REVOKE ALL ON public.{TABLE} FROM {EVERYONE}")
-    op.execute(f"REVOKE ALL ON FUNCTION {', '.join(APP_FUNCTIONS)}, {TRIGGER_FUNCTION} FROM {EVERYONE}")
+    op.execute(f"REVOKE ALL ON FUNCTION {', '.join(APP_FUNCTIONS)}, {TRIGGER_FUNCTION}, {NAMED_FUNCTION} "
+               f"FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {', '.join(APP_FUNCTIONS)} TO hyperchat_app")
     op.execute(f"REVOKE EXECUTE ON FUNCTION {REDEEM} FROM hyperchat_app")
     _self_check()
@@ -157,7 +188,7 @@ def upgrade() -> None:
 
 def _self_check() -> None:
     runtime = ", ".join(f"'{r}'" for r in RUNTIME)
-    functions = ", ".join(f"'{f}'" for f in (*APP_FUNCTIONS, TRIGGER_FUNCTION, REDEEM))
+    functions = ", ".join(f"'{f}'" for f in (*APP_FUNCTIONS, TRIGGER_FUNCTION, NAMED_FUNCTION, REDEEM))
     op.execute(f"""
         DO $$
         DECLARE g text; f text; p text;
@@ -171,7 +202,8 @@ def _self_check() -> None:
                 END LOOP;
                 FOREACH f IN ARRAY ARRAY[{functions}] LOOP
                     IF has_function_privilege(g, f, 'EXECUTE')
-                       <> (g = 'hyperchat_app' AND f NOT IN ('{TRIGGER_FUNCTION}', '{REDEEM}')) THEN
+                       <> (g = 'hyperchat_app' AND f NOT IN ('{TRIGGER_FUNCTION}', '{NAMED_FUNCTION}', '{REDEEM}'))
+                    THEN
                         RAISE EXCEPTION '0078 stopped: % EXECUTE on % against the design', g, f;
                     END IF;
                 END LOOP;
@@ -190,6 +222,9 @@ def downgrade() -> None:
             END IF;
         END $$
     """)
+    op.execute("DROP TRIGGER signup_confirm_tokens_agency_named ON public.signup_confirm_tokens")
+    op.execute(f"DROP FUNCTION {NAMED_FUNCTION}")
+    op.execute("ALTER TABLE public.signup_confirm_tokens DROP COLUMN agency_invite_hash")
     op.execute("DROP TRIGGER agency_affiliation_refused_rejects_application ON public.agency_affiliations")
     op.execute(f"DROP FUNCTION {TRIGGER_FUNCTION}, {', '.join(APP_FUNCTIONS)}")
     op.execute(f"DROP TABLE public.{TABLE}")

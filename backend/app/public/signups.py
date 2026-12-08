@@ -88,12 +88,6 @@ class SignupRepository:
                               (signup_id, token_hash, version, sha256))
             return (await cur.fetchone())[0]
 
-    async def context_agency(self, signup_id: str) -> str | None:
-        """The agency name the confirmation email shows, while the recorded invitation can still be redeemed."""
-        async with self._conn() as conn, conn.cursor() as cur:
-            await cur.execute("SELECT public.agency_signup_context_agency(%s)", (signup_id,))
-            return (await cur.fetchone())[0]
-
     async def invitation_agency(self, token_hash: str, email: str | None = None) -> str | None:
         """The inviting agency's name for an open link (bound to `email` when given), else None."""
         async with self._conn() as conn, conn.cursor() as cur:
@@ -107,9 +101,11 @@ class SignupRepository:
             row = await cur.fetchone()
             return row[0] if row else None
 
-    async def create_confirm_token(self, signup_id: str, token_hash: str, ttl_minutes: int) -> str | None:
+    async def create_confirm_token(self, signup_id: str, token_hash: str,
+                                   ttl_minutes: int) -> tuple[str, str | None] | None:
         """A new confirmation link for a still unconfirmed application, burning every older open one; returns the
-        application's email, or None (nothing written) when it is confirmed or gone."""
+        application's email and the agency its email must name (0078: the database records on the link what it named,
+        in this transaction), or None (nothing written) when it is confirmed or gone."""
         async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
             await cur.execute("SELECT email FROM public.user_signups WHERE id = %s AND email_confirmed_at IS NULL "
                               "FOR UPDATE", (signup_id,))
@@ -119,14 +115,21 @@ class SignupRepository:
             await cur.execute("UPDATE public.signup_confirm_tokens SET used_at = now() WHERE signup_id = %s "
                               "AND used_at IS NULL", (signup_id,))
             await cur.execute("INSERT INTO public.signup_confirm_tokens (signup_id, token_hash, expires_at) "
-                              "VALUES (%s, %s, now() + make_interval(mins => %s))", (signup_id, token_hash, ttl_minutes))
-            return row[0]
+                              "VALUES (%s, %s, now() + make_interval(mins => %s)) RETURNING agency_invite_hash IS NOT NULL",
+                              (signup_id, token_hash, ttl_minutes))
+            named = (await cur.fetchone())[0]
+            agency = None
+            if named:  # the link accepts the invitation, so its email names the agency (else a plain email)
+                await cur.execute("SELECT public.agency_signup_context_agency(%s)", (signup_id,))
+                agency = (await cur.fetchone())[0]
+            return row[0], agency
 
     async def confirm(self, token_hash: str) -> tuple[str, str | None, str | None, str | None]:
         """(outcome, id, agency redemption, email): ('confirmed', id, redemption, email), ('expired', id, None, None)
         for a link that ran out, or ('invalid', None, None, None). Under the application's row lock: single use, and
-        confirming burns every other open link. In the same transaction a recorded agency invitation is redeemed
-        (0078: agency_signup_redeem; 'none' without one); an exact match rejects the application there (OD-P2)."""
+        confirming burns every other open link. In the same transaction a recorded agency invitation is redeemed when
+        the clicked link's email named it (0078: agency_signup_redeem; 'none' without one, 'not_named' for a plain
+        link); an exact match rejects the application there (OD-P2)."""
         async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
             await cur.execute("SELECT signup_id::text FROM public.signup_confirm_tokens WHERE token_hash = %s",
                               (token_hash,))
@@ -149,5 +152,5 @@ class SignupRepository:
             email = (await cur.fetchone())[0]
             await cur.execute("UPDATE public.signup_confirm_tokens SET used_at = now() WHERE signup_id = %s "
                               "AND used_at IS NULL", (signup_id,))
-            await cur.execute("SELECT public.agency_signup_redeem(%s)", (signup_id,))
+            await cur.execute("SELECT public.agency_signup_redeem(%s, %s)", (signup_id, token_hash))
             return "confirmed", signup_id, (await cur.fetchone())[0], email

@@ -280,7 +280,7 @@
     "hyperchat_app"
    ]
   },
-  "public.agency_signup_redeem(uuid)": {
+  "public.agency_signup_redeem(uuid,text)": {
    "from": "0001",
    "roles": [
     "hyperchat_app"
@@ -951,6 +951,10 @@
     "hyperchat_app",
     "hyperchat_worker"
    ]
+  },
+  "public.signup_confirm_tokens_agency_named()": {
+   "from": "0001",
+   "roles": []
   },
   "public.stepup_admin_ok(uuid)": {
    "from": "0001",
