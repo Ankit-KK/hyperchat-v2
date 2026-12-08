@@ -40,7 +40,16 @@ export type ClientOptions = {
   init?: RequestInit;
 };
 
-export type RequestOptions = { params?: Record<string, string>; signal?: AbortSignal; init?: RequestInit };
+/**
+ * `credentials` defaults to "include" (the session tier). Donor, signup and overlay calls pass "omit": the API answers
+ * those origins without Access-Control-Allow-Credentials, so a credentialed request would fail CORS.
+ */
+export type RequestOptions = {
+  params?: Record<string, string>;
+  signal?: AbortSignal;
+  init?: RequestInit;
+  credentials?: RequestCredentials;
+};
 
 const WRITES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -78,7 +87,7 @@ export function createApiClient({
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
-        credentials: "include",
+        credentials: opts.credentials ?? "include",
         signal,
       });
     } catch (cause) {
@@ -154,6 +163,25 @@ export function createApiClient({
     /** The session bootstrap: who is signed in, plus a fresh CSRF token. 401 means signed out. */
     async session() {
       return remember((await request<SignedIn>("GET", "/api/v1/auth/session")) as ApiResult<SignedIn>);
+    },
+    /** Creates the account from an emailed invite and signs it in; keeps the CSRF token as login does. */
+    async acceptInvite(token: string, password: string, username?: string) {
+      return remember(
+        (await request<SignedIn>("POST", "/api/v1/auth/invites/accept", {
+          token,
+          password,
+          ...(username ? { username } : {}),
+        })) as ApiResult<SignedIn>,
+      );
+    },
+    /**
+     * Signs out this session (`all`: every session of the account). The CSRF token is dropped only when the session
+     * is gone (success or 401); after any other failure the session is still live and keeps working.
+     */
+    async logout(all = false) {
+      const result = await request<unknown>("POST", all ? "/api/v1/auth/logout-all" : "/api/v1/auth/logout");
+      if (result.ok || result.error.kind === "unauthorized") csrfToken = null;
+      return result;
     },
     hasCsrfToken: () => csrfToken !== null,
   };

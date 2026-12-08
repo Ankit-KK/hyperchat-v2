@@ -2,7 +2,15 @@ import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
 import { proxy } from "../proxy";
 import { securityHeaders } from "./headers";
-import { DEFAULT_HOST_MAP, normalizeHost, parseHostMap, routeFor, zoneFor } from "./hosts";
+import {
+  DEFAULT_HOST_MAP,
+  normalizeHost,
+  parseHostMap,
+  routeFor,
+  safeNext,
+  siblingOrigin,
+  zoneFor,
+} from "./hosts";
 
 const map = parseHostMap(DEFAULT_HOST_MAP);
 
@@ -45,14 +53,37 @@ describe("routes", () => {
     expect(routeFor("public", "/tsukii")).toEqual({ kind: "next" });
   });
 
-  it.each(["/auth", "/dashboard/x", "/OBS", "/obs/alerts"])(
-    "blocks the internal path %s on every zone",
+  it.each(["/auth", "/auth/invite", "/dashboard/x", "/OBS", "/obs/alerts"])(
+    "blocks the internal path %s on every zone (except the auth host's own /auth link)",
     (path) => {
       for (const zone of ["public", "auth", "dashboard", "overlay"] as const) {
+        if (zone === "auth" && path === "/auth") continue;
         expect(routeFor(zone, path)).toEqual({ kind: "notFound" });
       }
     },
   );
+
+  it("redirects only the exact /auth path on the auth host (the API's Google failure link)", () => {
+    expect(routeFor("auth", "/auth")).toEqual({ kind: "redirect", pathname: "/" });
+    expect(routeFor("auth", "/AUTH/")).toEqual({ kind: "redirect", pathname: "/" });
+    expect(routeFor("auth", "/auth/x")).toEqual({ kind: "notFound" });
+  });
+
+  it("accepts only path-only next targets", () => {
+    expect(safeNext("/settings?tab=1")).toBe("/settings?tab=1");
+    for (const bad of [null, "", "settings", "//evil.example", "/\\evil.example", "https://evil.example/"]) {
+      expect(safeNext(bad)).toBe("/");
+    }
+  });
+
+  it("maps auth and dashboard hosts onto each other, and nothing else", () => {
+    expect(siblingOrigin("https://auth.quicktestspace.site", "dashboard")).toBe(
+      "https://dashboard.quicktestspace.site",
+    );
+    expect(siblingOrigin("http://dashboard.localhost:3000", "auth")).toBe("http://auth.localhost:3000");
+    expect(siblingOrigin("https://quicktestspace.site", "auth")).toBeNull();
+    expect(siblingOrigin("https://my-app.vercel.app", "dashboard")).toBeNull();
+  });
 
   it("does not block slugs that merely start like an internal segment", () => {
     expect(routeFor("public", "/authentic")).toEqual({ kind: "next" });
@@ -92,6 +123,12 @@ describe("proxy", () => {
     expect(res.headers.get("x-middleware-rewrite")).toBe("https://dashboard.quicktestspace.site/dashboard");
     expect(res.headers.get("x-robots-tag")).toBe("noindex");
     expect(res.headers.get("content-security-policy")).toMatch(/'nonce-[A-Za-z0-9+/=]+'/);
+  });
+
+  it("redirects the API's Google failure link to the sign-in page, error kept", () => {
+    const res = call("https://auth.quicktestspace.site/auth?error=no_account");
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe("https://auth.quicktestspace.site/?error=no_account");
   });
 
   it("answers 404 for an internal path on the public host", () => {

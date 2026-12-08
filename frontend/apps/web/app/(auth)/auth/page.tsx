@@ -1,11 +1,8 @@
-"use client";
+import { one, type Search } from "./params";
+import { SignIn } from "./sign-in";
 
-/** auth. host shell (served at "/" on that host). Sign-in, invites, registration and reset arrive in Phase 3. */
-export default function AuthShell() {
-  return (
-    <main className="mx-auto max-w-md px-4 py-16">
-      <h1 className="text-2xl font-semibold">Sign in to HyperChat</h1>
-      <p className="mt-2 text-muted-foreground">Sign-in is not available yet.</p>
-    </main>
-  );
+/** auth. host "/": password and Google sign-in. `?next=` is a dashboard path; `?error=` comes from Google sign-in. */
+export default async function AuthPage({ searchParams }: { searchParams: Search }) {
+  const params = await searchParams;
+  return <SignIn error={one(params.error)} next={one(params.next)} />;
 }
