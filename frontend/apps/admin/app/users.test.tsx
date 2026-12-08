@@ -202,3 +202,33 @@ describe("accounts", () => {
     expect(await screen.findByText("No accounts found.")).toBeTruthy();
   });
 });
+
+describe("switching accounts", () => {
+  it("starts the next account's panel empty, and an approval left open for the first is never sent", async () => {
+    answers.list = () =>
+      ok({
+        total: 2,
+        users: [person(), person({ id: "u3", email: "bee@example.invalid", streamer_id: null })],
+      });
+    render(<Users ctx={draft} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage ravi@example.invalid" }));
+    const a = within(screen.getByRole("region", { name: "ravi@example.invalid" }));
+    fireEvent.change(a.getByLabelText("New email"), { target: { value: "typed-for-ravi@example.invalid" } });
+    fireEvent.change(a.getByLabelText("Link to creator id"), { target: { value: "c-for-ravi" } });
+    fireEvent.change(a.getByLabelText("Kind"), { target: { value: "user" } });
+    await act(async () => {
+      fireEvent.submit(a.getByRole("button", { name: "Change email…" }).closest("form")!);
+    });
+    expect(screen.getByRole("region", { name: "Confirm this change" })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Manage bee@example.invalid" }));
+    });
+    expect(screen.queryByRole("region", { name: "Confirm this change" })).toBeNull();
+    const b = within(screen.getByRole("region", { name: "bee@example.invalid" }));
+    expect((b.getByLabelText("New email") as HTMLInputElement).value).toBe("");
+    expect((b.getByLabelText("Link to creator id") as HTMLInputElement).value).toBe("");
+    expect((b.getByLabelText("Kind") as HTMLSelectElement).value).toBe("streamer");
+    expect(names()).not.toContain("email");
+    expect(names()).not.toContain("change");
+  });
+});
