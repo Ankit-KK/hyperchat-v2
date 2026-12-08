@@ -45,7 +45,7 @@ export function ForgotPassword() {
   });
   return (
     <AuthCard title="Reset your password">
-      <form className="space-y-4" onSubmit={form.onSubmit}>
+      <form method="post" className="space-y-4" onSubmit={form.onSubmit}>
         <Field label="Email" name="email" type="email" autoComplete="email" required />
         <SubmitButton pending={form.pending}>Send a reset link</SubmitButton>
       </form>
@@ -75,7 +75,7 @@ export function ResetPassword({ token }: { token?: string }) {
   return (
     <AuthCard title="Choose a new password">
       {!done && (
-        <form className="space-y-4" onSubmit={form.onSubmit}>
+        <form method="post" className="space-y-4" onSubmit={form.onSubmit}>
           <NewPassword />
           <SubmitButton pending={form.pending}>Save the new password</SubmitButton>
         </form>
@@ -106,12 +106,12 @@ export function VerifyEmail({ token }: { token?: string }) {
   if (!token) return <Missing title="Confirm your email" />;
   return (
     <AuthCard title="Confirm your email">
-      <form onSubmit={confirm.onSubmit}>
+      <form method="post" onSubmit={confirm.onSubmit}>
         <SubmitButton pending={confirm.pending}>Confirm my email</SubmitButton>
       </form>
       <div aria-live="polite">{confirm.message}</div>
       {failed && (
-        <form className="space-y-4" onSubmit={resend.onSubmit}>
+        <form method="post" className="space-y-4" onSubmit={resend.onSubmit}>
           <Field label="Email" name="email" type="email" autoComplete="email" required />
           <SubmitButton pending={resend.pending}>Send a new link</SubmitButton>
           <div aria-live="polite">{resend.message}</div>
@@ -138,7 +138,7 @@ export function AcceptInvite({ token }: { token?: string }) {
   if (!token) return <Missing title="Accept your invitation" />;
   return (
     <AuthCard title="Accept your invitation">
-      <form className="space-y-4" onSubmit={form.onSubmit}>
+      <form method="post" className="space-y-4" onSubmit={form.onSubmit}>
         <Field label="Username (optional)" name="username" autoComplete="username" maxLength={50} />
         <NewPassword label="Password" />
         <SubmitButton pending={form.pending}>Create my account</SubmitButton>
@@ -178,12 +178,12 @@ export function ConfirmApplication({ token }: { token?: string }) {
   if (!token) return <Missing title="Confirm your application" />;
   return (
     <AuthCard title="Confirm your application">
-      <form onSubmit={confirm.onSubmit}>
+      <form method="post" onSubmit={confirm.onSubmit}>
         <SubmitButton pending={confirm.pending}>Confirm my application</SubmitButton>
       </form>
       <div aria-live="polite">{confirm.message}</div>
       {failed && (
-        <form className="space-y-4" onSubmit={resend.onSubmit}>
+        <form method="post" className="space-y-4" onSubmit={resend.onSubmit}>
           <Field label="Email" name="email" type="email" autoComplete="email" required />
           <SubmitButton pending={resend.pending}>Send a new link</SubmitButton>
           <div aria-live="polite">{resend.message}</div>

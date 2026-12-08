@@ -79,14 +79,14 @@ export function SignIn({ error, next }: { error?: string; next?: string }) {
   return (
     <AuthCard title="Sign in to HyperChat">
       {googleError && <Alert tone="error">{googleError}</Alert>}
-      <form className="space-y-4" onSubmit={signIn.onSubmit}>
+      <form method="post" className="space-y-4" onSubmit={signIn.onSubmit}>
         <Field label="Email" name="email" type="email" autoComplete="email" required />
         <Field label="Password" name="password" type="password" autoComplete="current-password" required />
         <SubmitButton pending={signIn.pending}>Sign in</SubmitButton>
       </form>
       <div aria-live="polite">{signIn.message}</div>
       {unverified && (
-        <form onSubmit={resend.onSubmit} className="space-y-2">
+        <form method="post" onSubmit={resend.onSubmit} className="space-y-2">
           <SubmitButton pending={resend.pending}>Send a new confirmation link</SubmitButton>
           <div aria-live="polite">{resend.message}</div>
         </form>

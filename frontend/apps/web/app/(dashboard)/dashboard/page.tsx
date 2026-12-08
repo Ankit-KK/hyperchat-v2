@@ -101,7 +101,7 @@ function ChangePassword() {
       <h2 id="change-password" className="text-lg font-semibold">
         Change your password
       </h2>
-      <form className="space-y-4" onSubmit={form.onSubmit}>
+      <form method="post" className="space-y-4" onSubmit={form.onSubmit}>
         <Field
           label="Current password"
           name="current"
