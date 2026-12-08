@@ -6757,7 +6757,7 @@ def _identity_state() -> tuple:
                              "'kyc_identity_match_resolutions')").fetchone()[0],
                 conn.execute("SELECT count(*) FROM pg_proc WHERE proname IN ('kyc_identity_fingerprint_record', "
                              "'kyc_identity_match_resolve', 'kyc_identity_match_cases_list', "
-                             "'agency_identity_verdict')").fetchone()[0],
+                             "'agency_identity_verdict', 'kyc_identity_match_cases_open')").fetchone()[0],
                 conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%kyc.identity_match.resolve%' FROM pg_constraint "
                              "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0])
 
@@ -6774,7 +6774,7 @@ def test_identity_matching_round_trip_ships_disabled_and_refuses_a_configured_po
         before = _identity_state()
         assert before == (0, 0, False)
         command.upgrade(cfg, IDENTITY_MATCHING)
-        assert _identity_state() == (4, 4, True)
+        assert _identity_state() == (4, 5, True)
         with _owner() as conn:
             assert conn.execute("SELECT enabled, key_id, reviewer_user_id FROM public.kyc_identity_matching_policy"
                                 ).fetchall() == [(False, None, None)]
@@ -6782,7 +6782,7 @@ def test_identity_matching_round_trip_ships_disabled_and_refuses_a_configured_po
         try:
             with pytest.raises(Exception, match="downgrade of 0082 stopped"):
                 command.downgrade(cfg, base)
-            assert _identity_state() == (4, 4, True)
+            assert _identity_state() == (4, 5, True)
         finally:
             with _owner() as conn:
                 conn.execute("UPDATE public.kyc_identity_matching_policy SET key_id = NULL")

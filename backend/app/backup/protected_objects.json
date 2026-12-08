@@ -616,6 +616,10 @@
     "hyperchat_app"
    ]
   },
+  "public.kyc_identity_match_cases_open(uuid)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.kyc_identity_match_resolve(uuid,text,text)": {
    "from": "0001",
    "roles": [

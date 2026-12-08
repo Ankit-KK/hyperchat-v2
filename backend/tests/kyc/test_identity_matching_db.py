@@ -213,18 +213,16 @@ def test_reopening_follows_the_decision_and_the_verdict_reads_the_fingerprints_l
         conn.execute("UPDATE public.kyc_identity_matching_policy SET reviewer_user_id = %s", (reviewer,))
     assert _resolve(verifier, reviewer, r_sid, r_auth, _case_id(a, b), "different_people") == "resolved"
     assert verdict_for(a) == "none" and verdict_for(c) == "none"
-    # a re-verification of b (a new fingerprint, same PAN) may open a new case: different_people covered the old pair
-    from tests.kyc.test_kyc_pan_db import new_session
-    sid_b2 = new_session(b)
-    assert approve(matching, b, sid_b2, PAN) == "applied"
-    assert record(sid_b2, D) == "recorded"
+    # the decision covers the pair for this PAN under this key: b's re-verification with it is no new evidence
+    assert _again(matching, b, D) == "recorded" and len(cases(a, b)) == 1 and verdict_for(a) == "none"
+    # a different shared PAN is: a new case
+    E = KEY.digest("ZZZZZ9999Z")
+    assert _again(matching, a, E) == "recorded" and _again(matching, b, E) == "recorded"
     assert [x[2] for x in cases(a, b)] == ["different_people", None]
     assert verdict_for(a) == "ambiguous"
     assert _resolve(verifier, reviewer, r_sid, r_auth, _case_id(a, b), "same_person") == "resolved"
     assert verdict_for(a) == "match" and verdict_for(b) == "match"
-    sid_a2 = new_session(a)  # yearly re-verification: same_person stays resolved, no new case
-    assert approve(matching, a, sid_a2, PAN) == "applied"
-    assert record(sid_a2, D) == "recorded" and len(cases(a, b)) == 2
+    assert _again(matching, a, E) == "recorded" and len(cases(a, b)) == 2  # yearly: same_person stays resolved
     with fixture_db() as conn:  # a new key: older fingerprints stop matching
         conn.execute("UPDATE public.kyc_identity_matching_policy SET key_id = 'test-only-2'")
     assert verdict_for(a) == "unavailable"
@@ -261,3 +259,80 @@ def test_the_webhook_records_with_the_owners_key_and_no_pan_or_digest_leaks(matc
     with db() as conn:
         listed = conn.execute("SELECT to_jsonb(l)::text FROM public.kyc_identity_match_cases_list() l").fetchall()
     assert listed and all(D not in row[0] for row in listed)
+
+
+# ── no dead end: a decision covers the pair for that PAN under that key; a late creator page still opens a case ──
+
+def _reviewer(verifier):  # noqa: F811
+    reviewer, r_sid, r_auth = enrolled(verifier, "idm-dreviewer-" + __import__("uuid").uuid4().hex[:6])
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.kyc_identity_matching_policy SET reviewer_user_id = %s", (reviewer,))
+    return reviewer, r_sid, r_auth
+
+
+def _again(app, uid: str, digest: str) -> str:
+    """A re-verification of the user (a new approved PAN session), recorded under the test key."""
+    from tests.kyc.test_kyc_pan_db import new_session
+    sid = new_session(uid)
+    assert approve(app, uid, sid, PAN) == "applied"
+    return record(sid, digest)
+
+
+def test_dead_end_a_reverifying_while_a_case_is_open_is_covered_by_its_decision(matching, verifier):  # noqa: F811
+    a, sid_a = verified(matching, "idm-da")
+    b, sid_b = verified(matching, "idm-db")
+    record(sid_a, D)
+    record(sid_b, D)
+    assert _again(matching, b, D) == "recorded"  # (a1, b2): the same PAN again, no new evidence
+    assert len(cases(a, b)) == 1
+    assert _resolve(verifier, *_reviewer(verifier), _case_id(a, b), "different_people") == "resolved"
+    assert verdict_for(a) == "none" and verdict_for(b) == "none"
+    assert _again(matching, a, D) == "recorded" and len(cases(a, b)) == 1  # nor after the next year's
+
+
+def test_dead_end_b_older_fingerprints_of_the_same_pan_are_covered_by_one_decision(matching, verifier):  # noqa: F811
+    a, sid_a = verified(matching, "idm-dba")
+    b, sid_b = verified(matching, "idm-dbb")
+    record(sid_b, D)
+    assert _again(matching, b, D) == "recorded"  # b holds b1 and b2, the same digest
+    record(sid_a, D)
+    assert len(cases(a, b)) == 1
+    assert _resolve(verifier, *_reviewer(verifier), _case_id(a, b), "different_people") == "resolved"
+    assert verdict_for(a) == "none" and verdict_for(b) == "none"
+    # a different shared PAN, or a new key, is new evidence: a new case
+    E = KEY.digest("ZZZZZ9999Z")
+    assert _again(matching, a, E) == "recorded" and _again(matching, b, E) == "recorded"
+    assert [x[2] for x in cases(a, b)] == ["different_people", None] and verdict_for(a) == "ambiguous"
+
+
+def test_dead_end_c_a_creator_page_created_after_the_fingerprint_still_opens_the_case(matching):
+    a, sid_a = verified(matching, "idm-dca")
+    b, sid_b = verified(matching, "idm-dcb")
+    with fixture_db() as conn:  # TEST-ONLY: a has no creator page of their own when the fingerprint is recorded
+        pages = [r[0] for r in conn.execute("UPDATE public.streamers SET user_id = NULL WHERE user_id = %s "
+                                            "RETURNING id", (a,)).fetchall()]
+    record(sid_b, D)
+    assert record(sid_a, D) == "recorded" and cases(a, b) == []
+    with fixture_db() as conn:  # the creator page arrives later
+        conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = ANY(%s::uuid[])", (a, pages))
+    assert verdict_for(a) == "ambiguous"
+    with db() as conn, pytest.raises(REFUSED):  # owner only: F2 calls it, never the API
+        conn.execute("SELECT public.kyc_identity_match_cases_open(%s)", (a,))
+    with fixture_db() as conn:
+        assert conn.execute("SELECT public.kyc_identity_match_cases_open(%s)", (a,)).fetchone()[0] == 1
+        assert conn.execute("SELECT public.kyc_identity_match_cases_open(%s)", (a,)).fetchone()[0] == 0
+    assert len(cases(a, b)) == 1 and record(sid_a, D) == "kept" and len(cases(a, b)) == 1
+
+
+def test_dead_end_c_a_repeated_record_opens_the_late_case_too(matching):
+    a, sid_a = verified(matching, "idm-dka")
+    b, sid_b = verified(matching, "idm-dkb")
+    with fixture_db() as conn:  # TEST-ONLY: as above
+        pages = [r[0] for r in conn.execute("UPDATE public.streamers SET user_id = NULL WHERE user_id = %s "
+                                            "RETURNING id", (a,)).fetchall()]
+    record(sid_b, D)
+    record(sid_a, D)
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = ANY(%s::uuid[])", (a, pages))
+    assert record(sid_a, D) == "kept" and len(cases(a, b)) == 1
+    assert record(sid_b, D) == "kept" and len(cases(a, b)) == 1

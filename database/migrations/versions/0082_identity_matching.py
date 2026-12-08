@@ -21,11 +21,14 @@ reviewer. Didit's PAN field and its format are not confirmed by a real result (a
 * kyc_identity_match_resolutions  append-only: one per case, same_person | different_people, the reason, the
   reviewer (the step-up grant's user) and the grant; dated by clock_timestamp() after the lock.
 * kyc_identity_fingerprint_record(session, key_id, digest) (hyperchat_app): records only while enabled with that key
-  id, for the user's current approved PAN-verified session; under one advisory lock opens a case for every other
-  creator owner with the same digest, unless the pair has an open case, a same_person resolution, or a case on these
-  two fingerprints already (different_people: a new fingerprint may open a new one). Nothing else changes: no
-  status, affiliation, page, payout, KYC, login, rate or commission. Results are text; the digest is checked here,
-  so no constraint error ever prints it.
+  id, for the user's current approved PAN-verified session, then calls the case step below, on 'recorded' and on
+  'kept' alike. Nothing else changes: no status, affiliation, page, payout, KYC, login, rate or commission. Results
+  are text; the digest is checked here, so no constraint error ever prints it.
+* kyc_identity_match_cases_open(user) OWNER ONLY (the record function and F2): under one advisory lock, opens a case
+  for every other creator owner sharing a digest under the current key, unless the pair is settled for that PAN: an
+  open case, a same_person decision, or a decision on a case whose fingerprints carry the same digest under the same
+  key (the same PAN seen again, by a re-verification or an older fingerprint, is no new evidence; a different shared
+  PAN or a new key is). Idempotent; returns how many cases it opened. A user without a creator page gets none yet.
 * kyc_identity_match_resolve(case, decision, reason) (hyperchat_app): the reviewer only, with the step-up grant
   kyc.identity_match.resolve on identity-match-case:{id} required even while enforcement is draft; records the
   decision and nothing else (any change to an account uses the existing admin actions).
@@ -33,8 +36,10 @@ reviewer. Didit's PAN field and its format are not confirmed by a real result (a
 * agency_identity_verdict(signup) OWNER ONLY, for the G7 activation (F2), from the fingerprints live:
   'unavailable' (disabled, no key id, no fingerprint of the creator under the key, or any other KYC-approved current
   creator owner without one: 'none' never means "never looked"), 'match' (a pair resolved same_person),
-  'ambiguous' (any other matching fingerprint without a different_people resolution on these two fingerprints),
-  else 'none'. F2 refuses activation on anything but 'none' and writes nothing else.
+  'ambiguous' (any other matching fingerprint whose pair has no different_people decision for that digest under
+  that key), else 'none'. F2 calls kyc_identity_match_cases_open first, in the same transaction (its lock is held
+  to commit, so no fingerprint lands between the verdict and the activation), refuses activation on anything but
+  'none', writes nothing else, and commits the opened cases even when it refuses (docs/agency-program.md).
 
 The step-up action CHECK gains kyc.identity_match.resolve (0080's pattern); no existing definer is redrawn. Downgrade
 refuses while any fingerprint, case or resolution exists or the policy differs from its seed.
@@ -86,8 +91,9 @@ RECORD = "public.kyc_identity_fingerprint_record(uuid, text, text)"
 RESOLVE = "public.kyc_identity_match_resolve(uuid, text, text)"
 LIST = "public.kyc_identity_match_cases_list()"
 VERDICT = "public.agency_identity_verdict(uuid)"
+OPEN = "public.kyc_identity_match_cases_open(uuid)"
 APP_FUNCTIONS = (RECORD, RESOLVE, LIST)
-OWNER_ONLY_FUNCTIONS = (VERDICT,)
+OWNER_ONLY_FUNCTIONS = (OPEN, VERDICT)
 _Q = lambda xs: ", ".join(f"'{x}'" for x in xs)  # noqa: E731
 
 TABLES_SQL = f"""
@@ -133,18 +139,49 @@ TABLES_SQL = f"""
     )
 """
 
-# A pair is settled for these two fingerprints when a case on them exists, or for good when resolved same_person.
+# A pair is settled for a shared PAN (key id + digest) when it has an open case, a same_person decision, or a decision
+# on a case whose fingerprints carry that same digest under that key: the same PAN seen again is no new evidence.
 _SETTLED = f"""
-    EXISTS (SELECT 1 FROM public.{CASES} k LEFT JOIN public.{RESOLUTIONS} r ON r.case_id = k.id
+    EXISTS (SELECT 1 FROM public.{CASES} k JOIN public.{PRINTS} kf ON kf.id = k.fingerprint_low
+            LEFT JOIN public.{RESOLUTIONS} r ON r.case_id = k.id
             WHERE k.user_low = {{lo}} AND k.user_high = {{hi}}
               AND (r.id IS NULL OR r.decision = 'same_person'
-                   OR (k.fingerprint_low, k.fingerprint_high) = ({{flo}}, {{fhi}})))"""
+                   OR (kf.key_id, kf.digest) = ({{key}}, {{digest}})))"""
+
+OPEN_SQL = f"""
+    CREATE FUNCTION {OPEN.replace("(uuid)", "(p_user uuid)")} RETURNS integer
+    LANGUAGE plpgsql {DEFINER} AS $$
+    DECLARE pol public.{POLICY}%ROWTYPE; o record; lo uuid; hi uuid; n integer := 0;
+    BEGIN
+        PERFORM {LOCK};  -- held to the caller's commit: F2 reads the verdict and activates under it
+        SELECT * INTO pol FROM public.{POLICY};
+        IF p_user IS NULL OR NOT COALESCE(pol.enabled, false) OR pol.key_id IS NULL
+           OR NOT EXISTS (SELECT 1 FROM public.streamers WHERE user_id = p_user) THEN
+            RETURN 0;  -- no creator of their own: nothing to review yet (a later call opens it)
+        END IF;
+        FOR o IN SELECT DISTINCT ON (b.user_id, a.digest) b.user_id, a.id AS mine, b.id AS theirs, a.digest
+                 FROM public.{PRINTS} a JOIN public.{PRINTS} b
+                   ON b.key_id = a.key_id AND b.digest = a.digest AND b.user_id <> a.user_id
+                 WHERE a.user_id = p_user AND a.key_id = pol.key_id
+                   AND EXISTS (SELECT 1 FROM public.streamers x WHERE x.user_id = b.user_id)
+                 ORDER BY b.user_id, a.digest, a.created_at DESC, b.created_at DESC
+        LOOP
+            lo := LEAST(p_user, o.user_id); hi := GREATEST(p_user, o.user_id);
+            IF NOT {_SETTLED.format(lo='lo', hi='hi', key='pol.key_id', digest='o.digest')} THEN
+                INSERT INTO public.{CASES} (user_low, user_high, fingerprint_low, fingerprint_high, opened_at)
+                VALUES (lo, hi, CASE WHEN lo = p_user THEN o.mine ELSE o.theirs END,
+                        CASE WHEN lo = p_user THEN o.theirs ELSE o.mine END, clock_timestamp());
+                n := n + 1;
+            END IF;
+        END LOOP;
+        RETURN n;
+    END $$
+"""
 
 RECORD_SQL = f"""
     CREATE FUNCTION {RECORD.replace("(uuid, text, text)", "(p_session uuid, p_key_id text, p_digest text)")}
     RETURNS text LANGUAGE plpgsql {DEFINER} AS $$
-    DECLARE pol public.{POLICY}%ROWTYPE; s public.kyc_sessions%ROWTYPE; mine uuid; o record;
-            lo uuid; hi uuid; flo uuid; fhi uuid;
+    DECLARE pol public.{POLICY}%ROWTYPE; s public.kyc_sessions%ROWTYPE;
     BEGIN
         IF p_session IS NULL OR COALESCE(p_digest, '') !~ '^[0-9a-f]{{64}}$' THEN
             RETURN 'bad_request';
@@ -165,26 +202,12 @@ RECORD_SQL = f"""
         END IF;
         PERFORM {LOCK};
         IF EXISTS (SELECT 1 FROM public.{PRINTS} f WHERE f.kyc_session_id = s.id) THEN
-            RETURN 'kept';  -- a repeated call never opens anything
+            PERFORM {OPEN.replace("(uuid)", "")}(s.user_id);  -- idempotent: a creator page added since opens its case
+            RETURN 'kept';
         END IF;
         INSERT INTO public.{PRINTS} (user_id, kyc_session_id, key_id, digest, created_at)
-        VALUES (s.user_id, s.id, p_key_id, p_digest, clock_timestamp()) RETURNING id INTO mine;
-        IF NOT EXISTS (SELECT 1 FROM public.streamers WHERE user_id = s.user_id) THEN
-            RETURN 'recorded';  -- no creator of their own: nothing to review (the verdict still reads it)
-        END IF;
-        FOR o IN SELECT DISTINCT ON (f.user_id) f.user_id, f.id FROM public.{PRINTS} f
-                 WHERE f.key_id = p_key_id AND f.digest = p_digest AND f.user_id <> s.user_id
-                   AND EXISTS (SELECT 1 FROM public.streamers x WHERE x.user_id = f.user_id)
-                 ORDER BY f.user_id, f.created_at DESC
-        LOOP
-            lo := LEAST(s.user_id, o.user_id); hi := GREATEST(s.user_id, o.user_id);
-            flo := CASE WHEN lo = s.user_id THEN mine ELSE o.id END;
-            fhi := CASE WHEN lo = s.user_id THEN o.id ELSE mine END;
-            IF NOT {_SETTLED.format(lo='lo', hi='hi', flo='flo', fhi='fhi')} THEN
-                INSERT INTO public.{CASES} (user_low, user_high, fingerprint_low, fingerprint_high, opened_at)
-                VALUES (lo, hi, flo, fhi, clock_timestamp());
-            END IF;
-        END LOOP;
+        VALUES (s.user_id, s.id, p_key_id, p_digest, clock_timestamp());
+        PERFORM {OPEN.replace("(uuid)", "")}(s.user_id);
         RETURN 'recorded';
     END $$
 """
@@ -271,9 +294,7 @@ VERDICT_SQL = f"""
                                      AND f.key_id = pol.key_id)) THEN
             RETURN 'unavailable';
         END IF;
-        FOR m IN SELECT LEAST(a.user_id, b.user_id) AS lo, GREATEST(a.user_id, b.user_id) AS hi,
-                        CASE WHEN a.user_id < b.user_id THEN a.id ELSE b.id END AS flo,
-                        CASE WHEN a.user_id < b.user_id THEN b.id ELSE a.id END AS fhi
+        FOR m IN SELECT DISTINCT LEAST(a.user_id, b.user_id) AS lo, GREATEST(a.user_id, b.user_id) AS hi, a.digest
                  FROM public.{PRINTS} a JOIN public.{PRINTS} b
                    ON b.key_id = a.key_id AND b.digest = a.digest AND b.user_id <> a.user_id
                  WHERE a.user_id = u AND a.key_id = pol.key_id
@@ -282,9 +303,10 @@ VERDICT_SQL = f"""
                        WHERE k.user_low = m.lo AND k.user_high = m.hi AND r.decision = 'same_person') THEN
                 RETURN 'match';
             ELSIF NOT EXISTS (SELECT 1 FROM public.{CASES} k JOIN public.{RESOLUTIONS} r ON r.case_id = k.id
-                              WHERE (k.fingerprint_low, k.fingerprint_high) = (m.flo, m.fhi)
-                                AND r.decision = 'different_people') THEN
-                ambiguous := true;  -- an open case, or a match without one (e.g. ownership changed since)
+                              JOIN public.{PRINTS} kf ON kf.id = k.fingerprint_low
+                              WHERE k.user_low = m.lo AND k.user_high = m.hi AND r.decision = 'different_people'
+                                AND kf.key_id = pol.key_id AND kf.digest = m.digest) THEN
+                ambiguous := true;  -- an open case, or a match without a case yet (F2 opens it first)
             END IF;
         END LOOP;
         RETURN CASE WHEN ambiguous THEN 'ambiguous' ELSE 'none' END;
@@ -332,7 +354,7 @@ def upgrade() -> None:
                    "FOR EACH ROW EXECUTE FUNCTION public.ledger_entries_append_only()")
         op.execute(f"CREATE TRIGGER {t}_append_only_truncate BEFORE TRUNCATE ON public.{t} "
                    "FOR EACH STATEMENT EXECUTE FUNCTION public.ledger_entries_append_only()")
-    for sql in (RECORD_SQL, RESOLVE_SQL, LIST_SQL, VERDICT_SQL):
+    for sql in (OPEN_SQL, RECORD_SQL, RESOLVE_SQL, LIST_SQL, VERDICT_SQL):
         op.execute(sql)
     _action_check(ACTIONS)
     op.execute(f"REVOKE ALL ON {', '.join('public.' + t for t in TABLES)} FROM {EVERYONE}")
@@ -359,6 +381,6 @@ def downgrade() -> None:
         END $$
     """)
     _action_check(OLD_ACTIONS)
-    op.execute(f"DROP FUNCTION {VERDICT}, {LIST}, {RESOLVE}, {RECORD}")
+    op.execute(f"DROP FUNCTION {VERDICT}, {LIST}, {RESOLVE}, {RECORD}, {OPEN}")
     for t in (RESOLUTIONS, CASES, PRINTS, POLICY):
         op.execute(f"DROP TABLE public.{t}")

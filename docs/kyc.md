@@ -196,7 +196,9 @@ manual owner review. Do not automatically suspend, merge or modify either accoun
 `kyc_identity_fingerprint_record`. The database keeps one fingerprint per KYC session (closed to every runtime role).
 When two creator owners share a digest under the same key, it opens **one review case** for the pair, and nothing else:
 no status, affiliation, page, payout, KYC, login, rate or commission change on either account. Repeating a call never
-opens another case; concurrent recordings are serialised by one advisory lock.
+opens another case; concurrent recordings are serialised by one advisory lock. The case step is one owner-only
+function, `kyc_identity_match_cases_open(user)`, which the record call runs on `recorded` and on `kept`, and F2 runs
+before it reads the verdict: a user whose creator page came after the fingerprint gets the case then.
 
 **Review.** `GET /api/v1/admin/kyc/identity-matches` (any admin) lists the cases with the two accounts and their
 creators, never a PAN or a digest. `POST /api/v1/admin/kyc/identity-matches/{case_id}/resolve` records
@@ -205,14 +207,15 @@ creators, never a PAN or a digest. `POST /api/v1/admin/kyc/identity-matches/{cas
 `identity-match-case:{id}` with `{decision}`; the grant is required even while step-up enforcement is `draft`. The
 decision changes no account: any action uses the existing admin routes, by hand.
 
-**After a decision.** `different_people`: the same two fingerprints never reopen; a new matching fingerprint (a
-re-verification) may open a new case. `same_person`: stays resolved for that pair while they still match; a yearly
+**After a decision.** `different_people` covers the pair for that PAN under that key: the same PAN seen again (a
+re-verification, or an older fingerprint of either user) is no new evidence and opens nothing. A different shared PAN,
+or a new key, may open a new case. `same_person`: stays resolved for that pair while they still match; a yearly
 re-verification does not reopen it.
 
 **The G7 verdict** (`agency_identity_verdict(signup)`, owner only, read live from the fingerprints): `unavailable`
 (disabled, no key id, no fingerprint of the creator under the key, or any other KYC-approved creator owner not yet
 fingerprinted under it), `match` (a pair resolved `same_person`), `ambiguous` (an open case, or a matching
-fingerprint without a `different_people` decision on those two fingerprints), else `none`. Activation (F2) proceeds
+fingerprint whose pair has no `different_people` decision for that digest under that key), else `none`. Activation (F2) proceeds
 only on `none` and writes nothing else on any other answer. Agencies never see a verdict, a case or why an activation
 waits.
 
@@ -243,6 +246,9 @@ database or the repository. Changing the key means every older fingerprint stops
                      WHERE f.user_id = s.user_id AND f.key_id = p.key_id);
    ```
    The controlled backfill (OD-P9) is a separate, owner-approved step; it is not built here.
+6. Notice and screen: the owner gets an alert when a case opens (no PAN, no digest, no email addresses), and the admin
+   screen for the case list and the decision exists. Today a case only appears in the admin API list; neither is
+   built here.
 
 ## Didit accounts (migration 0040)
 

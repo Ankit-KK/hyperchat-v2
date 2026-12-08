@@ -1,8 +1,9 @@
 """PAN identity matching (migration 0082, owner OD-P9), prepared and DISABLED by default.
 
 The key is the owner's, outside PostgreSQL and the repository: a root-only credential file (systemd LoadCredential or
-equivalent) named by HYPERCHAT_PAN_IDENTITY_KEY_FILE, with its label in HYPERCHAT_PAN_IDENTITY_KEY_ID. Without both,
-or while the database policy is disabled, nothing is read from a webhook body. A new key makes every older fingerprint
+equivalent) named by HYPERCHAT_PAN_IDENTITY_KEY_FILE, with its label in HYPERCHAT_PAN_IDENTITY_KEY_ID. Without both, nothing is read
+from a webhook body. With a key configured, an applied approval's PAN is hashed in memory and only the digest goes to
+the database, which stores nothing while its policy is disabled. A new key makes every older fingerprint
 stop matching: the verdict is 'unavailable' until re-verification or the controlled backfill.
 
 Never logged, alerted, stored or returned: the PAN and its digest. Gate before enabling: Didit's document_number field

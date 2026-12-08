@@ -159,6 +159,13 @@ state beyond `pending_identity` exists, so no affiliation can take effect. Its c
 0082's `agency_identity_verdict(signup)` (docs/kyc.md, "PAN identity matching"): owner-only, disabled today, so it
 answers `unavailable`; activation may proceed only on `none`, and no agency ever sees the verdict or a case.
 
+**Requirement on F2 (#285, not changed here).** In one transaction, as the schema owner: first
+`SELECT public.kyc_identity_match_cases_open(<creator owner's user id>)` (it takes the 0082 advisory lock, held to
+commit, and opens any case still missing, for example for a creator page created after the fingerprint), then read
+`agency_identity_verdict(signup)`, then activate only on `none`. The lock must be held from the verdict to the
+activation, so no fingerprint is recorded in between. On any other answer F2 refuses, writes nothing else, and
+**commits** (never rolls back) so the opened cases stay for the owner's review.
+
 Admin: `GET /api/v1/admin/agency-affiliations?state=needs_admin_review|pending_identity|refused|all`, `GET .../{id}`
 (with events), `POST .../{id}/resolve` `{decision: clear|refuse, note}`. Clearing needs step-up
 `agency.affiliation.clear` on `agency-affiliation:{id}` with `{}` and moves it to `pending_identity`; refusing closes it.

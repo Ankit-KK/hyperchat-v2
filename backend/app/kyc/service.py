@@ -397,8 +397,8 @@ class KycService:
         return {"status": outcome}
 
     async def _fingerprint(self, body: dict, ip: str | None) -> None:
-        """After the database accepted the signed body: its PAN's HMAC, recorded by the database (which refuses
-        while the policy is disabled). Never raises into the webhook; never logs the PAN or the digest."""
+        """After the database accepted the signed body: its PAN's HMAC, recorded by the database (which stores
+        nothing while the policy is disabled; the PAN is still hashed in memory). Never raises into the webhook; never logs the PAN or the digest."""
         try:
             pan = pan_from_decision(body)
             if pan is None or not isinstance(body.get("session_id"), str):
