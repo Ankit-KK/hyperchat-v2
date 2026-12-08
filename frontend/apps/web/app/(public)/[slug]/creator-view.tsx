@@ -40,7 +40,7 @@ export function CreatorView({ creator, pricing, goal }: Props) {
   );
   // Secondary: the goal and the full price list (the form already shows the selected kind's minimum).
   const more = (
-    <div className="grid items-start gap-4 sm:grid-cols-2">
+    <div className="grid items-start gap-4 lg:grid-cols-2">
       {goal && <GoalCard goal={goal} accent={accent} />}
       {pricing && <PricingCard pricing={pricing} creator={creator} />}
     </div>

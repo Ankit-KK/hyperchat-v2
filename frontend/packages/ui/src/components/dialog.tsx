@@ -24,10 +24,11 @@ export function DialogContent({
 }: ComponentProps<typeof DialogPrimitive.Content> & { closeLabel?: string; layout?: "center" | "sheet" }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 bg-overlay" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed w-full overflow-y-auto border border-border bg-background p-6 shadow-lg",
+          // z-50: above any sticky page element (a sticky action bar must never cover a dialog)
+          "fixed z-50 w-full overflow-y-auto border border-border bg-background p-6 shadow-lg",
           layout === "center" &&
             "left-1/2 top-1/2 max-h-[90svh] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg",
           layout === "sheet" &&
