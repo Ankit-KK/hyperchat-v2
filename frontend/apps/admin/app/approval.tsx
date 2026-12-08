@@ -3,7 +3,7 @@
 import type { ApiResult, StepUpAction } from "@hyperchat/api-client";
 import { Button } from "@hyperchat/ui";
 import { useCallback, useRef, useState } from "react";
-import type { Ctx } from "../lib/admin";
+import { major, type Ctx } from "../lib/admin";
 import { adminApi } from "../lib/api";
 import { withStepUp, type Expected } from "../lib/stepup";
 
@@ -90,7 +90,7 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Set the commission rate of the partnership ${who} to ${Number(p.rate_bp) / 100}% (${s("rate_bp")} basis points) from ${date}. Earlier rates, earlier earnings and invoices are not changed, and nothing is paid. Commission recorded from that date is held, as all agency earnings are today.`;
     }
     case "agency.invoice_threshold.set":
-      return `Set the balance ${who} must reach before it can submit an invoice in ${s("currency")} to ${Number(p.minimum_minor) / 100} ${s("currency")} (${s("minimum_minor")} in minor units). It only controls when the agency may submit an invoice; it moves no money and pays nothing.`;
+      return `Set the balance ${who} must reach before it can submit an invoice in ${s("currency")} to ${major(Number(p.minimum_minor), s("currency"))} (${s("minimum_minor")} in minor units). It only controls when the agency may submit an invoice; it moves no money and pays nothing.`;
     case "agency.invoice.decide": {
       const what: Record<string, string> = {
         review: `Start reviewing the invoice ${who}.`,

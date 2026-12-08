@@ -288,6 +288,19 @@ it does and does not do, checked against its route and database function (migrat
 - **Partner API keys** (`/admin/partner-keys`): a new key (`partner_key.create`) is shown once, hidden until asked
   for; revoking one is asked first.
 
+### Agency invoices (phase 5h)
+
+- `/admin/agency-invoices` by state, with the agency's name, amount, date, legal name, tax id, billing address and
+  the document's scan. Decisions (`agency.invoice.decide`, `{action}`): start the review (only once the document's
+  scan passed), approve (a reviewed claim, never a payment: there is no paid state and no payout), reject and
+  invalidate (a reason is required; the reserved amount goes back to the agency's balance). No money moves.
+- The document is an untrusted PDF from the agency: `GET …/{id}/document` answers a 60-second signed address of an
+  attachment, so it downloads and is never shown in this page; a PDF with links carries a warning.
+- `/admin/agency-invoices/negative-balances` is shown as a warning; `/admin/agencies/{id}/invoice-balance` shows the
+  balance and the threshold history (there is no `GET …/invoice-thresholds` on main). A new threshold
+  (`agency.invoice_threshold.set`, entered in the currency's own decimals, sent in minor units) only controls when
+  the agency may submit an invoice.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`
