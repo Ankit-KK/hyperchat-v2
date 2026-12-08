@@ -47,6 +47,23 @@ export type BannedDonor = Schemas["BannedDonor"];
 export type Moderator = Schemas["Moderator"];
 export type ModeratorPermissions = Schemas["ModeratorPermissionsPatch"];
 export type Realtime = { key: string; cluster: string; auth_endpoint: string; channel: string };
+export type ObsToken = {
+  id: string;
+  state: string;
+  created_at: string | null;
+  last_used_at: string | null;
+  usage_count: number;
+  expires_at: string | null;
+  revoked_at: string | null;
+};
+/** The two links carry the token: answered once, by the create call only (backend/app/obs/tokens.py obs_urls). */
+export type ObsLinks = {
+  token: ObsToken;
+  previous_tokens_revoking: number;
+  player_url: string;
+  media_source_url: string;
+};
+export type Transcription = { status: string; transcript: string | null };
 export type ImageKind = "profile" | "background";
 export type CurrentImage = {
   url: string | null;
@@ -113,6 +130,48 @@ export const creatorApi = {
     browserApi.post("/api/v1/dashboard/streamers/{streamer}/donations/{donation_id}/media", undefined, {
       params: { streamer, donation_id: donationId },
     }),
+  obsTokens: async (streamer: string) =>
+    cast<{ tokens: ObsToken[] }>(
+      await browserApi.get("/api/v1/dashboard/streamers/{streamer}/obs-tokens", { params: { streamer } }),
+    ),
+  createObsToken: async (streamer: string) =>
+    cast<ObsLinks>(
+      await browserApi.post("/api/v1/dashboard/streamers/{streamer}/obs-tokens", undefined, {
+        params: { streamer },
+      }),
+    ),
+  revokeObsToken: async (streamer: string, tokenId: string) =>
+    cast<{ token: ObsToken }>(
+      await browserApi.delete("/api/v1/dashboard/streamers/{streamer}/obs-tokens/{token_id}", {
+        params: { streamer, token_id: tokenId },
+      }),
+    ),
+  replay: async (streamer: string, donationId: string) =>
+    cast<{ result: string; donation_id: string }>(
+      await browserApi.post(
+        "/api/v1/dashboard/streamers/{streamer}/donations/{donation_id}/replay",
+        undefined,
+        {
+          params: { streamer, donation_id: donationId },
+        },
+      ),
+    ),
+  transcription: async (streamer: string, donationId: string) =>
+    cast<Transcription>(
+      await browserApi.get("/api/v1/dashboard/streamers/{streamer}/donations/{donation_id}/transcription", {
+        params: { streamer, donation_id: donationId },
+      }),
+    ),
+  requestTranscription: async (streamer: string, donationId: string) =>
+    cast<Transcription>(
+      await browserApi.post(
+        "/api/v1/dashboard/streamers/{streamer}/donations/{donation_id}/transcription",
+        undefined,
+        {
+          params: { streamer, donation_id: donationId },
+        },
+      ),
+    ),
   bans: (streamer: string) =>
     browserApi.get("/api/v1/dashboard/streamers/{streamer}/moderation/banned-donors", {
       params: { streamer },

@@ -9,6 +9,7 @@ import { creatorApi, type Checklist, type CreatorRef, type KycStatus } from "./c
 import { Images } from "./images";
 import { Interactions } from "./interactions";
 import { Moderation } from "./moderation";
+import { ObsLinksView } from "./obs-links";
 import { SettingsView } from "./settings";
 
 /** The checklist's conditions (backend/app/onboarding/checklist.py CONDITIONS), in the creator's words. */
@@ -32,11 +33,12 @@ const STATE_LABELS: Record<string, string> = {
   blocked: "Blocked: contact support",
 };
 
-type Section = "setup" | "interactions" | "moderation" | "images" | "settings";
+type Section = "setup" | "interactions" | "moderation" | "obs" | "images" | "settings";
 const SECTIONS: [Section, string][] = [
   ["setup", "Setup"],
   ["interactions", "Interactions"],
   ["moderation", "Moderation"],
+  ["obs", "OBS"],
   ["images", "Images"],
   ["settings", "Settings"],
 ];
@@ -112,6 +114,7 @@ export function CreatorHome() {
       )}
       {section === "interactions" && <Interactions key={current.id} creator={current} />}
       {section === "moderation" && <Moderation key={current.id} creator={current} />}
+      {section === "obs" && <ObsLinksView key={current.id} creator={current} />}
       {section === "images" && <Images key={current.id} creator={current} />}
       {section === "settings" && <SettingsView key={current.id} creator={current} />}
     </div>
