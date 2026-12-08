@@ -67,15 +67,7 @@ export function DonatePanel({ creator, pricing, accent }: Props) {
       />
     );
   }
-  return (
-    <DonateForm
-      creator={creator}
-      pricing={pricing}
-      accent={accent}
-      options={options}
-      onStarted={setDonation}
-    />
-  );
+  return <DonateForm creator={creator} pricing={pricing} options={options} onStarted={setDonation} />;
 }
 
 const noSubscribe = () => () => {};
@@ -97,10 +89,9 @@ function stripeReturn(search: string): {
 function DonateForm({
   creator,
   pricing,
-  accent,
   options,
   onStarted,
-}: Props & { options: PaymentOptions | null; onStarted: (d: Donation) => void }) {
+}: Omit<Props, "accent"> & { options: PaymentOptions | null; onStarted: (d: Donation) => void }) {
   const ids = { currency: useId(), message: useId(), gateway: useId() };
   const [currency, setCurrency] = useState<string>("INR");
   const [fetched, setFetched] = useState<{ currency: string; data: Pricing | null } | null>(null);
@@ -252,7 +243,6 @@ function DonateForm({
         disabled={pending || !options}
         aria-busy={pending}
         className="w-full sm:w-auto"
-        style={{ backgroundColor: accent }}
       >
         {pending ? "Starting payment…" : "Send"}
       </Button>
@@ -282,6 +272,7 @@ function DonationProgress({
   const [status, setStatus] = useState<DonationStatus | null>(null);
   const [note, setNote] = useState<Outcome>(null);
   const [busy, setBusy] = useState(false);
+  const [dismissed, setDismissed] = useState(false); // the donor closed the Razorpay window unpaid
   const [polls, setPolls] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const delay = useRef(POLL_MS);
@@ -323,6 +314,7 @@ function DonationProgress({
           donor: donation.name,
           color: accent,
         });
+        setDismissed(outcome.kind === "dismissed");
         if (outcome.kind === "paid") {
           // Reported once; the status poll below is what decides what the donor sees.
           const confirmed = await donorApi.confirm(donation.orderId, donation.token, {
@@ -373,6 +365,11 @@ function DonationProgress({
     );
   }
   const waiting = !state || !FINAL_STATES.has(state);
+  // In delayed, recovery and uncertain the API's own message says not to pay again, so no retry is offered there.
+  const retryable =
+    state === "unsuccessful"
+      ? status!.can_retry
+      : (!state || state === "pending") && (dismissed || cancelled);
   return (
     <div className="mt-5 space-y-3" aria-live="polite">
       {cancelled && !status && <Alert tone="info">You left Stripe Checkout before paying.</Alert>}
@@ -388,7 +385,7 @@ function DonationProgress({
         </p>
       )}
       {note && <Alert tone={note.tone}>{note.text}</Alert>}
-      {state !== "processing" && (
+      {retryable && (
         <div className="flex flex-wrap gap-2">
           {donation.gateway === "razorpay" && (
             <Button type="button" disabled={busy} onClick={() => void retry("razorpay")}>

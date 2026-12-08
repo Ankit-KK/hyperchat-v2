@@ -202,6 +202,60 @@ describe("paying with Razorpay", () => {
   });
 });
 
+describe("paying again", () => {
+  // The payment window reports paid, and the API's answer to that confirmation sets the state shown.
+  async function answered(state: string, canRetry = false) {
+    answers.checkout = () => ok(rzpOrder, 201);
+    razorpay = async () => ({ kind: "paid", razorpay_payment_id: "pay_1", razorpay_signature: "s" });
+    answers.confirm = () =>
+      ok({
+        order_id: "hc_1_abc",
+        payment_status: "pending",
+        amount: 100,
+        currency: "INR",
+        state,
+        message: `message for ${state}`,
+        can_retry: canRetry,
+      });
+    await fill();
+    send();
+    await screen.findByText(`message for ${state}`);
+  }
+
+  it.each(["delayed", "recovery", "uncertain"])(
+    "offers no retry in %s, where the API says not to pay again",
+    async (state) => {
+      await answered(state, true);
+      expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Pay with Razorpay instead" })).toBeNull();
+    },
+  );
+
+  it("offers a retry when unsuccessful only if the API allows one", async () => {
+    await answered("unsuccessful", true);
+    expect(screen.getByRole("button", { name: "Pay again" })).toBeTruthy();
+    cleanup();
+    await answered("unsuccessful", false);
+    expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+  });
+
+  it("offers no retry while pending after a payment was reported (only after a closed window)", async () => {
+    await answered("pending", true);
+    expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+  });
+});
+
+describe("the Send button", () => {
+  it.each(["#111111", "#5a2a10"])(
+    "keeps its readable primary colours with the creator colour %s",
+    async (accent) => {
+      render(<DonatePanel creator={creator} pricing={pricing} accent={accent} />);
+      const button = await screen.findByRole("button", { name: "Send" });
+      expect(button.getAttribute("style")).toBeNull(); // the accent is decoration only, never the label's background
+    },
+  );
+});
+
 describe("Stripe", () => {
   it("keeps the token for the order and goes to Stripe Checkout", async () => {
     answers.paymentOptions = () => ok({ gateways: ["razorpay", "stripe"], stripe_minimums: {} });
