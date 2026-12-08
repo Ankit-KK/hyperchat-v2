@@ -724,7 +724,7 @@ describe("uploads", () => {
   const trackStops: number[] = [];
 
   class FakeRecorder {
-    static isTypeSupported = (type: string) => type === "audio/webm;codecs=opus";
+    static isTypeSupported = (type: string): boolean => type === "audio/webm;codecs=opus";
     state = "inactive";
     mimeType: string;
     ondataavailable: ((e: { data: Blob }) => void) | null = null;
@@ -832,7 +832,7 @@ describe("uploads", () => {
     expect(names().filter((x) => x === "uploadGrant")).toHaveLength(1);
   });
 
-  it("records WebM/Opus within the amount's limit, plays it back, then uploads it as audio/webm", async () => {
+  it("records WebM/Opus within the amount's limit, then uploads it as audio/webm", async () => {
     answers.upload = () => ok({ voice_message_url: VOICE_URL }, 201);
     await open();
     fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
@@ -846,7 +846,7 @@ describe("uploads", () => {
       fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
     });
     expect(trackStops).toHaveLength(1); // the microphone is released
-    expect(screen.getByLabelText("Your voice message")).toBeTruthy();
+    expect(screen.getByText(/^Recorded: [0-9]+ s[.]$/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Record again" })).toBeTruthy();
     send();
     await vi.waitFor(() => expect(names()).toContain("checkout"));
@@ -872,7 +872,68 @@ describe("uploads", () => {
       vi.advanceTimersByTime(1_000);
     });
     expect(recorders[0]!.state).toBe("inactive");
-    expect(screen.getByLabelText("Your voice message")).toBeTruthy();
+    expect(screen.getByText(/^Recorded: [0-9]+ s[.]$/)).toBeTruthy();
+  });
+
+  describe("a browser that cannot record WebM (Safari)", () => {
+    const refused = async () => {
+      await open();
+      fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
+      });
+    };
+    const told = () =>
+      expect(screen.getByText(/cannot record voice messages in the format HyperChat plays/)).toBeTruthy();
+
+    it("is told before recording when it reports no WebM/Opus support", async () => {
+      vi.stubGlobal(
+        "MediaRecorder",
+        class extends FakeRecorder {
+          static override isTypeSupported = () => false;
+        },
+      );
+      await open();
+      fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+      told();
+      expect(screen.queryByRole("button", { name: "Record a voice message" })).toBeNull();
+    });
+
+    it("is told, with the microphone released, when the recorder refuses WebM", async () => {
+      vi.stubGlobal(
+        "MediaRecorder",
+        class extends FakeRecorder {
+          constructor(stream: unknown, opts: { mimeType: string }) {
+            super(stream, opts);
+            throw new DOMException("unsupported", "NotSupportedError");
+          }
+        },
+      );
+      await refused();
+      told();
+      expect(trackStops).toHaveLength(1);
+    });
+
+    it("is told, and nothing is uploaded, when the recording comes out in another type", async () => {
+      vi.stubGlobal(
+        "MediaRecorder",
+        class extends FakeRecorder {
+          override stop() {
+            this.state = "inactive";
+            this.ondataavailable?.({ data: new Blob(["voice"], { type: "audio/mp4" }) });
+            this.onstop?.();
+          }
+        },
+      );
+      await refused();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+      });
+      told();
+      send();
+      expect(await screen.findByText("Record a voice message first.")).toBeTruthy();
+      expect(names()).not.toContain("uploadGrant");
+    });
   });
 
   it("asks for a recording before any upload, and says so where recording is not possible", async () => {
