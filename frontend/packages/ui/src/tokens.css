@@ -11,7 +11,7 @@
  *   destructive #e5735f         5.43:1  AA text; charcoal text on it 5.43:1; on the muted surface 4.71:1
  *   primary copper              4.21:1  AA for large text and UI parts (3:1) only, NOT for body-size text.
  *     The brand copper stays for rings, lines and large figures. The filled primary button uses primary-fill, the
- *     nearest copper on the same hue that passes with its charcoal text (owner 2026-12-08, package 3):
+ *     nearest copper on the same hue that passes with its charcoal text (accessibility fix, 2026-12-08):
  *   charcoal on primary-fill #c07531        4.55:1  AA text (button)
  *   charcoal on primary-fill-hover #cf8644  5.58:1  AA text (button, hover)
  *   border stone                4.45:1  UI parts (3:1)
