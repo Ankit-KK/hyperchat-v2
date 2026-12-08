@@ -253,7 +253,7 @@ export function SettingsView({ creator }: { creator: CreatorRef }) {
         onRenamed={(name) => setBase((b) => b && { ...b, name })}
       />
       {/* noValidate: the API is the authority; a browser rule must never block a save over an untouched old value. */}
-      <form id={formId} noValidate onSubmit={(e) => void save(e)} className="space-y-8">
+      <form method="post" id={formId} noValidate onSubmit={(e) => void save(e)} className="space-y-8">
         {GROUPS.map((group) => (
           <fieldset key={group.title} disabled={pending} className="space-y-3">
             <legend className="text-lg font-semibold">{group.title}</legend>
@@ -421,7 +421,7 @@ function DisplayName({
   }
 
   return (
-    <form onSubmit={(e) => void rename(e)} className="space-y-2">
+    <form method="post" onSubmit={(e) => void rename(e)} className="space-y-2">
       <label htmlFor={id} className="text-lg font-semibold">
         Display name
       </label>
