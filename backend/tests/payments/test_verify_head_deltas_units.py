@@ -1492,3 +1492,25 @@ def test_the_legal_acceptance_head_moves_no_payment_expectation():
         FIXTURE_LEGAL["behaviour_heads"][LEGAL_HEAD]]
     assert snap == snapshot.canonical(after_fields(SCAN_HEAD))
     assert found(at(LEGAL_HEAD), LEGAL_HEAD) == []
+
+
+
+TERMS_HEAD = "0092"  # legal acceptance L-C (temporary number; final at merge)
+FIXTURE_TERMS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{TERMS_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_viewer_terms_head_adds_only_its_intent_trigger():
+    """Head 0092: the donation_intents trigger and its function (pinned, EXECUTE nobody) are the only expectations it
+    adds; every other expectation is the legal head's (0091) exactly; pinned by its fixture."""
+    snap = snapshot.canonical(after_fields(TERMS_HEAD))
+    assert list(FIXTURE_TERMS["heads"]) == [TERMS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_TERMS["heads"][TERMS_HEAD]
+    assert snap == FIXTURE_TERMS["snapshots"][FIXTURE_TERMS["heads"][TERMS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, TERMS_HEAD) == FIXTURE_TERMS["behaviours"][
+        FIXTURE_TERMS["behaviour_heads"][TERMS_HEAD]]
+    before = snapshot.canonical(after_fields(LEGAL_HEAD))
+    changed = {k for k in snap if snap[k] != before[k]}
+    assert changed <= {"functions", "pins", "triggers", "fn_acls"}, changed
+    assert set(snap["functions"]) - set(before["functions"]) == {"donation_intents_viewer_terms_guard"}
+    assert found(at(TERMS_HEAD), TERMS_HEAD) == []

@@ -104,6 +104,10 @@ class FakePaymentRepo:
         self.webhook_secret: str | None = None  # the database's secret (0052); None: not configured
         self.ai_recent: dict[tuple, tuple] = {}
         self.vaani_creators = frozenset()
+        self.viewer = {"required": False, "viewer_version": None, "viewer_sha256": None}  # 0092: switch off
+
+    async def viewer_terms(self):  # migration 0092: the switch and the current Viewer Interaction Terms
+        return dict(self.viewer)
 
     async def payment_settings(self, sid):
         return dict(self.settings[sid])

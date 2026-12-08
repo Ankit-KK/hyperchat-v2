@@ -39,7 +39,17 @@ role but the owner (`current_user`), so the owner-run recovery of 0053 is not bo
   alert (who, which, why), which is delivered too, and allows at most 10 re-arms an hour.
 
 `app.launch_gate.checkout_readiness` treats a missing function (0054 not applied), an error or a malformed answer
-as not ready. Production checkout refuses while it is not ready; moderation, OBS and the dashboard never consult it.
+as not ready. Production's gate is `app.launch_gate.launch_readiness`: `checkout_readiness` plus (migration 0092, L-C,
+`docs/legal-acceptance.md`) three problems of its own:
+- `viewer_terms_not_published`: no Viewer Interaction Terms version is in effect. The operator publishes one
+  (`python -m app.legal.operator publish --document viewer_terms ...`, or waits for a published version's effective
+  time);
+- `viewer_terms_not_required`: the switch is off. The operator, as the owner, runs `SELECT
+  public.legal_set_viewer_terms_required(true, '<operator>', '<owner approval reference>')` (refused while nothing is
+  in effect; only after the donor page sends the confirmation);
+- `viewer_terms_unavailable`: the registry or the switch could not be read (0092 not applied, a lost connection).
+  Apply 0092, or restore the connection.
+Production checkout refuses while it is not ready; moderation, OBS and the dashboard never consult it.
 The migration itself refuses to finish unless every non-monitor check passes.
 
 ## The two new roles and processes

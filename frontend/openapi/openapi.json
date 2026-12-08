@@ -985,6 +985,16 @@
             "title": "Name",
             "type": "string"
           },
+          "viewer_terms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewerTermsConfirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "voice_message_url": {
             "anyOf": [
               {
@@ -2898,6 +2908,25 @@
         "title": "Pricing",
         "type": "object"
       },
+      "PrivacyNotice": {
+        "additionalProperties": false,
+        "properties": {
+          "public_path": {
+            "title": "Public Path",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "public_path"
+        ],
+        "title": "PrivacyNotice",
+        "type": "object"
+      },
       "PublicConfig": {
         "additionalProperties": false,
         "properties": {
@@ -4723,6 +4752,95 @@
           "credential"
         ],
         "title": "VerifyIn",
+        "type": "object"
+      },
+      "ViewerTermsConfirmation": {
+        "additionalProperties": false,
+        "description": "Checkout body field: exactly the version and hash the donor was shown and confirmed.",
+        "properties": {
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "sha256"
+        ],
+        "title": "ViewerTermsConfirmation",
+        "type": "object"
+      },
+      "ViewerTermsDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "effective_at": {
+            "format": "date-time",
+            "title": "Effective At",
+            "type": "string"
+          },
+          "public_path": {
+            "title": "Public Path",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "sha256",
+          "public_path",
+          "effective_at"
+        ],
+        "title": "ViewerTermsDocument",
+        "type": "object"
+      },
+      "ViewerTermsStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "privacy_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrivacyNotice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "viewer_terms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewerTermsDocument"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "required",
+          "viewer_terms",
+          "privacy_policy"
+        ],
+        "title": "ViewerTermsStatus",
         "type": "object"
       },
       "VoiceTier-Input": {
@@ -11801,6 +11919,28 @@
           }
         },
         "summary": "Hypersounds",
+        "tags": [
+          "public"
+        ]
+      }
+    },
+    "/api/v1/public/legal/viewer-terms": {
+      "get": {
+        "description": "Migration 0092 (L-C): what the checkout page shows the donor and sends back (docs/legal-acceptance.md).",
+        "operationId": "viewer_terms_api_v1_public_legal_viewer_terms_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewerTermsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Viewer Terms",
         "tags": [
           "public"
         ]

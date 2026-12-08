@@ -39,5 +39,5 @@ def test_main_wires_the_gate_in_production_only():
 
     import app.main
     src = inspect.getsource(app.main)
-    assert 'launch_gate=(lambda: checkout_readiness(app.state.db.connection))' in src
+    assert 'launch_gate=(lambda: launch_readiness(app.state.db.connection))' in src
     assert 'if settings.app_env == "production" else None' in src

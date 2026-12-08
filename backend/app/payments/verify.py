@@ -1921,6 +1921,20 @@ HEAD_DELTAS = {
                              "(pending to active only; streamers is not a TRIGGER_RELS relation), "
                              "onboarding_activation_block re-rendered with one clause, terms_acceptances read-only for "
                              "the runtime roles with a RESTRICT user key; no payment object"),
+    "0092": _delta(
+        "legal acceptance L-C: the donor's Viewer Interaction Terms confirmation recorded with the donation intent. "
+        "donation_intents gains four nullable columns (all or none; a foreign key to legal_documents) and the "
+        "donation_intents_viewer_terms_guard trigger (BEFORE INSERT OR UPDATE; EXECUTE nobody; no public in its "
+        "search path): a new intent naming a version must name the current effective one (HCL03), the trigger stamps "
+        "the registry row and the server time; without one it is refused only while the operator switch "
+        "legal_viewer_terms_switch is on (HCL02); the four columns never change. No existing function is re-created; "
+        "donations, the receive definers, accounting and the ledger are untouched; data not read.",
+        functions={"donation_intents_viewer_terms_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        pins={"donation_intents_viewer_terms_guard": "f6878d3b830c85e46e0e81bf0b6bfe05"},  # md5(prosrc)
+        triggers={("donation_intents", "donation_intents_viewer_terms_guard"):
+                  ("donation_intents_viewer_terms_guard", "BEFORE", "ROW", frozenset({"INSERT", "UPDATE"}))},
+        fn_acls={"donation_intents_viewer_terms_guard": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
