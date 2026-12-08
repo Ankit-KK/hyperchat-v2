@@ -325,6 +325,7 @@ function SoundRow({
       </div>
       {renaming ? (
         <form
+          method="post"
           noValidate
           className="flex flex-wrap items-end gap-2"
           onSubmit={(e) => {
