@@ -2341,8 +2341,31 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept Terms */
+        /**
+         * Accept Terms
+         * @description Terms (action 'accepted'): the account's own explicit acceptance of the version and hash it was shown.
+         */
         post: operations["accept_terms_api_v1_me_terms_accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/terms/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge Notice
+         * @description Notices (Privacy Policy, Refund Policy; action 'acknowledged'): presented and reviewed. Never consent.
+         */
+        post: operations["acknowledge_notice_api_v1_me_terms_acknowledge_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2626,6 +2649,26 @@ export interface paths {
         };
         /** Hypersounds */
         get: operations["hypersounds_api_v1_public_hypersounds_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/legal/viewer-terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Viewer Terms
+         * @description Migration 0092 (L-C): what the checkout page shows the donor and sends back (docs/legal-acceptance.md).
+         */
+        get: operations["viewer_terms_api_v1_public_legal_viewer_terms_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3488,6 +3531,7 @@ export interface components {
             message?: string | null;
             /** Name */
             name: string;
+            viewer_terms?: components["schemas"]["ViewerTermsConfirmation"] | null;
             /** Voice Message Url */
             voice_message_url?: string | null;
         };
@@ -3866,6 +3910,31 @@ export interface components {
             /** Partner Slug */
             partner_slug: string;
         };
+        /**
+         * LegalDocument
+         * @description One kind of document for creators and its current version (None: no version is effective yet).
+         */
+        LegalDocument: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "accepted" | "acknowledged";
+            /** Document Key */
+            document_key: string;
+            /** Effective At */
+            effective_at: string | null;
+            /** Public Path */
+            public_path: string | null;
+            /** Published At */
+            published_at: string | null;
+            /** Satisfied */
+            satisfied: boolean;
+            /** Sha256 */
+            sha256: string | null;
+            /** Version */
+            version: string | null;
+        };
         /** LoginIn */
         LoginIn: {
             /** Email */
@@ -4053,6 +4122,13 @@ export interface components {
             tts_enabled: boolean;
             /** Voice Duration Tiers */
             voice_duration_tiers: components["schemas"]["VoiceTier-Output"][];
+        };
+        /** PrivacyNotice */
+        PrivacyNotice: {
+            /** Public Path */
+            public_path: string;
+            /** Version */
+            version: string;
         };
         /** PublicConfig */
         PublicConfig: {
@@ -4494,12 +4570,17 @@ export interface components {
             /** Version */
             version: string;
         };
-        /** TermsAccepted */
-        TermsAccepted: {
-            /** Accepted */
-            accepted: boolean;
-            /** Current Version */
-            current_version: string;
+        /**
+         * TermsRecord
+         * @description Body of POST /api/v1/me/terms/accept and /acknowledge: exactly the version and hash the account was shown.
+         */
+        TermsRecord: {
+            /** Document Key */
+            document_key: string;
+            /** Sha256 */
+            sha256: string;
+            /** Version */
+            version: string;
         };
         /** ThresholdIn */
         ThresholdIn: {
@@ -4577,6 +4658,37 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * ViewerTermsConfirmation
+         * @description Checkout body field: exactly the version and hash the donor was shown and confirmed.
+         */
+        ViewerTermsConfirmation: {
+            /** Sha256 */
+            sha256: string;
+            /** Version */
+            version: string;
+        };
+        /** ViewerTermsDocument */
+        ViewerTermsDocument: {
+            /**
+             * Effective At
+             * Format: date-time
+             */
+            effective_at: string;
+            /** Public Path */
+            public_path: string;
+            /** Sha256 */
+            sha256: string;
+            /** Version */
+            version: string;
+        };
+        /** ViewerTermsStatus */
+        ViewerTermsStatus: {
+            privacy_policy: components["schemas"]["PrivacyNotice"] | null;
+            /** Required */
+            required: boolean;
+            viewer_terms: components["schemas"]["ViewerTermsDocument"] | null;
+        };
         /** VoiceTier */
         "VoiceTier-Input": {
             /** Max Duration Seconds */
@@ -4593,10 +4705,10 @@ export interface components {
         };
         /** TermsStatus */
         app__dashboard__models__TermsStatus: {
-            /** Accepted */
-            accepted: boolean;
-            /** Current Version */
-            current_version: string;
+            /** Complete */
+            complete: boolean;
+            /** Documents */
+            documents: components["schemas"]["LegalDocument"][];
             /** Is Admin */
             is_admin: boolean;
         };
@@ -8983,7 +9095,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TermsAccept"];
+                "application/json": components["schemas"]["TermsRecord"];
             };
         };
         responses: {
@@ -8993,7 +9105,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TermsAccepted"];
+                    "application/json": components["schemas"]["app__dashboard__models__TermsStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    acknowledge_notice_api_v1_me_terms_acknowledge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermsRecord"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["app__dashboard__models__TermsStatus"];
                 };
             };
             /** @description Validation Error */
@@ -9388,6 +9533,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Hypersounds"];
+                };
+            };
+        };
+    };
+    viewer_terms_api_v1_public_legal_viewer_terms_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ViewerTermsStatus"];
                 };
             };
         };
