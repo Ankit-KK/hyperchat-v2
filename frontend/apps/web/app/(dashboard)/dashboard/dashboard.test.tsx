@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const session = vi.fn();
 const logout = vi.fn(async () => ({ ok: true, status: 200, data: {} }));
 vi.mock("../../../lib/browser-api", () => ({ browserApi: { session, logout, post: vi.fn() } }));
+vi.mock("./onboarding", () => ({ CreatorHome: () => null })); // its own tests: onboarding.test.tsx
 const { default: DashboardShell } = await import("./page");
 
 const assign = vi.fn();
