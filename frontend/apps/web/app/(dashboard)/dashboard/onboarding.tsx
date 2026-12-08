@@ -6,6 +6,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { failure, type Outcome } from "../../../components/forms";
 import { usePublicOrigin } from "../../../components/public-origin";
 import { creatorApi, type Checklist, type CreatorRef, type KycStatus } from "./creator-api";
+import { Images } from "./images";
+import { Interactions } from "./interactions";
 
 /** The checklist's conditions (backend/app/onboarding/checklist.py CONDITIONS), in the creator's words. */
 const CONDITION_LABELS: Record<string, string> = {
@@ -28,10 +30,18 @@ const STATE_LABELS: Record<string, string> = {
   blocked: "Blocked: contact support",
 };
 
+type Section = "setup" | "interactions" | "images";
+const SECTIONS: [Section, string][] = [
+  ["setup", "Setup"],
+  ["interactions", "Interactions"],
+  ["images", "Images"],
+];
+
 /** Loads the creators the user can open; one is chosen at a time (a switcher only when there are several). */
 export function CreatorHome() {
   const [creators, setCreators] = useState<CreatorRef[] | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
+  const [section, setSection] = useState<Section>("setup");
   const [problem, setProblem] = useState<Outcome>(null);
   const switcher = useId();
 
@@ -72,10 +82,32 @@ export function CreatorHome() {
           </select>
         </div>
       )}
-      {/* A fresh state per creator: never the last one's rows under a new name. */}
-      <OnboardingChecklist key={current.id} creator={current} />
-      <PoliciesCard />
-      <KycCard />
+      <nav aria-label="Dashboard sections">
+        <ul className="flex flex-wrap gap-2 border-b border-border">
+          {SECTIONS.map(([key, label]) => (
+            <li key={key}>
+              <button
+                type="button"
+                aria-current={section === key ? "page" : undefined}
+                onClick={() => setSection(key)}
+                className={`-mb-px border-b-2 px-3 py-2 text-sm ${section === key ? "border-primary font-medium" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+              >
+                {label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      {/* Keyed by creator: a fresh state per creator, never the last one's rows under a new name. */}
+      {section === "setup" && (
+        <div key={current.id} className="space-y-8">
+          <OnboardingChecklist creator={current} />
+          <PoliciesCard />
+          <KycCard />
+        </div>
+      )}
+      {section === "interactions" && <Interactions key={current.id} creator={current} />}
+      {section === "images" && <Images key={current.id} creator={current} />}
     </div>
   );
 }

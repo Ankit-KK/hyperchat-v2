@@ -24,6 +24,13 @@ vi.mock("./creator-api", () => ({
     ]),
   ),
 }));
+// Their own tests: history-images.test.tsx.
+vi.mock("./interactions", () => ({
+  Interactions: ({ creator }: { creator: { name: string } }) => <p>history of {creator.name}</p>,
+}));
+vi.mock("./images", () => ({
+  Images: ({ creator }: { creator: { name: string } }) => <p>images of {creator.name}</p>,
+}));
 const { CreatorHome, KycReturn } = await import("./onboarding");
 
 const HOME = "https://quicktestspace.site";
@@ -129,6 +136,18 @@ describe("the creator home", () => {
     answers.onboarding = () => ok({ creators: [{ ...done, ready_for_activation: true }] });
     await home();
     expect(screen.getByText("Everything is in place.")).toBeTruthy();
+  });
+
+  it("switches between setup, interactions and images, marking the open section", async () => {
+    await home();
+    const nav = within(screen.getByRole("navigation", { name: "Dashboard sections" }));
+    expect(nav.getByRole("button", { name: "Setup" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(nav.getByRole("button", { name: "Interactions" }));
+    expect(screen.getByText("history of Tsukii")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Set up Tsukii" })).toBeNull();
+    expect(nav.getByRole("button", { name: "Interactions" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(nav.getByRole("button", { name: "Images" }));
+    expect(screen.getByText("images of Tsukii")).toBeTruthy();
   });
 
   it("shows nothing for a member without a checklist (403)", async () => {
