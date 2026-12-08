@@ -55,9 +55,10 @@ export function CreatorView({ creator, pricing, goal }: Props) {
         </section>
 
         <div className="[grid-area:more] min-w-0 space-y-6">
-          <div className="aspect-video w-full overflow-hidden rounded-[10px] bg-muted">
-            {background ? (
-              // eslint-disable-next-line @next/next/no-img-element -- as above
+          {/* No picture: no empty box; the page goes straight to the goal and the prices. */}
+          {background && (
+            <div className="aspect-video w-full overflow-hidden rounded-[10px] bg-muted">
+              {/* eslint-disable-next-line @next/next/no-img-element -- as above */}
               <img
                 src={background}
                 alt=""
@@ -66,15 +67,10 @@ export function CreatorView({ creator, pricing, goal }: Props) {
                 fetchPriority="high"
                 className="size-full object-cover"
               />
-            ) : (
-              <div
-                data-testid="background-placeholder"
-                className="size-full"
-                style={{ borderTop: `4px solid ${accent}` }}
-              />
-            )}
-          </div>
-          <div className="grid gap-6 sm:grid-cols-2">
+            </div>
+          )}
+          {/* items-start: each card keeps its own height (the goal is short beside the price list). */}
+          <div className="grid items-start gap-6 sm:grid-cols-2">
             {goal && <GoalCard goal={goal} accent={accent} />}
             {pricing && <PricingCard pricing={pricing} creator={creator} />}
           </div>

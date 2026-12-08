@@ -40,7 +40,6 @@ import {
 } from "./uploads";
 import "./razorpay-checkout.css";
 
-/** The currencies the API takes (backend/app/public/pricing.py); anything else is a 400 there. */
 const KIND_ICONS: Record<Kind, React.ReactNode> = {
   text: <Type size={16} />,
   voice: <Mic size={16} />,
@@ -50,6 +49,7 @@ const KIND_ICONS: Record<Kind, React.ReactNode> = {
   ai_music: <Music size={16} />,
 };
 
+/** The currencies the API takes (backend/app/public/pricing.py); anything else is a 400 there. */
 export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "PHP"] as const;
 export const POLL_MS = 5_000; // the status bucket (60/min per IP) is shared with payment-options
 export const AI_PROMPT_MAX = 500; // backend/app/payments/rules.py AI_PROMPT_MAX
@@ -90,7 +90,7 @@ export function DonatePanel({ creator, pricing, accent }: Props) {
 
   if (returned === "unknown") {
     return (
-      <Alert tone="info">
+      <Alert tone="info" className="mt-5">
         Your payment is being processed by the payment provider. If it went through, {creator.name} receives
         it shortly; this browser tab cannot show its status.
       </Alert>
@@ -152,9 +152,16 @@ function DonateForm({
   const inFlight = useRef(false); // state lags a render; two submits in one tick must still send once
   const [outcome, setOutcome] = useState<Outcome>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const sendRef = useRef<HTMLButtonElement>(null);
   // The review sheet (Creator Edition's review step): a snapshot of the draft. It sends nothing itself: "Pay" submits
   // the form once, through the same onSubmit (and its one-request guard) as before.
   const [review, setReview] = useState<{ name: string; detail: string } | null>(null);
+  // Enter in a text field opens the review, as Enter would submit a form; it never pays directly.
+  const enterReviews = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    openReview();
+  };
   function openReview() {
     const form = formRef.current;
     if (!form || pending || !form.reportValidity()) return;
@@ -187,10 +194,14 @@ function DonateForm({
     };
   }, [creator.slug, currency, own]);
 
-  // Suggested amounts: 1, 2 and 5 times the API's own minimum for this kind and currency (never fixed rates).
+  // Suggested amounts: 1, 2 and 5 times the API's own minimum for this kind and currency, or Stripe's when it is
+  // higher and Stripe is chosen (never fixed rates).
   const presets =
     prices && prices.currency === currency
-      ? [1, 2, 5].map((k) => String(Math.round(minimumFor(prices, kind) * k * 100) / 100))
+      ? [1, 2, 5].map((k) => {
+          const stripe = chosen === "stripe" ? Number(options?.stripe_minimums[currency] ?? 0) : 0;
+          return String(Math.round(Math.max(minimumFor(prices, kind), stripe) * k * 100) / 100);
+        })
       : [];
   const total =
     /^[0-9]+(\.[0-9]{1,2})?$/.test(amount) && Number(amount) > 0
@@ -275,46 +286,14 @@ function DonateForm({
 
   return (
     <form method="post" ref={formRef} onSubmit={onSubmit} className="mt-5 space-y-4">
-      <Field label="Your name" name="name" required maxLength={100} autoComplete="nickname" />
-      <div className="grid grid-cols-[1fr_auto] gap-3">
-        <Field
-          label="Amount"
-          name="amount"
-          required
-          inputMode="decimal"
-          pattern="[0-9]+(\.[0-9]{1,2})?"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-        />
-        <div className="flex flex-col gap-1">
-          <Label htmlFor={ids.currency}>Currency</Label>
-          <select
-            id={ids.currency}
-            value={currency}
-            onChange={(e) => setCurrency(e.target.value)}
-            className="h-10 rounded-md border border-border bg-background px-3"
-          >
-            {CURRENCIES.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
-        </div>
-      </div>
-      {presets.length > 0 && (
-        <div role="group" aria-label="Suggested amounts" className="flex flex-wrap gap-2">
-          {presets.map((p) => (
-            <button
-              key={p}
-              type="button"
-              aria-pressed={amount === p}
-              onClick={() => setAmount(p)}
-              className="min-h-11 rounded-[7px] border border-border/70 px-4 text-sm tabular-nums hover:border-primary aria-pressed:border-primary aria-pressed:bg-muted"
-            >
-              {formatMoney(Number(p), currency)}
-            </button>
-          ))}
-        </div>
-      )}
+      <Field
+        label="Your name"
+        name="name"
+        required
+        maxLength={100}
+        autoComplete="nickname"
+        onKeyDown={enterReviews}
+      />
       {kinds.length > 1 && (
         // The website's segmented tabs (package 1a), real radio buttons underneath: keyboard and screen readers as before.
         <Segmented
@@ -379,6 +358,46 @@ function DonateForm({
           </p>
         </div>
       )}
+      <div className="grid grid-cols-[1fr_auto] items-start gap-3">
+        <Field
+          label="Amount"
+          name="amount"
+          required
+          inputMode="decimal"
+          pattern="[0-9]+(\.[0-9]{1,2})?"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          onKeyDown={enterReviews}
+        />
+        <div className="space-y-1">
+          <Label htmlFor={ids.currency}>Currency</Label>
+          <select
+            id={ids.currency}
+            value={currency}
+            onChange={(e) => setCurrency(e.target.value)}
+            className="h-10 rounded-md border border-border bg-background px-3"
+          >
+            {CURRENCIES.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+      {presets.length > 0 && (
+        <div role="group" aria-label="Suggested amounts" className="flex flex-wrap gap-2">
+          {presets.map((p) => (
+            <button
+              key={p}
+              type="button"
+              aria-pressed={amount === p}
+              onClick={() => setAmount(p)}
+              className="min-h-11 rounded-[7px] border border-border/70 px-4 text-sm tabular-nums hover:border-primary aria-pressed:border-primary aria-pressed:bg-muted"
+            >
+              {formatMoney(Number(p), currency)}
+            </button>
+          ))}
+        </div>
+      )}
       {both && (
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium">Pay with</legend>
@@ -403,6 +422,7 @@ function DonateForm({
       )}
       {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
       <Button
+        ref={sendRef}
         type="button"
         onClick={openReview}
         size="lg"
@@ -419,7 +439,14 @@ function DonateForm({
         )}
       </Button>
       <Dialog open={!!review} onOpenChange={(open) => !open && setReview(null)}>
-        <DialogContent layout="sheet" closeLabel="Back to the form">
+        <DialogContent
+          layout="sheet"
+          closeLabel="Back to the form"
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            sendRef.current?.focus();
+          }}
+        >
           <DialogTitle>Review your interaction</DialogTitle>
           <DialogDescription>
             Nothing is sent or paid until you choose Pay. Going back keeps your draft.

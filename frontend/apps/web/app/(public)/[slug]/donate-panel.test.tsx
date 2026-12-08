@@ -286,6 +286,48 @@ describe("the review sheet (package 1b)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("returns focus to Send when the sheet closes by Back or Escape", async () => {
+    await fill("120");
+    const send = screen.getByRole("button", { name: "Send" });
+    fireEvent.click(send);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Back" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(send)); // Radix restores focus after unmounting
+    fireEvent.click(send);
+    fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(send)); // Radix restores focus after unmounting
+  });
+
+  it("opens the review on Enter in the name or amount field, never paying directly", async () => {
+    answers.checkout = () => ok(rzpOrder, 201);
+    await fill("120");
+    fireEvent.keyDown(screen.getByLabelText("Your name"), { key: "Enter" });
+    expect(await screen.findByRole("dialog", { name: "Review your interaction" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.keyDown(screen.getByLabelText("Amount"), { key: "Enter" });
+    const sheet = await screen.findByRole("dialog", { name: "Review your interaction" });
+    expect(names()).not.toContain("checkout");
+    await act(async () => {
+      fireEvent.click(within(sheet).getByRole("button", { name: /^Pay / }));
+    });
+    await vi.waitFor(() => expect(names().filter((n) => n === "checkout")).toHaveLength(1));
+  });
+
+  it("bases the suggested amounts on Stripe's minimum when it is higher and Stripe is chosen", async () => {
+    answers.paymentOptions = () =>
+      ok({ gateways: ["razorpay", "stripe"], stripe_minimums: { INR: "500.00" } });
+    await fill("120");
+    const presets = () =>
+      Array.from(screen.getByRole("group", { name: "Suggested amounts" }).querySelectorAll("button")).map(
+        (b) => b.textContent,
+      );
+    expect(presets()).toEqual(["₹40.00", "₹80.00", "₹200.00"]);
+    fireEvent.click(screen.getByLabelText(/Stripe/));
+    expect(presets()).toEqual(["₹500.00", "₹1,000.00", "₹2,500.00"]);
+  });
+
   it("does not open while the form is incomplete", async () => {
     await fill("120");
     fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "" } });
