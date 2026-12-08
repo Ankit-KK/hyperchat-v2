@@ -106,18 +106,26 @@ function PricingCard({ pricing, creator }: { pricing: Pricing; creator: Creator 
       : []),
   ]);
   return (
-    <section aria-labelledby="pricing-heading" className="rounded-[10px] border border-border/70 p-5">
-      <h2 id="pricing-heading" className="text-xl">
-        Interactions start at
-      </h2>
-      <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-sm">
-        {rows.map(([label, amount]) => (
-          <div key={label} className="contents">
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd className="text-right">{formatAmount(amount, pricing.currency)}</dd>
-          </div>
-        ))}
-      </dl>
+    <section aria-labelledby="pricing-heading" className="rounded-[10px] border border-border/70 p-4">
+      {/* Collapsed: the form already shows the chosen kind's minimum; the full list is one tap away. */}
+      <details className="group">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 [&::-webkit-details-marker]:hidden">
+          <h2 id="pricing-heading" className="text-lg">
+            Interactions start at
+          </h2>
+          <span aria-hidden="true" className="text-muted-foreground group-open:rotate-45">
+            +
+          </span>
+        </summary>
+        <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-sm">
+          {rows.map(([label, amount]) => (
+            <div key={label} className="contents">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="text-right">{formatAmount(amount, pricing.currency)}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
     </section>
   );
 }
