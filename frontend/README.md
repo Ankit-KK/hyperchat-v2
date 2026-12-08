@@ -91,7 +91,8 @@ How `apps/web/proxy.ts` routes (Next.js 16 renamed `middleware.ts` to `proxy.ts`
 - The auth, dashboard and overlay zones are rewritten to the internal segments `/auth`, `/dashboard` and `/obs`.
   Their pages live in the route groups `(auth)`, `(dashboard)` and `(overlay)`; the public pages live in `(public)`.
   The segments are reserved creator slugs, so no creator page can collide with them, and requesting one directly
-  answers 404 on every host.
+  answers 404 on every host. One exception: on the auth host, exactly `/auth` (the API's Google failure link
+  `{auth}/auth?error=`) is redirected (307) to `/` with its query.
 - Every response gets a CSP with a per-request script nonce, so every page renders dynamically. The auth,
   dashboard and overlay hosts send `X-Robots-Tag: noindex`; auth also sends `Referrer-Policy: no-referrer`. Only
   the public host can be indexed.
@@ -111,10 +112,14 @@ admin project is required, not optional (Vercel setup, step 6).
   the app's decision.
 - Next.js server components make anonymous public reads only.
 - Frontend route guards are user experience, never authorization.
-- **The dashboard shell's session bootstrap does not work yet.** `GET /api/v1/auth/session` from
-  `dashboard.quicktestspace.site` only succeeds once the backend's `browser_origins` includes that origin. That is
-  the post-soak backend PR for review §6 G1. Until then the browser refuses the call (CORS) and the shell shows
-  "The API could not be reached".
+- **Auth host pages** (`app/(auth)/auth`): `/` sign-in (password, Google, `?next=` path only, `?error=` shown as
+  fixed sentences), `/forgot-password`, and the pages the API's emails link to: `/reset-password`, `/verify-email`,
+  `/invite` (the only way an account is created) and `/confirm-application`. Email-link tokens are redeemed by a
+  click, never on page load (mail scanners open links). `/confirm-application` calls the donor-tier signup routes
+  without credentials, so the auth origin must be in `HYPERCHAT_DONOR_ORIGINS`.
+- The dashboard sends a signed-out visitor to the auth host (`auth.X` for `dashboard.X`) with `?next=` and back.
+- **Not verifiable on DEV yet.** Browser calls work only once the DEV API's origin tiers include these hosts (or a
+  local origin); until then sign-in answers 403 `bad_origin` or CORS refuses the call.
 
 Other principles: realtime goes through Pusher with private channels authorized by the API. Uploads go straight
 to Cloudflare R2 with short-lived grants from the API. Payments use Razorpay Checkout, with orders created and
@@ -152,7 +157,7 @@ so the page does not wait out the 60 s. The route is not built yet; its contract
 The creator's colour (`brand_color`) is decoration only (rings, the goal bar, the Open Graph image border), never
 text, and it must stay on the warm palette: `accentColor` in `[slug]/creator.ts` keeps near-greys (chroma under
 15%) and colours within 45° of hue of copper (hue 28°, so 343° to 73°: crimson and reds, oranges, ambers, browns,
-yellows), and uses copper for anything else (pink, purple, blue, teal, green, chartreuse) or a malformed value. "Send an interaction" is disabled until checkout (Phase 7). Metadata is the PDP §16 template with "interactions" in the
+yellows), and uses copper for anything else (pink, purple, blue, teal, green, chartreuse) or a malformed value. Metadata is the PDP §16 template with "interactions" in the
 description, canonical `https://hyperchat.space/{slug}`, Open Graph and Twitter card, and the website's Organization
 JSON-LD (Streamheart Private Limited).
 
@@ -162,18 +167,44 @@ decision 2026-11-26). Checked with `next start`: the server HTML is Next.js's er
 renders `[slug]/error.tsx` ("temporarily unavailable", a retry button). That text appears only after hydration, so
 a client without JavaScript gets a blank 500 page.
 
+### Sending a message (donor checkout)
+
+`[slug]/donate-panel.tsx` is the donor flow on the creator page; the visible copy says "message", never "donate".
+It covers text messages paid with Razorpay or Stripe. Voice, media, HyperSound and AI messages come in a later PR.
+
+- Every donor call goes through `[slug]/donor-api.ts` without credentials. The API checks the `Origin` of
+  checkout, attempts and confirm, so the public host's origin must be in the API's donor origin list.
+- Payment options are asked from the browser, so the API routes by the visitor's own country. If that call fails,
+  the form offers Razorpay only.
+- The first checkout's answer is the only one that carries the status token. The page keeps it in this tab's
+  `sessionStorage` under `hyperchat:donation:{order_id}`, never in `localStorage` or a URL, and removes it once the
+  donation is confirmed. It travels only in the `X-Status-Token` header. A later try of the same donation goes
+  through `/attempts` with that token; the page never sends a second checkout for one donation.
+- Success is shown only when the status answer says `confirmed`. The page polls every 5 s (backing off on 429) for
+  three minutes, then says the check continues on the server.
+- Stripe returns to `/{slug}?order_id=…&payment=stripe|cancelled`. With the stored token the page resumes the
+  status; without it (another tab or browser) it shows a neutral "being processed" note.
+- The public host's CSP adds Razorpay Checkout: `frame-src https://api.razorpay.com https://checkout.razorpay.com`
+  and `connect-src https://api.razorpay.com https://lumberjack.razorpay.com`. `checkout.js` loads under
+  `'strict-dynamic'`. Razorpay publishes no host list. Checked 2026-12-06 under `next start`: Checkout loaded and
+  opened its frame from `api.razorpay.com` with a dummy order. The only report was `checkout.js`'s own inline
+  `<style>`, which stays refused: its rules (frame size, mobile layout, loader keyframes) ship in
+  `[slug]/razorpay-checkout.css`, so one `style-src-elem` report per opened Checkout is expected. Razorpay serves
+  several builds, so no hash would hold. A **real test payment on DEV is still to be checked** (the methods inside
+  the frame, and `lumberjack`); watch the console for other reports.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`
 holds a fixed allow-list, and `next.config.ts` forwards it with external `beforeFiles` rewrites to
 `MARKETING_ORIGIN`. Everything else is this app, and other single-segment paths are creator pages.
 
-| Forwarded               | Paths                                                                                                                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| pages                   | `/`, `/features`, `/creators`, `/company`, `/whats-new`, `/demo-signup`, `/viewer-terms`, `/support`, `/privacy-policy`, `/terms-and-conditions`, `/cancellation-refunds` |
-| the website's redirects | `/feature-showcase`, `/about`, `/contact`, `/shipping`                                                                                                                    |
-| files                   | `/favicon.svg`, `/third-party-notices.txt`, `/robots.txt`, `/sitemap.xml`, `/404.html`                                                                                    |
-| folders, with contents  | `/legal-archive`, `/creators`, `/images`, `/intro`, `/licenses`, `/mascot`, `/partners`, `/sculpture`, `/social`, `/assets`                                               |
+| Forwarded               | Paths                                                                                                                                                                                         |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| pages                   | `/`, `/features`, `/creators`, `/company`, `/whats-new`, `/demo-signup`, `/viewer-terms`, `/support`, `/privacy-policy`, `/terms-and-conditions`, `/cancellation-refunds`, `/partner-program` |
+| the website's redirects | `/feature-showcase`, `/about`, `/contact`, `/shipping`                                                                                                                                        |
+| files                   | `/favicon.svg`, `/third-party-notices.txt`, `/robots.txt`, `/sitemap.xml`, `/404.html`                                                                                                        |
+| folders, with contents  | `/legal-archive`, `/creators`, `/images`, `/intro`, `/licenses`, `/mascot`, `/partners`, `/sculpture`, `/social`, `/assets`                                                                   |
 
 - Only the public zone forwards. On `auth.`, `dashboard.` and `overlay.` the proxy rewrites first, so `/features`
   there is that zone's own 404. Matching is case-insensitive, as Next.js applies the rewrites.
@@ -250,7 +281,7 @@ licensed replacement is a change to the `src` line in `font-config.css`.
 | 4 Creator pages           | discovery, a sitemap with creator pages, legacy OBS URL redirects (the `/{slug}` page, metadata and Open Graph image exist)                 |
 | 5 Onboarding              | invite acceptance, onboarding checklist, KYC, profile and background uploads with crop                                                      |
 | 6 Dashboard               | donations, moderation, settings and pricing, soundboard, OBS tokens, live updates                                                           |
-| 7 Donations and OBS       | donation form, Razorpay Checkout, alerts and goal overlays                                                                                  |
+| 7 Donations and OBS       | voice, media, HyperSound and AI messages, alerts and goal overlays (text messages with Razorpay and Stripe exist)                           |
 | 8 Administration          | the admin app's sign-in, passkey step-up and every admin screen                                                                             |
 | 9 Testing and security    | Playwright in CI against DEV, axe, Lighthouse budgets, CSP tightening                                                                       |
 | 10 Production preparation | the production rollout proposal for owner approval                                                                                          |

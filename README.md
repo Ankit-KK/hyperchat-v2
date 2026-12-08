@@ -86,7 +86,7 @@ see `backend/README.md` and `database/README.md`. GitHub Actions (`.github/workf
 the unit tests and the full database + integration suites against PostgreSQL 17 on every pull request and every
 merge to `main` (branch pushes without a pull request run nothing; start the workflow by hand if needed). Changes
 to migrations, roles, auth, KYC, step-up, admin, backup or CI also run the migration and permission suites against
-PostgreSQL 15 (DEV's version).
+PostgreSQL 15 (DEV's version until 2026-12-07; DEV now runs 17, the only target version).
 
 ## Documentation
 - [`docs/architecture.md`](docs/architecture.md) — components, trust boundaries, environments

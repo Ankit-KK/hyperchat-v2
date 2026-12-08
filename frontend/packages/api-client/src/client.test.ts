@@ -70,6 +70,55 @@ describe("CSRF", () => {
   });
 });
 
+describe("invites, logout and credentials", () => {
+  it("keeps the CSRF token from invite acceptance and drops it on logout", async () => {
+    let body: unknown;
+    const csrf: (string | null)[] = [];
+    server.use(
+      http.post(`${BASE}/api/v1/auth/invites/accept`, async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ user: {}, csrf_token: "tok-3" });
+      }),
+      http.post(`${BASE}/api/v1/auth/logout-all`, ({ request }) => {
+        csrf.push(request.headers.get("x-csrf-token"));
+        return HttpResponse.json({ success: true, sessions_revoked: 2 });
+      }),
+    );
+    const api = client();
+    await api.acceptInvite("t1", "pw");
+    expect(body).toEqual({ token: "t1", password: "pw" });
+    expect(api.hasCsrfToken()).toBe(true);
+    await api.logout(true);
+    expect(csrf).toEqual(["tok-3"]);
+    expect(api.hasCsrfToken()).toBe(false);
+  });
+
+  it("keeps the CSRF token when logout fails for another reason than a gone session", async () => {
+    server.use(
+      http.post(`${BASE}/api/v1/auth/login`, () => HttpResponse.json({ user: {}, csrf_token: "t" })),
+      http.post(`${BASE}/api/v1/auth/logout`, () =>
+        HttpResponse.json({ error: "Forbidden" }, { status: 403 }),
+      ),
+    );
+    const api = client();
+    await api.login("a@example.invalid", "pw");
+    expect((await api.logout()).ok).toBe(false);
+    expect(api.hasCsrfToken()).toBe(true);
+  });
+
+  it("sends credentials by default and omits them when asked", async () => {
+    const seen: (RequestCredentials | undefined)[] = [];
+    const fetchSpy: typeof fetch = async (_url, init) => {
+      seen.push(init?.credentials);
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const api = createApiClient({ baseUrl: BASE, fetch: fetchSpy });
+    await api.post("/api/v1/public/signups/confirm", { token: "x" }, { credentials: "omit" });
+    await api.post("/api/v1/auth/password/forgot", { email: "a@example.invalid" });
+    expect(seen).toEqual(["omit", "include"]);
+  });
+});
+
 describe("results", () => {
   it("surfaces 401 as a typed result, not an exception or a redirect", async () => {
     server.use(
