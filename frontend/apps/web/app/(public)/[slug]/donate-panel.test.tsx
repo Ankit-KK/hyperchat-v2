@@ -271,6 +271,21 @@ describe("paying again", () => {
     expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
   });
 
+  it("says not to pay again, with no retry, when the confirmation cannot reach the API", async () => {
+    answers.checkout = () => ok(rzpOrder, 201);
+    answers.status = () => status("pending");
+    razorpay = async () => ({ kind: "paid", razorpay_payment_id: "pay_1", razorpay_signature: "s" });
+    answers.confirm = () => ({
+      ok: false,
+      error: { kind: "network", error: "The API could not be reached" },
+    });
+    await fill();
+    send();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/don.t pay again/i);
+    expect(screen.queryByText(/Please try again/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+  });
+
   it("offers no retry while pending after a payment was reported (only after a closed window)", async () => {
     await answered("pending", true);
     expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
@@ -361,6 +376,53 @@ describe("Stripe", () => {
     });
     await vi.waitFor(() => expect(names()).toContain("razorpay"));
     expect(calls.find((c) => c.name === "attempt")!.args).toEqual(["hc_2_s", TOKEN, "razorpay"]);
+  });
+});
+
+describe("after a cancelled Stripe Checkout, paying with Razorpay instead", () => {
+  const cancelledReturn = (search = "?order_id=hc_2_s&payment=cancelled") => {
+    tokenStore.put("hc_2_s", TOKEN);
+    vi.stubGlobal("location", { search, assign, origin: "https://hyperchat.space" });
+    answers.status = () => status("pending", "Waiting for payment");
+    answers.attempt = () => ok({ ...rzpOrder, order_id: "hc_2_s", status_token: undefined }, 201);
+  };
+  async function switchToRazorpay() {
+    render(<DonatePanel creator={creator} pricing={pricing} accent="#000" />);
+    const sw = await screen.findByRole("button", { name: "Pay with Razorpay instead" });
+    await act(async () => {
+      fireEvent.click(sw);
+    });
+    await vi.waitFor(() => expect(names()).toContain("razorpay"));
+  }
+
+  it("offers no retry once the payment is reported, nor after a reload with the resulting URL", async () => {
+    cancelledReturn();
+    razorpay = async () => ({ kind: "paid", razorpay_payment_id: "pay_1", razorpay_signature: "s" });
+    answers.confirm = () => status("pending", "Payment reported, waiting for the provider");
+    const replace = vi.spyOn(window.history, "replaceState");
+    await switchToRazorpay();
+    expect(await screen.findByText("Payment reported, waiting for the provider")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pay with Razorpay instead" })).toBeNull();
+    // The URL no longer says "cancelled" (order_id kept); a reload from it offers no retry either.
+    const url = String(replace.mock.calls.at(-1)![2]);
+    expect(url).toBe("?order_id=hc_2_s&payment=stripe");
+    replace.mockRestore();
+    cleanup();
+    vi.stubGlobal("location", { search: url, assign, origin: "https://hyperchat.space" });
+    render(<DonatePanel creator={creator} pricing={pricing} accent="#000" />);
+    expect(await screen.findByText("Waiting for payment")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pay with Razorpay instead" })).toBeNull();
+  });
+
+  it("still offers Pay again when the Razorpay window is closed unpaid", async () => {
+    cancelledReturn();
+    razorpay = async () => ({ kind: "dismissed" });
+    await switchToRazorpay();
+    const again = await screen.findByRole("button", { name: "Pay again" });
+    expect(again).toBeTruthy();
+    expect(names().filter((n) => n === "checkout")).toHaveLength(0); // retries go through /attempts only
   });
 });
 

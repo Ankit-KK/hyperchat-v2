@@ -72,6 +72,22 @@ export function DonatePanel({ creator, pricing, accent }: Props) {
 
 const noSubscribe = () => () => {};
 
+const REPORTED_NOT_CONFIRMED: Outcome = {
+  tone: "error",
+  text: "Your payment was reported, but this page could not confirm it yet. Please don't pay again; it keeps checking.",
+};
+
+/**
+ * After a payment is reported on a page that came back from Stripe with ?payment=cancelled: the URL says "stripe"
+ * instead (order_id kept), so a reload resumes the donation without the "left Stripe unpaid" retry.
+ */
+function forgetStripeCancel() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("payment") !== "cancelled") return;
+  params.set("payment", "stripe");
+  window.history.replaceState(window.history.state, "", `?${params}`); // same path, only the query changes
+}
+
 /** The token is this tab's, for that order only: without it the page cannot ask for the status. */
 function stripeReturn(search: string): {
   returned: "stripe" | "cancelled" | "unknown" | null;
@@ -273,6 +289,8 @@ function DonationProgress({
   const [note, setNote] = useState<Outcome>(null);
   const [busy, setBusy] = useState(false);
   const [dismissed, setDismissed] = useState(false); // the donor closed the Razorpay window unpaid
+  // A payment was reported in this tab: from then on no retry is offered in pending, whatever the URL says.
+  const [reported, setReported] = useState(false);
   const [polls, setPolls] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const delay = useRef(POLL_MS);
@@ -325,20 +343,19 @@ function DonationProgress({
         }
         setDismissed(outcome.kind === "dismissed");
         if (outcome.kind === "paid") {
+          setReported(true);
+          forgetStripeCancel(); // a reload must not offer a retry either (the URL said "cancelled")
           // Reported once; the status poll below is what decides what the donor sees.
           const confirmed = await donorApi.confirm(donation.orderId, donation.token, {
             razorpay_payment_id: outcome.razorpay_payment_id,
             razorpay_signature: outcome.razorpay_signature,
           });
           if (confirmed.ok) setStatus(confirmed.data);
-          else setNote(failure(confirmed));
+          else setNote(REPORTED_NOT_CONFIRMED); // any failure here, a network one included: never "try again"
         }
       } catch {
         // After a reported payment: never offer a retry here; the status poll decides what the donor sees.
-        setNote({
-          tone: "error",
-          text: "Your payment was reported, but this page could not confirm it yet. Please don't pay again; it keeps checking.",
-        });
+        setNote(REPORTED_NOT_CONFIRMED);
       } finally {
         setBusy(false);
         setPolls(0); // a fresh poll budget after each try
@@ -382,7 +399,7 @@ function DonationProgress({
   const retryable =
     state === "unsuccessful"
       ? status!.can_retry
-      : (!state || state === "pending") && (dismissed || cancelled);
+      : (!state || state === "pending") && (dismissed || (cancelled && !reported));
   return (
     <div className="mt-5 space-y-3" aria-live="polite">
       {cancelled && !status && <Alert tone="info">You left Stripe Checkout before paying.</Alert>}
