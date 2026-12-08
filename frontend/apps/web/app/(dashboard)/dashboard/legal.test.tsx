@@ -83,7 +83,9 @@ describe("legal documents screen (L-B)", () => {
       screen.getByRole("button", { name: "I have reviewed the Cancellation and Refund Policy" }),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /all/i })).toBeNull();
-    expect(screen.getByText(/Donations, overlays and earnings are not affected/)).toBeTruthy();
+    expect(
+      screen.getByText(/If your page is already live, it keeps taking donations, your alerts keep playing/),
+    ).toBeTruthy();
     expect(screen.getByText("identity verification card")).toBeTruthy(); // KYC stays reachable
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
     expect(violations).toEqual([]);
