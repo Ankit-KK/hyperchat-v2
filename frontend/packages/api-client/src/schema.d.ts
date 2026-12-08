@@ -103,6 +103,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/margins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agency Margins
+         * @description Estimated and actual commission margins of one agency (0081, admin only; nothing of this reaches the agency
+         *     portal or a creator): per partnership and currency, the summary, and the agency's renegotiation warnings.
+         */
+        get: operations["agency_margins_api_v1_admin_agencies__agency_id__margins_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agencies/{agency_id}/owner-invite": {
         parameters: {
             query?: never;
@@ -179,6 +200,27 @@ export interface paths {
          * @description Affiliation records, newest first; state: needs_admin_review (default), pending_identity, refused or all.
          */
         get: operations["list_affiliations_api_v1_admin_agency_affiliations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-affiliations/margin-warnings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Margin Warnings
+         * @description OD-P8-3 renegotiation warnings (admin only): the creator's fee now below the rate in force, or the margin now
+         *     below zero (or below the owner-approved minimum) at current costs. The alert itself is the 0088 monitor's.
+         */
+        get: operations["margin_warnings_api_v1_admin_agency_affiliations_margin_warnings_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4927,6 +4969,39 @@ export interface operations {
             };
         };
     };
+    agency_margins_api_v1_admin_agencies__agency_id__margins_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     invite_agency_owner_api_v1_admin_agencies__agency_id__owner_invite_post: {
         parameters: {
             query?: never;
@@ -5065,6 +5140,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    margin_warnings_api_v1_admin_agency_affiliations_margin_warnings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

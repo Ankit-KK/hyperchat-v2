@@ -182,14 +182,46 @@ on `agency-affiliation:{id}` with `{rate_bp, effective_from}` (epoch seconds). R
 only (a future start within 366 days, after the latest rate), never edited, and each records the previous rate, the
 admin and the reason. Nothing accrues, posts or pays here: accrual belongs to the ledger lane.
 
-The proposed ceiling rule (owner 12-04, pending OD-P8-1..3): `rate_bp <= min(ceiling_bp, creator fee_bp)`, where the
-creator fee is the shared ledger's per-creator fee (L-FEE-1, migration 0067; 11 % when none is recorded) **in force at
-the rate's effective_from**. Refusals: `no_ceiling` (the ceiling is NULL: shipped that way, so every rate is refused until
-the owner confirms a value), `above_ceiling`, `zero_fee_creator` (a 0 % creator gets no commission, L-AGENCY-1 (a)),
-`above_platform_fee`, and `platform_share_unknown` (no creator exists yet for the affiliation). A later fee cut below a
-configured rate is not refused (OD-P8-3): accrual will clamp per donation to min(rate, snapshotted fee), and
-`agency_commission_rate_at` returns the configured rate **unclamped**. The GET flags (never refuses) a rate above 864 bp,
-the Razorpay domestic break-even.
+The ceiling rule: `rate_bp <= min(ceiling_bp, creator fee_bp)`, where the creator fee is the shared ledger's
+per-creator fee (L-FEE-1, migration 0067; 11 % when none is recorded) **in force at the rate's effective_from**.
+- **Ceiling (OD-P8-1, migration 0081):** 1100 bp, and a CHECK keeps it at or below 1100 (the owner may lower it).
+- **Refusals:** `no_ceiling` (the owner cleared it), `above_ceiling`, `zero_fee_creator` (a 0 % creator gets no
+  commission, L-AGENCY-1 (a)), `above_platform_fee` and `platform_share_unknown` (no creator exists yet for the
+  affiliation).
+- **A later fee cut** below a configured rate is not refused: accrual clamps per donation to min(rate, snapshotted fee),
+  and `agency_commission_rate_at` returns the configured rate **unclamped**.
+
+### Margins (migration 0081, OD-P8-2)
+
+The break-even is calculated, never hardcoded: `break_even_bp = creator fee_bp - cost_bp`, and `margin_bp =
+break_even_bp - rate_bp`. Both may be negative. Every new rate records its fee, cost, the cost pair and rows used, its
+break-even and its margin (`agency_commission_rate_margins`); the GET shows them per rate.
+
+- **Cost inputs** (`agency_margin_cost_inputs`, owner-only, append-only, the newest per provider, currency and
+  component governs):
+  - Components: `gateway`, `fx`, `settlement`, `other`. A pair is complete only when all four are recorded (0 only
+    when recorded as 0).
+  - `cost_bp` is the full effective cost, taxes and any fixed fee included, rounded up. The evidence must say how a
+    fixed fee was converted to basis points and at what donation size.
+  - Pairs in use: every pair with a cost row and every pair with ledger postings. No pair: `no_cost_inputs`; any pair in
+    use incomplete: `cost_inputs_incomplete`; otherwise the worst pair (the highest total) prices every new rate.
+  - No cost figure ships with the migration: every rate is refused until the owner records them.
+- **Loss-making rates** (`margin_bp < 0`) need the affiliation's newest owner approval
+  (`agency_commission_loss_approvals`, owner-only, append-only): `rate_bp <= max_rate_bp`, `margin_bp >= min_margin_bp`
+  (the worst margin the owner accepts), and not used by another rate. A newer row approving nothing withdraws an unused
+  one. Otherwise `loss_not_approved`.
+- **Admin views** (nothing of this reaches the agency portal or a creator):
+  - `GET /api/v1/admin/agencies/{id}/margins`: per partnership and currency, the donations, gross, platform share,
+    commission (the held part separately: still owed), estimated cost and margin, in that currency and in INR from the
+    recorded INR amounts. Donations on a pair without complete costs are counted as cost unknown, never costed at 0, and
+    left out of the margin. The summary: per currency (never mixed) and an INR total; an agency's net is the sum of its
+    partnerships' margins and its loss the sum of the negative ones only. The cost is an estimate until settlement data
+    exists.
+  - `GET /api/v1/admin/agency-affiliations/margin-warnings`: the renegotiation warnings, `fee_below_rate` (the
+    creator's fee now below the rate in force) and `margin_below_approved` (the margin now below zero, or below the
+    approved minimum, at current costs).
+- **OD-P8-3 is not finished:** the warnings are a view only. Alerting admins is the 0088 monitor's, reading
+  `agency_commission_margin_warnings()`.
 
 ## Ending a partnership (termination and agency closure, migration 0070)
 
@@ -237,7 +269,7 @@ donation the ledger has already recognized:
   L2 holds at every step. A donation PAY-15 holds waits (`held`). A PAY-15 reversal the ledger has not mirrored yet
   waits (`reversal_pending`) and resolves on the next run.
 
-While OD-P8 is open the ceiling is NULL, no rate can be set and nothing accrues; tests seed rates as the owner.
+Until the owner records cost inputs (0081) no rate can be set and nothing accrues; tests seed rates as the owner.
 
 ## Invoicing (migration 0074, fail-closed, nothing payable)
 

@@ -75,6 +75,9 @@ EXPECTED_TABLES = {
     "agency_for_cause_decisions",  # 0080
     "agency_commission_hold_lifts",  # 0080
     "agency_commission_hold_lift_items",  # 0080
+    "agency_margin_cost_inputs",  # 0081
+    "agency_commission_loss_approvals",  # 0081
+    "agency_commission_rate_margins",  # 0081
 }
 
 
@@ -862,7 +865,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # and reinstate, auth's on the access rule; the self-check pins them
                 "agency_for_cause_holds", "agency_for_cause_decisions", "agency_commission_hold_lifts",
                 "agency_commission_hold_lift_items",
-                "agency_suspend(uuid,uuid,text,text)", "agency_reinstate(uuid,uuid,text)", "agency_portal_access(uuid)")
+                "agency_suspend(uuid,uuid,text,text)", "agency_reinstate(uuid,uuid,text)", "agency_portal_access(uuid)",
+                # 0081 (margins): app and readonly SELECT on the three records, app's EXECUTE on the two admin views
+                "agency_margin_cost_inputs", "agency_commission_loss_approvals", "agency_commission_rate_margins",
+                "agency_commission_margins(uuid)", "agency_commission_margin_warnings()")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6666,5 +6672,65 @@ def test_agency_holds_round_trip_restores_every_redrawn_function_and_refuses_whi
             conn.execute("DELETE FROM public.agency_status_events WHERE agency_id = %s", (gid,))
             conn.execute("DELETE FROM public.agencies WHERE id = %s", (gid,))
             conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
+    finally:
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program: agency margins (migration 0081) ──
+AGENCY_MARGINS = "0081"
+
+
+def _margins_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relname IN ('agency_margin_cost_inputs', "
+                             "'agency_commission_loss_approvals', 'agency_commission_rate_margins')").fetchone()[0],
+                conn.execute("SELECT md5(prosrc) FROM pg_proc WHERE oid = "
+                             "'public.agency_commission_rate_set(uuid, uuid, integer, bigint, text)'::regprocedure"
+                             ).fetchone()[0],
+                conn.execute("SELECT ceiling_bp, changed_at, change_note FROM public.agency_commission_policy"
+                             ).fetchone(),
+                conn.execute("SELECT count(*) FROM pg_constraint WHERE conname = 'agency_commission_policy_hard_ceiling'"
+                             ).fetchone()[0])
+
+
+def test_agency_margins_round_trip_restores_the_policy_row_and_the_rate_setter(monkeypatch):
+    """Head-agnostic: down to its base and back. The downgrade restores 0068's untouched policy row and its rate
+    setter byte for byte; it refuses, changing nothing, while a cost input exists; the upgrade refuses a configured
+    ceiling it did not set."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_MARGINS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _margins_state()
+        assert before[0] == 0 and before[2][0] is None and before[3] == 0
+        command.upgrade(cfg, AGENCY_MARGINS)
+        after = _margins_state()
+        assert after[0] == 3 and after[1] != before[1] and after[2][0] == 1100 and after[3] == 1
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.agency_margin_cost_inputs (provider, currency, component, cost_bp, "
+                         "evidence) VALUES ('razorpay', 'INR', 'fx', 0, 'TEST-ONLY migration')")
+        try:
+            with pytest.raises(Exception, match="downgrade of 0081 stopped"):
+                command.downgrade(cfg, base)
+            assert _margins_state()[0] == 3
+        finally:
+            with _owner() as conn:
+                conn.execute("ALTER TABLE public.agency_margin_cost_inputs DISABLE TRIGGER "
+                             "agency_margin_cost_inputs_append_only")
+                conn.execute("DELETE FROM public.agency_margin_cost_inputs WHERE evidence = 'TEST-ONLY migration'")
+                conn.execute("ALTER TABLE public.agency_margin_cost_inputs ENABLE TRIGGER "
+                             "agency_margin_cost_inputs_append_only")
+        command.downgrade(cfg, base)
+        assert _margins_state() == before
+        with _owner() as conn:  # a ceiling 0081 did not set: the upgrade stops and changes nothing
+            conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = 900")
+        try:
+            with pytest.raises(Exception, match="0081 stopped"):
+                command.upgrade(cfg, AGENCY_MARGINS)
+        finally:
+            with _owner() as conn:
+                conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = NULL")
     finally:
         command.upgrade(cfg, "head")

@@ -1929,6 +1929,11 @@ HEAD_DELTAS = {
                              "agency_affiliation_terminate, the agency session trigger, agency_invoice_balance / "
                              "_submit / _decide / _threshold_set, the agency reset); the pinned commission poster and "
                              "every payment object untouched; no commission is cancelled or paid"),
+    "0081": no_payment_delta("Partner Program margins (OD-P8): the 1100 bp ceiling on agency_commission_policy, three "
+                             "append-only partner tables (cost inputs, loss approvals, rate margins; not TRIGGER_RELS), "
+                             "read-only margin definers over the ledger, and agency_commission_rate_set redrawn; the "
+                             "pinned commission poster, agency_commission_rate_at and every ledger and payment object "
+                             "untouched; no rate is rewritten"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

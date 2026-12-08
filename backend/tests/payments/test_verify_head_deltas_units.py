@@ -1528,3 +1528,21 @@ def test_the_agency_holds_head_moves_no_payment_expectation():
         FIXTURE_HOLDS["behaviour_heads"][HOLDS_HEAD]]
     assert snap == snapshot.canonical(after_fields(RESET_HEAD))
     assert found(at(HOLDS_HEAD), HOLDS_HEAD) == []
+
+
+MARGINS_HEAD = "0081"  # Partner Program margins (OD-P8)
+FIXTURE_MARGINS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{MARGINS_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_margins_head_moves_no_payment_expectation():
+    """Head 0081: partner tables, read-only margin definers and the rate setter redrawn; the ledger and the commission
+    poster untouched. Its expectations are the holds head's (0080) exactly."""
+    snap = snapshot.canonical(after_fields(MARGINS_HEAD))
+    assert list(FIXTURE_MARGINS["heads"]) == [MARGINS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_MARGINS["heads"][MARGINS_HEAD]
+    assert snap == FIXTURE_MARGINS["snapshots"][FIXTURE_MARGINS["heads"][MARGINS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, MARGINS_HEAD) == FIXTURE_MARGINS["behaviours"][
+        FIXTURE_MARGINS["behaviour_heads"][MARGINS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(HOLDS_HEAD))
+    assert found(at(MARGINS_HEAD), MARGINS_HEAD) == []

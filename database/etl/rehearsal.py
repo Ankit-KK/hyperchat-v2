@@ -73,7 +73,7 @@ SEEDED_TABLES = ("alembic_version", "kyc_enforcement", "stepup_enforcement", "pa
                  "kyc_document_policy",  # 0041: the PAN policy row the migration seeds
                  "onboarding_settings", "onboarding_settings_events",  # 0042: the switch row and its changes
                  "exchange_rates",  # 0050: V2-only; a worker with the rates loop on may already have fetched
-                 "agency_commission_policy",  # 0068: the singleton ceiling row the migration seeds (ceiling NULL)
+                 "agency_commission_policy",  # 0068: the singleton ceiling row the migration seeds (1100 since 0081)
                  "ledger_payout_rules", "ledger_review_thresholds")  # 0075: the default rule and threshold seeds
 
 DONATION_COLUMNS = (

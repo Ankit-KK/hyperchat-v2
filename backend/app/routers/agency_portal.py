@@ -241,6 +241,43 @@ async def _withdraw(request: Request, invite_id: str, actor_id: str) -> None:
                        invite_id=invite_id)
 
 
+def margin_summary(rows: list[dict]) -> dict:
+    """The one definition of an agency's margin and loss (0081, OD-P8-2): a margin per partnership; the agency's net is
+    their sum, its loss the sum of the negative ones only. Per currency, never mixed, plus an INR total from the
+    recorded INR amounts. Cost is estimated until settlement data exists; donations on a pair without complete costs
+    are counted as cost unknown and left out of the margin."""
+    per_currency: dict[str, dict] = {}
+    inr_by_partnership: dict[str, int] = {}
+    for r in rows:
+        c = per_currency.setdefault(r["currency"], {"net_margin_minor": 0, "loss_minor": 0, "cost_unknown": 0})
+        c["net_margin_minor"] += r["margin_minor"]
+        c["loss_minor"] += min(r["margin_minor"], 0)
+        c["cost_unknown"] += r["cost_unknown"]
+        inr_by_partnership[r["affiliation_id"]] = inr_by_partnership.get(r["affiliation_id"], 0) + r["margin_inr_paise"]
+    return {"by_currency": per_currency, "inr_total": {
+        "net_margin_paise": sum(inr_by_partnership.values()),
+        "loss_paise": sum(v for v in inr_by_partnership.values() if v < 0)}, "cost_estimated": True}
+
+
+@admin_agencies_router.get("/{agency_id}/margins")
+async def agency_margins(agency_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    """Estimated and actual commission margins of one agency (0081, admin only; nothing of this reaches the agency
+    portal or a creator): per partnership and currency, the summary, and the agency's renegotiation warnings."""
+    agency_id = _agency_id(agency_id)
+    if not await _agencies(request, "g.id = %s", (agency_id,)):
+        raise AuthError(404, "Agency not found", "not_found")
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT affiliation_id::text, currency, donations, cost_unknown, gross_minor, platform_minor, "
+                          "commission_minor, commission_held_minor, cost_minor, margin_minor, gross_inr_paise, "
+                          "platform_inr_paise, commission_inr_paise, commission_held_inr_paise, cost_inr_paise, "
+                          "margin_inr_paise FROM public.agency_commission_margins(%s)", (agency_id,))
+        rows = await cur.fetchall()
+        await cur.execute("SELECT affiliation_id::text, warning, rate_bp, fee_bp, cost_bp, margin_bp "
+                          "FROM public.agency_commission_margin_warnings() WHERE agency_id = %s", (agency_id,))
+        warnings = await cur.fetchall()
+    return {"partnerships": rows, "summary": margin_summary(rows), "warnings": warnings}
+
+
 @admin_agencies_router.post("/{agency_id}/owner-invite", status_code=201)
 async def invite_agency_owner(agency_id: str, request: Request, current: CurrentUser = Depends(require_admin),
                               stepup: StepUp = Depends(step_up("agency.owner.invite"))) -> dict:

@@ -66,6 +66,22 @@
    "from": "0001",
    "roles": []
   },
+  "public.agency_commission_loss_approvals_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_commission_margin_warnings()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_commission_margins(uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.agency_commission_net_minor(uuid)": {
    "from": "0001",
    "roles": []
@@ -183,6 +199,18 @@
    ]
   },
   "public.agency_invoices_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_margin_cost_inputs_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_margin_pair_cost(text,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_margin_worst_cost()": {
    "from": "0001",
    "roles": []
   },
@@ -1434,7 +1462,57 @@
     "roles": []
    }
   },
+  "agency_commission_loss_approvals": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "agency_commission_policy": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_commission_rate_margins": {
    "DELETE": {
     "from": "0001",
     "roles": []
@@ -1632,6 +1710,31 @@
    }
   },
   "agency_invoices": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_margin_cost_inputs": {
    "DELETE": {
     "from": "0001",
     "roles": []
@@ -4657,5 +4760,5 @@
    }
   }
  },
- "through": "0080"
+ "through": "0081"
 }
