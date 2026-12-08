@@ -17,6 +17,9 @@ vi.mock("./creator-api", () => ({
       "queue",
       "moderate",
       "donationMedia",
+      "replay",
+      "transcription",
+      "requestTranscription",
       "bans",
       "unban",
       "moderators",
@@ -315,6 +318,55 @@ describe("the queue", () => {
     expect(calls.find((c) => c.name === "moderate")!.args).toEqual(["c1", "d1", "reject", undefined]);
     const mei = within(screen.getByText("Mei").closest("li")!);
     expect(mei.getByRole("button", { name: "Approve" })).toBeTruthy();
+  });
+  it("replays an approved interaction's audio on stream", async () => {
+    answers.queue = () =>
+      ok({
+        donations: [
+          item({ moderation_status: "approved", message: null, voice_message_url: "https://b/v.webm" }),
+        ],
+        pending_count: 0,
+        next_cursor: null,
+        has_more: false,
+      });
+    answers.replay = () => ok({ result: "queued", donation_id: "d1" });
+    await open();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Replay on stream" }));
+    });
+    expect(calls.find((c) => c.name === "replay")!.args).toEqual(["c1", "d1"]);
+    expect(screen.getByText("Queued: it plays on stream next.")).toBeTruthy();
+  });
+
+  it("reads a transcript, asks for one once, and reads it again", async () => {
+    answers.queue = () =>
+      ok({
+        donations: [item({ message: null, voice_message_url: "https://b/v.webm" })],
+        pending_count: 1,
+        next_cursor: null,
+        has_more: false,
+      });
+    let reads = 0;
+    answers.transcription = () =>
+      ++reads === 1
+        ? ok({ status: "none", transcript: null })
+        : ok({ status: "completed", transcript: "great stream" });
+    answers.requestTranscription = () => ok({ status: "queued", transcript: null });
+    await open();
+    expect(screen.queryByRole("button", { name: "Replay on stream" })).toBeNull(); // waiting: nothing to replay
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Transcript" }));
+    });
+    expect(screen.getByText("Not transcribed yet.")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Transcribe" }));
+    });
+    expect(screen.getByText("Being transcribed…")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    });
+    expect(screen.getByText("great stream")).toBeTruthy();
+    expect(names().filter((n) => n === "requestTranscription")).toHaveLength(1);
   });
 });
 

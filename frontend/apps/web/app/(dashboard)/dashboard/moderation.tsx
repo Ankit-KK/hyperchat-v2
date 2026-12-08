@@ -217,6 +217,10 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
       )}
       {item.ai_prompt && <p className="break-words text-muted-foreground">Prompt: {item.ai_prompt}</p>}
       <MediaPreview creator={creator} item={item} />
+      {item.voice_message_url && <Transcript creator={creator} item={item} />}
+      {approved && (item.voice_message_url || item.tts_audio_url || item.hypersound_url || item.ai_kind) && (
+        <Replay creator={creator} item={item} />
+      )}
       <div className="flex flex-wrap gap-2">
         {actions.map((action) => (
           <Button
@@ -393,6 +397,94 @@ function MediaPreview({ creator, item }: { creator: CreatorRef; item: QueueItem 
           alt={`Sent by ${item.donor_name}`}
           className="max-h-64 rounded-md border border-border"
         />
+      )}
+      {problem && <p className="text-xs text-muted-foreground">{problem}</p>}
+    </div>
+  );
+}
+
+/** Plays an approved interaction's audio on stream again (the API queues it for OBS; it refuses anything else). */
+function Replay({ creator, item }: { creator: CreatorRef; item: QueueItem }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  async function replay() {
+    if (busy) return;
+    setBusy(true);
+    setNote(null);
+    const r = await creatorApi.replay(creator.id, item.donation_id);
+    setBusy(false);
+    setNote(r.ok ? "Queued: it plays on stream next." : (failure(r)?.text as string));
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void replay()}>
+        Replay on stream
+      </Button>
+      {note && <span className="text-xs text-muted-foreground">{note}</span>}
+    </div>
+  );
+}
+
+const TRANSCRIPT_STATE: Record<string, string> = {
+  none: "Not transcribed yet.",
+  pending: "Being transcribed…",
+  queued: "Being transcribed…",
+  running: "Being transcribed…",
+  failed: "The transcription did not work.",
+};
+
+/** A voice message's transcript: read on request, asked for once (the worker makes it), then read again. */
+function Transcript({ creator, item }: { creator: CreatorRef; item: QueueItem }) {
+  const [state, setState] = useState<{ status: string; transcript: string | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function run(ask: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setProblem(null);
+    const r = ask
+      ? await creatorApi.requestTranscription(creator.id, item.donation_id)
+      : await creatorApi.transcription(creator.id, item.donation_id);
+    setBusy(false);
+    if (!r.ok) return setProblem(failure(r)?.text as string);
+    setState(r.data);
+  }
+
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-2">
+        {state === null ? (
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void run(false)}>
+            Transcript
+          </Button>
+        ) : state.status === "none" || state.status === "failed" ? (
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void run(true)}>
+            Transcribe
+          </Button>
+        ) : (
+          state.status !== "completed" && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void run(false)}
+            >
+              Check again
+            </Button>
+          )
+        )}
+        {state && state.status !== "completed" && (
+          <span className="text-xs text-muted-foreground">
+            {TRANSCRIPT_STATE[state.status] ?? state.status}
+          </span>
+        )}
+      </div>
+      {state?.status === "completed" && (
+        <p className="break-words rounded-md border border-border p-2 text-sm">
+          {state.transcript || "(empty)"}
+        </p>
       )}
       {problem && <p className="text-xs text-muted-foreground">{problem}</p>}
     </div>

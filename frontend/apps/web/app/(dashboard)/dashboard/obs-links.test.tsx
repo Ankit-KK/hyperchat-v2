@@ -1,0 +1,130 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import axe from "axe-core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+type Result = { ok: true; status: number; data: unknown } | { ok: false; error: unknown };
+const calls: { name: string; args: unknown[] }[] = [];
+let answers: Record<string, (...args: unknown[]) => Result> = {};
+const ok = (data: unknown): Result => ({ ok: true, status: 200, data });
+vi.mock("./creator-api", () => ({
+  creatorApi: Object.fromEntries(
+    ["obsTokens", "createObsToken", "revokeObsToken"].map((name) => [
+      name,
+      async (...args: unknown[]) => {
+        calls.push({ name, args });
+        return answers[name]!(...args);
+      },
+    ]),
+  ),
+}));
+const { ObsLinksView, GRACE_SECONDS } = await import("./obs-links");
+
+const creator = { id: "c1", slug: "tsukii", name: "Tsukii" };
+const SECRET = "obs_secret_token_value_1234567890";
+const token = (over: object = {}) => ({
+  id: "t1",
+  state: "active",
+  created_at: "2026-12-01T10:00:00Z",
+  last_used_at: "2026-12-08T09:00:00Z",
+  usage_count: 12,
+  expires_at: null,
+  revoked_at: null,
+  ...over,
+});
+const links = {
+  token: token({ id: "t2" }),
+  previous_tokens_revoking: 1,
+  player_url: `https://api.example/obs/player#token=${SECRET}`,
+  media_source_url: `https://api.example/api/v1/obs/audio/next?token=${SECRET}`,
+};
+const names = () => calls.map((c) => c.name);
+const writes: string[] = [];
+
+beforeEach(() => {
+  calls.length = 0;
+  writes.length = 0;
+  sessionStorage.clear();
+  localStorage.clear();
+  answers = {
+    obsTokens: () => ok({ tokens: [token()] }),
+    createObsToken: () => ok(links),
+    revokeObsToken: () => ok({ token: token({ state: "revoked" }) }),
+  };
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (text: string) => void writes.push(text) },
+  });
+});
+afterEach(cleanup);
+
+async function open() {
+  render(<ObsLinksView creator={creator} />);
+  await screen.findByText("In use");
+}
+
+describe("OBS links", () => {
+  it("lists each link's state and use, never the link itself", async () => {
+    await open();
+    expect(screen.getByText(/used 12 times/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain("token=");
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+  });
+
+  it("asks before replacing the link in use, saying when the old one stops", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Make a new link…" }));
+    expect(screen.getByText(new RegExp(`stops working ${GRACE_SECONDS} seconds after`))).toBeTruthy();
+    expect(names()).not.toContain("createObsToken");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Make a new link" }));
+    });
+    expect(names()).toContain("createObsToken");
+  });
+
+  it("makes the first link without asking", async () => {
+    answers.obsTokens = () => ok({ tokens: [] });
+    render(<ObsLinksView creator={creator} />);
+    await screen.findByText("No OBS link yet.");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Make an OBS link" }));
+    });
+    expect(names()).toContain("createObsToken");
+  });
+
+  it("keeps the new link hidden until asked, copies it, and never stores it or puts it in the page URL", async () => {
+    answers.obsTokens = () => ok({ tokens: [] });
+    const href = window.location.href;
+    render(<ObsLinksView creator={creator} />);
+    await screen.findByText("No OBS link yet.");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Make an OBS link" }));
+    });
+    expect(screen.getByText("Your new OBS link is ready. It will not be shown again.")).toBeTruthy();
+    expect(document.body.textContent).not.toContain(SECRET); // hidden
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy browser source link" }));
+    });
+    expect(writes).toEqual([links.player_url]);
+    expect(screen.getByText("Browser Source link copied.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show links" }));
+    expect(document.body.textContent).toContain(SECRET);
+    expect(sessionStorage.length + localStorage.length).toBe(0);
+    expect(window.location.href).toBe(href);
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(document.body.textContent).not.toContain(SECRET); // gone with the view's memory
+  });
+
+  it("revokes a link only after a confirmation", async () => {
+    await open();
+    const list = within(screen.getByRole("region", { name: "Your links" }));
+    fireEvent.click(list.getByRole("button", { name: "Revoke…" }));
+    expect(list.getByText(/stops this link at once/)).toBeTruthy();
+    expect(names()).not.toContain("revokeObsToken");
+    await act(async () => {
+      fireEvent.click(list.getByRole("button", { name: "Revoke this link" }));
+    });
+    expect(calls.find((c) => c.name === "revokeObsToken")!.args).toEqual(["c1", "t1"]);
+  });
+});

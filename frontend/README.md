@@ -255,6 +255,20 @@ the moderators.
 - Moderators (Telegram or Discord identities): the role decides for owner (all permissions) and viewer (view only),
   so the boxes show only for a moderator; making someone an owner asks first. One change per request, removal after a
   confirmation (shown from the API's answer), and an add form that needs a name and at least one ID.
+- On a voice message, "Transcript" reads `GET .../donations/{id}/transcription` and offers "Transcribe" (one
+  `POST`) when there is none yet. An approved interaction with audio has "Replay on stream"
+  (`POST .../donations/{id}/replay`; a 409 is shown as not replayable).
+
+### Creator dashboard: OBS links (phase 3d-2a)
+
+The OBS section lists the creator's links (`GET .../obs-tokens`): state, when made, last use and use count, never the
+link. The links are secrets (anyone with one plays the creator's alerts):
+
+- A link exists only in the create call's answer (`POST .../obs-tokens`). It is kept in that view's memory while it is
+  open, hidden until "Show links", copyable without being shown, and never put in a page URL, browser storage or a log.
+  "Done" forgets it.
+- Making a new link while one is in use asks first: the old one stops 60 seconds later (`GRACE_SECONDS`,
+  backend/app/obs/tokens.py). Revoking asks first and stops the link at once.
 
 ## Sharing the apex with the marketing website
 
