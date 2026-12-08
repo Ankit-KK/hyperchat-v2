@@ -144,14 +144,14 @@ describe("interactions", () => {
   it("shows a partial refund and a held amount from the API's figures, never as the whole amount", async () => {
     render(<Interactions creator={creator} />);
     const history = within(await screen.findByRole("region", { name: "Interactions" }));
-    const mei = within((await history.findByText("Mei")).closest("li")!);
+    const mei = within((await history.findByText("Mei")).closest("tr")!);
     expect(mei.getByText("₹500.00")).toBeTruthy();
     expect(mei.getByText("Refunded or lost to a dispute")).toBeTruthy();
     expect(mei.getByText("₹100.00 refunded or lost to a dispute; net ₹400.00")).toBeTruthy();
-    const zoya = within(history.getByText("Zoya").closest("li")!);
+    const zoya = within(history.getByText("Zoya").closest("tr")!);
     expect(zoya.getByText("Under review")).toBeTruthy();
     expect(zoya.getByText("₹50.00 refunded or lost to a dispute; net ₹50.00")).toBeTruthy();
-    const ravi = within(history.getByText("Ravi").closest("li")!);
+    const ravi = within(history.getByText("Ravi").closest("tr")!);
     expect(ravi.queryByText(/refunded or lost/)).toBeNull(); // nothing reversed: no line
   });
 

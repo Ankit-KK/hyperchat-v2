@@ -69,7 +69,11 @@ export default function DashboardShell() {
         {state.kind === "error" && <Alert tone="error">{state.message}</Alert>}
         {state.kind === "signedIn" && (
           <>
-            <CreatorHome />
+            {/* The creator views' space is held while they load, so the Account section below does not jump down
+                the screen when they arrive (layout shift); it stays reachable by scrolling. */}
+            <div className="min-h-[75svh]">
+              <CreatorHome />
+            </div>
             {/* One Account section for the signed-in person: outside CreatorHome, so sign-out stays reachable while
                 the creator pages load, fail or do not exist. */}
             <section

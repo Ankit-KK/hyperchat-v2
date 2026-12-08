@@ -406,7 +406,7 @@ function SoundRow({
           </span>
         </span>
         {!renaming && (
-          <span className="flex flex-wrap items-center gap-1">
+          <span className="flex flex-wrap items-center gap-1 max-sm:basis-full">
             <IconButton label={`Play ${slot.display_name}`} onClick={() => void play()}>
               <Play size={16} />
             </IconButton>

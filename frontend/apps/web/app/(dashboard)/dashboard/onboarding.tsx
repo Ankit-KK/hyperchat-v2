@@ -228,7 +228,7 @@ export function OnboardingChecklist({ creator }: { creator: CreatorRef }) {
           >
             <span
               aria-hidden="true"
-              className={`font-display text-xl tabular-nums sm:text-2xl ${row.blocking ? "text-primary" : "text-muted-foreground"}`}
+              className={`font-display text-2xl tabular-nums ${row.blocking ? "text-primary" : "text-muted-foreground"}`}
             >
               {String(i + 1).padStart(2, "0")}
             </span>

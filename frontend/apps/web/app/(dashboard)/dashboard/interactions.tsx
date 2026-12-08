@@ -212,45 +212,80 @@ function History({ creator }: { creator: CreatorRef }) {
         <p className="text-muted-foreground">No approved interactions yet.</p>
       )}
       {rows.length > 0 && (
-        <ul className="divide-y divide-border rounded-md border border-border">
-          {rows.map((d) => (
-            <li key={d.donation_id} className="space-y-1 px-4 py-3 text-sm">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <span className="font-medium">{d.donor_name}</span>
-                <span>
-                  {money(d.amount, d.currency)}
-                  {d.currency !== "INR" && (
-                    <span className="text-muted-foreground"> ({inr(d.amount_inr)})</span>
-                  )}
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-                <time dateTime={d.created_at}>{when(d.created_at)}</time>
-                <span>{kindOf(d)}</span>
-                <span>{STATUS[d.moderation_status] ?? d.moderation_status}</span>
-                {d.reversal_flag && (
-                  <span className="font-medium text-foreground">{REVERSAL[d.reversal_flag]}</span>
-                )}
-                {d.ai_blocked && <span>AI prompt blocked</span>}
-              </div>
-              {d.reversed_inr > 0 && (
-                // the API's own figures: a partial refund or a lost dispute is never shown as the whole amount
-                <p className="text-xs">
-                  {inr(d.reversed_inr)} refunded or lost to a dispute; net {inr(d.net_inr)}
-                </p>
-              )}
-              {d.message && (
-                <p className="break-words">
-                  {d.message}
-                  {!d.message_visible && (
-                    <span className="ml-2 text-xs text-muted-foreground">(hidden on stream)</span>
-                  )}
-                </p>
-              )}
-              {d.ai_prompt && <p className="break-words text-muted-foreground">Prompt: {d.ai_prompt}</p>}
-            </li>
-          ))}
-        </ul>
+        // The website's history table (HistoryPreview at 57a072f119, row C2), layout only: a table on wider screens,
+        // the same cells stacked as one row card each on phones. One table, so the rows exist once (the phone layout
+        // only regroups the cells; checked in Chromium that it is still read as a table with rows). No search: the
+        // API has none, and filtering only the loaded rows would miss results.
+        <div className="overflow-hidden rounded-[10px] border border-border/70">
+          <table className="w-full border-collapse text-sm">
+            <caption className="sr-only">Approved interactions, newest first</caption>
+            <thead className="max-sm:sr-only">
+              <tr className="border-b border-border/70 text-left text-xs text-muted-foreground">
+                <th scope="col" className="px-4 py-2 font-medium">
+                  Viewer
+                </th>
+                <th scope="col" className="px-4 py-2 font-medium">
+                  Interaction
+                </th>
+                <th scope="col" className="px-4 py-2 text-right font-medium">
+                  Amount
+                </th>
+                <th scope="col" className="px-4 py-2 font-medium">
+                  When
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {rows.map((d) => (
+                <tr
+                  key={d.donation_id}
+
+                  className="align-top max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-4 max-sm:py-3"
+                >
+                  <td className="px-4 py-3 max-sm:p-0">
+                    <span className="font-medium">{d.donor_name}</span>
+                    {d.message && (
+                      <p className="mt-1 break-words">
+                        {d.message}
+                        {!d.message_visible && (
+                          <span className="ml-2 text-xs text-muted-foreground">(hidden on stream)</span>
+                        )}
+                      </p>
+                    )}
+                    {d.ai_prompt && (
+                      <p className="mt-1 break-words text-muted-foreground">Prompt: {d.ai_prompt}</p>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-muted-foreground max-sm:col-span-2 max-sm:row-start-2 max-sm:p-0">
+                    <span className="flex flex-wrap gap-x-3">
+                      <span>{kindOf(d)}</span>
+                      <span>{STATUS[d.moderation_status] ?? d.moderation_status}</span>
+                      {d.reversal_flag && (
+                        <span className="font-medium text-foreground">{REVERSAL[d.reversal_flag]}</span>
+                      )}
+                      {d.ai_blocked && <span>AI prompt blocked</span>}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right tabular-nums max-sm:col-start-2 max-sm:row-start-1 max-sm:max-w-40 max-sm:p-0">
+                    {money(d.amount, d.currency)}
+                    {d.currency !== "INR" && (
+                      <span className="block text-xs text-muted-foreground">({inr(d.amount_inr)})</span>
+                    )}
+                    {d.reversed_inr > 0 && (
+                      // the API's own figures: a partial refund or a lost dispute is never shown as the whole amount
+                      <span className="block text-xs">
+                        {inr(d.reversed_inr)} refunded or lost to a dispute; net {inr(d.net_inr)}
+                      </span>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground max-sm:col-span-2 max-sm:p-0">
+                    <time dateTime={d.created_at}>{when(d.created_at)}</time>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {loading && <p className="text-muted-foreground">Loading interactions…</p>}
       {more && !loading && (
