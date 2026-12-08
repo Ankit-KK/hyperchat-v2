@@ -8,6 +8,8 @@ moderation, OBS and the dashboard never do.
 
 import logging
 
+from app.legal import viewer
+
 log = logging.getLogger("hyperchat.payments")
 
 
@@ -24,3 +26,18 @@ async def checkout_readiness(connection_factory) -> tuple[bool, list[str]]:
         return False, ["readiness_malformed"]
     problems = [str(p) for p in answer["problems"]]
     return answer.get("ready") is True and not problems, problems
+
+
+async def launch_readiness(connection_factory) -> tuple[bool, list[str]]:
+    """Production checkout's gate: checkout_readiness, plus (migration 0092, L-C) the Viewer Interaction Terms switch
+    on with a version in effect (viewer_terms_not_required / viewer_terms_not_published), so donations cannot open
+    without the donor's confirmation. Never raises."""
+    ready, problems = await checkout_readiness(connection_factory)
+    try:
+        terms = await viewer.current(connection_factory)
+    except Exception as exc:  # noqa: BLE001 - 0092 missing, a lost connection: not ready
+        log.warning("viewer terms unavailable", extra={"error": type(exc).__name__})
+        return False, [*problems, "viewer_terms_unavailable"]
+    extra = [p for p, bad in (("viewer_terms_not_published", terms["viewer_version"] is None),
+                              ("viewer_terms_not_required", terms["required"] is not True)) if bad]
+    return ready and not extra, [*problems, *extra]

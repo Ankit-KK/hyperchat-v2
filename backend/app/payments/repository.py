@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 
 from app.audio.repository import AI_RECENT_SQL
 from app.jobs.queue import enqueue
+from app.legal import viewer
 from app.payments import accounting, rules
 from app.realtime import outbox
 
@@ -62,6 +63,10 @@ class PaymentRepository:
                                               "mins": rules.AI_WINDOW_MINUTES})
         return row["n"], row["in_flight"]
 
+    async def viewer_terms(self) -> dict:
+        """Migration 0092: the switch and the current Viewer Interaction Terms (app.legal.viewer)."""
+        return await viewer.current(self._conn)
+
     async def payment_settings(self, streamer_id: str) -> dict:
         return await self._one("""
             SELECT s.order_prefix, s.razorpay_account, h.status AS health_status, h.on_hold AS health_on_hold,
@@ -87,10 +92,13 @@ class PaymentRepository:
         routing = row.pop("routing", None)
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             if routing is not None and row["intent_id"] is None:  # migration 0076: a new donation intent (OD-S01-3)
+                terms = routing.get("viewer_terms")  # 0092: checked and stamped by the intents trigger
                 await cur.execute("INSERT INTO public.donation_intents (streamer_id, status_token_hash, country, "
-                                  "country_source, ip_hash) VALUES (%s, %s, %s, %s, %s) RETURNING id::text AS id",
+                                  "country_source, ip_hash, viewer_terms_version, viewer_terms_sha256) "
+                                  "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id::text AS id",
                                   (row["streamer_id"], row["status_token_hash"], routing["country"],
-                                   routing["country_source"], routing["ip_hash"]))
+                                   routing["country_source"], routing["ip_hash"], terms and terms.version,
+                                   terms and terms.sha256))
                 row["intent_id"] = (await cur.fetchone())["id"]
             await cur.execute("""
                 INSERT INTO public.donations (streamer_id, order_id, payment_provider, provider_order_id,

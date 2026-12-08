@@ -239,6 +239,10 @@
     "hyperchat_worker"
    ]
   },
+  "public.donation_intents_viewer_terms_guard()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.donations_audio_guard()": {
    "from": "0001",
    "roles": []
@@ -673,6 +677,10 @@
    "roles": [
     "hyperchat_app"
    ]
+  },
+  "public.legal_set_viewer_terms_required(boolean,text,text)": {
+   "from": "0001",
+   "roles": []
   },
   "public.legal_status(uuid,text)": {
    "from": "0001",
@@ -2728,6 +2736,31 @@
     "roles": []
    }
   },
+  "legal_viewer_terms_switch": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "moderation_actions": {
    "DELETE": {
     "from": "0054",
@@ -4517,5 +4550,5 @@
    }
   }
  },
- "through": "0091"
+ "through": "0092"
 }

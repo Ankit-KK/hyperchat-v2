@@ -100,3 +100,48 @@ The JSON's `published` / `effective` dates must equal the dates of the arguments
 At `hyperchat-frontend` 57a072f the files hash to: `terms-and-conditions.json` 0bd4c21d...b0e4, `privacy-policy.json`
 1a0de1e6...0536, `viewer-terms.json` c0d0299f...7ce1, `cancellation-refunds.json` 6e42b728...7d1b. Until the operator
 publishes the creator documents, every non-administrator dashboard answers 403 (donations and overlays keep working).
+
+## Viewer Interaction Terms at checkout (L-C, migration 0092)
+
+The donor confirms the current Viewer Interaction Terms on the donation page; the record lives with the donation
+intent (`donation_intents.viewer_terms_document_id`, `_version`, `_sha256`, `_accepted_at`), for Razorpay and Stripe
+alike. A later attempt of the same intent (another way to pay) keeps the intent's record. Donations, webhooks,
+accounting, the ledger and payouts are not changed, and nothing is backfilled.
+
+`GET /api/v1/public/legal/viewer-terms` (anonymous, `Cache-Control: public, max-age=60`):
+
+```json
+{"required": false,
+ "viewer_terms": {"version": "2026-10-24", "sha256": "c0d0299f...", "public_path": "/viewer-terms",
+                  "effective_at": "2026-11-06T18:30:00Z"},
+ "privacy_policy": {"version": "2026-10-24", "public_path": "/privacy-policy"}}
+```
+
+`viewer_terms` / `privacy_policy` are `null` while no version is in effect. The Privacy Policy is a separate notice link
+on the page: it is never part of the confirmation and carries no hash to send back.
+
+`POST /api/v1/public/streamers/{slug}/donations` takes an optional `"viewer_terms": {"version": "...", "sha256":
+"<64 lowercase hex>"}`: exactly what the donor was shown and confirmed (its own unticked box). The server checks it
+before any Razorpay order or Stripe session is created, and the database checks it again when the intent is written
+(trigger `donation_intents_viewer_terms_guard`), then stamps the registry row and the server's time itself.
+
+| Status | `code` | When |
+|---|---|---|
+| 409 | `viewer_terms_required` | the switch is on and the body has no `viewer_terms` |
+| 409 | `viewer_terms_version_mismatch` | not the version and hash in effect now, or none is in effect (reload the status) |
+| 422 | (FastAPI) | the field's shape |
+
+**The switch (chosen: an explicit operator switch, off by default).** While it is off, a checkout without the field is
+accepted as before (a confirmation sent anyway is checked and recorded). Turned on, every new intent needs it. It is
+off by default so that deploying 0092 never stops donations on DEV; production checkout opens only while it is on and a
+version is in effect (`app.launch_gate.launch_readiness`: `viewer_terms_not_required`, `viewer_terms_not_published`).
+The operator, as the owner, after publishing the `viewer_terms` document:
+
+```sql
+SELECT public.legal_set_viewer_terms_required(true, '<operator>', '<owner approval reference>');
+SELECT public.legal_set_viewer_terms_required(false, '<operator>', '<reference>');  -- back to optional
+```
+
+It refuses to switch on while no `viewer_terms` version is in effect. Every change is an append-only
+`legal_viewer_terms_switch` row; the newest row is the state. **Deploy order:** apply 0092, publish `viewer_terms`,
+ship the donor page that sends the field, then switch on.

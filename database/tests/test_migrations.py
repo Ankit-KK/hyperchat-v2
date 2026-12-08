@@ -70,6 +70,7 @@ EXPECTED_TABLES = {
     "donation_intents", "payment_refund_confirmations",  # 0076 (W1)
     "agency_invoice_document_scans",  # 0077
     "legal_document_kinds", "legal_documents", "legal_acceptances",  # 0091
+    "legal_viewer_terms_switch",  # 0092
 }
 
 
@@ -851,7 +852,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0091 (legal acceptance): app SELECT on the three legal tables and EXECUTE on its three functions;
                 # test_0091 pins the round trip
                 "legal_document_kinds", "legal_documents", "legal_acceptances", "legal_status(uuid,text)",
-                "legal_record(uuid,uuid,text,text,text,text,text)", "legal_activation_block(uuid)")
+                "legal_record(uuid,uuid,text,text,text,text,text)", "legal_activation_block(uuid)",
+                # 0092 (L-C): app SELECT on the viewer terms switch; test_0092 pins the round trip
+                "legal_viewer_terms_switch")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -6556,6 +6559,65 @@ def test_0091_round_trip_and_the_downgrade_refuses_while_a_document_or_record_ex
         assert _legal_0091() == before
     finally:
         with _owner() as conn:
+            if conn.execute("SELECT to_regclass('public.legal_documents') IS NOT NULL").fetchone()[0]:
+                conn.execute("ALTER TABLE public.legal_documents DISABLE TRIGGER legal_documents_append_only")
+                conn.execute("DELETE FROM public.legal_documents WHERE recorded_by = 'migtest'")
+                conn.execute("ALTER TABLE public.legal_documents ENABLE TRIGGER legal_documents_append_only")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+
+# ── 0092, legal acceptance L-C: the Viewer Interaction Terms at checkout (temporary number) ──
+def _viewer_0092() -> tuple:
+    with _owner() as conn:
+        columns = sorted(r[0] for r in conn.execute(
+            "SELECT attname::text FROM pg_attribute WHERE attrelid = 'public.donation_intents'::regclass "
+            "AND attname LIKE 'viewer_terms%%' AND NOT attisdropped"))
+        trigger = conn.execute("SELECT count(*) FROM pg_trigger WHERE tgrelid = 'public.donation_intents'::regclass "
+                               "AND tgname = 'donation_intents_viewer_terms_guard'").fetchone()[0]
+        table = conn.execute("SELECT to_regclass('public.legal_viewer_terms_switch') IS NOT NULL").fetchone()[0]
+    return columns, trigger, table
+
+
+def test_0092_round_trip_and_the_downgrade_refuses_while_a_switch_change_exists(monkeypatch):
+    """0092 adds four donation_intents columns, their trigger and the operator switch; nothing is backfilled. The
+    downgrade refuses while a switch change (or an intent's record) exists and otherwise restores 0091. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, "0091")
+        assert _viewer_0092() == ([], 0, False)
+        command.upgrade(cfg, "0092")
+        assert _viewer_0092() == (["viewer_terms_accepted_at", "viewer_terms_document_id", "viewer_terms_sha256",
+                                   "viewer_terms_version"], 1, True)
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*) FROM public.donation_intents WHERE viewer_terms_document_id "
+                                "IS NOT NULL").fetchone()[0] == 0
+            conn.execute("SELECT public.legal_document_publish('viewer_terms', 'migtest', repeat('a', 64), "
+                         "'/viewer-terms', repeat('b', 40), now(), now(), true, 'migtest')")
+            conn.execute("SELECT public.legal_set_viewer_terms_required(false, 'migtest', 'migtest')")
+        with pytest.raises(Exception, match="downgrade of 0092 stopped"):
+            command.downgrade(cfg, "0091")
+        assert _version() == "0092"
+        with _owner() as conn:
+            for table in ("legal_viewer_terms_switch", "legal_documents"):
+                conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+            conn.execute("DELETE FROM public.legal_viewer_terms_switch WHERE changed_by = 'migtest'")
+            conn.execute("DELETE FROM public.legal_documents WHERE recorded_by = 'migtest'")
+            for table in ("legal_viewer_terms_switch", "legal_documents"):
+                conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
+        command.downgrade(cfg, "0091")
+        assert _viewer_0092() == ([], 0, False)
+    finally:
+        with _owner() as conn:
+            if conn.execute("SELECT to_regclass('public.legal_viewer_terms_switch') IS NOT NULL").fetchone()[0]:
+                conn.execute("ALTER TABLE public.legal_viewer_terms_switch DISABLE TRIGGER "
+                             "legal_viewer_terms_switch_append_only")
+                conn.execute("DELETE FROM public.legal_viewer_terms_switch WHERE changed_by = 'migtest'")
+                conn.execute("ALTER TABLE public.legal_viewer_terms_switch ENABLE TRIGGER "
+                             "legal_viewer_terms_switch_append_only")
             if conn.execute("SELECT to_regclass('public.legal_documents') IS NOT NULL").fetchone()[0]:
                 conn.execute("ALTER TABLE public.legal_documents DISABLE TRIGGER legal_documents_append_only")
                 conn.execute("DELETE FROM public.legal_documents WHERE recorded_by = 'migtest'")
