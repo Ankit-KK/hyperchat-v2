@@ -107,8 +107,15 @@ describe("headers", () => {
     const csp = securityHeaders("dashboard", opts)["Content-Security-Policy"]!;
     expect(csp).toContain("script-src 'self' 'nonce-n0nce' 'strict-dynamic';");
     expect(csp).not.toContain("unsafe-eval");
-    expect(csp).toContain("connect-src 'self' https://api.quicktestspace.site;");
+    expect(csp).toContain("connect-src 'self' https://api.quicktestspace.site wss://*.pusher.com;");
     expect(csp).toContain("frame-ancestors 'none'");
+    // Pusher's websocket only on the dashboard host (live moderation); auth and overlay connect to the API alone.
+    for (const zone of ["auth", "overlay"] as const) {
+      expect(securityHeaders(zone, opts)["Content-Security-Policy"]).toContain(
+        "connect-src 'self' https://api.quicktestspace.site;",
+      );
+    }
+    expect(securityHeaders("public", opts)["Content-Security-Policy"]).not.toContain("pusher");
     expect(securityHeaders("public", { ...opts, dev: true })["Content-Security-Policy"]).toContain(
       "'unsafe-eval'",
     );

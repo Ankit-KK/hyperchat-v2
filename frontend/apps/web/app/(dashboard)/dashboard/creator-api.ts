@@ -40,6 +40,13 @@ export type Interaction = Schemas["DonationItem"];
 export type InteractionStats = Schemas["DonationStats"];
 export type Settings = Schemas["DashboardSettings"];
 export type SettingsPatch = Schemas["SettingsPatch"];
+export type QueueItem = Schemas["QueueItem"];
+export type QueueStatus = "pending" | "approved" | "rejected" | "all";
+export type ModerationAction = Schemas["ModerationRequest"]["action"];
+export type BannedDonor = Schemas["BannedDonor"];
+export type Moderator = Schemas["Moderator"];
+export type ModeratorPermissions = Schemas["ModeratorPermissionsPatch"];
+export type Realtime = { key: string; cluster: string; auth_endpoint: string; channel: string };
 export type ImageKind = "profile" | "background";
 export type CurrentImage = {
   url: string | null;
@@ -90,6 +97,54 @@ export const creatorApi = {
     browserApi.patch("/api/v1/dashboard/streamers/{streamer}/settings", changes, { params: { streamer } }),
   rename: (streamer: string, name: string) =>
     browserApi.put("/api/v1/dashboard/streamers/{streamer}/name", { name }, { params: { streamer } }),
+  queue: (streamer: string, status: QueueStatus, cursor: string | null) =>
+    browserApi.get("/api/v1/dashboard/streamers/{streamer}/moderation/queue", {
+      params: { streamer },
+      query: cursor ? { status, limit: "50", cursor } : { status, limit: "50" },
+    }),
+  moderate: (streamer: string, donationId: string, action: ModerationAction, reason?: string) =>
+    browserApi.post(
+      "/api/v1/dashboard/streamers/{streamer}/donations/{donation_id}/moderation",
+      reason === undefined ? { action } : { action, reason },
+      { params: { streamer, donation_id: donationId } },
+    ),
+  bans: (streamer: string) =>
+    browserApi.get("/api/v1/dashboard/streamers/{streamer}/moderation/banned-donors", {
+      params: { streamer },
+    }),
+  unban: (streamer: string, banId: string) =>
+    browserApi.post(
+      "/api/v1/dashboard/streamers/{streamer}/moderation/banned-donors/{ban_id}/unban",
+      undefined,
+      {
+        params: { streamer, ban_id: banId },
+      },
+    ),
+  moderators: (streamer: string) =>
+    browserApi.get("/api/v1/dashboard/streamers/{streamer}/moderators", { params: { streamer } }),
+  addModerator: (streamer: string, body: Schemas["ModeratorCreate"]) =>
+    browserApi.post("/api/v1/dashboard/streamers/{streamer}/moderators", body, { params: { streamer } }),
+  updateModerator: (streamer: string, moderatorId: string, body: ModeratorPermissions) =>
+    browserApi.patch("/api/v1/dashboard/streamers/{streamer}/moderators/{moderator_id}", body, {
+      params: { streamer, moderator_id: moderatorId },
+    }),
+  removeModerator: (streamer: string, moderatorId: string) =>
+    browserApi.delete("/api/v1/dashboard/streamers/{streamer}/moderators/{moderator_id}", {
+      params: { streamer, moderator_id: moderatorId },
+    }),
+  /** This session's own dashboard channel and the Pusher key; 503 when realtime is not configured. */
+  realtime: async (streamer: string) =>
+    cast<Realtime>(
+      await browserApi.get("/api/v1/dashboard/streamers/{streamer}/realtime", { params: { streamer } }),
+    ),
+  /** Authorizes one private channel for one socket (session cookie + CSRF, as every dashboard write). */
+  pusherAuth: async (socketId: string, channel: string) =>
+    cast<{ auth: string }>(
+      await browserApi.post("/api/v1/realtime/pusher/auth", {
+        socket_id: socketId,
+        channel_name: channel,
+      } as never),
+    ),
   images: async (streamer: string) =>
     cast<Record<ImageKind, CurrentImage>>(
       await browserApi.get("/api/v1/streamers/{streamer}/images", { params: { streamer } }),

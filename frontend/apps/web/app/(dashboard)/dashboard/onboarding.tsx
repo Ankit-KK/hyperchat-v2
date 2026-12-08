@@ -8,6 +8,7 @@ import { usePublicOrigin } from "../../../components/public-origin";
 import { creatorApi, type Checklist, type CreatorRef, type KycStatus } from "./creator-api";
 import { Images } from "./images";
 import { Interactions } from "./interactions";
+import { Moderation } from "./moderation";
 import { SettingsView } from "./settings";
 
 /** The checklist's conditions (backend/app/onboarding/checklist.py CONDITIONS), in the creator's words. */
@@ -31,10 +32,11 @@ const STATE_LABELS: Record<string, string> = {
   blocked: "Blocked: contact support",
 };
 
-type Section = "setup" | "interactions" | "images" | "settings";
+type Section = "setup" | "interactions" | "moderation" | "images" | "settings";
 const SECTIONS: [Section, string][] = [
   ["setup", "Setup"],
   ["interactions", "Interactions"],
+  ["moderation", "Moderation"],
   ["images", "Images"],
   ["settings", "Settings"],
 ];
@@ -109,6 +111,7 @@ export function CreatorHome() {
         </div>
       )}
       {section === "interactions" && <Interactions key={current.id} creator={current} />}
+      {section === "moderation" && <Moderation key={current.id} creator={current} />}
       {section === "images" && <Images key={current.id} creator={current} />}
       {section === "settings" && <SettingsView key={current.id} creator={current} />}
     </div>

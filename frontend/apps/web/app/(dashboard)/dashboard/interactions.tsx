@@ -5,16 +5,16 @@ import { useEffect, useId, useState } from "react";
 import { failure, type Outcome } from "../../../components/forms";
 import { creatorApi, type CreatorRef, type Interaction, type InteractionStats } from "./creator-api";
 
-const inr = (n: number) =>
+export const inr = (n: number) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(n);
-const money = (n: number, currency: string) => {
+export const money = (n: number, currency: string) => {
   try {
     return new Intl.NumberFormat("en-IN", { style: "currency", currency }).format(n);
   } catch {
     return `${currency} ${n}`;
   }
 };
-const when = (iso: string) =>
+export const when = (iso: string) =>
   new Intl.DateTimeFormat("en-IN", {
     dateStyle: "medium",
     timeStyle: "short",
@@ -30,12 +30,12 @@ export function kindOf(d: Interaction): string {
   return "Message";
 }
 /** The flag's words (payments/figures.py REVERSAL_FLAG); amounts come only from the API's reversed_inr and net_inr. */
-const REVERSAL: Record<string, string> = {
+export const REVERSAL: Record<string, string> = {
   reversed: "Refunded or lost to a dispute",
   dispute_open: "Dispute open",
   under_review: "Under review",
 };
-const STATUS: Record<string, string> = {
+export const STATUS: Record<string, string> = {
   approved: "Approved",
   auto_approved: "Approved automatically",
   pending: "Waiting for review",
