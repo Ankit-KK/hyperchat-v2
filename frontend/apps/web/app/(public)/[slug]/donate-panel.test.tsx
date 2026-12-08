@@ -972,6 +972,67 @@ describe("uploads", () => {
     expect(screen.queryByAltText("Preview of what you will send")).toBeNull();
   });
 
+  it("on a phone, the summary's playback stops when the recorder opens or the tab changes, and a late play() is ignored", async () => {
+    screenSize(true);
+    const players: { src: string; paused: boolean; started: () => void }[] = [];
+    vi.stubGlobal(
+      "Audio",
+      class {
+        src = "";
+        paused = true;
+        started = () => {};
+        onended: (() => void) | null = null;
+        constructor() {
+          players.push(this);
+        }
+        play() {
+          this.paused = false;
+          return new Promise<void>((resolve) => (this.started = resolve)); // the test decides when it starts
+        }
+        pause() {
+          this.paused = true;
+        }
+      },
+    );
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Record" }));
+    const sheet = await screen.findByRole("dialog", { name: "Record a voice message" });
+    await act(async () => {
+      fireEvent.click(within(sheet).getByRole("button", { name: "Record a voice message" }));
+    });
+    await act(async () => {
+      fireEvent.click(within(sheet).getByRole("button", { name: "Stop recording" }));
+    });
+    fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const play = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Play your voice message" }));
+      await act(async () => players[0]!.started());
+      expect(screen.getByRole("button", { name: "Stop your voice message" })).toBeTruthy();
+    };
+    // Opening the recorder stops the playback (it must not be recorded).
+    await play();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    await screen.findByRole("dialog", { name: "Record a voice message" });
+    expect(players[0]!.paused).toBe(true);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "Play your voice message" })).toBeTruthy();
+    // Another tab stops it, and coming back offers Play, not Stop.
+    await play();
+    fireEvent.click(screen.getByRole("radio", { name: "Text" }));
+    expect(players[0]!.paused).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
+    expect(screen.getByRole("button", { name: "Play your voice message" })).toBeTruthy();
+    // A play() that resolves after the tab changed does nothing.
+    fireEvent.click(screen.getByRole("button", { name: "Play your voice message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Text" }));
+    await act(async () => players[0]!.started());
+    fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
+    expect(screen.getByRole("button", { name: "Play your voice message" })).toBeTruthy();
+  });
+
   it("deletes a recording, and gives its length in the review", async () => {
     await open();
     fireEvent.click(screen.getByRole("radio", { name: "Voice" }));

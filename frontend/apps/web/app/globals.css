@@ -106,9 +106,13 @@
 }
 /*
  * The kind tabs (Segmented): every label whole (WCAG 2.5.3: what is seen is what is announced). Narrow phones: a 3x2
- * grid, centred labels, icons only where "HyperSound" still fits beside one (420 px). From 640 px (landscape phones,
- * tablets, form cards): one line, natural widths, no icons, wrapping only if the column is too narrow.
+ * grid, centred labels, icons only where "HyperSound" still fits beside one (420 px). One line (natural widths, no
+ * icons) only where the form itself is wide enough for all six (a container query on the form: the form card at
+ * 1024x768 is too narrow, a landscape phone is not); never a line of five with one left over.
  */
+.hc-scene-form {
+  container-type: inline-size;
+}
 .hc-kinds label > span {
   justify-content: center;
   padding-inline: 6px;
@@ -123,9 +127,10 @@
     font-size: 13px;
   }
 }
-@media (min-width: 640px) {
+@container (min-width: 450px) {
   .hc-kinds {
     display: flex;
+    flex-wrap: nowrap;
   }
   .hc-kinds > label {
     flex: 1 1 auto;

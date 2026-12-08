@@ -532,7 +532,11 @@ function DonateForm({
                 type="button"
                 variant="secondary"
                 className="min-h-11"
-                onClick={() => setSheet(true)}
+                onClick={() => {
+                  listen.stop(); // never record the playback, nor a preview
+                  sounds.stop();
+                  setSheet(true);
+                }}
               >
                 {picker.open}
               </Button>
@@ -579,41 +583,38 @@ function DonateForm({
       )}
       {/* Amount, currency, the kind's minimum and the suggested amounts together. */}
       <div className="space-y-2">
-        <div className="grid grid-cols-[1fr_auto] items-end gap-3">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-              <Label htmlFor={ids.amount}>Amount</Label>
-              {prices && (
-                <span id={ids.minimum} className="text-xs text-muted-foreground">
-                  Minimum {formatMoney(minimumFor(prices, kind), prices.currency)}
-                </span>
-              )}
-            </div>
-            <Input
-              id={ids.amount}
-              name="amount"
-              required
-              inputMode="decimal"
-              pattern="[0-9]+(\.[0-9]{1,2})?"
-              value={amount}
-              aria-describedby={prices ? ids.minimum : undefined}
-              onChange={(e) => setAmount(e.target.value)}
-              onKeyDown={enterReviews}
-            />
+        {/* Labels in the first row (one baseline), fields in the second. */}
+        <div className="grid grid-cols-[1fr_auto] items-baseline gap-x-3 gap-y-1">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <Label htmlFor={ids.amount}>Amount</Label>
+            {prices && (
+              <span id={ids.minimum} className="text-xs text-muted-foreground">
+                Minimum {formatMoney(minimumFor(prices, kind), prices.currency)}
+              </span>
+            )}
           </div>
-          <div className="space-y-1">
-            <Label htmlFor={ids.currency}>Currency</Label>
-            <select
-              id={ids.currency}
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              className="block h-10 w-full rounded-md border border-border bg-background px-3"
-            >
-              {CURRENCIES.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          </div>
+          <Label htmlFor={ids.currency}>Currency</Label>
+          <Input
+            id={ids.amount}
+            name="amount"
+            required
+            inputMode="decimal"
+            pattern="[0-9]+(\.[0-9]{1,2})?"
+            value={amount}
+            aria-describedby={prices ? ids.minimum : undefined}
+            onChange={(e) => setAmount(e.target.value)}
+            onKeyDown={enterReviews}
+          />
+          <select
+            id={ids.currency}
+            value={currency}
+            onChange={(e) => setCurrency(e.target.value)}
+            className="block h-10 w-full rounded-md border border-border bg-background px-3"
+          >
+            {CURRENCIES.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
         </div>
         {presets.length > 0 && (
           <div role="group" aria-label="Suggested amounts" className="grid grid-cols-3 gap-2">
@@ -711,7 +712,13 @@ function DonateForm({
           {/* Phones have no preview on the page: it is shown here, from the same draft. */}
           {phone && review && (
             <div className="mt-4">
-              <StreamPreview draft={draft} brandColor={creator.brand_color} background={background ?? null} />
+              {/* Cropped low (the stage keeps its width and crops the bottom), so the details and Pay stay close. */}
+              <StreamPreview
+                draft={draft}
+                brandColor={creator.brand_color}
+                background={background ?? null}
+                className="max-h-28"
+              />
             </div>
           )}
           {review && (
@@ -744,7 +751,8 @@ function DonateForm({
               <dd>{chosen === "stripe" ? "Stripe" : "Razorpay"}</dd>
             </dl>
           )}
-          <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+          {/* Pinned to the sheet's bottom edge while the details scroll: Pay is always in reach (owner's brief). */}
+          <div className="sticky bottom-0 -mx-6 -mb-6 mt-4 grid grid-cols-[auto_1fr] gap-3 border-t border-border/60 bg-background px-6 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:flex sm:justify-end">
             <DialogClose asChild>
               <Button variant="secondary">Back</Button>
             </DialogClose>

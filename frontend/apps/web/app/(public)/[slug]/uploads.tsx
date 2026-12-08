@@ -75,25 +75,42 @@ export function useObjectUrl(file: Blob | null): string | null {
 }
 
 /** Plays a local recording on request (the phone summary row): toggle plays or stops; stops when it goes away. */
-export function usePlayback(url: string | null): { on: boolean; toggle: () => void } {
+export function usePlayback(url: string | null): { on: boolean; toggle: () => void; stop: () => void } {
   const [on, setOn] = useState(false);
   const player = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => () => player.current?.pause(), []);
+  // Every stop, new recording and unmount moves this on: a play() that resolves later then does nothing.
+  const turn = useRef(0);
+  // A new or removed recording (or another tab): whatever was playing stops, and the button says Play again.
+  const [heard, setHeard] = useState(url);
+  if (heard !== url) {
+    setHeard(url);
+    setOn(false);
+  }
+  useEffect(() => {
+    const plays = turn;
+    return () => {
+      plays.current++;
+      player.current?.pause();
+    };
+  }, [url]);
+  function stop() {
+    turn.current++;
+    player.current?.pause();
+    setOn(false);
+  }
   function toggle() {
     if (!url) return;
-    if (on) {
-      player.current?.pause();
-      return setOn(false);
-    }
+    if (on) return stop();
+    const mine = ++turn.current;
     const audio = (player.current ??= new Audio());
     audio.src = url;
-    audio.onended = () => setOn(false);
+    audio.onended = () => mine === turn.current && setOn(false);
     void audio.play().then(
-      () => setOn(true),
-      () => setOn(false),
+      () => mine === turn.current && setOn(true),
+      () => mine === turn.current && setOn(false),
     );
   }
-  return { on, toggle };
+  return { on, toggle, stop };
 }
 
 /**
