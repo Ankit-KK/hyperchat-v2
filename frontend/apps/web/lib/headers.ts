@@ -50,7 +50,10 @@ export function securityHeaders(
       ? `connect-src 'self' ${apiOrigin} ${RAZORPAY_CONNECT}`
       : zone === "dashboard"
         ? `connect-src 'self' ${apiOrigin} ${PUSHER_CONNECT}${mediaOrigin ? ` ${mediaOrigin}` : ""}`
-        : `connect-src 'self' ${apiOrigin}`,
+        : // The OBS overlay's live alerts, goal and leaderboard: the same Pusher websocket, nothing else.
+          zone === "overlay"
+          ? `connect-src 'self' ${apiOrigin} ${PUSHER_CONNECT}`
+          : `connect-src 'self' ${apiOrigin}`,
     ...(zone === "public" ? [`frame-src ${RAZORPAY_FRAMES}`] : []),
     // Public host only. HyperSound previews: the API signs a bucket URL for a minute, so only that bucket's origin.
     // blob: the donor hears their own voice recording before sending it (a local object URL, never fetched).
