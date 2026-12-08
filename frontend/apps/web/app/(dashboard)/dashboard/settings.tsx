@@ -4,6 +4,7 @@ import { Alert, Button } from "@hyperchat/ui";
 import { useEffect, useId, useState } from "react";
 import { failure, type Outcome } from "../../../components/forms";
 import { creatorApi, type CreatorRef, type Settings, type SettingsPatch } from "./creator-api";
+import { TierEditor } from "./tiers";
 
 /**
  * The creator's settings (D-M1). The form keeps only what the creator edits; Save sends the fields whose value differs
@@ -294,6 +295,9 @@ export function SettingsView({ creator }: { creator: CreatorRef }) {
           </div>
         </div>
       </form>
+      {(["message_char_tiers", "voice_tiers"] as const).map((kind) => (
+        <TierEditor key={kind} creator={creator} kind={kind} stored={base[kind]} onSaved={setBase} />
+      ))}
     </div>
   );
 }

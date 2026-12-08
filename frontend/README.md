@@ -234,7 +234,13 @@ overlay, goal, accent colour) and the display name (`PUT .../name`, its own writ
   refusal is shown as it words it, with the edits kept.
 - Emptying a stored value other than the voice ID is shown as a problem at once (the API cannot clear it); the form
   is `noValidate`, so a browser rule never blocks a save over an untouched old value.
-- Not yet: editing the message-length and voice-length tiers.
+- Tiers (PAY-14): message length by amount (`message_char_tiers`) and voice message length by amount
+  (`voice_tiers`), each its own save that sends only that list, whole. Up to 5 tiers of whole rupees 0-10,000, 50-500
+  characters or 5-30 seconds, each tier higher in both than the one before (`dashboard/validation.py`, repeated here
+  as UX only). The text says what checkout does (`payments/rules.py`): no message tiers means no character limit, and
+  so does an amount below the lowest message tier; no voice tiers means HyperChat's standard lengths apply, and an
+  amount below the lowest voice tier gets the lowest tier's length. Stored entries in an older form are named, not
+  shown, and replaced when the list is saved.
 
 ### Creator dashboard: moderation (phase 3d-1)
 
