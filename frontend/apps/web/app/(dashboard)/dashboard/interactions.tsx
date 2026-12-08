@@ -128,7 +128,7 @@ function ExportCsv({ creator }: { creator: CreatorRef }) {
       <h2 id="export-heading" className="text-lg font-semibold">
         Export
       </h2>
-      <form onSubmit={(e) => void onSubmit(e)} className="flex flex-wrap items-end gap-3">
+      <form method="post" onSubmit={(e) => void onSubmit(e)} className="flex flex-wrap items-end gap-3">
         <div className="flex flex-col gap-1">
           <label htmlFor={ids.from} className="text-sm font-medium">
             From
