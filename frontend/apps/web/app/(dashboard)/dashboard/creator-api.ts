@@ -108,6 +108,11 @@ export const creatorApi = {
       reason === undefined ? { action } : { action, reason },
       { params: { streamer, donation_id: donationId } },
     ),
+  /** Short-lived signed URLs for one interaction's own media (asked on the creator's click only; never stored). */
+  donationMedia: (streamer: string, donationId: string) =>
+    browserApi.post("/api/v1/dashboard/streamers/{streamer}/donations/{donation_id}/media", undefined, {
+      params: { streamer, donation_id: donationId },
+    }),
   bans: (streamer: string) =>
     browserApi.get("/api/v1/dashboard/streamers/{streamer}/moderation/banned-donors", {
       params: { streamer },

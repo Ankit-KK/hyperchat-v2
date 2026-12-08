@@ -53,7 +53,12 @@ export function Moderators({ creator }: { creator: CreatorRef }) {
       {list && list.length > 0 && (
         <ul className="divide-y divide-border rounded-md border border-border">
           {list.map((m) => (
-            <ModeratorRow key={m.moderator_id} creator={creator} moderator={m} onChanged={reload} />
+            <ModeratorRow
+              key={`${m.moderator_id}:${m.is_active}:${m.role}`}
+              creator={creator}
+              moderator={m}
+              onChanged={reload}
+            />
           ))}
         </ul>
       )}
@@ -74,7 +79,7 @@ function ModeratorRow({
   const role = useId();
   const [current, setCurrent] = useState(moderator);
   const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [confirm, setConfirm] = useState<null | "remove" | "owner">(null);
   const [outcome, setOutcome] = useState<Outcome>(null);
 
   /** One change per request: the API applies only the fields sent, and answers with the moderator as stored. */
@@ -84,6 +89,7 @@ function ModeratorRow({
     setOutcome(null);
     const r = await creatorApi.updateModerator(creator.id, current.moderator_id, patch);
     setBusy(false);
+    setConfirm(null);
     if (!r.ok) return setOutcome(failure(r));
     setCurrent(r.data.moderator);
   }
@@ -93,8 +99,15 @@ function ModeratorRow({
     setBusy(true);
     const r = await creatorApi.removeModerator(creator.id, current.moderator_id);
     setBusy(false);
+    setConfirm(null);
     if (!r.ok) return setOutcome(failure(r));
+    setCurrent(r.data.moderator); // shown as removed at once, as the API now has it
     onChanged();
+  }
+
+  function pickRole(next: string) {
+    if (next === "owner") return setConfirm("owner"); // every permission: asked first
+    void change({ role: next as ModeratorPermissions["role"] });
   }
 
   return (
@@ -123,7 +136,7 @@ function ModeratorRow({
           <select
             id={role}
             value={current.role}
-            onChange={(e) => void change({ role: e.target.value as ModeratorPermissions["role"] })}
+            onChange={(e) => pickRole(e.target.value)}
             className="h-8 rounded-md border border-border bg-background px-2"
           >
             {!ROLES.some(([v]) => v === current.role) && <option value={current.role}>{current.role}</option>}
@@ -133,20 +146,49 @@ function ModeratorRow({
               </option>
             ))}
           </select>
-          {PERMISSIONS.map(([key, label]) => (
-            <label key={key} className="flex items-center gap-1">
-              <input
-                type="checkbox"
-                checked={current[key] === true}
-                onChange={(e) => void change({ [key]: e.target.checked })}
-              />
-              {label}
-            </label>
-          ))}
+          {/* backend/app/bots/permissions.py: the role decides for owner (everything) and viewer (nothing). */}
+          {current.role === "moderator" ? (
+            PERMISSIONS.map(([key, label]) => (
+              <label key={key} className="flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={current[key] === true}
+                  onChange={(e) => void change({ [key]: e.target.checked })}
+                />
+                {label}
+              </label>
+            ))
+          ) : (
+            <span className="text-muted-foreground">
+              {current.role === "owner" ? "All permissions" : current.role === "viewer" ? "View only" : ""}
+            </span>
+          )}
         </fieldset>
       )}
+      {confirm === "owner" && (
+        <div className="space-y-2 rounded-md border border-border p-3">
+          <p>
+            As an owner, {current.mod_name} can approve, reject, hide messages, ban donors and replay from
+            Telegram or Discord, whatever the boxes said before.
+          </p>
+          <div className="flex gap-2">
+            <Button type="button" size="sm" disabled={busy} onClick={() => void change({ role: "owner" })}>
+              Make {current.mod_name} an owner
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setConfirm(null)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
       {current.is_active &&
-        (confirming ? (
+        (confirm === "remove" ? (
           <div className="flex gap-2">
             <Button
               type="button"
@@ -162,15 +204,17 @@ function ModeratorRow({
               size="sm"
               variant="secondary"
               disabled={busy}
-              onClick={() => setConfirming(false)}
+              onClick={() => setConfirm(null)}
             >
               Cancel
             </Button>
           </div>
         ) : (
-          <Button type="button" size="sm" variant="secondary" onClick={() => setConfirming(true)}>
-            Remove…
-          </Button>
+          confirm === null && (
+            <Button type="button" size="sm" variant="secondary" onClick={() => setConfirm("remove")}>
+              Remove…
+            </Button>
+          )
         ))}
       {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
     </li>

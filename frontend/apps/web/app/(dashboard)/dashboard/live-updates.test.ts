@@ -72,7 +72,7 @@ async function connected() {
 
 describe("live updates", () => {
   it("authorizes this session's channel through the API and subscribes with the answer", async () => {
-    const { ws, states } = await connected();
+    const { ws, states, changes } = await connected();
     expect(ws.url).toBe(
       "wss://ws-ap2.pusher.com/app/abc123?protocol=7&client=hyperchat-dashboard&version=1.0&flash=false",
     );
@@ -80,6 +80,7 @@ describe("live updates", () => {
     expect(ws.sent).toEqual([{ event: "pusher:subscribe", data: { channel: CHANNEL, auth: "abc123:sig" } }]);
     ws.receive({ event: "pusher_internal:subscription_succeeded", channel: CHANNEL, data: "{}" });
     expect(states).toEqual(["connecting", "live"]);
+    expect(changes).toHaveBeenCalledTimes(1); // what happened before the subscription is read once
   });
 
   it("reports only the dashboard's events on its own channel, and answers pings", async () => {
@@ -93,16 +94,25 @@ describe("live updates", () => {
     expect(ws.sent.at(-1)).toEqual({ event: "pusher:pong", data: {} });
   });
 
-  it("stays off without realtime (503) and opens no socket", async () => {
-    answers.realtime = () => ({
-      ok: false,
-      error: { kind: "http", status: 503, error: "Unavailable", code: null },
-    });
+  it("is off without realtime, opens no socket, and asks again later (a dropped network recovers)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let reads = 0;
+    answers.realtime = () =>
+      ++reads === 1
+        ? { ok: false, error: { kind: "network", error: "The API could not be reached" } }
+        : {
+            ok: true,
+            status: 200,
+            data: { key: "abc123", cluster: "ap2", auth_endpoint: "/x", channel: CHANNEL },
+          };
     const states: string[] = [];
     connectLive("c1", vi.fn(), (s) => states.push(s), FakeSocket as never);
-    await flush();
+    await vi.advanceTimersByTimeAsync(0);
     expect(states).toEqual(["connecting", "off"]);
     expect(FakeSocket.all).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(reads).toBe(2);
+    expect(FakeSocket.all).toHaveLength(1);
   });
 
   it("closes when the channel is refused, reports off, and tries again later", async () => {

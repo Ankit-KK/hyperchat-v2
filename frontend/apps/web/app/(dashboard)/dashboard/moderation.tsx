@@ -15,29 +15,28 @@ import { inr, kindOf, money, REVERSAL, STATUS, when } from "./interactions";
 import { connectLive, type LiveState } from "./live-updates";
 import { Moderators } from "./moderators";
 
-export const POLL_MS = 60_000; // when live updates are off: the queue still refreshes on its own, slowly
+export const POLL_MS = 60_000; // always, live or not: a socket can look open and be dead (a laptop that slept)
 
 /** The moderation queue (the API's queue is the authority), the banned donors and the moderators. */
 export function Moderation({ creator }: { creator: CreatorRef }) {
-  const [changed, setChanged] = useState(0); // bumped by a live event, a poll, a refresh or an action
+  const [changed, setChanged] = useState(0); // bumped by a live event, the poll, Refresh or an action
   const [live, setLive] = useState<LiveState>("connecting");
   const bump = useCallback(() => setChanged((n) => n + 1), []);
 
   useEffect(() => connectLive(creator.id, bump, setLive), [creator.id, bump]);
   useEffect(() => {
-    if (live === "live") return;
     const timer = setInterval(bump, POLL_MS);
     return () => clearInterval(timer);
-  }, [live, bump]);
+  }, [bump]);
 
   return (
     <div className="space-y-10">
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span role="status" className="text-muted-foreground">
           {live === "live"
-            ? "Live: new interactions appear on their own."
+            ? "Live: new interactions appear on their own, and the queue also refreshes every minute."
             : live === "connecting"
-              ? "Connecting live updates…"
+              ? "Connecting live updates… The queue refreshes every minute."
               : "Live updates are off: the queue refreshes every minute."}
         </span>
         <Button type="button" variant="secondary" size="sm" onClick={bump}>
@@ -59,48 +58,62 @@ const ACTION_LABEL: Record<ModerationAction, string> = {
   ban_donor: "Ban donor",
 };
 
+type Page = { status: QueueStatus; rows: QueueItem[]; pending: number; cursor: string | null; more: boolean };
+
 function Queue({ creator, changed, onActed }: { creator: CreatorRef; changed: number; onActed: () => void }) {
   const filter = useId();
   const [status, setStatus] = useState<QueueStatus>("pending");
-  const [rows, setRows] = useState<QueueItem[]>([]);
-  const [pendingCount, setPendingCount] = useState<number | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [more, setMore] = useState(false);
+  const [page, setPage] = useState<Page | null>(null);
   const [problem, setProblem] = useState<Outcome>(null);
-  const [loading, setLoading] = useState(true);
+  const generation = useRef(0); // each reload starts a new list: an older answer (a page or a reload) is ignored
+  const loadingMore = useRef(false);
+  const [moreBusy, setMoreBusy] = useState(false);
 
   useEffect(() => {
-    let live = true;
+    const mine = ++generation.current;
     void creatorApi.queue(creator.id, status, null).then((r) => {
-      if (!live) return;
-      setLoading(false);
-      if (!r.ok) return setProblem(failure(r)); // the rows already shown stay until a reload succeeds
+      if (mine !== generation.current) return;
+      if (!r.ok) return setProblem(failure(r));
       setProblem(null);
-      setRows(r.data.donations);
-      setPendingCount(r.data.pending_count);
-      setCursor(r.data.next_cursor);
-      setMore(r.data.has_more);
+      setPage({
+        status,
+        rows: r.data.donations,
+        pending: r.data.pending_count,
+        cursor: r.data.next_cursor,
+        more: r.data.has_more,
+      });
     });
-    return () => {
-      live = false;
-    };
   }, [creator.id, status, changed]);
 
   async function loadMore() {
-    if (!cursor) return;
+    if (loadingMore.current || !page?.cursor || page.status !== status) return;
+    loadingMore.current = true;
+    setMoreBusy(true);
     setProblem(null);
-    const r = await creatorApi.queue(creator.id, status, cursor);
+    const mine = generation.current;
+    const r = await creatorApi.queue(creator.id, status, page.cursor);
+    loadingMore.current = false;
+    setMoreBusy(false);
+    if (mine !== generation.current) return; // a reload or a filter change came first: this page is not its list
     if (!r.ok) return setProblem(failure(r));
-    setRows((seen) => [...seen, ...r.data.donations]);
-    setCursor(r.data.next_cursor);
-    setMore(r.data.has_more);
+    setPage(
+      (p) =>
+        p && {
+          ...p,
+          rows: [...p.rows, ...r.data.donations],
+          cursor: r.data.next_cursor,
+          more: r.data.has_more,
+        },
+    );
   }
 
+  // Only the rows of the chosen filter are ever shown: after a change the list waits for its own answer.
+  const shown = page?.status === status ? page : null;
   return (
     <section aria-labelledby="queue-heading" className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h2 id="queue-heading" className="text-lg font-semibold">
-          Moderation queue{pendingCount ? ` (${pendingCount} waiting)` : ""}
+          Moderation queue{page?.pending ? ` (${page.pending} waiting)` : ""}
         </h2>
         <div className="flex flex-col gap-1">
           <label htmlFor={filter} className="text-sm font-medium">
@@ -120,16 +133,17 @@ function Queue({ creator, changed, onActed }: { creator: CreatorRef; changed: nu
         </div>
       </div>
       {problem && <Alert tone={problem.tone}>{problem.text}</Alert>}
-      {!loading && rows.length === 0 && !problem && <p className="text-muted-foreground">Nothing here.</p>}
-      {rows.length > 0 && (
+      {!shown && !problem && <p className="text-muted-foreground">Loading…</p>}
+      {shown && shown.rows.length === 0 && <p className="text-muted-foreground">Nothing here.</p>}
+      {shown && shown.rows.length > 0 && (
         <ul className="divide-y divide-border rounded-md border border-border">
-          {rows.map((d) => (
+          {shown.rows.map((d) => (
             <QueueRow key={d.donation_id} creator={creator} item={d} onActed={onActed} />
           ))}
         </ul>
       )}
-      {more && (
-        <Button type="button" variant="secondary" onClick={() => void loadMore()}>
+      {shown?.more && (
+        <Button type="button" variant="secondary" disabled={moreBusy} onClick={() => void loadMore()}>
           Load more
         </Button>
       )}
@@ -141,9 +155,10 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
   const reasonId = useId();
   const [busy, setBusy] = useState(false);
   const running = useRef(false); // one action at a time per row
-  const [banning, setBanning] = useState(false);
+  const [confirm, setConfirm] = useState<null | "ban_donor" | "reject">(null);
   const [reason, setReason] = useState("");
   const [outcome, setOutcome] = useState<Outcome>(null);
+  const approved = item.moderation_status === "approved" || item.moderation_status === "auto_approved";
 
   async function act(action: ModerationAction) {
     if (running.current) return;
@@ -159,12 +174,14 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
     running.current = false;
     setBusy(false);
     if (!r.ok) return setOutcome(failure(r));
-    setBanning(false);
+    setConfirm(null);
     onActed(); // the queue reloads from the API: the row moves or changes as the API now has it
   }
 
+  // The API allows every correction (moderation.transition): approve a rejected one, reject an approved one.
   const actions: ModerationAction[] = [
-    ...(item.moderation_status === "pending" ? (["approve", "reject"] as const) : []),
+    ...(approved ? [] : (["approve"] as const)),
+    ...(item.moderation_status === "pending" ? (["reject"] as const) : []),
     ...(item.message ? [item.message_visible ? ("hide_message" as const) : ("unhide_message" as const)] : []),
   ];
   return (
@@ -199,6 +216,7 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
         </p>
       )}
       {item.ai_prompt && <p className="break-words text-muted-foreground">Prompt: {item.ai_prompt}</p>}
+      <MediaPreview creator={creator} item={item} />
       <div className="flex flex-wrap gap-2">
         {actions.map((action) => (
           <Button
@@ -212,19 +230,59 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
             {ACTION_LABEL[action]}
           </Button>
         ))}
-        {!item.is_donor_banned && !banning && (
+        {approved && !confirm && (
           <Button
             type="button"
             size="sm"
             variant="secondary"
             disabled={busy}
-            onClick={() => setBanning(true)}
+            onClick={() => setConfirm("reject")}
+          >
+            Reject…
+          </Button>
+        )}
+        {!item.is_donor_banned && !confirm && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onClick={() => setConfirm("ban_donor")}
           >
             Ban donor…
           </Button>
         )}
       </div>
-      {banning && (
+      {confirm === "reject" && (
+        <div className="space-y-2 rounded-md border border-border p-3">
+          {/* The 0031 writer debits what this interaction added to the donor total, nothing more. */}
+          <p>
+            Rejecting it also takes what it added off {item.donor_name}&apos;s total. You can approve it again
+            later.
+          </p>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void act("reject")}
+            >
+              Reject it
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => setConfirm(null)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+      {confirm === "ban_donor" && (
         <div className="space-y-2 rounded-md border border-border p-3">
           <label htmlFor={reasonId} className="block text-sm font-medium">
             Reason (optional, kept with the ban)
@@ -237,7 +295,9 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
             className="h-10 w-full rounded-md border border-border bg-background px-3"
           />
           <p className="text-xs text-muted-foreground">
-            {item.donor_name} will not be able to send interactions to you until you lift the ban.
+            {item.donor_name} will not be able to send interactions to you until you lift the ban. The ban
+            also rejects this interaction
+            {approved ? ", which takes what it added off their total" : ""}.
           </p>
           <div className="flex gap-2">
             <Button
@@ -254,7 +314,7 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
               size="sm"
               variant="secondary"
               disabled={busy}
-              onClick={() => setBanning(false)}
+              onClick={() => setConfirm(null)}
             >
               Cancel
             </Button>
@@ -263,6 +323,79 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
       )}
       {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
     </li>
+  );
+}
+
+/**
+ * Hear or see what was sent before deciding. The signed URLs (POST .../donations/{id}/media) are asked on the
+ * creator's click only, used at once and never stored beyond the picture on screen or logged; a later click asks
+ * again (they last two minutes). The dashboard host's CSP lets audio play only from the media bucket.
+ */
+function MediaPreview({ creator, item }: { creator: CreatorRef; item: QueueItem }) {
+  const [picture, setPicture] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => () => audio.current?.pause(), []);
+
+  const sound = item.voice_message_url ? "voice" : item.hypersound_url ? "hypersound" : null;
+  if (!sound && !item.media_url) return null;
+
+  async function fetchMedia() {
+    setBusy(true);
+    setProblem(null);
+    const r = await creatorApi.donationMedia(creator.id, item.donation_id);
+    setBusy(false);
+    if (!r.ok) {
+      setProblem(failure(r)?.text as string);
+      return null;
+    }
+    return r.data;
+  }
+
+  async function play() {
+    const media = await fetchMedia();
+    const url = media && (sound === "voice" ? media.voice_url : media.hypersound_url);
+    if (!media) return;
+    if (!url) return setProblem("This sound cannot be played.");
+    audio.current?.pause();
+    const player = (audio.current ??= new Audio());
+    player.src = url;
+    void player.play().catch(() => setProblem("This sound could not be played."));
+  }
+
+  async function show() {
+    if (picture) return setPicture(null);
+    const media = await fetchMedia();
+    if (!media) return;
+    if (!media.media_url) return setProblem("This picture cannot be shown.");
+    setPicture(media.media_url);
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-2">
+        {sound && (
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void play()}>
+            {sound === "voice" ? "Play voice message" : "Play sound"}
+          </Button>
+        )}
+        {item.media_url && (
+          <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void show()}>
+            {picture ? "Hide picture" : "Show picture"}
+          </Button>
+        )}
+      </div>
+      {picture && (
+        // eslint-disable-next-line @next/next/no-img-element -- a signed, two-minute URL: next/image would cache it
+        <img
+          src={picture}
+          alt={`Sent by ${item.donor_name}`}
+          className="max-h-64 rounded-md border border-border"
+        />
+      )}
+      {problem && <p className="text-xs text-muted-foreground">{problem}</p>}
+    </div>
   );
 }
 
@@ -296,7 +429,12 @@ function Bans({ creator, changed }: { creator: CreatorRef; changed: number }) {
       {bans && bans.length > 0 && (
         <ul className="divide-y divide-border rounded-md border border-border">
           {bans.map((ban) => (
-            <BanRow key={ban.ban_id} creator={creator} ban={ban} onLifted={() => setAsked((n) => n + 1)} />
+            <BanRow
+              key={`${ban.ban_id}:${ban.is_active}`}
+              creator={creator}
+              ban={ban}
+              onLifted={() => setAsked((n) => n + 1)}
+            />
           ))}
         </ul>
       )}

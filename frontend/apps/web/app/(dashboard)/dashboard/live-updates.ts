@@ -24,14 +24,21 @@ export function connectLive(
   let retry: ReturnType<typeof setTimeout> | undefined;
   let attempts = 0;
 
+  /** Off for now, and another try later (at most once a minute): a dropped network must not end live updates. */
+  function later() {
+    onState("off");
+    if (stopped) return;
+    retry = setTimeout(() => void open(), RETRY_MS[Math.min(attempts++, RETRY_MS.length - 1)]);
+  }
+
   async function open() {
     if (stopped) return;
     onState("connecting");
     const config = await creatorApi.realtime(creatorId);
     if (stopped) return;
-    if (!config.ok) return onState("off"); // 503: realtime not configured here; the caller polls
+    if (!config.ok) return later(); // 503 (not configured) or a failed read: try again later; the caller polls
     const { key, cluster, channel } = config.data;
-    if (!/^[A-Za-z0-9]+$/.test(key) || !/^[a-z0-9-]+$/.test(cluster)) return onState("off");
+    if (!/^[A-Za-z0-9]+$/.test(key) || !/^[a-z0-9-]+$/.test(cluster)) return later();
     const ws = new Socket(
       `wss://ws-${cluster}.pusher.com/app/${key}?protocol=7&client=hyperchat-dashboard&version=1.0&flash=false`,
     );
@@ -40,9 +47,7 @@ export function connectLive(
     ws.onclose = () => {
       if (socket !== ws) return;
       socket = null;
-      onState("off");
-      if (stopped) return;
-      retry = setTimeout(() => void open(), RETRY_MS[Math.min(attempts++, RETRY_MS.length - 1)]);
+      later();
     };
   }
 
@@ -64,6 +69,7 @@ export function connectLive(
     } else if (msg.event === "pusher_internal:subscription_succeeded" && msg.channel === channel) {
       attempts = 0;
       onState("live");
+      onChange(); // whatever happened while not subscribed (a first connect or a reconnect) is read once
     } else if (msg.event === "pusher:ping") {
       ws.send(JSON.stringify({ event: "pusher:pong", data: {} }));
     } else if (msg.channel === channel && msg.event && LIVE_EVENTS.has(msg.event)) {
