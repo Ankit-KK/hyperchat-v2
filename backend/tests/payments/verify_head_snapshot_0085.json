@@ -16065,10 +16065,10 @@
   }
  },
  "heads": {
-  "0085": "5949f87ee3579b0726728305c8c1f687c8b3e5acbccfba474e53adb23b82b993"
+  "0085": "20f96b346bbab5775dbfdf6d642d23dca5771f86a656a98a32d268eb98941aa6"
  },
  "snapshots": {
-  "5949f87ee3579b0726728305c8c1f687c8b3e5acbccfba474e53adb23b82b993": {
+  "20f96b346bbab5775dbfdf6d642d23dca5771f86a656a98a32d268eb98941aa6": {
    "column_acl": [
     [
      "donations",
@@ -17379,7 +17379,6 @@
     "ledger_payout_rules",
     "ledger_review_thresholds",
     "order_lookup",
-    "payment_evidence_mismatch_resolutions",
     "payment_monitor_runs",
     "payment_payout_clearances",
     "payment_refund_confirmations",

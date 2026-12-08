@@ -3433,3 +3433,36 @@ def test_stripe_resolve_both_is_the_audited_exception_and_i19_flags_a_tampered_a
     report = vdb.verify()
     assert found(report, "I19", "structural", "resolve_both_bounds"), [(f["invariant"], f["detail"]) for f in report["findings"] if f["invariant"] in ("I4", "I19", "I12")]
 
+
+
+def _stripe_snapshot(vdb, did, pi, refunded) -> str:
+    """One recorded charge.refunded snapshot (0085), as stripe_webhook_receive writes it; returns its webhook event."""
+    with vdb.owner() as c:
+        wid = c.execute(
+            "INSERT INTO public.payment_webhook_events (provider, event_id, event_type, account, provider_payment_id, "
+            "donation_id, outcome, received_at, body_sha256, signed_account) VALUES ('stripe', %s, 'charge.refunded', "
+            "'stripe', %s, %s, 'integrity_recorded', now(), sha256(convert_to(gen_random_uuid()::text, 'UTF8')), "
+            "'stripe') RETURNING id", ("evt_TESTvrf" + secrets.token_hex(6), pi, did)).fetchone()[0]
+        c.execute("INSERT INTO public.stripe_charge_snapshots (webhook_event_id, donation_id, provider_charge_id, "
+                  "provider_payment_id, amount_captured, amount_refunded, currency, provider_event_at, received_at) "
+                  "VALUES (%s, %s, %s, %s, 10000, %s, 'INR', now(), now())",
+                  (wid, did, "ch_TEST" + secrets.token_hex(5), pi, refunded))
+    return str(wid)
+
+
+def test_stripe_i17_leaves_out_an_owner_resolved_snapshot_and_reports_a_later_unresolved_one(vdb):
+    """0085 (coordinator 2026-12-08): I17 compares a Stripe charge snapshot unless the owner resolved its webhook
+    event (0084's resolutions, as the payout block does); only that snapshot."""
+    sid = vdb.creator()
+    did, pi = _stripe_donation(vdb, sid)
+    wid = _stripe_snapshot(vdb, did, pi, 2500)  # refunded at Stripe, no refund evidence
+
+    def i17():
+        return [f for f in found(vdb.verify(), "I17") if f["entity_id"] == did]
+    assert i17()
+    with vdb.owner() as c:
+        c.execute("INSERT INTO public.payment_evidence_mismatch_resolutions (webhook_event_id, reason) VALUES "
+                  "(%s, 'test: the refund failed at Stripe, the snapshot is stale')", (wid,))
+    assert i17() == []
+    _stripe_snapshot(vdb, did, pi, 3000)  # a later, unresolved snapshot is compared again
+    assert i17()

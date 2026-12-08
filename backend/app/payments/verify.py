@@ -234,10 +234,14 @@ ALL_EVENTS = ("SELECT e.id::text AS id, e.kind, e.provider_ref, e.provider_payme
               "e.account, e.match_type, e.phase, e.status, e.amount_paise, e.currency, e.amount_deducted_paise, "
               "e.payment_amount_refunded_paise AS snapshot, e.provider_event_at, e.received_at, e.recorded_at "
               "FROM public.payment_integrity_events e ORDER BY e.provider_ref, e.id")
-# 0085 (W4 C): Stripe charge.refunded snapshots, compared by I17 for a Stripe PaymentIntent (read at 0085+ only)
+# 0085 (W4 C): unresolved Stripe charge.refunded snapshots, compared by I17 (read at 0085+ only)
 STRIPE_SNAPSHOTS = ("SELECT sn.id::text AS id, 'stripe' AS account, sn.provider_payment_id, "
                     "sn.amount_refunded AS snapshot, sn.currency, sn.provider_event_at "
-                    "FROM public.stripe_charge_snapshots sn ORDER BY sn.id")
+                    "FROM public.stripe_charge_snapshots sn "
+                    # an owner-resolved snapshot is left out, as the payout block leaves it out (0084's resolutions);
+                    # only that snapshot: a later unresolved one is compared again
+                    "WHERE NOT EXISTS (SELECT 1 FROM public.payment_evidence_mismatch_resolutions mr "
+                    "WHERE mr.webhook_event_id = sn.webhook_event_id) ORDER BY sn.id")
 EVALUATIONS = ("SELECT donation_id::text AS donation_id, evidence_fp, evaluated_at, state, dispute_mode, outcome, "
                "ack_fp, ack_run FROM public.donation_accounting_evaluations")
 STATE = ("SELECT state, dispute_mode, to_jsonb(s) ->> 'stripe_dispute_mode' AS stripe_dispute_mode "
