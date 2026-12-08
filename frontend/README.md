@@ -236,6 +236,22 @@ overlay, goal, accent colour) and the display name (`PUT .../name`, its own writ
   is `noValidate`, so a browser rule never blocks a save over an untouched old value.
 - Not yet: editing the message-length and voice-length tiers.
 
+### Creator dashboard: moderation (phase 3d-1)
+
+The Moderation section shows the API's queue (`GET .../moderation/queue?status=`, the authority), the banned donors and
+the moderators.
+
+- Actions (approve, reject, hide or show a message, ban with an optional reason) go to `POST .../donations/{id}/moderation`;
+  the queue is then read again, so a row moves or changes as the API now has it. A ban and a ban's lifting each need a
+  confirmation; a refusal is shown on its row.
+- Live updates: `live-updates.ts` is a minimal Pusher client (protocol 7) for this session's own dashboard channel
+  (`GET .../realtime`, authorized through `POST /realtime/pusher/auth` with the session and CSRF). Its two events
+  (`new-donation`, `donation-updated`) only trigger a reload. When realtime is not configured, refused or dropped, the
+  queue refreshes every minute and a Refresh button is always there. The dashboard host's CSP adds
+  `connect-src wss://*.pusher.com` for it (the cluster comes from the API at runtime).
+- Moderators (Telegram or Discord identities): one permission or role change per request, removal after a
+  confirmation, and an add form that needs a name and at least one ID.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`

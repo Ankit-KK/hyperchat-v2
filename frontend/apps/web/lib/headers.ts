@@ -20,6 +20,7 @@ export function mediaOriginOf(base: string | undefined): string | null {
 }
 
 const RAZORPAY_CONNECT = "https://api.razorpay.com https://lumberjack.razorpay.com";
+const PUSHER_CONNECT = "wss://*.pusher.com";
 const RAZORPAY_FRAMES = "https://api.razorpay.com https://checkout.razorpay.com";
 
 /**
@@ -42,9 +43,13 @@ export function securityHeaders(
     "font-src 'self'",
     // Donor checkout runs on the public host only: Razorpay Checkout's frame and its API (checkout.js itself loads
     // under 'strict-dynamic'). Razorpay publishes no host list; a real payment on DEV is still to be checked.
+    // The dashboard's live moderation updates: Pusher's websocket (ws-<cluster>.pusher.com; the cluster comes from
+    // the API at runtime, so the host is a wildcard). Dashboard host only.
     zone === "public"
       ? `connect-src 'self' ${apiOrigin} ${RAZORPAY_CONNECT}`
-      : `connect-src 'self' ${apiOrigin}`,
+      : zone === "dashboard"
+        ? `connect-src 'self' ${apiOrigin} ${PUSHER_CONNECT}`
+        : `connect-src 'self' ${apiOrigin}`,
     ...(zone === "public" ? [`frame-src ${RAZORPAY_FRAMES}`] : []),
     // Public host only. HyperSound previews: the API signs a bucket URL for a minute, so only that bucket's origin.
     // blob: the donor hears their own voice recording before sending it (a local object URL, never fetched).
