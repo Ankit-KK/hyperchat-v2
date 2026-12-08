@@ -46,6 +46,14 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Change the email of ${who} to ${s("email")}. They are signed out everywhere, their open reset and verification links stop working, their Google sign-in links are removed, and the new email is unverified. No email is sent.`;
     case "user.sessions.revoke":
       return `Sign ${who} out everywhere: every open session of this account ends. Nothing else changes.`;
+    case "kyc.restriction.add":
+      return `Restrict ${who} (${s("reason")}): it stops taking new donations and cannot be activated until HyperChat's operator lifts the restriction (only the operator can). Any grace it has ends now. Its public page stays.`;
+    case "kyc.grace.revoke":
+      return `End all of ${who}'s KYC grace. While enforcement is active, a creator that relied on it stops taking new donations until its owner's identity is verified, and grace is never granted again for this owner. Reason: ${s("reason")}`;
+    case "kyc.refresh":
+      return `Ask the verification provider again for ${who}'s newest result. It never approves anyone; it can record a decline or an expiry, which stops new donations to their creators and can hold their payouts.`;
+    case "kyc.payout_hold.clear":
+      return `Release the payout hold of ${who}: payouts held because they verified without a PAN card are no longer held, and the hold is not opened again for the same verification. Donations and the public page are not affected.`;
     case "creator.soundboard":
       return p.enabled === true
         ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`

@@ -357,3 +357,129 @@ export const users = {
       await adminApi.post("/api/v1/admin/users/{user_id}/sessions/revoke", undefined, user(id)),
     ),
 };
+
+// ── KYC (phase 5e): backend/app/routers/kyc.py, app/kyc/enforcement.py and service.py. Statuses and labels only:
+// the API returns no document number, PAN, name, date of birth or provider payload. ──
+export type Block = string | null; // not_found, not_active, restricted, no_owner, kyc_required; null: eligible
+export type CreatorKyc = {
+  streamer_id: string;
+  streamer_slug: string;
+  status: string;
+  kyc_track: string;
+  owner_id: string | null;
+  owner_is_baseline: boolean;
+  owner_active: boolean;
+  owner_kyc_approved: boolean;
+  open_restrictions: number;
+  grace_expires_at: string | null;
+  block_now: Block;
+  block_when_active: Block;
+  block_when_closed: Block;
+  restrictions: {
+    id: string;
+    reason: string;
+    note: string | null;
+    created_at: string;
+    lifted_at: string | null;
+    lift_note: string | null;
+  }[];
+  grace_grants: {
+    id: string;
+    granted_at: string;
+    expires_at: string;
+    granted_by: string;
+    reason: string;
+    revoked_at: string | null;
+    revoke_reason: string | null;
+  }[];
+};
+export type UserKyc = {
+  approved: boolean;
+  state: string;
+  provider_status: string | null;
+  updated_at: string | null;
+  pan_status: string;
+  payout_hold: { held: boolean; reason: string | null; since: string | null };
+  sessions: {
+    session_id: string;
+    provider_status: string;
+    approved_at: string | null;
+    created_at: string;
+    check_statuses: Record<string, unknown>;
+  }[];
+  events: {
+    action: string;
+    from_status: string | null;
+    to_status: string | null;
+    source: string;
+    created_at: string;
+  }[];
+  refresh?: string;
+};
+export type Enforcement = {
+  enforcement: {
+    state: string; // draft, active, closed
+    generation: number;
+    grace_max_days: number;
+    activated_at: string | null;
+    closed_at: string | null;
+  };
+  open_grace_grants: number;
+  open_restrictions: number;
+  witness: { configured: boolean; problem: string | null };
+  new_donations_fail_closed: boolean;
+};
+export type EnforcementEvent = {
+  action: string;
+  streamer_id: string | null;
+  operator: string | null;
+  detail: unknown;
+  created_at: string;
+};
+export type EnforcementPreview = {
+  summary: {
+    creators: number;
+    eligible_now: number;
+    eligible_when_active: number;
+    eligible_when_closed: number;
+    would_lose_new_donations_when_active: number;
+    grace_candidates: number;
+    without_owner: number;
+    owner_changed: number;
+  };
+  creators: { streamer_id: string; streamer_slug: string; block_now: Block; block_when_active: Block }[];
+};
+
+export const kyc = {
+  creator: async (id: string) =>
+    cast<CreatorKyc>(await adminApi.get("/api/v1/admin/creators/{streamer_id}/kyc", creator(id))),
+  restrict: async (id: string, body: { reason: string; note: string | null }) =>
+    cast<CreatorKyc>(
+      await adminApi.post("/api/v1/admin/creators/{streamer_id}/kyc/restrictions", body, creator(id)),
+    ),
+  revokeGrace: async (id: string, reason: string) =>
+    cast<CreatorKyc & { revoked: number }>(
+      await adminApi.post("/api/v1/admin/creators/{streamer_id}/kyc/grace/revoke", { reason }, creator(id)),
+    ),
+  user: async (id: string) =>
+    cast<UserKyc>(await adminApi.get("/api/v1/admin/users/{user_id}/kyc", user(id))),
+  refresh: async (id: string) =>
+    cast<UserKyc>(await adminApi.post("/api/v1/admin/users/{user_id}/kyc/refresh", undefined, user(id))),
+  clearHold: async (id: string, reason: string, grant: string | null) =>
+    cast<UserKyc>(
+      await adminApi.post(
+        "/api/v1/admin/users/{user_id}/kyc/payout-hold/clear",
+        { reason },
+        {
+          ...user(id),
+          init: grantHeaders(grant),
+        },
+      ),
+    ),
+  enforcement: async () => cast<Enforcement>(await adminApi.get("/api/v1/admin/kyc/enforcement")),
+  events: async () =>
+    cast<{ events: EnforcementEvent[] }>(
+      await adminApi.get("/api/v1/admin/kyc/enforcement/events", { query: { limit: "50", offset: "0" } }),
+    ),
+  preview: async () => cast<EnforcementPreview>(await adminApi.get("/api/v1/admin/kyc/enforcement/preview")),
+};

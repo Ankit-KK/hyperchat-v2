@@ -9,6 +9,7 @@ import { Applications, type Ctx } from "./applications";
 import { Creators } from "./creators";
 import { Invites } from "./invites";
 import { Onboarding } from "./onboarding";
+import { Kyc } from "./kyc";
 import { Users } from "./users";
 
 /**
@@ -252,7 +253,7 @@ function Passkeys({
  * The administration screens (phase 5b: applications and invitations). `recheck` reads the session and the passkey
  * status again: a lost session lands on sign-in, mfa_required on the passkey step, both closing these screens.
  */
-type Tab = "applications" | "invites" | "creators" | "onboarding" | "users";
+type Tab = "applications" | "invites" | "creators" | "onboarding" | "users" | "kyc";
 
 function AdminHome({
   admin,
@@ -284,6 +285,7 @@ function AdminHome({
               ["creators", "Creators"],
               ["onboarding", "Onboarding"],
               ["users", "Accounts"],
+              ["kyc", "KYC"],
             ] as const
           ).map(([key, label]) => (
             <li key={key}>
@@ -304,6 +306,7 @@ function AdminHome({
       {tab === "creators" && <Creators ctx={ctx} />}
       {tab === "onboarding" && <Onboarding ctx={ctx} />}
       {tab === "users" && <Users ctx={ctx} />}
+      {tab === "kyc" && <Kyc ctx={ctx} />}
     </section>
   );
 }

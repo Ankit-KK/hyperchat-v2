@@ -380,6 +380,22 @@ screens yet beyond the signed-in shell; applications and invitations are the nex
   signing yourself out everywhere is allowed and says so. Administrators are added by invitation only, so that kind
   is not offered.
 
+### KYC (phase 5e)
+
+- **Enforcement** (`/admin/kyc/enforcement`, `…/events`, `…/preview`): the state, the restore witness, open grace and
+  restrictions, the preview (who would lose new donations when enforcement is active) and recent events. No API route
+  changes enforcement, grants grace or lifts a restriction (operator only), so nothing here does.
+- **A creator's KYC** (`/admin/creators/{id}/kyc`): what blocks donations now and when active, the owner's
+  verification, grace and restrictions. Adding a restriction (`…/kyc/restrictions`) and ending grace
+  (`…/kyc/grace/revoke`) are not passkey routes but are always asked first, saying what stops and for whom. A
+  restriction is never sent twice: the API adds a new one on every call and only the operator can lift it, so an
+  unclear answer (e.g. "saved but the restore witness could not be written") is re-read, never retried.
+- **An account's verification** (`/admin/users/{id}/kyc`): state, PAN status, payout hold, attempt count. "Ask the
+  provider again" (`…/kyc/refresh`) is always asked first and says it never approves anyone. Releasing a payout hold
+  is `kyc.payout_hold.clear` (passkey once enforcement is active).
+- Only statuses and labels are shown: the API returns no document number, PAN, name or provider payload, provider
+  session ids are not displayed, and nothing goes into a URL, a log or browser storage.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`
