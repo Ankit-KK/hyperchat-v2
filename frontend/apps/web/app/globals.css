@@ -117,18 +117,24 @@
 /* A page with its own background meets the footer directly: no plain strip between them. */
 main.hc-auth + footer {
   margin-top: 0;
+}
 
 /*
  * The Partner Program application (/partner-program/apply): the website's application section
  * (hyperchat-frontend src/pages/PartnerProgramPage.css at 57a072f119), on the ivory tokens with its sand background.
  */
 .hc-partner {
-  display: grid;
-  grid-template-columns: 0.8fr 1.4fr;
-  gap: 70px;
-  padding: 80px 4.2vw 90px;
+  padding: 80px 0 90px;
   background: #e8dfd1;
   color: var(--hc-color-foreground);
+}
+.hc-partner-inner {
+  display: grid;
+  grid-template-columns: 0.8fr 1.4fr;
+  gap: 56px;
+}
+main.hc-partner + footer {
+  margin-top: 0;
 }
 .hc-partner-heading p:not(.hc-eyebrow) {
   margin-top: 24px;
@@ -168,9 +174,36 @@ main.hc-auth + footer {
   padding: 0;
   border: 0;
 }
-.hc-partner-form fieldset + fieldset {
-  padding-top: 24px;
+/* The rule sits above the second heading (a fieldset's own border would run through its legend). */
+.hc-partner-rule {
+  margin: 0;
+  border: 0;
   border-top: 1px solid #c8bba8;
+}
+.hc-partner-error {
+  margin-top: 7px;
+  font-size: 12px;
+  color: var(--hc-color-destructive);
+}
+.hc-partner-fields [aria-invalid="true"] {
+  border-color: var(--hc-color-destructive);
+}
+.hc-partner-terms {
+  display: flex;
+  gap: 10px;
+  align-items: start;
+  margin-bottom: 24px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.hc-partner-closed {
+  min-height: 50px;
+  padding: 0 20px;
+  border: 1px solid #95836d;
+  background: transparent;
+  color: var(--hc-color-muted-foreground);
+  font-size: 14px;
+  cursor: not-allowed;
 }
 .hc-partner-form legend {
   margin-bottom: 22px;
@@ -224,7 +257,7 @@ main.hc-auth + footer {
   display: block;
 }
 @media (max-width: 900px) {
-  .hc-partner {
+  .hc-partner-inner {
     grid-template-columns: 1fr;
     gap: 32px;
   }
