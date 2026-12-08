@@ -19,7 +19,7 @@ TOOL = REPO / "deploy/tools/reserved_slug_clashes.py"
 MARKETING = ("features", "creators", "company", "whats-new", "demo-signup", "viewer-terms", "shipping",
              "legal-archive", "images", "intro", "licenses", "mascot", "partners", "sculpture", "social", "robots",
              "support", "privacy-policy", "terms-and-conditions", "cancellation-refunds", "feature-showcase", "about",
-             "contact", "assets", "sitemap")
+             "contact", "assets", "sitemap", "partner-program")
 
 
 def load():
@@ -31,7 +31,7 @@ def load():
 
 def test_every_marketing_name_is_reserved_and_the_earlier_entries_stay():
     assert set(MARKETING) <= RESERVED_SLUGS
-    assert {"admin", "api", "auth", "dashboard", "obs", "www", "renew-hyperchat-brand-ambassador"} <= RESERVED_SLUGS
+    assert {"admin", "api", "apply", "auth", "dashboard", "obs", "www", "renew-hyperchat-brand-ambassador"} <= RESERVED_SLUGS
     assert all(s == s.lower() for s in RESERVED_SLUGS)
 
 

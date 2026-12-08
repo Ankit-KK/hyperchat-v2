@@ -77,7 +77,7 @@ Impact on work already done:
 - Hosting decision open: Vercel (as today) or Nginx on the VPS; **same registrable domain as the API** is required for first-party cookies (see F).
 
 ## E. Database access / grant requirements  [P unless tagged]
-- **New production cluster** on the VPS (not `restoretest`), PostgreSQL 15, localhost/Unix socket only; nightly `pg_dump` + WAL archiving (PITR) to off-machine storage.
+- **New production cluster** on the VPS (not `restoretest`), PostgreSQL 17 (built as `17/hyperchat`; this line said 15 until 2026-12-07), localhost/Unix socket only; nightly `pg_dump` + WAL archiving (PITR) to off-machine storage.
 - Roles: `hyperchat_owner` (owns schema, used by Alembic only), `hyperchat_app` (API: DML on app tables, EXECUTE on kept functions, no DDL, no BYPASSRLS), `hyperchat_worker` (jobs: narrower DML), `hyperchat_readonly` (reporting/backup checks). Supabase roles `anon/authenticated/service_role` and their grants removed at the end.
 - Extensions needed **[C]**: `pgcrypto`, `uuid-ossp` only (pg_cron/pg_net/vault/pgsodium/pgjwt/http not needed).
 - Keep (pure SQL business logic, used by Edge code) **[C]**: `resolve_streamer`, `claim_next_audio`, `increment/decrement_donator_total`, soundboard RPCs (`apply_soundboard_changes`, `restore_soundboard_defaults`, `seed_streamer_soundboard`, `swap_soundboard_slot`, `get_soundboard_budget`), terms RPCs, rate-limit RPCs, `get_platform_metrics`, `compute_showcase_metrics`, `validate_obs_token_secure`, `purge_expired_request_nonces`, `log_security_violation`; the **18 table triggers**.
