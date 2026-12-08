@@ -293,6 +293,7 @@ function DonateForm({
         // The website's segmented tabs (package 1a), real radio buttons underneath: keyboard and screen readers as before.
         <Segmented
           legend="What to send"
+          className="grid grid-cols-2 sm:grid-cols-3"
           name="kind"
           value={kind}
           onChange={setKind}
@@ -527,7 +528,11 @@ function DonationProgress({
       ? status!.can_retry
       : (!state || state === "pending") && (dismissed || cancelled);
   return (
-    <div className="mt-5 space-y-3" aria-live="polite">
+    // One panel that changes step by step (the website prototype's status steps), driven only by the API's state.
+    <div
+      className="mt-5 space-y-3 rounded-[10px] border border-border/70 bg-background/60 p-4"
+      aria-live="polite"
+    >
       {cancelled && !status && <Alert tone="info">You left Stripe Checkout before paying.</Alert>}
       {status ? (
         <p>{status.message}</p>
