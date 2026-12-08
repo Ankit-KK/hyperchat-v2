@@ -262,7 +262,9 @@ def margin_summary(rows: list[dict]) -> dict:
 @admin_agencies_router.get("/{agency_id}/margins")
 async def agency_margins(agency_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
     """Estimated and actual commission margins of one agency (0081, admin only; nothing of this reaches the agency
-    portal or a creator): per partnership and currency, the summary, and the agency's renegotiation warnings."""
+    portal or a creator): per partnership and currency, the summary, and the agency's renegotiation warnings. The cost
+    is estimated on the gross as recognized, before refunds (a provider may keep its fee); platform and commission are
+    net of refunds."""
     agency_id = _agency_id(agency_id)
     if not await _agencies(request, "g.id = %s", (agency_id,)):
         raise AuthError(404, "Agency not found", "not_found")

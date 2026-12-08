@@ -24,6 +24,7 @@ from tests.agency.test_agency_commission_rates_db import (
 )
 from tests.agency.test_agency_invoicing_db import eligible, partner
 from tests.agency.test_agency_portal_db import AGENCY, owner, portal  # noqa: F401 - portal is a fixture
+from tests.agency.test_agency_suspension_holds_db import _status
 from tests.integration import db, fixture_db, requires_db
 
 pytestmark = requires_db
@@ -197,13 +198,21 @@ def test_actual_margins_count_unknown_cost_hold_commission_apart_and_follow_a_re
     assert (inr["cost_minor"], inr["margin_minor"], inr["cost_unknown"]) == (400, 1100 - 300 - 400, 0)
     assert (gbp["cost_unknown"], gbp["cost_minor"], gbp["margin_minor"]) == (1, 0, 0)  # left out of the margin
     assert body["summary"]["cost_estimated"] is True and set(body["summary"]["by_currency"]) == {"INR", "GBP"}
-    # a half refund (the ledger mirrors it on every component) lowers the margin
+    # a half refund (the ledger mirrors it on every component) lowers the margin; the cost stays on the gross as
+    # recognized (nothing shows a provider returns its fee on a refund)
     for component, minor in (("gross", 5000), ("platform", 550), ("commission", 150)):
         _ledger(known, "INR", "component_reversal", component, minor, source=1)
     inr = next(r for r in a.get(f"{AG}/{agency_id}/margins", headers=h).json()["partnerships"]
                if r["currency"] == "INR")
     assert (inr["gross_minor"], inr["commission_minor"], inr["cost_minor"], inr["margin_minor"]) == (
-        5000, 150, 200, 550 - 150 - 200)
+        5000, 150, 400, 550 - 150 - 400)
+    # a full refund: nothing is left but the cost, so the margin is minus the cost
+    for component, minor in (("gross", 5000), ("platform", 550), ("commission", 150)):
+        _ledger(known, "INR", "component_reversal", component, minor, source=2)
+    inr = next(r for r in a.get(f"{AG}/{agency_id}/margins", headers=h).json()["partnerships"]
+               if r["currency"] == "INR")
+    assert (inr["gross_minor"], inr["commission_minor"], inr["cost_minor"], inr["margin_minor"]) == (0, 0, 400, -400)
+    assert inr["cost_inr_paise"] == 400 and inr["margin_inr_paise"] == -400
 
 
 def test_the_loss_is_defined_once_per_partnership_and_never_mixes_currencies():
@@ -241,14 +250,54 @@ def test_renegotiation_warnings_and_the_agency_portal_never_sees_margins(portal)
         assert "margin" not in b.get(path, headers=AGENCY).text
 
 
-def test_held_commission_counts_as_owed_and_is_shown_apart(portal):  # noqa: F811
+def test_held_commission_follows_0080s_block_rule_both_ways(portal):  # noqa: F811
+    """Held is agency_commission_block_reason(), never the state judged at posting: a lifted 'on_hold' row is no longer
+    held, and an 'accrued' row under a for-cause hold is."""
     b, headers, agency_id, aff = partner(portal, "amg-held")
     _pair("razorpay", "INR", 0)
     paid = eligible(agency_id, aff, 300)
-    held = eligible(agency_id, aff, 200, state="on_hold")
+    held = eligible(agency_id, aff, 200, state="on_hold")  # posted on hold: affiliation_not_active
     for did in (paid, held):
         _ledger(did, "INR", "gross_recognized", "gross", 10000)
         _ledger(did, "INR", "platform_allocation", "platform", 1100)
     a, h = admin(portal, "amg-held-root")
     inr = a.get(f"{AG}/{agency_id}/margins", headers=h).json()["partnerships"][0]
     assert (inr["commission_minor"], inr["commission_held_minor"], inr["margin_minor"]) == (500, 200, 2200 - 500)
+    # lifted: lifts are refused until G7, so the seam is redrawn TEST-ONLY inside one owner transaction, rolled back
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        conn.execute("CREATE OR REPLACE FUNCTION public.agency_affiliation_was_active(p_affiliation uuid, "
+                     "p_at timestamptz) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER "
+                     "SET search_path = pg_catalog, public, pg_temp AS $$ SELECT true $$")
+        conn.execute("SELECT public.agency_commission_hold_lift(%s, 'active_at_checkout', NULL, NULL, %s::uuid[], 1, "
+                     "200, 'TEST-ONLY lift')", (agency_id, [held]))
+        lifted = conn.execute("SELECT commission_minor, commission_held_minor, commission_held_inr_paise FROM "
+                              "public.agency_commission_margins(%s)", (agency_id,)).fetchone()
+    assert lifted == (500, 0, 0)
+    with fixture_db() as conn:  # the rollback restored the G7 seam
+        assert conn.execute("SELECT public.agency_affiliation_was_active(%s, now())", (aff,)).fetchone()[0] is False
+    # a for-cause hold: the 'accrued' row is held too, though its state never changes
+    assert _status(portal, agency_id, "suspend", "amg-held", cause="for_cause", note="audit").status_code == 200
+    inr = a.get(f"{AG}/{agency_id}/margins", headers=h).json()["partnerships"][0]
+    assert (inr["commission_held_minor"], inr["commission_held_inr_paise"]) == (500, 500)
+
+
+def test_a_margin_that_cannot_be_calculated_is_a_warning_never_silence(portal):  # noqa: F811
+    aff, _ = affiliation(portal, "amg-unk")
+    admin(portal, "amg-unk-root")
+    actor = admin_id("amg-unk-root")
+    with fixture_db() as conn:  # TEST-ONLY: a rate already in force
+        conn.execute("INSERT INTO public.agency_commission_rates (affiliation_id, agency_id, rate_bp, effective_from, "
+                     "set_by, reason, created_at) SELECT id, agency_id, 300, now() - interval '1 day', %s, 'fixture', "
+                     "now() - interval '2 days' FROM public.agency_affiliations WHERE id = %s", (actor, aff))
+    ceiling(1100, with_costs=False)
+    _pair("razorpay", "INR", 0)
+    _pair("razorpay", "USD", 0)
+    a, h = admin(portal, "amg-unk-viewer")
+
+    def mine():
+        return [w for w in a.get(f"{AFF}/margin-warnings", headers=h).json()["warnings"] if w["affiliation_id"] == aff]
+    assert mine() == []  # margin 1100 - 0 - 300 = 800: nothing to warn about
+    _ledger(str(uuid.uuid4()), "GBP", "gross_recognized", "gross", 1000)  # the first posting in a new currency
+    w = mine()
+    assert [(x["warning"], x["cost_bp"], x["margin_bp"], x["rate_bp"]) for x in w] == [("margin_unknown", None, None,
+                                                                                       300)]

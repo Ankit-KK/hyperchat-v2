@@ -275,7 +275,9 @@ WORST_SQL = f"""
 """
 
 # Per partnership and currency, from the posted accruals and the ledger (read only). Cost is an estimate: the pair's
-# current complete cost on the net gross, rounded up; a pair without complete costs is counted, never costed.
+# current complete cost on the gross as recognized, before any refund (no evidence that a provider returns its fee on
+# a refund), rounded up; platform and commission are net of reversals. A pair without complete costs is counted, never
+# costed. Held commission is 0080's rule: agency_commission_block_reason() is not NULL (lifts and decisions included).
 MARGIN_VIEW_SQL = f"""
     CREATE FUNCTION public.agency_commission_margins(p_agency uuid)
     RETURNS TABLE (agency_id uuid, affiliation_id uuid, currency text, donations bigint, cost_unknown bigint,
@@ -285,10 +287,11 @@ MARGIN_VIEW_SQL = f"""
                    margin_inr_paise bigint)
     LANGUAGE sql STABLE {DEFINER} AS $$
         WITH d AS (
-            SELECT a.agency_id, a.affiliation_id, a.currency::text AS currency, a.state,
+            SELECT a.agency_id, a.affiliation_id, a.currency::text AS currency,
+                   public.agency_commission_block_reason(a.donation_id) AS blocked,
                    (SELECT l.provider FROM public.ledger_entries l WHERE l.donation_id = a.donation_id
                     AND l.entry_kind = 'gross_recognized' LIMIT 1) AS provider,
-                   v.g, v.gi, v.p, v.pi, a.amount_minor - v.kr AS k, a.amount_inr_paise - v.kri AS ki
+                   v.g, v.gi, v.gr, v.gri, v.p, v.pi, a.amount_minor - v.kr AS k, a.amount_inr_paise - v.kri AS ki
             FROM public.agency_commission_accruals a
             CROSS JOIN LATERAL (
                 SELECT COALESCE(sum(CASE WHEN l.entry_kind = 'gross_recognized' THEN l.amount_minor
@@ -297,6 +300,9 @@ MARGIN_VIEW_SQL = f"""
                        COALESCE(sum(CASE WHEN l.entry_kind = 'gross_recognized' THEN l.amount_inr_paise
                                          WHEN l.entry_kind = 'component_reversal' AND l.component = 'gross'
                                          THEN -l.amount_inr_paise END), 0)::bigint AS gi,
+                       COALESCE(sum(l.amount_minor) FILTER (WHERE l.entry_kind = 'gross_recognized'), 0)::bigint AS gr,
+                       COALESCE(sum(l.amount_inr_paise) FILTER (WHERE l.entry_kind = 'gross_recognized'),
+                                0)::bigint AS gri,
                        COALESCE(sum(CASE WHEN l.entry_kind = 'platform_allocation' THEN l.amount_minor
                                          WHEN l.entry_kind = 'component_reversal' AND l.component = 'platform'
                                          THEN -l.amount_minor END), 0)::bigint AS p,
@@ -315,14 +321,14 @@ MARGIN_VIEW_SQL = f"""
         )
         SELECT c.agency_id, c.affiliation_id, c.currency, count(*), count(*) FILTER (WHERE c.cost_bp IS NULL),
                sum(c.g)::bigint, sum(c.p)::bigint, sum(c.k)::bigint,
-               COALESCE(sum(c.k) FILTER (WHERE c.state = 'on_hold'), 0)::bigint,
-               COALESCE(sum(ceil(c.g::numeric * c.cost_bp / 10000)) FILTER (WHERE c.cost_bp IS NOT NULL), 0)::bigint,
-               COALESCE(sum(c.p - c.k - ceil(c.g::numeric * c.cost_bp / 10000))
+               COALESCE(sum(c.k) FILTER (WHERE c.blocked IS NOT NULL), 0)::bigint,
+               COALESCE(sum(ceil(c.gr::numeric * c.cost_bp / 10000)) FILTER (WHERE c.cost_bp IS NOT NULL), 0)::bigint,
+               COALESCE(sum(c.p - c.k - ceil(c.gr::numeric * c.cost_bp / 10000))
                         FILTER (WHERE c.cost_bp IS NOT NULL), 0)::bigint,
                sum(c.gi)::bigint, sum(c.pi)::bigint, sum(c.ki)::bigint,
-               COALESCE(sum(c.ki) FILTER (WHERE c.state = 'on_hold'), 0)::bigint,
-               COALESCE(sum(ceil(c.gi::numeric * c.cost_bp / 10000)) FILTER (WHERE c.cost_bp IS NOT NULL), 0)::bigint,
-               COALESCE(sum(c.pi - c.ki - ceil(c.gi::numeric * c.cost_bp / 10000))
+               COALESCE(sum(c.ki) FILTER (WHERE c.blocked IS NOT NULL), 0)::bigint,
+               COALESCE(sum(ceil(c.gri::numeric * c.cost_bp / 10000)) FILTER (WHERE c.cost_bp IS NOT NULL), 0)::bigint,
+               COALESCE(sum(c.pi - c.ki - ceil(c.gri::numeric * c.cost_bp / 10000))
                         FILTER (WHERE c.cost_bp IS NOT NULL), 0)::bigint
         FROM c GROUP BY c.agency_id, c.affiliation_id, c.currency
         ORDER BY c.agency_id, c.affiliation_id, c.currency
@@ -357,6 +363,9 @@ WARNINGS_SQL = f"""
         UNION ALL
         SELECT agency_id, affiliation_id, 'margin_below_approved', rate_bp, fee_bp, cost_bp, margin_bp FROM m
         WHERE margin_bp < COALESCE(min_margin_bp, 0)
+        UNION ALL  -- never silent: a margin that cannot be calculated (a pair in use incomplete) is a warning too
+        SELECT agency_id, affiliation_id, 'margin_unknown', rate_bp, fee_bp, cost_bp, margin_bp FROM m
+        WHERE margin_bp IS NULL
         ORDER BY 1, 2, 3
     $$
 """

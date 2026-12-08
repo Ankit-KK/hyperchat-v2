@@ -5143,7 +5143,7 @@
     },
     "/api/v1/admin/agencies/{agency_id}/margins": {
       "get": {
-        "description": "Estimated and actual commission margins of one agency (0081, admin only; nothing of this reaches the agency\nportal or a creator): per partnership and currency, the summary, and the agency's renegotiation warnings.",
+        "description": "Estimated and actual commission margins of one agency (0081, admin only; nothing of this reaches the agency\nportal or a creator): per partnership and currency, the summary, and the agency's renegotiation warnings. The cost\nis estimated on the gross as recognized, before refunds (a provider may keep its fee); platform and commission are\nnet of refunds.",
         "operationId": "agency_margins_api_v1_admin_agencies__agency_id__margins_get",
         "parameters": [
           {

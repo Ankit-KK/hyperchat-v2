@@ -113,7 +113,9 @@ export interface paths {
         /**
          * Agency Margins
          * @description Estimated and actual commission margins of one agency (0081, admin only; nothing of this reaches the agency
-         *     portal or a creator): per partnership and currency, the summary, and the agency's renegotiation warnings.
+         *     portal or a creator): per partnership and currency, the summary, and the agency's renegotiation warnings. The cost
+         *     is estimated on the gross as recognized, before refunds (a provider may keep its fee); platform and commission are
+         *     net of refunds.
          */
         get: operations["agency_margins_api_v1_admin_agencies__agency_id__margins_get"];
         put?: never;

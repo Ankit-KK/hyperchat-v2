@@ -202,7 +202,8 @@ break-even and its margin (`agency_commission_rate_margins`); the GET shows them
   - Components: `gateway`, `fx`, `settlement`, `other`. A pair is complete only when all four are recorded (0 only
     when recorded as 0).
   - `cost_bp` is the full effective cost, taxes and any fixed fee included, rounded up. The evidence must say how a
-    fixed fee was converted to basis points and at what donation size.
+    fixed fee was converted to basis points and at what donation size, and whether the provider returns its fee on a
+    refund.
   - Pairs in use: every pair with a cost row and every pair with ledger postings. No pair: `no_cost_inputs`; any pair in
     use incomplete: `cost_inputs_incomplete`; otherwise the worst pair (the highest total) prices every new rate.
   - No cost figure ships with the migration: every rate is refused until the owner records them.
@@ -212,14 +213,18 @@ break-even and its margin (`agency_commission_rate_margins`); the GET shows them
   one. Otherwise `loss_not_approved`.
 - **Admin views** (nothing of this reaches the agency portal or a creator):
   - `GET /api/v1/admin/agencies/{id}/margins`: per partnership and currency, the donations, gross, platform share,
-    commission (the held part separately: still owed), estimated cost and margin, in that currency and in INR from the
-    recorded INR amounts. Donations on a pair without complete costs are counted as cost unknown, never costed at 0, and
+    commission (the held part separately: still owed; held means 0080's `agency_commission_block_reason()` is set, so
+    a lift or a decision moves it), estimated cost and margin, in that currency and in INR from the recorded INR
+    amounts. The cost is taken on the gross as recognized, before any refund, because nothing shows that a provider
+    returns its fee on a refund; platform and commission are net of refunds, so a fully refunded donation's margin is
+    minus its cost. Donations on a pair without complete costs are counted as cost unknown, never costed at 0, and
     left out of the margin. The summary: per currency (never mixed) and an INR total; an agency's net is the sum of its
     partnerships' margins and its loss the sum of the negative ones only. The cost is an estimate until settlement data
     exists.
   - `GET /api/v1/admin/agency-affiliations/margin-warnings`: the renegotiation warnings, `fee_below_rate` (the
-    creator's fee now below the rate in force) and `margin_below_approved` (the margin now below zero, or below the
-    approved minimum, at current costs).
+    creator's fee now below the rate in force), `margin_below_approved` (the margin now below zero, or below the
+    approved minimum, at current costs) and `margin_unknown` (a pair in use has incomplete costs, so no margin can be
+    calculated; `cost_bp` and `margin_bp` are null). A missing margin is never silent.
 - **OD-P8-3 is not finished:** the warnings are a view only. Alerting admins is the 0088 monitor's, reading
   `agency_commission_margin_warnings()`.
 
