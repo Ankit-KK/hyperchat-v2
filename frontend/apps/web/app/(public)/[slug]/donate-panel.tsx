@@ -13,11 +13,27 @@ import {
   type PaymentOptions,
 } from "./donor-api";
 import type { Creator, Pricing } from "./creator";
+import { KIND_LABELS, kindsFor, minimumFor, SoundPicker, type Kind } from "./attachments";
+import {
+  ImagePicker,
+  mediaLimitBytes,
+  uploadAttachment,
+  VOICE_TYPE,
+  voiceMaxSeconds,
+  VoiceRecorder,
+} from "./uploads";
 import "./razorpay-checkout.css";
 
 /** The currencies the API takes (backend/app/public/pricing.py); anything else is a 400 there. */
 export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "PHP"] as const;
 export const POLL_MS = 5_000; // the status bucket (60/min per IP) is shared with payment-options
+export const AI_PROMPT_MAX = 500; // backend/app/payments/rules.py AI_PROMPT_MAX
+/** The website's pages for donors (forwarded on this host, so plain paths). */
+export const DONOR_POLICIES = [
+  ["Viewer Terms", "/viewer-terms"],
+  ["Refunds", "/cancellation-refunds"],
+  ["Privacy", "/privacy-policy"],
+] as const;
 export const POLL_LIMIT = 36; // three minutes, then the donor is told the check continues server-side
 
 /** `first`: the order the first checkout returned, opened at once (a reload or a Stripe return has none). */
@@ -108,7 +124,15 @@ function DonateForm({
   options,
   onStarted,
 }: Omit<Props, "accent"> & { options: PaymentOptions | null; onStarted: (d: Donation) => void }) {
-  const ids = { currency: useId(), message: useId(), gateway: useId() };
+  const ids = { currency: useId(), message: useId(), prompt: useId() };
+  const kinds = kindsFor(creator);
+  const [kind, setKind] = useState<Kind>("text");
+  const [sound, setSound] = useState("");
+  const [recording, setRecording] = useState<Blob | null>(null);
+  const [picture, setPicture] = useState<File | null>(null);
+  // The last file uploaded and its URL (valid 23 h): a refused checkout tried again does not upload it again.
+  const uploaded = useRef<{ file: Blob; url: string } | null>(null);
+  const [stage, setStage] = useState<"upload" | "pay">("pay");
   const [currency, setCurrency] = useState<string>("INR");
   const [fetched, setFetched] = useState<{ currency: string; data: Pricing | null } | null>(null);
   const own = currency === (pricing?.currency ?? "INR") && pricing;
@@ -134,6 +158,8 @@ function DonateForm({
   }, [creator.slug, currency, own]);
 
   const limit = messageLimit(prices?.message_char_tiers, Number(amount) || 0);
+  const voiceMax =
+    kind === "voice" && prices ? voiceMaxSeconds(prices.voice_duration_tiers, Number(amount) || 0) : null;
   const stripeMinimum = chosen === "stripe" ? options?.stripe_minimums[currency] : undefined;
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -147,11 +173,39 @@ function DonateForm({
       const form = new FormData(event.currentTarget);
       const name = text(form, "name").trim();
       const message = text(form, "message").trim();
+      if (kind === "hypersound" && !sound) return setOutcome({ tone: "error", text: "Choose a sound." });
+      const file = kind === "voice" ? recording : kind === "media" ? picture : null;
+      if (kind === "voice" && !file)
+        return setOutcome({ tone: "error", text: "Record a voice message first." });
+      if (kind === "media" && !file) return setOutcome({ tone: "error", text: "Choose a picture first." });
+      let fileUrl: string | null = null;
+      if (file) {
+        if (uploaded.current?.file === file) fileUrl = uploaded.current.url;
+        else {
+          setStage("upload");
+          const up = await uploadAttachment(
+            creator.slug,
+            kind as "voice" | "media",
+            file,
+            kind === "voice" ? VOICE_TYPE : file.type,
+          );
+          setStage("pay");
+          if (!up.ok) return setOutcome(up.outcome);
+          uploaded.current = { file, url: up.url };
+          fileUrl = up.url;
+        }
+      }
+      // One attachment per donation, and a message only with a text one: the API refuses anything else.
       const result = await donorApi.checkout(creator.slug, {
         name,
         amount: text(form, "amount").trim(), // a decimal string: the API takes at most 2 decimals, exactly
         currency,
-        message: message || null,
+        message: kind === "text" ? message || null : null,
+        voice_message_url: kind === "voice" ? fileUrl : null,
+        media_url: kind === "media" ? fileUrl : null,
+        hypersound_url: kind === "hypersound" ? sound : null,
+        ai_kind: kind === "ai_sfx" ? "sfx" : kind === "ai_music" ? "music" : null,
+        ai_prompt: kind === "ai_sfx" || kind === "ai_music" ? text(form, "prompt").trim() : null,
         gateway: chosen,
       });
       if (!result.ok) return setOutcome(failure(result));
@@ -193,7 +247,7 @@ function DonateForm({
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
         />
-        <div className="space-y-1">
+        <div className="flex flex-col gap-1">
           <Label htmlFor={ids.currency}>Currency</Label>
           <select
             id={ids.currency}
@@ -207,29 +261,72 @@ function DonateForm({
           </select>
         </div>
       </div>
+      {kinds.length > 1 && (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">What to send</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {kinds.map((k) => (
+              <label key={k} className="flex items-center gap-2 text-sm">
+                <input type="radio" name="kind" value={k} checked={kind === k} onChange={() => setKind(k)} />
+                {KIND_LABELS[k]}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       {prices && (
         <p className="text-sm text-muted-foreground">
-          Minimum {formatMoney(prices.min_text, prices.currency)}
-          {prices.tts_enabled && creator.tts_enabled
+          Minimum {formatMoney(minimumFor(prices, kind), prices.currency)}
+          {kind === "text" && prices.tts_enabled && creator.tts_enabled
             ? `; messages from ${formatMoney(prices.min_tts, prices.currency)} are read aloud on stream`
             : ""}
-          .
+          {kind === "ai_sfx" ? `; the sound plays for up to ${prices.ai_sfx_seconds} seconds` : ""}
+          {kind === "ai_music" ? `; the music plays for up to ${prices.ai_music_seconds} seconds` : ""}.
         </p>
       )}
-      <div className="space-y-1">
-        <Label htmlFor={ids.message}>Message (optional)</Label>
-        <textarea
-          id={ids.message}
-          name="message"
-          rows={3}
-          maxLength={limit}
-          aria-describedby={`${ids.message}-hint`}
-          className="w-full rounded-md border border-border bg-background px-3 py-2"
-        />
-        <p id={`${ids.message}-hint`} className="text-xs text-muted-foreground">
-          Up to {limit} characters for this amount.
-        </p>
-      </div>
+      {kind === "text" && (
+        <div className="space-y-1">
+          <Label htmlFor={ids.message}>Message (optional)</Label>
+          <textarea
+            id={ids.message}
+            name="message"
+            rows={3}
+            maxLength={limit}
+            aria-describedby={`${ids.message}-hint`}
+            className="w-full rounded-md border border-border bg-background px-3 py-2"
+          />
+          <p id={`${ids.message}-hint`} className="text-xs text-muted-foreground">
+            Up to {limit} characters for this amount.
+          </p>
+        </div>
+      )}
+      {kind === "voice" &&
+        (voiceMax === null ? (
+          <p className="text-sm text-muted-foreground">Loading the voice limits…</p>
+        ) : (
+          <VoiceRecorder maxSeconds={voiceMax} value={recording} onChange={setRecording} />
+        ))}
+      {kind === "media" && (
+        <ImagePicker limitBytes={mediaLimitBytes(creator)} value={picture} onChange={setPicture} />
+      )}
+      {kind === "hypersound" && <SoundPicker creator={creator} value={sound} onChange={setSound} />}
+      {(kind === "ai_sfx" || kind === "ai_music") && (
+        <div className="space-y-1">
+          <Label htmlFor={ids.prompt}>Describe the {kind === "ai_sfx" ? "sound" : "music"}</Label>
+          <textarea
+            id={ids.prompt}
+            name="prompt"
+            rows={2}
+            required
+            maxLength={AI_PROMPT_MAX}
+            aria-describedby={`${ids.prompt}-hint`}
+            className="w-full rounded-md border border-border bg-background px-3 py-2"
+          />
+          <p id={`${ids.prompt}-hint`} className="text-xs text-muted-foreground">
+            Up to {AI_PROMPT_MAX} characters. It is made after the payment and plays on stream when ready.
+          </p>
+        </div>
+      )}
       {both && (
         <fieldset className="space-y-2">
           <legend className="text-sm font-medium">Pay with</legend>
@@ -260,8 +357,20 @@ function DonateForm({
         aria-busy={pending}
         className="w-full sm:w-auto"
       >
-        {pending ? "Starting payment…" : "Send"}
+        {pending ? (stage === "upload" ? "Uploading…" : "Starting payment…") : "Send"}
       </Button>
+      {/* The website's own policies (W-2, owner 2026-12-08): links only, never a V2 copy; a new tab keeps the form. */}
+      <nav aria-label="Policies">
+        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          {DONOR_POLICIES.map(([label, href]) => (
+            <li key={href}>
+              <a href={href} target="_blank" rel="noopener" className="underline hover:text-foreground">
+                {label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
     </form>
   );
 }

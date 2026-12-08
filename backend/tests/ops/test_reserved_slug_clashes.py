@@ -19,7 +19,7 @@ TOOL = REPO / "deploy/tools/reserved_slug_clashes.py"
 MARKETING = ("features", "creators", "company", "whats-new", "demo-signup", "viewer-terms", "shipping",
              "legal-archive", "images", "intro", "licenses", "mascot", "partners", "sculpture", "social", "robots",
              "support", "privacy-policy", "terms-and-conditions", "cancellation-refunds", "feature-showcase", "about",
-             "contact", "assets", "sitemap", "partner-program")
+             "contact", "assets", "sitemap", "partner-program", "404", "index", "donation-page-priview")
 
 
 def load():

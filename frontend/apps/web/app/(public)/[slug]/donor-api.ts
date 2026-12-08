@@ -52,7 +52,37 @@ export const isStripe = (order: Order): order is StripeOrder => "checkout_url" i
 
 const cast = <T>(result: ApiResult<unknown>) => result as ApiResult<T>;
 
+export type UploadKind = "voice" | "media";
+export type Uploaded = { voice_message_url?: string; media_url?: string; media_type?: "image" | "gif" };
+const UPLOAD_TIMEOUT_MS = 60_000; // up to 10 MB on a slow connection; one attempt, never retried
+
 export const donorApi = {
+  /** A single-use grant for one upload, valid 10 minutes (it is a credential: header only, never stored). */
+  uploadGrant: async (slug: string, kind: UploadKind) =>
+    cast<{ grant: string; expires_at: string }>(
+      await api.post(
+        "/api/v1/public/streamers/{slug}/upload-grant",
+        { kind },
+        { ...DONOR, params: { slug } },
+      ),
+    ),
+  /** The file itself as the raw body (not multipart), with its own Content-Type and the grant. */
+  upload: async (slug: string, kind: UploadKind, grant: string, file: Blob, type: string) =>
+    cast<Uploaded>(
+      await api.post(
+        kind === "voice"
+          ? "/api/v1/public/streamers/{slug}/uploads/voice"
+          : "/api/v1/public/streamers/{slug}/uploads/media",
+        undefined,
+        {
+          ...DONOR,
+          params: { slug },
+          raw: { body: file, type },
+          timeoutMs: UPLOAD_TIMEOUT_MS,
+          init: { headers: { "x-upload-grant": grant } },
+        },
+      ),
+    ),
   /** Asked from the browser only: the API routes by the client's own country (P-1). */
   paymentOptions: async (slug: string) =>
     cast<PaymentOptions>(
@@ -84,6 +114,18 @@ export const donorApi = {
         ...withToken(token),
         params: { order_id: orderId },
       }),
+    ),
+  /** The platform's HyperSound library: the only sounds a donor can buy (a creator's own board audio is not sold). */
+  hypersounds: () => api.get("/api/v1/public/hypersounds", DONOR),
+  /** The creator's board, when it is on: it decides which library sounds this creator sells. */
+  soundboard: (slug: string) =>
+    api.get("/api/v1/public/streamers/{slug}/soundboard", { ...DONOR, params: { slug } }),
+  /** A short-lived signed URL to hear a sound before buying it (the API allows only what checkout would sell). */
+  preview: (slug: string, soundUrl: string) =>
+    api.post(
+      "/api/v1/public/streamers/{slug}/sounds/play",
+      { sound_url: soundUrl },
+      { ...DONOR, params: { slug } },
     ),
   /** Another attempt of the same donation (no new token): an open Razorpay order comes back as it is (`reused`). */
   attempt: async (orderId: string, token: string, gateway: Gateway) =>

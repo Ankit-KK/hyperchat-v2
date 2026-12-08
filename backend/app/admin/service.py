@@ -30,6 +30,9 @@ RESERVED_SLUGS = frozenset({
     # 2026-11-26), plus robots (robots.txt). Any new marketing route needs its name reserved here first.
     "company", "creators", "demo-signup", "features", "images", "intro", "legal-archive", "licenses", "mascot",
     "partner-program", "partners", "robots", "sculpture", "shipping", "social", "viewer-terms", "whats-new",
+    # The website's other files at the root (404.html, index.html) and its donation prototype, which stays off the
+    # forwarding list (a 404 on the apex) but must never become a creator's page (owner W-1, 2026-12-08).
+    "404", "index", "donation-page-priview",
 })
 ORDER_PREFIX = re.compile(r"[a-z0-9]{1,10}_rp_")  # legacy shape ("sx_rp_"); our order ids stay <= 40 characters
 CREATOR_NAME_MAX = 100

@@ -132,6 +132,18 @@ describe("results", () => {
     });
   });
 
+  it("URL-encodes query values", async () => {
+    let seen = "";
+    server.use(
+      http.get(`${BASE}/api/v1/admin/applications`, ({ request }) => {
+        seen = new URL(request.url).search;
+        return HttpResponse.json({ applications: [], total: 0 });
+      }),
+    );
+    await client().get("/api/v1/admin/applications", { query: { status: "a b&c", limit: "50" } });
+    expect(seen).toBe("?status=a+b%26c&limit=50");
+  });
+
   it("maps the API's { error, code } body and the HTTP status", async () => {
     server.use(
       http.get(`${BASE}/api/v1/public/streamers/x`, () =>
@@ -181,6 +193,43 @@ describe("results", () => {
     );
     const result = await client().get("/api/v1/metrics/showcase");
     expect(result.ok && result.data.streamers_live).toBe(3);
+  });
+
+  it("keeps a step-up error's reason and the exact action to approve, and nothing malformed", async () => {
+    const step_up = {
+      action: "creator.activate",
+      target: "creator:c1",
+      params: { expected_status: "pending" },
+    };
+    server.use(
+      http.get(`${BASE}/api/v1/public/config`, () =>
+        HttpResponse.json(
+          { error: "Approve this action with your passkey", reason: "step_up_required", step_up },
+          { status: 403 },
+        ),
+      ),
+    );
+    expect(await client().get("/api/v1/public/config")).toEqual({
+      ok: false,
+      error: {
+        kind: "http",
+        status: 403,
+        error: "Approve this action with your passkey",
+        code: null,
+        reason: "step_up_required",
+        step_up,
+      },
+    });
+    server.use(
+      http.get(`${BASE}/api/v1/public/config`, () =>
+        HttpResponse.json(
+          { error: "x", reason: "step_up_required", step_up: { action: "a", target: "t", params: [] } },
+          { status: 403 },
+        ),
+      ),
+    );
+    const bad = await client().get("/api/v1/public/config");
+    expect(!bad.ok && bad.error.kind === "http" && bad.error.step_up).toBeUndefined();
   });
 
   it("gives up after the timeout with kind: timeout", async () => {
@@ -238,5 +287,48 @@ describe("requests", () => {
     await api.get("/api/v1/public/config");
     expect(credentials).toBe("include");
     await expect(api.get("/api/v1/public/streamers/{slug}")).rejects.toThrow("missing path parameter slug");
+  });
+});
+
+describe("raw uploads", () => {
+  it("sends the blob as the body with its own type, never JSON, and keeps the grant header", async () => {
+    let sent: RequestInit | undefined;
+    const api = createApiClient({
+      baseUrl: BASE,
+      fetch: async (_url, init) => {
+        sent = init;
+        return new Response('{"voice_message_url":"u"}', { status: 201 });
+      },
+    });
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: "audio/webm" });
+    const result = await api.post("/api/v1/public/streamers/{slug}/uploads/voice", undefined, {
+      params: { slug: "tsukii" },
+      credentials: "omit",
+      raw: { body: blob, type: "audio/webm;codecs=opus" },
+      init: { headers: { "x-upload-grant": "g" } },
+    });
+    expect(result.ok).toBe(true);
+    expect(sent?.body).toBe(blob);
+    const headers = new Headers(sent?.headers);
+    expect(headers.get("content-type")).toBe("audio/webm;codecs=opus");
+    expect(headers.get("x-upload-grant")).toBe("g");
+    expect(sent?.credentials).toBe("omit");
+  });
+
+  it("uses a request's own timeout over the client's", async () => {
+    const api = createApiClient({
+      baseUrl: BASE,
+      timeoutMs: 5,
+      fetch: (_url, init) =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(() => resolve(new Response("{}", { status: 200 })), 40);
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(new DOMException("aborted", "AbortError"));
+          });
+        }),
+    });
+    expect((await api.get("/api/v1/public/config")).ok).toBe(false);
+    expect((await api.get("/api/v1/public/config", { timeoutMs: 500 })).ok).toBe(true);
   });
 });

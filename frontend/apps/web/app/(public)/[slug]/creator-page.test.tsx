@@ -108,7 +108,15 @@ describe("creator page", () => {
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
     const prices = within(screen.getByRole("region", { name: "Interactions start at" }));
     expect(prices.getByText("Text-to-speech")).toBeTruthy();
-    expect(prices.getByText("Sound")).toBeTruthy();
+    // The same switches as the form: HyperSound from hypersound_enabled (not the board), and each AI kind.
+    expect(prices.getAllByRole("term").map((dt) => dt.textContent)).toEqual([
+      "Text message",
+      "Text-to-speech",
+      "Voice message",
+      "HyperSound",
+      "AI sound effect",
+      "AI music",
+    ]);
     expect(prices.queryByText("Image or GIF")).toBeNull(); // media uploads are off for this creator
     // Disabled only until the payment options (asked from the browser) arrive.
     expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);

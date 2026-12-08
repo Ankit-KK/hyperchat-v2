@@ -103,3 +103,21 @@ export function siblingOrigin(origin: string, to: "auth" | "dashboard"): string 
   url.hostname = `${to}.${url.hostname.slice(from.length + 1)}`;
   return url.origin;
 }
+
+/**
+ * The public host's origin for a page on auth. or dashboard. (links back to the website): the same name without that
+ * label, kept only if the host map calls it public (*.localhost counts: the built-in map's localhost entries). The port
+ * is kept; http only for localhost. Anything else gets null, and the caller shows no link.
+ */
+export function publicOriginFor(host: string | null, map: Map<string, Zone>): string | null {
+  if (!host) return null;
+  const name = normalizeHost(host);
+  const match = /^(?:auth|dashboard)\.(.+)$/.exec(name);
+  if (!match || map.get(match[1]!) !== "public") return null;
+  const port = /:(\d+)$/.exec(host.trim())?.[1];
+  const local = match[1] === "localhost" || match[1]!.endsWith(".localhost");
+  return `${local ? "http" : "https"}://${match[1]}${port ? `:${port}` : ""}`;
+}
+
+/** The host map this deployment serves (WEB_HOST_MAP, else the built-in one). */
+export const hostMap = () => parseHostMap(process.env.WEB_HOST_MAP || DEFAULT_HOST_MAP);
