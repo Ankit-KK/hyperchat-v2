@@ -184,6 +184,8 @@ function LegalReview({
   );
 }
 
+const WRAP = "h-auto min-h-8 whitespace-normal py-1 text-left"; // long document names wrap on a phone
+
 const day = (iso: string) =>
   new Date(iso).toLocaleDateString("en-IN", {
     day: "numeric",
@@ -246,12 +248,25 @@ function DocumentRow({
             />
             I have read and accept the {name}, version {doc.version}.
           </label>
-          <Button type="button" size="sm" disabled={pending || !ticked} onClick={() => onRecord(doc)}>
+          <Button
+            type="button"
+            size="sm"
+            className={WRAP}
+            disabled={pending || !ticked}
+            onClick={() => onRecord(doc)}
+          >
             Accept the {name}
           </Button>
         </>
       ) : (
-        <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={() => onRecord(doc)}>
+        <Button
+          type="button"
+          size="sm"
+          className={WRAP}
+          variant="secondary"
+          disabled={pending}
+          onClick={() => onRecord(doc)}
+        >
           I have reviewed the {name}
         </Button>
       )}
