@@ -3,44 +3,10 @@
 import { Alert, Button } from "@hyperchat/ui";
 import { useEffect, useRef, useState } from "react";
 import { failure, type Outcome } from "../../../components/forms";
-import { imageSrc, type Creator, type Pricing } from "./creator";
+import { imageSrc, type Creator } from "./creator";
 import { donorApi } from "./donor-api";
-import { mediaLimitBytes } from "./uploads";
 
-/** What a donor sends with the payment. */
-export type Kind = "text" | "voice" | "media" | "hypersound" | "ai_sfx" | "ai_music";
-
-export const KIND_LABELS: Record<Kind, string> = {
-  text: "Message",
-  voice: "Voice message",
-  media: "Picture",
-  hypersound: "HyperSound",
-  ai_sfx: "AI sound effect",
-  ai_music: "AI music",
-};
-
-/** The kinds this creator takes: the API refuses the others (403), so they are never offered. */
-export function kindsFor(creator: Creator): Kind[] {
-  return [
-    "text",
-    "voice", // no creator switch: the creator's voice tiers set its length
-    ...(creator.media_upload_enabled && mediaLimitBytes(creator) > 0 ? (["media"] as const) : []),
-    ...(creator.hypersound_enabled ? (["hypersound"] as const) : []),
-    ...(creator.ai_sfx_enabled ? (["ai_sfx"] as const) : []),
-    ...(creator.ai_music_enabled ? (["ai_music"] as const) : []),
-  ];
-}
-
-export function minimumFor(prices: Pricing, kind: Kind): number {
-  return {
-    text: prices.min_text,
-    voice: prices.min_voice,
-    media: prices.min_media,
-    hypersound: prices.min_hypersound,
-    ai_sfx: prices.min_ai_sfx,
-    ai_music: prices.min_ai_music,
-  }[kind];
-}
+export { KIND_LABELS, kindsFor, minimumFor, type Kind } from "./kinds";
 
 export type Sound = { audio_url: string; display_name: string; thumb_url: string | null };
 

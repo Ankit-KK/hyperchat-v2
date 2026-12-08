@@ -3,13 +3,15 @@
 import { Alert, Button } from "@hyperchat/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { failure, type Outcome } from "../../../components/forms";
-import type { Creator, Pricing } from "./creator";
+import type { Pricing } from "./creator";
 import { donorApi, type UploadKind } from "./donor-api";
+import { MEDIA_MAX_BYTES, mediaLimitBytes } from "./kinds";
+
+export { MEDIA_MAX_BYTES, mediaLimitBytes };
 
 /** The upload limits as on main (backend/app/uploads/media.py); the API checks them again, these only guide. */
 export const VOICE_TYPE = "audio/webm;codecs=opus";
 export const VOICE_MAX_BYTES = 5 * 1024 * 1024;
-export const MEDIA_MAX_BYTES = 10 * 1024 * 1024;
 export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
 /** The longest voice message for this amount: the highest tier it reaches, else the lowest (rules.voice_max_seconds). */
@@ -17,12 +19,6 @@ export function voiceMaxSeconds(tiers: Pricing["voice_duration_tiers"], amount: 
   if (!tiers.length) return null;
   const sorted = [...tiers].sort((a, b) => b.min_amount - a.min_amount);
   return (sorted.find((t) => amount >= t.min_amount) ?? sorted[sorted.length - 1]!).max_duration_seconds;
-}
-
-/** The creator's picture limit, capped by the platform's (media_limit_bytes); 0 means pictures are off. */
-export function mediaLimitBytes(creator: Creator): number {
-  const mb = creator.media_max_file_size_mb;
-  return mb == null ? MEDIA_MAX_BYTES : Math.min(MEDIA_MAX_BYTES, Math.floor(mb * 1024 * 1024));
 }
 
 export function imageProblem(file: File, limit: number): string | null {
