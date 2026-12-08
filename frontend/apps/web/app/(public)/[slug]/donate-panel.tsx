@@ -700,59 +700,71 @@ function DonateForm({
         <DialogContent
           layout="sheet"
           closeLabel="Back to the form"
+          className="flex flex-col overflow-hidden p-0"
           onCloseAutoFocus={(e) => {
             e.preventDefault();
             sendRef.current?.focus();
           }}
         >
-          <DialogTitle>Review your interaction</DialogTitle>
-          <DialogDescription>
-            Nothing is sent or paid until you choose Pay. Going back keeps your draft.
-          </DialogDescription>
-          {/* Phones have no preview on the page: it is shown here, from the same draft. */}
-          {phone && review && (
-            <div className="mt-4">
-              {/* Cropped low (the stage keeps its width and crops the bottom), so the details and Pay stay close. */}
-              <StreamPreview
-                draft={draft}
-                brandColor={creator.brand_color}
-                background={background ?? null}
-                className="max-h-28"
-              />
-            </div>
-          )}
-          {review && (
-            <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-              <dt className="text-muted-foreground">For</dt>
-              <dd className="break-words">{creator.name}</dd>
-              <dt className="text-muted-foreground">From</dt>
-              <dd className="break-words">{review.name}</dd>
-              <dt className="text-muted-foreground">What</dt>
-              <dd>{KIND_LABELS[kind]}</dd>
-              {review.detail && (
-                <>
-                  <dt className="text-muted-foreground">{DETAIL_LABELS[kind]}</dt>
-                  <dd className="break-words whitespace-pre-wrap">
-                    {kind === "media" && pictureUrl && (
-                      // eslint-disable-next-line @next/next/no-img-element -- a local object URL: next/image cannot load it
-                      <img
-                        src={pictureUrl}
-                        alt=""
-                        className="mb-1 max-h-24 rounded border border-border object-contain"
-                      />
-                    )}
-                    {review.detail}
-                  </dd>
-                </>
-              )}
-              <dt className="text-muted-foreground">Amount</dt>
-              <dd className="tabular-nums">{total}</dd>
-              <dt className="text-muted-foreground">Pay with</dt>
-              <dd>{chosen === "stripe" ? "Stripe" : "Razorpay"}</dd>
-            </dl>
-          )}
-          {/* Pinned to the sheet's bottom edge while the details scroll: Pay is always in reach (owner's brief). */}
-          <div className="sticky bottom-0 -mx-6 -mb-6 mt-4 grid grid-cols-[auto_1fr] gap-3 border-t border-border/60 bg-background px-6 pt-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:flex sm:justify-end">
+          {/* Two rows: the details scroll in their own area; Pay and Back are a row of their own below it, so nothing
+              is ever painted under them (the owner's brief: the payment action stays in reach). */}
+          {/* Focusable, so a keyboard can scroll the details (arrow keys); named for screen readers. */}
+          <div
+            data-review-details
+            role="region"
+            aria-label="Interaction details"
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrolling region must be focusable (WCAG 2.1.1; axe scrollable-region-focusable)
+            tabIndex={0}
+            className="min-h-0 flex-1 overflow-y-auto p-6 pr-12 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          >
+            <DialogTitle>Review your interaction</DialogTitle>
+            <DialogDescription>
+              Nothing is sent or paid until you choose Pay. Going back keeps your draft.
+            </DialogDescription>
+            {/* Phones have no preview on the page: it is shown here, from the same draft. */}
+            {phone && review && (
+              <div className="mt-4">
+                {/* Cropped low (the stage keeps its width and crops the bottom), so the details and Pay stay close. */}
+                <StreamPreview
+                  draft={draft}
+                  brandColor={creator.brand_color}
+                  background={background ?? null}
+                  className="max-h-28"
+                />
+              </div>
+            )}
+            {review && (
+              <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+                <dt className="text-muted-foreground">For</dt>
+                <dd className="break-words">{creator.name}</dd>
+                <dt className="text-muted-foreground">From</dt>
+                <dd className="break-words">{review.name}</dd>
+                <dt className="text-muted-foreground">What</dt>
+                <dd>{KIND_LABELS[kind]}</dd>
+                {review.detail && (
+                  <>
+                    <dt className="text-muted-foreground">{DETAIL_LABELS[kind]}</dt>
+                    <dd className="break-words whitespace-pre-wrap">
+                      {kind === "media" && pictureUrl && (
+                        // eslint-disable-next-line @next/next/no-img-element -- a local object URL: next/image cannot load it
+                        <img
+                          src={pictureUrl}
+                          alt=""
+                          className="mb-1 max-h-24 rounded border border-border object-contain"
+                        />
+                      )}
+                      {review.detail}
+                    </dd>
+                  </>
+                )}
+                <dt className="text-muted-foreground">Amount</dt>
+                <dd className="tabular-nums">{total}</dd>
+                <dt className="text-muted-foreground">Pay with</dt>
+                <dd>{chosen === "stripe" ? "Stripe" : "Razorpay"}</dd>
+              </dl>
+            )}
+          </div>
+          <div className="grid shrink-0 grid-cols-[auto_1fr] gap-3 border-t border-border/60 px-6 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:flex sm:justify-end sm:pb-4">
             <DialogClose asChild>
               <Button variant="secondary">Back</Button>
             </DialogClose>

@@ -127,7 +127,7 @@
     font-size: 13px;
   }
 }
-@container (min-width: 450px) {
+@container (min-width: 440px) {
   .hc-kinds {
     display: flex;
     flex-wrap: nowrap;
@@ -145,7 +145,11 @@
 /* The stage without a picture: a quiet background from the creator's colour and the brand's copper, never a black box. */
 .hc-stage {
   background:
-    radial-gradient(120% 90% at 15% 0%, color-mix(in oklab, var(--hc-brand) 40%, transparent), transparent 62%),
+    radial-gradient(
+      120% 90% at 15% 0%,
+      color-mix(in oklab, var(--hc-brand) 40%, transparent),
+      transparent 62%
+    ),
     radial-gradient(90% 80% at 100% 100%, color-mix(in oklab, #b8702f 24%, transparent), transparent 60%),
     #1a1714;
 }
@@ -222,7 +226,8 @@
     scroll-padding-bottom: 96px;
   }
   /* 16 px in every field, so iOS does not zoom the page when one is focused (sheets included: they are portalled). */
-  body:has(.hc-creator) :where(input:not([type="radio"], [type="checkbox"], [type="file"]), select, textarea) {
+  body:has(.hc-creator)
+    :where(input:not([type="radio"], [type="checkbox"], [type="file"]), select, textarea) {
     font-size: 16px;
   }
 }
