@@ -11340,6 +11340,47 @@
         ]
       }
     },
+    "/api/v1/obs/donations/{donation_id}/picture": {
+      "post": {
+        "description": "The alerts overlay: one signed donor picture (120 s) for an alert being played now, or 404.",
+        "operationId": "donation_picture_api_v1_obs_donations__donation_id__picture_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "donation_id",
+            "required": true,
+            "schema": {
+              "title": "Donation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Donation Picture",
+        "tags": [
+          "obs"
+        ]
+      }
+    },
     "/api/v1/obs/leaderboard": {
       "get": {
         "operationId": "leaderboard_api_v1_obs_leaderboard_get",

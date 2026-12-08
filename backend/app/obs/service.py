@@ -2,6 +2,7 @@
 
 Rate limits (app.auth rate_limits table):
   claim / next      120 per minute per OBS token          session   30 per minute per OBS token
+  donor picture     30 per minute per OBS token
   token create      10 per hour per creator               replay    30 per hour per creator (re-downloads)
 Logs carry ids, kinds, counts and reason codes only: never tokens, URLs, donor names or messages.
 """
@@ -23,7 +24,8 @@ from app.realtime.pusher import PusherApps
 from app.security.crypto import sha256_hex
 from app.security.dependencies import ObsCaller
 from app.security.obs_token import obs_channel_allowed
-from app.storage.r2 import StorageError
+from app.payments.rules import upload_key
+from app.storage.r2 import PLAY_SECONDS, NotPlayable, StorageError
 
 log = logging.getLogger("hyperchat.obs")
 RATE_CLAIM = ("obs:claim", 120, 60)
@@ -31,7 +33,9 @@ RATE_SESSION = ("obs:session", 30, 60)
 RATE_TOKEN_CREATE = ("obs:token-create", 10, 3600)
 RATE_REPLAY = ("obs:replay", 30, 3600)
 RATE_OVERLAY = ("obs:overlay", 60, 60)  # overlay settings + leaderboard reads, per token
+RATE_PICTURE = ("obs:picture", 30, 60)
 POLL_SECONDS = 30  # the player's safety-net claim interval while idle (missed audio-ready events)
+PICTURE_MINUTES = 5  # how long after its claim an alert's donor picture can be asked for
 
 
 def _iso(value):
@@ -156,6 +160,33 @@ class ObsService:
                 "donation_id": result.item.donation["id"] if result.item else None,
                 "kind": result.item.kind if result.item else None})
         return result
+
+    async def picture(self, caller: ObsCaller, donation_id: str) -> dict:
+        """One signed URL for the donor picture of an alert the token's creator is playing: the creator's own paid,
+        approved donation, claimed for playback in the last PICTURE_MINUTES, whose picture is this creator's own
+        upload (the same rule as the claim). Every other case is the same 404. The URL is never logged or stored;
+        events carry identifiers only (docs/media-access.md)."""
+        await self._limit(self._token_key(caller), RATE_PICTURE)
+        if self.store is None or not self.store.can_sign:
+            raise ApiError(503, "Media playback is not available", "media_signing_unavailable")
+        missing = ApiError(404, "Picture not found", "picture_not_found")
+        try:
+            donation_id = str(uuid.UUID(donation_id))
+        except ValueError:
+            raise missing from None
+        url = await self.queue.recent_picture(caller.info.streamer_id, donation_id, PICTURE_MINUTES)
+        try:
+            upload_key(url or "", self.public_base or "", caller.info.streamer_slug, "media")
+        except ApiError:
+            raise missing from None
+        try:
+            signed = self.store.presign_get(url, expires_in=PLAY_SECONDS)
+        except NotPlayable:
+            raise missing from None
+        except StorageError as exc:
+            log.warning("media signing failed", extra={"reason": str(exc)})
+            raise ApiError(503, "Media playback is not available", "media_signing_unavailable") from None
+        return {"media_url": signed, "expires_in": PLAY_SECONDS}
 
     @staticmethod
     def claim_body(result: ClaimResult) -> dict:
