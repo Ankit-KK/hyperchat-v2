@@ -24,10 +24,10 @@ export function Segmented<T extends string>({
   className?: string;
 }) {
   return (
-    <fieldset className={cn("flex flex-wrap gap-1 border border-border/60 p-1", className)}>
+    <fieldset className={cn("flex flex-wrap gap-1 rounded-[10px] border border-border/60 p-1", className)}>
       <legend className="sr-only">{legend}</legend>
       {options.map((o) => (
-        <label key={o.value} className="relative min-w-0 flex-1 basis-24">
+        <label key={o.value} className="relative flex min-w-0 flex-1 basis-24">
           <input
             type="radio"
             name={name}
@@ -39,7 +39,8 @@ export function Segmented<T extends string>({
           />
           <span
             className={cn(
-              "flex min-h-11 cursor-pointer items-center justify-center gap-2 px-3 py-2 text-sm",
+              // Equal heights (the label stretches), icons in one column, the page's corner radius.
+              "flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-[7px] px-3 py-2 text-left text-sm",
               "text-accent transition-colors hover:bg-muted",
               // hover: before checked, so a hovered checked segment keeps its own colours (readable)
               "peer-checked:bg-accent peer-checked:text-background peer-checked:hover:bg-accent",
@@ -47,7 +48,11 @@ export function Segmented<T extends string>({
               "peer-disabled:cursor-not-allowed peer-disabled:opacity-50",
             )}
           >
-            {o.icon && <span aria-hidden="true">{o.icon}</span>}
+            {o.icon && (
+              <span aria-hidden="true" className="shrink-0">
+                {o.icon}
+              </span>
+            )}
             {o.label}
           </span>
         </label>
