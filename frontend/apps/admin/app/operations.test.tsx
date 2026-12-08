@@ -51,7 +51,15 @@ const integrity = (captures = [capture(), capture({ id: "a2", payment_id: "pi_ST
       },
     ],
     accounting: { counts: { held: 1, review_both: 0, imported_with_evidence: 0 } },
-    refund_snapshots: { counts: {} },
+    refund_snapshots: {
+      counts: {
+        missing_refund_evidence: 2,
+        pending_refunds: 0,
+        snapshot_behind: 1,
+        consistent: 5,
+        no_snapshot: 0,
+      },
+    },
     captured_without_donation: captures,
   });
 const names = () => calls.map((c) => c.name);
@@ -190,7 +198,7 @@ describe("operations", () => {
     const panel = within(screen.getByRole("region", { name: "Confirm this change" }));
     expect(
       panel.getByText(
-        /was refunded by hand in the Razorpay dashboard \(refund rfnd_XYZ\). This only records it: it never refunds anything and moves no money/,
+        /was refunded by hand in the Razorpay dashboard \(refund rfnd_XYZ\). It then leaves this list. This only records it: it never refunds anything and moves no money/,
       ),
     ).toBeTruthy();
     expect(names()).not.toContain("resolve");
@@ -231,5 +239,91 @@ describe("operations", () => {
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     });
     expect(await screen.findByText("No paid donations here.")).toBeTruthy();
+  });
+});
+
+describe("operations review fixes", () => {
+  it("shows stored donor text decoded, as text only", async () => {
+    answers.donations = () =>
+      ok({
+        donations: [
+          {
+            donation_id: "d9",
+            streamer_slug: "tsukii",
+            donor_name: "Asha &amp; Co",
+            amount: 50,
+            currency: "INR",
+            amount_inr: 50,
+            net_inr: 50,
+            message: "I &lt;3 this &#x27;show&#x27; &amp;lt;b&amp;gt;",
+            message_visible: true,
+            voice_message_url: null,
+            hypersound_url: null,
+            media_url: null,
+            ai_kind: null,
+            moderation_status: "approved",
+            reversal_flag: null,
+            created_at: "2026-12-01T10:00:00Z",
+          },
+        ],
+        next_cursor: null,
+        has_more: false,
+      });
+    render(<Operations ctx={ctx} />);
+    expect(await screen.findByText("Asha & Co")).toBeTruthy();
+    expect(screen.getByText(/"I <3 this 'show' &lt;b&gt;"/)).toBeTruthy(); // &amp; last: never turned into markup
+    expect(document.querySelector("b")).toBeNull();
+  });
+
+  it("shows the refunds Razorpay reports that HyperChat has not recorded", async () => {
+    render(<Operations ctx={ctx} />);
+    fireEvent.click(screen.getByRole("button", { name: "Payments" }));
+    const missing = await screen.findByText("2 not recorded by HyperChat");
+    expect(missing.className).toContain("font-semibold");
+    expect(screen.getByText(/1 snapshot\(s\) behind · 5 consistent/)).toBeTruthy();
+  });
+
+  it("shows an alert's ids as text, without the delivery bookkeeping", async () => {
+    answers.alerts = () =>
+      ok({
+        alerts: [
+          {
+            id: "x2",
+            source: "payments",
+            severity: "warning",
+            code: "hold",
+            kind: "payment_on_hold",
+            context: {
+              streamer_id: "c1",
+              donation_id: "d1",
+              delivery_attempts: 2,
+              delivery_error: "timeout",
+            },
+            created_at: "2026-12-01T10:00:00Z",
+            notified_at: null,
+          },
+        ],
+      });
+    render(<Operations ctx={ctx} />);
+    fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
+    expect(await screen.findByText("streamer id: c1 · donation id: d1")).toBeTruthy();
+    expect(screen.queryByText(/delivery/)).toBeNull();
+  });
+
+  it("records a duplicate only as a duplicate with no refund id, leaving the list", async () => {
+    render(<Operations ctx={ctx} />);
+    fireEvent.click(screen.getByRole("button", { name: "Payments" }));
+    await screen.findByText(/Captured without a donation/);
+    const row = within(screen.getByText("pay_ABC123").closest("li")!);
+    fireEvent.change(row.getByLabelText("What happened"), { target: { value: "duplicate" } });
+    await act(async () => {
+      fireEvent.submit(row.getByRole("button", { name: "Record…" }).closest("form")!);
+    });
+    expect(
+      screen.getByText(
+        /Record the payment pay_ABC123 \(150.00 INR\) as a duplicate, with no refund id. It then leaves this list/,
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/needs no refund/)).toBeNull();
   });
 });
