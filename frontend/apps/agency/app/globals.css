@@ -1,3 +1,140 @@
 @import "tailwindcss";
 @import "@hyperchat/ui/preset.css";
 @source "../../../packages/ui/src";
+
+/* The account-page frame, as apps/web's (PR #323) until both are on main: then one shared copy in packages/ui. */
+
+/*
+ * Account pages (AuthCard in components/forms.tsx): the website's signup layout (hyperchat-frontend
+ * src/components/ui/login-form.css at 57a072f119). No fixed height: a long form or an error scrolls with the page.
+ */
+.hc-auth {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  min-height: calc(100svh - 4rem); /* at least the screen under the header; taller content simply grows */
+  padding: 72px 24px 80px;
+  background: #221f1c;
+}
+.hc-smoke {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.hc-auth-card {
+  width: 100%;
+  max-width: 490px;
+  padding: 40px;
+  border: 1px solid #d7cbb9;
+  border-radius: 0;
+  box-shadow: 0 24px 70px #0003;
+  background: var(--hc-color-background);
+  color: var(--hc-color-foreground);
+}
+.hc-eyebrow {
+  font-size: 10px;
+  line-height: 1.6;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--hc-color-accent);
+}
+.hc-auth-title {
+  margin-top: 24px;
+  font-family: var(--hc-font-display);
+  font-weight: 400;
+  font-size: clamp(30px, 4vw, 44px);
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+}
+.hc-auth-card a {
+  color: var(--hc-color-accent);
+  text-underline-offset: 5px;
+}
+/* Underlined fields with floating labels, on the card only (the dashboard keeps its boxed fields). */
+.hc-auth-card .hc-field {
+  position: relative;
+  padding-top: 12px;
+}
+.hc-auth-card .hc-field input {
+  height: auto;
+  padding: 12px 0;
+  border: 0;
+  border-bottom: 1px solid var(--hc-color-border);
+  border-radius: 0;
+  background: transparent;
+}
+.hc-auth-card .hc-field input:focus-visible {
+  outline: 2px solid var(--hc-color-ring);
+  outline-offset: 5px;
+  box-shadow: none;
+}
+.hc-auth-card .hc-field label {
+  position: absolute;
+  left: 0;
+  top: 24px;
+  pointer-events: none;
+  transform-origin: left;
+  transition:
+    transform 0.2s,
+    color 0.2s;
+  font-size: 14px;
+}
+/* Risen when focused, filled, or filled by the browser's autofill (which may not clear :placeholder-shown). */
+.hc-auth-card
+  .hc-field:has(input:focus, input:not(:placeholder-shown), input:autofill, input:-webkit-autofill)
+  label {
+  transform: translateY(-25px) scale(0.82);
+  color: var(--hc-color-accent);
+}
+.hc-submit .hc-arrow {
+  display: none;
+}
+.hc-auth-card .hc-submit {
+  justify-content: space-between;
+  border-radius: 0;
+  min-height: 49px;
+}
+.hc-auth-card .hc-submit .hc-arrow {
+  display: block;
+}
+@media (max-width: 500px) {
+  .hc-auth {
+    padding: 40px 16px 56px;
+  }
+  .hc-auth-card {
+    padding: 28px 22px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hc-auth-card .hc-field label {
+    transition: none;
+  }
+}
+
+/*
+ * The ivory card of the account pages (the website's signup card, login-form.css at 57a072f119): the same names on a
+ * light surface, so components inside follow. Contrast on ivory #f3ede2 (packages/ui tokens.test.ts in #323 checks every figure):
+ *   foreground charcoal 14.07:1; muted-foreground #5f564c 6.17:1 (5.44:1 on the muted surface);
+ *   accent #75451d 6.86:1 (the website's label colour: copper itself is 3.34:1, too light for text);
+ *   destructive #9b2c1c 6.50:1 (5.74:1 on muted), ivory text on it 6.50:1; primary = the website's dark button;
+ *   border stone 3.16:1 and ring copper 3.34:1, UI parts only.
+ */
+.hc-surface-ivory {
+  --hc-color-background: #f3ede2;
+  --hc-color-foreground: #221f1c;
+  --hc-color-muted: #e8dfd0;
+  --hc-color-muted-foreground: #5f564c;
+  --hc-color-border: #8c847b;
+  --hc-color-ring: #b8702f;
+  --hc-color-primary: #221f1c;
+  --hc-color-primary-foreground: #f3ede2;
+  --hc-color-accent: #75451d;
+  --hc-color-destructive: #9b2c1c;
+  --hc-color-destructive-foreground: #f3ede2;
+}

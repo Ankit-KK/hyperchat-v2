@@ -147,6 +147,10 @@ describe("agency portal", () => {
     render(<Portal />);
     await screen.findByRole("button", { name: "Sign in" });
     expect(screen.getByRole("button", { name: "Sign in" }).closest("form")!.method).toBe("post");
+    expect(
+      document.querySelector(".hc-auth-card.hc-surface-ivory canvas, .hc-auth > canvas.hc-smoke"),
+    ).toBeTruthy();
+    expect((await axe.run(document.body, { rules: { region: { enabled: false } } })).violations).toEqual([]);
     type("Email", "owner@bright.example");
     type("Password", "pw");
     answers.session = () => ok(who);

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { agency, type Principal } from "../lib/api";
 import { Invitations } from "./invitations";
 import { Invoices } from "./invoices";
-import { Field, Submit, message, refusal, text, useRead, type Outcome } from "./ui";
+import { AuthFrame, Field, Submit, message, refusal, text, useRead, type Outcome } from "./ui";
 
 type State =
   | { kind: "loading" }
@@ -105,9 +105,8 @@ function SignIn({ note, onSignedIn }: { note: Outcome; onSignedIn: () => void })
     else setOutcome(refusal(result));
   }
   return (
-    <Frame>
-      <form method="post" className="max-w-sm space-y-4" onSubmit={(e) => void submit(e)}>
-        <h2 className="text-lg font-semibold">Sign in to your agency</h2>
+    <AuthFrame title="Sign in to your agency">
+      <form method="post" className="space-y-6" onSubmit={(e) => void submit(e)}>
         <Field label="Email" name="email" type="email" autoComplete="email" required maxLength={254} />
         <Field
           label="Password"
@@ -121,9 +120,10 @@ function SignIn({ note, onSignedIn }: { note: Outcome; onSignedIn: () => void })
         <div aria-live="polite">{message(outcome)}</div>
       </form>
       <p className="text-sm text-muted-foreground">
-        The agency owner gets an account through the invitation HyperChat emails after approving the agency.
+        The agency owner gets an account through the owner invitation HyperChat emails to the agency&apos;s
+        contact address.
       </p>
-    </Frame>
+    </AuthFrame>
   );
 }
 
