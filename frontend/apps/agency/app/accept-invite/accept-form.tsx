@@ -4,7 +4,7 @@ import { Alert } from "@hyperchat/ui";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { agency } from "../../lib/api";
-import { Field, Submit, message, refusal, type Outcome } from "../ui";
+import { AuthFrame, Field, Submit, message, refusal, type Outcome } from "../ui";
 
 /**
  * Accept the agency owner invitation (POST /agency/auth/invites/accept): creates the owner account, a separate
@@ -30,10 +30,9 @@ export function AcceptInvite({ token }: { token?: string }) {
     else setOutcome(refusal(result));
   }
   return (
-    <main className="mx-auto max-w-md space-y-4 px-4 py-16">
-      <h1 className="text-2xl font-semibold">Create your agency account</h1>
+    <AuthFrame title="Create your agency account">
       {token ? (
-        <form method="post" className="space-y-4" onSubmit={(e) => void submit(e)}>
+        <form method="post" className="space-y-6" onSubmit={(e) => void submit(e)}>
           <p className="text-sm">
             This account is only for your agency&apos;s partner portal. It is separate from any HyperChat
             creator account.
@@ -60,6 +59,6 @@ export function AcceptInvite({ token }: { token?: string }) {
       ) : (
         <Alert tone="error">This link is incomplete. Open the link from your email again.</Alert>
       )}
-    </main>
+    </AuthFrame>
   );
 }
