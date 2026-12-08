@@ -113,6 +113,7 @@ export function Creators({ ctx }: { ctx: Ctx }) {
       {panel}
       <div aria-live="polite">{note && <Alert tone={note.tone}>{note.text}</Alert>}</div>
       <form
+        method="post"
         className="flex flex-wrap items-end gap-2"
         onSubmit={(e) => {
           e.preventDefault();
@@ -374,7 +375,7 @@ function TextAction({
     if (await onSend(text.trim())) setText("");
   }
   return (
-    <form onSubmit={(e) => void submit(e)} className="flex flex-wrap items-end gap-2">
+    <form method="post" onSubmit={(e) => void submit(e)} className="flex flex-wrap items-end gap-2">
       <div className="flex flex-col gap-1">
         <Label htmlFor={id}>{label}</Label>
         <Input id={id} value={text} maxLength={500} onChange={(e) => setText(e.target.value)} />
@@ -406,7 +407,11 @@ function TransferOwner({
     if (await onSend(body)) form.reset();
   }
   return (
-    <form onSubmit={(e) => void submit(e)} className="space-y-2 rounded-md border border-border p-3">
+    <form
+      method="post"
+      onSubmit={(e) => void submit(e)}
+      className="space-y-2 rounded-md border border-border p-3"
+    >
       <p className="text-sm font-medium">Move to another owner</p>
       <p className="text-xs text-muted-foreground">
         The API checks the current owner first, so a stale or wrong id changes nothing.
@@ -458,7 +463,7 @@ function NewCreator({
   return (
     <details className="rounded-md border border-border p-3">
       <summary className="cursor-pointer text-sm font-medium">New creator</summary>
-      <form onSubmit={(e) => void submit(e)} className="mt-3 space-y-2">
+      <form method="post" onSubmit={(e) => void submit(e)} className="mt-3 space-y-2">
         {[
           [ids.slug, "slug", "Page address (slug)", true],
           [ids.name, "name", "Creator name", true],
