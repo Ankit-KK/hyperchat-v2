@@ -264,6 +264,9 @@ class Settings(BaseSettings):
     # Owner decision D2 (migration 0077): the invoice PDF scanner (python -m app.agency.invoice_scan, its own unit and
     # role). Off by default: then, or without the store, every invoice document stays quarantined.
     invoice_scan_enabled: bool = False
+    # Partner G2 (migration 9004): the agency commission eligibility writer (python -m app.agency.eligibility, run by
+    # the ledger poster's unit). Off by default; the database also refuses while its 'eligibility' switch record is off.
+    agency_eligibility_enabled: bool = False
 
     # ── Razorpay (app.payments): one account, 'primary' (D6); test vs live is the environment's job.
     #    Checkout is "on hold" until its key id and key secret are set; webhooks are refused (401) until its
