@@ -109,9 +109,12 @@ export function OnboardingChecklist({ creator }: { creator: CreatorRef }) {
         Set up {creator.name}
       </h2>
       <p className="text-sm text-muted-foreground">
-        {open === 0
-          ? "Everything is in place."
-          : `${open} step${open === 1 ? "" : "s"} left before your page goes live.`}
+        {open > 0
+          ? `${open} step${open === 1 ? "" : "s"} left before your page goes live.`
+          : entry.ready_for_activation
+            ? "Everything is in place."
+            : // The activation rule can still refuse for reasons that are not rows (or an admin activates this page).
+              "Your steps are done. HyperChat still has to activate your page."}
       </p>
       <ul className="divide-y divide-border rounded-md border border-border">
         {entry.conditions.map((row) => (
@@ -190,10 +193,10 @@ export function KycCard() {
     setProblem(null);
     let leaving = false;
     try {
-      if (!kyc.pan_acknowledgement.current) {
-        const ack = await creatorApi.acknowledgePan();
-        if (!ack.ok) return setProblem(failure(ack));
-      }
+      // Always a fresh acknowledgement: `current` also counts one already bound to an earlier session, and a new
+      // session needs an unbound one (the API answers 409 pan_acknowledgement_required otherwise).
+      const ack = await creatorApi.acknowledgePan();
+      if (!ack.ok) return setProblem(failure(ack));
       const r = await creatorApi.startKyc();
       if (!r.ok) return setProblem(failure(r));
       if (!/^https:\/\//i.test(r.data.url)) {
@@ -230,15 +233,14 @@ export function KycCard() {
               id={box}
               type="checkbox"
               className="mt-1"
-              checked={agreed || kyc.pan_acknowledgement.current}
-              disabled={kyc.pan_acknowledgement.current}
+              checked={agreed}
               onChange={(e) => setAgreed(e.target.checked)}
             />
             {kyc.pan_acknowledgement.text}
           </label>
           <Button
             type="button"
-            disabled={pending || !(agreed || kyc.pan_acknowledgement.current)}
+            disabled={pending || !agreed}
             aria-busy={pending}
             onClick={() => void start()}
           >
