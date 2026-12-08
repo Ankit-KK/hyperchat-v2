@@ -6,8 +6,9 @@ import { browserApi } from "../../../lib/browser-api";
 import { Field, SubmitButton, failure, text, useSubmit } from "../../../components/forms";
 
 // The backend's own field rules (backend/app/public/signups.py SignupRequest); the API checks them again.
-const EMAIL = "[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}";
-const MOBILE = "[0-9+\\-\\s()]+";
+export const EMAIL = "[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}";
+// ( and ) are escaped: browsers compile `pattern` with the v flag, where a bare one in a class drops the check.
+export const MOBILE = "[0-9+\\-\\s\\(\\)]+";
 
 const optional = (form: FormData, name: string) => text(form, name).trim() || null;
 

@@ -14,7 +14,7 @@ vi.mock("../../../lib/browser-api", () => ({
     },
   },
 }));
-const { ApplyForm } = await import("./apply-form");
+const { ApplyForm, EMAIL, MOBILE } = await import("./apply-form");
 const { default: Page } = await import("./page");
 
 beforeEach(() => {
@@ -89,5 +89,13 @@ describe("creator application (/apply)", () => {
       "/terms-and-conditions",
     );
     expect(screen.getByRole("link", { name: "Privacy Policy" }).getAttribute("href")).toBe("/privacy-policy");
+  });
+
+  it("uses patterns a browser can compile (the v flag), matching what the backend accepts", () => {
+    const browser = (p: string) => new RegExp(`^(?:${p})$`, "v");
+    expect(browser(MOBILE).test("+91 (98765) 43210")).toBe(true);
+    expect(browser(MOBILE).test("98765x43210")).toBe(false);
+    expect(browser(EMAIL).test("a.b+c@example.co.in")).toBe(true);
+    expect(browser(EMAIL).test("a@b")).toBe(false);
   });
 });
