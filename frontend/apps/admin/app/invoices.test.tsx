@@ -128,7 +128,7 @@ describe("agency invoices", () => {
     await vi.waitFor(() => expect(names()).toContain("list"));
     await vi.waitFor(() => expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0));
     expect(screen.queryByText(/Showing the newest 500 invoices/)).toBeNull();
-  });
+  }, 20_000); // about 1,000 rows rendered in jsdom: near the 5 s default under a parallel run
 
   it("approves only as a claim, saying it is not a payment, through agency.invoice.decide on that invoice", async () => {
     render(<Invoices ctx={active} />);
