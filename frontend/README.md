@@ -368,6 +368,18 @@ screens yet beyond the signed-in shell; applications and invitations are the nex
 - The approval panel has a third mode, "confirm", for a change no route binds to a passkey that is still always asked
   first (suspend; session revocation in the users slice).
 
+### Accounts (phase 5d)
+
+- `/admin/users` (search by email or username, kind, state), `PATCH …/{id}` (`admin.user.change` on `user:{id}`,
+  with the account's resulting `{role, is_active, streamer_id}`), `PUT …/{id}/email` (`admin.user.email`, `{email}`
+  lower-cased) and `POST …/{id}/sessions/revoke` (no passkey route, always asked first).
+- Every change is asked first and says what stops working and for whom: any change signs the account out everywhere;
+  deactivating also stops sign-in and open reset links; an email change also ends reset and verification links,
+  removes Google sign-in links and leaves the new email unverified (no email is sent).
+- The API refuses changing your own kind, state or email, so those controls are not offered on your own account;
+  signing yourself out everywhere is allowed and says so. Administrators are added by invitation only, so that kind
+  is not offered.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`
