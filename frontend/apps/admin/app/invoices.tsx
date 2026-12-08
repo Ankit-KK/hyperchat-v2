@@ -344,6 +344,7 @@ function AgencyBalance({
       )}
       {agency.status !== "closed" && (
         <form
+          method="post"
           className="flex flex-wrap items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault();
