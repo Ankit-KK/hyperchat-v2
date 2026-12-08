@@ -18,7 +18,7 @@ const STATUS: Record<string, string> = {
  * POST /agency/invitations: an invitation bound to one creator's email. HyperChat sends no email; the link is answered
  * once and never stored, so it is shown once here and gone when hidden or when the page closes.
  */
-export function Invitations({ signedOut }: { signedOut: () => void }) {
+export function Invitations({ canInvite, signedOut }: { canInvite: boolean; signedOut: () => void }) {
   const list = useRead(agency.invitations, signedOut);
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(null);
@@ -55,24 +55,28 @@ export function Invitations({ signedOut }: { signedOut: () => void }) {
 
   return (
     <div className="space-y-6">
-      <form method="post" className="max-w-sm space-y-3" onSubmit={(e) => void invite(e)}>
-        <h2 className="text-lg font-semibold">Invite a creator</h2>
-        <Field
-          label="The creator's email"
-          name="email"
-          type="email"
-          autoComplete="off"
-          required
-          minLength={5}
-          maxLength={254}
-        />
-        <p className="text-sm text-muted-foreground">
-          HyperChat sends no email: you get a link to share with this creator yourself. It works for 14 days,
-          only for this address. Creator applications do not record invitations yet, so for now a creator who
-          applies through the link is not linked to your agency.
-        </p>
-        <Submit pending={pending}>Create the invitation link</Submit>
-      </form>
+      {canInvite ? (
+        <form method="post" className="max-w-sm space-y-3" onSubmit={(e) => void invite(e)}>
+          <h2 className="text-lg font-semibold">Invite a creator</h2>
+          <Field
+            label="The creator's email"
+            name="email"
+            type="email"
+            autoComplete="off"
+            required
+            minLength={5}
+            maxLength={254}
+          />
+          <p className="text-sm text-muted-foreground">
+            HyperChat sends no email: you get a link to share with this creator yourself. It works for 14
+            days, only for this address. Creator applications do not record invitations yet, so for now a
+            creator who applies through the link is not linked to your agency.
+          </p>
+          <Submit pending={pending}>Create the invitation link</Submit>
+        </form>
+      ) : (
+        <p className="text-sm">New invitations are not available while the agency is not active.</p>
+      )}
       {created && <OneTimeLink invitation={created} onDone={() => setCreated(null)} />}
       <div aria-live="polite">{message(outcome)}</div>
 
