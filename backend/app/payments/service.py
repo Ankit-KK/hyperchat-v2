@@ -22,6 +22,7 @@ from decimal import Decimal
 import psycopg
 
 from app.audio.moderation import is_allowed_donor_name, moderate_for_tts, split_word_blocked
+from app.auth.service import AuthError
 from app.audio.text import decode_html_entities
 from app.core.errors import ApiError
 from app.payments import rules, shadow
@@ -109,6 +110,17 @@ def moderation_hint(facts: dict, creators: frozenset[str]) -> dict:
         media_approval_required=facts["media_approval_required"])}
 
 
+# Migration 0092 (L-C): the Viewer Interaction Terms refusals, with a machine-readable code for the donor page.
+VIEWER_TERMS_SQLSTATES = {"HCL02": "viewer_terms_required", "HCL03": "viewer_terms_version_mismatch"}
+_VIEWER_TERMS_MESSAGES = {
+    "viewer_terms_required": "Please confirm the Viewer Interaction Terms to continue",
+    "viewer_terms_version_mismatch": "The Viewer Interaction Terms have changed. Please review them again",
+}
+
+
+def viewer_terms_refused(code: str) -> AuthError:
+    return AuthError(409, _VIEWER_TERMS_MESSAGES[code], code, code=code)
+
 class PaymentService:
     def __init__(self, *, public: PublicService, repo: PaymentRepository, accounts: PaymentAccounts,
                  client: RazorpayClient, health: AccountHealth, library: HypersoundLibrary,
@@ -172,11 +184,25 @@ class PaymentService:
         prompt = rules.sanitize(body.ai_prompt, limit=5000) if kind.startswith("ai_") else None
         self._refuse_offensive(creator, name, message or prompt)
         attachment = await self._attachment(creator, kind, body, amount_inr, name)
+        await self._viewer_terms(creator, body.viewer_terms)  # migration 0092 (L-C), before any provider call
         routing = {"country": country, "country_source": getattr(self.countries, "source", "unknown"),
-                   "ip_hash": ip_hash(self.ip_pepper, client_ip)}  # OD-S01-3 (a): the intent's routing record
+                   "ip_hash": ip_hash(self.ip_pepper, client_ip),  # OD-S01-3 (a): the intent's routing record
+                   "viewer_terms": body.viewer_terms}
         return await self._start_attempt(creator, body.gateway, {
             "donor_name": name, "amount": amount, "currency": currency, "amount_inr": amount_inr, "message": message,
             **self._attached(attachment), "exchange_rate_inr": rate, "exchange_rate_id": rates.id}, routing=routing)
+
+    async def _viewer_terms(self, creator: dict, confirmed) -> None:
+        """Migration 0092: a confirmation must name the current version and hash; none is needed only while the
+        operator switch is off. The intents trigger checks the same again at insert (the authority)."""
+        terms = await self.repo.viewer_terms()
+        if confirmed is None:
+            if terms["required"]:
+                security_event("payment_rejected", reason="viewer_terms_required",
+                               streamer_slug=creator["streamer_slug"])
+                raise viewer_terms_refused("viewer_terms_required")
+        elif (confirmed.version, confirmed.sha256) != (terms["viewer_version"], terms["viewer_sha256"]):
+            raise viewer_terms_refused("viewer_terms_version_mismatch")
 
     def _stripe_allowed(self, creator: dict, country: str | None) -> None:
         if "stripe" not in gateways(country):  # migration 0058: routing decides
@@ -253,6 +279,8 @@ class PaymentService:
             await self.repo.create_donation({**row, "status_token_hash": token_hash})
         except psycopg.Error as exc:
             diag = getattr(exc, "diag", None)
+            if exc.sqlstate in VIEWER_TERMS_SQLSTATES:  # 0092: the terms changed or the switch went on meanwhile
+                raise viewer_terms_refused(VIEWER_TERMS_SQLSTATES[exc.sqlstate]) from None
             if exc.sqlstate == OPEN_ATTEMPT_SQLSTATE or (
                     exc.sqlstate == "23505" and getattr(diag, "constraint_name", None) == OPEN_ATTEMPT_INDEX):
                 raise attempt_open() from None  # migration 0076: a concurrent attempt of the same intent won

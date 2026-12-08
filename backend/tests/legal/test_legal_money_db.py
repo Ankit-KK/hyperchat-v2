@@ -26,7 +26,10 @@ pytestmark = requires_db
 LEGAL_OBJECTS = ("legal_documents", "legal_acceptances", "legal_document_kinds", "legal_status", "legal_record",
                  "legal_activation_block")
 ALLOWED_READERS = {"legal_status", "legal_record", "legal_activation_block", "legal_documents_guard",
-                   "legal_document_publish", "streamers_legal_activation", "onboarding_activation_block"}
+                   "legal_document_publish", "streamers_legal_activation", "onboarding_activation_block",
+                   # L-C (0092): a NEW donation intent's Viewer Interaction Terms confirmation and its switch; no
+                   # donation, webhook, accounting, ledger or payout function reads a legal table
+                   "donation_intents_viewer_terms_guard", "legal_set_viewer_terms_required"}
 
 
 def factory(role: str = "hyperchat_app"):
