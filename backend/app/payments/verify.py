@@ -1968,7 +1968,7 @@ HEAD_DELTAS = {
                  "payment_reversal_monitor_failed": frozenset({"hyperchat_paymonitor"}),
                  "payout_blocks_in_force": frozenset()},  # owner only: the payout build calls it
         relations={"payment_payout_clearances": {"data": False}, "payment_reversal_monitor_runs": {"data": False},
-                   "payment_evidence_mismatch_resolutions": {"data": False}},
+                   "payment_evidence_mismatch_resolutions": {"data": True}},  # I17 (0085) reads it
         table_acls={"payment_payout_clearances": {"hyperchat_readonly": ("SELECT",)},
                     "payment_reversal_monitor_runs": {"hyperchat_readonly": ("SELECT",)},
                     "payment_evidence_mismatch_resolutions": {"hyperchat_readonly": ("SELECT",)}},
