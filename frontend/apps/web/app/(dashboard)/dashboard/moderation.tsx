@@ -11,6 +11,7 @@ import {
   type QueueItem,
   type QueueStatus,
 } from "./creator-api";
+import { plain } from "../../../lib/text";
 import { inr, kindOf, money, REVERSAL, STATUS, when } from "./interactions";
 import { connectLive, type LiveState } from "./live-updates";
 import { Moderators } from "./moderators";
@@ -188,7 +189,7 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
     <li className="space-y-2 px-4 py-3 text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="font-medium">
-          {item.donor_name}
+          {plain(item.donor_name)}
           {item.is_donor_banned && <span className="ml-2 text-xs text-muted-foreground">(banned)</span>}
         </span>
         <span>
@@ -209,13 +210,13 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
       </div>
       {item.message && (
         <p className="break-words">
-          {item.message}
+          {plain(item.message)}
           {!item.message_visible && (
             <span className="ml-2 text-xs text-muted-foreground">(hidden on stream)</span>
           )}
         </p>
       )}
-      {item.ai_prompt && <p className="break-words text-muted-foreground">Prompt: {item.ai_prompt}</p>}
+      {item.ai_prompt && <p className="break-words text-muted-foreground">Prompt: {plain(item.ai_prompt)}</p>}
       <MediaPreview creator={creator} item={item} />
       {item.voice_message_url && <Transcript creator={creator} item={item} />}
       {approved && (item.voice_message_url || item.tts_audio_url || item.hypersound_url || item.ai_kind) && (
@@ -261,8 +262,8 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
         <div className="space-y-2 rounded-md border border-border p-3">
           {/* The 0031 writer debits what this interaction added to the donor total, nothing more. */}
           <p>
-            Rejecting it also takes what it added off {item.donor_name}&apos;s total. You can approve it again
-            later.
+            Rejecting it also takes what it added off {plain(item.donor_name)}&apos;s total. You can approve
+            it again later.
           </p>
           <div className="flex gap-2">
             <Button
@@ -299,8 +300,8 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
             className="h-10 w-full rounded-md border border-border bg-background px-3"
           />
           <p className="text-xs text-muted-foreground">
-            {item.donor_name} will not be able to send interactions to you until you lift the ban. The ban
-            also rejects this interaction
+            {plain(item.donor_name)} will not be able to send interactions to you until you lift the ban. The
+            ban also rejects this interaction
             {approved ? ", which takes what it added off their total" : ""}.
           </p>
           <div className="flex gap-2">
@@ -311,7 +312,7 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
               disabled={busy}
               onClick={() => void act("ban_donor")}
             >
-              Ban {item.donor_name}
+              Ban {plain(item.donor_name)}
             </Button>
             <Button
               type="button"
@@ -394,7 +395,7 @@ function MediaPreview({ creator, item }: { creator: CreatorRef; item: QueueItem 
         // eslint-disable-next-line @next/next/no-img-element -- a signed, two-minute URL: next/image would cache it
         <img
           src={picture}
-          alt={`Sent by ${item.donor_name}`}
+          alt={`Sent by ${plain(item.donor_name)}`}
           className="max-h-64 rounded-md border border-border"
         />
       )}
@@ -552,7 +553,7 @@ function BanRow({ creator, ban, onLifted }: { creator: CreatorRef; ban: BannedDo
   return (
     <li className="space-y-1 px-4 py-3 text-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="font-medium">{ban.donor_name}</span>
+        <span className="font-medium">{plain(ban.donor_name)}</span>
         <span className="text-xs text-muted-foreground">
           {ban.is_active
             ? `Banned ${when(ban.created_at)}`
@@ -564,7 +565,7 @@ function BanRow({ creator, ban, onLifted }: { creator: CreatorRef; ban: BannedDo
         (confirming ? (
           <div className="flex gap-2">
             <Button type="button" size="sm" disabled={busy} onClick={() => void unban()}>
-              Lift the ban on {ban.donor_name}
+              Lift the ban on {plain(ban.donor_name)}
             </Button>
             <Button
               type="button"
