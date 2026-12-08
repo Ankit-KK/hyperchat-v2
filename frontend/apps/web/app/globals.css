@@ -137,3 +137,9 @@
     scroll-padding-bottom: 96px;
   }
 }
+/* The creator page uses the screen's width: its header and footer columns follow the scene's. */
+body:has(.hc-creator) header > div,
+body:has(.hc-creator) footer > div {
+  max-width: 1760px;
+  padding-inline: clamp(16px, 3vw, 56px);
+}

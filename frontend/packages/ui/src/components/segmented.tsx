@@ -1,7 +1,14 @@
 import type { ReactNode } from "react";
 import { cn } from "../cn";
 
-export type Segment<T extends string> = { value: T; label: ReactNode; icon?: ReactNode; disabled?: boolean };
+/** `short`: a shorter visible label below `sm` (phones); the full `label` stays the radio's accessible name. */
+export type Segment<T extends string> = {
+  value: T;
+  label: string;
+  short?: string;
+  icon?: ReactNode;
+  disabled?: boolean;
+};
 
 /**
  * A segmented switch (the website's `.segmented-control`, hyperchat-frontend src/styles.css at 57a072f119, redrawn in
@@ -35,6 +42,7 @@ export function Segmented<T extends string>({
             checked={value === o.value}
             disabled={o.disabled}
             onChange={() => onChange(o.value)}
+            aria-label={o.short ? o.label : undefined}
             className="peer sr-only"
           />
           <span
@@ -53,7 +61,14 @@ export function Segmented<T extends string>({
                 {o.icon}
               </span>
             )}
-            {o.label}
+            {o.short ? (
+              <>
+                <span className="sm:hidden">{o.short}</span>
+                <span className="hidden sm:inline">{o.label}</span>
+              </>
+            ) : (
+              o.label
+            )}
           </span>
         </label>
       ))}

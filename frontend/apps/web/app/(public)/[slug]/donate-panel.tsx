@@ -52,6 +52,16 @@ const KIND_ICONS: Record<Kind, React.ReactNode> = {
   ai_music: <Music size={16} />,
 };
 
+/** Phone tab labels (the full KIND_LABELS stay the accessible names). */
+const KIND_SHORT: Record<Kind, string> = {
+  text: "Text",
+  voice: "Voice",
+  media: "Picture",
+  hypersound: "Sound",
+  ai_sfx: "AI sound",
+  ai_music: "AI music",
+};
+
 /** The review's label for each kind's content. */
 const DETAIL_LABELS: Record<Kind, string> = {
   text: "Message",
@@ -255,14 +265,15 @@ function DonateForm({
   useEffect(() => {
     onDraft?.({
       name: typed.name.trim(),
-      amount: Number(amount) || 0,
+      // Before an amount is typed the preview shows the smallest one this kind allows (never "sent ₹0").
+      amount: Number(amount) || (prices ? minimumFor(prices, kind) : 0),
       currency,
       kind,
       message: typed.message.trim(),
       picture: pictureUrl,
       spoken,
     });
-  }, [onDraft, typed, amount, currency, kind, pictureUrl, spoken]);
+  }, [onDraft, typed, amount, currency, kind, pictureUrl, spoken, prices]);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -360,11 +371,16 @@ function DonateForm({
         // The website's segmented tabs (package 1a), real radio buttons underneath: keyboard and screen readers as before.
         <Segmented
           legend="What to send"
-          className="grid grid-cols-2 sm:grid-cols-3"
+          className="grid grid-cols-3"
           name="kind"
           value={kind}
           onChange={setKind}
-          options={kinds.map((k) => ({ value: k, label: KIND_LABELS[k], icon: KIND_ICONS[k] }))}
+          options={kinds.map((k) => ({
+            value: k,
+            label: KIND_LABELS[k],
+            short: KIND_SHORT[k],
+            icon: KIND_ICONS[k],
+          }))}
         />
       )}
       {prices && (
