@@ -63,13 +63,13 @@ frontend/
 
 Only `*.env.example` files are committed. Copy one to `.env.local` in the same app for a local run.
 
-| App        | Variable                   | Meaning                                                                                                                                                                                                                      |
-| ---------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| web, admin | `NEXT_PUBLIC_API_BASE_URL` | API base URL, inlined at build time. Default and every non-production value: `https://api.quicktestspace.site`                                                                                                               |
-| web        | `MARKETING_ORIGIN`         | the marketing website's deployment, an https origin, read at build time. Required when `VERCEL_ENV=production`; unset elsewhere: `http://localhost:5174`                                                                     |
-| web        | `HYPERCHAT_MEDIA_BASE_URL` | the media bucket's S3 address `https://<account>.r2.cloudflarestorage.com/<bucket>`. The share card (opengraph-image) fetches a profile picture only from under it; unset: no picture. Required when `VERCEL_ENV=production` |
-| web        | `WEB_HOST_MAP`             | optional `host=zone,...` (zones `public`, `auth`, `dashboard`, `overlay`); unset uses the built-in map below                                                                                                                 |
-| admin      | `ADMIN_HOSTS`              | optional comma-separated hosts the admin app answers on; unset uses the built-in list below                                                                                                                                  |
+| App        | Variable                   | Meaning                                                                                                                                                                                                                                                                                                                  |
+| ---------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| web, admin | `NEXT_PUBLIC_API_BASE_URL` | API base URL, inlined at build time. Default and every non-production value: `https://api.quicktestspace.site`                                                                                                                                                                                                           |
+| web        | `MARKETING_ORIGIN`         | the marketing website's deployment, an https origin, read at build time. Required when `VERCEL_ENV=production`; unset elsewhere: `http://localhost:5174`                                                                                                                                                                 |
+| web        | `HYPERCHAT_MEDIA_BASE_URL` | the media bucket's S3 address `https://<account>.r2.cloudflarestorage.com/<bucket>`. The share card (opengraph-image) fetches a profile picture only from under it, and the public CSP's `media-src` allows its origin for HyperSound previews; unset: no picture and no previews. Required when `VERCEL_ENV=production` |
+| web        | `WEB_HOST_MAP`             | optional `host=zone,...` (zones `public`, `auth`, `dashboard`, `overlay`); unset uses the built-in map below                                                                                                                                                                                                             |
+| admin      | `ADMIN_HOSTS`              | optional comma-separated hosts the admin app answers on; unset uses the built-in list below                                                                                                                                                                                                                              |
 
 ## Hosts
 
@@ -170,7 +170,7 @@ a client without JavaScript gets a blank 500 page.
 ### Sending a message (donor checkout)
 
 `[slug]/donate-panel.tsx` is the donor flow on the creator page; the visible copy says "message", never "donate".
-It covers text messages paid with Razorpay or Stripe. Voice, media, HyperSound and AI messages come in a later PR.
+It covers text messages, voice messages, pictures, HyperSounds and AI sounds (effects and music), paid with Razorpay or Stripe.
 
 - Every donor call goes through `[slug]/donor-api.ts` without credentials. The API checks the `Origin` of
   checkout, attempts and confirm, so the public host's origin must be in the API's donor origin list.
@@ -184,6 +184,11 @@ It covers text messages paid with Razorpay or Stripe. Voice, media, HyperSound a
   three minutes, then says the check continues on the server.
 - Stripe returns to `/{slug}?order_id=…&payment=stripe|cancelled`. With the stored token the page resumes the
   status; without it (another tab or browser) it shows a neutral "being processed" note.
+- "What to send" lists only what the creator has switched on (`hypersound_enabled`, `ai_sfx_enabled`, `ai_music_enabled`); the minimum shown is that kind's. One attachment per message, and only a text one carries a message, as the API requires.
+- HyperSounds come from the platform library (`GET /public/hypersounds`). With the creator's board on, only the library sounds the board shows, in its order and names (the API's `sellable` rule). A creator's own board audio is never offered. A preview asks `POST /streamers/{slug}/sounds/play` for a one-minute signed URL on click, and only then; the public CSP's `media-src` allows the media bucket's origin, taken from `HYPERCHAT_MEDIA_BASE_URL` at runtime (unset: no previews).
+- An AI sound takes a prompt of up to 500 characters; the API makes it after payment.
+- Voice messages are recorded in the browser as WebM/Opus (`MediaRecorder`; the only type the API takes), stopped at the amount's voice tier (the highest tier reached, else the lowest, as `rules.voice_max_seconds`), one recording at a time. The donor hears it back before sending (a local `blob:` URL, so the public CSP's `media-src` also allows `blob:`). A browser that cannot record WebM (Safari) is told so before recording; a recorder that refuses WebM or produces another type is caught too, so no upload fails on it. Pictures: JPG, PNG, WebP or GIF, up to the creator's limit capped at 10 MB, checked here and again by the API, with a local preview.
+- A file leaves the browser only when the form is sent: a fresh single-use grant (`POST .../upload-grant`), then the file as the raw body with its own Content-Type and the grant in `x-upload-grant` (never in a URL), then the checkout with the returned URL. A refused checkout sent again reuses that URL instead of uploading again. Uploads go to the API, so `connect-src` is unchanged.
 - The public host's CSP adds Razorpay Checkout: `frame-src https://api.razorpay.com https://checkout.razorpay.com`
   and `connect-src https://api.razorpay.com https://lumberjack.razorpay.com`. `checkout.js` loads under
   `'strict-dynamic'`. Razorpay publishes no host list. Checked 2026-12-06 under `next start`: Checkout loaded and
@@ -192,6 +197,249 @@ It covers text messages paid with Razorpay or Stripe. Voice, media, HyperSound a
   `[slug]/razorpay-checkout.css`, so one `style-src-elem` report per opened Checkout is expected. Razorpay serves
   several builds, so no hash would hold. A **real test payment on DEV is still to be checked** (the methods inside
   the frame, and `lumberjack`); watch the console for other reports.
+
+### Creator dashboard: onboarding (phase 3a)
+
+After the session check, `dashboard.` lists the creators the account can open (`GET /me/streamers`; a switcher only
+when there are several) and shows, per creator:
+
+- The setup checklist (`GET /me/onboarding`), read only, until the creator is active. Nothing here activates anything.
+- Creator Terms and Privacy (W-3): links to the website's pages by the public host's full address (the dashboard layout passes `publicOriginFor`'s answer down); none on an unmapped host. V2 shows no policy text of its own. Recording acceptance (Creator Terms, Privacy and Refunds, each separately) is package L-B and waits for the legal-acceptance API: nothing here writes to today's `/me/terms`.
+- Identity verification (owner only): the API's own PAN notice text, recorded (`POST /me/kyc/pan-acknowledgement`)
+  before `POST /me/kyc/session` answers with Didit's https address. Didit returns to `dashboard./kyc/return`, which only
+  reads `GET /me/kyc`.
+
+### Creator dashboard: interactions and images (phase 3b)
+
+The dashboard has three sections: Setup (3a), Interactions and Images. Each is keyed by creator, so a switch never
+shows the last creator's data.
+
+- Interactions: the totals (`GET .../donations/stats`: today, this month and all time, net of refunds, in INR, with
+  the amount refunded or lost to disputes), the history (approved interactions only) 20 at a time with the API's cursor (`GET .../donations`; each interaction's kind,
+  the moderation status, "hidden on stream", refunds and disputes, AI prompts), and a CSV export of whole India-time
+  days (`GET .../donations/export.csv?from=&to=`, fetched with the session and saved as a file; the API's refusal,
+  such as more than 366 days or 10,000 rows, is shown). Replaying media and moderating are phase 3d.
+- Images: the profile picture and background as `GET /streamers/{id}/images` has them, replaced by a raw-body upload
+  (`PUT .../images/profile|background`, JPG/PNG/WebP, 5 and 10 MB, one at a time). The API checks, crops (16:9 around
+  the centre for the background, at least 1920 x 1080) and resizes; its refusal is shown. No crop rectangle yet.
+
+### Creator dashboard: settings (phase 3c)
+
+The Settings section edits `GET/PATCH .../settings` in groups (what viewers can send, minimum amounts, moderation,
+overlay, goal, accent colour) and the display name (`PUT .../name`, its own write; the API reports the changes left).
+
+- The form keeps only what the creator edits. Save sends the fields whose value differs from what the API last
+  answered, never the rest, so an older value the current rules would refuse (a minimum below today's floor for new
+  values) is never sent again and never blocks saving another field. No floor is copied here: the API decides, and its
+  refusal is shown as it words it, with the edits kept.
+- Emptying a stored value other than the voice ID is shown as a problem at once (the API cannot clear it); the form
+  is `noValidate`, so a browser rule never blocks a save over an untouched old value.
+- Tiers (PAY-14): message length by amount (`message_char_tiers`) and voice message length by amount
+  (`voice_tiers`), each its own save that sends only that list, whole. Up to 5 tiers of whole rupees 0-10,000, 50-500
+  characters or 5-30 seconds, each tier higher in both than the one before (`dashboard/validation.py`, repeated here
+  as UX only). The text says what checkout does (`payments/rules.py`): with no message tiers, or below the lowest
+  one, a message can be up to the standard 500 characters (`MESSAGE_MAX`, to which every message is cut); no voice
+  tiers means HyperChat's standard lengths apply, and an amount below the lowest voice tier gets the lowest tier's
+  length. Stored entries in an older form are named, not shown, and replaced by the next save (Save is enabled for
+  that even with no edit).
+
+### Creator dashboard: moderation (phase 3d-1)
+
+The Moderation section shows the API's queue (`GET .../moderation/queue?status=`, the authority), the banned donors and
+the moderators.
+
+- Actions go to `POST .../donations/{id}/moderation`, then the queue is read again (a row moves or changes as the API now
+  has it). A decision can be corrected both ways: rejecting an approved interaction asks first and says it takes what it
+  added off the donor's total (the 0031 writer); a ban asks first and says it also rejects the interaction. A voice
+  message, sound or picture can be heard or seen first: `POST .../donations/{id}/media` gives two-minute signed URLs,
+  asked on each click and never kept; the dashboard host's CSP allows `media-src` from the media bucket only.
+- Live updates: `live-updates.ts` is a minimal Pusher client (protocol 7) for this session's own dashboard channel
+  (`GET .../realtime`, authorized through `POST /realtime/pusher/auth` with the session and CSRF). Its two events
+  (`new-donation`, `donation-updated`) and each new subscription only trigger a reload. It retries (5 s up to once a
+  minute) whatever failed, the config read included. The queue also refreshes every minute in every case, and a Refresh
+  button is always there. The dashboard host's CSP adds `connect-src wss://*.pusher.com` (the cluster comes from the
+  API at runtime). A list shows only its own filter's rows and ignores an answer that arrives after a reload.
+- Moderators (Telegram or Discord identities): the role decides for owner (all permissions) and viewer (view only),
+  so the boxes show only for a moderator; making someone an owner asks first. One change per request, removal after a
+  confirmation (shown from the API's answer), and an add form that needs a name and at least one ID.
+- On a voice message, "Transcript" reads `GET .../donations/{id}/transcription` and offers "Transcribe" (one
+  `POST`) when there is none yet. An approved interaction with audio has "Replay on stream"
+  (`POST .../donations/{id}/replay`; a 409 is shown as not replayable).
+
+### Creator dashboard: OBS links (phase 3d-2a)
+
+The OBS section lists the creator's links (`GET .../obs-tokens`): state, when made, last use and use count, never the
+link. The links are secrets (anyone with one plays the creator's alerts):
+
+- A link exists only in the create call's answer (`POST .../obs-tokens`). It is kept in that view's memory while it is
+  open, hidden until "Show links", copyable without being shown, and never put in a page URL, browser storage or a log.
+  "Done" forgets it. A failed create reads the list again; without a clear refusal (no answer, a 5xx) it says a new
+  link may have been made and the old one may stop, and is never retried by itself.
+- Making a new link while one is in use asks first: the old one stops 60 seconds later (`GRACE_SECONDS`,
+  backend/app/obs/tokens.py). Revoking asks first and stops the link at once.
+
+### Creator dashboard: Custom Soundboard (phase 3d-2b)
+
+The Soundboard section reads `GET .../soundboard/terms` first and shows that state as text only: not available yet
+(not enabled, or the terms not accepted) or switched off by HyperChat (revoked). There is no accept control and no
+accept call in the client (owner decision: acceptance is not built here). Only when the terms say `usable` is the board
+read; a `403 soundboard_disabled` or `soundboard_terms_required` from any soundboard call switches the whole section to
+that text.
+
+- The board (`GET .../soundboard`): visible sounds in order, then hidden ones, each with its picture (a signed URL the
+  board answers), length and source. Play asks `POST .../soundboard/play` for a two-minute URL on each click; the
+  stored `audio_url` is only an identifier. Neither URL is stored.
+- Changes are one `PATCH .../soundboard` each (hide, show at the first free place, rename, move), then the board is
+  read again. A move exchanges places with the nearest movable sound in one `reorder`; locked sounds keep their place
+  and have only Play. Restore defaults asks first (`POST .../restore-defaults`).
+- Custom sounds (phase 3d-2c): add a sound (it starts hidden), swap a new sound into a swappable place, give a sound
+  a new sound file or picture, and delete the creator's own sounds. Each file is checked here against
+  `soundboard/rules.py` (MP3 up to 1.5 MB and 7 s; GIF, PNG, JPEG or WebP up to 3 MB), then `POST .../uploads` gives a
+  five-minute PUT URL for a key of the API's making, the file goes straight to the bucket with exactly the signed
+  headers and no cookies, and the create, swap or replace call confirms the key (the API checks the bytes). The PUT URL
+  is never stored or logged, and a failed upload is never retried by itself. Replacing, swapping and deleting say
+  what they do before the button that does it. The swap budget and each place's cooldown are shown as the board
+  answers them. The dashboard host's CSP adds the media bucket's origin to `connect-src` for the PUT (it is signed
+  against the same R2 endpoint as the signed media URLs); no other host gains it.
+
+## Admin app (apps/admin): first slice (phase 5)
+
+The admin host's sign-in, sign-out, session, passkeys and the step-up wrapper (`docs/admin-stepup.md`). No admin
+screens yet beyond the signed-in shell; applications and invitations are the next slice.
+
+- **Fail closed.** Administration content shows only with a live session (`GET /auth/session`), the `admin` role,
+  a readable `GET /auth/mfa/status` and no `mfa_required`. Any other state shows sign-in, "not an administrator",
+  or "stays closed". The API checks every request again.
+- **Passkeys.** "Add a passkey" (`mfa.register`, stored pending until the operator approves its fingerprint) and
+  "Verify with your passkey" (`session.aal2`, this session's assurance). WebAuthn's JSON form is converted by hand
+  (`lib/webauthn.ts`), so no `parse*FromJSON` support is needed.
+- **Before any ceremony** the browser rebuilds the challenge from the canonical action the API sends
+  (`lib/canonical.ts`, byte for byte as `backend/app/stepup/canonical.py`; tested against
+  `backend/tests/stepup/canonical_vectors.json`) and refuses to sign unless it is exactly the action asked for, for
+  this administrator, this site, unexpired, in canonical form, with the challenge as its hash.
+- **Step-up wrapper** (`lib/stepup.ts` `withStepUp`): on `403 step_up_required` it shows the API's exact
+  `{action, target, params}` for approval, runs a ceremony for exactly that, checks the grant binds the same action,
+  target and parameter hash, and sends the request once more with `X-Step-Up-Grant`. Never a second retry. The grant
+  lives in a local variable only: never stored, logged, shown or reused for another request.
+- The shared client keeps a step-up error's `reason` and `step_up` (backend `app/stepup/grants.py`), which use
+  `reason` instead of `code`.
+- **Config before DEV:** the admin host must be in the API's `HYPERCHAT_ADMIN_ORIGINS`, and the verifier's
+  `HYPERCHAT_WEBAUTHN_ORIGINS` must name it (`docs/admin-stepup.md` "Admin host"): owner steps.
+
+### Applications and invitations (phase 5b)
+
+- **Applications** (`/admin/applications[/{id}]`): the review queue by status, then one application with its history
+  and invitation. Approve (`application.approve`, passkey), reject (a reason), reopen (`application.reopen`, passkey),
+  internal notes, and the account invitation (`application.invite`; sending again asks first, because the earlier
+  link stops working).
+- **Invitations** (`/admin/invites`, `POST /auth/invites`): open or all, revoke (asked first), and a new invitation.
+  An administrator invitation, or one linked to a creator, is approved with a passkey (`admin.invite`).
+- **Step-up:** each call names the action it expects, and the target when it knows it (`withStepUp`'s `expect`). If
+  the API names another, nothing is approved or sent. The approval step says in plain words what will happen and to
+  whom (`approval.tsx` `describe`), beside the exact values the passkey signs.
+- **While enforcement is not `active`** the API never asks for a passkey, so approving or reopening an application and
+  inviting an administrator or a creator-linked account show the same plain-words confirmation, with the values about
+  to be sent and "no passkey is used yet", and only a confirmation sends them. Once it is `active`, the single
+  passkey approval shows the API's own values. The account invitation never needs one (Q3) and names its email.
+- **Failed reads** say "Could not be loaded. Try again." with a retry button; only a change can "have gone through".
+- **Outcomes** (`lib/admin.ts` `outcomeOf`): `mfa_required` sends the administrator back to the passkey step, and a
+  lost session to sign-in. No change is shown as done before it is read back: every change re-reads the application
+  and the list. With no clear answer (no answer, a timeout, a server error) the screen reads again and says the change
+  may have gone through; it is never sent again by itself.
+- **Applicant data** stays in the page: the open application is component state, never a URL, a log or browser
+  storage. An invitation link (`accept_url`, only where `HYPERCHAT_AUTH_RETURN_INVITE_LINKS` is on, never in
+  production) is shown once, hidden until asked for, as the OBS links are.
+- The shared client gains a `query` option (URL-encoded), as the dashboard stack's client has it.
+
+### Creators and onboarding (phase 5c)
+
+- **Creators** (`/admin/creators` GET and POST, `…/owner`, `…/owner/transfer`, `…/activate|suspend|reactivate`,
+  `PUT …/soundboard`): search by name or address and status. New creator (`creator.create` on `creator:new`; it
+  starts pending, with no owner, on the "primary" account). Per creator: activate (`creator.activate`), suspend
+  (never a passkey route, but always asked first, with a required reason), reactivate (`creator.reactivate`),
+  owner (`creator.owner.assign`, or `creator.owner.transfer` with the current owner's id, which the API checks
+  first) and the Custom Soundboard (`creator.soundboard`).
+- Every change says in plain words what stops or starts and for whom (the public page, new donations, the old
+  owner's sessions and dashboard, OBS links), beside the exact values, then is sent once and the list read again. The
+  answer's `donation_block` is shown in words ("cannot take new donations yet: …").
+- **Onboarding** (`/admin/onboarding`, `/admin/onboarding/auto-activation`): read only. Each creator's open steps, and
+  the automatic activation switch with what ON means ("creators go live without a person activating them"). The API
+  offers no way to change it (only the operator, in the database), so nothing here does; no default is touched.
+- The approval panel has a third mode, "confirm", for a change no route binds to a passkey that is still always asked
+  first (suspend; session revocation in the users slice).
+
+### Accounts (phase 5d)
+
+- `/admin/users` (search by email or username, kind, state), `PATCH …/{id}` (`admin.user.change` on `user:{id}`,
+  with the account's resulting `{role, is_active, streamer_id}`), `PUT …/{id}/email` (`admin.user.email`, `{email}`
+  lower-cased) and `POST …/{id}/sessions/revoke` (no passkey route, always asked first).
+- Every change is asked first and says what stops working and for whom: any change signs the account out everywhere;
+  deactivating also stops sign-in and open reset links; an email change also ends reset and verification links,
+  removes Google sign-in links and leaves the new email unverified (no email is sent).
+- The API refuses changing your own kind, state or email, so those controls are not offered on your own account;
+  signing yourself out everywhere is allowed and says so. Administrators are added by invitation only, so that kind
+  is not offered.
+
+### KYC (phase 5e)
+
+- **Enforcement** (`/admin/kyc/enforcement`, `…/events`, `…/preview`): the state, the restore witness, open grace and
+  restrictions, the preview (who would lose new donations when enforcement is active) and recent events. No API route
+  changes enforcement, grants grace or lifts a restriction (operator only), so nothing here does.
+- **A creator's KYC** (`/admin/creators/{id}/kyc`): what blocks donations now and when active, the owner's
+  verification, grace and restrictions. Adding a restriction (`…/kyc/restrictions`) and ending grace
+  (`…/kyc/grace/revoke`) are not passkey routes but are always asked first, saying what stops and for whom. A
+  restriction is never sent twice: the API adds a new one on every call and only the operator can lift it, so an
+  unclear answer (e.g. "saved but the restore witness could not be written") is re-read, never retried.
+- **An account's verification** (`/admin/users/{id}/kyc`): state, PAN status, payout hold, attempt count. "Ask the
+  provider again" (`…/kyc/refresh`) is always asked first and says it never approves anyone. Releasing a payout hold
+  is `kyc.payout_hold.clear` (passkey once enforcement is active).
+- Only statuses and labels are shown: the API returns no document number, PAN, name or provider payload, provider
+  session ids are not displayed, and nothing goes into a URL, a log or browser storage.
+
+### Operations and payments (phase 5f)
+
+- Read only: paid donations (`/admin/donations`, by creator, cursor paging), jobs (`/admin/jobs`), alerts
+  (`/admin/alerts`), payment integrity (`/admin/payments/integrity`) and the payment account's health
+  (`/admin/payments/health`, asked only on request: it may call Razorpay). Donor names and messages appear on screen
+  only; a stored media address is private and never loaded.
+- The one change: recording how a captured payment without a donation was settled
+  (`POST /admin/payments/captured-without-donation/{id}/resolve`: refunded by hand with its `rfnd_` id, never
+  charged, or a duplicate). Always asked first, saying it only records and never refunds anything (the refund is
+  made by hand in the Razorpay dashboard). Stripe `pi_` payments cannot be recorded there.
+- Confirming a queued refund (`POST /admin/payments/refund-queue/{id}/confirm`) is not offered: no route lists the
+  refund queue (B5), so there is nothing to pick it from.
+
+### Partners and agencies (phase 5g)
+
+Against main's routes only. Nothing on these screens pays an agency or moves money; each action's words say what
+it does and does not do, checked against its route and database function (migrations 0062-0074).
+
+- **Agency applications** (`/admin/agency-applications[/{id}]`): approve (`agency.application.approve`: an active
+  agency, with no account, rate or invoice right and no email) and reject (asked first; no email; they may apply
+  again).
+- **Agencies** (`/admin/agencies[/{id}]`): the owner invitation (`agency.owner.invite`: an email to the contact
+  address; an earlier open one stops working) and closing (`agency.close`: final; its partnerships end, invitations are
+  withdrawn, its portal sessions end; no money moves, submitted invoices stay reviewable, nothing earned is cancelled).
+- **Partnerships** (`/admin/agency-affiliations[/{id}]`): clear (`agency.affiliation.clear`) or refuse (asked
+  first), end (`agency.affiliation.terminate`), and commission rates (`agency.commission.set`: prospective only;
+  nothing earlier changes and nothing is paid). The rate list shows rate, previous rate, start and reason only:
+  `above_domestic_break_even`, and the fee, cost, break-even and margin fields that PR #316 (0081) brings instead,
+  are not used. With no ceiling set the API refuses every new rate today, and the screen says so.
+- **Partner API keys** (`/admin/partner-keys`): a new key (`partner_key.create`) is shown once, hidden until asked
+  for; revoking one is asked first.
+
+### Agency invoices (phase 5h)
+
+- `/admin/agency-invoices` by state, with the agency's name, amount, date, legal name, tax id, billing address and
+  the document's scan. Decisions (`agency.invoice.decide`, `{action}`): start the review (only once the document's
+  scan passed), approve (a reviewed claim, never a payment: there is no paid state and no payout), reject and
+  invalidate (a reason is required; the reserved amount goes back to the agency's balance). No money moves.
+- The document is an untrusted PDF from the agency: `GET …/{id}/document` answers a 60-second signed address of an
+  attachment, so it downloads and is never shown in this page; a PDF with links carries a warning.
+- `/admin/agency-invoices/negative-balances` is shown as a warning; `/admin/agencies/{id}/invoice-balance` shows the
+  balance and the threshold history (there is no `GET …/invoice-thresholds` on main). A new threshold
+  (`agency.invoice_threshold.set`, entered in the currency's own decimals, sent in minor units) only controls when
+  the agency may submit an invoice.
 
 ## Sharing the apex with the marketing website
 
@@ -257,6 +505,20 @@ declares response models.
 
 ## Changing the look
 
+### The website's frame (shared shell)
+
+V2's pages carry the official website's frame so a visitor moves between hyperchat.space and V2 without noticing
+(owner decision 2026-12-08). `components/site-shell.tsx` holds the website's logo (its lettering, in its header colours
+for charcoal), main menu and footer links, taken from `hyperchat-frontend` (`Navigation.tsx`,
+`pushpin-tear-footer.tsx`, `hyperchat-intro.svg`); its animations, mascot and footer characters are not copied.
+
+- Public host: logo, menu and footer as plain paths (the proxy forwards them to the website), plus the API's contact
+  block. A test keeps every target on the forwarding list (`lib/marketing.ts`).
+- `auth.` and `dashboard.`: the logo only, linking to the public host's full address (`publicOriginFor`: the same name
+  without `auth.`/`dashboard.`, only if the host map calls it public). On an unmapped host the logo links nowhere.
+- Overlay: nothing (OBS browser sources show only the overlay).
+- When the website's menu or footer changes, update `site-shell.tsx` by hand; nothing syncs it.
+
 `packages/ui/src/tokens.css` holds the website's palette (ivory, charcoal, copper, stone, sand; owner decision R4)
 with each contrast ratio, which `tokens.test.ts` recomputes. Copper on charcoal is 4.21:1, so copper is for large
 text, buttons and the focus ring, not body text. The file also holds the type scale, spacing and radius variables. `packages/ui/src/preset.css` maps those variables onto
@@ -281,7 +543,7 @@ licensed replacement is a change to the `src` line in `font-config.css`.
 | 4 Creator pages           | discovery, a sitemap with creator pages, legacy OBS URL redirects (the `/{slug}` page, metadata and Open Graph image exist)                 |
 | 5 Onboarding              | invite acceptance, onboarding checklist, KYC, profile and background uploads with crop                                                      |
 | 6 Dashboard               | donations, moderation, settings and pricing, soundboard, OBS tokens, live updates                                                           |
-| 7 Donations and OBS       | voice, media, HyperSound and AI messages, alerts and goal overlays (text messages with Razorpay and Stripe exist)                           |
+| 7 Donations and OBS       | alerts and goal overlays (every donor message kind, with Razorpay and Stripe, exists)                                                       |
 | 8 Administration          | the admin app's sign-in, passkey step-up and every admin screen                                                                             |
 | 9 Testing and security    | Playwright in CI against DEV, axe, Lighthouse budgets, CSP tightening                                                                       |
 | 10 Production preparation | the production rollout proposal for owner approval                                                                                          |
@@ -314,3 +576,15 @@ each project for the points marked "check".
    lists, so `*.vercel.app` URLs are never indexed even without protection.
 7. Before the dev hosts work end to end, the API must allow their origins. That is the post-soak backend change in
    review §6 G1-G2.
+8. Custom Soundboard uploads (phase 3d-2c) PUT the file from the browser straight to the media bucket, so the bucket
+   needs a CORS rule before they work. Nothing here changes a bucket; this is a later DEV step that needs the
+   owner's approval. The rule, on the media bucket only (not the backup bucket):
+   - AllowedOrigins: exactly the dashboard host, `https://dashboard.quicktestspace.site` on DEV
+     (`https://dashboard.hyperchat.space` only at the production cutover, on the production bucket). No wildcard,
+     and not the public, auth, overlay or admin hosts.
+   - AllowedMethods: `PUT` only. Playback needs no CORS rule: it uses a signed GET URL in a plain `<audio>` element.
+   - AllowedHeaders: `content-type` only, the one header the API signs besides the host and the length
+     (`soundboard/service.py` `required_headers`; the browser sets `Content-Length` itself).
+   - ExposeHeaders: none. MaxAgeSeconds: 3600 is enough.
+     Check it from the dashboard with one real upload on DEV after the rule is in place; a refused preflight shows as
+     "The file did not reach storage."

@@ -23,9 +23,29 @@ type Body<O> = O extends { requestBody?: { content: { "application/json": infer 
  */
 export type ApiError =
   | { kind: "unauthorized"; status: 401; error: string; code: string | null }
-  | { kind: "http"; status: number; error: string; code: string | null }
+  | {
+      kind: "http";
+      status: number;
+      error: string;
+      code: string | null;
+      /** Step-up errors (backend app/stepup/grants.py) name their reason, not a code: mfa_required, step_up_required... */
+      reason?: string;
+      /** With step_up_required: exactly the action, target and params to approve (never guessed by the client). */
+      step_up?: StepUpAction;
+    }
   | { kind: "timeout"; error: string }
   | { kind: "network"; error: string };
+
+/** The action a passkey approves (backend app/stepup/canonical.py): checked again before any ceremony. */
+export type StepUpAction = { action: string; target: string; params: Record<string, unknown> };
+const isStepUp = (v: unknown): v is StepUpAction =>
+  !!v &&
+  typeof v === "object" &&
+  typeof (v as StepUpAction).action === "string" &&
+  typeof (v as StepUpAction).target === "string" &&
+  !!(v as StepUpAction).params &&
+  typeof (v as StepUpAction).params === "object" &&
+  !Array.isArray((v as StepUpAction).params);
 
 export type ApiResult<T> = { ok: true; status: number; data: T } | { ok: false; error: ApiError };
 
@@ -51,6 +71,10 @@ export type RequestOptions = {
   signal?: AbortSignal;
   init?: RequestInit;
   credentials?: RequestCredentials;
+  /** A raw request body with its own Content-Type (donor uploads), sent instead of a JSON body. */
+  raw?: { body: Blob; type: string };
+  /** This request's timeout, for a large upload; the client's default otherwise. */
+  timeoutMs?: number;
 };
 
 const WRITES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -77,10 +101,12 @@ export function createApiClient({
     const headers = new Headers(init?.headers);
     new Headers(opts.init?.headers).forEach((value, key) => headers.set(key, value));
     headers.set("accept", "application/json");
-    if (body !== undefined) headers.set("content-type", "application/json");
+    if (opts.raw) headers.set("content-type", opts.raw.type);
+    else if (body !== undefined) headers.set("content-type", "application/json");
     if (WRITES.has(method) && csrfToken) headers.set("x-csrf-token", csrfToken);
 
-    const timeout = AbortSignal.timeout(timeoutMs);
+    const ms = opts.timeoutMs ?? timeoutMs;
+    const timeout = AbortSignal.timeout(ms);
     const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
     let response: Response;
     try {
@@ -89,18 +115,18 @@ export function createApiClient({
         ...opts.init,
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: opts.raw ? opts.raw.body : body === undefined ? undefined : JSON.stringify(body),
         credentials: opts.credentials ?? "include",
         signal,
       });
     } catch (cause) {
-      if (timeout.aborted) return fail({ kind: "timeout", error: `No answer within ${timeoutMs} ms` });
+      if (timeout.aborted) return fail({ kind: "timeout", error: `No answer within ${ms} ms` });
       if (opts.signal?.aborted) throw cause; // the caller cancelled: not an API outcome
       return fail({ kind: "network", error: "The API could not be reached" });
     }
 
     const parsed: unknown = await response.json().catch(() => undefined);
-    if (timeout.aborted) return fail({ kind: "timeout", error: `No answer within ${timeoutMs} ms` });
+    if (timeout.aborted) return fail({ kind: "timeout", error: `No answer within ${ms} ms` });
     if (response.ok) {
       if (parsed === undefined && response.status !== 204) {
         // A success page that is not JSON (a proxy page, a cut-off body, a CSV route): never hand back no data.
@@ -118,7 +144,14 @@ export function createApiClient({
       typeof fields.error === "string" ? fields.error : `Request failed (HTTP ${response.status})`;
     const code = typeof fields.code === "string" ? fields.code : null;
     if (response.status === 401) return fail({ kind: "unauthorized", status: 401, error, code });
-    return fail({ kind: "http", status: response.status, error, code });
+    return fail({
+      kind: "http",
+      status: response.status,
+      error,
+      code,
+      ...(typeof fields.reason === "string" ? { reason: fields.reason } : {}),
+      ...(isStepUp(fields.step_up) ? { step_up: fields.step_up } : {}),
+    });
   }
 
   function fail(error: ApiError) {

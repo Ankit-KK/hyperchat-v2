@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { proxy } from "../proxy";
-import { securityHeaders } from "./headers";
+import { mediaOriginOf, securityHeaders } from "./headers";
 import {
   DEFAULT_HOST_MAP,
   normalizeHost,
@@ -107,11 +107,46 @@ describe("headers", () => {
     const csp = securityHeaders("dashboard", opts)["Content-Security-Policy"]!;
     expect(csp).toContain("script-src 'self' 'nonce-n0nce' 'strict-dynamic';");
     expect(csp).not.toContain("unsafe-eval");
-    expect(csp).toContain("connect-src 'self' https://api.quicktestspace.site;");
+    expect(csp).toContain("connect-src 'self' https://api.quicktestspace.site wss://*.pusher.com;");
     expect(csp).toContain("frame-ancestors 'none'");
+    // Pusher's websocket only on the dashboard host (live moderation); auth and overlay connect to the API alone.
+    for (const zone of ["auth", "overlay"] as const) {
+      expect(securityHeaders(zone, opts)["Content-Security-Policy"]).toContain(
+        "connect-src 'self' https://api.quicktestspace.site;",
+      );
+    }
+    expect(securityHeaders("public", opts)["Content-Security-Policy"]).not.toContain("pusher");
     expect(securityHeaders("public", { ...opts, dev: true })["Content-Security-Policy"]).toContain(
       "'unsafe-eval'",
     );
+  });
+
+  it("lets only the public host play sounds: its own recordings (blob:) and the media bucket's https origin", () => {
+    const base = "https://acct.r2.cloudflarestorage.com/hyperchat-dev-media";
+    const media = { ...opts, mediaOrigin: mediaOriginOf(base) };
+    expect(securityHeaders("public", media)["Content-Security-Policy"]).toContain(
+      "media-src 'self' blob: https://acct.r2.cloudflarestorage.com;",
+    );
+    // The dashboard plays a donation's own voice or sound before moderation: the bucket only, never blob:.
+    expect(securityHeaders("dashboard", media)["Content-Security-Policy"]).toContain(
+      "media-src 'self' https://acct.r2.cloudflarestorage.com;",
+    );
+    expect(securityHeaders("dashboard", opts)["Content-Security-Policy"]).not.toContain("media-src");
+    // Soundboard uploads: the dashboard may PUT to the media bucket's origin; no other host gains it.
+    expect(securityHeaders("dashboard", media)["Content-Security-Policy"]).toContain(
+      "connect-src 'self' https://api.quicktestspace.site wss://*.pusher.com https://acct.r2.cloudflarestorage.com;",
+    );
+    for (const zone of ["public", "auth", "overlay"] as const) {
+      const csp = securityHeaders(zone, media)["Content-Security-Policy"]!;
+      const connect = csp.split("; ").find((d) => d.startsWith("connect-src"));
+      expect(connect).not.toContain("r2.cloudflarestorage.com");
+    }
+    for (const zone of ["auth", "overlay"] as const) {
+      expect(securityHeaders(zone, media)["Content-Security-Policy"]).not.toContain("media-src");
+    }
+    expect(securityHeaders("public", opts)["Content-Security-Policy"]).toContain("media-src 'self' blob:;");
+    expect(mediaOriginOf("http://acct.r2.cloudflarestorage.com/b")).toBeNull();
+    expect(mediaOriginOf(undefined)).toBeNull();
   });
 
   it("lets only the public host frame and call Razorpay Checkout", () => {
@@ -138,6 +173,27 @@ describe("proxy", () => {
     expect(res.headers.get("x-middleware-rewrite")).toBe("https://dashboard.quicktestspace.site/dashboard");
     expect(res.headers.get("x-robots-tag")).toBe("noindex");
     expect(res.headers.get("content-security-policy")).toMatch(/'nonce-[A-Za-z0-9+/=]+'/);
+  });
+
+  it("takes the public host's media-src from HYPERCHAT_MEDIA_BASE_URL", async () => {
+    vi.stubEnv("HYPERCHAT_MEDIA_BASE_URL", "https://acct.r2.cloudflarestorage.com/hyperchat-dev-media");
+    vi.resetModules();
+    try {
+      const fresh = (await import("../proxy")).proxy;
+      const at = (url: string) => fresh(new NextRequest(url, { headers: { host: new URL(url).host } }));
+      expect(at("https://quicktestspace.site/tsukii").headers.get("content-security-policy")).toContain(
+        "media-src 'self' blob: https://acct.r2.cloudflarestorage.com;",
+      );
+      expect(at("https://dashboard.quicktestspace.site/").headers.get("content-security-policy")).toContain(
+        "media-src 'self' https://acct.r2.cloudflarestorage.com;",
+      );
+      expect(at("https://auth.quicktestspace.site/").headers.get("content-security-policy")).not.toContain(
+        "media-src",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 
   it("redirects the API's Google failure link to the sign-in page, error kept", () => {

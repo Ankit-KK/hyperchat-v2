@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const session = vi.fn();
 const logout = vi.fn(async () => ({ ok: true, status: 200, data: {} }));
 vi.mock("../../../lib/browser-api", () => ({ browserApi: { session, logout, post: vi.fn() } }));
+// CreatorHome has its own tests (onboarding.test.tsx), including where it shows Account; here it shows the Account
+// node the shell gives it, so sign-out is tested as the shell wires it.
+vi.mock("./onboarding", () => ({ CreatorHome: ({ account }: { account: unknown }) => account }));
 const { default: DashboardShell } = await import("./page");
 
 const assign = vi.fn();
