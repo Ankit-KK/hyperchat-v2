@@ -11,3 +11,6 @@ export {
 } from "./components/dialog";
 export { Input, type InputProps } from "./components/input";
 export { Label } from "./components/label";
+export { IconButton } from "./components/icon-button";
+export { Segmented, type Segment } from "./components/segmented";
+export * from "./icons";

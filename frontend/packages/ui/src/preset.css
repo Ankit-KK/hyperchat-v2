@@ -66,3 +66,38 @@
     color: var(--color-primary-foreground);
   }
 }
+
+@layer base {
+  /* Native radio buttons, checkboxes and ranges in copper, not the browser's blue (the website's look). */
+  input[type="radio"],
+  input[type="checkbox"],
+  input[type="range"],
+  progress {
+    accent-color: var(--color-primary);
+  }
+}
+
+/* The dialog sheet rises on phones (the website prototype's Overlay); a centred dialog fades in. */
+@keyframes hc-sheet-in {
+  from {
+    transform: translateY(16px);
+    opacity: 0;
+  }
+}
+@media (max-width: 639px) {
+  .hc-sheet[data-state="open"] {
+    animation: hc-sheet-in 0.2s ease-out;
+  }
+}
+
+/* Reduced motion everywhere: transitions and animations end at once; nothing loops or slides. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

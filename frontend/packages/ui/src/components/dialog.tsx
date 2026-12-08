@@ -10,19 +10,29 @@ export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 
+/**
+ * `layout="sheet"` (the website's donation prototype, components/Overlay.tsx at 57a072f119): a sheet rising from the
+ * bottom on phones, a centred window from `sm` up. Both layouts have a maximum height and scroll inside, so a long form
+ * is never cut off. Closing keeps the caller's state (a draft stays as it was).
+ */
 export function DialogContent({
   className,
   children,
   closeLabel = "Close",
+  layout = "center",
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content> & { closeLabel?: string }) {
+}: ComponentProps<typeof DialogPrimitive.Content> & { closeLabel?: string; layout?: "center" | "sheet" }) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 bg-overlay" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed left-1/2 top-1/2 w-full max-w-lg -translate-x-1/2 -translate-y-1/2",
-          "rounded-lg border border-border bg-background p-6 shadow-lg",
+          "fixed w-full overflow-y-auto border border-border bg-background p-6 shadow-lg",
+          layout === "center" &&
+            "left-1/2 top-1/2 max-h-[90svh] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-lg",
+          layout === "sheet" &&
+            "hc-sheet inset-x-0 bottom-0 max-h-[85svh] rounded-t-lg sm:inset-x-auto sm:bottom-auto sm:left-1/2 " +
+              "sm:top-1/2 sm:max-h-[90svh] sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-lg",
           className,
         )}
         {...props}

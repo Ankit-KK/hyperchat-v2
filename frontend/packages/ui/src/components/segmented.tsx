@@ -1,0 +1,56 @@
+import type { ReactNode } from "react";
+import { cn } from "../cn";
+
+export type Segment<T extends string> = { value: T; label: ReactNode; icon?: ReactNode; disabled?: boolean };
+
+/**
+ * A segmented switch (the website's `.segmented-control`, hyperchat-frontend src/styles.css at 57a072f119, redrawn in
+ * V2 tokens) built on native radio buttons: arrow keys, Tab and screen readers behave as for any radio group, and the
+ * group's name is the visually hidden legend. Segments wrap onto a new line when there are many (six donation kinds).
+ */
+export function Segmented<T extends string>({
+  legend,
+  name,
+  value,
+  options,
+  onChange,
+  className,
+}: {
+  legend: string;
+  name: string;
+  value: T;
+  options: readonly Segment<T>[];
+  onChange: (value: T) => void;
+  className?: string;
+}) {
+  return (
+    <fieldset className={cn("flex flex-wrap gap-1 border border-border/60 p-1", className)}>
+      <legend className="sr-only">{legend}</legend>
+      {options.map((o) => (
+        <label key={o.value} className="relative min-w-0 flex-1 basis-24">
+          <input
+            type="radio"
+            name={name}
+            value={o.value}
+            checked={value === o.value}
+            disabled={o.disabled}
+            onChange={() => onChange(o.value)}
+            className="peer sr-only"
+          />
+          <span
+            className={cn(
+              "flex min-h-11 cursor-pointer items-center justify-center gap-2 px-3 py-2 text-sm",
+              "text-accent transition-colors hover:bg-muted",
+              "peer-checked:bg-accent peer-checked:text-background",
+              "peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring",
+              "peer-disabled:cursor-not-allowed peer-disabled:opacity-50",
+            )}
+          >
+            {o.icon && <span aria-hidden="true">{o.icon}</span>}
+            {o.label}
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
