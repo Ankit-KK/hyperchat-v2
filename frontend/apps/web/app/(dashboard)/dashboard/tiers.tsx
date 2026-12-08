@@ -115,7 +115,13 @@ export function TierEditor({
   }
 
   return (
-    <form noValidate onSubmit={(e) => void save(e)} aria-labelledby={`${id}-title`} className="space-y-3">
+    <form
+      method="post"
+      noValidate
+      onSubmit={(e) => void save(e)}
+      aria-labelledby={`${id}-title`}
+      className="space-y-3"
+    >
       <h2 id={`${id}-title`} className="text-lg font-semibold">
         {spec.title}
       </h2>
