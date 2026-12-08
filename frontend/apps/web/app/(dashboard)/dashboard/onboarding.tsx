@@ -74,7 +74,7 @@ export function CreatorHome() {
       )}
       {/* A fresh state per creator: never the last one's rows under a new name. */}
       <OnboardingChecklist key={current.id} creator={current} />
-      <TermsCard />
+      <PoliciesCard />
       <KycCard />
     </div>
   );
@@ -128,92 +128,30 @@ export function OnboardingChecklist({ creator }: { creator: CreatorRef }) {
 }
 
 /**
- * W-3 (owner 2026-12-08): the website's Creator Terms and Privacy are the canonical policies. This card links to them
- * by the public host's full address and records acceptance of the version the API names; V2 never shows its own copy.
+ * W-3 (owner 2026-12-08): the website's Creator Terms and Privacy are the canonical policies; this card links to them
+ * by the public host's full address and V2 never shows its own copy. Recording acceptance is package L-B: it waits for
+ * the legal-acceptance API (migration 0091), so nothing here writes to today's /me/terms.
  */
-export function TermsCard() {
+export function PoliciesCard() {
   const home = usePublicOrigin();
-  const [terms, setTerms] = useState<{
-    current_version: string;
-    accepted: boolean;
-    is_admin: boolean;
-  } | null>(null);
-  const [problem, setProblem] = useState<Outcome>(null);
-  const [agreed, setAgreed] = useState(false);
-  const [pending, setPending] = useState(false);
-  const box = useId();
-
-  const [asked, setAsked] = useState(0); // asking again after a 409 (a newer version) reloads the terms
-  useEffect(() => {
-    let live = true;
-    void creatorApi.terms().then((r) => live && (r.ok ? setTerms(r.data) : setProblem(failure(r))));
-    return () => {
-      live = false;
-    };
-  }, [asked]);
-
-  async function accept() {
-    if (!terms || pending) return;
-    setPending(true);
-    setProblem(null);
-    const r = await creatorApi.acceptTerms(terms.current_version);
-    setPending(false);
-    if (r.ok) return setTerms({ ...terms, accepted: true });
-    setProblem(failure(r));
-    if (!r.ok && r.error.kind === "http" && r.error.status === 409) setAsked((n) => n + 1); // a newer version
-  }
-
-  if (!terms) return problem ? <Alert tone={problem.tone}>{problem.text}</Alert> : null;
-  if (terms.is_admin) return null;
+  if (home === null) return null; // an unmapped host: no link to a page this host may not reach
   return (
-    <section aria-labelledby="terms-heading" className="max-w-xl space-y-3">
-      <h2 id="terms-heading" className="text-lg font-semibold">
-        Creator Terms
+    <section aria-labelledby="policies-heading" className="max-w-xl space-y-2">
+      <h2 id="policies-heading" className="text-lg font-semibold">
+        Creator Terms and Privacy
       </h2>
-      {home === null ? (
-        <Alert>
-          The terms cannot be opened from this address. Please use your HyperChat dashboard address.
-        </Alert>
-      ) : (
-        <ul className="flex flex-wrap gap-x-4 text-sm">
-          <li>
-            <a href={`${home}/terms-and-conditions`} target="_blank" rel="noopener" className="underline">
-              Creator Terms
-            </a>
-          </li>
-          <li>
-            <a href={`${home}/privacy-policy`} target="_blank" rel="noopener" className="underline">
-              Privacy
-            </a>
-          </li>
-        </ul>
-      )}
-      {terms.accepted ? (
-        <p className="text-sm text-muted-foreground">Accepted (version {terms.current_version}).</p>
-      ) : (
-        home !== null && (
-          <div className="space-y-3">
-            <label htmlFor={box} className="flex items-center gap-2 text-sm">
-              <input
-                id={box}
-                type="checkbox"
-                checked={agreed}
-                onChange={(e) => setAgreed(e.target.checked)}
-              />
-              I accept the Creator Terms (version {terms.current_version})
-            </label>
-            <Button
-              type="button"
-              disabled={!agreed || pending}
-              aria-busy={pending}
-              onClick={() => void accept()}
-            >
-              Accept
-            </Button>
-          </div>
-        )
-      )}
-      {problem && <Alert tone={problem.tone}>{problem.text}</Alert>}
+      <ul className="flex flex-wrap gap-x-4 text-sm">
+        <li>
+          <a href={`${home}/terms-and-conditions`} target="_blank" rel="noopener" className="underline">
+            Creator Terms
+          </a>
+        </li>
+        <li>
+          <a href={`${home}/privacy-policy`} target="_blank" rel="noopener" className="underline">
+            Privacy
+          </a>
+        </li>
+      </ul>
     </section>
   );
 }
