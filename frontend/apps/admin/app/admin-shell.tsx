@@ -135,7 +135,12 @@ function SignIn({ note, onSignedIn }: { note?: string; onSignedIn: () => void })
   }
 
   return (
-    <form onSubmit={(e) => void submit(e)} className="max-w-sm space-y-4" aria-labelledby="sign-in">
+    <form
+      method="post"
+      onSubmit={(e) => void submit(e)}
+      className="max-w-sm space-y-4"
+      aria-labelledby="sign-in"
+    >
       <h2 id="sign-in" className="text-lg font-semibold">
         Sign in
       </h2>
