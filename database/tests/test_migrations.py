@@ -82,6 +82,7 @@ EXPECTED_TABLES = {
     "kyc_identity_fingerprints",  # 0082
     "kyc_identity_match_cases",  # 0082
     "kyc_identity_match_resolutions",  # 0082
+    "agency_currency_precision", "agency_payout_countries",  # 9001 (international agencies)
 }
 
 
@@ -875,7 +876,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_commission_margins(uuid)", "agency_commission_margin_warnings()",
                 # 0082 (PAN identity matching): app's EXECUTE on its three definers; the self-check pins them
                 "kyc_identity_fingerprint_record(uuid,text,text)", "kyc_identity_match_resolve(uuid,text,text)",
-                "kyc_identity_match_cases_list()")
+                "kyc_identity_match_cases_list()",
+                # 9001 (international agencies): app and readonly SELECT on the currencies, readonly on the countries,
+                # the availability reader for app; the migration's self-check pins them exactly
+                "agency_currency_precision", "agency_payout_countries", "agency_payout_availability(uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6789,4 +6793,41 @@ def test_identity_matching_round_trip_ships_disabled_and_refuses_a_configured_po
         command.downgrade(cfg, base)
         assert _identity_state() == before
     finally:
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program: international agency support (migration 9001) ──
+AGENCY_COUNTRIES = "9001"
+
+
+def _countries_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_payout_countries') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%currency_known'").fetchone()[0])
+
+
+def test_agency_countries_round_trip_and_the_downgrade_refuses_while_a_country_exists(monkeypatch):
+    """Head-agnostic: down to its base revision and back. A country row blocks the downgrade; the seed never does."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_COUNTRIES).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _countries_state() == (False, 0)
+        command.upgrade(cfg, AGENCY_COUNTRIES)
+        assert _countries_state() == (True, 2)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.agency_payout_countries (country_code, payouts_enabled, currencies, "
+                         "evidence, reason, recorded_by) VALUES ('ZZ', false, '{}', '{\"t\": 1}', "
+                         "'migration test', 'test')")
+        with pytest.raises(Exception, match="downgrade of 9001 stopped"):
+            command.downgrade(cfg, base)
+        assert _countries_state() == (True, 2)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.agency_payout_countries DISABLE TRIGGER "
+                         "agency_payout_countries_append_only")
+            conn.execute("DELETE FROM public.agency_payout_countries WHERE reason = 'migration test'")
+            conn.execute("ALTER TABLE public.agency_payout_countries ENABLE TRIGGER agency_payout_countries_append_only")
         command.upgrade(cfg, "head")

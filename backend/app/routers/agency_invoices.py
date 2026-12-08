@@ -60,6 +60,7 @@ _SUBMIT_REFUSALS = {
     "idempotency_conflict": (409, "This Idempotency-Key was used for a different invoice"),
     # 0080: a for-cause hold, told to the agency neutrally (it never learns of a fraud hold from an error)
     "invoicing_on_hold": (409, "Invoicing is on hold for this agency"),
+    "unknown_currency": (422, "This currency is not supported for agency invoices"),
 }
 _SUBMIT_CODES = {"for_cause_hold": "invoicing_on_hold"}
 _DECIDE_REFUSALS = {
@@ -82,6 +83,7 @@ _THRESHOLD_REFUSALS = {
     "bad_request": (400, "currency must be a 3-letter code and minimum_minor positive"),
     "not_found": (404, "Agency not found"),
     "agency_closed": (409, "A closed agency takes no new threshold"),
+    "unknown_currency": (422, "This currency is not supported for agency invoices"),
 }
 
 
@@ -127,6 +129,12 @@ def quarantine_key(agency_id: str, document_id: str) -> str:
 
 def clean_key(agency_id: str, document_id: str) -> str:
     return f"agency-invoices/{agency_id}/{document_id}.pdf"
+
+
+async def _known_currency(cur, currency: str) -> bool:
+    """9001: agency money uses only the currencies with a recorded precision (a trigger refuses any other)."""
+    await cur.execute("SELECT 1 FROM public.agency_currency_precision WHERE currency = %s", (currency,))
+    return await cur.fetchone() is not None
 
 
 async def _balance(cur, agency_id: str) -> list[dict]:
@@ -228,6 +236,8 @@ async def submit_invoice(body: InvoiceIn, request: Request, principal: AgencyPri
     request_hash = hashlib.sha256(json.dumps(body.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
     async with request.app.state.db.connection() as conn, conn.transaction(), \
             conn.cursor(row_factory=dict_row) as cur:
+        if not await _known_currency(cur, body.currency):
+            raise SubmitRefused("unknown_currency", None)
         await cur.execute("SELECT o_result, o_invoice_id::text, o_maximum FROM public.agency_invoice_submit("
                           "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                           (principal.agency_id, principal.account_id, document_id, body.currency, body.amount_minor,
@@ -291,6 +301,8 @@ async def set_invoice_threshold(agency_id: str, body: ThresholdIn, request: Requ
     try:
         async with request.app.state.db.connection() as conn, conn.transaction(), \
                 conn.cursor(row_factory=dict_row) as cur:
+            if not await _known_currency(cur, body.currency):
+                raise _Refused("unknown_currency")
             await consume(cur, grant)
             await cur.execute("SELECT o_result, o_threshold_id::text FROM public.agency_invoice_threshold_set("
                               "%s, %s, %s, %s, %s)",
