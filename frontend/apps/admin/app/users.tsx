@@ -2,17 +2,10 @@
 
 import type { ApiResult } from "@hyperchat/api-client";
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import {
-  outcomeOf,
-  readProblem,
-  users,
-  type AdminUser,
-  type Ctx,
-  type Role,
-  type UserPatch,
-} from "../lib/admin";
-import { Retry, when } from "./applications";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { outcomeOf, users, type AdminUser, type Ctx, type Role, type UserPatch } from "../lib/admin";
+import { when } from "./applications";
+import { Pager, useList } from "./paging";
 import { useGuard } from "./approval";
 
 /**
@@ -28,7 +21,6 @@ const ROLE: Record<string, string> = {
   user: "Plain account",
   admin: "Administrator",
 };
-const PAGE = 50;
 
 export function Users({ ctx }: { ctx: Ctx }) {
   const [q, setQ] = useState("");
@@ -36,10 +28,7 @@ export function Users({ ctx }: { ctx: Ctx }) {
   const [role, setRole] = useState("");
   const [active, setActive] = useState("");
   const [offset, setOffset] = useState(0);
-  const [list, setList] = useState<{ total: number; users: AdminUser[] } | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [asked, setAsked] = useState(0);
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
   const { guard, panel, cancel } = useGuard(ctx);
@@ -50,19 +39,17 @@ export function Users({ ctx }: { ctx: Ctx }) {
   };
   const ids = { q: useId(), role: useId(), active: useId() };
 
-  useEffect(() => {
-    let live = true;
-    void users.list(search, role, active, offset).then((r) => {
-      if (!live) return;
-      const o = outcomeOf(r);
-      if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
-      setFailed(readProblem(r));
-      if (r.ok) setList(r.data);
-    });
-    return () => {
-      live = false;
-    };
-  }, [search, role, active, offset, asked, ctx]);
+  const {
+    data: list,
+    shownOffset,
+    reread,
+    retry,
+  } = useList<{ total: number; users: AdminUser[] }>(
+    ctx,
+    () => users.list(search, role, active, offset),
+    [search, role, active],
+    offset,
+  );
 
   async function run<T>(send: () => Promise<ApiResult<T>>, done: (data: T) => string) {
     if (busy) return false;
@@ -75,7 +62,7 @@ export function Users({ ctx }: { ctx: Ctx }) {
       ctx.recheck();
       return false;
     }
-    setAsked((n) => n + 1); // read back whatever the answer
+    reread(); // read back whatever the answer
     if (o.kind === "done" && r.ok) {
       setNote({ tone: "info", text: done(r.data) });
       return true;
@@ -150,7 +137,7 @@ export function Users({ ctx }: { ctx: Ctx }) {
       </form>
       {panel}
       <div aria-live="polite">{note && <Alert tone={note.tone}>{note.text}</Alert>}</div>
-      {failed && <Retry text={failed} onRetry={() => setAsked((n) => n + 1)} />}
+      {retry}
       {selected && current && (
         <UserPanel
           key={current.id}
@@ -244,29 +231,7 @@ export function Users({ ctx }: { ctx: Ctx }) {
           ))}
         </ul>
       )}
-      {list && list.total > PAGE && (
-        <div className="flex items-center gap-2 text-sm">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={offset === 0}
-            onClick={() => setOffset((o) => Math.max(0, o - PAGE))}
-          >
-            Previous
-          </Button>
-          <span>
-            {offset + 1}-{Math.min(offset + PAGE, list.total)} of {list.total}
-          </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={offset + PAGE >= list.total}
-            onClick={() => setOffset((o) => o + PAGE)}
-          >
-            Next
-          </Button>
-        </div>
-      )}
+      {list && <Pager offset={shownOffset} count={list.users.length} total={list.total} onPage={setOffset} />}
     </section>
   );
 }
