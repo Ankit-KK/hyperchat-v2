@@ -13,7 +13,7 @@ from app.cli import connection_factory
 from app.core.config import Settings
 from app.maintenance import upload_usage
 from app.storage.memory import InMemoryObjectStore
-from tests.integration import ORIGIN, db, make_streamer, requires_db, update_streamer
+from tests.integration import DOMAIN, ORIGIN, db, make_streamer, make_user, requires_db, update_streamer
 from tests.uploads import webm_builder as b
 from tests.uploads.test_media import JPEG
 
@@ -78,7 +78,7 @@ def test_rate_limits_are_recorded_per_ip_and_action(client, uploads_env):
 
 
 def test_inactive_creator_and_media_switch_come_from_the_database(client, uploads_env):
-    sid = make_streamer("authtest-up-media")
+    sid = make_streamer("authtest-up-media", user_id=make_user("up-media" + DOMAIN))  # 0091: an owned creator
     update_streamer(sid, status="pending")
     r = client.post(f"{P}/authtest-up-media/upload-grant", json={"kind": "voice"}, headers=ORIGIN)
     assert (r.status_code, r.json()) == (404, {"error": "Streamer not found"})

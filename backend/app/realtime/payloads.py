@@ -117,7 +117,8 @@ class RealtimeRepository:
         """The sessions that may read this creator's dashboard channel right now (NV-4b), by the same rules as a
         request: the session is valid (AuthRepository.active_session: not revoked, within its idle and absolute
         expiry, and an administrator's within the admin limits), its user is active, and the user has access
-        (app.authz.access.access_via: an administrator; else the owner or the linked account of a claimed creator).
+        (app.authz.access.access_via: an administrator; else the owner or the linked account of a claimed creator,
+        holding its records of the current legal documents: app.legal.access, migration 0091).
         An administrator's session also needs passkey assurance while enforcement is not 'draft'
         (require_admin_assurance; a missing enforcement row counts as enforced). Runs as hyperchat_app (the worker's
         role, D6), which may execute stepup_session_aal."""
@@ -133,7 +134,10 @@ class RealtimeRepository:
                         AND s.last_seen_at > now() - make_interval(hours => %(ai)s)
                         AND ((SELECT state FROM public.stepup_enforcement) = 'draft'
                              OR public.stepup_session_aal(s.id) >= 2)
-                      ELSE st.user_id IS NOT NULL AND (st.user_id = u.id OR u.streamer_id = st.id) END
+                      ELSE st.user_id IS NOT NULL AND (st.user_id = u.id OR u.streamer_id = st.id)
+                        AND EXISTS (SELECT 1 FROM public.legal_status(u.id, 'creator'))  -- 0091: the gate
+                        AND NOT EXISTS (SELECT 1 FROM public.legal_status(u.id, 'creator') x
+                                        WHERE NOT x.satisfied) END
                 ORDER BY s.id
             """, {"sid": streamer_id, "ai": admin_idle_hours, "aa": admin_absolute_hours})
             return [row[0] for row in await cur.fetchall()]

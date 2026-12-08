@@ -200,6 +200,7 @@ class AdminService:
             "unclaimed": (409, "The creator has no owner yet"),
             "account_not_configured": (409, "The creator's Razorpay account is not configured on this server"),
             "kyc_required": (409, "The creator's owner has no approved identity verification (KYC)"),
+            "legal_acceptance_required": (409, "The creator's owner has not accepted the current legal documents"),
             "restricted": (409, "The creator has an open KYC restriction"),
             "no_owner": (409, "The creator's owner is missing or inactive"),
             "account_changed": (409, "The creator's Razorpay account changed; please retry"),

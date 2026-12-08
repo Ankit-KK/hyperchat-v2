@@ -153,8 +153,16 @@ def test_the_realtime_service_never_signs_for_an_admin_without_an_assurance_chec
         api.portal.call(lambda: svc.authorize_session(admin_user, "1.2", dashboard_channel_name("authtest-a1-rt", sess),
                                                       "authtest-a1-rt", "dashboard", **named))
     assert (refused.value.status, refused.value.reason) == (403, "assurance_unchecked")
+    with pytest.raises(SecurityError) as refused:  # migration 0091: no legal check passed, no owner signature
+        api.portal.call(lambda: svc.authorize_session(
+            owner_user, "1.2", dashboard_channel_name("authtest-a1-rt", sess), "authtest-a1-rt", "dashboard", **named))
+    assert (refused.value.status, refused.value.reason) == (403, "legal_unchecked")
+
+    async def passed():
+        return None
     assert "auth" in api.portal.call(lambda: svc.authorize_session(
-        owner_user, "1.2", dashboard_channel_name("authtest-a1-rt", sess), "authtest-a1-rt", "dashboard", **named))
+        owner_user, "1.2", dashboard_channel_name("authtest-a1-rt", sess), "authtest-a1-rt", "dashboard", **named,
+        require_legal=passed))
 
 
 def test_an_unclaimed_creator_is_admin_only_and_still_needs_assurance(api):

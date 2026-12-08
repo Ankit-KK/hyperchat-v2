@@ -17,13 +17,14 @@ def facts(**kw) -> dict:
             "razorpay_account": "primary", "brand_logo_url": None, "background_url": None, "claimed": False,
             "signup_id": "a1", "review_status": "approved", "invite_status": None, "invite_accepted": False,
             "owner_is_invitee": False, "owner_active": False, "kyc_approved": False, "restricted": False,
-            "lifecycle_block": "no_owner", **kw}
+            "lifecycle_block": "no_owner", "legal_block": "no_owner", **kw}
 
 
 def done(**kw) -> dict:
     """Everything a person can do today is done."""
     return facts(**{"claimed": True, "invite_status": "accepted", "invite_accepted": True, "owner_is_invitee": True,
-                    "owner_active": True, "kyc_approved": True, "lifecycle_block": None, "brand_logo_url": LOGO,
+                    "owner_active": True, "kyc_approved": True, "lifecycle_block": None, "legal_block": None,
+                    "brand_logo_url": LOGO,
                     "background_url": BACKGROUND, "profile_ready_url": LOGO, "background_ready_url": BACKGROUND,
                     **kw})
 
@@ -34,7 +35,7 @@ def rows(entry: dict) -> dict:
 
 def test_every_condition_is_listed_once_in_order():
     assert [r["condition"] for r in evaluate(facts(), ACCOUNTS)["conditions"]] == list(CONDITIONS)
-    assert len(CONDITIONS) == 10
+    assert len(CONDITIONS) == 11  # 0091: legal_accepted, last
 
 
 def test_a_fresh_approval_is_missing_everything_a_person_has_not_done_yet():
@@ -49,8 +50,17 @@ def test_a_fresh_approval_is_missing_everything_a_person_has_not_done_yet():
         "background": ("missing", None, True),
         "no_restriction": ("ok", None, False),
         "razorpay_account": ("ok", None, False),
-        "lifecycle_eligible": ("blocked", "no_owner", True)}
+        "lifecycle_eligible": ("blocked", "no_owner", True),
+        "legal_accepted": ("missing", "no_owner", True)}
     assert entry["qualifies_for_auto_activation"] is True and entry["ready_for_activation"] is False
+
+
+def test_the_owners_legal_records_block_until_recorded():
+    """Migration 0091: the owner's records of the current legal documents (legal_activation_block)."""
+    missing = evaluate(done(legal_block="legal_acceptance_required"), ACCOUNTS)
+    assert rows(missing)["legal_accepted"] == ("missing", "legal_acceptance_required", True)
+    assert missing["ready_for_activation"] is False
+    assert rows(evaluate(done(), ACCOUNTS))["legal_accepted"] == ("ok", None, False)
 
 
 @pytest.mark.parametrize(("pan_status", "held", "covered", "row"), [

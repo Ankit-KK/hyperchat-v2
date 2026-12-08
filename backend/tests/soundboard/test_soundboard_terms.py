@@ -273,6 +273,7 @@ def test_platform_terms_and_other_dashboard_routes_are_unaffected(sb):
     # Donor uploads (tests/uploads) share no code with the soundboard gate; that suite covers them unchanged.
     sid, h = creator(sb, "authtest-sbt-reg", enabled=False)
     assert accept(sb, "authtest-sbt-reg", h).status_code == 200
-    assert sb.get("/api/v1/me/terms").json()["accepted"] is False  # soundboard terms are not the platform terms
+    terms = sb.get("/api/v1/me/terms").json()  # soundboard terms are not the platform documents (migration 0091)
+    assert "soundboard" not in {d["document_key"] for d in terms["documents"]}
     assert sb.get(f"{S}/authtest-sbt-reg/settings").status_code == 200
     assert sb.get(f"{S}/authtest-sbt-reg/donations").status_code == 200

@@ -74,7 +74,8 @@ SEEDED_TABLES = ("alembic_version", "kyc_enforcement", "stepup_enforcement", "pa
                  "onboarding_settings", "onboarding_settings_events",  # 0042: the switch row and its changes
                  "exchange_rates",  # 0050: V2-only; a worker with the rates loop on may already have fetched
                  "agency_commission_policy",  # 0068: the singleton ceiling row the migration seeds (ceiling NULL)
-                 "ledger_payout_rules", "ledger_review_thresholds")  # 0075: the default rule and threshold seeds
+                 "ledger_payout_rules", "ledger_review_thresholds",  # 0075: the default rule and threshold seeds
+                 "legal_document_kinds")  # 0091: the document kinds (never a document or an acceptance)
 
 DONATION_COLUMNS = (
     "id", "streamer_id", "order_id", "payment_provider", "provider_order_id", "donor_name", "amount", "currency",

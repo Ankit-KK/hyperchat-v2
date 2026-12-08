@@ -21,7 +21,8 @@ from app.onboarding.images import validated_url
 
 # The §4.1 conditions, in the order the checklist shows them.
 CONDITIONS = ("application_approved", "invitation_accepted", "ownership_confirmed", "kyc_approved", "pan_policy",
-              "profile_picture", "background", "no_restriction", "razorpay_account", "lifecycle_eligible")
+              "profile_picture", "background", "no_restriction", "razorpay_account", "lifecycle_eligible",
+              "legal_accepted")
 ASSET_PREFIX = "creator-assets/"  # Stage 4A's R2 prefix for creator images
 
 _FACTS = f"""
@@ -47,7 +48,8 @@ _FACTS = f"""
            public.onboarding_activation_block(s.id) AS activation_block,
            EXISTS (SELECT 1 FROM public.kyc_restrictions r WHERE r.streamer_id = s.id AND r.lifted_at IS NULL)
                AS restricted,
-           public.kyc_activation_block(s.id) AS lifecycle_block
+           public.kyc_activation_block(s.id) AS lifecycle_block,
+           public.legal_activation_block(s.id) AS legal_block
     FROM public.streamers s LEFT JOIN public.user_signups a ON a.streamer_id = s.id
 """
 
@@ -117,6 +119,8 @@ def evaluate(facts: dict, accounts: frozenset[str]) -> dict:
              None if facts["razorpay_account"] in accounts else "account_not_configured"),
         _row("lifecycle_eligible", facts["lifecycle_block"] is None, facts["lifecycle_block"],
              state=None if facts["lifecycle_block"] is None else "blocked"),
+        # migration 0091: the owner's records of the current legal documents (GET /api/v1/me/terms)
+        _row("legal_accepted", facts.get("legal_block") is None, facts.get("legal_block")),
     ]
     # Q12: only application-created creators on the standard KYC track qualify for automatic activation.
     qualifies = facts["signup_id"] is not None and facts["kyc_track"] == "standard"

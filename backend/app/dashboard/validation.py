@@ -183,9 +183,7 @@ def mod_identifier(value: str | None) -> str | None:
     return value or None
 
 
-# ── terms of service ────────────────────────────────────────────────────────────
-# Owned by the server (legacy src/config/terms.ts CURRENT_TERMS_VERSION); clients cannot choose it.
-TERMS_VERSION = "2026-07-03"
+# ── user agents kept with an acceptance (Custom Soundboard terms) ──────────────────────────────
 USER_AGENT_MAX = 500
 
 

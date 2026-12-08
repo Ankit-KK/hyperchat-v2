@@ -87,7 +87,13 @@ class AutoActivator:
             async with self._lifecycle() as conn, conn.transaction(), conn.cursor() as cur:
                 await cur.execute("SELECT public.onboarding_auto_activate(%s, %s)", (streamer_id, account))
                 result = (await cur.fetchone())[0]
-        except psycopg.errors.InsufficientPrivilege:  # a database guard refused: never expected (migration 0042)
+        except psycopg.Error as exc:
+            if exc.sqlstate == "HCL01":  # 0091: the owner's legal records changed after the rule said yes
+                log.info("automatic activation not done", extra={"streamer_id": streamer_id,
+                                                                 "reason": "legal_acceptance_required"})
+                return "legal_acceptance_required"
+            if not isinstance(exc, psycopg.errors.InsufficientPrivilege):
+                raise
             self.paused.add(streamer_id)
             log.warning("automatic activation refused by a database guard", extra={"streamer_id": streamer_id,
                                                                                     "reason": "guard_refused"})

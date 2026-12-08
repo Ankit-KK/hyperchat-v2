@@ -15,6 +15,7 @@ synthetic user. TTS moderation audit rows of synthetic creators keep a NULL stre
 removed by their donation ids. Realtime outbox rows go with their creator (ON DELETE CASCADE).
 """
 
+import hashlib
 import logging
 import os
 import secrets
@@ -67,12 +68,51 @@ def current_database() -> str:
 
 
 def make_user(email: str, password: str | None = PASSWORD, role: str = "streamer", hashed: str | None = None,
-              streamer_id: str | None = None, is_active: bool = True) -> str:
+              streamer_id: str | None = None, is_active: bool = True, legal: bool = True) -> str:
+    """legal=True (the default): the account also holds records of every current creator document (migration 0091),
+    so creator routes behave as they did before the gate; legal=False leaves it without any (tests of the gate)."""
     h = hashed if hashed is not None else (hash_password(password) if password else None)
     with fixture_db() as conn:  # fixture setup (an admin cannot be written by the runtime role: migration 0024)
-        return conn.execute(
+        user_id = conn.execute(
             "INSERT INTO public.users (email, password_hash, role, streamer_id, is_active) "
             "VALUES (%s, %s, %s, %s, %s) RETURNING id::text", (email, h, role, streamer_id, is_active)).fetchone()[0]
+    if legal and role != "admin":
+        accept_legal(user_id)
+    return user_id
+
+
+LEGAL_TEST_VERSION = "authtest-1"
+LEGAL_TEST_COMMIT = "a" * 40
+
+
+def legal_registry() -> None:
+    """Fixture: one test version of each document kind that has none yet, published as the operator command does
+    (scratch databases only; registry rows are append-only and stay). Nothing when the schema predates 0091."""
+    with fixture_db() as conn:
+        if conn.execute("SELECT to_regclass('public.legal_documents') IS NULL").fetchone()[0]:
+            return
+        for (key,) in conn.execute("SELECT k.document_key FROM public.legal_document_kinds k WHERE NOT EXISTS "
+                                   "(SELECT 1 FROM public.legal_documents d WHERE d.document_key = k.document_key)"):
+            conn.execute("SELECT public.legal_document_publish(%s, %s, %s, %s, %s, '2026-01-01Z', '2026-01-01Z', "
+                         "true, 'authtest')", (key, LEGAL_TEST_VERSION, hashlib.sha256(key.encode()).hexdigest(),
+                                               "/" + key.replace("_", "-"), LEGAL_TEST_COMMIT))
+
+
+def accept_legal(user_id: str, audience: str = "creator") -> None:
+    """Fixture: the account's records of every current document of `audience`, written as the owner (test setup; the
+    API records through public.legal_record with a live session). Nothing when the schema predates 0091."""
+    legal_registry()
+    with fixture_db() as conn:
+        if conn.execute("SELECT to_regclass('public.legal_acceptances') IS NULL").fetchone()[0]:
+            return
+        conn.execute("""
+            INSERT INTO public.legal_acceptances (user_id, document_id, document_key, version, sha256, action, session_id)
+            SELECT %s, d.id, d.document_key, d.version, d.sha256, k.action, gen_random_uuid()
+            FROM public.legal_document_kinds k
+            JOIN LATERAL (SELECT * FROM public.legal_documents d WHERE d.document_key = k.document_key
+                          AND d.effective_at <= now() ORDER BY d.effective_at DESC LIMIT 1) d ON true
+            WHERE k.audience = %s
+            ON CONFLICT (user_id, document_id) DO NOTHING""", (user_id, audience))
 
 
 # Existing creators (migration 0020) are active and on the legacy KYC track with their owner as the baseline owner;
@@ -479,6 +519,19 @@ def cleanup_synthetic_rows() -> None:
         with fixture_db() as owner:  # synthetic admins are not deletable by the runtime role (migration 0024)
             owner.execute("DELETE FROM public.stepup_rate_limits WHERE key IN (SELECT 'user:' || id FROM public.users "
                           "WHERE email::text LIKE %s)", ("%" + DOMAIN,))  # the verifier's own counters (0025)
+            # 0091: legal records are append-only for every role and RESTRICT on the user, as is the legacy history
+            if owner.execute("SELECT to_regclass('public.legal_acceptances') IS NOT NULL").fetchone()[0]:
+                # (and the fixture registry rows, so a scratch database can still step below 0091)
+                for table in ("legal_acceptances", "legal_documents"):
+                    owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+                owner.execute("DELETE FROM public.legal_acceptances WHERE user_id IN (SELECT id FROM public.users "
+                              "WHERE email::text LIKE %s) OR document_id IN (SELECT id FROM public.legal_documents "
+                              "WHERE recorded_by = 'authtest')", ("%" + DOMAIN,))
+                owner.execute("DELETE FROM public.legal_documents WHERE recorded_by = 'authtest'")
+                for table in ("legal_acceptances", "legal_documents"):
+                    owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
+            owner.execute("DELETE FROM public.terms_acceptances WHERE user_id IN "
+                          "(SELECT id FROM public.users WHERE email::text LIKE %s)", ("%" + DOMAIN,))
             # cascades sessions and every step-up row (passkeys, challenges, grants, assurance; 0025)
             owner.execute("DELETE FROM public.users WHERE email::text LIKE %s", ("%" + DOMAIN,))
         conn.execute("DELETE FROM public.partner_api_keys WHERE partner_slug LIKE %s", (SLUG_PREFIX + "%",))
