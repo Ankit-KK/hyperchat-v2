@@ -38,6 +38,7 @@ export function useApproval() {
   const approve = useCallback(
     (action: StepUpAction, confirmOnly = false) =>
       new Promise<boolean>((resolve) => {
+        answer.current?.(false); // an approval still open elsewhere on the page is declined, never left hanging
         answer.current = resolve;
         setAsked({ action, confirmOnly });
       }),
