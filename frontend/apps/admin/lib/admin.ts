@@ -713,6 +713,18 @@ export const partners = {
     ),
   agencies: async (offset: number) =>
     cast<{ agencies: Agency[] }>(await adminApi.get("/api/v1/admin/agencies", page(offset))),
+  /** Every agency (the invoice screens need all names): pages of 200, the route's maximum, until a short one. */
+  allAgencies: async (): Promise<ApiResult<{ agencies: Agency[] }>> => {
+    const all: Agency[] = [];
+    for (let offset = 0; ; offset += 200) {
+      const r = cast<{ agencies: Agency[] }>(
+        await adminApi.get("/api/v1/admin/agencies", { query: { limit: "200", offset: String(offset) } }),
+      );
+      if (!r.ok) return r;
+      all.push(...r.data.agencies);
+      if (r.data.agencies.length < 200) return { ...r, data: { agencies: all } };
+    }
+  },
   ownerInvite: async (id: string, grant: string | null) =>
     cast<{ invite_id: string; expires_at: string; replaced: number; accept_url?: string }>(
       await adminApi.post("/api/v1/admin/agencies/{agency_id}/owner-invite", undefined, {

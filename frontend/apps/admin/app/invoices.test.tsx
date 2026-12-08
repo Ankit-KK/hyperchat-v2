@@ -20,7 +20,7 @@ const fake = (names: string[], prefix = "") =>
 vi.mock("../lib/admin", async (original) => ({
   ...(await original<typeof import("../lib/admin")>()),
   invoices: fake(["list", "negative", "decide", "document", "balance", "setThreshold"]),
-  partners: fake(["agencies"], "partners."),
+  partners: fake(["allAgencies"], "partners."),
 }));
 const stepUps: { expect: unknown }[] = [];
 vi.mock("../lib/stepup", () => ({
@@ -98,7 +98,7 @@ beforeEach(() => {
         ],
       }),
     setThreshold: () => ok({ balance: [], thresholds: [] }),
-    "partners.agencies": () => ok({ agencies: [{ id: "g1", name: "Bright Talent", status: "active" }] }),
+    "partners.allAgencies": () => ok({ agencies: [{ id: "g1", name: "Bright Talent", status: "active" }] }),
   };
 });
 afterEach(() => {
