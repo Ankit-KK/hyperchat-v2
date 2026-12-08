@@ -1,0 +1,438 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import axe from "axe-core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Creator, Pricing } from "./creator";
+
+// The donor API and Razorpay Checkout are replaced: each test sets the answers and records every call.
+type Result = { ok: true; status: number; data: unknown } | { ok: false; error: unknown };
+const calls: { name: string; args: unknown[] }[] = [];
+let answers: Record<string, (...args: unknown[]) => Result> = {};
+const call =
+  (name: string) =>
+  async (...args: unknown[]) => {
+    calls.push({ name, args });
+    return (answers[name] ?? (() => ok({})))(...args);
+  };
+vi.mock("./donor-api", () => ({
+  donorApi: Object.fromEntries(
+    ["paymentOptions", "pricing", "checkout", "confirm", "status", "attempt"].map((n) => [n, call(n)]),
+  ),
+  isStripe: (order: object) => "checkout_url" in order,
+}));
+let razorpay: () => Promise<unknown> = async () => ({ kind: "dismissed" });
+vi.mock("./checkout-support", async (actual) => ({
+  ...(await actual<typeof import("./checkout-support")>()),
+  payWithRazorpay: (...args: unknown[]) => {
+    calls.push({ name: "razorpay", args });
+    return razorpay();
+  },
+}));
+
+const { DonatePanel, POLL_MS } = await import("./donate-panel");
+const { tokenStore, messageLimit } = await import("./checkout-support");
+
+const ok = (data: unknown, status = 200): Result => ({ ok: true, status, data });
+const fail = (status: number, error: string): Result => ({
+  ok: false,
+  error: { kind: "http", status, error, code: null },
+});
+const TOKEN = "a".repeat(64);
+const creator = { slug: "tsukii", name: "Tsukii", tts_enabled: true } as Creator;
+const pricing = {
+  currency: "INR",
+  min_text: 40,
+  min_tts: 40,
+  tts_enabled: true,
+  message_char_tiers: null,
+} as Pricing;
+const rzpOrder = {
+  order_id: "hc_1_abc",
+  razorpay_order_id: "order_TEST1",
+  razorpay_key_id: "rzp_test_x",
+  amount: 100,
+  amount_subunits: 10000,
+  currency: "INR",
+  status_token: TOKEN,
+};
+const status = (state: string, message = state) =>
+  ok({
+    order_id: "hc_1_abc",
+    payment_status: "pending",
+    amount: 100,
+    currency: "INR",
+    state,
+    message,
+    can_retry: false,
+  });
+const names = () => calls.map((c) => c.name);
+
+const assign = vi.fn();
+beforeEach(() => {
+  calls.length = 0;
+  answers = { paymentOptions: () => ok({ gateways: ["razorpay"], stripe_minimums: {} }) };
+  razorpay = async () => ({ kind: "dismissed" });
+  assign.mockReset();
+  sessionStorage.clear();
+  vi.stubGlobal("location", { search: "", assign, origin: "https://hyperchat.space" });
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+async function fill(amount = "100", message = "hi") {
+  render(<DonatePanel creator={creator} pricing={pricing} accent="#4fb3a9" />);
+  await screen.findByRole("button", { name: "Send", hidden: false });
+  await vi.waitFor(() =>
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false),
+  );
+  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ravi" } });
+  fireEvent.change(screen.getByLabelText("Amount"), { target: { value: amount } });
+  fireEvent.change(screen.getByLabelText("Message (optional)"), { target: { value: message } });
+}
+const send = () => fireEvent.submit(document.querySelector("form")!);
+
+describe("the form", () => {
+  it("asks payment options from the browser and hides the picker when only Razorpay is offered", async () => {
+    await fill();
+    expect(names()).toContain("paymentOptions");
+    expect(screen.queryByRole("group", { name: "Pay with" })).toBeNull();
+    // The page puts the panel inside <main>; alone here it has no landmark, so only that rule is off.
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+  });
+
+  it("offers Razorpay or Stripe before the first attempt, with Stripe's minimum", async () => {
+    answers.paymentOptions = () =>
+      ok({ gateways: ["razorpay", "stripe"], stripe_minimums: { INR: "50.00" } });
+    await fill();
+    fireEvent.click(screen.getByLabelText(/Stripe/));
+    expect(screen.getByText(/Stripe minimum/).textContent).toMatch(/50/);
+  });
+
+  it("sends one checkout with the amount as a decimal string, even on a double click", async () => {
+    answers.checkout = () => ok(rzpOrder, 201);
+    answers.status = () => status("pending");
+    await fill("100.50");
+    send();
+    send();
+    await vi.waitFor(() => expect(names()).toContain("razorpay"));
+    const checkouts = calls.filter((c) => c.name === "checkout");
+    expect(checkouts).toHaveLength(1);
+    expect(checkouts[0]!.args).toEqual([
+      "tsukii",
+      { name: "Ravi", amount: "100.50", currency: "INR", message: "hi", gateway: "razorpay" },
+    ]);
+    expect(tokenStore.get("hc_1_abc")).toBe(TOKEN); // kept for this order only
+  });
+
+  it("shows the API's sentence for a refused checkout", async () => {
+    answers.checkout = () => fail(400, "Text messages require minimum INR 40");
+    await fill("10");
+    send();
+    expect((await screen.findByRole("alert")).textContent).toBe("Text messages require minimum INR 40");
+  });
+
+  it("limits the message to the creator's tier for the amount", () => {
+    const tiers = [
+      { min_amount: 40, max_chars: 100 },
+      { min_amount: 200, max_chars: 300 },
+    ];
+    expect(messageLimit(null, 10)).toBe(500);
+    expect(messageLimit(tiers, 250)).toBe(300);
+    expect(messageLimit(tiers, 50)).toBe(100);
+    expect(messageLimit(tiers, 10)).toBe(100);
+  });
+});
+
+describe("paying with Razorpay", () => {
+  it("opens Checkout with the API's order, confirms once, and shows success only on state confirmed", async () => {
+    answers.checkout = () => ok(rzpOrder, 201);
+    razorpay = async () => ({ kind: "paid", razorpay_payment_id: "pay_TEST1", razorpay_signature: "sig" });
+    answers.confirm = () => status("processing", "Payment received, confirming…");
+    await fill();
+    send();
+    expect(await screen.findByText("Payment received, confirming…")).toBeTruthy();
+    expect(screen.queryByText(/Thank you/)).toBeNull(); // processing is not success
+    const opened = calls.find((c) => c.name === "razorpay")!.args[0];
+    expect(opened).toMatchObject({
+      razorpay_order_id: "order_TEST1",
+      razorpay_key_id: "rzp_test_x",
+      amount_subunits: 10000,
+    });
+    expect(calls.filter((c) => c.name === "confirm")).toHaveLength(1);
+    expect(calls.find((c) => c.name === "confirm")!.args).toEqual([
+      "hc_1_abc",
+      TOKEN,
+      { razorpay_payment_id: "pay_TEST1", razorpay_signature: "sig" },
+    ]);
+
+    answers.status = () => status("confirmed", "Your message is on its way.");
+    await vi.waitFor(() => expect(screen.getByText(/Thank you/)).toBeTruthy(), { timeout: POLL_MS + 2000 });
+    expect(tokenStore.get("hc_1_abc")).toBeNull(); // final: the token is gone
+  }, 15_000);
+
+  it("after a dismissed Checkout, pays again through /attempts with the same token, never a second checkout", async () => {
+    answers.checkout = () => ok(rzpOrder, 201);
+    answers.status = () => status("pending", "Waiting for payment");
+    answers.attempt = () => ok({ ...rzpOrder, status_token: undefined, reused: true });
+    await fill();
+    send();
+    const again = await screen.findByRole("button", { name: "Pay again" });
+    await vi.waitFor(() => expect((again as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(again);
+    await vi.waitFor(() => expect(calls.filter((c) => c.name === "razorpay")).toHaveLength(2));
+    expect(calls.filter((c) => c.name === "checkout")).toHaveLength(1);
+    expect(calls.find((c) => c.name === "attempt")!.args).toEqual(["hc_1_abc", TOKEN, "razorpay"]);
+  });
+
+  it("shows the API's refusal of another attempt", async () => {
+    answers.checkout = () => ok(rzpOrder, 201);
+    answers.status = () => status("pending");
+    answers.attempt = () =>
+      fail(409, "This payment is still open. Finish it, or wait a moment and try again.");
+    await fill();
+    send();
+    const again = await screen.findByRole("button", { name: "Pay again" });
+    await vi.waitFor(() => expect((again as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(again);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/still open/);
+  });
+});
+
+describe("paying again", () => {
+  // The payment window reports paid, and the API's answer to that confirmation sets the state shown.
+  async function answered(state: string, canRetry = false) {
+    answers.checkout = () => ok(rzpOrder, 201);
+    razorpay = async () => ({ kind: "paid", razorpay_payment_id: "pay_1", razorpay_signature: "s" });
+    answers.confirm = () =>
+      ok({
+        order_id: "hc_1_abc",
+        payment_status: "pending",
+        amount: 100,
+        currency: "INR",
+        state,
+        message: `message for ${state}`,
+        can_retry: canRetry,
+      });
+    await fill();
+    send();
+    await screen.findByText(`message for ${state}`);
+  }
+
+  it.each(["delayed", "recovery", "uncertain"])(
+    "offers no retry in %s, where the API says not to pay again",
+    async (state) => {
+      await answered(state, true);
+      expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Pay with Razorpay instead" })).toBeNull();
+    },
+  );
+
+  it("offers a retry when unsuccessful only if the API allows one", async () => {
+    await answered("unsuccessful", true);
+    expect(screen.getByRole("button", { name: "Pay again" })).toBeTruthy();
+    cleanup();
+    await answered("unsuccessful", false);
+    expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+  });
+
+  it("offers Pay again, through /attempts, when the payment window could not be opened at all", async () => {
+    answers.checkout = () => ok(rzpOrder, 201);
+    answers.status = () => status("pending");
+    answers.attempt = () => ok(rzpOrder);
+    razorpay = async () => {
+      throw new Error("checkout.js blocked"); // nothing can have been paid through a window that never opened
+    };
+    await fill();
+    send();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/could not be opened/);
+    const again = await screen.findByRole("button", { name: "Pay again" });
+    await vi.waitFor(() => expect((again as HTMLButtonElement).disabled).toBe(false));
+    razorpay = async () => ({ kind: "dismissed" });
+    fireEvent.click(again);
+    await vi.waitFor(() => expect(calls.filter((c) => c.name === "razorpay")).toHaveLength(2));
+    expect(calls.filter((c) => c.name === "checkout")).toHaveLength(1); // one POST /donations, never two
+    expect(calls.find((c) => c.name === "attempt")!.args).toEqual(["hc_1_abc", TOKEN, "razorpay"]);
+  });
+
+  it("offers no retry when only the confirmation after a reported payment fails", async () => {
+    answers.checkout = () => ok(rzpOrder, 201);
+    answers.status = () => status("pending");
+    razorpay = async () => ({ kind: "paid", razorpay_payment_id: "pay_1", razorpay_signature: "s" });
+    answers.confirm = () => {
+      throw new Error("network down");
+    };
+    await fill();
+    send();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/don.t pay again/i);
+    expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+  });
+
+  it("says not to pay again, with no retry, when the confirmation cannot reach the API", async () => {
+    answers.checkout = () => ok(rzpOrder, 201);
+    answers.status = () => status("pending");
+    razorpay = async () => ({ kind: "paid", razorpay_payment_id: "pay_1", razorpay_signature: "s" });
+    answers.confirm = () => ({
+      ok: false,
+      error: { kind: "network", error: "The API could not be reached" },
+    });
+    await fill();
+    send();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/don.t pay again/i);
+    expect(screen.queryByText(/Please try again/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+  });
+
+  it("offers no retry while pending after a payment was reported (only after a closed window)", async () => {
+    await answered("pending", true);
+    expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+  });
+});
+
+describe("the Send button", () => {
+  it.each(["#111111", "#5a2a10"])(
+    "keeps its readable primary colours with the creator colour %s",
+    async (accent) => {
+      render(<DonatePanel creator={creator} pricing={pricing} accent={accent} />);
+      const button = await screen.findByRole("button", { name: "Send" });
+      expect(button.getAttribute("style")).toBeNull(); // the accent is decoration only, never the label's background
+    },
+  );
+});
+
+describe("Stripe", () => {
+  it("keeps the token for the order and goes to Stripe Checkout", async () => {
+    answers.paymentOptions = () => ok({ gateways: ["razorpay", "stripe"], stripe_minimums: {} });
+    answers.checkout = () =>
+      ok(
+        {
+          order_id: "hc_2_s",
+          gateway: "stripe",
+          checkout_url: "https://checkout.stripe.com/c/pay/cs_test_1",
+          amount: 5,
+          amount_subunits: 500,
+          currency: "USD",
+          status_token: TOKEN,
+        },
+        201,
+      );
+    await fill("5");
+    fireEvent.click(screen.getByLabelText(/Stripe/));
+    send();
+    await vi.waitFor(() =>
+      expect(assign).toHaveBeenCalledWith("https://checkout.stripe.com/c/pay/cs_test_1"),
+    );
+    expect(tokenStore.get("hc_2_s")).toBe(TOKEN);
+    expect(names()).not.toContain("razorpay");
+  });
+
+  it("on return, polls the status with this tab's token for that order", async () => {
+    tokenStore.put("hc_2_s", TOKEN);
+    vi.stubGlobal("location", {
+      search: "?order_id=hc_2_s&payment=stripe",
+      assign,
+      origin: "https://hyperchat.space",
+    });
+    answers.status = () => status("confirmed", "Thanks!");
+    const view = render(<DonatePanel creator={creator} pricing={pricing} accent="#000" />);
+    expect(await screen.findByText(/Thank you/)).toBeTruthy();
+    expect(calls.find((c) => c.name === "status")!.args).toEqual(["hc_2_s", TOKEN]);
+    expect(tokenStore.get("hc_2_s")).toBeNull();
+    // The token is gone now; a later render must keep the confirmed result, not fall back to "being processed".
+    view.rerender(<DonatePanel creator={creator} pricing={pricing} accent="#111" />);
+    expect(screen.getByText(/Thank you/)).toBeTruthy();
+    expect(screen.queryByText(/being processed/)).toBeNull();
+  });
+
+  it("without a token (another tab or browser) says it is processing, never that it failed", async () => {
+    vi.stubGlobal("location", {
+      search: "?order_id=hc_9_x&payment=stripe",
+      assign,
+      origin: "https://hyperchat.space",
+    });
+    render(<DonatePanel creator={creator} pricing={pricing} accent="#000" />);
+    const note = await screen.findByText(/being processed by the payment provider/);
+    expect(note.textContent).not.toMatch(/fail/i);
+    expect(names()).not.toContain("status");
+  });
+
+  it("after a cancelled Stripe Checkout offers only the switch to Razorpay", async () => {
+    tokenStore.put("hc_2_s", TOKEN);
+    vi.stubGlobal("location", {
+      search: "?order_id=hc_2_s&payment=cancelled",
+      assign,
+      origin: "https://hyperchat.space",
+    });
+    answers.status = () => status("pending", "Waiting for payment");
+    answers.attempt = () => ok({ ...rzpOrder, order_id: "hc_2_s", status_token: undefined }, 201);
+    render(<DonatePanel creator={creator} pricing={pricing} accent="#000" />);
+    const sw = await screen.findByRole("button", { name: "Pay with Razorpay instead" });
+    expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+    await act(async () => {
+      fireEvent.click(sw);
+    });
+    await vi.waitFor(() => expect(names()).toContain("razorpay"));
+    expect(calls.find((c) => c.name === "attempt")!.args).toEqual(["hc_2_s", TOKEN, "razorpay"]);
+  });
+});
+
+describe("after a cancelled Stripe Checkout, paying with Razorpay instead", () => {
+  const cancelledReturn = (search = "?order_id=hc_2_s&payment=cancelled") => {
+    tokenStore.put("hc_2_s", TOKEN);
+    vi.stubGlobal("location", { search, assign, origin: "https://hyperchat.space" });
+    answers.status = () => status("pending", "Waiting for payment");
+    answers.attempt = () => ok({ ...rzpOrder, order_id: "hc_2_s", status_token: undefined }, 201);
+  };
+  async function switchToRazorpay() {
+    render(<DonatePanel creator={creator} pricing={pricing} accent="#000" />);
+    const sw = await screen.findByRole("button", { name: "Pay with Razorpay instead" });
+    await act(async () => {
+      fireEvent.click(sw);
+    });
+    await vi.waitFor(() => expect(names()).toContain("razorpay"));
+  }
+
+  it("offers no retry once the payment is reported, nor after a reload with the resulting URL", async () => {
+    cancelledReturn();
+    razorpay = async () => ({ kind: "paid", razorpay_payment_id: "pay_1", razorpay_signature: "s" });
+    answers.confirm = () => status("pending", "Payment reported, waiting for the provider");
+    const replace = vi.spyOn(window.history, "replaceState");
+    await switchToRazorpay();
+    expect(await screen.findByText("Payment reported, waiting for the provider")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pay with Razorpay instead" })).toBeNull();
+    // The URL no longer says "cancelled" (order_id kept); a reload from it offers no retry either.
+    const url = String(replace.mock.calls.at(-1)![2]);
+    expect(url).toBe("?order_id=hc_2_s&payment=stripe");
+    replace.mockRestore();
+    cleanup();
+    vi.stubGlobal("location", { search: url, assign, origin: "https://hyperchat.space" });
+    render(<DonatePanel creator={creator} pricing={pricing} accent="#000" />);
+    expect(await screen.findByText("Waiting for payment")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Pay with Razorpay instead" })).toBeNull();
+  });
+
+  it("still offers Pay again when the Razorpay window is closed unpaid", async () => {
+    cancelledReturn();
+    razorpay = async () => ({ kind: "dismissed" });
+    await switchToRazorpay();
+    const again = await screen.findByRole("button", { name: "Pay again" });
+    expect(again).toBeTruthy();
+    expect(names().filter((n) => n === "checkout")).toHaveLength(0); // retries go through /attempts only
+  });
+});
+
+describe("the token store", () => {
+  it("keeps a token per order and refuses malformed ids or tokens", () => {
+    tokenStore.put("hc_1", TOKEN);
+    expect(tokenStore.get("hc_1")).toBe(TOKEN);
+    expect(tokenStore.get("hc_2")).toBeNull();
+    expect(tokenStore.get("../x")).toBeNull();
+    sessionStorage.setItem("hyperchat:donation:hc_3", "not-a-token");
+    expect(tokenStore.get("hc_3")).toBeNull();
+  });
+});

@@ -13,6 +13,7 @@ import logging
 import re
 from datetime import datetime
 from decimal import Decimal
+from urllib.parse import quote
 
 from app.core.errors import ApiError
 from app.core.timezones import IST
@@ -73,7 +74,8 @@ def links(d: dict, public_base: str | None, frontend_url: str,
             continue
         if len(signed) <= MAX_BUTTON_URL:
             out.append((label, signed))
-    out.append(("📊 Dashboard", f"{frontend_url.rstrip('/')}/dashboard/{d['streamer_slug']}"))
+    # The dashboard host's root, with the creator: "/dashboard/..." is the frontend's internal path segment (404)
+    out.append(("📊 Dashboard", f"{frontend_url.rstrip('/')}/?streamer={quote(d['streamer_slug'], safe='')}"))
     return out
 
 
