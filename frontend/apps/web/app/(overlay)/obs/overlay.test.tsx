@@ -185,6 +185,62 @@ describe("alerts overlay", () => {
     expect(screen.queryByText(/ sent /)).toBeNull(); // a truncated payload shows nothing
   });
 
+  it("shows the text at once and adds the donor picture when the API signs it, asking the token's own route", async () => {
+    const signedPicture =
+      "https://acct.r2.cloudflarestorage.com/bucket/donation-media/x.png?X-Amz-Signature=s";
+    answers["/api/v1/obs/donations/d1/picture"] = () => json({ media_url: signedPicture, expires_in: 120 });
+    const { AlertsOverlay } = await import("./alerts/alerts");
+    render(<AlertsOverlay />);
+    const ws = await live();
+    const stored = "https://media.example/donation-media/tsukii_1_x.png"; // private: never loaded
+    const donation = {
+      id: "d1",
+      name: "Asha",
+      amount: 150,
+      currency: "INR",
+      message: null,
+      kind: "tts",
+      media_url: stored,
+    };
+    act(() => ws.receive("audio-now-playing", { event_id: "p1", v: 1, donation }, CH.alerts));
+    expect(screen.getByText(/Asha sent/)).toBeTruthy(); // the text does not wait for the picture
+    await flush();
+    expect(document.querySelector("img")!.getAttribute("src")).toBe(signedPicture);
+    expect(document.body.innerHTML).not.toContain(stored);
+    const ask = fetches.find((c) => path(c) === "/api/v1/obs/donations/d1/picture")!;
+    expect(ask.init.method).toBe("POST");
+    expect(ask.init.credentials).toBe("omit");
+    expect(new Headers(ask.init.headers).get("x-obs-token")).toBe(TOKEN);
+    expect(ask.url).not.toContain(TOKEN);
+  });
+
+  it("leaves a text-only alert when the picture is refused, and asks nothing for a donation without one", async () => {
+    answers["/api/v1/obs/donations/d2/picture"] = () => json({ error: "Picture not found" }, 404);
+    const { AlertsOverlay } = await import("./alerts/alerts");
+    render(<AlertsOverlay />);
+    const ws = await live();
+    const base = { amount: 150, currency: "INR", message: null, kind: "tts" };
+    act(() =>
+      ws.receive(
+        "audio-now-playing",
+        { event_id: "p2", v: 1, donation: { ...base, id: "d2", name: "Ben", media_url: "x" } },
+        CH.alerts,
+      ),
+    );
+    await flush();
+    expect(screen.getByText(/Ben sent/)).toBeTruthy();
+    expect(document.querySelector("img")).toBeNull();
+    act(() =>
+      ws.receive(
+        "audio-now-playing",
+        { event_id: "p3", v: 1, donation: { ...base, id: "d3", name: "Cy", media_url: null } },
+        CH.alerts,
+      ),
+    );
+    await flush();
+    expect(paths().filter((p) => p.includes("/picture"))).toEqual(["/api/v1/obs/donations/d2/picture"]);
+  });
+
   it("shows a positioning guide only while the creator asks for it", async () => {
     const { AlertsOverlay } = await import("./alerts/alerts");
     render(<AlertsOverlay />);

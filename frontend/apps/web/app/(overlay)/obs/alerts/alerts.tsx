@@ -8,8 +8,9 @@ import { colour, money, plain, type OverlaySettings } from "../overlay-api";
  * The alerts overlay: what plays now, from the token's own alerts channel. `audio-now-playing` is sent when the API's
  * audio player (/obs/player, decision D2, its own Browser Source) starts an item; `vaani-celebration` on payment. The
  * look follows the creator's colour, alert size and positioning guides (overlay settings, live). One default style:
- * the numbered legacy styles (alert_overlay_id) are not rebuilt here. Pictures are not shown: the event carries the
- * stored picture address, which is private (only the player's claim is signed).
+ * the numbered legacy styles (alert_overlay_id) are not rebuilt here. The event carries identifiers only: when the
+ * donation has a picture, the text shows at once and the picture is added when POST /obs/donations/{id}/picture signs
+ * it; a refusal or no answer leaves a text-only alert.
  * shortcut: no end event or duration exists, so an alert shows SHOW_MS or until the next one; use the item's length
  * if the API ever sends it.
  */
@@ -28,6 +29,8 @@ export type Alert = {
   currency: string;
   message: string | null;
   kind: string;
+  /** The donation has a picture of its own (the event's address is private: never loaded, only asked about). */
+  hasPicture: boolean;
 };
 
 function alertFrom(event: string, data: Record<string, unknown>): Alert | null {
@@ -41,6 +44,7 @@ function alertFrom(event: string, data: Record<string, unknown>): Alert | null {
     currency: d.currency,
     message: typeof d.message === "string" ? d.message : null,
     kind: event === "vaani-celebration" ? "celebration" : String(d.kind ?? ""),
+    hasPicture: event === "audio-now-playing" && typeof d.id === "string" && typeof d.media_url === "string",
   };
 }
 
@@ -49,6 +53,7 @@ export function AlertsOverlay() {
   const fresh = useFresh();
   const [settings, setSettings] = useState<OverlaySettings | null>(null);
   const [alert, setAlert] = useState<Alert | null>(null);
+  const [picture, setPicture] = useState<{ id: string; url: string } | null>(null);
   const hide = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(hide.current), []);
 
@@ -70,6 +75,8 @@ export function AlertsOverlay() {
       const next = alertFrom(event, data);
       if (!next) return;
       setAlert(next);
+      if (next.hasPicture && obs.kind === "ready")
+        void obs.api.picture(next.id).then((url) => url && setPicture({ id: next.id, url }));
       clearTimeout(hide.current);
       hide.current = setTimeout(() => setAlert(null), SHOW_MS);
     },
@@ -82,21 +89,31 @@ export function AlertsOverlay() {
     currency: "INR",
     message: "Alerts appear here.",
     kind: "tts",
+    hasPicture: false,
   };
   const shown = alert ?? (settings?.overlay_adjust_mode ? sample : null);
   return (
     <OverlayFrame obs={obs} label="HyperChat alerts">
-      {shown && <AlertBox alert={shown} settings={settings} guide={!alert} />}
+      {shown && (
+        <AlertBox
+          alert={shown}
+          picture={alert && picture?.id === alert.id ? picture.url : null}
+          settings={settings}
+          guide={!alert}
+        />
+      )}
     </OverlayFrame>
   );
 }
 
 export function AlertBox({
   alert,
+  picture,
   settings,
   guide,
 }: {
   alert: Alert;
+  picture: string | null;
   settings: OverlaySettings | null;
   guide: boolean;
 }) {
@@ -117,6 +134,10 @@ export function AlertBox({
         className={`w-full max-w-md rounded-xl border-4 bg-black/75 px-5 py-4 text-center shadow-lg ${guide ? "border-dashed" : ""}`}
       >
         {guide && <p className="mb-1 text-xs uppercase tracking-wide opacity-80">Positioning guide</p>}
+        {picture && (
+          // eslint-disable-next-line @next/next/no-img-element -- a 120-second signed bucket URL, not an optimisable asset
+          <img src={picture} alt="" className="mx-auto mb-2 max-h-40 max-w-full rounded-md" />
+        )}
         <p className="text-2xl font-bold" style={{ color: accent }}>
           {plain(alert.name)} sent {money(alert.amount, alert.currency)}
         </p>

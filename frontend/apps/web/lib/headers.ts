@@ -39,7 +39,10 @@ export function securityHeaders(
     // checkout.js's own <style> is refused here on purpose; its rules ship in [slug]/razorpay-checkout.css.
     dev ? "style-src 'self' 'unsafe-inline'" : `style-src 'self' 'nonce-${nonce}'`,
     "style-src-attr 'unsafe-inline'",
-    "img-src 'self' data: blob: https:",
+    // The OBS overlay shows only donor pictures, signed on the media bucket: exactly that origin.
+    zone === "overlay"
+      ? `img-src 'self'${mediaOrigin ? ` ${mediaOrigin}` : ""}`
+      : "img-src 'self' data: blob: https:",
     "font-src 'self'",
     // Donor checkout runs on the public host only: Razorpay Checkout's frame and its API (checkout.js itself loads
     // under 'strict-dynamic'). Razorpay publishes no host list; a real payment on DEV is still to be checked.
