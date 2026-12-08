@@ -31,6 +31,14 @@ case "${1:-}" in
         VSVC=hyperchat-prod-stepup; VAPP=/opt/hyperchat-prod-stepup; VETC=/etc/hyperchat-prod-stepup ;;
   *) echo "usage: $0 dev|prod" >&2; exit 2 ;;
 esac
+# DEV's cluster: the shared VPS's 15/restoretest (default) or DEV's own PostgreSQL 17 host; same port and database.
+if [ "$1" = dev ]; then
+  case "${HYPERCHAT_DEV_CLUSTER:-15/restoretest}" in
+    15/restoretest) ;;
+    17/hyperchat_dev) PGCONF=/etc/postgresql/17/hyperchat_dev ;;
+    *) echo "HYPERCHAT_DEV_CLUSTER must be 15/restoretest or 17/hyperchat_dev" >&2; exit 2 ;;
+  esac
+fi
 HERE="$(cd "$(dirname "$0")" && pwd)"  # the checkout: the pg_hba template and the role audit
 P="${HYPERCHAT_CHECK_PREFIX:-}"
 OWNER="${HYPERCHAT_CHECK_OWNER:-root}"

@@ -79,7 +79,8 @@ the apex sitemap. It is anonymous and sets no cookie, like E1.
 
 **Reserved marketing paths (owner decision R6).** The Next.js app owns the `hyperchat.space` apex and forwards the
 marketing site's paths to it (PDP v2.0 addendum §2.1), so these are reserved and no creator can take them:
-`features`, `creators`, `company`, `whats-new`, `demo-signup`, `viewer-terms`, `shipping`, `legal-archive`, the
+`features`, `creators`, `company`, `whats-new`, `demo-signup`, `viewer-terms`, `shipping`, `partner-program`
+(added 2026-12-06), `legal-archive`, the
 static folders `images`, `intro`, `licenses`, `mascot`, `partners`, `sculpture`, `social`, and `robots`. `support`,
 `privacy-policy`, `terms-and-conditions`, `cancellation-refunds`, `feature-showcase`, `about`, `contact`, `assets`
 and `sitemap` were already reserved. Any new marketing route needs its name reserved first. Existing creators holding

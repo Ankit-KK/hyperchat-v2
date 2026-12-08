@@ -48,6 +48,9 @@ def test_check_names_are_stable_and_every_suite_still_runs():
         assert WORKFLOW["jobs"][job]["env"]["HYPERCHAT_TEST_VERIFY_ADMIN"] == \
             "host=localhost port=5432 user=postgres dbname=postgres"
     assert "nginx_ratelimit_check.sh" in str(WORKFLOW["jobs"]["deploy-config"]["steps"])
+    # DEV's own host (Ubuntu 24.04, nginx 1.24): the DEV files are checked on that nginx too
+    dev_only = [s for s in WORKFLOW["jobs"]["deploy-config"]["steps"] if "HYPERCHAT_NGINX_DEV_ONLY=1" in str(s.get("run", ""))]
+    assert len(dev_only) == 1 and "ubuntu:24.04" in dev_only[0]["run"]
     # Strix run 13: setup_cluster.sh on throwaway 15 + 17 clusters, PGDG through the pinned-key installer
     pg = str(WORKFLOW["jobs"]["deploy-config"]["steps"])
     assert "tests/e2e/postgres_cluster_check.sh" in pg and "HYPERCHAT_THROWAWAY_CONTAINER=1" in pg
@@ -245,7 +248,7 @@ def test_every_external_image_and_apt_fetch_in_ci_goes_through_the_retry_helper(
                 for image in _IMAGE.findall(line):
                     images_seen += 1
                     assert image in pulled, (job, name, image)
-    assert images_seen >= 3 and apt_installs == 3  # nginx, ubuntu, postgres 15; all three apt installs (incl. the invoice-scan step): not vacuous
+    assert images_seen >= 3 and apt_installs == 4  # nginx, ubuntu, postgres 15; all four apt installs (incl. the invoice-scan step and the DEV files on 24.04): not vacuous
     helper = (REPO / APT).read_text(encoding="utf-8")
     assert "azure.archive.ubuntu.com" in helper and "ftp.debian.org" in helper  # the official-mirror fallbacks
     assert "--error-on=any" in helper and "trusted=yes" not in helper and "allow-unauthenticated" not in helper
