@@ -253,7 +253,11 @@ function AddModerator({ creator, onAdded }: { creator: CreatorRef; onAdded: () =
 
   const input = "h-10 w-full rounded-md border border-border bg-background px-3";
   return (
-    <form onSubmit={(e) => void add(e)} className="space-y-3 rounded-md border border-border p-4">
+    <form
+      method="post"
+      onSubmit={(e) => void add(e)}
+      className="space-y-3 rounded-md border border-border p-4"
+    >
       <h3 className="font-semibold">Add a moderator</h3>
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="flex flex-col gap-1">
