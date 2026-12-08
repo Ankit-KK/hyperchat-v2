@@ -11,6 +11,7 @@ import { Interactions } from "./interactions";
 import { Moderation } from "./moderation";
 import { ObsLinksView } from "./obs-links";
 import { SettingsView } from "./settings";
+import { SoundboardView } from "./soundboard";
 
 /** The checklist's conditions (backend/app/onboarding/checklist.py CONDITIONS), in the creator's words. */
 const CONDITION_LABELS: Record<string, string> = {
@@ -33,12 +34,13 @@ const STATE_LABELS: Record<string, string> = {
   blocked: "Blocked: contact support",
 };
 
-type Section = "setup" | "interactions" | "moderation" | "obs" | "images" | "settings";
+type Section = "setup" | "interactions" | "moderation" | "obs" | "soundboard" | "images" | "settings";
 const SECTIONS: [Section, string][] = [
   ["setup", "Setup"],
   ["interactions", "Interactions"],
   ["moderation", "Moderation"],
   ["obs", "OBS"],
+  ["soundboard", "Soundboard"],
   ["images", "Images"],
   ["settings", "Settings"],
 ];
@@ -115,6 +117,7 @@ export function CreatorHome() {
       {section === "interactions" && <Interactions key={current.id} creator={current} />}
       {section === "moderation" && <Moderation key={current.id} creator={current} />}
       {section === "obs" && <ObsLinksView key={current.id} creator={current} />}
+      {section === "soundboard" && <SoundboardView key={current.id} creator={current} />}
       {section === "images" && <Images key={current.id} creator={current} />}
       {section === "settings" && <SettingsView key={current.id} creator={current} />}
     </div>

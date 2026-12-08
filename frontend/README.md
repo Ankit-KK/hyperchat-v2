@@ -271,6 +271,22 @@ link. The links are secrets (anyone with one plays the creator's alerts):
 - Making a new link while one is in use asks first: the old one stops 60 seconds later (`GRACE_SECONDS`,
   backend/app/obs/tokens.py). Revoking asks first and stops the link at once.
 
+### Creator dashboard: Custom Soundboard (phase 3d-2b)
+
+The Soundboard section reads `GET .../soundboard/terms` first and shows that state as text only: not available yet
+(not enabled, or the terms not accepted) or switched off by HyperChat (revoked). There is no accept control and no
+accept call in the client (owner decision: acceptance is not built here). Only when the terms say `usable` is the board
+read; a `403 soundboard_disabled` or `soundboard_terms_required` from any soundboard call switches the whole section to
+that text.
+
+- The board (`GET .../soundboard`): visible sounds in order, then hidden ones, each with its picture (a signed URL the
+  board answers), length and source. Play asks `POST .../soundboard/play` for a two-minute URL on each click; the
+  stored `audio_url` is only an identifier. Neither URL is stored.
+- Changes are one `PATCH .../soundboard` each (hide, show at the first free place, rename, move), then the board is
+  read again. A move exchanges places with the nearest movable sound in one `reorder`; locked sounds keep their place
+  and have only Play. Restore defaults asks first (`POST .../restore-defaults`).
+- Custom sound uploads, swaps, replacements and deletion are phase 3d-2c.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`

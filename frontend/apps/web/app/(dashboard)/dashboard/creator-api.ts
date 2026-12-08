@@ -63,6 +63,10 @@ export type ObsLinks = {
   player_url: string;
   media_source_url: string;
 };
+export type SoundboardTerms = Schemas["app__soundboard__models__TermsStatus"];
+export type Board = Schemas["Board"];
+export type Slot = Schemas["Slot"];
+export type BoardChanges = Partial<Schemas["SoundboardChanges"]>; // each list defaults to [] on the server
 export type Transcription = { status: string; transcript: string | null };
 export type ImageKind = "profile" | "background";
 export type CurrentImage = {
@@ -171,6 +175,28 @@ export const creatorApi = {
           params: { streamer, donation_id: donationId },
         },
       ),
+    ),
+  /** Read only: the Custom Soundboard terms are accepted elsewhere (owner decision), so no accept call exists here. */
+  soundboardTerms: (streamer: string) =>
+    browserApi.get("/api/v1/dashboard/streamers/{streamer}/soundboard/terms", { params: { streamer } }),
+  board: (streamer: string) =>
+    browserApi.get("/api/v1/dashboard/streamers/{streamer}/soundboard", { params: { streamer } }),
+  changeBoard: (streamer: string, changes: BoardChanges) =>
+    browserApi.patch(
+      "/api/v1/dashboard/streamers/{streamer}/soundboard",
+      { hide: [], update: [], reorder: [], unhide: [], ...changes },
+      { params: { streamer } },
+    ),
+  restoreBoard: (streamer: string) =>
+    browserApi.post("/api/v1/dashboard/streamers/{streamer}/soundboard/restore-defaults", undefined, {
+      params: { streamer },
+    }),
+  /** A two-minute signed URL for one of the board's own sounds: asked on each click, never stored. */
+  playSound: (streamer: string, soundUrl: string) =>
+    browserApi.post(
+      "/api/v1/dashboard/streamers/{streamer}/soundboard/play",
+      { sound_url: soundUrl },
+      { params: { streamer } },
     ),
   bans: (streamer: string) =>
     browserApi.get("/api/v1/dashboard/streamers/{streamer}/moderation/banned-donors", {
