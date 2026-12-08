@@ -104,14 +104,8 @@ export function overlayApi(token: string) {
 }
 export type OverlayApi = ReturnType<typeof overlayApi>;
 
-/** Stored text is entity-encoded by the API (payments/rules.py sanitize); shown as plain text, never as HTML. */
-export const plain = (text: string) =>
-  text
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#x27;/g, "'")
-    .replace(/&amp;/g, "&");
+/** Stored donor text, decoded for display (lib/text.ts). */
+export { plain } from "../../../lib/text";
 
 /** A creator colour only as #rrggbb; anything else falls back to HyperChat's own. */
 export const colour = (value: unknown) =>
