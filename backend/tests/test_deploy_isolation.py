@@ -353,6 +353,9 @@ def test_setup_cluster_syncs_each_clusters_own_map_and_no_longer_appends_once():
     script = read("postgres/setup_cluster.sh")
     assert re.search(r'17/hyperchat\)\s+IDENT="\$HERE/pg_ident\.production\.conf"', script)
     assert re.search(r'15/restoretest\)\s+IDENT="\$HERE/pg_ident\.conf"', script)
+    # DEV on its own PostgreSQL 17 host: the DEV map, never the production one
+    assert re.search(r'17/hyperchat_dev\)\s+IDENT="\$HERE/pg_ident\.conf"', script)
+    assert not re.search(r'17/hyperchat_dev\)\s+IDENT="\$HERE/pg_ident\.production\.conf"', script)
     assert re.search(r"\*\) echo .*no ident map.*exit 1", script)  # any other cluster is refused
     assert ">> \"$CONF/pg_ident.conf\"" not in script and "sync_pg_ident.sh" in script
     for check in ("pg_hba_file_rules", "pg_ident_file_mappings", "restore_backups"):
@@ -760,6 +763,49 @@ def test_the_audit_refuses_a_process_tree_in_another_group(tmp_path):
                for line in out.stdout.splitlines()), out.stdout
     assert any(line.startswith("FAIL  release tree /opt/hyperchat-paymonitor is group hyperchat")
                for line in out.stdout.splitlines()), out.stdout
+
+
+def test_a_new_cluster_gets_utf8_and_c_utf8_never_the_callers_locale():
+    # D-6: DEV's database on 15/restoretest is UTF8 / C.UTF-8; a C locale once gave a SQL_ASCII scratch cluster
+    create = [line for line in read("postgres/setup_cluster.sh").splitlines() if line.strip().startswith("pg_createcluster")]
+    assert len(create) == 1 and "--encoding=UTF8 --locale=C.UTF-8" in create[0] and "--data-checksums" in create[0]
+
+
+def move_dev_cluster(root: Path) -> None:
+    """The same correct DEV layout, with DEV's cluster at 17/hyperchat_dev (DEV's own PostgreSQL 17 host)."""
+    old, new = root / "etc/postgresql/15/restoretest", root / "etc/postgresql/17/hyperchat_dev"
+    new.parent.mkdir(parents=True)
+    old.rename(new)
+    new.parent.chmod(0o750)
+
+
+@needs_bash
+def test_the_audit_reads_devs_own_pg17_cluster_only_when_told(tmp_path, monkeypatch):
+    base, moved = tmp_path / "vps", tmp_path / "own"
+    for root in (base, moved):
+        root.mkdir()
+        fake_dev(root)
+    move_dev_cluster(moved)
+    today = audit(base)  # no setting: exactly today's audit
+    monkeypatch.setenv("HYPERCHAT_DEV_CLUSTER", "17/hyperchat_dev")
+    own = audit(moved)
+    assert today.returncode == own.returncode == 0, own.stdout + own.stderr
+    assert own.stdout.replace("17/hyperchat_dev", "15/restoretest") == today.stdout  # the same checks, its own files
+    monkeypatch.delenv("HYPERCHAT_DEV_CLUSTER")
+    unset = audit(moved)  # the PG17 layout without the setting looks for 15/restoretest and fails
+    assert unset.returncode == 1 and "FAIL  /etc/postgresql/15/restoretest/pg_hba.conf or pg_ident.conf missing" in unset.stdout
+
+
+@needs_bash
+@pytest.mark.parametrize("value", ["17/hyperchat", "18/hyperchat_dev", "15/hyperchat_dev", "", "17/hyperchat_dev "])
+def test_the_audit_refuses_any_other_dev_cluster(tmp_path, monkeypatch, value):
+    fake_dev(tmp_path)
+    monkeypatch.setenv("HYPERCHAT_DEV_CLUSTER", value)
+    out = audit(tmp_path)
+    if value == "":  # empty = unset (the shell default): today's cluster
+        assert out.returncode == 0, out.stdout
+        return
+    assert out.returncode == 2 and out.stdout == "" and "must be 15/restoretest or 17/hyperchat_dev" in out.stderr
 
 
 @needs_bash

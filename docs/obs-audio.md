@@ -13,6 +13,7 @@ OBS browser source  …/obs/player#token=obs_…   (the token stays in the #frag
         tx: SKIP LOCKED pop + audio_played_at + outbox audio-now-playing  → 200 item | 204 (Retry-After)
   one reused <audio> element plays the item
 Alerts overlay (frontend, Phase 13) ◄── audio-now-playing / vaani-celebration on private-{slug}-alerts
+  POST /api/v1/obs/donations/{id}/picture      the donor picture of the alert playing now: one signed URL, 120 s
 OBS Media Source (compatibility):  GET /api/v1/obs/audio/next?token=obs_…  → 302 to the audio file | 204
 ```
 
@@ -114,12 +115,20 @@ creator id (`tts-audio/<creator id>/…`, Phase 8 key layout); they are sent on 
 - **`GET`:** id, state (`active | revoking | revoked | expired | inactive`), times, usage count.
 - **`DELETE /{id}`:** revokes immediately.
 
-**OBS requests** (session, claim, next, channel auth) accept the token in the `x-obs-token` header, or in `?token=` (Media Source).
+**Donor picture** (`POST /api/v1/obs/donations/{donation_id}/picture`, `x-obs-token`): `{media_url, expires_in: 120}`,
+`no-store`. The alerts overlay asks for it when `audio-now-playing` names a donation (events carry identifiers only).
+Only the token's own creator, only that creator's paid and approved donation whose audio was claimed in the last
+5 minutes (`audio_played_at`), and only the creator's own upload (`payments/rules.upload_key` "media", as the claim).
+Every other case is the same `404 {"error": "Picture not found"}`; `503` ("Media playback is not available") without signing (the reason codes are internal: error bodies carry the message only). The URL is never
+logged or stored.
+
+**OBS requests** (session, claim, next, channel auth, picture) accept the token in the `x-obs-token` header, or in `?token=` (Media Source).
 The `Origin` must be absent, allow-listed, or the API's own origin (the player is served by the API).
 
 - **Limits:**
   - claim / next: 120 per minute per token
   - session: 30 per minute per token
+  - donor picture: 30 per minute per token
   - replay: 30 per hour per creator
 
 ## Player
@@ -127,7 +136,10 @@ The `Origin` must be absent, allow-listed, or the API's own origin (the player i
 `/obs/player` is static HTML with `/obs/player.js` and `/obs/player.css`. It has no third-party code, a strict CSP
 (`script-src 'self'`, `connect-src 'self' wss://*.pusher.com`, `media-src 'self' <S3 endpoint>/`), and is `noindex`.
 
-1. It reads the token from the fragment and immediately removes it from the address bar.
+1. It reads the token from the fragment. In a normal browser it removes it from the address bar at once. Inside OBS
+   (`window.obsstudio`, set by obs-browser when the page's script context is created) the fragment stays: OBS's
+   "Refresh cache of current page" and "Refresh browser when scene becomes active" reload the current URL, OBS has no
+   address bar, and a fragment is never sent to a server.
 2. It loads the session.
 3. It checks that audio can play (OBS allows autoplay; a normal browser tab shows one "Click to enable audio" button first).
 4. It subscribes to its token's audio channel (`realtime.audio_channel` from the session: `private-{slug}-audio-t{tag}`, per token since NV-4, see `docs/realtime.md`), then claims items one at a time (single-flight, never while playing) on:
