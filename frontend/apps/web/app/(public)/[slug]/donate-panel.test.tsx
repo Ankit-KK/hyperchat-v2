@@ -262,6 +262,39 @@ describe("the Creator Edition form (package 1b)", () => {
   });
 });
 
+describe("the review sheet (package 1b)", () => {
+  it("shows the draft, sends nothing until Pay, keeps the draft on Back, and pays with exactly one checkout", async () => {
+    answers.checkout = () => ok(rzpOrder, 201);
+    await fill("120", "great stream");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const sheet = await screen.findByRole("dialog", { name: "Review your interaction" });
+    expect(sheet.textContent).toContain("Tsukii");
+    expect(sheet.textContent).toContain("Ravi");
+    expect(sheet.textContent).toContain("great stream");
+    expect(sheet.textContent).toContain("₹120.00");
+    expect(names()).not.toContain("checkout");
+    fireEvent.click(within(sheet).getByRole("button", { name: "Back" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((screen.getByLabelText("Message (optional)") as HTMLTextAreaElement).value).toBe("great stream");
+    expect(names()).not.toContain("checkout");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const again = await screen.findByRole("dialog", { name: "Review your interaction" });
+    await act(async () => {
+      fireEvent.click(within(again).getByRole("button", { name: /^Pay / }));
+    });
+    await vi.waitFor(() => expect(names().filter((n) => n === "checkout")).toHaveLength(1));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("does not open while the form is incomplete", async () => {
+    await fill("120");
+    fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(names()).not.toContain("checkout");
+  });
+});
+
 describe("paying again", () => {
   // The payment window reports paid, and the API's answer to that confirmation sets the state shown.
   async function answered(state: string, canRetry = false) {

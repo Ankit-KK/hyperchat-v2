@@ -4,6 +4,11 @@ import {
   Alert,
   AudioLines,
   Button,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
   ImageIcon,
   Label,
   Mic,
@@ -146,6 +151,27 @@ function DonateForm({
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false); // state lags a render; two submits in one tick must still send once
   const [outcome, setOutcome] = useState<Outcome>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  // The review sheet (Creator Edition's review step): a snapshot of the draft. It sends nothing itself: "Pay" submits
+  // the form once, through the same onSubmit (and its one-request guard) as before.
+  const [review, setReview] = useState<{ name: string; detail: string } | null>(null);
+  function openReview() {
+    const form = formRef.current;
+    if (!form || pending || !form.reportValidity()) return;
+    setOutcome(null);
+    if (kind === "hypersound" && !sound) return setOutcome({ tone: "error", text: "Choose a sound." });
+    if (kind === "voice" && !recording)
+      return setOutcome({ tone: "error", text: "Record a voice message first." });
+    if (kind === "media" && !picture) return setOutcome({ tone: "error", text: "Choose a picture first." });
+    const data = new FormData(form);
+    const detail =
+      kind === "text"
+        ? text(data, "message").trim()
+        : kind === "ai_sfx" || kind === "ai_music"
+          ? text(data, "prompt").trim()
+          : "";
+    setReview({ name: text(data, "name").trim(), detail });
+  }
   const both = !!options && options.gateways.includes("razorpay") && options.gateways.includes("stripe");
   const onlyStripe = !!options && options.gateways.length === 1 && options.gateways[0] === "stripe";
   const chosen: Gateway = onlyStripe ? "stripe" : both ? gateway : "razorpay";
@@ -248,7 +274,7 @@ function DonateForm({
   }
 
   return (
-    <form method="post" onSubmit={onSubmit} className="mt-5 space-y-4">
+    <form method="post" ref={formRef} onSubmit={onSubmit} className="mt-5 space-y-4">
       <Field label="Your name" name="name" required maxLength={100} autoComplete="nickname" />
       <div className="grid grid-cols-[1fr_auto] gap-3">
         <Field
@@ -377,7 +403,8 @@ function DonateForm({
       )}
       {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
       <Button
-        type="submit"
+        type="button"
+        onClick={openReview}
         size="lg"
         disabled={pending || !options}
         aria-busy={pending}
@@ -391,6 +418,47 @@ function DonateForm({
           </span>
         )}
       </Button>
+      <Dialog open={!!review} onOpenChange={(open) => !open && setReview(null)}>
+        <DialogContent layout="sheet" closeLabel="Back to the form">
+          <DialogTitle>Review your interaction</DialogTitle>
+          <DialogDescription>
+            Nothing is sent or paid until you choose Pay. Going back keeps your draft.
+          </DialogDescription>
+          {review && (
+            <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+              <dt className="text-muted-foreground">For</dt>
+              <dd className="break-words">{creator.name}</dd>
+              <dt className="text-muted-foreground">From</dt>
+              <dd className="break-words">{review.name}</dd>
+              <dt className="text-muted-foreground">What</dt>
+              <dd>{KIND_LABELS[kind]}</dd>
+              {review.detail && (
+                <>
+                  <dt className="text-muted-foreground">{kind === "text" ? "Message" : "Description"}</dt>
+                  <dd className="break-words whitespace-pre-wrap">{review.detail}</dd>
+                </>
+              )}
+              <dt className="text-muted-foreground">Amount</dt>
+              <dd className="tabular-nums">{total}</dd>
+              <dt className="text-muted-foreground">Pay with</dt>
+              <dd>{chosen === "stripe" ? "Stripe" : "Razorpay"}</dd>
+            </dl>
+          )}
+          <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+            <DialogClose asChild>
+              <Button variant="secondary">Back</Button>
+            </DialogClose>
+            <Button
+              onClick={() => {
+                setReview(null);
+                formRef.current?.requestSubmit(); // the one checkout, through onSubmit
+              }}
+            >
+              Pay {total}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {/* The website's own policies (W-2, owner 2026-12-08): links only, never a V2 copy; a new tab keeps the form. */}
       <nav aria-label="Policies">
         <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
