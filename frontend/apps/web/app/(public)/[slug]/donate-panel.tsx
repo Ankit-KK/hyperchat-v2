@@ -309,11 +309,20 @@ function DonationProgress({
       }
       setBusy(true);
       try {
-        const outcome = await payWithRazorpay(order, {
-          creator: creator.name,
-          donor: donation.name,
-          color: accent,
-        });
+        let outcome: Awaited<ReturnType<typeof payWithRazorpay>>;
+        try {
+          outcome = await payWithRazorpay(order, {
+            creator: creator.name,
+            donor: donation.name,
+            color: accent,
+          });
+        } catch {
+          // The window never opened (checkout.js blocked or failed to load): nothing can have been paid through it,
+          // so it counts as a closed window and Pay again is offered (through /attempts).
+          setDismissed(true);
+          setNote({ tone: "error", text: "Razorpay Checkout could not be opened. Please try again." });
+          return;
+        }
         setDismissed(outcome.kind === "dismissed");
         if (outcome.kind === "paid") {
           // Reported once; the status poll below is what decides what the donor sees.
@@ -325,7 +334,11 @@ function DonationProgress({
           else setNote(failure(confirmed));
         }
       } catch {
-        setNote({ tone: "error", text: "Razorpay Checkout could not be opened. Please try again." });
+        // After a reported payment: never offer a retry here; the status poll decides what the donor sees.
+        setNote({
+          tone: "error",
+          text: "Your payment was reported, but this page could not confirm it yet. Please don't pay again; it keeps checking.",
+        });
       } finally {
         setBusy(false);
         setPolls(0); // a fresh poll budget after each try

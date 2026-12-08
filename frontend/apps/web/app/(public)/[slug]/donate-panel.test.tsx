@@ -239,6 +239,38 @@ describe("paying again", () => {
     expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
   });
 
+  it("offers Pay again, through /attempts, when the payment window could not be opened at all", async () => {
+    answers.checkout = () => ok(rzpOrder, 201);
+    answers.status = () => status("pending");
+    answers.attempt = () => ok(rzpOrder);
+    razorpay = async () => {
+      throw new Error("checkout.js blocked"); // nothing can have been paid through a window that never opened
+    };
+    await fill();
+    send();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/could not be opened/);
+    const again = await screen.findByRole("button", { name: "Pay again" });
+    await vi.waitFor(() => expect((again as HTMLButtonElement).disabled).toBe(false));
+    razorpay = async () => ({ kind: "dismissed" });
+    fireEvent.click(again);
+    await vi.waitFor(() => expect(calls.filter((c) => c.name === "razorpay")).toHaveLength(2));
+    expect(calls.filter((c) => c.name === "checkout")).toHaveLength(1); // one POST /donations, never two
+    expect(calls.find((c) => c.name === "attempt")!.args).toEqual(["hc_1_abc", TOKEN, "razorpay"]);
+  });
+
+  it("offers no retry when only the confirmation after a reported payment fails", async () => {
+    answers.checkout = () => ok(rzpOrder, 201);
+    answers.status = () => status("pending");
+    razorpay = async () => ({ kind: "paid", razorpay_payment_id: "pay_1", razorpay_signature: "s" });
+    answers.confirm = () => {
+      throw new Error("network down");
+    };
+    await fill();
+    send();
+    expect((await screen.findByRole("alert")).textContent).toMatch(/don.t pay again/i);
+    expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
+  });
+
   it("offers no retry while pending after a payment was reported (only after a closed window)", async () => {
     await answered("pending", true);
     expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
