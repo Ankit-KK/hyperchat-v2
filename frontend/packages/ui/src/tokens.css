@@ -50,3 +50,25 @@
   --hc-radius-md: 0.375rem;
   --hc-radius-lg: 0.5rem;
 }
+
+/*
+ * The ivory card of the account pages (the website's signup card, login-form.css at 57a072f119): the same names on a
+ * light surface, so components inside follow. Contrast on ivory #f3ede2 (tokens.test.ts checks every figure):
+ *   foreground charcoal 14.07:1; muted-foreground #5f564c 6.17:1 (5.44:1 on the muted surface);
+ *   accent #75451d 6.86:1 (the website's label colour: copper itself is 3.34:1, too light for text);
+ *   destructive #9b2c1c 6.50:1 (5.74:1 on muted), ivory text on it 6.50:1; primary = the website's dark button;
+ *   border stone 3.16:1 and ring copper 3.34:1, UI parts only.
+ */
+.hc-surface-ivory {
+  --hc-color-background: #f3ede2;
+  --hc-color-foreground: #221f1c;
+  --hc-color-muted: #e8dfd0;
+  --hc-color-muted-foreground: #5f564c;
+  --hc-color-border: #8c847b;
+  --hc-color-ring: #b8702f;
+  --hc-color-primary: #221f1c;
+  --hc-color-primary-foreground: #f3ede2;
+  --hc-color-accent: #75451d;
+  --hc-color-destructive: #9b2c1c;
+  --hc-color-destructive-foreground: #f3ede2;
+}
