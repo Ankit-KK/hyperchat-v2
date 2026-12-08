@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SmokeyBackground } from "./smokey-background";
 
@@ -62,7 +63,7 @@ describe("the smoke background", () => {
     expect(observers).toHaveLength(0); // nothing started
   });
 
-  it("releases everything on unmount: frames, observers, listeners, GL objects and the context", () => {
+  it("releases everything on unmount but keeps the context: frames, observers, listeners, GL objects", () => {
     const { gl, calls, loseContext } = fakeGl();
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(gl as unknown as RenderingContext);
     const removed = vi.spyOn(document, "removeEventListener");
@@ -74,6 +75,21 @@ describe("the smoke background", () => {
     expect(removed).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
     expect(listeners.has("media:change")).toBe(false);
     expect(calls).toEqual(expect.arrayContaining(["deleteBuffer", "deleteShader", "deleteProgram"]));
-    expect(loseContext).toHaveBeenCalled();
+    expect(loseContext).not.toHaveBeenCalled(); // a lost context would leave a re-run effect with nothing to draw
+  });
+
+  it("draws again when React runs the effect twice on the same canvas (Strict Mode)", () => {
+    const { gl, calls } = fakeGl();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(gl as unknown as RenderingContext);
+    const view = render(
+      <StrictMode>
+        <SmokeyBackground />
+      </StrictMode>,
+    );
+    expect(observers).toHaveLength(4); // set up, cleaned up, set up again
+    expect(observers.slice(0, 2).every((o) => o.disconnect.mock.calls.length === 1)).toBe(true);
+    expect(observers.slice(2).every((o) => o.disconnect.mock.calls.length === 0)).toBe(true);
+    expect(calls.filter((c) => c === "useProgram")).toHaveLength(2);
+    view.unmount();
   });
 });
