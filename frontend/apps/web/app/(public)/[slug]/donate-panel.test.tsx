@@ -29,6 +29,7 @@ vi.mock("./donor-api", () => ({
       "preview",
       "uploadGrant",
       "upload",
+      "viewerTerms",
     ].map((n) => [n, call(n)]),
   ),
   isStripe: (order: object) => "checkout_url" in order,
@@ -1016,5 +1017,129 @@ describe("uploads", () => {
     await open();
     fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
     expect(screen.getByText(/cannot record voice messages/)).toBeTruthy();
+  });
+});
+
+describe("Viewer Interaction Terms (L-C)", () => {
+  const HASH = "c0d0299f".padEnd(64, "e");
+  const terms = (required: boolean, version = "2026-10-24", sha256 = HASH) =>
+    ok({
+      required,
+      viewer_terms: { version, sha256, public_path: "/viewer-terms", effective_at: "2026-11-06T18:30:00Z" },
+      privacy_policy: { version: "2026-10-24", public_path: "/privacy-policy" },
+    });
+  const refused = (code: string): Result => ({
+    ok: false,
+    error: { kind: "http", status: 409, error: "refused", code },
+  });
+  const box = () =>
+    screen.queryByRole("checkbox", { name: /Viewer Interaction Terms/ }) as HTMLInputElement | null;
+  const checkouts = () => calls.filter((c) => c.name === "checkout");
+  const termsReads = () => calls.filter((c) => c.name === "viewerTerms").map((c) => c.args[0] ?? false);
+
+  it("shows no box and sends no field while the API does not require the terms", async () => {
+    answers.viewerTerms = () => terms(false);
+    answers.checkout = () => ok(rzpOrder, 201);
+    await fill();
+    expect(box()).toBeNull();
+    send();
+    await vi.waitFor(() => expect(checkouts()).toHaveLength(1));
+    expect(checkouts()[0]!.args[1]).not.toHaveProperty("viewer_terms");
+  });
+
+  it("shows no box and still sends when the terms cannot be read (an API without L-C)", async () => {
+    answers.viewerTerms = () => fail(404, "Not Found");
+    answers.checkout = () => ok(rzpOrder, 201);
+    await fill();
+    expect(box()).toBeNull();
+    send();
+    await vi.waitFor(() => expect(checkouts()).toHaveLength(1));
+  });
+
+  it("when required: an unticked box of its own, the terms' page in a new tab, and no checkout until it is ticked", async () => {
+    answers.viewerTerms = () => terms(true);
+    answers.checkout = () => ok(rzpOrder, 201);
+    await fill();
+    await vi.waitFor(() => expect(box()).not.toBeNull());
+    expect(box()!.checked).toBe(false);
+    expect(box()!.required).toBe(true);
+    const label = box()!.closest("div")!;
+    expect(label.textContent).toBe("I agree to the Viewer Interaction Terms (version 2026-10-24).");
+    expect(label.textContent).not.toMatch(/Privacy/); // the Privacy Policy is a notice, never part of this
+    const link = within(label).getByRole("link", { name: "Viewer Interaction Terms" });
+    expect([link.getAttribute("href"), link.getAttribute("target")]).toEqual(["/viewer-terms", "_blank"]);
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+
+    send();
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Please confirm the Viewer Interaction Terms.",
+    );
+    expect(checkouts()).toHaveLength(0);
+
+    fireEvent.click(box()!);
+    send();
+    await vi.waitFor(() => expect(checkouts()).toHaveLength(1));
+    expect(checkouts()[0]!.args[1]).toMatchObject({ viewer_terms: { version: "2026-10-24", sha256: HASH } });
+  });
+
+  it.each(["viewer_terms_version_mismatch", "viewer_terms_required"])(
+    "after a 409 %s: reads the terms again past the cache, unticked, and sends nothing by itself",
+    async (code) => {
+      // mismatch: the box was shown and ticked, then a new version took effect; required: the switch went on.
+      let current = terms(code === "viewer_terms_version_mismatch");
+      answers.viewerTerms = () => current;
+      answers.checkout = () => refused(code);
+      await fill();
+      if (code === "viewer_terms_version_mismatch") {
+        await vi.waitFor(() => expect(box()).not.toBeNull());
+        fireEvent.click(box()!);
+      } else expect(box()).toBeNull();
+      current = terms(true, "2026-12-01", "d".repeat(64));
+      send();
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "The Viewer Interaction Terms have been updated. Please read them and confirm again.",
+      );
+      expect(termsReads()).toEqual([false, true]); // the second read skips every cache
+      expect(box()!.checked).toBe(false);
+      expect(box()!.closest("div")!.textContent).toMatch(/version 2026-12-01/);
+      expect(checkouts()).toHaveLength(1);
+
+      answers.checkout = () => ok(rzpOrder, 201);
+      fireEvent.click(box()!);
+      send();
+      await vi.waitFor(() => expect(checkouts()).toHaveLength(2));
+      expect(checkouts()[1]!.args[1]).toMatchObject({
+        viewer_terms: { version: "2026-12-01", sha256: "d".repeat(64) },
+      });
+    },
+  );
+
+  it("asks for a new tick after a 409 even when the read gives the same version back", async () => {
+    answers.viewerTerms = () => terms(true);
+    answers.checkout = () => refused("viewer_terms_version_mismatch");
+    await fill();
+    await vi.waitFor(() => expect(box()).not.toBeNull());
+    fireEvent.click(box()!);
+    send();
+    await screen.findByRole("alert");
+    expect(termsReads()).toEqual([false, true]);
+    expect(box()!.checked).toBe(false);
+  });
+
+  it("says to try later, without looping, when the read after a 409 has nothing to confirm", async () => {
+    answers.viewerTerms = () => terms(true);
+    answers.checkout = () => refused("viewer_terms_version_mismatch");
+    await fill();
+    await vi.waitFor(() => expect(box()).not.toBeNull());
+    fireEvent.click(box()!);
+    answers.viewerTerms = () => fail(503, "unavailable");
+    send();
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Your message could not be sent right now. Please try again in a moment.",
+    );
+    expect(box()).toBeNull();
+    expect(checkouts()).toHaveLength(1);
+    expect(termsReads()).toEqual([false, true]);
   });
 });
