@@ -296,6 +296,7 @@ function CreatorKycView({
   onChanged: () => void;
 }) {
   const [view, setView] = useState<CreatorKyc | null>(null);
+  const [graceOpen, setGraceOpen] = useState(false); // an unrevoked grant that has not expired, as of the read
   const [failed, setFailed] = useState<string | null>(null);
   const [asked, setAsked] = useState(0);
   const { busy, note, run } = useRun(ctx, () => {
@@ -313,7 +314,11 @@ function CreatorKycView({
       const o = outcomeOf(r);
       if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
       setFailed(readProblem(r));
-      if (r.ok) setView(r.data);
+      if (r.ok) {
+        setView(r.data);
+        // kyc_revoke_grace ends only unrevoked grants that have not expired (expires_at > now())
+        setGraceOpen(r.data.grace_grants.some((g) => !g.revoked_at && Date.parse(g.expires_at) > Date.now()));
+      }
     });
     return () => {
       live = false;
@@ -404,8 +409,7 @@ function CreatorKycView({
               Restrict…
             </Button>
           </form>
-          {/* kyc_revoke_grace ends only unrevoked grants that have not expired (expires_at > now()) */}
-          {view.grace_grants.some((g) => !g.revoked_at && Date.parse(g.expires_at) > Date.now()) && (
+          {graceOpen && (
             <form
               className="flex flex-wrap items-end gap-2"
               onSubmit={(e) => {
