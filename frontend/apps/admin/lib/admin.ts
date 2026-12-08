@@ -166,3 +166,141 @@ export function outcomeOf(r: ApiResult<unknown>): Outcome {
       "HyperChat could not confirm this change. It may have gone through: the details below were read again. Check them before trying again.",
   };
 }
+
+// ── Creators and onboarding (phase 5c): backend/app/admin/repository.py _CREATOR_COLS, admin_reads.py, onboarding ──
+export type Creator = {
+  id: string;
+  slug: string;
+  name: string;
+  status: string; // pending, active, suspended, rejected
+  razorpay_account: string;
+  pusher_group: number;
+  order_prefix: string;
+  brand_color: string | null;
+  text_approval_required: boolean;
+  voice_approval_required: boolean;
+  media_approval_required: boolean;
+  claimed: boolean; // has an owner (whose id is never returned here)
+  created_at: string;
+};
+/** creator_donation_block (migration 0023): null when the creator can take new donations. */
+export type DonationBlock = string | null;
+export type Changed = { creator: Creator; donation_block?: DonationBlock };
+export type Transferred = Changed & {
+  changed: boolean;
+  previous_owner_id: string | null;
+  sessions_revoked: number;
+  old_owner_unlinked: boolean;
+  active_obs_tokens: number | null;
+};
+export type Condition = { condition: string; state: string; detail: string | null; blocking: boolean };
+export type OnboardingEntry = {
+  streamer_id: string;
+  slug: string;
+  status: string;
+  track: string;
+  qualifies_for_auto_activation: boolean;
+  conditions: Condition[];
+  ready_for_activation: boolean;
+  signup_id: string | null;
+  invite_delivery: { status: string | null; auto_attempts: number; last_failure: string | null } | null;
+};
+export type AutoActivation = {
+  enabled: boolean;
+  changed_at: string | null;
+  changed_by: string | null;
+  approval_reference: string | null;
+  total: number;
+  activations: {
+    streamer_id: string;
+    slug: string;
+    status: string;
+    created_at: string;
+    pan_status: string;
+    payout_hold: boolean;
+  }[];
+};
+export type NewCreator = { slug: string; name: string; brand_color?: string; order_prefix?: string };
+
+const creator = (id: string) => ({ params: { streamer_id: id } });
+const page = (offset: number, more: Record<string, string> = {}) => ({
+  query: { limit: "50", offset: String(offset), ...more },
+});
+
+export const creators = {
+  list: async (q: string, status: string, offset: number) =>
+    cast<{ total: number; creators: Creator[] }>(
+      await adminApi.get(
+        "/api/v1/admin/creators",
+        page(offset, { ...(q ? { q } : {}), ...(status ? { status } : {}) }),
+      ),
+    ),
+  create: async (body: NewCreator, grant: string | null) =>
+    cast<{ creator: Creator }>(
+      await adminApi.post(
+        "/api/v1/admin/creators",
+        { razorpay_account: "primary", ...body },
+        {
+          init: grantHeaders(grant),
+        },
+      ),
+    ),
+  status: async (
+    id: string,
+    action: "activate" | "suspend" | "reactivate",
+    body: { expected_status: "pending" | "active" | "suspended"; reason: string | null },
+    grant: string | null,
+  ) =>
+    cast<Changed>(
+      await adminApi.post(
+        `/api/v1/admin/creators/{streamer_id}/${action}` as "/api/v1/admin/creators/{streamer_id}/activate",
+        body,
+        {
+          ...creator(id),
+          init: grantHeaders(grant),
+        },
+      ),
+    ),
+  assignOwner: async (id: string, user_id: string, grant: string | null) =>
+    cast<Changed>(
+      await adminApi.post(
+        "/api/v1/admin/creators/{streamer_id}/owner",
+        { user_id },
+        {
+          ...creator(id),
+          init: grantHeaders(grant),
+        },
+      ),
+    ),
+  transferOwner: async (
+    id: string,
+    body: { user_id: string; expected_owner_id: string },
+    grant: string | null,
+  ) =>
+    cast<Transferred>(
+      await adminApi.post("/api/v1/admin/creators/{streamer_id}/owner/transfer", body, {
+        ...creator(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  soundboard: async (id: string, enabled: boolean, grant: string | null) =>
+    cast<{ creator_id: string; soundboard_enabled: boolean; changed: boolean }>(
+      await adminApi.put(
+        "/api/v1/admin/creators/{streamer_id}/soundboard",
+        { enabled },
+        {
+          ...creator(id),
+          init: grantHeaders(grant),
+        },
+      ),
+    ),
+  onboarding: async (status: string, blockedBy: string, offset: number) =>
+    cast<{ total: number; creators: OnboardingEntry[] }>(
+      await adminApi.get(
+        "/api/v1/admin/onboarding",
+        page(offset, { ...(status ? { status } : {}), ...(blockedBy ? { blocked_by: blockedBy } : {}) }),
+      ),
+    ),
+  autoActivation: async (offset: number) =>
+    cast<AutoActivation>(await adminApi.get("/api/v1/admin/onboarding/auto-activation", page(offset))),
+};

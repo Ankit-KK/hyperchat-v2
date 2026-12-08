@@ -6,7 +6,9 @@ import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from
 import { adminApi } from "../lib/api";
 import { registerPasskey, verifySession } from "../lib/stepup";
 import { Applications, type Ctx } from "./applications";
+import { Creators } from "./creators";
 import { Invites } from "./invites";
+import { Onboarding } from "./onboarding";
 
 /**
  * The admin host's first slice (phase 5): sign-in, sign-out, the session, passkeys and the session's assurance. Fails
@@ -249,6 +251,8 @@ function Passkeys({
  * The administration screens (phase 5b: applications and invitations). `recheck` reads the session and the passkey
  * status again: a lost session lands on sign-in, mfa_required on the passkey step, both closing these screens.
  */
+type Tab = "applications" | "invites" | "creators" | "onboarding";
+
 function AdminHome({
   admin,
   enforcement,
@@ -260,7 +264,7 @@ function AdminHome({
   credentials?: CredentialsContainer;
   recheck: () => Promise<void> | void;
 }) {
-  const [tab, setTab] = useState<"applications" | "invites">("applications");
+  const [tab, setTab] = useState<Tab>("applications");
   const ctx: Ctx = useMemo(
     () => ({ admin, enforcement, credentials, recheck: () => void recheck() }),
     [admin, enforcement, credentials, recheck],
@@ -271,11 +275,13 @@ function AdminHome({
         Administration
       </h2>
       <nav aria-label="Administration sections">
-        <ul className="flex gap-2 border-b border-border">
+        <ul className="flex flex-wrap gap-2 border-b border-border">
           {(
             [
               ["applications", "Applications"],
               ["invites", "Invitations"],
+              ["creators", "Creators"],
+              ["onboarding", "Onboarding"],
             ] as const
           ).map(([key, label]) => (
             <li key={key}>
@@ -291,7 +297,10 @@ function AdminHome({
           ))}
         </ul>
       </nav>
-      {tab === "applications" ? <Applications ctx={ctx} /> : <Invites ctx={ctx} />}
+      {tab === "applications" && <Applications ctx={ctx} />}
+      {tab === "invites" && <Invites ctx={ctx} />}
+      {tab === "creators" && <Creators ctx={ctx} />}
+      {tab === "onboarding" && <Onboarding ctx={ctx} />}
     </section>
   );
 }

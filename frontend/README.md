@@ -351,6 +351,23 @@ screens yet beyond the signed-in shell; applications and invitations are the nex
   production) is shown once, hidden until asked for, as the OBS links are.
 - The shared client gains a `query` option (URL-encoded), as the dashboard stack's client has it.
 
+### Creators and onboarding (phase 5c)
+
+- **Creators** (`/admin/creators` GET and POST, `…/owner`, `…/owner/transfer`, `…/activate|suspend|reactivate`,
+  `PUT …/soundboard`): search by name or address and status. New creator (`creator.create` on `creator:new`; it
+  starts pending, with no owner, on the "primary" account). Per creator: activate (`creator.activate`), suspend
+  (never a passkey route, but always asked first, with a required reason), reactivate (`creator.reactivate`),
+  owner (`creator.owner.assign`, or `creator.owner.transfer` with the current owner's id, which the API checks
+  first) and the Custom Soundboard (`creator.soundboard`).
+- Every change says in plain words what stops or starts and for whom (the public page, new donations, the old
+  owner's sessions and dashboard, OBS links), beside the exact values, then is sent once and the list read again. The
+  answer's `donation_block` is shown in words ("cannot take new donations yet: …").
+- **Onboarding** (`/admin/onboarding`, `/admin/onboarding/auto-activation`): read only. Each creator's open steps, and
+  the automatic activation switch with what ON means ("creators go live without a person activating them"). The API
+  offers no way to change it (only the operator, in the database), so nothing here does; no default is touched.
+- The approval panel has a third mode, "confirm", for a change no route binds to a passkey that is still always asked
+  first (suspend; session revocation in the users slice).
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`

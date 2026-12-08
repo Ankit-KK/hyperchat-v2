@@ -7,11 +7,30 @@ import type { Ctx } from "../lib/admin";
 import { adminApi } from "../lib/api";
 import { withStepUp, type Expected } from "../lib/stepup";
 
-/** What an approval does, in plain words, from the exact values the passkey will sign (never from the form). */
-export function describe({ action, params }: StepUpAction): string {
+/**
+ * What an approval does, in plain words, from the exact values the passkey will sign (never from the form). `who`
+ * names the creator or account the caller is acting on, for the words only (the values stay the API's).
+ */
+export function describe({ action, params }: StepUpAction, who = "this creator"): string {
   const p = params as Record<string, unknown>;
   const s = (key: string) => String(p[key] ?? "");
   switch (action) {
+    case "creator.create":
+      return `Create the creator "${s("name")}" at /${s("slug")}, paid into the "${s("razorpay_account")}" payment account. It starts pending: not live and with no owner until someone activates it.`;
+    case "creator.activate":
+      return `Activate ${who}: its public page goes live at once and it can take donations.`;
+    case "creator.reactivate":
+      return `Reactivate ${who}: its public page comes back and it can take donations again.`;
+    case "creator.suspend":
+      return `Suspend ${who}: its public page disappears, as if it did not exist, and it refuses new donations. Its owner keeps the dashboard, the OBS links and the history. Reason: ${s("reason")}`;
+    case "creator.owner.assign":
+      return `Make the account ${s("user_id")} the owner of ${who}. If ${who} is live and that account has no approved identity verification, ${who} stops taking new donations until it has one.`;
+    case "creator.owner.transfer":
+      return `Move ${who} from the account ${s("expected_owner_id")} to the account ${s("user_id")}. The current owner is signed out everywhere and loses this creator's dashboard. Its OBS links keep working: make new ones if the wrong person had them.`;
+    case "creator.soundboard":
+      return p.enabled === true
+        ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`
+        : `Turn off the Custom Soundboard for ${who}.`;
     case "application.approve":
       return `Approve this application and create the creator "${s("name")}" at /${s("slug")} (not live until it is activated), paid into the "${s("razorpay_account")}" payment account, for the applicant ${s("email")}.`;
     case "application.reopen":
@@ -28,19 +47,22 @@ export function describe({ action, params }: StepUpAction): string {
 }
 
 /**
- * The approval step: `approve(action, confirmOnly)` shows what will happen and to whom, next to the exact values, and
- * resolves when the administrator approves (then the passkey prompt follows) or cancels. `confirmOnly`: passkey
- * enforcement is not active yet, so this confirmation alone sends the request (and the text says so).
+ * The approval step: `approve(action, mode)` shows what will happen and to whom, next to the exact values, and resolves
+ * when the administrator approves or cancels. "passkey": the passkey prompt follows. "draft": a passkey-bound change
+ * while enforcement is not active, so this confirmation alone sends it (and the text says so). "confirm": a change that
+ * never takes a passkey but is always asked first.
  */
+type Mode = "passkey" | "draft" | "confirm";
+
 export function useApproval() {
-  const [asked, setAsked] = useState<{ action: StepUpAction; confirmOnly: boolean } | null>(null);
+  const [asked, setAsked] = useState<{ action: StepUpAction; mode: Mode; who?: string } | null>(null);
   const answer = useRef<((yes: boolean) => void) | null>(null);
   const approve = useCallback(
-    (action: StepUpAction, confirmOnly = false) =>
+    (action: StepUpAction, mode: Mode = "passkey", who?: string) =>
       new Promise<boolean>((resolve) => {
         answer.current?.(false); // an approval still open elsewhere on the page is declined, never left hanging
         answer.current = resolve;
-        setAsked({ action, confirmOnly });
+        setAsked({ action, mode, who });
       }),
     [],
   );
@@ -55,10 +77,10 @@ export function useApproval() {
       className="space-y-3 rounded-md border-2 border-primary p-4 text-sm"
     >
       <h3 id="approval-heading" className="text-base font-semibold">
-        {asked.confirmOnly ? "Confirm this change" : "Approve with your passkey"}
+        {asked.mode === "passkey" ? "Approve with your passkey" : "Confirm this change"}
       </h3>
-      <p>{describe(asked.action)}</p>
-      {asked.confirmOnly && (
+      <p>{describe(asked.action, asked.who)}</p>
+      {asked.mode === "draft" && (
         <p className="text-muted-foreground">
           No passkey is used yet: passkey approval is not switched on, so confirming sends it straight away.
         </p>
@@ -77,7 +99,7 @@ export function useApproval() {
       </dl>
       <div className="flex gap-2">
         <Button size="sm" onClick={() => decide(true)}>
-          {asked.confirmOnly ? "Confirm and send" : "Approve with passkey"}
+          {asked.mode === "passkey" ? "Approve with passkey" : "Confirm and send"}
         </Button>
         <Button size="sm" variant="secondary" onClick={() => decide(false)}>
           Cancel
@@ -101,7 +123,8 @@ const NOT_CONFIRMED = {
 /**
  * A sensitive change. Enforcement "active": withStepUp, whose single approval shows the API's own exact values. Any
  * other state: the API never asks for a passkey, so the same plain-words confirmation is shown first, with the values
- * about to be sent (`preview`), and only a confirmation sends the request (once, no grant).
+ * about to be sent (`preview`), and only a confirmation sends the request (once, no grant). `passkey: false`: a change
+ * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first.
  */
 export function useGuard(ctx: Ctx) {
   const { approve, panel } = useApproval();
@@ -109,18 +132,23 @@ export function useGuard(ctx: Ctx) {
     expect: Expected & { target: string },
     preview: Record<string, unknown>,
     send: (grant: string | null) => Promise<ApiResult<T>>,
+    { passkey = true, who }: { passkey?: boolean; who?: string } = {},
   ): Promise<ApiResult<T>> => {
-    if (ctx.enforcement === "active")
+    if (passkey && ctx.enforcement === "active")
       return withStepUp({
         send,
         expect,
-        approve: (a) => approve(a),
+        approve: (a) => approve(a, "passkey", who),
         api: adminApi,
         admin: ctx.admin,
         credentials: ctx.credentials,
       }) as Promise<ApiResult<T>>;
     return (async () =>
-      (await approve({ action: expect.action, target: expect.target, params: preview }, true))
+      (await approve(
+        { action: expect.action, target: expect.target, params: preview },
+        passkey ? "draft" : "confirm",
+        who,
+      ))
         ? send(null)
         : (NOT_CONFIRMED as ApiResult<T>))();
   };
