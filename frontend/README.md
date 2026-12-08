@@ -327,10 +327,14 @@ The screen in front of the creator dashboard for the legal-acceptance API of PR 
 The overlay host serves three OBS Browser Sources: `/alerts`, `/goal` and `/leaderboard`, each opened as
 `https://overlay.<domain>/<view>#token=<OBS token>` (new tokens and URLs only; nothing legacy is redirected).
 
-- The token is read once from the URL fragment (never the query), removed from the address bar, kept in memory, and
+- The token is read once from the URL fragment (never the query), kept in memory, and
   sent only as `x-obs-token` on the token's own calls (`GET /obs/session`, `/obs/overlay-config`, `/obs/leaderboard`,
   `POST /realtime/pusher/auth`). It is never logged or stored. Every overlay request is `credentials: "omit"`. The
   public goal read (`GET /public/streamers/{slug}/goal`) carries no token.
+- In a normal browser the fragment then leaves the address bar. Inside OBS (`window.obsstudio`, which obs-browser
+  sets when the page's script context is created) it stays: OBS's "Refresh cache of current page" and "Refresh
+  browser when scene becomes active" reload the page's current URL, there is no address bar, and a fragment is never
+  sent to a server.
 - Live updates use the token's own Pusher channels named by `/obs/session` (alerts, settings, leaderboard) and the
   public `{slug}-goal` channel (`lib/pusher.ts`, shared with the dashboard). Each view reads its state again after
   every (re)subscription and once a minute while not live; repeated `event_id`s and `truncated` payloads are dropped.
