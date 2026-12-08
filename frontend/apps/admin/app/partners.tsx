@@ -194,11 +194,49 @@ function Keys({ ctx, guard }: { ctx: Ctx; guard: Guard }) {
   );
 }
 
+const PAGE = 50; // lib/admin.ts page()
+
+// ── paging: 50 a page; a list with no total offers "Next" whenever a full page came back ──
+function Pager({
+  offset,
+  count,
+  total,
+  onPage,
+}: {
+  offset: number;
+  count: number;
+  total?: number;
+  onPage: (offset: number) => void;
+}) {
+  const more = total === undefined ? count === PAGE : offset + PAGE < total;
+  if (offset === 0 && !more) return null;
+  return (
+    <div className="flex items-center gap-2">
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={offset === 0}
+        onClick={() => onPage(Math.max(0, offset - PAGE))}
+      >
+        Previous
+      </Button>
+      <span className="text-muted-foreground">
+        {count ? `${offset + 1}-${offset + count}` : "none"}
+        {total === undefined ? "" : ` of ${total}`}
+      </span>
+      <Button size="sm" variant="secondary" disabled={!more} onClick={() => onPage(offset + PAGE)}>
+        Next
+      </Button>
+    </div>
+  );
+}
+
 // ── agency applications ──
 function Applications({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: () => void }) {
   const [status, setStatus] = useState("submitted");
   const [selected, setSelected] = useState<string | null>(null);
-  const { data, reread, retry } = useList(ctx, () => partners.applications(status, 0), [status]);
+  const [offset, setOffset] = useState(0);
+  const { data, reread, retry } = useList(ctx, () => partners.applications(status, offset), [status, offset]);
   const sid = useId();
   const pick = (id: string | null) => {
     cancel();
@@ -210,7 +248,10 @@ function Applications({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: 
         id={sid}
         label="Show"
         value={status}
-        onChange={setStatus}
+        onChange={(v) => {
+          setStatus(v);
+          setOffset(0);
+        }}
         options={[
           ["submitted", "Waiting for review"],
           ["approved", "Approved"],
@@ -219,6 +260,9 @@ function Applications({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: 
         ]}
       />
       {retry}
+      {data && (
+        <Pager offset={offset} count={data.applications.length} total={data.total} onPage={setOffset} />
+      )}
       {selected && (
         <ApplicationView
           key={selected}
@@ -383,7 +427,8 @@ const CLOSE_CAUSES: [CloseCause, string][] = [
 ];
 
 function Agencies({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: () => void }) {
-  const { data, reread, retry } = useList(ctx, () => partners.agencies(0), []);
+  const [offset, setOffset] = useState(0);
+  const { data, reread, retry } = useList(ctx, () => partners.agencies(offset), [offset]);
   const [selected, setSelected] = useState<string | null>(null);
   const current = data?.agencies.find((a) => a.id === selected) ?? null;
   const pick = (id: string | null) => {
@@ -393,6 +438,7 @@ function Agencies({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: () =
   return (
     <section aria-label="Agencies" className="space-y-3 text-sm">
       {retry}
+      {data && <Pager offset={offset} count={data.agencies.length} onPage={setOffset} />}
       {current && (
         <AgencyPanel
           key={current.id}
@@ -541,7 +587,8 @@ const END_CAUSES: [EndCause, string][] = [
 function Partnerships({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: () => void }) {
   const [state, setState] = useState("needs_admin_review");
   const [selected, setSelected] = useState<string | null>(null);
-  const { data, reread, retry } = useList(ctx, () => partners.affiliations(state, 0), [state]);
+  const [offset, setOffset] = useState(0);
+  const { data, reread, retry } = useList(ctx, () => partners.affiliations(state, offset), [state, offset]);
   const sid = useId();
   const pick = (id: string | null) => {
     cancel();
@@ -553,7 +600,10 @@ function Partnerships({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: 
         id={sid}
         label="Show"
         value={state}
-        onChange={setState}
+        onChange={(v) => {
+          setState(v);
+          setOffset(0);
+        }}
         options={[
           ["needs_admin_review", "Waiting for review"],
           ["pending_identity", "Waiting for the identity check"],
@@ -563,6 +613,7 @@ function Partnerships({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: 
         ]}
       />
       {retry}
+      {data && <Pager offset={offset} count={data.affiliations.length} onPage={setOffset} />}
       {selected && (
         <PartnershipView
           key={selected}
