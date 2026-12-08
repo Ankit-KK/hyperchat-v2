@@ -39,7 +39,8 @@ STATES_FOR = {"reconcile": ("active",), "keep": ("active", "frozen"), "apply": (
               "both": ("active",)}
 BOTH_HOLD = "H-BOTH"
 
-STATE = "SELECT state, dispute_mode, current_database() AS database FROM public.payment_accounting_state"
+STATE = ("SELECT state, dispute_mode, to_jsonb(s) ->> 'stripe_dispute_mode' AS stripe_dispute_mode, "
+         "current_database() AS database FROM public.payment_accounting_state s")
 DONATIONS = f"""SELECT d.id::text AS id, d.streamer_id::text AS streamer_id, d.amount, d.amount_inr,
     d.currency::text AS currency, d.payment_status, d.provider_payment_id, d.legacy_source_table, ({V2_PROVENANCE}) AS v2,
     COALESCE(r.applied_reversed_paise, 0) AS applied, r.hold, COALESCE(r.flags, '{{}}') AS flags
@@ -59,6 +60,7 @@ CALLS = {
     "both": "SELECT public.payment_accounting_resolve_both(%(d)s, %(reversed)s, %(run)s)",
 }
 SET_STATE = "SELECT public.payment_accounting_set_state(%s, %s, %s, %s, NULL) AS outcome"
+SET_STATE_STRIPE = "SELECT public.payment_accounting_set_state(%s, NULL, %s, %s, NULL, %s) AS outcome"  # 0085, OD-2
 
 
 class Refusal(Exception):
@@ -127,7 +129,9 @@ def _plan(conn, action: str, ids: list | None, amount: int | None = None) -> tup
     for r in rows:
         by.setdefault(r["donation_id"], []).append(r)
     items = [x for d in donations
-             if (x := plan_item(action, d, by.get(d["id"], []), state["dispute_mode"], amount))]
+             if (x := plan_item(action, d, by.get(d["id"], []),
+                                accounting.gateway_mode(d, state["dispute_mode"], state["stripe_dispute_mode"]),
+                                amount))]
     return state, items
 
 
@@ -137,7 +141,8 @@ def run_action(conn, action: str, *, apply: bool, confirm: str | None, operator:
         raise Refusal("resolve both needs exactly one --donation and --amount (and --amount is only for both)")
     state, items = _plan(conn, action, ids, amount)
     out = {"command": COMMANDS[action], "database": state["database"], "state": state["state"],
-           "dispute_mode": state["dispute_mode"], "planned": items, "mode": "apply" if apply else "report"}
+           "dispute_mode": state["dispute_mode"], "stripe_dispute_mode": state["stripe_dispute_mode"],
+           "planned": items, "mode": "apply" if apply else "report"}
     if not apply:
         return {**out, "status": "planned" if items else "clean"}
     if confirm != state["database"]:
@@ -172,22 +177,29 @@ def run_action(conn, action: str, *, apply: bool, confirm: str | None, operator:
 
 
 def run_state(conn, *, to: str | None, mode: str | None, apply: bool, confirm: str | None, operator: str | None,
-              reason: str | None) -> dict:
+              reason: str | None, stripe_mode: str | None = None) -> dict:
+    if mode is not None and stripe_mode is not None:  # OD-2: each gateway's mode is authorized separately
+        raise Refusal("state moves one gateway's dispute mode per call: --mode (Razorpay) or --stripe-mode")
     with conn.cursor(row_factory=dict_row) as cur:
         state = cur.execute(STATE).fetchone()
     out = {"command": "state", "database": state["database"], "state": state["state"],
-           "dispute_mode": state["dispute_mode"], "mode": "apply" if apply else "report"}
+           "dispute_mode": state["dispute_mode"], "stripe_dispute_mode": state["stripe_dispute_mode"],
+           "mode": "apply" if apply else "report"}
+    now = (state["state"], state["dispute_mode"], state["stripe_dispute_mode"])
+    target = (to or now[0], mode or now[1], stripe_mode or now[2])
     if not apply:
-        planned = (to or mode) is not None and (to or state["state"], mode or state["dispute_mode"]) != (
-            state["state"], state["dispute_mode"])
-        return {**out, "planned": {"to": to, "dispute_mode": mode} if planned else None,
-                "status": "planned" if planned else "clean"}
+        planned = (to or mode or stripe_mode) is not None and target != now
+        return {**out, "planned": {"to": to, "dispute_mode": mode, "stripe_dispute_mode": stripe_mode}
+                if planned else None, "status": "planned" if planned else "clean"}
     if confirm != state["database"]:
         raise Refusal(f"--confirm-database {confirm!r} is not the connected database {state['database']!r}")
-    if to is None and mode is None:
-        raise Refusal("state --apply needs --to and / or --mode")
+    if to is None and mode is None and stripe_mode is None:
+        raise Refusal("state --apply needs --to and / or --mode or --stripe-mode")
     try:
-        outcome = conn.execute(SET_STATE, (to, mode, operator, reason.strip())).fetchone()[0]  # one statement
+        if stripe_mode is not None:
+            outcome = conn.execute(SET_STATE_STRIPE, (to, operator, reason.strip(), stripe_mode)).fetchone()[0]
+        else:
+            outcome = conn.execute(SET_STATE, (to, mode, operator, reason.strip())).fetchone()[0]  # one statement
     except psycopg.Error as exc:
         return {**out, "results": [{"refused": exc.sqlstate or "error"}], "status": "failed"}
     return {**out, "results": [{"outcome": outcome}], "status": "clean"}

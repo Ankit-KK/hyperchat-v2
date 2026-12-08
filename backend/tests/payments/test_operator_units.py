@@ -97,7 +97,8 @@ class _Conn:
                 return self
 
             def fetchone(self):
-                return {"state": "active", "dispute_mode": "apply", "database": "hc_test"}
+                return {"state": "active", "dispute_mode": "apply", "stripe_dispute_mode": "hold",
+                        "database": "hc_test"}
         return Cur()
 
     def execute(self, sql, params=None):
@@ -131,3 +132,15 @@ def test_resolve_both_needs_exactly_one_donation_and_an_amount_and_only_both_tak
         "donation": "d", "hold": "H-BOTH", "reversed": 5000}
     assert ops.plan_item("both", {"id": "d", "applied": 0, "hold": "H-DISPUTE-MODE", "flags": []}, [], "apply",
                          5000) is None
+
+
+def test_state_moves_one_gateway_mode_per_call_and_binds_the_stripe_mode_alone():
+    """OD-2 (0085): --stripe-mode is its own call (the database guard enforces one gateway per change too)."""
+    with pytest.raises(ops.Refusal):
+        ops.run_state(_Conn(), to=None, mode="apply", stripe_mode="apply", apply=False, confirm=None, operator=None,
+                      reason=None)
+    conn = _Conn()
+    out = ops.run_state(conn, to="frozen", mode=None, stripe_mode="apply", apply=True, confirm="hc_test",
+                        operator="op-a", reason="  a reason long enough  ")
+    assert out["status"] == "clean" and conn.calls == [
+        (ops.SET_STATE_STRIPE, ("frozen", "op-a", "a reason long enough", "apply"))]

@@ -149,7 +149,7 @@ def test_state_reports_and_changes_the_switch_with_its_reason(cli):
     code, report = cli("state")
     assert code == 0 and report["state"] == "active" and report["planned"] is None
     code, report = cli("state", "--to", "frozen")
-    assert code == 3 and report["planned"] == {"to": "frozen", "dispute_mode": None}
+    assert code == 3 and report["planned"] == {"to": "frozen", "dispute_mode": None, "stripe_dispute_mode": None}
     code, applied = cli("state", "--to", "frozen", apply=True)
     assert code == 0 and applied["results"] == [{"outcome": "frozen"}]
     with db() as conn:  # 0034 records the change in an event and clears change_operator on the state row

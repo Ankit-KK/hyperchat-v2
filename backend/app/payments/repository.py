@@ -298,6 +298,11 @@ class PaymentRepository:
         switch = await self._lock_accounting_state(cur)  # already held (L-1): re-read, no wait
         if switch["state"] != "active":
             return "inactive"  # off / frozen: nothing is evaluated (the database refuses it too)
+        # OD-2 (0085): the Stripe mode, read after the L-1 lock in this transaction (the guard changes no mode while
+        # active, and the lock blocks any state change until commit); NULL before 0085
+        await cur.execute("SELECT to_jsonb(s) ->> 'stripe_dispute_mode' AS stripe_mode "
+                          "FROM public.payment_accounting_state s")
+        stripe_mode = (await cur.fetchone())["stripe_mode"]
         await cur.execute(f"""
             SELECT d.id::text AS id, d.streamer_id::text AS streamer_id, d.amount, d.amount_inr,
                    d.currency::text AS currency, d.payment_status, d.provider_payment_id, d.legacy_source_table,
@@ -314,7 +319,8 @@ class PaymentRepository:
         """, (donation_id,))
         rows = await cur.fetchall()
         # refunds-only (PAY15 S6A-D3): in mode hold a lost dispute is held, never applied (the database enforces it too)
-        result = accounting.evaluate_in_mode(donation, rows, switch["dispute_mode"])
+        result = accounting.evaluate_in_mode(
+            donation, rows, accounting.gateway_mode(donation, switch["dispute_mode"], stripe_mode))
         # a clear result counts exactly the attributed processed refunds and lost disputes; the database checks it
         refs = [] if result.hold else sorted(
             r["provider_ref"] for r in rows

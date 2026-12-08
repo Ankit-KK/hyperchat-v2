@@ -387,7 +387,8 @@ def test_evaluate_in_mode_accepts_any_iterable_once():
 
 def test_the_repository_calls_evaluate_in_mode_and_keeps_no_inline_copy():
     src = (Path(accounting.__file__).parent / "repository.py").read_text(encoding="utf-8")
-    assert src.count("accounting.evaluate_in_mode(donation, rows, switch[\"dispute_mode\"])") == 1
+    assert src.count("accounting.evaluate_in_mode(\n            donation, rows, accounting.gateway_mode(donation, "
+                     "switch[\"dispute_mode\"], stripe_mode))") == 1
     assert "lost = any(" not in src and "accounting.evaluate(" not in src
     assert "accounting.Evaluation(None, \"H-DISPUTE-MODE\"" not in src
 
@@ -424,8 +425,9 @@ def test_od1_w3_f2_a_stripe_lost_dispute_in_the_charge_currency_is_a_mode_hold_n
     pi = "pi_TESTf2" + "a" * 8
     usd = donation(provider_payment_id=pi, currency="USD")
     loss = dispute(ref="du_TESTf2", currency="USD", provider_payment_id=pi)
-    for mode in ("hold", "apply"):
-        assert accounting.evaluate_in_mode(usd, [loss], mode) == held("H-DISPUTE-MODE")
+    assert accounting.evaluate_in_mode(usd, [loss], accounting.gateway_mode(usd, "apply", None)) == held(
+        "H-DISPUTE-MODE")  # OD-2: the Stripe mode, hold until the owner moves it (and before 0085)
+    assert accounting.evaluate_in_mode(usd, [loss], "apply") == clear(10000)  # Stripe mode apply: counted (OD-1)
     assert accounting.evaluate_in_mode(usd, [{**loss, "currency": "EUR"}], "apply") == held("H-CURRENCY")
     assert accounting.evaluate_in_mode(donation(currency="USD"), [dispute(currency="USD")], "apply") == held(
         "H-CURRENCY")  # Razorpay: D4 unchanged
@@ -440,7 +442,15 @@ def test_od11_a_stripe_refund_and_lost_dispute_hold_h_both_and_razorpay_keeps_th
     for mode in ("hold", "apply"):
         assert accounting.evaluate_in_mode(stripe, both, mode) == held("H-BOTH", "F-BOTH")
     assert evaluate(stripe, both[:1]) == clear(2500)  # a refund alone stays a clear reversal
-    assert accounting.evaluate_in_mode(stripe, both[1:], "apply") == held("H-DISPUTE-MODE")  # refunds-only
+    assert accounting.evaluate_in_mode(stripe, both[1:], "hold") == held("H-DISPUTE-MODE")  # Stripe mode hold
     over = [refund(ref="re_TESTboth", amount=20000, provider_payment_id=pi), both[1]]
     assert evaluate(stripe, over) == held("H-OVER-REFUND", "F-BOTH")  # an evidence hold outranks H-BOTH
     assert accounting.evaluate_in_mode(donation(), [refund(), dispute()], "apply") == clear(10000, "F-BOTH")
+
+
+def test_od2_gateway_mode_gives_a_stripe_donation_its_own_mode_and_razorpay_the_global_one():
+    pi = donation(provider_payment_id="pi_TESTmode" + "a" * 8)
+    assert accounting.gateway_mode(pi, "apply", "hold") == "hold"
+    assert accounting.gateway_mode(pi, "hold", "apply") == "apply"
+    assert accounting.gateway_mode(pi, "apply", None) == "hold"  # before 0085: Stripe was refunds-only
+    assert accounting.gateway_mode(donation(), "apply", "hold") == "apply"

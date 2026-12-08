@@ -286,7 +286,9 @@ def main(argv: list[str] | None = None) -> int:
         w = sub.add_parser(name, help=f"6a-3 {name} (owner; report-only unless --apply)")
         if name == "state":
             w.add_argument("--to", choices=("off", "active", "frozen"))
-            w.add_argument("--mode", choices=("hold", "apply"))
+            w.add_argument("--mode", choices=("hold", "apply"), help="the Razorpay dispute mode")
+            w.add_argument("--stripe-mode", dest="stripe_mode", choices=("hold", "apply"),
+                           help="the Stripe dispute mode (OD-2; one gateway per call)")
         else:
             if name == "resolve":
                 w.add_argument("action", nargs="?", choices=("keep", "apply", "both"))
@@ -355,7 +357,7 @@ def run_writer(args) -> int:
         with conn:
             if args.command == "state":
                 out = ops.run_state(conn, to=args.to, mode=args.mode, apply=args.apply, confirm=args.confirm,
-                                    operator=args.operator, reason=args.reason)
+                                    operator=args.operator, reason=args.reason, stripe_mode=args.stripe_mode)
             else:
                 out = ops.run_action(conn, action, apply=args.apply, confirm=args.confirm, operator=args.operator,
                                      reason=args.reason, ids=ids, amount=getattr(args, "amount", None))

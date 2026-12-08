@@ -736,6 +736,10 @@
    "from": "0001",
    "roles": []
   },
+  "public.payment_accounting_set_state(text,text,text,text,text,text)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.payment_accounting_settle_failed(uuid,text)": {
    "from": "0001",
    "roles": [

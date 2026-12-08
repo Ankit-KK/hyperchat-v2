@@ -267,7 +267,7 @@ def pre_a5c(report):
 def test_a_fresh_0034_database_is_clean_and_not_activation_complete(vdb):
     report = vdb.verify()
     assert pre_a5c(report)["findings"] == []
-    assert report["database"]["head"] == HEAD and report["accounting"] == {"state": "off", "dispute_mode": "hold"}
+    assert report["database"]["head"] == HEAD and report["accounting"] == {"state": "off", "dispute_mode": "hold", "stripe_dispute_mode": "hold"}
 
     def strict():
         assert report["status"] == "clean" and report["exit_code"] == 0 and report["findings"] == []
@@ -812,7 +812,7 @@ def test_i9_a_history_row_of_another_creator(vdb):
     ("ALTER TABLE public.payment_accounting_runs DISABLE TRIGGER payment_accounting_runs_guard",
      "trigger_binding:enabled"),
     ("GRANT INSERT ON public.donation_reversals TO hyperchat_app", "table_insert_granted:hyperchat_app"),
-    ("ALTER FUNCTION public.payment_accounting_set_state(text, text, text, text, text) RESET lock_timeout",
+    ("ALTER FUNCTION public.payment_accounting_set_state(text, text, text, text, text, text) RESET lock_timeout",
      "lock_timeout"),
     ("GRANT EXECUTE ON FUNCTION public.payment_accounting_keep(uuid, bigint) TO hyperchat_worker",
      "function_acl:payment_accounting_keep("),
@@ -3397,6 +3397,8 @@ def _resolve_both(vdb, did, amount, run):
 def test_stripe_resolve_both_is_the_audited_exception_and_i19_flags_a_tampered_amount(vdb):
     """0085 (W4 C): the owner's resolve-both within [max(R, L), min(captured, R + L)] on the current evidence is the
     audited exception (no violation, its run is resolve-both); an amount moved afterwards outside the bounds is I19."""
+    vdb.one("SELECT public.payment_accounting_set_state(NULL, NULL, 'op-verify', 'the Stripe mode apply (OD-2)', "
+            "NULL, 'apply')")  # while off: one gateway's mode
     vdb.go("active", "apply")
     sid = vdb.creator()
     did, pi = _stripe_donation(vdb, sid)

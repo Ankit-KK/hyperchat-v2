@@ -31,9 +31,9 @@ The evaluation depends only on the set of current rows: their order and exact re
 
 Stripe (Stripe reversals stage A; owner 2026-12-02, narrowed 2026-12-04): a donation whose completing payment is a
 Stripe PaymentIntent (pi_..., set only by public.stripe_webhook_receive) takes Stripe's reference formats, and any
-`conflicting` current row of its own (refund or dispute) is H-CONFLICT. It is refunds-only: a current lost dispute is
-H-DISPUTE-MODE in either dispute mode (evaluate_in_mode), never applied, until the owner decides the Stripe dispute
-rule (OD-1 / OD-L5 / OD-11). donation_accounting_core enforces the same rule independently.
+`conflicting` current row of its own (refund or dispute) is H-CONFLICT. It is evaluated under the Stripe dispute mode (OD-2,
+gateway_mode; 'hold' until the owner moves it): in hold a current lost dispute is H-DISPUTE-MODE, never applied.
+donation_accounting_core enforces the same rule independently.
 """
 
 from collections.abc import Iterable, Mapping
@@ -178,6 +178,15 @@ def has_lost_dispute(donation: Mapping, rows: Iterable[Mapping]) -> bool:
     return any(_counts_for(donation, r) and (r["kind"], r["status"]) == ("dispute", "lost") for r in rows)
 
 
+def gateway_mode(donation: Mapping, dispute_mode: str, stripe_mode: str | None) -> str:
+    """OD-2 (W4 C, migration 0085): the dispute mode a donation is evaluated under: its own gateway's. A Stripe
+    donation takes payment_accounting_state.stripe_dispute_mode, and 'hold' where the column does not exist yet
+    (before 0085 a Stripe donation was refunds-only in either mode); every other donation the global dispute_mode."""
+    if stripe_payment(donation.get("provider_payment_id")):
+        return stripe_mode or "hold"
+    return dispute_mode
+
+
 def evaluate_in_mode(donation: Mapping, evidence: Iterable[Mapping], mode: str) -> Evaluation:
     """evaluate() under the accounting dispute mode (S6A-D3, refunds-only): in mode 'hold' a clear result is held as
     H-DISPUTE-MODE while a current attributed lost dispute exists (a dispute deduction is never applied
@@ -185,9 +194,8 @@ def evaluate_in_mode(donation: Mapping, evidence: Iterable[Mapping], mode: str) 
     enforces the same rule independently."""
     rows = list(evidence)
     result = evaluate(donation, rows)
-    # a Stripe donation is refunds-only in either mode (owner narrowing 2026-12-04; the core enforces it too)
-    refunds_only = mode == "hold" or stripe_payment(donation.get("provider_payment_id"))
-    if refunds_only and result.hold is None and has_lost_dispute(donation, rows):
+    # `mode` is the donation's own gateway mode (gateway_mode, OD-2); the database's core enforces the same
+    if mode == "hold" and result.hold is None and has_lost_dispute(donation, rows):
         return Evaluation(None, DISPUTE_MODE_HOLD, result.flags)
     return result
 

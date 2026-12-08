@@ -338,6 +338,19 @@ def test_w4b_pending_evidence_adopted_on_completion_blocks_the_donation_at_once(
 RESOLVE = "SELECT public.payment_accounting_resolve_both(%s, %s, %s)"
 
 
+@pytest.fixture
+def stripe_apply():
+    """OD-2: accounting active with the Stripe dispute mode apply (moved while frozen); back to hold afterwards."""
+    def to(mode):
+        set_accounting("frozen")
+        with fixture_db() as conn:
+            conn.execute("SELECT public.payment_accounting_set_state('active', NULL, 'test-fixture', %s, NULL, %s)",
+                         (f"test: the Stripe dispute mode {mode}", mode))
+    to("apply")
+    yield
+    to("hold")
+
+
 def _resolve(did: str, amount, run) -> str:
     with fixture_db() as conn:
         return conn.execute(RESOLVE, (did, amount, run)).fetchone()[0]
@@ -349,8 +362,7 @@ def _blocks(did: str) -> list:
                                            "ORDER BY 1", (did,)).fetchall()]
 
 
-def test_w4c_a_refund_and_a_lost_dispute_hold_h_both_until_the_owner_resolves_it_within_its_bounds(sapp):
-    set_accounting("active", "apply")
+def test_w4c_a_refund_and_a_lost_dispute_hold_h_both_until_the_owner_resolves_it_within_its_bounds(sapp, stripe_apply):
     did, pi, sid = paid(sapp, "authtest-sr-w4c-both")
     send(sapp, "refund.updated", refund(pi, ref(), "succeeded"))  # R = 2500
     d1 = ref("du_")
@@ -390,8 +402,8 @@ def test_w4c_a_refund_and_a_lost_dispute_hold_h_both_until_the_owner_resolves_it
     assert _blocks(did) == ["accounting_hold", "refund_pending"]
 
 
-def test_w4c_resolve_both_needs_dispute_mode_apply_and_an_active_state(sapp):
-    set_accounting("active", "hold")
+def test_w4c_resolve_both_needs_the_stripe_mode_apply_and_an_active_state(sapp):
+    set_accounting("active", "apply")  # the Razorpay mode apply does not open resolve-both: the Stripe mode is hold
     did, pi, _ = paid(sapp, "authtest-sr-w4c-mode")
     send(sapp, "refund.updated", refund(pi, ref(), "succeeded"))
     send(sapp, "charge.dispute.closed", dispute(pi, ref("du_"), "lost", amount=5000))
@@ -464,3 +476,172 @@ def test_w4c_the_sql_charge_parser_equals_the_python_twin(over):
     with fixture_db() as conn:
         sql = conn.execute("SELECT public.stripe_charge_parse(%s)", (raw(body),)).fetchone()[0]
     assert sql == stripe_integrity.parse_charge(body)
+
+
+# ── W4 C (C1): the reconciliation_mismatch block and alert ───────────────────────────────────────────────────────────
+
+def _resolve_snapshots(pi: str) -> None:
+    """The owner records why the PaymentIntent's snapshots are harmless (0084's audited resolution)."""
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.payment_evidence_mismatch_resolutions (webhook_event_id, reason) "
+                     "SELECT sn.webhook_event_id, 'test: the refund failed at Stripe, the snapshot is stale' "
+                     "FROM public.stripe_charge_snapshots sn WHERE sn.provider_payment_id = %s "
+                     "ON CONFLICT DO NOTHING", (pi,))
+
+
+def test_w4c_a_snapshot_above_the_evidence_blocks_at_once_until_resolved_and_a_new_one_blocks_again(sapp):
+    did, pi, _ = paid(sapp, "authtest-sr-w4c-recon")
+    send(sapp, "charge.refunded", charge(pi, 2500))
+    assert "reconciliation_mismatch" in _blocks(did)  # no refund evidence yet: no grace for the block
+    r1 = ref()
+    send(sapp, "refund.updated", refund(pi, r1, "succeeded"))
+    assert "reconciliation_mismatch" not in _blocks(did)  # evidence 2500 = snapshot
+    send(sapp, "refund.failed", refund(pi, r1, "failed"))  # succeeded then failed: the snapshot stays at 2500
+    assert "reconciliation_mismatch" in _blocks(did)
+    _resolve_snapshots(pi)
+    assert "reconciliation_mismatch" not in _blocks(did)
+    send(sapp, "charge.refunded", charge(pi, 3000))  # a later unresolved snapshot blocks again
+    assert "reconciliation_mismatch" in _blocks(did)
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.payout_blocks_in_force(%s, now()) "
+                            "WHERE reason = 'reconciliation_mismatch'",
+                            (state_sid(did),)).fetchone()[0] == 1
+
+
+def state_sid(did: str) -> str:
+    with db() as conn:
+        return conn.execute("SELECT streamer_id::text FROM public.donations WHERE id = %s", (did,)).fetchone()[0]
+
+
+def test_w4c_evidence_above_the_snapshot_and_another_currency(sapp):
+    did, pi, _ = paid(sapp, "authtest-sr-w4c-above")
+    send(sapp, "refund.updated", refund(pi, ref(), "succeeded", amount=4000))
+    send(sapp, "charge.refunded", charge(pi, 2500))
+    assert "reconciliation_mismatch" not in _blocks(did)  # evidence above the snapshot: I17 attention, no block
+    send(sapp, "charge.refunded", charge(pi, 1000, currency="usd"))  # another currency than the donation's
+    assert "reconciliation_mismatch" in _blocks(did)
+
+
+def test_w4c_a_snapshot_before_the_refund_event_and_before_the_completion(sapp):
+    out, session = new_order(sapp, "authtest-sr-w4c-early")
+    pi = "pi_" + "TEST" + secrets.token_hex(8)
+    send(sapp, "charge.refunded", charge(pi, 2500))
+    assert snapshots(pi) == [(None, 10000, 2500, "INR")]  # no donation yet: nothing to compare
+    raw_ = event(session, out["order_id"], intent=pi)
+    assert post(sapp, raw_, header(sapp.secret, raw_)).json() == {"status": "completed"}
+    did = state(out["order_id"])[6]
+    assert "reconciliation_mismatch" in _blocks(did)  # the completion makes the comparison
+    send(sapp, "refund.updated", refund(pi, ref(), "succeeded"))
+    assert "reconciliation_mismatch" not in _blocks(did)
+
+
+def test_w4c_the_monitor_alerts_a_mismatch_once_after_an_hour(sapp):
+    did, pi, _ = paid(sapp, "authtest-sr-w4c-alert")
+    send(sapp, "charge.refunded", charge(pi, 2500))
+    with db("hyperchat_paymonitor") as conn:
+        conn.execute("SELECT public.payment_reversal_monitor(500000)")
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.system_alerts WHERE context ->> 'kind' = "
+                            "'payment_reconciliation_mismatch' AND context ->> 'payment_id' = %s",
+                            (pi,)).fetchone()[0] == 0  # younger than an hour: the block only
+        conn.execute("ALTER TABLE public.stripe_charge_snapshots DISABLE TRIGGER stripe_charge_snapshots_guard")
+        conn.execute("UPDATE public.stripe_charge_snapshots SET recorded_at = now() - interval '2 hours' "
+                     "WHERE provider_payment_id = %s", (pi,))  # fixture: an aged snapshot (scratch database)
+        conn.execute("ALTER TABLE public.stripe_charge_snapshots ENABLE TRIGGER stripe_charge_snapshots_guard")
+    for _ in range(2):
+        with db("hyperchat_paymonitor") as conn:
+            conn.execute("SELECT public.payment_reversal_monitor(500000)")
+    with fixture_db() as conn:
+        assert conn.execute("SELECT severity, message, context ->> 'donation_id', context ->> 'key' FROM "
+                            "public.system_alerts WHERE context ->> 'kind' = 'payment_reconciliation_mismatch' "
+                            "AND context ->> 'payment_id' = %s", (pi,)).fetchall() == [
+            ("critical", "reconciliation_mismatch", did, pi + "/2500")]
+
+
+# ── W4 C (C4): the early fraud warning ───────────────────────────────────────────────────────────────────────────────
+
+def test_w4c_an_early_fraud_warning_is_ignored_and_alerted_once_with_ids_only(sapp):
+    did, pi, _ = paid(sapp, "authtest-sr-w4c-efw")
+    efw = {"object": "radar.early_fraud_warning", "id": "issfr_TEST" + secrets.token_hex(6), "actionable": True,
+           "charge": "ch_TEST" + pi[-8:], "payment_intent": pi, "fraud_type": "made_with_stolen_card"}
+    for _ in range(2):
+        assert send(sapp, "radar.early_fraud_warning.created", efw) == {"status": "ignored"}
+    with fixture_db() as conn:
+        assert conn.execute("SELECT severity, context - 'key' FROM public.system_alerts WHERE context ->> 'kind' = "
+                            "'payment_early_fraud_warning' AND context ->> 'warning_id' = %s", (efw["id"],)).fetchall() == [
+            ("error", {"kind": "payment_early_fraud_warning", "provider": "stripe", "warning_id": efw["id"],
+                       "payment_id": pi, "charge_id": efw["charge"], "donation_id": did})]
+    assert reversal(did) == (0, None, [], Decimal("100.00")) and _blocks(did) == []
+    assert send(sapp, "radar.early_fraud_warning.created", efw, livemode=True) == {"status": "account_mismatch"}
+
+
+# ── W4 C (OD-2): the Stripe dispute mode ─────────────────────────────────────────────────────────────────────────────
+
+FP_0034 = """SELECT md5(ROW((SELECT x.provider_payment_id FROM public.donations x WHERE x.id = %(d)s),
+        (SELECT s.{mode} FROM public.payment_accounting_state s),
+        (SELECT string_agg(ROW(c.provider_ref, c.kind, c.match_type, c.provider_payment_id, c.status, c.phase,
+                               c.amount_paise, c.amount_deducted_paise, c.currency, c.conflicting)::text,
+                           ',' ORDER BY c.provider_ref)
+           FROM public.payment_integrity_current c WHERE c.donation_id = %(d)s))::text)"""
+
+
+def test_w4c_od2_the_fingerprint_takes_the_gateway_mode_and_razorpay_stays_byte_identical(sapp):
+    from tests.payments.test_accounting_db import _creator, _evidence, _paid, _ref
+    rz, rpid = _paid(_creator())
+    _evidence(rz, rpid, "refund", _ref("refund"), "processed", 2500)
+    st, pi, _ = paid(sapp, "authtest-sr-w4c-fp")
+    send(sapp, "refund.updated", refund(pi, ref(), "succeeded"))
+    with fixture_db() as conn:
+        fp = lambda d: conn.execute("SELECT public.payment_evidence_fp(%s)", (d,)).fetchone()[0]  # noqa: E731
+        assert fp(rz) == conn.execute(FP_0034.format(mode="dispute_mode"), {"d": rz}).fetchone()[0]  # 0034's
+        assert fp(st) == conn.execute(FP_0034.format(mode="stripe_dispute_mode"), {"d": st}).fetchone()[0]
+        rz_before, st_before = fp(rz), fp(st)
+    set_accounting("frozen")
+    with fixture_db() as conn:
+        conn.execute("SELECT public.payment_accounting_set_state(NULL, NULL, 'test-fixture', "
+                     "'test: the Stripe mode alone', NULL, 'apply')")
+        assert (conn.execute("SELECT public.payment_evidence_fp(%s)", (rz,)).fetchone()[0],
+                conn.execute("SELECT public.payment_evidence_fp(%s)", (st,)).fetchone()[0] != st_before) == (
+            rz_before, True)
+        conn.execute("SELECT public.payment_accounting_set_state(NULL, NULL, 'test-fixture', "
+                     "'test: the Stripe mode back', NULL, 'hold')")
+    with db("hyperchat_readonly") as conn:  # the Stripe donation's evaluation is pending again until re-evaluated
+        assert conn.execute("SELECT count(*) FROM public.payment_payout_blocks WHERE donation_id = %s AND reason = "
+                            "'evaluation_pending'", (st,)).fetchone()[0] == 0  # the same fp again: evaluated
+    set_accounting("active", "apply")
+
+
+def test_w4c_od2_f5_a_mode_moves_with_the_state_only_out_of_off_or_frozen_and_one_gateway_at_a_time(sapp):
+    set_accounting("frozen")
+    change = "SELECT public.payment_accounting_set_state(%s, %s, 'test-fixture', 'test: an F-5 change', NULL, %s)"
+    with fixture_db() as conn:
+        with pytest.raises(psycopg.errors.InvalidParameterValue), conn.transaction():
+            conn.execute(change, (None, "hold", "apply"))  # both gateways in one change (OD-2)
+        assert conn.execute(change, ("active", None, "apply")).fetchone()[0] == "active"  # F-5: one call
+        with pytest.raises(psycopg.errors.InvalidParameterValue), conn.transaction():
+            conn.execute(change, (None, None, "hold"))  # active stays locked
+        assert conn.execute("SELECT from_state, to_state, from_mode, to_mode, from_stripe_mode, to_stripe_mode "
+                            "FROM public.payment_accounting_events ORDER BY id DESC LIMIT 1").fetchone() == (
+            "frozen", "active", "apply", "apply", "hold", "apply")
+        assert conn.execute(change, ("frozen", None, None)).fetchone()[0] == "frozen"
+        assert conn.execute(change, ("active", None, "hold")).fetchone()[0] == "active"
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), db("hyperchat_app") as conn:
+        conn.execute(change, ("frozen", None, None))
+
+
+def test_w4c_od2_a_stripe_loss_is_applied_only_in_stripe_mode_apply(sapp):
+    set_accounting("frozen")
+    with fixture_db() as conn:
+        conn.execute("SELECT public.payment_accounting_set_state('active', NULL, 'test-fixture', "
+                     "'test: Stripe apply for this test', NULL, 'apply')")
+    try:
+        did, pi, sid = paid(sapp, "authtest-sr-w4c-apply")
+        d1 = ref("du_")
+        send(sapp, "charge.dispute.closed", dispute(pi, d1, "lost", amount=4000))
+        assert reversal(did) == (4000, None, [], Decimal("60.00"))  # OD-1: counted in the charge currency
+    finally:
+        set_accounting("frozen")
+        with fixture_db() as conn:
+            conn.execute("SELECT public.payment_accounting_set_state(NULL, NULL, 'test-fixture', "
+                         "'test: Stripe back to hold', NULL, 'hold')")
+        set_accounting("active", "apply")

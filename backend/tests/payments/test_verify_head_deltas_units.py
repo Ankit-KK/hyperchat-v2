@@ -1530,12 +1530,15 @@ def test_the_reversals_c_head_adds_resolve_both_the_charge_snapshots_and_moves_t
         FIXTURE_REVERSALS_C["behaviour_heads"][REVERSALS_C_HEAD]]
     assert set(snap["functions"]) - set(before["functions"]) == new
     assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == new | {
-        "donation_accounting_core", "stripe_webhook_receive"}
+        "donation_accounting_core", "stripe_webhook_receive", "payment_evidence_fp", "payment_accounting_keep",
+        "payment_accounting_set_state", "payment_accounting_state_guard", "payment_payout_block_rows",
+        "payment_reversal_monitor"}  # OD-2 and C1 re-render these (coordinator 2026-12-08)
     assert set(snap["definers"]) - set(before["definers"]) == {"payment_accounting_resolve_both"}
     assert snap["fn_acls"]["payment_accounting_resolve_both"] == [] and snap["fn_acls"]["stripe_charge_parse"] == []
     assert set(snap["triggers"]) - set(before["triggers"]) == {
         "stripe_charge_snapshots.stripe_charge_snapshots_guard",
         "stripe_charge_snapshots.stripe_charge_snapshots_guard_truncate"}
     assert snap["runtime_rights"]["stripe_charge_snapshots"] == []  # readonly SELECT only; the receive writes
+    assert snap["functions"]["payment_accounting_set_state"]["args"].endswith("p_stripe_mode text")
     assert snap["roles"] == before["roles"]
     assert found(at(REVERSALS_C_HEAD), REVERSALS_C_HEAD) == []

@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0085": "f9002112b47029ccf2fa89d123a61593ad40a1b65719b5975e11f78debf403a7"
+  "0085": "9b173543dd44b51d332eb21f8c2e54907046dbf05f5ba5e0bb4c5193be93410a"
  },
  "behaviours": {
-  "f9002112b47029ccf2fa89d123a61593ad40a1b65719b5975e11f78debf403a7": {
+  "9b173543dd44b51d332eb21f8c2e54907046dbf05f5ba5e0bb4c5193be93410a": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -2264,20 +2264,20 @@
       "function|payment_accounting_scope_covers|function_acl:payment_accounting_scope_covers(p_scope jsonb, p_created timestamp with time zone, p_command text, p_donation uuid):hyperchat_worker:EXECUTE"
      ],
      "exec:payment_accounting_set_state": [
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):PUBLIC:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_alertdelivery:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_app:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_auth:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_invoice_scan:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_ledger:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_lifecycle:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_migrator:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_paymonitor:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_payrecovery:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_rates:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_readonly:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_stepup:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_worker:EXECUTE"
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):PUBLIC:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_app:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_auth:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_ledger:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_migrator:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_rates:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_readonly:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_stepup:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_worker:EXECUTE"
      ],
      "exec:payment_accounting_settle_failed": [
       "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):PUBLIC:EXECUTE",
@@ -10293,20 +10293,20 @@
       "function|payment_accounting_scope_covers|function_acl:payment_accounting_scope_covers(p_scope jsonb, p_created timestamp with time zone, p_command text, p_donation uuid):hyperchat_worker:EXECUTE"
      ],
      "exec:payment_accounting_set_state": [
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):PUBLIC:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_alertdelivery:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_app:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_auth:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_invoice_scan:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_ledger:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_lifecycle:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_migrator:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_paymonitor:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_payrecovery:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_rates:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_readonly:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_stepup:EXECUTE",
-      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_worker:EXECUTE"
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):PUBLIC:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_app:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_auth:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_ledger:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_migrator:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_rates:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_readonly:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_stepup:EXECUTE",
+      "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text):hyperchat_worker:EXECUTE"
      ],
      "exec:payment_accounting_settle_failed": [
       "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):PUBLIC:EXECUTE",
@@ -16065,10 +16065,10 @@
   }
  },
  "heads": {
-  "0085": "62b83503fab02f042ec3b47035e1540c64ca7189e493962c7f6a70ad515d2934"
+  "0085": "5949f87ee3579b0726728305c8c1f687c8b3e5acbccfba474e53adb23b82b993"
  },
  "snapshots": {
-  "62b83503fab02f042ec3b47035e1540c64ca7189e493962c7f6a70ad515d2934": {
+  "5949f87ee3579b0726728305c8c1f687c8b3e5acbccfba474e53adb23b82b993": {
    "column_acl": [
     [
      "donations",
@@ -17016,7 +17016,7 @@
      "strict": false
     },
     "payment_accounting_set_state": {
-     "args": "p_state text, p_mode text, p_operator text, p_reason text, p_ref text",
+     "args": "p_state text, p_mode text, p_operator text, p_reason text, p_ref text, p_stripe_mode text",
      "lanname": "plpgsql",
      "proconfig": [
       "search_path=pg_catalog, public, pg_temp",
@@ -17386,7 +17386,6 @@
     "payment_reversal_monitor_runs",
     "payment_webhook_secrets",
     "realtime_outbox",
-    "stripe_charge_snapshots",
     "stripe_webhook_secrets",
     "system_alerts"
    ],
@@ -17431,7 +17430,7 @@
     "agency_commission_post": "a23d63a524eec4b1a8ff75a83956d4a3",
     "agency_commission_post_pending": "9595d4f6b87bd45c0abb176f6398bfbb",
     "donation_accounting_apply": "5193c012c6ae5531d75200b5b60e8f2f",
-    "donation_accounting_core": "14887715851df7bb3b6a493eff65a341",
+    "donation_accounting_core": "e19f875a2e38ba98b0ae3d94b186a45e",
     "donation_audio_replay": "e81609626e8ff018d956da48b93bcd9c",
     "donation_credit_events_guard": "2e3114a00f2445b0d6fabab4c54ceac3",
     "donation_intent_sibling_paid": "5e0d254e3d3b2c395b56643b38901e0a",
@@ -17470,29 +17469,29 @@
     "payment_accounting_ack_guard": "68d17111c7148d8235b990dc8cfad4fc",
     "payment_accounting_append_only": "34b93ed672f22d783ab60e9108875062",
     "payment_accounting_apply_evaluation": "dcd997d14f6e302be6c4255335141e36",
-    "payment_accounting_keep": "5a046a34f622f154a382a7a2506fc9fc",
+    "payment_accounting_keep": "2974fe612e5e677b75c31aaa4f6b9043",
     "payment_accounting_lock_state": "f05a3d53a49cf64e2431680683308318",
     "payment_accounting_open_run": "085e5844b4da9a2a719d1e1a5b553cbe",
     "payment_accounting_reconcile": "e4bb1de5c6e0e4a85c81e7ac68cc81b4",
-    "payment_accounting_resolve_both": "f271d8f84d8e7c8e64b1aaef3e4a5413",
+    "payment_accounting_resolve_both": "6c8cecf7fd12d52d7404bba29d459929",
     "payment_accounting_revert": "3ba0ab91f3b912b742a1fc88ec0d6b5a",
     "payment_accounting_scope_covers": "5a76bcd9e3fa99a913a78e5c0c3683eb",
-    "payment_accounting_set_state": "168bbcbe25cb0a5fcc6f15bfd720dde1",
+    "payment_accounting_set_state": "4e7cf8cb7c389665bbe7e2844d1df4e7",
     "payment_accounting_settle_failed": "f890f38f126c895a3ad371367797cdcd",
-    "payment_accounting_state_guard": "d248d1851c140236c3035244075d191f",
+    "payment_accounting_state_guard": "cfe45cfb93b783eb743ab686f7a75e0a",
     "payment_attempt_mark_final": "98a0c1e5835e6405c02958ab5684e812",
-    "payment_evidence_fp": "5b2e29e7a92e9074a40ea9559791b5d1",
+    "payment_evidence_fp": "b77b0165a8bb101cd87d8d1d68ea87dd",
     "payment_evidence_guard": "c3612b809be594eec6a03f210ca2aee2",
     "payment_launch_readiness": "635a411292d7a5cb68de8b4ddde4a99f",
     "payment_monitor_alert": "d205213f42a1c7a448805b473a3f8e41",
     "payment_monitor_heartbeat": "dd70b2098ce65fce2adfd85ebbd22e78",
-    "payment_payout_block_rows": "7854f12f2ab207cfc243783977bd247e",
+    "payment_payout_block_rows": "8014e57516ecdaba83e526f6a6f8d400",
     "payment_payout_clearance_check": "993b4790227897b5ea68cc9ff709c2a7",
     "payment_payout_clearance_issue": "6d3115561ce49e5ec303d7c84b48e893",
     "payment_payout_gate": "3b58c0ae822bd5ee1c1c4e8645c46e82",
     "payment_recover_captured": "c0e60ef5751916406bacd8a85ca7af2c",
     "payment_refund_confirm": "12ab903027c8a366496db66ddc255017",
-    "payment_reversal_monitor": "3537378eae081b7cb8d7980de6fe9f55",
+    "payment_reversal_monitor": "cab5fb16e09a4e0550eddfb0e8c1a75d",
     "payment_reversal_monitor_failed": "e529c363916b870356a36b5ff3b7fb1d",
     "payment_webhook_secrets_audit": "7fc398d569f81166a1ac4a5cf3152b63",
     "payout_blocks_in_force": "61d732279cea40da692158df23e1bc2f",
@@ -17505,7 +17504,7 @@
     "set_updated_at": "a09aad262b073272ea783771aa8e40de",
     "stripe_charge_parse": "40413224e51677f7276899359f9d154c",
     "stripe_integrity_parse": "b99b9e73e317ef8babf1c9cd7eaf63ae",
-    "stripe_webhook_receive": "22b54dc76ddbfb81f07cc7fe32700072",
+    "stripe_webhook_receive": "70d2df004489e71b60f85093ce15fee7",
     "stripe_webhook_secrets_audit": "8289418c64224b89761f6d464290a431",
     "stripe_webhook_signer": "7f07c71ef76ceb9c6bd8d45581750467",
     "system_alert_claim": "15acd646c27410ff8518f48c4c718de4",
