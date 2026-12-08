@@ -521,6 +521,16 @@ describe("sounds", () => {
   }
   const body = () => calls.find((c) => c.name === "checkout")!.args[1] as Record<string, unknown>;
 
+  it("still opens the review when the chosen sound is filtered out by the search", async () => {
+    answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("airhorn")] });
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "airhorn" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search sounds" }), { target: { value: "boom" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const sheet = await screen.findByRole("dialog", { name: "Review your interaction" });
+    expect(within(sheet).getByText("airhorn")).toBeTruthy();
+  });
   it("searches the loaded sounds by name, and names the chosen sound in the review", async () => {
     answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("airhorn"), lib("applause")] });
     await open();
@@ -838,6 +848,21 @@ describe("uploads", () => {
     expect(names()).not.toContain("upload");
   });
 
+  it("names the picture that is current after a drop replaces a chosen one, and clears a refused choice", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.change(fileInput(), { target: { files: [png()] } });
+    expect(screen.getByText("Chosen: a.png")).toBeTruthy();
+    const zone = screen.getByText(/Or drop it here/).closest("div")!;
+    const b = new File([new Uint8Array(10)], "b.png", { type: "image/png" });
+    fireEvent.drop(zone, { dataTransfer: { files: [b] } });
+    expect(screen.getByText("Chosen: b.png")).toBeTruthy();
+    expect(fileInput().value).toBe("");
+    const big = new File([new Uint8Array(11 * 1024 * 1024)], "big.png", { type: "image/png" });
+    fireEvent.change(fileInput(), { target: { files: [big] } });
+    expect(fileInput().value).toBe("");
+    expect(screen.queryByText(/^Chosen:/)).toBeNull();
+  });
   it("refuses a dropped picture over the creator's limit, as a chosen one", async () => {
     await open();
     fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
@@ -958,6 +983,24 @@ describe("uploads", () => {
     expect(body()).toMatchObject({ voice_message_url: VOICE_URL, media_url: null, message: null });
   });
 
+  it("keeps the recording's length when the voice tab is left and opened again", async () => {
+    await open(upCreator, "60");
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+    });
+    expect(screen.getByText(/Your recording: 0:03/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    expect(screen.getByText(/Your recording: 0:03/)).toBeTruthy();
+  });
   it("stops the recording by itself at the amount's limit", async () => {
     await open(upCreator, "60");
     fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));

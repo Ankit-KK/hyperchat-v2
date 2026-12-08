@@ -80,16 +80,18 @@ export function useObjectUrl(file: Blob | null): string | null {
  */
 export function VoiceRecorder({
   maxSeconds,
+  recordedSeconds,
   value,
   onChange,
 }: {
   maxSeconds: number;
+  /** The kept recording's length, held by the form (so it survives this recorder unmounting). */
+  recordedSeconds: number;
   value: Blob | null;
   /** The recording and its length in whole seconds (for the review), or null. */
   onChange: (recording: Blob | null, seconds?: number) => void;
 }) {
   const [elapsed, setElapsed] = useState<number | null>(null); // null: not recording
-  const [length, setLength] = useState(0);
   const [problem, setProblem] = useState<Outcome>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   // Set before the microphone is asked for and cleared on every way out: one stream and one recorder at a time.
@@ -155,7 +157,6 @@ export function VoiceRecorder({
       if (recording.size > VOICE_MAX_BYTES) {
         return fail("The recording is too large. Please record a shorter message.", "error");
       }
-      setLength(seconds);
       onChange(recording.size ? recording : null, recording.size ? seconds : undefined);
     };
     try {
@@ -187,8 +188,11 @@ export function VoiceRecorder({
               <span key={i} />
             ))}
           </span>
-          <span role="status" className="flex flex-col">
-            <span className="text-sm text-muted-foreground">Recording…</span>
+          {/* Only "Recording…" is announced; the ticking time is not (it would be read every second). */}
+          <span className="flex flex-col">
+            <span role="status" className="text-sm text-muted-foreground">
+              Recording…
+            </span>
             <span className="text-3xl tabular-nums">
               {clock(elapsed)} <span className="text-base text-muted-foreground">/ {clock(maxSeconds)}</span>
             </span>
@@ -201,7 +205,10 @@ export function VoiceRecorder({
         <div className="space-y-3">
           {url && (
             <>
-              <p className="text-sm">Your recording: {clock(length)}</p>
+              {/* Announced once, when the recording ends. */}
+              <p role="status" className="text-sm">
+                Your recording: {clock(recordedSeconds)}
+              </p>
               {/* eslint-disable-next-line jsx-a11y/media-has-caption -- the donor's own recording, just made: no transcript exists */}
               <audio controls src={url} aria-label="Your voice message" className="h-10 w-full" />
             </>
@@ -238,8 +245,11 @@ export function ImagePicker({
   const input = useRef<HTMLInputElement>(null);
   const url = useObjectUrl(value);
   // The same check for a chosen and a dropped file: type and size here, the content again at the API.
-  const take = (file: File | null) => {
+  // `dropped`: the native field still shows its last choice, so it is cleared (its name comes from state below);
+  // a refused file clears it too, so the same file can be chosen again.
+  const take = (file: File | null, dropped = false) => {
     const bad = file && imageProblem(file, limitBytes);
+    if ((dropped || bad) && input.current) input.current.value = "";
     setProblem(bad || null);
     onChange(file && !bad ? file : null);
   };
@@ -256,7 +266,7 @@ export function ImagePicker({
         onDrop={(e) => {
           e.preventDefault();
           setOver(false);
-          take(e.dataTransfer.files?.[0] ?? null);
+          take(e.dataTransfer.files?.[0] ?? null, true);
         }}
         className={`space-y-3 rounded-[10px] border border-dashed p-4 ${over ? "border-primary bg-muted" : "border-border"}`}
       >
@@ -278,8 +288,11 @@ export function ImagePicker({
             className={FILE_INPUT}
           />
         </label>
+        {value && <p className="text-sm break-words">Chosen: {value.name}</p>}
         <p className="text-xs text-muted-foreground">
-          Or drop it here. JPG, PNG, WebP or GIF, up to {formatMb(limitBytes)}.
+          {/* Only where a file can be dragged (a fine pointer): "drop" means nothing on a phone. */}
+          <span className="hc-fine-pointer">Or drop it here. </span>
+          JPG, PNG, WebP or GIF, up to {formatMb(limitBytes)}.
         </p>
         {value && (
           <Button

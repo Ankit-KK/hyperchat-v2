@@ -415,6 +415,7 @@ function DonateForm({
         ) : (
           <VoiceRecorder
             maxSeconds={voiceMax}
+            recordedSeconds={recordedSeconds}
             value={recording}
             onChange={(blob, seconds) => {
               setRecording(blob);

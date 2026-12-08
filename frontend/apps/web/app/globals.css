@@ -143,3 +143,14 @@ body:has(.hc-creator) footer > div {
   max-width: 1760px;
   padding-inline: clamp(16px, 3vw, 56px);
 }
+/* Only for a fine pointer (a mouse): drag-and-drop hints mean nothing on touch screens. */
+@media not (pointer: fine) {
+  .hc-fine-pointer {
+    display: none;
+  }
+}
+/* Raw inputs, selects and text areas (not the shared Input) get the page's visible focus ring, not the browser's. */
+:where(input, select, textarea):focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}

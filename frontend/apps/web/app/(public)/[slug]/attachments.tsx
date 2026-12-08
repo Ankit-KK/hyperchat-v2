@@ -131,7 +131,6 @@ export function SoundPicker({
                 type="radio"
                 name="hypersound"
                 value={sound.audio_url}
-                required
                 checked={value === sound.audio_url}
                 onChange={() => onChange(sound.audio_url, sound.display_name)}
               />
