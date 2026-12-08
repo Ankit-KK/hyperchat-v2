@@ -231,7 +231,7 @@ function DonateForm({
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
         />
-        <div className="space-y-1">
+        <div className="flex flex-col gap-1">
           <Label htmlFor={ids.currency}>Currency</Label>
           <select
             id={ids.currency}
