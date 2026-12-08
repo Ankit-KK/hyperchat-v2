@@ -1,7 +1,7 @@
 """PAY-15 stage 6a-3 without a database: argument validation, the pure plan, and refusing before any connection."""
 
-import uuid
 import json
+import uuid
 from decimal import Decimal
 
 import pytest
