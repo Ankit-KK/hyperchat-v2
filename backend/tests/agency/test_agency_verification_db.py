@@ -379,6 +379,35 @@ def test_the_lock_order_never_deadlocks(portal, identity):  # noqa: F811
     assert seen["first"] == "activated" and seen.get("value") == 0 and "error" not in seen, seen
 
 
+def test_an_activation_is_dated_after_its_locks(portal, identity):  # noqa: F811
+    """activated_at is clock_timestamp() after every lock: an activation that waited on 0082's identity lock is dated
+    after the wait, so a donation checked out during the wait never counts as 'active at checkout'."""
+    aff, uid, _ = onboarded(portal, "aver-when")
+    fingerprint(uid, D)
+    actor = admin_id_of(portal, "aver-when-root")
+    result, done = {}, threading.Event()
+
+    def run():
+        with db() as c:
+            result["value"] = c.execute("SELECT o_result FROM public.agency_affiliation_activate(%s, %s)",
+                                        (aff, actor)).fetchone()[0]
+        done.set()
+    with fixture_db() as hold:
+        hold.execute("BEGIN")
+        hold.execute("SELECT pg_advisory_xact_lock(1768189283, 0)")  # 0082's identity lock
+        worker = threading.Thread(target=run)
+        worker.start()
+        assert not done.wait(1.5), "the activation did not wait for the identity lock"
+        released = hold.execute("SELECT clock_timestamp()").fetchone()[0]
+        hold.execute("COMMIT")
+    worker.join(10)
+    assert result.get("value") == "activated", result
+    with fixture_db() as conn:
+        activated_at = conn.execute("SELECT activated_at FROM public.agency_affiliations WHERE id = %s",
+                                    (aff,)).fetchone()[0]
+    assert activated_at >= released, (activated_at, released)
+
+
 def admin_id_of(app, local: str) -> str:
     admin(app, local)
     return admin_id(local)

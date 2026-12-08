@@ -372,10 +372,14 @@ revocation takes the agencies row and then 0074's per-agency lock, the one invoi
 approved with no open payout hold; and 0082's cross-creator identity verdict is `none`. In the same transaction it
 first opens any missing identity case (`kyc_identity_match_cases_open`, whose lock is held to commit), then reads
 `agency_identity_verdict(signup)`. Any other verdict is refused with 409 (`identity_check_unavailable`,
-`identity_ambiguous`, `identity_match`) and **committed**, so the opened cases stay for the owner's review, while
+`identity_ambiguous`, `identity_match`) and **committed** (a committed refusal also spends the step-up approval), so the opened cases stay for the owner's review, while
 nothing else is written: a match is held for manual review and changes no account, application or partnership (owner
-2026-12-08). 0082 ships disabled (`unavailable`), so **nothing activates today**. There is no manual override, and no
+2026-12-08). Such a partnership stays `pending_identity`; `POST .../resolve` takes only `needs_admin_review`, so the
+explicit way to end it is `POST /api/v1/admin/agency-affiliations/{id}/terminate` (no other route exists for it). 0082 ships disabled (`unavailable`), so **nothing activates today**. There is no manual override, and no
 agency route shows a verdict or a case. Only `terminated` follows `active`; the activation record never changes.
+
+`activated_at` is `clock_timestamp()` taken after every lock, so an activation that waited is never dated before it was
+checked.
 
 **Lock order** (every writer here): the agencies row, then 0074's per-agency advisory lock (0080's order for
 payability writers), then the affiliation row, then 0082's identity lock. 0082's record and resolve take only the

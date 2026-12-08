@@ -306,7 +306,8 @@ ACTIVATE_SQL = f"""
         END IF;
         PERFORM public.stepup_authorize('{ACTIVATE_ACTION}', 'agency-affiliation:' || f.id,
             jsonb_build_object('action', 'activate'), 'agency_affiliations.activate');
-        UPDATE public.agency_affiliations SET state = 'active', activated_at = now(), activated_by = p_actor
+        -- dated after every lock (not now(), the transaction's start): a wait never back-dates the activation
+        UPDATE public.agency_affiliations SET state = 'active', activated_at = clock_timestamp(), activated_by = p_actor
         WHERE id = f.id;
         INSERT INTO public.agency_affiliation_events (affiliation_id, action, actor_user_id)
         VALUES (f.id, 'activated', p_actor);
