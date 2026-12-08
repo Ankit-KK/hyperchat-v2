@@ -69,58 +69,90 @@ export function AgencyApplicationForm() {
         nothing and sets no commission rate.
       </Alert>
     );
+  // Layout from the website's partner application (hyperchat-frontend src/components/partners/PartnerApplication.tsx
+  // and src/pages/PartnerProgramPage.css at 57a072f119): two fieldsets, a two-column grid, boxed fields.
   return (
-    <form method="post" className="space-y-4" onSubmit={form.onSubmit}>
-      <Field label="Organization name" name="organization_name" required maxLength={200} />
-      <div className="space-y-1">
-        <Label htmlFor={typeId}>Organization type</Label>
-        <select id={typeId} name="organization_type" required className="h-10 w-full rounded-md border px-2">
-          {TYPES.map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
+    <form method="post" className="hc-partner-form" onSubmit={form.onSubmit}>
+      <div className="hc-partner-notice">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+          <rect
+            x="4"
+            y="11"
+            width="16"
+            height="10"
+            rx="2"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+          />
+          <path d="M8 11V7a4 4 0 0 1 8 0v4" fill="none" stroke="currentColor" strokeWidth="2" />
+        </svg>
+        <p>
+          <strong>The Partner Program terms are not published yet.</strong> There is nothing to accept here,
+          and HyperChat answers below whether applications are open.
+        </p>
       </div>
-      <Field
-        label="Country (2-letter code, e.g. IN)"
-        name="country_code"
-        required
-        minLength={2}
-        maxLength={2}
-        pattern="[A-Za-z]{2}"
-      />
-      <Field label="Your name" name="representative_name" autoComplete="name" required maxLength={200} />
-      <Field
-        label="Contact email"
-        name="contact_email"
-        type="email"
-        autoComplete="email"
-        required
-        minLength={5}
-        maxLength={254}
-        pattern={EMAIL}
-      />
-      <Field label="Website (optional, https://)" name="website" type="url" maxLength={300} pattern={HTTPS} />
-      <div className="space-y-1">
-        <Label htmlFor={linksId}>Social links (optional, up to 5, one https:// link per line)</Label>
-        <textarea id={linksId} name="social_links" rows={3} className="w-full rounded-md border p-2" />
-      </div>
-      <div className="space-y-1">
-        <Label htmlFor={aboutId}>About your organization</Label>
-        <textarea
-          id={aboutId}
-          name="description"
-          required
-          maxLength={2000}
-          rows={5}
-          className="w-full rounded-md border p-2"
-        />
-      </div>
-      <p className="text-sm">
-        The Partner Program terms are not published yet, so there is nothing to accept here and HyperChat
-        answers below whether applications are open.
-      </p>
+      <fieldset>
+        <legend>Your organization</legend>
+        <div className="hc-partner-fields">
+          <Field
+            label="Organization name"
+            name="organization_name"
+            autoComplete="organization"
+            required
+            maxLength={200}
+          />
+          <div className="space-y-1">
+            <Label htmlFor={typeId}>Organization type</Label>
+            <select id={typeId} name="organization_type" required>
+              {TYPES.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <Field
+            label="Country (2-letter code, e.g. IN)"
+            name="country_code"
+            required
+            minLength={2}
+            maxLength={2}
+            pattern="[A-Za-z]{2}"
+          />
+          <Field
+            label="Website (optional, https://)"
+            name="website"
+            type="url"
+            maxLength={300}
+            pattern={HTTPS}
+          />
+          <div className="hc-partner-wide space-y-1">
+            <Label htmlFor={linksId}>Social links (optional, up to 5, one https:// link per line)</Label>
+            <textarea id={linksId} name="social_links" rows={3} />
+          </div>
+          <div className="hc-partner-wide space-y-1">
+            <Label htmlFor={aboutId}>About your organization</Label>
+            <textarea id={aboutId} name="description" required maxLength={2000} rows={4} />
+          </div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Your point of contact</legend>
+        <div className="hc-partner-fields">
+          <Field label="Your name" name="representative_name" autoComplete="name" required maxLength={200} />
+          <Field
+            label="Contact email"
+            name="contact_email"
+            type="email"
+            autoComplete="email"
+            required
+            minLength={5}
+            maxLength={254}
+            pattern={EMAIL}
+          />
+        </div>
+      </fieldset>
       <SubmitButton pending={form.pending}>Send the application</SubmitButton>
       <div aria-live="polite">{form.message}</div>
     </form>
