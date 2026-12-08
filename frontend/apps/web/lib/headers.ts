@@ -46,9 +46,8 @@ export function securityHeaders(
       ? `connect-src 'self' ${apiOrigin} ${RAZORPAY_CONNECT}`
       : `connect-src 'self' ${apiOrigin}`,
     ...(zone === "public" ? [`frame-src ${RAZORPAY_FRAMES}`] : []),
-    // Public host only. HyperSound previews: the API signs a bucket URL for a minute, so only that bucket's origin.
-    // blob: the donor hears their own voice recording before sending it (a local object URL, never fetched).
-    ...(zone === "public" ? [`media-src 'self' blob:${mediaOrigin ? ` ${mediaOrigin}` : ""}`] : []),
+    // HyperSound previews: the API signs a bucket URL for a minute; only that bucket's origin may play audio.
+    ...(zone === "public" && mediaOrigin ? [`media-src 'self' ${mediaOrigin}`] : []),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

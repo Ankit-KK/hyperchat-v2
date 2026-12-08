@@ -56,6 +56,10 @@ export async function uploadAttachment(
   return { ok: true, url };
 }
 
+const NO_WEBM =
+  "This browser cannot record voice messages in the format HyperChat plays (WebM). Please use a recent Chrome, Edge " +
+  "or Firefox, or send a different kind of message.";
+
 export const canRecordVoice = () =>
   typeof window !== "undefined" &&
   typeof window.MediaRecorder !== "undefined" &&
@@ -84,9 +88,9 @@ export function VoiceRecorder({
 }) {
   const [elapsed, setElapsed] = useState<number | null>(null); // null: not recording
   const [problem, setProblem] = useState<Outcome>(null);
+  const [length, setLength] = useState(0); // seconds in the finished recording
   const recorder = useRef<MediaRecorder | null>(null);
   const live = useRef(true);
-  const url = useObjectUrl(value);
 
   useEffect(() => {
     const alive = live;
@@ -111,7 +115,19 @@ export function VoiceRecorder({
     }
     if (!live.current) return stream.getTracks().forEach((t) => t.stop());
     const chunks: Blob[] = [];
-    const r = new MediaRecorder(stream, { mimeType: VOICE_TYPE });
+    const notWebm = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      onChange(null);
+      setElapsed(null);
+      setProblem({ tone: "info", text: NO_WEBM });
+    };
+    let r: MediaRecorder;
+    try {
+      r = new MediaRecorder(stream, { mimeType: VOICE_TYPE });
+    } catch {
+      return notWebm(); // a browser that claims WebM but refuses it: never record a type the API refuses
+    }
+    if (r.mimeType && !r.mimeType.startsWith("audio/webm")) return notWebm();
     recorder.current = r;
     let seconds = 0;
     const timer = setInterval(() => {
@@ -126,6 +142,9 @@ export function VoiceRecorder({
       recorder.current = null;
       if (!live.current) return;
       setElapsed(null);
+      // The API takes WebM only: a recorder that produced anything else is refused here, not by a failed upload.
+      if (chunks.some((c) => c.type && !c.type.startsWith("audio/webm"))) return notWebm();
+      setLength(seconds);
       const recording = new Blob(chunks, { type: "audio/webm" });
       if (recording.size > VOICE_MAX_BYTES) {
         onChange(null);
@@ -141,13 +160,7 @@ export function VoiceRecorder({
     r.start(1000);
   }
 
-  if (!canRecordVoice()) {
-    return (
-      <Alert tone="info">
-        This browser cannot record voice messages. Please use a recent Chrome, Edge or Firefox.
-      </Alert>
-    );
-  }
+  if (!canRecordVoice()) return <Alert tone="info">{NO_WEBM}</Alert>;
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">Up to {maxSeconds} seconds for this amount.</p>
@@ -162,10 +175,8 @@ export function VoiceRecorder({
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
-          {url && (
-            // eslint-disable-next-line jsx-a11y/media-has-caption -- the donor's own recording, just made: no transcript exists
-            <audio controls src={url} aria-label="Your voice message" className="h-10" />
-          )}
+          {/* No playback here: it would need blob: in the CSP's media-src, which allows only the media bucket. */}
+          {value && <span className="text-sm">Recorded: {Math.max(length, 1)} s.</span>}
           <Button type="button" variant="secondary" size="sm" onClick={() => void start()}>
             {value ? "Record again" : "Record a voice message"}
           </Button>
