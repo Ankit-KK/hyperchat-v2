@@ -115,8 +115,9 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
         // The API lists at most the newest 500 and takes no page parameters (routers/agency_invoices.py): say so,
         // never let a cut list look complete.
         <Alert tone="info">
-          Showing the newest {INVOICE_LIST_CAP} invoices, the most the API returns. Choose a narrower state to
-          see older ones.
+          {state === "all"
+            ? `Showing the newest ${INVOICE_LIST_CAP} invoices, the most the API returns. Choose one state to see older ones in it.`
+            : `Showing the newest ${INVOICE_LIST_CAP} invoices in this state, the most the API returns. Older ones are not listed.`}
         </Alert>
       )}
       {list.data && list.data.invoices.length === 0 && (

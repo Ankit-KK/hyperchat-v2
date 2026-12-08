@@ -113,7 +113,15 @@ describe("agency invoices", () => {
         invoices: Array.from({ length: 500 }, (_, n) => invoice({ id: `inv${n}`, invoice_number: `N-${n}` })),
       });
     render(<Invoices ctx={draft} />);
-    expect(await screen.findByText(/Showing the newest 500 invoices/)).toBeTruthy();
+    // One state is chosen (the default, submitted): only that older ones are not listed.
+    expect(
+      await screen.findByText(/newest 500 invoices in this state.*Older ones are not listed/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Choose one state/)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "all" } });
+    expect(
+      await screen.findByText(/newest 500 invoices, the most the API returns. Choose one state/),
+    ).toBeTruthy();
     cleanup();
     answers.list = () => ok({ invoices: Array.from({ length: 499 }, (_, n) => invoice({ id: `inv${n}` })) });
     render(<Invoices ctx={draft} />);
