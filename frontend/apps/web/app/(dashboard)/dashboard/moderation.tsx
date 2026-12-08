@@ -136,7 +136,7 @@ function Queue({ creator, changed, onActed }: { creator: CreatorRef; changed: nu
       {!shown && !problem && <p className="text-muted-foreground">Loading…</p>}
       {shown && shown.rows.length === 0 && <p className="text-muted-foreground">Nothing here.</p>}
       {shown && shown.rows.length > 0 && (
-        <ul className="divide-y divide-border rounded-md border border-border">
+        <ul className="space-y-3">
           {shown.rows.map((d) => (
             <QueueRow key={d.donation_id} creator={creator} item={d} onActed={onActed} />
           ))}
@@ -150,6 +150,14 @@ function Queue({ creator, changed, onActed }: { creator: CreatorRef; changed: nu
     </section>
   );
 }
+
+/** The badge's border by status (the words carry the meaning; the colour only helps scanning). */
+const STATUS_TONE: Record<string, string> = {
+  pending: "border-primary/80 text-foreground",
+  rejected: "border-destructive/70 text-foreground",
+  approved: "border-border text-muted-foreground",
+  auto_approved: "border-border text-muted-foreground",
+};
 
 function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: QueueItem; onActed: () => void }) {
   const reasonId = useId();
@@ -185,13 +193,22 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
     ...(item.message ? [item.message_visible ? ("hide_message" as const) : ("unhide_message" as const)] : []),
   ];
   return (
-    <li className="space-y-2 px-4 py-3 text-sm">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="font-medium">
-          {item.donor_name}
-          {item.is_donor_banned && <span className="ml-2 text-xs text-muted-foreground">(banned)</span>}
+    // The website's review row (ModerationPreview at 57a072f119, row C1), visual design only: a card with the status as
+    // a badge in words; the actions, their confirmations and permissions are V2's, unchanged (no Undo).
+    <li className="space-y-3 rounded-[10px] border border-border/70 p-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="font-medium">
+            {item.donor_name}
+            {item.is_donor_banned && <span className="ml-2 text-xs text-muted-foreground">(banned)</span>}
+          </span>
+          <span
+            className={`rounded-full border px-2.5 py-0.5 text-xs ${STATUS_TONE[item.moderation_status] ?? ""}`}
+          >
+            {STATUS[item.moderation_status] ?? item.moderation_status}
+          </span>
         </span>
-        <span>
+        <span className="tabular-nums">
           {money(item.amount, item.currency)}
           {item.currency !== "INR" && (
             <span className="text-muted-foreground"> ({inr(item.amount_inr)})</span>
@@ -201,7 +218,6 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
       <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
         <time dateTime={item.created_at}>{when(item.created_at)}</time>
         <span>{kindOf(item)}</span>
-        <span>{STATUS[item.moderation_status] ?? item.moderation_status}</span>
         {item.approved_by_label && <span>by {item.approved_by_label}</span>}
         {item.reversal_flag && (
           <span className="font-medium text-foreground">{REVERSAL[item.reversal_flag]}</span>
@@ -221,7 +237,7 @@ function QueueRow({ creator, item, onActed }: { creator: CreatorRef; item: Queue
       {approved && (item.voice_message_url || item.tts_audio_url || item.hypersound_url || item.ai_kind) && (
         <Replay creator={creator} item={item} />
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 border-t border-border/60 pt-3">
         {actions.map((action) => (
           <Button
             key={action}

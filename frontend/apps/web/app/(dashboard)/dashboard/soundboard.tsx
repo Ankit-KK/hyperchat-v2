@@ -1,6 +1,17 @@
 "use client";
 
-import { Alert, Button, Input } from "@hyperchat/ui";
+import {
+  Alert,
+  ArrowDown,
+  ArrowUp,
+  Button,
+  EyeOff,
+  IconButton,
+  Input,
+  Pencil,
+  Play,
+  SlidersHorizontal,
+} from "@hyperchat/ui";
 import type { ApiResult } from "@hyperchat/api-client";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { FILE_INPUT, failure, type Outcome } from "../../../components/forms";
@@ -193,10 +204,11 @@ export function SoundboardView({ creator }: { creator: CreatorRef }) {
         {board.active.length === 0 ? (
           <p className="text-muted-foreground">No sounds are shown.</p>
         ) : (
-          <ol className="divide-y divide-border rounded-md border border-border">
+          <ol className="divide-y divide-border/70 rounded-[10px] border border-border/70">
             {board.active.map((slot, i) => (
               <SoundRow
                 key={`${slot.id}:${slot.order_index}:${slot.display_name}`}
+                number={i + 1}
                 creator={creator}
                 slot={slot}
                 busy={busy}
@@ -205,35 +217,27 @@ export function SoundboardView({ creator }: { creator: CreatorRef }) {
               >
                 {!slot.is_locked && (
                   <>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
+                    <IconButton
+                      label={`Move ${slot.display_name} up`}
                       disabled={busy || !movable(i, -1)}
                       onClick={() => move(i, -1)}
-                      aria-label={`Move ${slot.display_name} up`}
                     >
-                      Up
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
+                      <ArrowUp size={16} />
+                    </IconButton>
+                    <IconButton
+                      label={`Move ${slot.display_name} down`}
                       disabled={busy || !movable(i, 1)}
                       onClick={() => move(i, 1)}
-                      aria-label={`Move ${slot.display_name} down`}
                     >
-                      Down
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
+                      <ArrowDown size={16} />
+                    </IconButton>
+                    <IconButton
+                      label={`Hide ${slot.display_name}`}
                       disabled={busy}
                       onClick={() => void change({ hide: [{ id: slot.id }] })}
                     >
-                      Hide
-                    </Button>
+                      <EyeOff size={16} />
+                    </IconButton>
                   </>
                 )}
               </SoundRow>
@@ -248,7 +252,7 @@ export function SoundboardView({ creator }: { creator: CreatorRef }) {
         {board.hidden.length === 0 ? (
           <p className="text-muted-foreground">No hidden sounds.</p>
         ) : (
-          <ul className="divide-y divide-border rounded-md border border-border">
+          <ul className="divide-y divide-border/70 rounded-[10px] border border-border/70">
             {board.hidden.map((slot) => (
               <SoundRow
                 key={`${slot.id}:${slot.display_name}`}
@@ -335,6 +339,7 @@ export function SoundboardView({ creator }: { creator: CreatorRef }) {
 
 /** One sound: its picture, name, length and source; play on click; rename unless locked; the caller's buttons. */
 function SoundRow({
+  number,
   creator,
   slot,
   busy,
@@ -342,6 +347,8 @@ function SoundRow({
   tools,
   children,
 }: {
+  /** Its place on the board (decorative: the list numbers it); none for a hidden sound. */
+  number?: number;
   creator: CreatorRef;
   slot: Slot;
   busy: boolean;
@@ -375,19 +382,57 @@ function SoundRow({
         : null;
 
   return (
-    <li className="space-y-2 px-4 py-3 text-sm">
-      <div className="flex flex-wrap items-center gap-3">
+    // The website's compact numbered row (SoundboardPreview at 57a072f119, row C3), visual design only: the same
+    // actions as icon buttons, each named for its sound; renaming and the change panel open below the row.
+    <li className="space-y-2 px-3 py-2.5 text-sm sm:px-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {number !== undefined && (
+          <span aria-hidden="true" className="w-6 font-display text-lg tabular-nums text-muted-foreground">
+            {String(number).padStart(2, "0")}
+          </span>
+        )}
         {slot.image_url ? (
           // eslint-disable-next-line @next/next/no-img-element -- a signed, short-lived URL: next/image would cache it
           <img src={slot.image_url} alt="" className="size-10 rounded-md border border-border object-cover" />
         ) : (
           <span className="size-10 rounded-md border border-border" aria-hidden />
         )}
-        <span className="font-medium">{slot.display_name}</span>
-        <span className="text-xs text-muted-foreground">
-          {slot.audio_duration_s.toFixed(1)} s · {slot.source === "custom" ? "Your sound" : "HyperChat sound"}
-          {slot.is_locked ? " · Locked" : ""}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium">{slot.display_name}</span>
+          <span className="block text-xs text-muted-foreground">
+            {slot.audio_duration_s.toFixed(1)} s ·{" "}
+            {slot.source === "custom" ? "Your sound" : "HyperChat sound"}
+            {slot.is_locked ? " · Locked" : ""}
+          </span>
         </span>
+        {!renaming && (
+          <span className="flex flex-wrap items-center gap-1">
+            <IconButton label={`Play ${slot.display_name}`} onClick={() => void play()}>
+              <Play size={16} />
+            </IconButton>
+            {!slot.is_locked && (
+              <IconButton
+                label={`Rename ${slot.display_name}`}
+                disabled={busy}
+                onClick={() => setRenaming(true)}
+              >
+                <Pencil size={16} />
+              </IconButton>
+            )}
+            {children}
+            {!slot.is_locked && (
+              <IconButton
+                label={`Change ${slot.display_name}`}
+                disabled={busy}
+                onClick={() => setChanging((c) => !c)}
+                aria-expanded={changing}
+                className={changing ? "bg-muted" : undefined}
+              >
+                <SlidersHorizontal size={16} />
+              </IconButton>
+            )}
+          </span>
+        )}
       </div>
       {renaming ? (
         <form
@@ -423,45 +468,7 @@ function SoundRow({
           </Button>
           {nameProblem && <p className="w-full text-xs text-destructive">{nameProblem}</p>}
         </form>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            onClick={() => void play()}
-            aria-label={`Play ${slot.display_name}`}
-          >
-            Play
-          </Button>
-          {!slot.is_locked && (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => setRenaming(true)}
-              aria-label={`Rename ${slot.display_name}`}
-            >
-              Rename
-            </Button>
-          )}
-          {children}
-          {!slot.is_locked && (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => setChanging((c) => !c)}
-              aria-expanded={changing}
-              aria-label={`Change ${slot.display_name}`}
-            >
-              {changing ? "Close" : "Change…"}
-            </Button>
-          )}
-        </div>
-      )}
+      ) : null}
       {changing && <ChangePanel slot={slot} busy={busy} tools={tools} />}
       {problem && <Alert tone="error">{problem}</Alert>}
     </li>

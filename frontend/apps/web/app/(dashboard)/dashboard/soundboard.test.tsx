@@ -152,7 +152,7 @@ describe("Custom Soundboard terms: read only", () => {
     await open();
     answers.changeBoard = () => refused(403, "soundboard_terms_required");
     await act(async () => {
-      fireEvent.click(within(row("Sound a")).getByRole("button", { name: "Hide" }));
+      fireEvent.click(within(row("Sound a")).getByRole("button", { name: "Hide Sound a" }));
     });
     expect(screen.getByText("The Custom Soundboard is not available yet.")).toBeTruthy();
     expect(screen.queryByText("Sound a")).toBeNull();
@@ -164,7 +164,7 @@ describe("Custom Soundboard board", () => {
   it("gives locked sounds only Play", async () => {
     await open();
     const locked = within(row("Sound b"));
-    expect(locked.getAllByRole("button").map((b) => b.textContent)).toEqual(["Play"]);
+    expect(locked.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Play Sound b"]); // icon buttons: named by label
     expect(locked.getByText(/Locked/)).toBeTruthy();
   });
 
