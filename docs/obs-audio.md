@@ -119,7 +119,7 @@ creator id (`tts-audio/<creator id>/…`, Phase 8 key layout); they are sent on 
 `no-store`. The alerts overlay asks for it when `audio-now-playing` names a donation (events carry identifiers only).
 Only the token's own creator, only that creator's paid and approved donation whose audio was claimed in the last
 5 minutes (`audio_played_at`), and only the creator's own upload (`payments/rules.upload_key` "media", as the claim).
-Every other case is the same `404 picture_not_found`; `503 media_signing_unavailable` without signing. The URL is never
+Every other case is the same `404 {"error": "Picture not found"}`; `503` ("Media playback is not available") without signing (the reason codes are internal: error bodies carry the message only). The URL is never
 logged or stored.
 
 **OBS requests** (session, claim, next, channel auth, picture) accept the token in the `x-obs-token` header, or in `?token=` (Media Source).

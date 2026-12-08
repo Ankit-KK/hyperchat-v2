@@ -10,7 +10,7 @@ from tests.integration import db, make_streamer, requires_db
 from tests.obs.test_obs_db import BASE, STORE, obs, obs_token, queued  # noqa: F401 (obs is a fixture)
 
 pytestmark = requires_db
-NOT_FOUND = {"error": "Picture not found", "code": "picture_not_found"}
+NOT_FOUND = {"error": "Picture not found"}  # error bodies carry the message only
 
 
 def picture(slug: str, n: int = 1) -> str:
@@ -32,7 +32,7 @@ def test_the_picture_of_an_alert_playing_now(obs):
     sid = make_streamer(slug)
     token = obs_token(sid)
     url = picture(slug)
-    did = queued(sid, message=None, media_url=url, media_type="image/png")
+    did = queued(sid, message=None, media_url=url, media_type="image")
     assert ask(obs, token, did).status_code == 404  # not played yet
     assert playing(obs, token) == did
     r = ask(obs, token, did)
@@ -104,7 +104,7 @@ def test_unavailable_without_signing(obs):
     did = queued(sid, message=None, media_url=picture(slug), audio_played_at=datetime.now(UTC))
     obs.app_state.obs.store = None
     r = ask(obs, token, did)
-    assert r.status_code == 503 and r.json()["code"] == "media_signing_unavailable"
+    assert r.status_code == 503 and r.json() == {"error": "Media playback is not available"}
 
 
 def test_no_url_or_token_in_the_logs(obs):
