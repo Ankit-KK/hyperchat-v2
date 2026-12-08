@@ -1925,8 +1925,8 @@ HEAD_DELTAS = {
                              "(issue, redeem: password, link burn, agency session revocation); no payment object"),
     "0080": no_payment_delta("Partner Program suspension, reinstatement, OD-P4 hold releases and OD-P5 holds: three "
                              "append-only partner tables (not TRIGGER_RELS), partner definers and the shared portal "
-                             "access rule; re-renders partner functions only (agency_close, the agency session trigger, "
-                             "agency_invoice_balance / _submit / _decide, the agency reset); the pinned commission "
+                             "access rule; re-renders partner functions only (agency_close, agency_affiliation_terminate, the agency session trigger, "
+                             "agency_invoice_balance / _submit / _decide / _threshold_set, the agency reset); the pinned commission "
                              "poster and every payment object untouched; no commission is cancelled or paid"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order

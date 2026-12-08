@@ -15,15 +15,19 @@ from app.auth.passwords import hash_password
 from tests.agency.test_agency_commission_rates_db import _mobile, admin
 from tests.agency.test_agency_invitations_db import application, invite, redeem
 from tests.agency.test_agency_invoicing_db import (
+    ADMIN_INV,
     INV,
     balance,
+    claim,
     eligible,
     partner,
     store,  # noqa: F401 - fixture
+    submit,
     threshold,
+    upload,
 )
 from tests.agency.test_agency_portal_db import AGENCY, portal  # noqa: F401 - fixture
-from tests.integration import DOMAIN, PASSWORD, db, fixture_db, new_browser, requires_db
+from tests.integration import DOMAIN, PASSWORD, db, fixture_db, make_user, new_browser, requires_db
 
 pytestmark = requires_db
 AG = "/api/v1/admin/agencies"
@@ -393,16 +397,26 @@ def test_reinstatement_racing_the_owners_decision_never_slips_past_an_open_hold(
     _, _, agency_id, _ = partner(portal, "ash-rri")
     assert _status(portal, agency_id, "suspend", "ash-rri", cause="for_cause", note="audit").status_code == 200
     hold = _open_hold(agency_id)
+    actor = _admin_id(portal, "ash-rri-root2")
+    assert _status(portal, agency_id, "reinstate", "ash-rri", note="early").status_code == 409  # the hold is open
+    seen, waited = {}, threading.Event()
+
+    def reinstate():
+        with db() as conn:
+            seen["value"] = conn.execute("SELECT public.agency_reinstate(%s, %s, 'after the decision')",
+                                         (agency_id, actor)).fetchone()[0]
+        waited.set()
     with fixture_db() as conn:
         conn.execute("BEGIN")
         conn.execute("INSERT INTO public.agency_for_cause_decisions (hold_id, decision, note) VALUES "
-                     "(%s, 'released', 'deciding')", (hold,))
-        # not committed: the reinstatement sees the hold still open and refuses, never a half-decided state
-        assert _status(portal, agency_id, "reinstate", "ash-rri", note="early").status_code == 409
+                     "(%s, 'released', 'deciding')", (hold,))  # holds the agency row and the advisory lock
+        worker = threading.Thread(target=reinstate)
+        worker.start()
+        assert not waited.wait(1.5), "the reinstatement did not wait for the owner's decision"
         conn.execute("COMMIT")
-    assert _status(portal, agency_id, "reinstate", "ash-rri", note="decided").status_code == 200
+    worker.join(10)
+    assert seen == {"value": "reinstated"}  # it waited, then saw the committed decision: never a half-decided state
     # a second suspension racing the first waits for it, then sees it: nothing doubled
-    actor = _admin_id(portal, "ash-rri-root2")
     result, done = {}, threading.Event()
 
     def suspend():
@@ -423,3 +437,96 @@ def test_reinstatement_racing_the_owners_decision_never_slips_past_an_open_hold(
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.agency_status_events WHERE agency_id = %s "
                             "AND action = 'suspended'", (agency_id,)).fetchone()[0] == 2
+
+
+# ── approval, submission and thresholds under holds (coordinator additions 2026-12-08) ─────────────────────────
+
+def _approvable(app, local: str, amount: int = 7000) -> tuple:
+    """An agency with 10000 eligible, a 7000 invoice under review and a payee verification (TEST-ONLY fixtures)."""
+    b, headers, agency_id, aff = partner(app, local)
+    eligible(agency_id, aff, 10000)
+    assert threshold(app, agency_id, 1000).status_code == 201
+    invoice = submit(b, headers, claim(upload(app, b, headers), amount, f"{local}-1")).json()["id"]
+    a, h = admin(app, local + "-root")
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.agency_invoices SET document_state = 'clean' WHERE id = %s", (invoice,))
+    assert a.post(f"{ADMIN_INV}/{invoice}/decision", json={"action": "review"}, headers=h).status_code == 200
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by) "
+                     "VALUES (%s, '{\"fixture\": true}', %s)", (agency_id, make_user(local + "-ver" + DOMAIN, role="admin")))
+    return b, headers, agency_id, aff, invoice, a, h
+
+
+def test_approval_needs_the_balance_to_still_cover_the_invoice_and_reject_always_works(portal, store):  # noqa: F811
+    b, _, agency_id, aff, invoice, a, h = _approvable(portal, "ash-cov")
+    assert a.post(f"{AFF}/{aff}/terminate", json={"cause": "for_cause", "note": "breach"}, headers=h).status_code == 200
+    assert balance(b)["available_minor"] == -7000  # the partnership hold took the eligible amount away
+    r = a.post(f"{ADMIN_INV}/{invoice}/decision", json={"action": "approve"}, headers=h)
+    assert (r.status_code, r.json()["error"][:40]) == (409, "The agency's balance no longer covers th")
+    r = a.post(f"{ADMIN_INV}/{invoice}/decision", json={"action": "reject", "reason": "hold"}, headers=h)
+    assert r.status_code == 200 and r.json()["state"] == "rejected"
+
+
+def test_an_agency_wide_hold_refuses_submission_neutrally_and_approval_for_the_admin(portal, store):  # noqa: F811
+    b, headers, agency_id, aff, invoice, a, h = _approvable(portal, "ash-neu", amount=2000)
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.agency_for_cause_holds (agency_id, opened_by, note) VALUES "
+                     "(%s, 'owner', 'investigation')", (agency_id,))
+    r = submit(b, headers, claim(upload(portal, b, headers), 1000, "ash-neu-2"))
+    assert (r.status_code, r.json()["code"], r.json()["error"]) == (409, "invoicing_on_hold",
+                                                                    "Invoicing is on hold for this agency")
+    r = a.post(f"{ADMIN_INV}/{invoice}/decision", json={"action": "approve"}, headers=h)
+    assert (r.status_code, r.json()["error"][:28]) == (409, "A for-cause hold is open on ")
+    assert a.post(f"{ADMIN_INV}/{invoice}/decision", json={"action": "reject", "reason": "hold"},
+                  headers=h).status_code == 200
+
+
+def test_opening_a_hold_racing_an_approval_is_seen_by_it(portal, store):  # noqa: F811
+    _, _, agency_id, _, invoice, _, _ = _approvable(portal, "ash-hra")
+    actor = _admin_id(portal, "ash-hra-dec")
+    result, done = {}, threading.Event()
+
+    def approve():
+        with db() as conn:
+            result["value"] = conn.execute("SELECT o_result FROM public.agency_invoice_decide(%s, %s, 'approve', NULL)",
+                                           (invoice, actor)).fetchone()[0]
+        done.set()
+    with fixture_db() as conn:
+        conn.execute("BEGIN")
+        conn.execute("INSERT INTO public.agency_for_cause_holds (agency_id, opened_by, note) VALUES "
+                     "(%s, 'owner', 'race')", (agency_id,))  # the agency row, then the advisory lock
+        worker = threading.Thread(target=approve)
+        worker.start()
+        assert not done.wait(1.5), "the approval did not wait for the hold"
+        conn.execute("COMMIT")
+    worker.join(10)
+    assert result == {"value": "for_cause_hold"}
+
+
+def test_a_restricted_agency_can_get_a_threshold_and_a_for_cause_one_cannot(portal):  # noqa: F811
+    _, _, agency_id, _ = partner(portal, "ash-thr")
+    assert _status(portal, agency_id, "close", "ash-thr", cause="admin_decision", note="ended").status_code == 200
+    assert threshold(portal, agency_id, 500).status_code == 201
+    _, _, other, _ = partner(portal, "ash-thr2")
+    assert _status(portal, other, "close", "ash-thr2", cause="for_cause", note="breach").status_code == 200
+    assert threshold(portal, other, 500).status_code == 409
+
+
+def test_a_refund_on_a_blocked_accrual_counts_neither_it_nor_its_reversal(portal):  # noqa: F811
+    b, _, agency_id, aff = partner(portal, "ash-bref")
+    counted = eligible(agency_id, aff, 1000)
+    blocked = _held(agency_id, aff, 5000, "agency_suspended")
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
+                     "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, "
+                     "reversed_target_minor, agreement_id, rate_bp, rule_digest) VALUES "
+                     "(%s, gen_random_uuid(), 'component_reversal', 'commission', 'INR', 2000, 2000, 'razorpay', "
+                     "'primary', 'pay_TESTholds80b', 1, 0, %s, 300, md5('t'))", (blocked, aff))
+    try:
+        assert (_reason(counted), _reason(blocked)) == (None, "agency_suspended")
+        assert balance(b)["eligible_minor"] == 1000  # not 1000 - 2000: the blocked refund is out with its accrual
+    finally:
+        with fixture_db() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_entries DISABLE TRIGGER ledger_entries_append_only")
+            conn.execute("DELETE FROM public.ledger_entries WHERE provider_payment_id = 'pay_TESTholds80b'")
+            conn.execute("ALTER TABLE public.ledger_entries ENABLE TRIGGER ledger_entries_append_only")

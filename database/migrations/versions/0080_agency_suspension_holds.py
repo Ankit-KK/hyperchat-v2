@@ -54,7 +54,9 @@ ledger row of the same donation and follows its accrual, whatever was held when 
 
 Redrawn, each restored exactly by the downgrade: agency_close, agency_affiliation_terminate, agency_session_agency_open
 (0070), agency_invoice_balance, agency_invoice_submit (a restricted agency may submit; an open agency-wide hold refuses),
-agency_invoice_decide (an open agency-wide hold refuses approval) (0074), agency_password_reset_issue / _redeem (0079).
+agency_invoice_decide (approval refused while an agency-wide hold is open or the balance no longer covers the
+reservation: 'balance_insufficient'; the payee-verification line unchanged), agency_invoice_threshold_set (allowed for a
+'restricted' agency) (0074), agency_password_reset_issue / _redeem (0079).
 
 Downgrade refuses (changing nothing) while any suspension or reinstatement event, hold, decision or lift exists.
 """
@@ -92,6 +94,9 @@ def _previous_actions() -> tuple:
 
 
 _INVOICING = _load("0074_agency_invoicing.py")
+# Every writer that changes payability takes the agencies row, then 0074's per-agency advisory lock (the one
+# agency_invoice_decide and _submit hold), in that order, before it writes (coordinator 2026-12-08).
+_ADVISORY = f"PERFORM pg_advisory_xact_lock({_INVOICING.LOCK_SPACE}, hashtext(({{agency}})::text));"
 _RESET = _load("0079_agency_password_reset.py")
 RUNTIME = _RESET.RUNTIME
 EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
@@ -112,6 +117,7 @@ LIFT = "public.agency_commission_hold_lift(uuid, text, uuid, uuid, uuid[], integ
 SUSPEND = "public.agency_suspend(uuid, uuid, text, text)"
 REINSTATE = "public.agency_reinstate(uuid, uuid, text)"
 HOLD_GUARD = "public.agency_for_cause_holds_guard()"
+DECISION_GUARD = "public.agency_for_cause_decisions_guard()"
 AUDIT_GUARD = "public.agency_owner_record_audit()"
 ITEM_GUARD = "public.agency_commission_hold_lift_items_guard()"
 HOLDS, DECISIONS = "agency_for_cause_holds", "agency_for_cause_decisions"
@@ -119,7 +125,8 @@ LIFTS, ITEMS = "agency_commission_hold_lifts", "agency_commission_hold_lift_item
 TABLES = (HOLDS, DECISIONS, LIFTS, ITEMS)
 APP_FUNCTIONS = (SUSPEND, REINSTATE)
 AUTH_FUNCTIONS = (ACCESS,)
-OWNER_ONLY_FUNCTIONS = (FUNDS_HOLD, BLOCK_REASON, NET, HELD, WAS_ACTIVE, LIFT, HOLD_GUARD, AUDIT_GUARD, ITEM_GUARD)
+OWNER_ONLY_FUNCTIONS = (FUNDS_HOLD, BLOCK_REASON, NET, HELD, WAS_ACTIVE, LIFT, HOLD_GUARD, DECISION_GUARD, AUDIT_GUARD,
+                        ITEM_GUARD)
 
 # An open hold: no decision recorded on it yet. {h} is the hold alias.
 _UNDECIDED = f"NOT EXISTS (SELECT 1 FROM public.{DECISIONS} d WHERE d.hold_id = {{h}}.id)"
@@ -189,10 +196,11 @@ OLD_TERMINATE = f"""
     """
 NEW_TERMINATE = _replace(OLD_TERMINATE, [
     ("""            SELECT * INTO a FROM public.agency_affiliations WHERE id = p_affiliation FOR UPDATE;""",
-     """            -- 0080: the agency row first (FOR SHARE), as agency_close orders its locks, so a for-cause hold
+     f"""            -- 0080: the agency row first (FOR SHARE), as agency_close orders its locks, so a for-cause hold
             -- inserted below never deadlocks against a closure terminating this partnership
             PERFORM 1 FROM public.agencies WHERE id = (SELECT agency_id FROM public.agency_affiliations
                                                        WHERE id = p_affiliation) FOR SHARE;
+            {_ADVISORY.format(agency='(SELECT agency_id FROM public.agency_affiliations WHERE id = p_affiliation)')}
             SELECT * INTO a FROM public.agency_affiliations WHERE id = p_affiliation FOR UPDATE;"""),
     ("""            VALUES (a.id, 'terminated', p_actor, p_cause || coalesce(': ' || note, ''));
             RETURN 'terminated';""",
@@ -262,6 +270,13 @@ OLD_CLOSE = f"""
     """
 NEW_CLOSE = _replace(OLD_CLOSE, [
     ("n_ses integer;\n        BEGIN", "n_ses integer; ev uuid;\n        BEGIN"),
+    ("""            ELSIF g.status = 'closed' THEN
+                RETURN 'already_closed';
+            END IF;""",
+     f"""            ELSIF g.status = 'closed' THEN
+                RETURN 'already_closed';
+            END IF;
+            {_ADVISORY.format(agency='g.id')}"""),
     ("""            VALUES (g.id, 'closed', p_cause, g.status, p_actor, note, n_aff, n_inv + n_own, n_ses);
             RETURN 'closed';""",
      f"""            VALUES (g.id, 'closed', p_cause, g.status, p_actor, note, n_aff, n_inv + n_own, n_ses)
@@ -297,7 +312,20 @@ NEW_DECIDE = _replace(_INVOICING.DECIDE_SQL, [
                 RETURN QUERY SELECT 'agency_suspended'::text, i.state; RETURN;
             ELSIF public.agency_funds_hold(i.agency_id) = 'for_cause_hold' THEN  -- OD-P5 (0080)
                 RETURN QUERY SELECT 'for_cause_hold'::text, i.state; RETURN;
+            ELSIF COALESCE((SELECT x.available_minor FROM public.agency_invoice_balance(i.agency_id) x
+                            WHERE x.currency = i.currency), 0) < 0 THEN
+                -- 0080: a hold, a withheld decision or a refund after submission left this reservation uncovered
+                -- (the invoice is already inside reserved_minor: available >= 0 means it is covered)
+                RETURN QUERY SELECT 'balance_insufficient'::text, i.state; RETURN;
             END IF;"""),
+])
+DECIDE_SQL = NEW_DECIDE  # the final decide SQL, for the next migration that redraws it (PR 285)
+NEW_SET = _replace(_INVOICING.SET_SQL, [
+    ("""        ELSIF g.status = 'closed' THEN
+            RETURN QUERY SELECT 'agency_closed'::text, NULL::uuid; RETURN;""",
+     """        ELSIF g.status = 'closed' AND public.agency_portal_access(g.id) IS DISTINCT FROM 'restricted' THEN
+            -- 0080 (OD-P5): a closure not for cause may still invoice what it earned; for cause never
+            RETURN QUERY SELECT 'agency_closed'::text, NULL::uuid; RETURN;"""),
 ])
 
 # ── 0079's reset: the shared rule instead of "not closed" ────────────────────────────────────────────────────────
@@ -452,6 +480,7 @@ LIFT_SQL = f"""
     DECLARE g public.agencies%ROWTYPE; n integer; total bigint; cur text[]; lift uuid; ok boolean;
     BEGIN
         SELECT * INTO g FROM public.agencies WHERE id = p_agency FOR UPDATE;
+        {_ADVISORY.format(agency='p_agency')}
         IF NOT FOUND THEN
             RAISE EXCEPTION 'hold lift refused: no such agency' USING ERRCODE = 'check_violation';
         ELSIF {_OPEN_AGENCY_HOLD.format(agency='g.id')} THEN
@@ -531,6 +560,20 @@ AUDIT_GUARD_SQL = f"""
     END $$
 """
 
+DECISION_GUARD_SQL = f"""
+    CREATE FUNCTION {DECISION_GUARD} RETURNS trigger LANGUAGE plpgsql {OWNER_FN} AS $$
+    DECLARE ag uuid;
+    BEGIN
+        NEW.recorded_by := session_user;
+        NEW.created_at := now();
+        NEW.note := btrim(NEW.note);
+        SELECT agency_id INTO ag FROM public.{HOLDS} WHERE id = NEW.hold_id;
+        PERFORM 1 FROM public.agencies WHERE id = ag FOR SHARE;
+        {_ADVISORY.format(agency='ag')}
+        RETURN NEW;
+    END $$
+"""
+
 # A hold: audit fields, the partnership belongs to the agency, the agency row FOR UPDATE (a sign-in, reset or
 # submission holding it FOR SHARE is waited for and then sees the hold); an agency-wide hold on a closed agency
 # ends its restricted portal and revokes its live sessions.
@@ -541,9 +584,12 @@ HOLD_GUARD_SQL = f"""
         NEW.recorded_by := session_user;
         NEW.created_at := now();
         NEW.note := nullif(btrim(NEW.note), '');
-        IF NEW.affiliation_id IS NULL THEN  -- only an agency-wide hold changes access: lock the agency row
+        IF NEW.affiliation_id IS NULL THEN  -- an agency-wide hold changes access: the row FOR UPDATE
             SELECT status INTO st FROM public.agencies WHERE id = NEW.agency_id FOR UPDATE;
+        ELSE
+            SELECT status INTO st FROM public.agencies WHERE id = NEW.agency_id FOR SHARE;
         END IF;
+        {_ADVISORY.format(agency='NEW.agency_id')}
         IF NEW.affiliation_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.agency_affiliations
                                                          WHERE id = NEW.affiliation_id AND agency_id = NEW.agency_id) THEN
             RAISE EXCEPTION 'for-cause hold refused: the partnership is not this agency''s' USING ERRCODE = 'check_violation';
@@ -575,6 +621,7 @@ SUSPEND_SQL = f"""
         ELSIF g.status <> 'active' THEN
             RETURN 'not_active';
         END IF;
+        {_ADVISORY.format(agency='g.id')}
         PERFORM public.stepup_authorize('{SUSPEND_ACTION}', 'agency:' || g.id, jsonb_build_object('cause', p_cause),
                                         'agencies.suspend');
         UPDATE public.agencies SET status = 'suspended' WHERE id = g.id;
@@ -605,6 +652,7 @@ REINSTATE_SQL = f"""
         ELSIF g.status <> 'suspended' THEN
             RETURN 'not_suspended';
         END IF;
+        {_ADVISORY.format(agency='g.id')}
         IF public.agency_funds_hold(g.id) = 'for_cause_hold' THEN  -- OD-P5: only the owner's decision closes it
             RETURN 'for_cause_hold';
         END IF;
@@ -678,14 +726,15 @@ def upgrade() -> None:
         op.execute(f"CREATE TRIGGER {t}_append_only_truncate BEFORE TRUNCATE ON public.{t} "
                    "FOR EACH STATEMENT EXECUTE FUNCTION public.ledger_entries_append_only()")
     for sql in (ACCESS_SQL, FUNDS_HOLD_SQL, NET_SQL, WAS_ACTIVE_SQL, BLOCK_REASON_SQL, HELD_SQL, LIFT_SQL, ITEM_GUARD_SQL,
-                AUDIT_GUARD_SQL, HOLD_GUARD_SQL, SUSPEND_SQL, REINSTATE_SQL):
+                AUDIT_GUARD_SQL, HOLD_GUARD_SQL, DECISION_GUARD_SQL, SUSPEND_SQL, REINSTATE_SQL):
         op.execute(sql)
     op.execute(f"CREATE TRIGGER {HOLDS}_guard BEFORE INSERT ON public.{HOLDS} FOR EACH ROW EXECUTE FUNCTION {HOLD_GUARD}")
-    for t in (DECISIONS, LIFTS):
-        op.execute(f"CREATE TRIGGER {t}_audit BEFORE INSERT ON public.{t} FOR EACH ROW EXECUTE FUNCTION {AUDIT_GUARD}")
+    op.execute(f"CREATE TRIGGER {DECISIONS}_audit BEFORE INSERT ON public.{DECISIONS} "
+               f"FOR EACH ROW EXECUTE FUNCTION {DECISION_GUARD}")
+    op.execute(f"CREATE TRIGGER {LIFTS}_audit BEFORE INSERT ON public.{LIFTS} FOR EACH ROW EXECUTE FUNCTION {AUDIT_GUARD}")
     op.execute(f"CREATE TRIGGER {ITEMS}_guard BEFORE INSERT ON public.{ITEMS} FOR EACH ROW EXECUTE FUNCTION {ITEM_GUARD}")
-    for sql in (NEW_SESSION_OPEN, NEW_TERMINATE, NEW_CLOSE, NEW_BALANCE, NEW_SUBMIT, NEW_DECIDE, NEW_RESET_ISSUE,
-                NEW_RESET_REDEEM):
+    for sql in (NEW_SESSION_OPEN, NEW_TERMINATE, NEW_CLOSE, NEW_BALANCE, NEW_SUBMIT, NEW_DECIDE, NEW_SET,
+                NEW_RESET_ISSUE, NEW_RESET_REDEEM):
         op.execute(_or_replace(sql))
     op.execute(BACKFILL_SQL)
     _action_check(ACTIONS)
@@ -715,10 +764,10 @@ def downgrade() -> None:
     """)
     _action_check(OLD_ACTIONS, valid=False)
     for sql in (OLD_SESSION_OPEN, OLD_TERMINATE, OLD_CLOSE, _INVOICING.BALANCE_SQL, _INVOICING.SUBMIT_SQL,
-                _INVOICING.DECIDE_SQL, _RESET.ISSUE_SQL, _RESET.REDEEM_SQL):
+                _INVOICING.DECIDE_SQL, _INVOICING.SET_SQL, _RESET.ISSUE_SQL, _RESET.REDEEM_SQL):
         op.execute(_or_replace(sql))
     op.execute(f"DROP FUNCTION {SUSPEND}, {REINSTATE}, {LIFT}, {HELD}, {BLOCK_REASON}")
     for t in reversed(TABLES):
         op.execute(f"DROP TABLE public.{t}")
-    op.execute(f"DROP FUNCTION {HOLD_GUARD}, {AUDIT_GUARD}, {ITEM_GUARD}, {WAS_ACTIVE}, {NET}, {FUNDS_HOLD}, {ACCESS}")
+    op.execute(f"DROP FUNCTION {HOLD_GUARD}, {DECISION_GUARD}, {AUDIT_GUARD}, {ITEM_GUARD}, {WAS_ACTIVE}, {NET}, {FUNDS_HOLD}, {ACCESS}")
     _status_actions(("closed",))
