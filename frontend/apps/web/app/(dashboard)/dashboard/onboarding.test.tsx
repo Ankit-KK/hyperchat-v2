@@ -15,7 +15,7 @@ const fail = (status: number, error: string): Result => ({
 });
 vi.mock("./creator-api", () => ({
   creatorApi: Object.fromEntries(
-    ["creators", "onboarding", "terms", "acceptTerms", "kyc", "acknowledgePan", "startKyc"].map((name) => [
+    ["creators", "onboarding", "kyc", "acknowledgePan", "startKyc"].map((name) => [
       name,
       async (...args: unknown[]) => {
         calls.push({ name, args });
@@ -70,8 +70,6 @@ beforeEach(() => {
   answers = {
     creators: () => ok({ is_admin: false, streamers: [{ id: "c1", slug: "tsukii", name: "Tsukii" }] }),
     onboarding: () => ok({ creators: [checklist("c1")] }),
-    terms: () => ok({ current_version: "2026-07-03", accepted: false, is_admin: false }),
-    acceptTerms: () => ok({ accepted: true, current_version: "2026-07-03" }),
     kyc: () => ok(kyc()),
     acknowledgePan: () => ok({}),
     startKyc: () =>
@@ -85,7 +83,8 @@ afterEach(() => {
 
 async function home(node: ReactNode = <CreatorHome />, origin: string | null = HOME) {
   render(wrap(node, origin));
-  await screen.findByRole("heading", { name: "Creator Terms" });
+  await vi.waitFor(() => expect(names()).toEqual(expect.arrayContaining(["creators", "onboarding", "kyc"])));
+  await act(async () => {}); // let the answers render
 }
 
 describe("the creator home", () => {
@@ -128,44 +127,26 @@ describe("the creator home", () => {
   });
 });
 
-describe("Creator Terms (W-3)", () => {
+describe("Creator Terms and Privacy (W-3)", () => {
   it("links the website's Creator Terms and Privacy by the public host's address, in a new tab", async () => {
     await home();
-    const terms = within(screen.getByRole("region", { name: "Creator Terms" }));
-    expect(terms.getByRole("link", { name: "Creator Terms" }).getAttribute("href")).toBe(
+    const card = within(screen.getByRole("region", { name: "Creator Terms and Privacy" }));
+    expect(card.getByRole("link", { name: "Creator Terms" }).getAttribute("href")).toBe(
       `${HOME}/terms-and-conditions`,
     );
-    expect(terms.getByRole("link", { name: "Privacy" }).getAttribute("href")).toBe(`${HOME}/privacy-policy`);
-    expect(terms.getByRole("link", { name: "Privacy" }).getAttribute("target")).toBe("_blank");
+    expect(card.getByRole("link", { name: "Privacy" }).getAttribute("href")).toBe(`${HOME}/privacy-policy`);
+    expect(card.getByRole("link", { name: "Privacy" }).getAttribute("target")).toBe("_blank");
   });
 
-  it("records acceptance of the version the API names, only after the box is ticked", async () => {
+  it("records no acceptance (package L-B waits for the new API) and shows no policy text of its own", async () => {
     await home();
-    const accept = screen.getByRole("button", { name: "Accept" }) as HTMLButtonElement;
-    expect(accept.disabled).toBe(true);
-    fireEvent.click(screen.getByLabelText(/I accept the Creator Terms/));
-    await act(async () => {
-      fireEvent.click(accept);
-    });
-    expect(calls.find((c) => c.name === "acceptTerms")!.args).toEqual(["2026-07-03"]);
-    expect(screen.getByText("Accepted (version 2026-07-03).")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Accept/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /Creator Terms/ })).toBeNull();
   });
 
-  it("asks for the terms again when the version changed (409)", async () => {
-    answers.acceptTerms = () => fail(409, "Terms version is not current");
-    await home();
-    fireEvent.click(screen.getByLabelText(/I accept the Creator Terms/));
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Accept" }));
-    });
-    expect(screen.getByText(/Terms version is not current/)).toBeTruthy();
-    await vi.waitFor(() => expect(names().filter((n) => n === "terms")).toHaveLength(2));
-  });
-
-  it("offers no acceptance where the website's address is unknown", async () => {
+  it("shows no card where the website's address is unknown", async () => {
     await home(<CreatorHome />, null);
-    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
-    expect(screen.getByText(/cannot be opened from this address/)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Creator Terms and Privacy" })).toBeNull();
   });
 });
 

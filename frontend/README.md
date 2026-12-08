@@ -204,9 +204,7 @@ After the session check, `dashboard.` lists the creators the account can open (`
 when there are several) and shows, per creator:
 
 - The setup checklist (`GET /me/onboarding`), read only, until the creator is active. Nothing here activates anything.
-- Creator Terms (W-3): links to the website's Creator Terms and Privacy by the public host's full address (the
-  dashboard layout passes `publicOriginFor`'s answer down), and acceptance of the version `GET /me/terms` names
-  (`POST /me/terms/accept`). V2 shows no policy text of its own. On an unmapped host there is no link and no accept.
+- Creator Terms and Privacy (W-3): links to the website's pages by the public host's full address (the dashboard layout passes `publicOriginFor`'s answer down); none on an unmapped host. V2 shows no policy text of its own. Recording acceptance (Creator Terms, Privacy and Refunds, each separately) is package L-B and waits for the legal-acceptance API: nothing here writes to today's `/me/terms`.
 - Identity verification (owner only): the API's own PAN notice text, recorded (`POST /me/kyc/pan-acknowledgement`)
   before `POST /me/kyc/session` answers with Didit's https address. Didit returns to `dashboard./kyc/return`, which only
   reads `GET /me/kyc`.

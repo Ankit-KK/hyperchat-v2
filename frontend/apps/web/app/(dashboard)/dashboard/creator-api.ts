@@ -38,9 +38,6 @@ const cast = <T>(result: ApiResult<unknown>) => result as ApiResult<T>;
 export const creatorApi = {
   creators: async () => cast<MyCreators>(await browserApi.get("/api/v1/me/streamers")),
   onboarding: async () => cast<{ creators: Checklist[] }>(await browserApi.get("/api/v1/me/onboarding")),
-  terms: () => browserApi.get("/api/v1/me/terms"),
-  /** The version must be the one GET /me/terms named: the API refuses any other (409), never picks one itself. */
-  acceptTerms: (version: string) => browserApi.post("/api/v1/me/terms/accept", { version }),
   kyc: async () => cast<KycStatus>(await browserApi.get("/api/v1/me/kyc")),
   acknowledgePan: () => browserApi.post("/api/v1/me/kyc/pan-acknowledgement"),
   /** Starts (or resumes) the owner's Didit session; the answer's url is the provider's page. */
