@@ -63,8 +63,12 @@ export const canRecordVoice = () =>
   MediaRecorder.isTypeSupported(VOICE_TYPE) &&
   !!navigator.mediaDevices?.getUserMedia;
 
+/** 7 -> "0:07". */
+export const clock = (seconds: number) =>
+  `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
 /** An object URL for a local file, revoked when it changes or the component goes away. */
-function useObjectUrl(file: Blob | null): string | null {
+export function useObjectUrl(file: Blob | null): string | null {
   const url = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url]);
   return url;
@@ -81,9 +85,11 @@ export function VoiceRecorder({
 }: {
   maxSeconds: number;
   value: Blob | null;
-  onChange: (recording: Blob | null) => void;
+  /** The recording and its length in whole seconds (for the review), or null. */
+  onChange: (recording: Blob | null, seconds?: number) => void;
 }) {
   const [elapsed, setElapsed] = useState<number | null>(null); // null: not recording
+  const [length, setLength] = useState(0);
   const [problem, setProblem] = useState<Outcome>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   // Set before the microphone is asked for and cleared on every way out: one stream and one recorder at a time.
@@ -149,7 +155,8 @@ export function VoiceRecorder({
       if (recording.size > VOICE_MAX_BYTES) {
         return fail("The recording is too large. Please record a shorter message.", "error");
       }
-      onChange(recording.size ? recording : null);
+      setLength(seconds);
+      onChange(recording.size ? recording : null, recording.size ? seconds : undefined);
     };
     try {
       r.start(1000);
@@ -167,27 +174,48 @@ export function VoiceRecorder({
   }
 
   if (!canRecordVoice()) return <Alert tone="info">{NO_WEBM}</Alert>;
+  // Layout from the website's donation prototype (components/VoiceRecorder.tsx at 57a072f119): a large timer and
+  // sound bars while recording, then listen, record again or delete. The bars are decorative (CSS, not the
+  // microphone's level) and stop under reduced motion; recording, its type and its limit are V2's, unchanged.
   return (
-    <div className="space-y-2">
+    <div className="space-y-3 rounded-[10px] border border-border/70 p-4">
       <p className="text-sm text-muted-foreground">Up to {maxSeconds} seconds for this amount.</p>
       {elapsed !== null ? (
-        <div className="flex items-center gap-3">
-          <span role="status" className="text-sm">
-            Recording… {elapsed} s
+        <div className="flex flex-wrap items-center gap-4">
+          <span aria-hidden="true" className="hc-voice-bars">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <span key={i} />
+            ))}
+          </span>
+          <span role="status" className="flex flex-col">
+            <span className="text-sm text-muted-foreground">Recording…</span>
+            <span className="text-3xl tabular-nums">
+              {clock(elapsed)} <span className="text-base text-muted-foreground">/ {clock(maxSeconds)}</span>
+            </span>
           </span>
           <Button type="button" variant="secondary" size="sm" onClick={() => recorder.current?.stop()}>
             Stop recording
           </Button>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="space-y-3">
           {url && (
-            // eslint-disable-next-line jsx-a11y/media-has-caption -- the donor's own recording, just made: no transcript exists
-            <audio controls src={url} aria-label="Your voice message" className="h-10" />
+            <>
+              <p className="text-sm">Your recording: {clock(length)}</p>
+              {/* eslint-disable-next-line jsx-a11y/media-has-caption -- the donor's own recording, just made: no transcript exists */}
+              <audio controls src={url} aria-label="Your voice message" className="h-10 w-full" />
+            </>
           )}
-          <Button type="button" variant="secondary" size="sm" onClick={() => void start()}>
-            {value ? "Record again" : "Record a voice message"}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="secondary" size="sm" onClick={() => void start()}>
+              {value ? "Record again" : "Record a voice message"}
+            </Button>
+            {value && (
+              <Button type="button" variant="ghost" size="sm" onClick={() => onChange(null)}>
+                Delete the recording
+              </Button>
+            )}
+          </div>
         </div>
       )}
       {problem && <Alert tone={problem.tone}>{problem.text}</Alert>}
@@ -206,32 +234,67 @@ export function ImagePicker({
   onChange: (file: File | null) => void;
 }) {
   const [problem, setProblem] = useState<string | null>(null);
+  const [over, setOver] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const url = useObjectUrl(value);
+  // The same check for a chosen and a dropped file: type and size here, the content again at the API.
+  const take = (file: File | null) => {
+    const bad = file && imageProblem(file, limitBytes);
+    setProblem(bad || null);
+    onChange(file && !bad ? file : null);
+  };
+  // Layout from the website's donation prototype (components/MediaPicker.tsx at 57a072f119): a drop area with the
+  // preview, replace and remove. The normal file button stays inside it; the size limit is the creator's.
   return (
     <div className="space-y-2">
-      <label className="block space-y-1 text-sm">
-        <span className="font-medium">Picture</span>
-        <input
-          type="file"
-          accept={IMAGE_TYPES.join(",")}
-          onChange={(e) => {
-            const file = e.target.files?.[0] ?? null;
-            const bad = file && imageProblem(file, limitBytes);
-            setProblem(bad || null);
-            onChange(file && !bad ? file : null);
-          }}
-          className={FILE_INPUT}
-        />
-      </label>
-      <p className="text-xs text-muted-foreground">JPG, PNG, WebP or GIF, up to {formatMb(limitBytes)}.</p>
-      {url && (
-        // eslint-disable-next-line @next/next/no-img-element -- a local object URL: next/image cannot load it
-        <img
-          src={url}
-          alt="Preview of what you will send"
-          className="max-h-48 rounded-md border border-border object-contain"
-        />
-      )}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setOver(false);
+          take(e.dataTransfer.files?.[0] ?? null);
+        }}
+        className={`space-y-3 rounded-[10px] border border-dashed p-4 ${over ? "border-primary bg-muted" : "border-border"}`}
+      >
+        {url && (
+          // eslint-disable-next-line @next/next/no-img-element -- a local object URL: next/image cannot load it
+          <img
+            src={url}
+            alt="Preview of what you will send"
+            className="max-h-48 rounded-md border border-border object-contain"
+          />
+        )}
+        <label className="block space-y-1 text-sm">
+          <span className="font-medium">{value ? "Replace the picture" : "Picture"}</span>
+          <input
+            ref={input}
+            type="file"
+            accept={IMAGE_TYPES.join(",")}
+            onChange={(e) => take(e.target.files?.[0] ?? null)}
+            className={FILE_INPUT}
+          />
+        </label>
+        <p className="text-xs text-muted-foreground">
+          Or drop it here. JPG, PNG, WebP or GIF, up to {formatMb(limitBytes)}.
+        </p>
+        {value && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              if (input.current) input.current.value = "";
+              take(null);
+            }}
+          >
+            Remove the picture
+          </Button>
+        )}
+      </div>
       {problem && <Alert tone="error">{problem}</Alert>}
     </div>
   );

@@ -521,6 +521,25 @@ describe("sounds", () => {
   }
   const body = () => calls.find((c) => c.name === "checkout")!.args[1] as Record<string, unknown>;
 
+  it("searches the loaded sounds by name, and names the chosen sound in the review", async () => {
+    answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("airhorn"), lib("applause")] });
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    const search = await screen.findByRole("searchbox", { name: "Search sounds" });
+    fireEvent.change(search, { target: { value: "AIR" } });
+    expect(screen.getByRole("radio", { name: "airhorn" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "boom" })).toBeNull();
+    fireEvent.change(search, { target: { value: "zzz" } });
+    expect(screen.getByText(/No sound matches/)).toBeTruthy();
+    fireEvent.change(search, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("radio", { name: "applause" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const sheet = await screen.findByRole("dialog", { name: "Review your interaction" });
+    expect(within(sheet).getByText("Sound")).toBeTruthy();
+    expect(within(sheet).getByText("applause")).toBeTruthy();
+    expect(names()).not.toContain("checkout");
+  });
+
   it("offers only the kinds the creator takes; text and voice always", async () => {
     await open();
     for (const label of ["Message", "Voice message", "HyperSound", "AI sound effect"]) {
@@ -801,6 +820,54 @@ describe("uploads", () => {
   }
   const fileInput = () => document.querySelector<HTMLInputElement>('input[type="file"]')!;
   const png = (bytes = 10) => new File([new Uint8Array(bytes)], "a.png", { type: "image/png" });
+
+  it("takes a dropped picture like a chosen one, shows it in the review by name and thumbnail, and removes it", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    const zone = screen.getByText(/Or drop it here/).closest("div")!;
+    fireEvent.drop(zone, { dataTransfer: { files: [png()] } });
+    expect(screen.getByAltText("Preview of what you will send")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const sheet = await screen.findByRole("dialog", { name: "Review your interaction" });
+    expect(within(sheet).getByText("a.png")).toBeTruthy();
+    expect(sheet.querySelector("img")).not.toBeNull();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Back" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Remove the picture" }));
+    expect(screen.queryByAltText("Preview of what you will send")).toBeNull();
+    expect(names()).not.toContain("upload");
+  });
+
+  it("refuses a dropped picture over the creator's limit, as a chosen one", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    const zone = screen.getByText(/Or drop it here/).closest("div")!;
+    const big = new File([new Uint8Array(11 * 1024 * 1024)], "big.png", { type: "image/png" });
+    fireEvent.drop(zone, { dataTransfer: { files: [big] } });
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.queryByAltText("Preview of what you will send")).toBeNull();
+  });
+
+  it("deletes a recording, and gives its length in the review", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+    });
+    expect(screen.getByText(/Your recording: 0:00/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const sheet = await screen.findByRole("dialog", { name: "Review your interaction" });
+    expect(within(sheet).getByText("Recording")).toBeTruthy();
+    expect(within(sheet).getByText("0:00 long")).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Back" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Delete the recording" }));
+    expect(screen.queryByLabelText("Your voice message")).toBeNull();
+    expect(screen.getByRole("button", { name: "Record a voice message" })).toBeTruthy();
+  });
   const body = () => calls.find((c) => c.name === "checkout")!.args[1] as Record<string, unknown>;
 
   it("uploads the picture with a fresh grant, then sends its URL and no message", async () => {

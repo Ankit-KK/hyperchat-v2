@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button } from "@hyperchat/ui";
+import { Alert, IconButton, Play, Square } from "@hyperchat/ui";
 import { useEffect, useRef, useState } from "react";
 import { failure, type Outcome } from "../../../components/forms";
 import { imageSrc, type Creator } from "./creator";
@@ -40,9 +40,11 @@ export function SoundPicker({
 }: {
   creator: Creator;
   value: string;
-  onChange: (url: string) => void;
+  /** The chosen sound's URL and its name (for the review). */
+  onChange: (url: string, name: string) => void;
 }) {
   const [sounds, setSounds] = useState<Sound[] | null>(null);
+  const [query, setQuery] = useState("");
   const [problem, setProblem] = useState<Outcome>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -99,20 +101,39 @@ export function SoundPicker({
   if (problem && !sounds) return <Alert tone={problem.tone}>{problem.text}</Alert>;
   if (!sounds) return <p className="text-sm text-muted-foreground">Loading sounds…</p>;
   if (!sounds.length) return <Alert tone="info">No HyperSounds are available right now.</Alert>;
+  // Search filters the loaded list by name only (the website prototype's SoundPicker at 57a072f119); which sounds
+  // may be sold is still the API's list, unchanged.
+  const shown = sounds.filter((s) => s.display_name.toLowerCase().includes(query.trim().toLowerCase()));
   return (
     <fieldset className="space-y-2">
       <legend className="text-sm font-medium">Choose a sound</legend>
-      <ul className="max-h-64 space-y-1 overflow-y-auto rounded-md border border-border p-2">
-        {sounds.map((sound) => (
-          <li key={sound.audio_url} className="flex items-center justify-between gap-3">
-            <label className="flex min-w-0 items-center gap-2 text-sm">
+      <label className="block">
+        <span className="sr-only">Search sounds</span>
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search sounds"
+          className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+        />
+      </label>
+      {shown.length === 0 && (
+        <p className="text-sm text-muted-foreground">No sound matches “{query.trim()}”.</p>
+      )}
+      <ul className="max-h-72 space-y-1 overflow-y-auto rounded-[10px] border border-border p-2">
+        {shown.map((sound) => (
+          <li
+            key={sound.audio_url}
+            className={`flex items-center justify-between gap-3 rounded-[7px] px-2 py-1.5 ${value === sound.audio_url ? "bg-muted" : ""}`}
+          >
+            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-sm">
               <input
                 type="radio"
                 name="hypersound"
                 value={sound.audio_url}
                 required
                 checked={value === sound.audio_url}
-                onChange={() => onChange(sound.audio_url)}
+                onChange={() => onChange(sound.audio_url, sound.display_name)}
               />
               {imageSrc(sound.thumb_url) && (
                 // eslint-disable-next-line @next/next/no-img-element -- signed, short-lived URL: next/image would cache it
@@ -126,15 +147,12 @@ export function SoundPicker({
               )}
               <span className="truncate">{sound.display_name}</span>
             </label>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              aria-label={`${playing === sound.audio_url ? "Stop" : "Play"} ${sound.display_name}`}
+            <IconButton
+              label={`${playing === sound.audio_url ? "Stop" : "Play"} ${sound.display_name}`}
               onClick={() => void preview(sound)}
             >
-              {playing === sound.audio_url ? "Stop" : "Play"}
-            </Button>
+              {playing === sound.audio_url ? <Square size={16} /> : <Play size={16} />}
+            </IconButton>
           </li>
         ))}
       </ul>

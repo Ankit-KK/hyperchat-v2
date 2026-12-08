@@ -37,6 +37,8 @@ import {
   VOICE_TYPE,
   voiceMaxSeconds,
   VoiceRecorder,
+  clock,
+  useObjectUrl,
 } from "./uploads";
 import "./razorpay-checkout.css";
 
@@ -47,6 +49,16 @@ const KIND_ICONS: Record<Kind, React.ReactNode> = {
   hypersound: <AudioLines size={16} />,
   ai_sfx: <Sparkles size={16} />,
   ai_music: <Music size={16} />,
+};
+
+/** The review's label for each kind's content. */
+const DETAIL_LABELS: Record<Kind, string> = {
+  text: "Message",
+  voice: "Recording",
+  media: "Picture",
+  hypersound: "Sound",
+  ai_sfx: "Description",
+  ai_music: "Description",
 };
 
 /** The currencies the API takes (backend/app/public/pricing.py); anything else is a 400 there. */
@@ -137,7 +149,9 @@ function DonateForm({
   const kinds = kindsFor(creator);
   const [kind, setKind] = useState<Kind>("text");
   const [sound, setSound] = useState("");
+  const [soundName, setSoundName] = useState("");
   const [recording, setRecording] = useState<Blob | null>(null);
+  const [recordedSeconds, setRecordedSeconds] = useState(0);
   const [picture, setPicture] = useState<File | null>(null);
   // The last file uploaded and its URL (valid 23 h): a refused checkout tried again does not upload it again.
   const uploaded = useRef<{ file: Blob; url: string } | null>(null);
@@ -152,6 +166,7 @@ function DonateForm({
   const inFlight = useRef(false); // state lags a render; two submits in one tick must still send once
   const [outcome, setOutcome] = useState<Outcome>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const pictureUrl = useObjectUrl(kind === "media" ? picture : null); // the review's thumbnail
   const sendRef = useRef<HTMLButtonElement>(null);
   // The review sheet (Creator Edition's review step): a snapshot of the draft. It sends nothing itself: "Pay" submits
   // the form once, through the same onSubmit (and its one-request guard) as before.
@@ -178,7 +193,11 @@ function DonateForm({
         ? text(data, "message").trim()
         : kind === "ai_sfx" || kind === "ai_music"
           ? text(data, "prompt").trim()
-          : "";
+          : kind === "hypersound"
+            ? soundName
+            : kind === "voice"
+              ? `${clock(recordedSeconds)} long`
+              : (picture?.name ?? "");
     setReview({ name: text(data, "name").trim(), detail });
   }
   const both = !!options && options.gateways.includes("razorpay") && options.gateways.includes("stripe");
@@ -337,12 +356,28 @@ function DonateForm({
         (voiceMax === null ? (
           <p className="text-sm text-muted-foreground">Loading the voice limits…</p>
         ) : (
-          <VoiceRecorder maxSeconds={voiceMax} value={recording} onChange={setRecording} />
+          <VoiceRecorder
+            maxSeconds={voiceMax}
+            value={recording}
+            onChange={(blob, seconds) => {
+              setRecording(blob);
+              setRecordedSeconds(seconds ?? 0);
+            }}
+          />
         ))}
       {kind === "media" && (
         <ImagePicker limitBytes={mediaLimitBytes(creator)} value={picture} onChange={setPicture} />
       )}
-      {kind === "hypersound" && <SoundPicker creator={creator} value={sound} onChange={setSound} />}
+      {kind === "hypersound" && (
+        <SoundPicker
+          creator={creator}
+          value={sound}
+          onChange={(url, name) => {
+            setSound(url);
+            setSoundName(name);
+          }}
+        />
+      )}
       {(kind === "ai_sfx" || kind === "ai_music") && (
         <div className="space-y-1">
           <Label htmlFor={ids.prompt}>Describe the {kind === "ai_sfx" ? "sound" : "music"}</Label>
@@ -463,8 +498,18 @@ function DonateForm({
               <dd>{KIND_LABELS[kind]}</dd>
               {review.detail && (
                 <>
-                  <dt className="text-muted-foreground">{kind === "text" ? "Message" : "Description"}</dt>
-                  <dd className="break-words whitespace-pre-wrap">{review.detail}</dd>
+                  <dt className="text-muted-foreground">{DETAIL_LABELS[kind]}</dt>
+                  <dd className="break-words whitespace-pre-wrap">
+                    {kind === "media" && pictureUrl && (
+                      // eslint-disable-next-line @next/next/no-img-element -- a local object URL: next/image cannot load it
+                      <img
+                        src={pictureUrl}
+                        alt=""
+                        className="mb-1 max-h-24 rounded border border-border object-contain"
+                      />
+                    )}
+                    {review.detail}
+                  </dd>
                 </>
               )}
               <dt className="text-muted-foreground">Amount</dt>
