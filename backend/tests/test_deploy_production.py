@@ -228,6 +228,12 @@ def test_dev_site_unchanged_in_meaning():
     assert _proxy_targets(dev) == {"http://unix:/run/hyperchat-api.sock:"}
 
 
+def test_dev_site_enables_http2_in_a_form_nginx_1_24_accepts():
+    # DEV's own host runs Ubuntu 24.04's nginx 1.24, which has no "http2" directive; production keeps "http2 on;"
+    dev = [line.split("#", 1)[0].strip() for line in read("nginx/api.quicktestspace.site.conf").splitlines()]
+    assert "listen 443 ssl http2;" in dev and "http2 on;" not in dev
+
+
 # ── PostgreSQL ident maps ───────────────────────────────────────────────────────
 
 def _map(rel: str) -> set[tuple[str, ...]]:
@@ -245,7 +251,8 @@ def test_production_ident_map_excludes_the_dev_user():
                     ("hyperchat", "root", "hyperchat_payrecovery"),  # 0053: recovery, root only
                     ("hyperchat", "hyperchat-prod-alerts", "hyperchat_alertdelivery"),  # 0054: their own users
                     ("hyperchat", "hyperchat-prod-paymonitor", "hyperchat_paymonitor"),
-                    ("hyperchat", "hyperchat-prod-rates", "hyperchat_rates")}  # 0065 (F-1): its own user
+                    ("hyperchat", "hyperchat-prod-rates", "hyperchat_rates"),  # 0065 (F-1): its own user
+                    ("hyperchat", "hyperchat-prod-invscan", "hyperchat_invoice_scan")}  # migration 0077 (D2)
     assert not any(system == "hyperchat" for _, system, _ in prod)
     dev = _map("postgres/pg_ident.conf")  # DEV cluster template: unchanged, no production user
     assert ("hyperchat", "hyperchat", "hyperchat_app") in dev and not any("hyperchat-prod" in e for e in dev)
