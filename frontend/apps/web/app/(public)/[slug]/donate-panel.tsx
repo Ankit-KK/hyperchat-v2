@@ -375,7 +375,7 @@ function DonateForm({
             id={ids.currency}
             value={currency}
             onChange={(e) => setCurrency(e.target.value)}
-            className="h-10 rounded-md border border-border bg-background px-3"
+            className="block h-10 w-full rounded-md border border-border bg-background px-3"
           >
             {CURRENCIES.map((c) => (
               <option key={c}>{c}</option>
@@ -645,13 +645,23 @@ function DonationProgress({
       {retryable && (
         <div className="flex flex-wrap gap-2">
           {donation.gateway === "razorpay" && (
-            <Button type="button" disabled={busy} onClick={() => void retry("razorpay")}>
+            <Button
+              type="button"
+              className="hc-action"
+              disabled={busy}
+              onClick={() => void retry("razorpay")}
+            >
               Pay again
             </Button>
           )}
           {donation.gateway === "stripe" && canUseRazorpay && (
             // Stripe → Razorpay only; Razorpay → Stripe stays blocked until V-RZP (the API refuses it too).
-            <Button type="button" disabled={busy} onClick={() => void retry("razorpay")}>
+            <Button
+              type="button"
+              className="hc-action"
+              disabled={busy}
+              onClick={() => void retry("razorpay")}
+            >
               Pay with Razorpay instead
             </Button>
           )}
