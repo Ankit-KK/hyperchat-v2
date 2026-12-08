@@ -46,9 +46,6 @@ cannot be forged without a provider secret. The open items are logging hygiene, 
 - **Remediation:** port the DEV `log_format` and both `map`s to the production site (production names), extend the
   Nginx CI check to assert that no `?token=` reaches the production log. Deploying it needs approval.
 - **Status: merged in #24 (`aa76d78`), with F1-R; not deployed.**
-- **Admin searches (2026-12-08):** DEV's map also covers `/api/v1/admin/`, whose searches put personal data in the
-  query (`/admin/users?q=<email>`); production already logs every request without its query. Checked by
-  `tests/e2e/nginx_ratelimit_check.sh`. Repository only; nothing was changed on a server.
   - **The fix:** the production site files (`api.hyperchat.space.conf` and the bootstrap `.acme.conf`) log every request with `hyperchat_prod_noquery`: the path only (`$uri`), no query string and no referrer. Both server blocks are covered, including the port-80 redirect. This goes further than DEV, which only strips `/api/v1/obs/` and `/api/v1/realtime/`.
   - **The test:** `tests/e2e/nginx_ratelimit_check.sh` now runs the real DEV and production site files in its throwaway Nginx. It sends requests carrying a secret marker in the query string and in the `Referer`, and fails if the marker reaches the access log.
   - **The control:** a DEV query string that should be logged is checked to be visible, so the check is able to detect a leak. The old production config used the default `combined` format, which the control shows records query strings.
@@ -59,6 +56,9 @@ cannot be forged without a provider secret. The open items are logging hygiene, 
     2. DEV's port-80 redirect block uses the default log.
 
     Neither is covered by this fix; both are tracked as F1-R below.
+- **Admin searches (2026-12-08):** DEV's map also covers `/api/v1/admin/`, whose searches put personal data in the
+  query (`/admin/users?q=<email>`); production already logs every request without its query. Checked by
+  `tests/e2e/nginx_ratelimit_check.sh`. Repository only; nothing was changed on a server.
 
 #### F1-R (P3): tokens in the Nginx error log and the DEV redirect log
 - **Assessment:**
