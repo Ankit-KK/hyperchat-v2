@@ -20,6 +20,7 @@ import {
   type UserKyc,
 } from "../lib/admin";
 import { Retry, when } from "./applications";
+import { Pager, useList } from "./paging";
 import { useGuard } from "./approval";
 
 /**
@@ -145,23 +146,19 @@ function useRun(ctx: Ctx, reread: () => void) {
 }
 
 function EnforcementView({ ctx, asked }: { ctx: Ctx; asked: number }) {
-  const [data, setData] = useState<{
-    e: Enforcement;
-    events: EnforcementEvent[];
-    preview: EnforcementPreview;
-  } | null>(null);
+  const [data, setData] = useState<{ e: Enforcement; preview: EnforcementPreview } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let live = true;
-    void Promise.all([kyc.enforcement(), kyc.events(), kyc.preview()]).then(([e, ev, p]) => {
+    void Promise.all([kyc.enforcement(), kyc.preview()]).then(([e, p]) => {
       if (!live) return;
-      for (const r of [e, ev, p]) {
+      for (const r of [e, p]) {
         const o = outcomeOf(r);
         if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
       }
-      setFailed(readProblem(e) ?? readProblem(ev) ?? readProblem(p));
-      if (e.ok && ev.ok && p.ok) setData({ e: e.data, events: ev.data.events, preview: p.data });
+      setFailed(readProblem(e) ?? readProblem(p));
+      if (e.ok && p.ok) setData({ e: e.data, preview: p.data });
     });
     return () => {
       live = false;
@@ -169,7 +166,7 @@ function EnforcementView({ ctx, asked }: { ctx: Ctx; asked: number }) {
   }, [ctx, asked, retry]);
   if (failed) return <Retry text={failed} onRetry={() => setRetry((n) => n + 1)} />;
   if (!data) return <p className="text-muted-foreground">Loading…</p>;
-  const { e, events, preview } = data;
+  const { e, preview } = data;
   const losing = preview.creators.filter((c) => !c.block_now && c.block_when_active);
   return (
     <section
@@ -201,18 +198,38 @@ function EnforcementView({ ctx, asked }: { ctx: Ctx; asked: number }) {
           Would lose new donations when active: {losing.map((c) => `/${c.streamer_slug}`).join(", ")}
         </p>
       )}
-      <details>
-        <summary className="cursor-pointer">Recent enforcement events ({events.length})</summary>
-        <ul className="mt-2 space-y-1">
-          {events.map((ev, i) => (
-            <li key={i}>
+      <EnforcementEvents ctx={ctx} asked={asked} />
+    </section>
+  );
+}
+
+/** The enforcement events, newest first, 50 a page (the route takes limit and offset). */
+function EnforcementEvents({ ctx, asked }: { ctx: Ctx; asked: number }) {
+  const [offset, setOffset] = useState(0);
+  const { data, shownOffset, retry } = useList<{ events: EnforcementEvent[] }>(
+    ctx,
+    () => kyc.events(offset),
+    [],
+    offset,
+    asked,
+  );
+  return (
+    <details>
+      <summary className="cursor-pointer">Enforcement events</summary>
+      <div className="mt-2 space-y-2">
+        {retry}
+        {data && data.events.length === 0 && <p className="text-muted-foreground">No events.</p>}
+        <ul className="space-y-1">
+          {data?.events.map((ev, i) => (
+            <li key={`${shownOffset + i}`}>
               {when(ev.created_at)} · {ev.action}
               {ev.operator ? ` · ${ev.operator}` : ""}
             </li>
           ))}
         </ul>
-      </details>
-    </section>
+        {data && <Pager offset={shownOffset} count={data.events.length} onPage={setOffset} />}
+      </div>
+    </details>
   );
 }
 

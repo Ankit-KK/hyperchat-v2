@@ -27,8 +27,15 @@ export function Retry({ text, onRetry }: { text: string; onRetry: () => void }) 
  *   rows under the new one.
  * - `offset`: the page this read asks for. A failed page keeps the rows already shown, and `shownOffset` stays the
  *   offset of those rows, so the pager never labels them as the page that failed to load.
+ * - `refresh`: a parent's change counter; a new value reads the same page again (the rows stay until it answers).
  */
-export function useList<T>(ctx: Ctx, read: () => Promise<ApiResult<T>>, filters: unknown[] = [], offset = 0) {
+export function useList<T>(
+  ctx: Ctx,
+  read: () => Promise<ApiResult<T>>,
+  filters: unknown[] = [],
+  offset = 0,
+  refresh = 0,
+) {
   const key = JSON.stringify(filters);
   const [shown, setShown] = useState<{ key: string; offset: number; data: T } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -46,7 +53,7 @@ export function useList<T>(ctx: Ctx, read: () => Promise<ApiResult<T>>, filters:
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `read` is rebuilt each render; its inputs are the filters and the offset
-  }, [ctx, asked, key, offset]);
+  }, [ctx, asked, key, offset, refresh]);
   const reread = () => setAsked((n) => n + 1);
   const current = shown?.key === key ? shown : null;
   return {

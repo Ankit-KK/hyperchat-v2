@@ -208,6 +208,27 @@ describe("KYC", () => {
     expect(violations).toEqual([]);
   });
 
+  it("pages the enforcement events past 50, asking for the second page with offset 50", async () => {
+    const event = (n: number) => ({
+      action: `event_${n}`,
+      streamer_id: "c1",
+      operator: null,
+      detail: null,
+      created_at: "2026-12-01T00:00:00Z",
+    });
+    answers.events = (offset) =>
+      ok({ events: Array.from({ length: offset === 0 ? 50 : 2 }, (_, n) => event(Number(offset) + n + 1)) });
+    render(<Kyc ctx={draft} />);
+    expect(await screen.findByText("1-50")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    });
+    expect(await screen.findByText("51-52")).toBeTruthy();
+    expect(screen.getByText(/event_52/)).toBeTruthy();
+    expect(calls.filter((c) => c.name === "events").map((c) => c.args)).toEqual([[0], [50]]);
+    expect((screen.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("restricts a creator only after saying what stops, sends it once even with enforcement active", async () => {
     const view = await pickCreator(active);
     expect(view.getByText("owner's identity not verified", { exact: false })).toBeTruthy();

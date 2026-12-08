@@ -477,9 +477,11 @@ export const kyc = {
       ),
     ),
   enforcement: async () => cast<Enforcement>(await adminApi.get("/api/v1/admin/kyc/enforcement")),
-  events: async () =>
+  events: async (offset: number) =>
     cast<{ events: EnforcementEvent[] }>(
-      await adminApi.get("/api/v1/admin/kyc/enforcement/events", { query: { limit: "50", offset: "0" } }),
+      await adminApi.get("/api/v1/admin/kyc/enforcement/events", {
+        query: { limit: "50", offset: String(offset) },
+      }),
     ),
   preview: async () => cast<EnforcementPreview>(await adminApi.get("/api/v1/admin/kyc/enforcement/preview")),
 };
