@@ -1944,6 +1944,11 @@ HEAD_DELTAS = {
                              "not TRIGGER_RELS; append-only via 0067's ledger_entries_append_only, unchanged), a "
                              "known-currency trigger on agency_invoice_thresholds and agency_invoices, and the "
                              "agency_payout_availability reader. No payment object, role or grant on one changes"),
+    "9002": no_payment_delta("Partner Program G7 (fail-closed): agency_payee_verifications becomes a masked, "
+                             "append-only verify / revoke event log with its definer; agency_affiliations gains "
+                             "'active' (a guard trigger) and its activation definer (0082's case step and verdict); "
+                             "agency_invoice_decide (0080's body), agency_payout_availability and 0080's "
+                             "agency_affiliation_was_active re-created; two step-up actions. No payment object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

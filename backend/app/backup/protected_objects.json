@@ -4,6 +4,16 @@
    "from": "0001",
    "roles": []
   },
+  "public.agency_affiliation_activate(uuid,uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_affiliation_activation_guard()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.agency_affiliation_final()": {
    "from": "0001",
    "roles": []
@@ -309,6 +319,16 @@
    "roles": [
     "hyperchat_app"
    ]
+  },
+  "public.agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_verified(uuid)": {
+   "from": "0001",
+   "roles": []
   },
   "public.auth_guard_admin_identity_link()": {
    "from": "0001",
@@ -4941,5 +4961,5 @@
    }
   }
  },
- "through": "9001"
+ "through": "9002"
 }

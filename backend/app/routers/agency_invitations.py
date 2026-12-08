@@ -127,7 +127,7 @@ async def revoke_invitation(invitation_id: str, request: Request,
 _AFFILIATION_SQL = """
     SELECT f.id::text, f.agency_id::text, g.name AS agency_name, f.signup_id::text, s.name AS applicant_name,
            s.email AS applicant_email, f.state, f.match_result, f.agreement_version, f.agreement_sha256,
-           f.accepted_at, f.created_at, f.decided_by::text, f.decided_at
+           f.accepted_at, f.created_at, f.decided_by::text, f.decided_at, f.activated_at, f.activated_by::text
     FROM public.agency_affiliations f JOIN public.agencies g ON g.id = f.agency_id
     JOIN public.user_signups s ON s.id = f.signup_id
 """
@@ -137,10 +137,11 @@ _AFFILIATION_SQL = """
 async def list_affiliations(request: Request, state: str = "needs_admin_review",
                             limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
                             current: CurrentUser = Depends(require_admin)) -> dict:
-    """Affiliation records, newest first; state: needs_admin_review (default), pending_identity, refused or all."""
-    if state not in ("needs_admin_review", "pending_identity", "refused", "terminated", "all"):
-        raise AuthError(400, "state must be one of: all, needs_admin_review, pending_identity, refused, terminated",
-                        "bad_state")
+    """Affiliation records, newest first; state: needs_admin_review (default), pending_identity, active, refused,
+    terminated or all."""
+    if state not in ("needs_admin_review", "pending_identity", "active", "refused", "terminated", "all"):
+        raise AuthError(400, "state must be one of: all, needs_admin_review, pending_identity, active, refused, "
+                             "terminated", "bad_state")
     cond, params = ("true", ()) if state == "all" else ("f.state = %s", (state,))
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(f"{_AFFILIATION_SQL} WHERE {cond} ORDER BY f.created_at DESC, f.id LIMIT %s OFFSET %s",
@@ -325,4 +326,53 @@ async def terminate_affiliation(affiliation_id: str, body: TerminationIn, reques
         raise AuthError(status, message, str(refused)) from None
     security_event("agency_affiliation_terminated", level=20, user_id=current.user.id, affiliation_id=affiliation_id,
                    reason=body.cause, client_ip=client_ip(request))
+    return await get_affiliation(affiliation_id, request, current)
+
+
+_ACTIVATE_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can activate a partnership"),
+    "not_found": (404, "Affiliation not found"),
+    "invalid_state": (409, "Only an affiliation awaiting its identity check can be activated"),
+    "agency_inactive": (409, "A suspended or closed agency takes no new partnership"),
+    "creator_not_onboarded": (409, "The creator's application is not approved or the creator is not active yet"),
+    "kyc_not_approved": (409, "The creator's identity verification is not approved"),
+    "kyc_payout_hold": (409, "The creator has an open KYC payout hold"),
+    "identity_check_unavailable": (409, "The identity check against existing creators is not available yet (G7)"),
+    "identity_ambiguous": (409, "The identity check is ambiguous: the partnership stays pending"),
+    "identity_match": (409, "The creator's identity matches an existing creator: held for the owner's review"),
+}
+# 0082: these refusals COMMIT, so the identity cases opened on the way stay for the owner's review; they are told to
+# the administrator only (no agency route reads an activation result)
+_IDENTITY_REFUSALS = ("identity_check_unavailable", "identity_ambiguous", "identity_match")
+
+
+@affiliations_router.post("/{affiliation_id}/activate")
+async def activate_affiliation(affiliation_id: str, request: Request, current: CurrentUser = Depends(require_admin),
+                               stepup: StepUp = Depends(step_up("agency.affiliation.activate"))) -> dict:
+    """G7: make a partnership effective (step-up agency.affiliation.activate on agency-affiliation:{id} with
+    {action: activate}). The database checks the agency, the creator's approval and KYC, and the identity check against
+    existing creators (0082; 'unavailable' while it is disabled). No commission before activated_at is ever eligible."""
+    affiliation_id = _uuid(affiliation_id, "Affiliation not found")
+    grant = stepup.bind(f"agency-affiliation:{uid(affiliation_id)}", {"action": "activate"})
+
+    class _Refused(Exception):
+        pass
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            await consume(cur, grant)
+            await cur.execute("SELECT o_result FROM public.agency_affiliation_activate(%s, %s)",
+                              (affiliation_id, current.user.id))
+            result = (await cur.fetchone())[0]
+            if result != "activated" and result not in _IDENTITY_REFUSALS:
+                raise _Refused(result)  # rolls back: nothing was written
+    except _Refused as refused:
+        status, message = _ACTIVATE_REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused), str(refused)) from None
+    if result in _IDENTITY_REFUSALS:  # committed above: only the opened cases were written
+        security_event("agency_affiliation_identity_refused", level=20, user_id=current.user.id,
+                       affiliation_id=affiliation_id, reason=result, client_ip=client_ip(request))
+        status, message = _ACTIVATE_REFUSALS[result]
+        raise AuthError(status, message, result, result)
+    security_event("agency_affiliation_activated", level=20, user_id=current.user.id, affiliation_id=affiliation_id,
+                   client_ip=client_ip(request))
     return await get_affiliation(affiliation_id, request, current)
