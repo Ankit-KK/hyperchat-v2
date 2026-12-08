@@ -1,5 +1,5 @@
 import { accentColor, formatAmount, imageSrc, type Creator, type Goal, type Pricing } from "./creator";
-import { kindsFor, minimumFor, type Kind } from "./attachments";
+import { kindsFor, minimumFor, type Kind } from "./kinds";
 import { DonatePanel } from "./donate-panel";
 
 type Props = { creator: Creator; pricing: Pricing | null; goal: Goal | null };
