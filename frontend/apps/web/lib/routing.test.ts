@@ -114,16 +114,16 @@ describe("headers", () => {
     );
   });
 
-  it("lets only the public host play sounds: its own recordings (blob:) and the media bucket's https origin", () => {
+  it("lets only the public host play sounds, and only from the media bucket's https origin", () => {
     const base = "https://acct.r2.cloudflarestorage.com/hyperchat-dev-media";
     const media = { ...opts, mediaOrigin: mediaOriginOf(base) };
     expect(securityHeaders("public", media)["Content-Security-Policy"]).toContain(
-      "media-src 'self' blob: https://acct.r2.cloudflarestorage.com;",
+      "media-src 'self' https://acct.r2.cloudflarestorage.com;",
     );
     for (const zone of ["auth", "dashboard", "overlay"] as const) {
       expect(securityHeaders(zone, media)["Content-Security-Policy"]).not.toContain("media-src");
     }
-    expect(securityHeaders("public", opts)["Content-Security-Policy"]).toContain("media-src 'self' blob:;");
+    expect(securityHeaders("public", opts)["Content-Security-Policy"]).not.toContain("media-src");
     expect(mediaOriginOf("http://acct.r2.cloudflarestorage.com/b")).toBeNull();
     expect(mediaOriginOf(undefined)).toBeNull();
   });
@@ -161,7 +161,7 @@ describe("proxy", () => {
       const fresh = (await import("../proxy")).proxy;
       const at = (url: string) => fresh(new NextRequest(url, { headers: { host: new URL(url).host } }));
       expect(at("https://quicktestspace.site/tsukii").headers.get("content-security-policy")).toContain(
-        "media-src 'self' blob: https://acct.r2.cloudflarestorage.com;",
+        "media-src 'self' https://acct.r2.cloudflarestorage.com;",
       );
       expect(
         at("https://dashboard.quicktestspace.site/").headers.get("content-security-policy"),
