@@ -21,6 +21,12 @@ const STATE: Record<string, string> = {
   expired: "Expired",
 };
 
+/**
+ * backend/app/routers/admin.py list_invites: limit up to 200 and no offset, so the newest 200 are all it can return;
+ * the screen asks for 200 and says so when they all come back.
+ */
+export const INVITE_LIST_CAP = 200;
+
 export function Invites({ ctx }: { ctx: Ctx }) {
   const [status, setStatus] = useState<"pending" | "all">("pending");
   const [invites, setInvites] = useState<Invite[] | null>(null);
@@ -106,6 +112,12 @@ export function Invites({ ctx }: { ctx: Ctx }) {
           <option value="all">All invitations</option>
         </select>
       </div>
+      {invites && invites.length >= INVITE_LIST_CAP && (
+        <Alert tone="info">
+          Showing the newest {INVITE_LIST_CAP} invitations, the most the API returns. Older ones are not
+          listed.
+        </Alert>
+      )}
       {invites && invites.length === 0 && <p className="text-muted-foreground">No invitations here.</p>}
       {invites && invites.length > 0 && (
         <ul className="divide-y divide-border rounded-md border border-border">

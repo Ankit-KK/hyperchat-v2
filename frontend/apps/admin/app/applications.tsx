@@ -12,6 +12,9 @@ import {
   type Ctx,
 } from "../lib/admin";
 import { SecretLink, useGuard } from "./approval";
+import { Pager, Retry, useList } from "./paging";
+
+export { Retry }; // its home is ./paging; screens import it from here as before
 
 /**
  * Creator applications: the review queue and one application at a time. Nothing is shown as done until the API's
@@ -31,41 +34,25 @@ const STATUSES: [string, string][] = [
 export const STATUS_LABEL: Record<string, string> = Object.fromEntries(STATUSES);
 export const when = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "";
-const PAGE = 50;
-
 export function Applications({ ctx }: { ctx: Ctx }) {
   const [status, setStatus] = useState("submitted");
   const [offset, setOffset] = useState(0);
-  const [list, setList] = useState<{ applications: Application[]; total: number } | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [asked, setAsked] = useState(0);
   const filter = useId();
-
-  useEffect(() => {
-    let live = true;
-    void admin.applications(status, offset).then((r) => {
-      if (!live) return;
-      const o = outcomeOf(r);
-      if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
-      if (!r.ok) return setProblem(readProblem(r));
-      setProblem(null);
-      setList(r.data);
-    });
-    return () => {
-      live = false;
-    };
-  }, [status, offset, asked, ctx]);
+  const {
+    data: list,
+    shownOffset,
+    reread,
+    retry,
+  } = useList<{ applications: Application[]; total: number }>(
+    ctx,
+    () => admin.applications(status, offset),
+    [status],
+    offset,
+  );
 
   if (selected)
-    return (
-      <ApplicationView
-        id={selected}
-        ctx={ctx}
-        onBack={() => setSelected(null)}
-        onChanged={() => setAsked((n) => n + 1)}
-      />
-    );
+    return <ApplicationView id={selected} ctx={ctx} onBack={() => setSelected(null)} onChanged={reread} />;
   return (
     <section aria-labelledby="applications-heading" className="space-y-4">
       <h2 id="applications-heading" className="text-lg font-semibold">
@@ -89,7 +76,7 @@ export function Applications({ ctx }: { ctx: Ctx }) {
           ))}
         </select>
       </div>
-      {problem && <Retry text={problem} onRetry={() => setAsked((n) => n + 1)} />}
+      {retry}
       {list && list.applications.length === 0 && (
         <p className="text-muted-foreground">No applications here.</p>
       )}
@@ -115,28 +102,8 @@ export function Applications({ ctx }: { ctx: Ctx }) {
           ))}
         </ul>
       )}
-      {list && list.total > PAGE && (
-        <div className="flex items-center gap-2 text-sm">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={offset === 0}
-            onClick={() => setOffset((o) => Math.max(0, o - PAGE))}
-          >
-            Previous
-          </Button>
-          <span>
-            {offset + 1}-{Math.min(offset + PAGE, list.total)} of {list.total}
-          </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={offset + PAGE >= list.total}
-            onClick={() => setOffset((o) => o + PAGE)}
-          >
-            Next
-          </Button>
-        </div>
+      {list && (
+        <Pager offset={shownOffset} count={list.applications.length} total={list.total} onPage={setOffset} />
       )}
     </section>
   );
@@ -511,18 +478,6 @@ function InviteButton({
           </Button>
         )}
       </div>
-    </div>
-  );
-}
-
-/** A failed read: what went wrong, and a retry the administrator presses (nothing is retried by itself). */
-export function Retry({ text, onRetry }: { text: string; onRetry: () => void }) {
-  return (
-    <div className="space-y-2">
-      <Alert tone="error">{text}</Alert>
-      <Button size="sm" variant="secondary" onClick={onRetry}>
-        Try again
-      </Button>
     </div>
   );
 }

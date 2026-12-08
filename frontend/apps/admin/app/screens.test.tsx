@@ -289,6 +289,36 @@ describe("applications", () => {
   });
 });
 
+describe("paged lists", () => {
+  it("asks applications for the second page with offset 50, by the API's total", async () => {
+    answers.applications = (_s, offset) =>
+      ok({ applications: Array(offset === 0 ? 50 : 1).fill(application), total: 51 });
+    render(<Applications ctx={ctx} />);
+    expect(await screen.findByText("1-50 of 51")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    });
+    expect(await screen.findByText("51-51 of 51")).toBeTruthy();
+    expect(calls.filter((c) => c.name === "applications").map((c) => c.args)).toEqual([
+      ["submitted", 0],
+      ["submitted", 50],
+    ]);
+  });
+
+  it("says when the invitations reach the API's 200 (the route has no offset), and not before", async () => {
+    answers.invites = () =>
+      ok({ invites: Array.from({ length: 200 }, (_, n) => ({ ...invite, id: `i${n}` })) });
+    render(<Invites ctx={ctx} />);
+    expect(await screen.findByText(/Showing the newest 200 invitations/)).toBeTruthy();
+    cleanup();
+    answers.invites = () =>
+      ok({ invites: Array.from({ length: 199 }, (_, n) => ({ ...invite, id: `i${n}` })) });
+    render(<Invites ctx={ctx} />);
+    await vi.waitFor(() => expect(screen.getAllByRole("listitem").length).toBe(199));
+    expect(screen.queryByText(/Showing the newest 200 invitations/)).toBeNull();
+  });
+});
+
 describe("invitations", () => {
   it("revokes an invitation only after asking, then reads the list again", async () => {
     render(<Invites ctx={ctx} />);
