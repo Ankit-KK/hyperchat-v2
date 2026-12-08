@@ -18,7 +18,7 @@ vi.mock("./creator-api", () => ({
     ]),
   ),
 }));
-const { ObsLinksView, GRACE_SECONDS } = await import("./obs-links");
+const { ObsLinksView, GRACE_SECONDS, overlayLinks } = await import("./obs-links");
 
 const creator = { id: "c1", slug: "tsukii", name: "Tsukii" };
 const SECRET = "obs_secret_token_value_1234567890";
@@ -114,6 +114,40 @@ describe("OBS links", () => {
     expect(window.location.href).toBe(href);
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(document.body.textContent).not.toContain(SECRET); // gone with the view's memory
+  });
+
+  it("adds the overlay host's three links, from the player URL's fragment only, hidden like the others", async () => {
+    vi.stubGlobal("location", {
+      origin: "https://dashboard.quicktestspace.site",
+      href: "https://dashboard.quicktestspace.site/",
+    });
+    try {
+      answers.obsTokens = () => ok({ tokens: [] });
+      render(<ObsLinksView creator={creator} />);
+      await screen.findByText("No OBS link yet.");
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Make an OBS link" }));
+      });
+      expect(screen.getByText("Alerts overlay link")).toBeTruthy();
+      expect(document.body.textContent).not.toContain(SECRET);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Copy alerts overlay link" }));
+      });
+      expect(writes).toEqual([`https://overlay.quicktestspace.site/alerts#token=${SECRET}`]);
+      expect(overlayLinks(links.player_url).map(([, url]) => url)).toEqual(
+        ["alerts", "goal", "leaderboard"].map(
+          (v) => `https://overlay.quicktestspace.site/${v}#token=${SECRET}`,
+        ),
+      );
+      expect(overlayLinks(links.media_source_url)).toEqual([]); // never from the Media Source query
+      expect(overlayLinks("https://api.example/obs/player#token=bad")).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows no overlay links on a host without an overlay twin", async () => {
+    expect(overlayLinks(links.player_url)).toEqual([]); // jsdom's localhost
   });
 
   it("after a create with no clear answer, reads the list again and says a link may have been made", async () => {
