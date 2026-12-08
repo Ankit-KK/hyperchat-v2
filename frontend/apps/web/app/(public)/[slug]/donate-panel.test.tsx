@@ -439,7 +439,14 @@ describe("after a cancelled Stripe Checkout, paying with Razorpay instead", () =
     answers.confirm = () => status("pending", "Payment reported, waiting for the provider");
     const replace = vi.spyOn(window.history, "replaceState");
     await switchToRazorpay();
-    expect(await screen.findByText("Payment reported, waiting for the provider")).toBeTruthy();
+    // Not the confirm's message: with no first order (a Stripe return) the next status poll runs at once and
+    // replaces it. Wait for confirm, then for that poll's answer on screen: no retry before it or after it.
+    await vi.waitFor(() => {
+      const confirmed = names().lastIndexOf("confirm");
+      expect(confirmed).toBeGreaterThanOrEqual(0);
+      expect(names().slice(confirmed + 1)).toContain("status");
+    });
+    expect(await screen.findByText("Waiting for payment")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Pay with Razorpay instead" })).toBeNull();
     // The URL no longer says "cancelled" (order_id kept); a reload from it offers no retry either.
