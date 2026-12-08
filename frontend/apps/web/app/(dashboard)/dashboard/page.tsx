@@ -69,18 +69,32 @@ export default function DashboardShell() {
         {state.kind === "error" && <Alert tone="error">{state.message}</Alert>}
         {state.kind === "signedIn" && (
           <>
-            <Alert>Signed in as {state.user.email}.</Alert>
             <CreatorHome />
-            <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={() => signOut(false)}>
-                Sign out
-              </Button>
-              <Button variant="secondary" onClick={() => signOut(true)}>
-                Sign out everywhere
-              </Button>
-            </div>
-            {signOutError && <Alert tone="error">{signOutError}</Alert>}
-            <ChangePassword />
+            {/* One Account section for the signed-in person: outside CreatorHome, so sign-out stays reachable while
+                the creator pages load, fail or do not exist. */}
+            <section
+              aria-labelledby="account-heading"
+              className="space-y-6 rounded-[10px] border border-border/70 p-5 sm:p-6"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <h2 id="account-heading" className="text-lg font-semibold">
+                    Account
+                  </h2>
+                  <p className="text-sm text-muted-foreground">Signed in as {state.user.email}.</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="secondary" onClick={() => signOut(false)}>
+                    Sign out
+                  </Button>
+                  <Button variant="secondary" onClick={() => signOut(true)}>
+                    Sign out everywhere
+                  </Button>
+                </div>
+              </div>
+              {signOutError && <Alert tone="error">{signOutError}</Alert>}
+              <ChangePassword />
+            </section>
           </>
         )}
       </div>
@@ -99,10 +113,10 @@ function ChangePassword() {
     return result.ok ? { tone: "info", text: "Your password has been changed." } : failure(result);
   });
   return (
-    <section className="max-w-md space-y-4" aria-labelledby="change-password">
-      <h2 id="change-password" className="text-lg font-semibold">
+    <section className="max-w-md space-y-4 border-t border-border/60 pt-6" aria-labelledby="change-password">
+      <h3 id="change-password" className="font-semibold">
         Change your password
-      </h2>
+      </h3>
       <form method="post" className="space-y-4" onSubmit={form.onSubmit}>
         <Field
           label="Current password"

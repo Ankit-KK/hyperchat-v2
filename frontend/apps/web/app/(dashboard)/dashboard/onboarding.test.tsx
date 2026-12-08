@@ -34,7 +34,7 @@ vi.mock("./images", () => ({
 vi.mock("./settings", () => ({
   SettingsView: ({ creator }: { creator: { name: string } }) => <p>settings of {creator.name}</p>,
 }));
-const { CreatorHome, KycReturn } = await import("./onboarding");
+const { CreatorHome, KycReturn, PageLink } = await import("./onboarding");
 
 const HOME = "https://quicktestspace.site";
 const wrap = (node: ReactNode, home: string | null = HOME) => (
@@ -161,6 +161,40 @@ describe("the creator home", () => {
     await home();
     expect(screen.queryByText(/Only a creator's owner/)).toBeNull();
     expect(screen.queryByRole("region", { name: /Set up/ })).toBeNull();
+  });
+});
+
+describe("my page link (C10)", () => {
+  const tsukii = { id: "c1", slug: "tsukii", name: "Tsukii" };
+  it("copies the page address built from the configured public address, and says so", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    render(wrap(<PageLink creator={tsukii} />));
+    expect(screen.getByText("quicktestspace.site/tsukii")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy link to Tsukii's page" }));
+    });
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("https://quicktestspace.site/tsukii");
+    expect(screen.getByRole("status").textContent).toBe("Link to Tsukii's page copied.");
+  });
+
+  it("shows the address to copy by hand when the clipboard is refused", async () => {
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      clipboard: { writeText: async () => Promise.reject(new Error("no")) },
+    });
+    render(wrap(<PageLink creator={tsukii} />));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy link to Tsukii's page" }));
+    });
+    expect((screen.getByLabelText(/Select and copy the page link/) as HTMLInputElement).value).toBe(
+      "https://quicktestspace.site/tsukii",
+    );
+  });
+
+  it("shows nothing on a host with no configured public address", () => {
+    const { container } = render(wrap(<PageLink creator={tsukii} />, null));
+    expect(container.textContent).toBe("");
   });
 });
 

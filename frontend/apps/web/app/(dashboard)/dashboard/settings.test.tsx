@@ -101,6 +101,20 @@ describe("settings", () => {
     expect(violations).toEqual([]);
   });
 
+  it("shows no alert, leaderboard or goal style number, and a save never sends or changes them", async () => {
+    answers.settings = () =>
+      ok({ ...stored, alert_overlay_id: 7, leaderboard_overlay_id: 3, goal_overlay_id: 2 });
+    await open();
+    for (const label of ["Alert style", "Leaderboard style", "Goal style"])
+      expect(screen.queryByLabelText(label)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Goal target (INR)"), { target: { value: "5000" } });
+    await act(async () => save());
+    const [, body] = calls.find((c) => c.name === "saveSettings")!.args as [string, Record<string, unknown>];
+    expect(body).toEqual({ goal_target_amount: 5000 });
+    for (const key of ["alert_overlay_id", "leaderboard_overlay_id", "goal_overlay_id"])
+      expect(key in body).toBe(false);
+  });
+
   it("shows the API's own refusal and keeps the edits", async () => {
     answers.saveSettings = () => fail(400, "voice_min_amount must be 150-10000");
     await open();

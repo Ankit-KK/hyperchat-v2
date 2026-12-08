@@ -3,16 +3,23 @@
  * those are shipped. Icons are decorative: put them next to text or inside an IconButton, which carries the name.
  */
 export {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   AudioLines,
+  Check,
+  Copy,
+  EyeOff,
   Image as ImageIcon,
   Mic,
   Music,
   Pause,
+  Pencil,
   Play,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,

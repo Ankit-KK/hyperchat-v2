@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button } from "@hyperchat/ui";
+import { Alert, Button, Check, Copy, Input } from "@hyperchat/ui";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { failure, type Outcome } from "../../../components/forms";
@@ -109,6 +109,7 @@ export function CreatorHome() {
       {/* Keyed by creator: a fresh state per creator, never the last one's rows under a new name. */}
       {section === "setup" && (
         <div key={current.id} className="space-y-8">
+          <PageLink creator={current} />
           <OnboardingChecklist creator={current} />
           <PoliciesCard />
           <KycCard />
@@ -121,6 +122,63 @@ export function CreatorHome() {
       {section === "images" && <Images key={current.id} creator={current} />}
       {section === "settings" && <SettingsView key={current.id} creator={current} />}
     </div>
+  );
+}
+
+/**
+ * The creator's own page address, to copy (the website's CreatorShare at 57a072f119, row C10, adapted): built only
+ * from the public address this host is configured with (PublicOriginProvider), so DEV never hands out a live link;
+ * nothing is shown on a host with no public address. Clipboard refused: the address is shown to select and copy.
+ * The OBS links keep their own copy code (they are secret); this one is public.
+ */
+export function PageLink({ creator }: { creator: CreatorRef }) {
+  const home = usePublicOrigin();
+  const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
+  const fieldId = useId();
+  if (!home) return null;
+  const url = `${home}/${creator.slug}`;
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setState("copied");
+    } catch {
+      setState("manual");
+    }
+  }
+  return (
+    <section
+      aria-labelledby="page-link-heading"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-border/70 px-4 py-3"
+    >
+      <div className="min-w-0 space-y-0.5">
+        <h2 id="page-link-heading" className="text-sm font-medium">
+          Your page link
+        </h2>
+        <p className="break-all text-sm text-muted-foreground">{url.replace(/^https?:\/\//, "")}</p>
+      </div>
+      <Button
+        type="button"
+        variant="secondary"
+        onClick={() => void copy()}
+        aria-label={`Copy link to ${creator.name}'s page`}
+      >
+        <span aria-hidden="true" className="mr-2 inline-flex">
+          {state === "copied" ? <Check size={16} /> : <Copy size={16} />}
+        </span>
+        Copy link
+      </Button>
+      <p role="status" className="sr-only">
+        {state === "copied" ? `Link to ${creator.name}'s page copied.` : ""}
+      </p>
+      {state === "manual" && (
+        <div className="w-full space-y-1">
+          <label htmlFor={fieldId} className="text-sm">
+            Copying is not available here. Select and copy the page link:
+          </label>
+          <Input id={fieldId} readOnly value={url} onFocus={(e) => e.currentTarget.select()} />
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -160,16 +218,32 @@ export function OnboardingChecklist({ creator }: { creator: CreatorRef }) {
             : // The activation rule can still refuse for reasons that are not rows (or an admin activates this page).
               "Your steps are done. HyperChat still has to activate your page."}
       </p>
-      <ul className="divide-y divide-border rounded-md border border-border">
-        {entry.conditions.map((row) => (
-          <li key={row.condition} className="flex items-center justify-between gap-4 px-4 py-2 text-sm">
-            <span>{CONDITION_LABELS[row.condition] ?? row.condition}</span>
+      {/* The website's numbered steps (CreatorOnboarding at 57a072f119, row A4), visual design only: the rows and
+          their order and states are the server's checklist; the number is decorative (the list already numbers them). */}
+      <ol className="divide-y divide-border/70 rounded-[10px] border border-border/70">
+        {entry.conditions.map((row, i) => (
+          <li
+            key={row.condition}
+            className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-4 py-3 text-sm sm:grid-cols-[2.75rem_minmax(0,1fr)_auto]"
+          >
+            <span
+              aria-hidden="true"
+              className={`font-display text-xl tabular-nums sm:text-2xl ${row.blocking ? "text-primary" : "text-muted-foreground"}`}
+            >
+              {String(i + 1).padStart(2, "0")}
+            </span>
             <span className={row.blocking ? "font-medium" : "text-muted-foreground"}>
+              {CONDITION_LABELS[row.condition] ?? row.condition}
+            </span>
+            <span
+              className={`col-start-2 inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs sm:col-start-3 ${row.blocking ? "border-primary/70 text-foreground" : "border-border/70 text-muted-foreground"}`}
+            >
+              {!row.blocking && <Check size={13} aria-hidden="true" />}
               {STATE_LABELS[row.state] ?? row.state}
             </span>
           </li>
         ))}
-      </ul>
+      </ol>
     </section>
   );
 }
