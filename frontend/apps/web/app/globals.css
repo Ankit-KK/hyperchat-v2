@@ -52,23 +52,39 @@
 }
 
 /*
+ * The creator page's two layouts, one rule (phone.ts holds the same queries; phone.test.ts checks they match).
+ * phone: narrow screens and landscape phones (short, up to tablet width). roomy: everything else.
+ */
+/* The block form: the one-line form drops a media query list after its first comma. */
+@custom-variant phone {
+  @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) {
+    @slot;
+  }
+}
+@custom-variant roomy {
+  @media (min-width: 768px) and (min-height: 501px), (min-width: 1024px) {
+    @slot;
+  }
+}
+
+/*
  * The creator page as one scene (owner's layout brief 2026-12-08; Creator Edition direction).
- * Phones: one small identity row, the form first (no card chrome), then the on-stream preview, goal and prices.
- * md and up: the identity, preview and secondary cards on the left, the form card on the right, sticky, so the
- * profile, form and preview share the first screen. The width grows with the screen up to a readable maximum; the
- * form column keeps a readable width while the preview takes the rest.
+ * Phones: one identity row ("Send to {name}"), the form first (no card chrome), then goal and prices; the on-stream
+ * preview is in the review sheet. Tablets in portrait: one column, the preview a wide, low band above the form.
+ * Landscape: the identity, preview and a goal/prices strip on the left, the form card on the right, sticky, sized so
+ * all of it ends near the bottom of the first screen. The width grows with the screen up to a readable maximum.
  */
 .hc-creator {
   width: 100%;
-  max-width: 1760px;
+  max-width: 2048px;
   margin-inline: auto;
   padding: 12px 16px 28px;
 }
 .hc-scene {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "id" "form" "stage" "more";
+  grid-template-areas: "id" "form" "more";
 }
 .hc-scene-id {
   grid-area: id;
@@ -78,6 +94,7 @@
 .hc-scene-stage {
   grid-area: stage;
   min-width: 0;
+  display: none;
 }
 .hc-scene-form {
   grid-area: form;
@@ -87,43 +104,106 @@
   grid-area: more;
   min-width: 0;
 }
-@media (min-width: 768px) {
-  .hc-creator {
-    padding: 24px clamp(20px, 3vw, 56px) 40px;
+/*
+ * The kind tabs (Segmented): every label whole (WCAG 2.5.3: what is seen is what is announced). Narrow phones: a 3x2
+ * grid, centred labels, icons only where "HyperSound" still fits beside one (420 px). From 640 px (landscape phones,
+ * tablets, form cards): one line, natural widths, no icons, wrapping only if the column is too narrow.
+ */
+.hc-kinds label > span {
+  justify-content: center;
+  padding-inline: 6px;
+}
+@media (max-width: 419px) {
+  .hc-kinds [aria-hidden="true"] {
+    display: none;
   }
-  .hc-scene {
-    column-gap: clamp(20px, 2.5vw, 48px);
-    row-gap: 20px;
-    grid-template-columns: minmax(0, 1fr) minmax(340px, 400px);
-    grid-template-rows: auto auto 1fr;
-    grid-template-areas: "id form" "stage form" "more form";
-    align-items: start;
+}
+@media (max-width: 359px) {
+  .hc-kinds label > span {
+    font-size: 13px;
+  }
+}
+@media (min-width: 640px) {
+  .hc-kinds {
+    display: flex;
+  }
+  .hc-kinds > label {
+    flex: 1 1 auto;
+  }
+  .hc-kinds [aria-hidden="true"] {
+    display: none;
+  }
+  .hc-kinds label > span {
+    padding-inline: 8px;
+  }
+}
+/* The stage without a picture: a quiet background from the creator's colour and the brand's copper, never a black box. */
+.hc-stage {
+  background:
+    radial-gradient(120% 90% at 15% 0%, color-mix(in oklab, var(--hc-brand) 40%, transparent), transparent 62%),
+    radial-gradient(90% 80% at 100% 100%, color-mix(in oklab, #b8702f 24%, transparent), transparent 60%),
+    #1a1714;
+}
+@media (min-width: 768px) and (min-height: 501px), (min-width: 1024px) {
+  .hc-creator {
+    padding: 20px clamp(20px, 3vw, 56px) 40px;
+  }
+  .hc-scene-stage {
+    display: block;
   }
   .hc-scene-id {
     padding-bottom: 0;
     border-bottom: 0;
   }
   .hc-scene-form {
-    position: sticky;
-    top: 16px;
     padding: clamp(16px, 1.6vw, 28px);
     border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
     border-radius: 10px;
     background: color-mix(in srgb, var(--color-muted) 60%, transparent);
   }
 }
-@media (min-width: 1024px) {
+/* Tablets in portrait: one readable column; the preview a wide, low band (the stage is cropped, not shrunk). */
+@media (min-width: 768px) and (min-height: 501px) and (orientation: portrait) {
+  .hc-scene {
+    max-width: 760px;
+    margin-inline: auto;
+    grid-template-areas: "id" "stage" "form" "more";
+  }
+  .hc-stage {
+    max-height: 220px;
+  }
+}
+/* Landscape: two areas; the preview's height is capped so identity, preview, strip and form share the first screen. */
+@media (min-width: 768px) and (min-height: 501px) and (orientation: landscape),
+  (min-width: 1024px) and (orientation: landscape) {
+  .hc-scene {
+    column-gap: clamp(20px, 2.5vw, 48px);
+    row-gap: 16px;
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 400px);
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas: "id form" "stage form" "more form";
+    align-items: start;
+  }
+  .hc-scene-form {
+    position: sticky;
+    top: 16px;
+  }
+  .hc-stage {
+    max-height: max(220px, calc(100svh - 340px));
+  }
+}
+@media (min-width: 1024px) and (orientation: landscape) {
   .hc-scene {
     grid-template-columns: minmax(0, 1fr) minmax(380px, 440px);
   }
 }
-@media (min-width: 1440px) {
+@media (min-width: 1440px) and (orientation: landscape) {
   .hc-scene {
     grid-template-columns: minmax(0, 1fr) minmax(440px, 500px);
   }
 }
 /* Phones: the main action stays reachable at the bottom; focused fields scroll clear of it. */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) {
   .hc-sticky-action {
     position: sticky;
     bottom: 0;
@@ -136,11 +216,15 @@
   html:has(.hc-sticky-action) {
     scroll-padding-bottom: 96px;
   }
+  /* 16 px in every field, so iOS does not zoom the page when one is focused (sheets included: they are portalled). */
+  body:has(.hc-creator) :where(input:not([type="radio"], [type="checkbox"], [type="file"]), select, textarea) {
+    font-size: 16px;
+  }
 }
 /* The creator page uses the screen's width: its header and footer columns follow the scene's. */
 body:has(.hc-creator) header > div,
 body:has(.hc-creator) footer > div {
-  max-width: 1760px;
+  max-width: 2048px;
   padding-inline: clamp(16px, 3vw, 56px);
 }
 /* Only for a fine pointer (a mouse): drag-and-drop hints mean nothing on touch screens. */

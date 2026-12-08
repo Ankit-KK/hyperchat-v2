@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import { AlertBox } from "../../(overlay)/obs/alerts/alerts";
 import type { Kind } from "./kinds";
 
@@ -14,6 +15,8 @@ export type Draft = {
   picture: string | null;
   /** The message is read aloud for this amount (the creator's TTS minimum). */
   spoken: boolean;
+  /** No amount typed yet: `amount` is the kind's minimum, shown as an example. */
+  example: boolean;
 };
 
 // The OBS alert's kind line for each donation kind (obs/alerts/alerts.tsx KIND): a message with no audio of its own is
@@ -27,25 +30,47 @@ const ALERT_KIND: Record<Kind, (d: Draft) => string> = {
   ai_music: () => "silence",
 };
 
+/** OBS draws the alert on a 1920x1080 browser source (OverlayFrame: 16 px padding, box centred at the top). */
+const STAGE_W = 1920;
+const STAGE_H = 1080;
+/** Below this the alert's text would be unreadable (under ~10 px), so the alert alone is enlarged and the caption says so. */
+const READABLE = 0.55;
+
 /**
  * "This is how it looks on stream" (the website's Creator Edition StreamPreview at 57a072f119, row B8): the same
- * AlertBox OBS draws, with the viewer's own draft over the creator's picture, so the preview cannot show anything
- * the overlay would not. Settings: the creator's colour from the public API; its alert size is not public, so the
- * neutral default (1) is used.
+ * AlertBox OBS draws, on a 1920x1080 stage scaled to the frame's width, so it keeps the proportions it has in OBS.
+ * The frame may be lower than 16:9 (a CSS max-height): the stage is then cropped at the bottom, never squeezed.
+ * `draft` null: the scene without an alert (while a payment is checked, nothing built from an empty draft is shown).
+ * Settings: the creator's colour from the public API; its alert size is not public, so the neutral default (1) is used.
  */
 export function StreamPreview({
   draft,
   brandColor,
   background,
+  className,
 }: {
-  draft: Draft;
+  draft: Draft | null;
   brandColor: string | null;
   background: string | null;
+  className?: string;
 }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = frame.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry?.contentRect.width ?? 0));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const scale = width / STAGE_W;
+  const enlarge = scale > 0 && scale < READABLE ? READABLE / scale : 1;
   return (
     <figure className="m-0 space-y-2">
       <div
-        className="relative aspect-video w-full overflow-hidden rounded-[10px] border border-border/70 bg-[#1a1714]"
+        ref={frame}
+        className={`hc-stage relative aspect-video w-full overflow-hidden rounded-[10px] border border-border/70 ${className ?? ""}`}
+        style={{ "--hc-brand": brandColor ?? "#b8702f" } as React.CSSProperties}
         aria-hidden="true"
       >
         {background && (
@@ -59,25 +84,42 @@ export function StreamPreview({
             className="absolute inset-0 size-full object-cover opacity-80"
           />
         )}
-        <div className="relative p-[4%] text-foreground">
-          <AlertBox
-            alert={{
-              id: "preview",
-              name: draft.name || "You",
-              amount: draft.amount,
-              currency: draft.currency,
-              message: draft.kind === "text" ? draft.message || null : null,
-              kind: ALERT_KIND[draft.kind](draft),
-              hasPicture: !!draft.picture,
+        {draft && (
+          <div
+            className="absolute left-0 top-0 p-4 text-foreground"
+            style={{
+              width: STAGE_W,
+              height: STAGE_H,
+              transform: `scale(${scale})`,
+              transformOrigin: "top left",
+              visibility: width ? "visible" : "hidden", // not drawn at the wrong size before the frame is measured
             }}
-            picture={draft.picture}
-            settings={{ brand_color: brandColor, alert_box_scale: null }}
-            guide={false}
-          />
-        </div>
+          >
+            <div style={{ transform: `scale(${enlarge})`, transformOrigin: "top center" }}>
+              <AlertBox
+                alert={{
+                  id: "preview",
+                  name: draft.name || "You",
+                  amount: draft.amount,
+                  currency: draft.currency,
+                  message: draft.kind === "text" ? draft.message || null : null,
+                  kind: ALERT_KIND[draft.kind](draft),
+                  hasPicture: !!draft.picture,
+                }}
+                picture={draft.picture}
+                settings={{ brand_color: brandColor, alert_box_scale: null }}
+                guide={false}
+              />
+            </div>
+          </div>
+        )}
       </div>
       <figcaption className="text-xs text-muted-foreground">
-        On stream: your draft as the alert would show it. Nothing is sent until you pay.
+        {!draft
+          ? "On stream: alerts from viewers appear over this scene."
+          : `On stream: your draft as the alert would show it${enlarge > 1 ? ", enlarged here to be readable" : ""}.` +
+            (draft.example ? " The amount is an example until you enter one." : "") +
+            " Nothing is sent until you pay."}
       </figcaption>
     </figure>
   );

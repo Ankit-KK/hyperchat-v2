@@ -91,36 +91,32 @@ export function SiteHeader({ home, menu = false }: { home: string | null; menu?:
           </a>
         )}
         {menu && home !== null && (
-          <>
-            {/* Phones: one row, the links behind Menu (F1). From sm: the links in the row, as before. */}
+          // One "Main navigation" landmark at every width: phones get the links behind Menu (F1), from sm the row.
+          <nav aria-label="Main navigation">
             <PhoneMenu>
-              <div>
-                <ul className="flex flex-col text-sm">
-                  {MENU.map((link) => (
-                    <li key={link.href}>
-                      <a
-                        href={`${home}${link.href}`}
-                        className="block rounded-md px-3 py-2 text-muted-foreground hover:bg-muted hover:text-foreground"
-                      >
-                        {link.text}
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </PhoneMenu>
-            <nav aria-label="Main navigation" className="hidden sm:block">
-              <ul className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+              <ul className="flex flex-col text-sm">
                 {MENU.map((link) => (
                   <li key={link.href}>
-                    <a href={`${home}${link.href}`} className="text-muted-foreground hover:text-foreground">
+                    <a
+                      href={`${home}${link.href}`}
+                      className="block rounded-md px-3 py-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
                       {link.text}
                     </a>
                   </li>
                 ))}
               </ul>
-            </nav>
-          </>
+            </PhoneMenu>
+            <ul className="hidden flex-wrap gap-x-5 gap-y-2 text-sm sm:flex">
+              {MENU.map((link) => (
+                <li key={link.href}>
+                  <a href={`${home}${link.href}`} className="text-muted-foreground hover:text-foreground">
+                    {link.text}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
         )}
       </div>
     </header>

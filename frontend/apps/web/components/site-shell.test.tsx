@@ -28,13 +28,18 @@ describe("the website's frame", () => {
       </>,
     );
     expect(screen.getByRole("link", { name: "HyperChat home" }).getAttribute("href")).toBe("/");
+    // One landmark at every width: the phone list (behind Menu) and the row list, each exactly the website's menu.
     const menu = screen.getByRole("navigation", { name: "Main navigation" });
-    expect(
-      within(menu)
-        .getAllByRole("link")
-        .map((a) => a.textContent),
-    ).toEqual(MENU.map((l) => l.text));
-    expect(within(menu).getByRole("link", { name: "Support" }).getAttribute("href")).toBe("/support");
+    const lists = within(menu).getAllByRole("list");
+    expect(lists).toHaveLength(2);
+    for (const list of lists) {
+      expect(
+        within(list)
+          .getAllByRole("link")
+          .map((a) => a.textContent),
+      ).toEqual(MENU.map((l) => l.text));
+      expect(within(list).getByRole("link", { name: "Support" }).getAttribute("href")).toBe("/support");
+    }
     const policies = screen.getByRole("navigation", { name: "Footer Policies" });
     expect(within(policies).getByRole("link", { name: "Refunds" }).getAttribute("href")).toBe(
       "/cancellation-refunds",

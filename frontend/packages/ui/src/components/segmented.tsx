@@ -1,11 +1,10 @@
 import type { ReactNode } from "react";
 import { cn } from "../cn";
 
-/** `short`: the visible label below `xl` (phones, tablets, narrow form cards); the full `label` stays the accessible name. */
+/** `label` is both the visible text and the accessible name (WCAG 2.5.3, Label in Name). */
 export type Segment<T extends string> = {
   value: T;
   label: string;
-  short?: string;
   icon?: ReactNode;
   disabled?: boolean;
 };
@@ -42,7 +41,6 @@ export function Segmented<T extends string>({
             checked={value === o.value}
             disabled={o.disabled}
             onChange={() => onChange(o.value)}
-            aria-label={o.short ? o.label : undefined}
             className="peer sr-only"
           />
           <span
@@ -61,14 +59,7 @@ export function Segmented<T extends string>({
                 {o.icon}
               </span>
             )}
-            {o.short ? (
-              <>
-                <span className="xl:hidden">{o.short}</span>
-                <span className="hidden xl:inline">{o.label}</span>
-              </>
-            ) : (
-              o.label
-            )}
+            <span className="truncate">{o.label}</span>
           </span>
         </label>
       ))}

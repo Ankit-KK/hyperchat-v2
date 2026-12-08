@@ -16,13 +16,14 @@ export function mediaLimitBytes(creator: Creator): number {
 /** What a donor sends with the payment. */
 export type Kind = "text" | "voice" | "media" | "hypersound" | "ai_sfx" | "ai_music";
 
+/** The owner's own short names (2026-12-08), the same in the tabs, the review and the price list. */
 export const KIND_LABELS: Record<Kind, string> = {
-  text: "Message",
-  voice: "Voice message",
-  media: "Picture",
+  text: "Text",
+  voice: "Voice",
+  media: "Media",
   hypersound: "HyperSound",
-  ai_sfx: "AI sound effect",
-  ai_music: "AI music",
+  ai_sfx: "AI Sound",
+  ai_music: "AI Music",
 };
 
 /** The kinds this creator takes: the API refuses the others (403), so they are never offered. */

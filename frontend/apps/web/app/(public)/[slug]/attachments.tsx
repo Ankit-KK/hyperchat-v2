@@ -32,55 +32,42 @@ export function buyableSounds(library: Sound[], board: Sound[] | null): Sound[] 
   return board.filter((s) => keys.has(libraryKey(s.audio_url)));
 }
 
-/** The HyperSound list: loaded when the donor picks HyperSound, previews on request only (they are rate limited). */
-export function SoundPicker({
-  creator,
-  value,
-  onChange,
-}: {
-  creator: Creator;
-  value: string;
-  /** The chosen sound's URL and its name (for the review). */
-  onChange: (url: string, name: string) => void;
-}) {
-  const [sounds, setSounds] = useState<Sound[] | null>(null);
-  const [query, setQuery] = useState("");
+export type SoundPreview = {
+  /** The URL of the sound playing (or being fetched), or null. */
+  playing: string | null;
+  problem: Outcome;
+  /** Play this sound's preview, or stop it when it is the one playing. */
+  toggle: (url: string) => void;
+  /** Stop any preview (and drop any answer still on its way): the sound kind was left. */
+  stop: () => void;
+};
+
+/**
+ * Sound previews, on request only (they are rate limited): one player per form, shared by the list and the chosen
+ * sound's summary row, so a preview survives the phone sheet closing and two never play at once.
+ */
+export function useSoundPreview(slug: string): SoundPreview {
   const [problem, setProblem] = useState<Outcome>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   // Every click, Stop and unmount moves this on: an answer or audio event from an older preview then does nothing.
   const turn = useRef(0);
-
   useEffect(() => {
-    let live = true;
     const previews = turn;
-    void Promise.all([
-      donorApi.hypersounds(),
-      creator.soundboard_enabled ? donorApi.soundboard(creator.slug) : Promise.resolve(null),
-    ]).then(([library, board]) => {
-      if (!live) return;
-      if (!library.ok) return setProblem(failure(library));
-      // Only a 404 means no usable board (the API then sells the whole library). Any other failure: the API still
-      // sells only the board's sounds, so the list is not guessed.
-      const noBoard = !board || (!board.ok && board.error.kind === "http" && board.error.status === 404);
-      if (board && !board.ok && !noBoard) return setProblem(failure(board));
-      setSounds(buyableSounds(library.data.sounds, board?.ok ? board.data.sounds : null));
-    });
     return () => {
-      live = false;
       previews.current++; // the counter itself, not a value read at mount: older previews must stop
       audio.current?.pause();
     };
-  }, [creator.slug, creator.soundboard_enabled]);
+  }, []);
 
-  async function preview(sound: Sound) {
+  async function toggle(url: string) {
     const mine = ++turn.current;
     const current = () => turn.current === mine;
     audio.current?.pause();
-    if (playing === sound.audio_url) return setPlaying(null); // Stop
+    if (playing === url) return setPlaying(null); // Stop
     setProblem(null);
-    setPlaying(sound.audio_url); // Stop is offered while the signed URL is asked for
-    const result = await donorApi.preview(creator.slug, sound.audio_url);
+    setPlaying(url); // Stop is offered while the signed URL is asked for
+    const result = await donorApi.preview(slug, url);
     if (!current()) return;
     if (!result.ok) {
       setPlaying(null);
@@ -97,6 +84,53 @@ export function SoundPicker({
     player.onerror = stopped;
     void player.play().catch(stopped);
   }
+  function stop() {
+    turn.current++;
+    audio.current?.pause();
+    setPlaying(null);
+  }
+  return { playing, problem, toggle: (url) => void toggle(url), stop };
+}
+
+/** The HyperSound list, loaded when the donor picks HyperSound. */
+export function SoundPicker({
+  creator,
+  value,
+  onChange,
+  preview,
+  inSheet = false,
+}: {
+  creator: Creator;
+  value: string;
+  /** The chosen sound's URL and its name (for the review). */
+  onChange: (url: string, name: string) => void;
+  preview: SoundPreview;
+  /** In a sheet whose title already says "Choose a sound": the legend is for screen readers only. */
+  inSheet?: boolean;
+}) {
+  const [sounds, setSounds] = useState<Sound[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [problem, setProblem] = useState<Outcome>(null);
+  const { playing } = preview;
+
+  useEffect(() => {
+    let live = true;
+    void Promise.all([
+      donorApi.hypersounds(),
+      creator.soundboard_enabled ? donorApi.soundboard(creator.slug) : Promise.resolve(null),
+    ]).then(([library, board]) => {
+      if (!live) return;
+      if (!library.ok) return setProblem(failure(library));
+      // Only a 404 means no usable board (the API then sells the whole library). Any other failure: the API still
+      // sells only the board's sounds, so the list is not guessed.
+      const noBoard = !board || (!board.ok && board.error.kind === "http" && board.error.status === 404);
+      if (board && !board.ok && !noBoard) return setProblem(failure(board));
+      setSounds(buyableSounds(library.data.sounds, board?.ok ? board.data.sounds : null));
+    });
+    return () => {
+      live = false;
+    };
+  }, [creator.slug, creator.soundboard_enabled]);
 
   if (problem && !sounds) return <Alert tone={problem.tone}>{problem.text}</Alert>;
   if (!sounds) return <p className="text-sm text-muted-foreground">Loading sounds…</p>;
@@ -106,7 +140,7 @@ export function SoundPicker({
   const shown = sounds.filter((s) => s.display_name.toLowerCase().includes(query.trim().toLowerCase()));
   return (
     <fieldset className="space-y-2">
-      <legend className="text-sm font-medium">Choose a sound</legend>
+      <legend className={inSheet ? "sr-only" : "text-sm font-medium"}>Choose a sound</legend>
       <label className="block">
         <span className="sr-only">Search sounds</span>
         <input
@@ -120,11 +154,13 @@ export function SoundPicker({
       {shown.length === 0 && (
         <p className="text-sm text-muted-foreground">No sound matches “{query.trim()}”.</p>
       )}
-      <ul className="max-h-60 space-y-1 overflow-y-auto rounded-[10px] md:max-h-44 border border-border p-2">
+      {/* Roomy screens: two columns of compact rows (about three high), so Amount and Send stay on the first screen;
+          a mouse gets 32 px targets, touch keeps 44 px (pointer: coarse). */}
+      <ul className="grid max-h-60 gap-1 overflow-y-auto rounded-[10px] border border-border p-1.5 roomy:max-h-[10.5rem] roomy:grid-cols-2 roomy:pointer-fine:max-h-[8.25rem]">
         {shown.map((sound) => (
           <li
             key={sound.audio_url}
-            className={`flex items-center justify-between gap-3 rounded-[7px] px-2 py-1.5 ${value === sound.audio_url ? "bg-muted" : ""}`}
+            className={`flex min-w-0 items-center justify-between gap-2 rounded-[7px] px-2 py-0.5 ${value === sound.audio_url ? "bg-muted" : ""}`}
           >
             <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-sm">
               <input
@@ -148,14 +184,17 @@ export function SoundPicker({
             </label>
             <IconButton
               label={`${playing === sound.audio_url ? "Stop" : "Play"} ${sound.display_name}`}
-              onClick={() => void preview(sound)}
+              onClick={() => preview.toggle(sound.audio_url)}
+              className="pointer-fine:size-8"
             >
               {playing === sound.audio_url ? <Square size={16} /> : <Play size={16} />}
             </IconButton>
           </li>
         ))}
       </ul>
-      {problem && <Alert tone={problem.tone}>{problem.text}</Alert>}
+      {(problem ?? preview.problem) && (
+        <Alert tone={(problem ?? preview.problem)!.tone}>{(problem ?? preview.problem)!.text}</Alert>
+      )}
     </fieldset>
   );
 }

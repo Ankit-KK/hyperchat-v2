@@ -1,5 +1,5 @@
 import { accentColor, formatAmount, imageSrc, type Creator, type Goal, type Pricing } from "./creator";
-import { kindsFor, minimumFor, type Kind } from "./kinds";
+import { KIND_LABELS, kindsFor, minimumFor } from "./kinds";
 import { CreatorScene } from "./creator-scene";
 
 type Props = { creator: Creator; pricing: Pricing | null; goal: Goal | null };
@@ -33,14 +33,21 @@ export function CreatorView({ creator, pricing, goal }: Props) {
           </span>
         )}
       </div>
-      <h1 className="min-w-0 break-words font-display text-[clamp(1.625rem,4.2vw,3.75rem)] leading-none">
-        {creator.name}
-      </h1>
+      <div className="min-w-0">
+        {/* Phones: the identity row is also the form's heading ("Send to {name}", one row instead of two). */}
+        <p className="hidden text-sm text-muted-foreground phone:block">Send to</p>
+        <h1 className="break-words font-display text-[clamp(1.625rem,4.2vw,3.75rem)] leading-none">
+          {creator.name}
+        </h1>
+      </div>
     </div>
   );
-  // Secondary: the goal and the full price list (the form already shows the selected kind's minimum).
+  // Secondary: the goal and the full price list (the form already shows the selected kind's minimum). Roomy screens:
+  // one compact strip under the preview; without a goal the prices take the full width.
   const more = (
-    <div className="grid items-start gap-4 lg:grid-cols-2">
+    <div
+      className={`grid items-start gap-4 ${goal && pricing ? "roomy:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]" : ""}`}
+    >
       {goal && <GoalCard goal={goal} accent={accent} />}
       {pricing && <PricingCard pricing={pricing} creator={creator} />}
     </div>
@@ -64,8 +71,8 @@ function GoalCard({ goal, accent }: { goal: Goal; accent: string }) {
   const target = goal.target_amount_inr;
   const percent = target ? Math.min(100, Math.round((progress / target) * 100)) : null;
   return (
-    <section aria-labelledby="goal-heading" className="rounded-[10px] border border-border/70 p-5">
-      <h2 id="goal-heading" className="text-xl">
+    <section aria-labelledby="goal-heading" className="rounded-[10px] border border-border/70 p-4">
+      <h2 id="goal-heading" className="text-lg">
         {goal.name || "Stream goal"}
       </h2>
       <p className="mt-2 text-sm text-muted-foreground">
@@ -88,44 +95,38 @@ function GoalCard({ goal, accent }: { goal: Goal; accent: string }) {
   );
 }
 
-const CARD_LABELS: Record<Kind, string> = {
-  text: "Text message",
-  voice: "Voice message",
-  media: "Image or GIF",
-  hypersound: "HyperSound",
-  ai_sfx: "AI sound effect",
-  ai_music: "AI music",
-};
-
 function PricingCard({ pricing, creator }: { pricing: Pricing; creator: Creator }) {
   // The kinds the form offers, from the same switches (kindsFor), so the card never lists what cannot be sent.
   const rows: [string, number][] = kindsFor(creator).flatMap((kind): [string, number][] => [
-    [CARD_LABELS[kind], minimumFor(pricing, kind)],
+    [KIND_LABELS[kind], minimumFor(pricing, kind)],
     ...(kind === "text" && pricing.tts_enabled && creator.tts_enabled
       ? [["Text-to-speech", pricing.min_tts] as [string, number]]
       : []),
   ]);
   return (
     <section aria-labelledby="pricing-heading" className="rounded-[10px] border border-border/70 p-4">
-      {/* Collapsed: the form already shows the chosen kind's minimum; the full list is one tap away. */}
-      <details className="group">
+      {/* Phones: collapsed behind a disclosure (the form shows the chosen kind's minimum); the list follows the
+          <details> and is hidden while it is closed. Roomy screens: a plain heading and the list open, in columns.
+          One list, and only one of the two headings is displayed at a time. */}
+      <h2 id="pricing-heading" className="mb-2 text-lg phone:hidden">
+        Interactions start at
+      </h2>
+      <details className="group roomy:hidden">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 [&::-webkit-details-marker]:hidden">
-          <h2 id="pricing-heading" className="text-lg">
-            Interactions start at
-          </h2>
+          <h2 className="text-lg">Interactions start at</h2>
           <span aria-hidden="true" className="text-muted-foreground group-open:rotate-45">
             +
           </span>
         </summary>
-        <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-sm">
-          {rows.map(([label, amount]) => (
-            <div key={label} className="contents">
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd className="text-right">{formatAmount(amount, pricing.currency)}</dd>
-            </div>
-          ))}
-        </dl>
       </details>
+      <dl className="grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-x-4 gap-y-1 text-sm phone:mt-2 phone:[details:not([open])+&]:hidden">
+        {rows.map(([label, amount]) => (
+          <div key={label} className="flex justify-between gap-2 border-b border-border/40 py-1">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="tabular-nums">{formatAmount(amount, pricing.currency)}</dd>
+          </div>
+        ))}
+      </dl>
     </section>
   );
 }

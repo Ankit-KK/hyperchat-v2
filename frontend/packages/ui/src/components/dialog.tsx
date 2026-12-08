@@ -1,5 +1,5 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import type { ComponentProps } from "react";
+import { useRef, type ComponentProps } from "react";
 import { cn } from "../cn";
 
 /*
@@ -14,14 +14,21 @@ export const DialogClose = DialogPrimitive.Close;
  * `layout="sheet"` (the website's donation prototype, components/Overlay.tsx at 57a072f119): a sheet rising from the
  * bottom on phones, a centred window from `sm` up. Both layouts have a maximum height and scroll inside, so a long form
  * is never cut off. Closing keeps the caller's state (a draft stays as it was).
+ *
+ * Focus on close: a dialog opened without a DialogTrigger (a controlled one) has nothing for Radix to return focus to,
+ * so the element focused when it opened gets it back. A caller's own onCloseAutoFocus runs first and wins if it calls
+ * preventDefault (the review sheet returns to Send).
  */
 export function DialogContent({
   className,
   children,
   closeLabel = "Close",
   layout = "center",
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: ComponentProps<typeof DialogPrimitive.Content> & { closeLabel?: string; layout?: "center" | "sheet" }) {
+  const opener = useRef<HTMLElement | null>(null);
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay" />
@@ -37,6 +44,17 @@ export function DialogContent({
           className,
         )}
         {...props}
+        onOpenAutoFocus={(event) => {
+          const active = document.activeElement;
+          opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+          onOpenAutoFocus?.(event);
+        }}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event);
+          if (event.defaultPrevented || !opener.current?.isConnected) return;
+          event.preventDefault();
+          opener.current.focus();
+        }}
       >
         {children}
         <DialogPrimitive.Close

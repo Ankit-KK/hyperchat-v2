@@ -9,12 +9,16 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
+  IconButton,
   ImageIcon,
+  Input,
   Label,
   Mic,
   Music,
+  Play,
   Segmented,
   Sparkles,
+  Square,
   Type,
 } from "@hyperchat/ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -29,8 +33,9 @@ import {
   type PaymentOptions,
 } from "./donor-api";
 import type { Creator, Pricing } from "./creator";
-import type { Draft } from "./stream-preview";
-import { KIND_LABELS, kindsFor, minimumFor, SoundPicker, type Kind } from "./attachments";
+import { StreamPreview, type Draft } from "./stream-preview";
+import { KIND_LABELS, kindsFor, minimumFor, SoundPicker, useSoundPreview, type Kind } from "./attachments";
+import { usePhone } from "./phone";
 import {
   ImagePicker,
   mediaLimitBytes,
@@ -40,6 +45,7 @@ import {
   VoiceRecorder,
   clock,
   useObjectUrl,
+  usePlayback,
 } from "./uploads";
 import "./razorpay-checkout.css";
 
@@ -50,16 +56,6 @@ const KIND_ICONS: Record<Kind, React.ReactNode> = {
   hypersound: <AudioLines size={16} />,
   ai_sfx: <Sparkles size={16} />,
   ai_music: <Music size={16} />,
-};
-
-/** Phone tab labels (the full KIND_LABELS stay the accessible names). */
-const KIND_SHORT: Record<Kind, string> = {
-  text: "Text",
-  voice: "Voice",
-  media: "Picture",
-  hypersound: "Sound",
-  ai_sfx: "AI sound",
-  ai_music: "AI music",
 };
 
 /** The review's label for each kind's content. */
@@ -90,15 +86,20 @@ type Props = {
   creator: Creator;
   pricing: Pricing | null;
   accent: string;
-  /** Told the viewer's draft as it changes (the on-stream preview reads it); never sent anywhere. */
-  onDraft?: (draft: Draft) => void;
+  /** The creator's background picture, for the preview in the phone review sheet. */
+  background?: string | null;
+  /**
+   * Told the viewer's draft as it changes (the on-stream preview reads it); never sent anywhere. Null while a donation
+   * is checked or a Stripe return is shown: nothing built from an empty draft may sit beside a payment's status.
+   */
+  onDraft?: (draft: Draft | null) => void;
 };
 
 /**
  * The donation flow of a creator page (Phase 2 spine: text donations). Success is shown only when the API's status
  * says `confirmed`; one POST /donations per donation, later tries go through /attempts with the same token.
  */
-export function DonatePanel({ creator, pricing, accent, onDraft }: Props) {
+export function DonatePanel({ creator, pricing, accent, background = null, onDraft }: Props) {
   const [options, setOptions] = useState<PaymentOptions | null>(null);
   const [picked, setDonation] = useState<Donation | null>(null);
   // The Stripe return: /{slug}?order_id=…&payment=stripe|cancelled. Read on the client only (the server sees "").
@@ -109,6 +110,10 @@ export function DonatePanel({ creator, pricing, accent, onDraft }: Props) {
   );
   const { returned, resumed } = useMemo(() => stripeReturn(search), [search]);
   const donation = picked ?? resumed;
+  const showsStatus = !!donation || returned === "unknown";
+  useEffect(() => {
+    if (showsStatus) onDraft?.(null);
+  }, [showsStatus, onDraft]);
 
   useEffect(() => {
     // Asked from the browser: the API routes by this visitor's own country (P-1).
@@ -142,6 +147,7 @@ export function DonatePanel({ creator, pricing, accent, onDraft }: Props) {
       creator={creator}
       pricing={pricing}
       options={options}
+      background={background}
       onStarted={setDonation}
       onDraft={onDraft}
     />
@@ -149,21 +155,6 @@ export function DonatePanel({ creator, pricing, accent, onDraft }: Props) {
 }
 
 const noSubscribe = () => () => {};
-
-/** Below md (768 px): the pickers open in bottom sheets. False on the server and where matchMedia is missing. */
-const PHONE = "(max-width: 767px)";
-function usePhone(): boolean {
-  return useSyncExternalStore(
-    (changed) => {
-      if (typeof window.matchMedia !== "function") return () => {};
-      const query = window.matchMedia(PHONE);
-      query.addEventListener("change", changed);
-      return () => query.removeEventListener("change", changed);
-    },
-    () => typeof window.matchMedia === "function" && window.matchMedia(PHONE).matches,
-    () => false,
-  );
-}
 
 /** The token is this tab's, for that order only: without it the page cannot ask for the status. */
 function stripeReturn(search: string): {
@@ -183,12 +174,14 @@ function DonateForm({
   creator,
   pricing,
   options,
+  background,
   onStarted,
   onDraft,
 }: Omit<Props, "accent"> & { options: PaymentOptions | null; onStarted: (d: Donation) => void }) {
-  const ids = { currency: useId(), message: useId(), prompt: useId() };
-  // The name and message are read for the preview as they are typed (the form itself stays uncontrolled).
-  const [typed, setTyped] = useState({ name: "", message: "" });
+  const ids = { currency: useId(), message: useId(), prompt: useId(), amount: useId(), minimum: useId() };
+  // The name is read for the preview as it is typed. The message and the AI prompt are held here (controlled), so a
+  // tab change never empties a field the preview still shows, and nothing typed is lost.
+  const [typed, setTyped] = useState({ name: "", message: "", prompt: "" });
   const kinds = kindsFor(creator);
   const [kind, setKind] = useState<Kind>("text");
   const [sound, setSound] = useState("");
@@ -230,6 +223,12 @@ function DonateForm({
     if (kind === "voice" && !recording)
       return setOutcome({ tone: "error", text: "Record a voice message first." });
     if (kind === "media" && !picture) return setOutcome({ tone: "error", text: "Choose a picture first." });
+    // A message typed for a higher amount: the browser does not flag a value it did not see typed (maxLength).
+    if (kind === "text" && typed.message.length > limit)
+      return setOutcome({
+        tone: "error",
+        text: `Shorten the message to ${limit} characters for this amount.`,
+      });
     const data = new FormData(form);
     const detail =
       kind === "text"
@@ -277,6 +276,15 @@ function DonateForm({
   const stripeMinimum = chosen === "stripe" ? options?.stripe_minimums[currency] : undefined;
   const phone = usePhone();
   const [sheet, setSheet] = useState(false);
+  // A sheet belongs to the phone layout: when the layout changes (rotation), it closes and never reopens by itself.
+  const [sheetLayout, setSheetLayout] = useState(phone);
+  if (sheetLayout !== phone) {
+    setSheetLayout(phone);
+    setSheet(false);
+  }
+  const opener = useRef<HTMLButtonElement>(null); // the sheet has no trigger: focus returns here (Safari too)
+  const sounds = useSoundPreview(creator.slug);
+  const listen = usePlayback(useObjectUrl(kind === "voice" ? recording : null));
   const picker =
     kind === "voice" && voiceMax !== null
       ? {
@@ -286,6 +294,15 @@ function DonateForm({
             ? `Voice message ready, ${clock(recordedSeconds)}`
             : "No voice message recorded yet.",
           open: recording ? "Change" : "Record",
+          // The summary row's play: the recording itself, local.
+          play: recording
+            ? {
+                label: listen.on ? "Stop your voice message" : "Play your voice message",
+                on: listen.on,
+                run: listen.toggle,
+              }
+            : null,
+          thumb: null,
           body: (
             <VoiceRecorder
               maxSeconds={voiceMax}
@@ -295,6 +312,12 @@ function DonateForm({
                 setRecording(blob);
                 setRecordedSeconds(seconds ?? 0);
               }}
+              onInterrupted={() =>
+                setOutcome({
+                  tone: "info",
+                  text: "The recording stopped before it was finished, so it was not kept. Please record it again.",
+                })
+              }
             />
           ),
         }
@@ -304,6 +327,8 @@ function DonateForm({
             hint: "It shows on stream with your name.",
             summary: picture ? `Picture: ${picture.name}` : "No picture chosen yet.",
             open: picture ? "Change" : "Choose",
+            play: null,
+            thumb: pictureUrl, // the summary row's preview
             body: <ImagePicker limitBytes={mediaLimitBytes(creator)} value={picture} onChange={setPicture} />,
           }
         : kind === "hypersound"
@@ -312,10 +337,20 @@ function DonateForm({
               hint: "It plays on stream with your name.",
               summary: sound ? `Sound: ${soundName}` : "No sound chosen yet.",
               open: sound ? "Change" : "Choose",
+              play: sound
+                ? {
+                    label: `${sounds.playing === sound ? "Stop" : "Play"} ${soundName}`,
+                    on: sounds.playing === sound,
+                    run: () => sounds.toggle(sound),
+                  }
+                : null,
+              thumb: null,
               body: (
                 <SoundPicker
                   creator={creator}
                   value={sound}
+                  preview={sounds}
+                  inSheet={phone}
                   onChange={(url, name) => {
                     setSound(url);
                     setSoundName(name);
@@ -326,18 +361,23 @@ function DonateForm({
           : null;
   // Read aloud at this amount: the creator's TTS minimum from the pricing call (the preview's alert line).
   const spoken = !!prices && prices.tts_enabled && !!creator.tts_enabled && Number(amount) >= prices.min_tts;
-  useEffect(() => {
-    onDraft?.({
+  const draft = useMemo<Draft>(
+    () => ({
       name: typed.name.trim(),
-      // Before an amount is typed the preview shows the smallest one this kind allows (never "sent ₹0").
+      // Before an amount is typed the preview shows the smallest one this kind allows, as an example (never "sent ₹0").
       amount: Number(amount) || (prices ? minimumFor(prices, kind) : 0),
+      example: !Number(amount),
       currency,
       kind,
       message: typed.message.trim(),
       picture: pictureUrl,
       spoken,
-    });
-  }, [onDraft, typed, amount, currency, kind, pictureUrl, spoken, prices]);
+    }),
+    [typed.name, typed.message, amount, currency, kind, pictureUrl, spoken, prices],
+  );
+  useEffect(() => {
+    onDraft?.(draft);
+  }, [onDraft, draft]);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -418,10 +458,9 @@ function DonateForm({
       onSubmit={onSubmit}
       onChange={(e) => {
         const t: EventTarget = e.target;
-        if (!(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement)) return;
-        if (t.name === "name" || t.name === "message") setTyped((d) => ({ ...d, [t.name]: t.value }));
+        if (t instanceof HTMLInputElement && t.name === "name") setTyped((d) => ({ ...d, name: t.value }));
       }}
-      className="mt-4 space-y-3 md:space-y-4"
+      className="mt-4 space-y-3 phone:mt-0 roomy:space-y-4"
     >
       <Field
         label="Your name"
@@ -433,44 +472,39 @@ function DonateForm({
       />
       {kinds.length > 1 && (
         // The website's segmented tabs (package 1a), real radio buttons underneath: keyboard and screen readers as before.
+        // The owner's short names (the visible label is the accessible name), never cut off: see .hc-kinds in
+        // globals.css (a 3x2 grid on phones, one line where the width allows it).
         <Segmented
           legend="What to send"
-          className="grid grid-cols-3"
+          className="hc-kinds grid grid-cols-3"
           name="kind"
           value={kind}
-          onChange={setKind}
-          options={kinds.map((k) => ({
-            value: k,
-            label: KIND_LABELS[k],
-            short: KIND_SHORT[k],
-            icon: KIND_ICONS[k],
-          }))}
+          onChange={(next) => {
+            sounds.stop(); // leaving HyperSound: a preview still loading or playing stops
+            setKind(next);
+          }}
+          options={kinds.map((k) => ({ value: k, label: KIND_LABELS[k], icon: KIND_ICONS[k] }))}
         />
-      )}
-      {prices && (
-        <p className="text-sm text-muted-foreground">
-          Minimum {formatMoney(minimumFor(prices, kind), prices.currency)}
-          {kind === "text" && prices.tts_enabled && creator.tts_enabled
-            ? `; messages from ${formatMoney(prices.min_tts, prices.currency)} are read aloud on stream`
-            : ""}
-          {kind === "ai_sfx" ? `; the sound plays for up to ${prices.ai_sfx_seconds} seconds` : ""}
-          {kind === "ai_music" ? `; the music plays for up to ${prices.ai_music_seconds} seconds` : ""}.
-        </p>
       )}
       {kind === "text" && (
         <div className="space-y-1">
-          <Label htmlFor={ids.message}>Message (optional)</Label>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <Label htmlFor={ids.message}>Message (optional)</Label>
+            <span id={`${ids.message}-hint`} className="text-xs text-muted-foreground">
+              Up to {limit} characters
+            </span>
+          </div>
+          {/* Two lines to start, growing with the text (field-sizing; older browsers keep two lines and scroll). */}
           <textarea
             id={ids.message}
             name="message"
             rows={2}
             maxLength={limit}
+            value={typed.message}
+            onChange={(e) => setTyped((d) => ({ ...d, message: e.target.value }))}
             aria-describedby={`${ids.message}-hint`}
-            className="w-full rounded-md border border-border bg-background px-3 py-2 md:min-h-20"
+            className="block max-h-40 w-full rounded-md border border-border bg-background px-3 py-2 [field-sizing:content] roomy:min-h-16"
           />
-          <p id={`${ids.message}-hint`} className="text-xs text-muted-foreground">
-            Up to {limit} characters for this amount.
-          </p>
         </div>
       )}
       {kind === "voice" && voiceMax === null && (
@@ -481,14 +515,37 @@ function DonateForm({
           // Phones: the picker opens in a bottom sheet; the form keeps a one-line summary of the choice. The choice
           // lives in this form, so closing the sheet never loses it; closing the recorder while recording stops it.
           <>
-            <div className="flex items-center justify-between gap-3 rounded-[10px] border border-border/70 p-3">
-              <p className="min-w-0 text-sm break-words">{picker.summary}</p>
-              <Button type="button" variant="secondary" size="sm" onClick={() => setSheet(true)}>
+            {/* One line: the choice, play or preview, and change. */}
+            <div className="flex items-center gap-2 rounded-[10px] border border-border/70 py-1.5 pl-3 pr-1.5">
+              {picker.thumb && (
+                // eslint-disable-next-line @next/next/no-img-element -- a local object URL: next/image cannot load it
+                <img src={picker.thumb} alt="" className="size-10 shrink-0 rounded object-cover" />
+              )}
+              <p className="min-w-0 flex-1 truncate text-sm">{picker.summary}</p>
+              {picker.play && (
+                <IconButton label={picker.play.label} onClick={picker.play.run}>
+                  {picker.play.on ? <Square size={16} /> : <Play size={16} />}
+                </IconButton>
+              )}
+              <Button
+                ref={opener}
+                type="button"
+                variant="secondary"
+                className="min-h-11"
+                onClick={() => setSheet(true)}
+              >
                 {picker.open}
               </Button>
             </div>
             <Dialog open={sheet} onOpenChange={setSheet}>
-              <DialogContent layout="sheet" closeLabel="Close">
+              <DialogContent
+                layout="sheet"
+                closeLabel="Close"
+                onCloseAutoFocus={(e) => {
+                  e.preventDefault();
+                  opener.current?.focus();
+                }}
+              >
                 <DialogTitle>{picker.title}</DialogTitle>
                 <DialogDescription>{picker.hint}</DialogDescription>
                 <div className="mt-4">{picker.body}</div>
@@ -510,69 +567,106 @@ function DonateForm({
             rows={2}
             required
             maxLength={AI_PROMPT_MAX}
+            value={typed.prompt}
+            onChange={(e) => setTyped((d) => ({ ...d, prompt: e.target.value }))}
             aria-describedby={`${ids.prompt}-hint`}
-            className="w-full rounded-md border border-border bg-background px-3 py-2"
+            className="block max-h-40 w-full rounded-md border border-border bg-background px-3 py-2 [field-sizing:content]"
           />
           <p id={`${ids.prompt}-hint`} className="text-xs text-muted-foreground">
             Up to {AI_PROMPT_MAX} characters. It is made after the payment and plays on stream when ready.
           </p>
         </div>
       )}
-      <div className="grid grid-cols-[1fr_auto] items-start gap-3">
-        <Field
-          label="Amount"
-          name="amount"
-          required
-          inputMode="decimal"
-          pattern="[0-9]+(\.[0-9]{1,2})?"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          onKeyDown={enterReviews}
-        />
-        <div className="space-y-1">
-          <Label htmlFor={ids.currency}>Currency</Label>
-          <select
-            id={ids.currency}
-            value={currency}
-            onChange={(e) => setCurrency(e.target.value)}
-            className="block h-10 w-full rounded-md border border-border bg-background px-3"
-          >
-            {CURRENCIES.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
-        </div>
-      </div>
-      {presets.length > 0 && (
-        <div role="group" aria-label="Suggested amounts" className="flex flex-wrap gap-2">
-          {presets.map((p) => (
-            <button
-              key={p}
-              type="button"
-              aria-pressed={amount === p}
-              onClick={() => setAmount(p)}
-              className="min-h-11 rounded-[7px] border border-border/70 px-4 text-sm tabular-nums hover:border-primary aria-pressed:border-primary aria-pressed:bg-muted"
+      {/* Amount, currency, the kind's minimum and the suggested amounts together. */}
+      <div className="space-y-2">
+        <div className="grid grid-cols-[1fr_auto] items-end gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <Label htmlFor={ids.amount}>Amount</Label>
+              {prices && (
+                <span id={ids.minimum} className="text-xs text-muted-foreground">
+                  Minimum {formatMoney(minimumFor(prices, kind), prices.currency)}
+                </span>
+              )}
+            </div>
+            <Input
+              id={ids.amount}
+              name="amount"
+              required
+              inputMode="decimal"
+              pattern="[0-9]+(\.[0-9]{1,2})?"
+              value={amount}
+              aria-describedby={prices ? ids.minimum : undefined}
+              onChange={(e) => setAmount(e.target.value)}
+              onKeyDown={enterReviews}
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor={ids.currency}>Currency</Label>
+            <select
+              id={ids.currency}
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+              className="block h-10 w-full rounded-md border border-border bg-background px-3"
             >
-              {formatMoney(Number(p), currency)}
-            </button>
-          ))}
+              {CURRENCIES.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          </div>
         </div>
-      )}
+        {presets.length > 0 && (
+          <div role="group" aria-label="Suggested amounts" className="grid grid-cols-3 gap-2">
+            {presets.map((p) => (
+              <button
+                key={p}
+                type="button"
+                aria-pressed={amount === p}
+                onClick={() => setAmount(p)}
+                className="min-h-11 rounded-[7px] border border-border/70 px-2 text-sm tabular-nums hover:border-primary aria-pressed:border-primary aria-pressed:bg-muted"
+              >
+                {formatMoney(Number(p), currency)}
+              </button>
+            ))}
+          </div>
+        )}
+        {prices &&
+          ((kind === "text" && prices.tts_enabled && creator.tts_enabled) ||
+            kind === "ai_sfx" ||
+            kind === "ai_music") && (
+            <p className="text-xs text-muted-foreground">
+              {kind === "text"
+                ? `Messages from ${formatMoney(prices.min_tts, prices.currency)} are read aloud on stream.`
+                : `The ${kind === "ai_sfx" ? "sound" : "music"} plays for up to ${kind === "ai_sfx" ? prices.ai_sfx_seconds : prices.ai_music_seconds} seconds.`}
+            </p>
+          )}
+      </div>
       {both && (
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">Pay with</legend>
-          {(["razorpay", "stripe"] as const).map((g) => (
-            <label key={g} className="flex items-center gap-2 text-sm">
-              <input
-                type="radio"
-                name="gateway"
-                value={g}
-                checked={gateway === g}
-                onChange={() => setGateway(g)}
-              />
-              {g === "razorpay" ? "Razorpay (UPI, cards, netbanking)" : "Stripe (international cards)"}
-            </label>
-          ))}
+        // Two options side by side, each a 44 px target.
+        <fieldset>
+          <legend className="mb-1 text-sm font-medium">Pay with</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {(["razorpay", "stripe"] as const).map((g) => (
+              <label
+                key={g}
+                className="flex min-h-11 cursor-pointer items-center gap-2 rounded-[7px] border border-border/70 px-2 text-sm leading-tight has-checked:border-primary has-checked:bg-muted"
+              >
+                <input
+                  type="radio"
+                  name="gateway"
+                  value={g}
+                  checked={gateway === g}
+                  onChange={() => setGateway(g)}
+                />
+                <span>
+                  {g === "razorpay" ? "Razorpay" : "Stripe"}
+                  <span className="block text-xs text-muted-foreground">
+                    {g === "razorpay" ? "UPI, cards, netbanking" : "International cards"}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
         </fieldset>
       )}
       {stripeMinimum && (
@@ -614,6 +708,12 @@ function DonateForm({
           <DialogDescription>
             Nothing is sent or paid until you choose Pay. Going back keeps your draft.
           </DialogDescription>
+          {/* Phones have no preview on the page: it is shown here, from the same draft. */}
+          {phone && review && (
+            <div className="mt-4">
+              <StreamPreview draft={draft} brandColor={creator.brand_color} background={background ?? null} />
+            </div>
+          )}
           {review && (
             <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
               <dt className="text-muted-foreground">For</dt>

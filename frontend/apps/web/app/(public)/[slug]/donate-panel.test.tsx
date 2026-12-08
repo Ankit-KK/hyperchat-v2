@@ -43,6 +43,7 @@ vi.mock("./checkout-support", async (actual) => ({
 }));
 
 const { DonatePanel, POLL_MS } = await import("./donate-panel");
+const { CreatorScene } = await import("./creator-scene");
 const { tokenStore, messageLimit } = await import("./checkout-support");
 
 const ok = (data: unknown, status = 200): Result => ({ ok: true, status, data });
@@ -106,6 +107,23 @@ async function fill(amount = "100", message = "hi") {
   fireEvent.change(screen.getByLabelText("Message (optional)"), { target: { value: message } });
 }
 const send = () => fireEvent.submit(document.querySelector("form")!);
+
+/** A matchMedia stub whose phone answer can be flipped, as rotating a phone would. */
+function screenSize(phone: boolean) {
+  const listeners = new Set<() => void>();
+  vi.stubGlobal("matchMedia", () => ({
+    get matches() {
+      return phone;
+    },
+    addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+    removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+  }));
+  return (next: boolean) =>
+    act(() => {
+      phone = next;
+      listeners.forEach((fn) => fn());
+    });
+}
 
 describe("the form", () => {
   it("asks payment options from the browser and hides the picker when only Razorpay is offered", async () => {
@@ -255,7 +273,7 @@ describe("the Creator Edition form (package 1b)", () => {
     await fill("120");
     const group = screen.getByRole("group", { name: "What to send" });
     expect(group.querySelectorAll('input[type="radio"][name="kind"]').length).toBeGreaterThan(1);
-    expect(screen.getByRole("radio", { name: "Message" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Text" })).toBeTruthy();
     expect(group.querySelectorAll('[aria-hidden="true"] svg').length).toBeGreaterThan(0);
     const send = screen.getByRole("button", { name: "Send" });
     expect(send.textContent).toContain("₹120");
@@ -547,6 +565,71 @@ describe("sounds", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByRole("dialog", { name: "Review your interaction" })).toBeTruthy();
   });
+  it("on a phone, returns focus to the sheet's opener after Done, Escape and the close button", async () => {
+    screenSize(true);
+    answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    for (const close of ["Done", "Escape", "Close"]) {
+      const opener = screen.getByRole("button", { name: /^(Choose|Change)$/ });
+      opener.focus();
+      fireEvent.click(opener);
+      const sheet = await screen.findByRole("dialog", { name: "Choose a sound" });
+      if (close === "Escape") fireEvent.keyDown(sheet, { key: "Escape" });
+      else fireEvent.click(within(sheet).getByRole("button", { name: close }));
+      await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await vi.waitFor(() => expect(document.activeElement).toBe(opener), { timeout: 500 });
+    }
+  });
+
+  it("on a phone, names the sheet once (title, not legend), and the summary row plays the chosen sound", async () => {
+    screenSize(true);
+    answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+    answers.preview = () => ok({ url: "https://signed.example/boom", expires_in: 60 });
+    const played: string[] = [];
+    vi.stubGlobal(
+      "Audio",
+      class {
+        src = "";
+        play() {
+          played.push(this.src);
+          return Promise.resolve();
+        }
+        pause() {}
+      },
+    );
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+    const sheet = await screen.findByRole("dialog", { name: "Choose a sound" });
+    expect(within(sheet).getByText("Choose a sound", { selector: "legend" }).className).toBe("sr-only");
+    fireEvent.click(await within(sheet).findByRole("radio", { name: "boom" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Play boom" }));
+    });
+    expect(played).toEqual(["https://signed.example/boom"]);
+    expect(screen.getByRole("button", { name: "Stop boom" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Change" })).toBeTruthy();
+  });
+
+  it("rotating with the sheet open closes it, keeps the choice, and never reopens it by itself", async () => {
+    const rotate = screenSize(true);
+    answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("airhorn")] });
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+    const sheet = await screen.findByRole("dialog", { name: "Choose a sound" });
+    fireEvent.click(await within(sheet).findByRole("radio", { name: "airhorn" }));
+    await rotate(false); // landscape tablet layout: the list is inline
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((screen.getByRole("radio", { name: "airhorn" }) as HTMLInputElement).checked).toBe(true);
+    await rotate(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("Sound: airhorn")).toBeTruthy();
+  });
+
   it("searches the loaded sounds by name, and names the chosen sound in the review", async () => {
     answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("airhorn"), lib("applause")] });
     await open();
@@ -568,11 +651,11 @@ describe("sounds", () => {
 
   it("offers only the kinds the creator takes; text and voice always", async () => {
     await open();
-    for (const label of ["Message", "Voice message", "HyperSound", "AI sound effect"]) {
+    for (const label of ["Text", "Voice", "HyperSound", "AI Sound"]) {
       expect(screen.getByRole("radio", { name: label })).toBeTruthy();
     }
-    expect(screen.queryByRole("radio", { name: "AI music" })).toBeNull();
-    expect(screen.queryByRole("radio", { name: "Picture" })).toBeNull(); // media uploads are off
+    expect(screen.queryByRole("radio", { name: "AI Music" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Media" })).toBeNull(); // media uploads are off
     cleanup();
     await open(creator);
     expect(screen.getAllByRole("radio").map((r) => r.getAttribute("value"))).toEqual(["text", "voice"]);
@@ -706,7 +789,7 @@ describe("sounds", () => {
       await open();
       fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
       fireEvent.click(await screen.findByRole("button", { name: "Play boom" }));
-      fireEvent.click(screen.getByRole("radio", { name: "Message" })); // the picker unmounts
+      fireEvent.click(screen.getByRole("radio", { name: "Text" })); // the picker unmounts
       await act(async () => late.resolve(ok({ url: "https://signed.example/boom", expires_in: 60 })));
       expect(audios.some((a) => a.played)).toBe(false);
     });
@@ -771,7 +854,7 @@ describe("sounds", () => {
 
   it("sends an AI sound effect with its prompt and no message", async () => {
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "AI sound effect" }));
+    fireEvent.click(screen.getByRole("radio", { name: "AI Sound" }));
     const prompt = screen.getByLabelText("Describe the sound") as HTMLTextAreaElement;
     expect(prompt.maxLength).toBe(500);
     expect(screen.getByText(/up to 10 seconds/)).toBeTruthy();
@@ -849,7 +932,7 @@ describe("uploads", () => {
 
   it("takes a dropped picture like a chosen one, shows it in the review by name and thumbnail, and removes it", async () => {
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Media" }));
     const zone = screen.getByText(/Or drop it here/).closest("div")!;
     fireEvent.drop(zone, { dataTransfer: { files: [png()] } });
     expect(screen.getByAltText("Preview of what you will send")).toBeTruthy();
@@ -866,7 +949,7 @@ describe("uploads", () => {
 
   it("names the picture that is current after a drop replaces a chosen one, and clears a refused choice", async () => {
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Media" }));
     fireEvent.change(fileInput(), { target: { files: [png()] } });
     expect(screen.getByText("Chosen: a.png")).toBeTruthy();
     const zone = screen.getByText(/Or drop it here/).closest("div")!;
@@ -881,7 +964,7 @@ describe("uploads", () => {
   });
   it("refuses a dropped picture over the creator's limit, as a chosen one", async () => {
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Media" }));
     const zone = screen.getByText(/Or drop it here/).closest("div")!;
     const big = new File([new Uint8Array(11 * 1024 * 1024)], "big.png", { type: "image/png" });
     fireEvent.drop(zone, { dataTransfer: { files: [big] } });
@@ -891,7 +974,7 @@ describe("uploads", () => {
 
   it("deletes a recording, and gives its length in the review", async () => {
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
     });
@@ -914,7 +997,7 @@ describe("uploads", () => {
   it("uploads the picture with a fresh grant, then sends its URL and no message", async () => {
     answers.upload = () => ok({ media_url: MEDIA_URL, media_type: "image" }, 201);
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Media" }));
     expect(screen.getByText(/up to 1 MB/)).toBeTruthy();
     const file = png();
     fireEvent.change(fileInput(), { target: { files: [file] } });
@@ -937,7 +1020,7 @@ describe("uploads", () => {
 
   it("refuses a picture of the wrong type or over the creator's limit before any upload", async () => {
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Media" }));
     fireEvent.change(fileInput(), { target: { files: [png(1024 * 1024 + 1)] } });
     expect(screen.getByText("The picture is too large. The maximum is 1 MB.")).toBeTruthy();
     fireEvent.change(fileInput(), {
@@ -952,7 +1035,7 @@ describe("uploads", () => {
   it("shows the API's refusal of an upload and starts no payment", async () => {
     answers.upload = () => fail(415, "File content does not match its type");
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Media" }));
     fireEvent.change(fileInput(), { target: { files: [png()] } });
     send();
     expect(await screen.findByText(/File content does not match its type/)).toBeTruthy();
@@ -965,7 +1048,7 @@ describe("uploads", () => {
     answers.checkout = () => (++n === 1 ? fail(400, "Media requires minimum INR 100") : ok(rzpOrder, 201));
     answers.status = () => status("pending");
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Media" }));
     fireEvent.change(fileInput(), { target: { files: [png()] } });
     send();
     expect(await screen.findByText(/Media requires minimum/)).toBeTruthy();
@@ -978,7 +1061,7 @@ describe("uploads", () => {
   it("records WebM/Opus within the amount's limit, plays it back, then uploads it as audio/webm", async () => {
     answers.upload = () => ok({ voice_message_url: VOICE_URL }, 201);
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
     expect(screen.getByText("Up to 30 seconds for this amount.")).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
@@ -1001,7 +1084,7 @@ describe("uploads", () => {
 
   it("keeps the recording's length when the voice tab is left and opened again", async () => {
     await open(upCreator, "60");
-    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
@@ -1013,15 +1096,15 @@ describe("uploads", () => {
       fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
     });
     expect(screen.getByText(/Your recording: 0:03/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: "Message" }));
-    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Text" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
     expect(screen.getByText(/Your recording: 0:03/)).toBeTruthy();
   });
 
   it("on a phone, records in a sheet; closing the sheet while recording stops the microphone", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
     fireEvent.click(screen.getByRole("button", { name: "Record" }));
     const sheet = await screen.findByRole("dialog", { name: "Record a voice message" });
     await act(async () => {
@@ -1035,10 +1118,11 @@ describe("uploads", () => {
     expect(recorders[0]!.state).toBe("inactive");
     expect(trackStops).toHaveLength(1); // the microphone is released
     expect(screen.getByText("No voice message recorded yet.")).toBeTruthy(); // a cut-off recording is dropped
+    expect(screen.getByText(/recording stopped before it was finished/)).toBeTruthy(); // never silently
   });
   it("stops the recording by itself at the amount's limit", async () => {
     await open(upCreator, "60");
-    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
     expect(screen.getByText("Up to 15 seconds for this amount.")).toBeTruthy();
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     await act(async () => {
@@ -1068,7 +1152,7 @@ describe("uploads", () => {
       },
     });
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
     const record = screen.getByRole("button", { name: "Record a voice message" });
     fireEvent.click(record);
     fireEvent.click(record);
@@ -1092,7 +1176,7 @@ describe("uploads", () => {
       },
     );
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
     });
@@ -1105,7 +1189,7 @@ describe("uploads", () => {
   describe("a browser that cannot record WebM (Safari)", () => {
     const refused = async () => {
       await open();
-      fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+      fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
       });
@@ -1121,7 +1205,7 @@ describe("uploads", () => {
         },
       );
       await open();
-      fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+      fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
       told();
       expect(screen.queryByRole("button", { name: "Record a voice message" })).toBeNull();
     });
@@ -1165,14 +1249,129 @@ describe("uploads", () => {
 
   it("asks for a recording before any upload, and says so where recording is not possible", async () => {
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
     send();
     expect(await screen.findByText("Record a voice message first.")).toBeTruthy();
     expect(names()).not.toContain("uploadGrant");
     cleanup();
     vi.stubGlobal("MediaRecorder", undefined);
     await open();
-    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Voice" }));
     expect(screen.getByText(/cannot record voice messages/)).toBeTruthy();
+  });
+});
+
+describe("the draft and the on-stream preview", () => {
+  const scene = () =>
+    render(
+      <CreatorScene
+        creator={creator}
+        pricing={pricing}
+        accent="#000"
+        background={null}
+        identity={<h1>Tsukii</h1>}
+        more={null}
+      />,
+    );
+
+  it("keeps the message and the AI prompt when the tab changes, so the preview never shows what is not sent", async () => {
+    const aiCreator = { ...creator, ai_sfx_enabled: true } as Creator;
+    render(
+      <DonatePanel creator={aiCreator} pricing={{ ...pricing, min_ai_sfx: 50 } as Pricing} accent="#000" />,
+    );
+    await vi.waitFor(() =>
+      expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.change(screen.getByLabelText("Message (optional)"), { target: { value: "hello there" } });
+    fireEvent.click(screen.getByRole("radio", { name: "AI Sound" }));
+    fireEvent.change(screen.getByLabelText("Describe the sound"), { target: { value: "a tiny trumpet" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Text" }));
+    expect((screen.getByLabelText("Message (optional)") as HTMLTextAreaElement).value).toBe("hello there");
+    fireEvent.click(screen.getByRole("radio", { name: "AI Sound" }));
+    expect((screen.getByLabelText("Describe the sound") as HTMLTextAreaElement).value).toBe("a tiny trumpet");
+  });
+
+  it("refuses a message longer than a lowered amount allows, which the browser itself does not flag", async () => {
+    const tiered = {
+      ...pricing,
+      message_char_tiers: [
+        { min_amount: 40, max_chars: 10 },
+        { min_amount: 100, max_chars: 50 },
+      ],
+    } as Pricing;
+    render(<DonatePanel creator={creator} pricing={tiered} accent="#000" />);
+    await vi.waitFor(() =>
+      expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ravi" } });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "100" } });
+    fireEvent.change(screen.getByLabelText("Message (optional)"), {
+      target: { value: "a message of 26 characters" },
+    });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "40" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Shorten the message to 10 characters for this amount.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows the draft with the minimum as an example until an amount is entered", async () => {
+    scene();
+    await vi.waitFor(() =>
+      expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    expect(screen.getByText(/You sent ₹40/)).toBeTruthy();
+    expect(screen.getByText(/The amount is an example until you enter one/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "120" } });
+    expect(screen.getByText(/You sent ₹120/)).toBeTruthy();
+    expect(screen.queryByText(/an example/)).toBeNull();
+  });
+
+  it("after a Stripe return shows no alert built from the empty draft beside the payment's status", async () => {
+    tokenStore.put("hc_2_s", TOKEN);
+    vi.stubGlobal("location", {
+      search: "?order_id=hc_2_s&payment=stripe",
+      assign,
+      origin: "https://hyperchat.space",
+    });
+    answers.status = () => status("delayed", "The payment provider is taking longer than usual.");
+    scene();
+    expect(await screen.findByText(/taking longer than usual/)).toBeTruthy();
+    await vi.waitFor(() => expect(screen.queryByText(/sent ₹/)).toBeNull());
+    expect(screen.getByText("On stream: alerts from viewers appear over this scene.")).toBeTruthy();
+  });
+
+  it("drops the drafted alert once a payment has started and its status is shown", async () => {
+    answers.checkout = () => ok(rzpOrder, 201);
+    scene();
+    await vi.waitFor(() =>
+      expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ravi" } });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "100" } });
+    expect(screen.getByText(/Ravi sent ₹100/)).toBeTruthy();
+    send();
+    expect(await screen.findByText(/Checking your payment|Waiting for the payment/)).toBeTruthy();
+    await vi.waitFor(() => expect(screen.queryByText(/sent ₹/)).toBeNull());
+    expect(screen.getByText("On stream: alerts from viewers appear over this scene.")).toBeTruthy();
+  });
+
+  it("without a token on return (being processed) shows no alert either", async () => {
+    vi.stubGlobal("location", {
+      search: "?order_id=hc_9_x&payment=stripe",
+      assign,
+      origin: "https://hyperchat.space",
+    });
+    scene();
+    expect(await screen.findByText(/being processed/)).toBeTruthy();
+    await vi.waitFor(() => expect(screen.queryByText(/sent ₹/)).toBeNull());
+  });
+
+  it("on a phone, shows the on-stream preview in the review sheet, from the same draft", async () => {
+    screenSize(true);
+    await fill("120", "great stream");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const sheet = await screen.findByRole("dialog", { name: "Review your interaction" });
+    expect(within(sheet).getByText(/Ravi sent ₹120/)).toBeTruthy();
+    expect(within(sheet).getByText(/On stream: your draft/)).toBeTruthy();
   });
 });

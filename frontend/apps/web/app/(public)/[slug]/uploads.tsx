@@ -74,6 +74,28 @@ export function useObjectUrl(file: Blob | null): string | null {
   return url;
 }
 
+/** Plays a local recording on request (the phone summary row): toggle plays or stops; stops when it goes away. */
+export function usePlayback(url: string | null): { on: boolean; toggle: () => void } {
+  const [on, setOn] = useState(false);
+  const player = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => () => player.current?.pause(), []);
+  function toggle() {
+    if (!url) return;
+    if (on) {
+      player.current?.pause();
+      return setOn(false);
+    }
+    const audio = (player.current ??= new Audio());
+    audio.src = url;
+    audio.onended = () => setOn(false);
+    void audio.play().then(
+      () => setOn(true),
+      () => setOn(false),
+    );
+  }
+  return { on, toggle };
+}
+
 /**
  * Records one voice message as WebM/Opus (the only type the API takes), stopped at the amount's limit. The donor hears
  * it before paying; nothing leaves the browser until the form is sent.
@@ -83,6 +105,7 @@ export function VoiceRecorder({
   recordedSeconds,
   value,
   onChange,
+  onInterrupted,
 }: {
   maxSeconds: number;
   /** The kept recording's length, held by the form (so it survives this recorder unmounting). */
@@ -90,6 +113,8 @@ export function VoiceRecorder({
   value: Blob | null;
   /** The recording and its length in whole seconds (for the review), or null. */
   onChange: (recording: Blob | null, seconds?: number) => void;
+  /** Told when the recorder goes away mid-recording (a sheet closed, the screen rotated): that recording is not kept. */
+  onInterrupted?: () => void;
 }) {
   const [elapsed, setElapsed] = useState<number | null>(null); // null: not recording
   const [problem, setProblem] = useState<Outcome>(null);
@@ -98,6 +123,10 @@ export function VoiceRecorder({
   const busy = useRef(false);
   const live = useRef(true);
   const url = useObjectUrl(value);
+  const interrupted = useRef(onInterrupted);
+  useEffect(() => {
+    interrupted.current = onInterrupted;
+  });
 
   useEffect(() => {
     const alive = live;
@@ -105,7 +134,10 @@ export function VoiceRecorder({
     return () => {
       alive.current = false; // a recording still running when the picker goes away is dropped, never sent
       const r = recorder.current;
-      if (r && r.state !== "inactive") r.stop();
+      if (r && r.state !== "inactive") {
+        r.stop();
+        interrupted.current?.(); // never silently: the form says the recording stopped and was not kept
+      }
     };
   }, []);
 
