@@ -1,12 +1,9 @@
 "use client";
 
-import type { ApiResult } from "@hyperchat/api-client";
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import {
-  outcomeOf,
   partners,
-  readProblem,
   type Affiliation,
   type AffiliationDetail,
   type Agency,
@@ -18,9 +15,10 @@ import {
   type EndCause,
   type PartnerKey,
 } from "../lib/admin";
-import { Retry, when } from "./applications";
+import { when } from "./applications";
 import { SecretLink, useGuard } from "./approval";
 import { useRun } from "./kyc";
+import { Pager, useList } from "./paging";
 
 /**
  * Partners and agencies (phase 5g), against main's routes only: partner API keys, agency applications, agencies
@@ -73,37 +71,6 @@ export function Partners({ ctx }: { ctx: Ctx }) {
       {view === "partnerships" && <Partnerships ctx={ctx} guard={guard} cancel={cancel} />}
     </section>
   );
-}
-
-/** A list read with the shell's session rules and a retry; `reread` after a change. */
-/**
- * `offset`: the page this read asks for. A failed read keeps the rows already shown, and `shownOffset` stays the
- * offset of those rows, so the pager never labels them as the page that failed to load.
- */
-function useList<T>(ctx: Ctx, read: () => Promise<ApiResult<T>>, deps: unknown[], offset = 0) {
-  const [data, setData] = useState<T | null>(null);
-  const [shownOffset, setShownOffset] = useState(0);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [asked, setAsked] = useState(0);
-  useEffect(() => {
-    let live = true;
-    void read().then((r) => {
-      if (!live) return;
-      const o = outcomeOf(r);
-      if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
-      setFailed(readProblem(r));
-      if (r.ok) {
-        setData(r.data);
-        setShownOffset(offset);
-      }
-    });
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `read` is rebuilt each render; its inputs are `deps`
-  }, [ctx, asked, ...deps]);
-  const reread = () => setAsked((n) => n + 1);
-  return { data, shownOffset, reread, retry: failed && <Retry text={failed} onRetry={reread} /> };
 }
 
 function Notice({ note }: { note: ReturnType<typeof useRun>["note"] }) {
@@ -202,43 +169,6 @@ function Keys({ ctx, guard }: { ctx: Ctx; guard: Guard }) {
   );
 }
 
-const PAGE = 50; // lib/admin.ts page()
-
-// ── paging: 50 a page; a list with no total offers "Next" whenever a full page came back ──
-function Pager({
-  offset,
-  count,
-  total,
-  onPage,
-}: {
-  offset: number;
-  count: number;
-  total?: number;
-  onPage: (offset: number) => void;
-}) {
-  const more = total === undefined ? count === PAGE : offset + PAGE < total;
-  if (offset === 0 && !more) return null;
-  return (
-    <div className="flex items-center gap-2">
-      <Button
-        size="sm"
-        variant="secondary"
-        disabled={offset === 0}
-        onClick={() => onPage(Math.max(0, offset - PAGE))}
-      >
-        Previous
-      </Button>
-      <span className="text-muted-foreground">
-        {count ? `${offset + 1}-${offset + count}` : "none"}
-        {total === undefined ? "" : ` of ${total}`}
-      </span>
-      <Button size="sm" variant="secondary" disabled={!more} onClick={() => onPage(offset + PAGE)}>
-        Next
-      </Button>
-    </div>
-  );
-}
-
 // ── agency applications ──
 function Applications({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: () => void }) {
   const [status, setStatus] = useState("submitted");
@@ -247,7 +177,7 @@ function Applications({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: 
   const { data, shownOffset, reread, retry } = useList(
     ctx,
     () => partners.applications(status, offset),
-    [status, offset],
+    [status],
     offset,
   );
   const sid = useId();
@@ -441,12 +371,7 @@ const CLOSE_CAUSES: [CloseCause, string][] = [
 
 function Agencies({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: () => void }) {
   const [offset, setOffset] = useState(0);
-  const { data, shownOffset, reread, retry } = useList(
-    ctx,
-    () => partners.agencies(offset),
-    [offset],
-    offset,
-  );
+  const { data, shownOffset, reread, retry } = useList(ctx, () => partners.agencies(offset), [], offset);
   const [selected, setSelected] = useState<string | null>(null);
   const current = data?.agencies.find((a) => a.id === selected) ?? null;
   const pick = (id: string | null) => {
@@ -609,7 +534,7 @@ function Partnerships({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: 
   const { data, shownOffset, reread, retry } = useList(
     ctx,
     () => partners.affiliations(state, offset),
-    [state, offset],
+    [state],
     offset,
   );
   const sid = useId();
