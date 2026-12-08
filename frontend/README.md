@@ -322,6 +322,27 @@ The screen in front of the creator dashboard for the legal-acceptance API of PR 
   earnings are not affected. Each account records its own. The setup checklist shows the new `legal_accepted` row.
 - The Custom Soundboard's own terms are not part of this: still read only, with no accept button.
 
+### OBS overlay (phase 4)
+
+The overlay host serves three OBS Browser Sources: `/alerts`, `/goal` and `/leaderboard`, each opened as
+`https://overlay.<domain>/<view>#token=<OBS token>` (new tokens and URLs only; nothing legacy is redirected).
+
+- The token is read once from the URL fragment (never the query), removed from the address bar, kept in memory, and
+  sent only as `x-obs-token` on the token's own calls (`GET /obs/session`, `/obs/overlay-config`, `/obs/leaderboard`,
+  `POST /realtime/pusher/auth`). It is never logged or stored. Every overlay request is `credentials: "omit"`. The
+  public goal read (`GET /public/streamers/{slug}/goal`) carries no token.
+- Live updates use the token's own Pusher channels named by `/obs/session` (alerts, settings, leaderboard) and the
+  public `{slug}-goal` channel (`lib/pusher.ts`, shared with the dashboard). Each view reads its state again after
+  every (re)subscription and once a minute while not live; repeated `event_id`s and `truncated` payloads are dropped.
+  The overlay host's CSP gains `wss://*.pusher.com` only.
+- Alerts show what the API's audio player (`/obs/player`, decision D2, still its own Browser Source) is playing
+  (`audio-now-playing`) and payment celebrations (`vaani-celebration`), for 10 seconds or until the next one. Goal and
+  leaderboard follow the creator's settings live. One default style each: the numbered legacy styles are not rebuilt.
+  Donor pictures are not shown (the event's picture address is private and unsigned).
+- On stream a failure shows nothing; only a missing, malformed or refused link says "This OBS link does not work".
+- Before it works on DEV, the overlay origin must be in the API's overlay tier (`HYPERCHAT_OVERLAY_ORIGINS`; an owner
+  config step). The API's CORS already allows `x-obs-token` there, without credentials.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`
