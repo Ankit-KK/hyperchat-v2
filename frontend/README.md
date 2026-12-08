@@ -262,6 +262,20 @@ declares response models.
 
 ## Changing the look
 
+### The website's frame (shared shell)
+
+V2's pages carry the official website's frame so a visitor moves between hyperchat.space and V2 without noticing
+(owner decision 2026-12-08). `components/site-shell.tsx` holds the website's logo (its lettering, in its header colours
+for charcoal), main menu and footer links, taken from `hyperchat-frontend` (`Navigation.tsx`,
+`pushpin-tear-footer.tsx`, `hyperchat-intro.svg`); its animations, mascot and footer characters are not copied.
+
+- Public host: logo, menu and footer as plain paths (the proxy forwards them to the website), plus the API's contact
+  block. A test keeps every target on the forwarding list (`lib/marketing.ts`).
+- `auth.` and `dashboard.`: the logo only, linking to the public host's full address (`publicOriginFor`: the same name
+  without `auth.`/`dashboard.`, only if the host map calls it public). On an unmapped host the logo links nowhere.
+- Overlay: nothing (OBS browser sources show only the overlay).
+- When the website's menu or footer changes, update `site-shell.tsx` by hand; nothing syncs it.
+
 `packages/ui/src/tokens.css` holds the website's palette (ivory, charcoal, copper, stone, sand; owner decision R4)
 with each contrast ratio, which `tokens.test.ts` recomputes. Copper on charcoal is 4.21:1, so copper is for large
 text, buttons and the focus ring, not body text. The file also holds the type scale, spacing and radius variables. `packages/ui/src/preset.css` maps those variables onto
