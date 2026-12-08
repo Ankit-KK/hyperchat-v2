@@ -232,7 +232,8 @@ overlay, goal, accent colour) and the display name (`PUT .../name`, its own writ
   answered, never the rest, so an older value the current rules would refuse (a minimum below today's floor for new
   values) is never sent again and never blocks saving another field. No floor is copied here: the API decides, and its
   refusal is shown as it words it, with the edits kept.
-- An emptied amount stays as stored (the API takes no null there); only the voice ID can be cleared.
+- Emptying a stored value other than the voice ID is shown as a problem at once (the API cannot clear it); the form
+  is `noValidate`, so a browser rule never blocks a save over an untouched old value.
 - Not yet: editing the message-length and voice-length tiers.
 
 ## Sharing the apex with the marketing website
