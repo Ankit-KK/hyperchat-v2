@@ -32,7 +32,7 @@ def test_the_picture_of_an_alert_playing_now(obs):
     sid = make_streamer(slug)
     token = obs_token(sid)
     url = picture(slug)
-    did = queued(sid, media_url=url, media_type="image/png")
+    did = queued(sid, message=None, media_url=url, media_type="image/png")
     assert ask(obs, token, did).status_code == 404  # not played yet
     assert playing(obs, token) == did
     r = ask(obs, token, did)
@@ -49,7 +49,7 @@ def test_only_a_paid_approved_donation(obs, cols):
     slug = "authtest-pic-rules"
     sid = make_streamer(slug)
     token = obs_token(sid)
-    did = queued(sid, media_url=picture(slug), audio_played_at=datetime.now(UTC), **cols)
+    did = queued(sid, message=None, media_url=picture(slug), audio_played_at=datetime.now(UTC), **cols)
     assert ask(obs, token, did).json() == NOT_FOUND
 
 
@@ -57,8 +57,8 @@ def test_only_while_it_was_played_recently(obs):
     slug = "authtest-pic-recent"
     sid = make_streamer(slug)
     token = obs_token(sid)
-    old = queued(sid, media_url=picture(slug), audio_played_at=datetime.now(UTC) - timedelta(minutes=10))
-    fresh = queued(sid, media_url=picture(slug, 2), audio_played_at=datetime.now(UTC) - timedelta(minutes=1))
+    old = queued(sid, message=None, media_url=picture(slug), audio_played_at=datetime.now(UTC) - timedelta(minutes=10))
+    fresh = queued(sid, message=None, media_url=picture(slug, 2), audio_played_at=datetime.now(UTC) - timedelta(minutes=1))
     assert ask(obs, token, old).json() == NOT_FOUND
     assert ask(obs, token, fresh).status_code == 200
 
@@ -68,11 +68,11 @@ def test_never_another_creators_donation_or_picture(obs):
     sid_a, sid_b = make_streamer(a), make_streamer(b)
     token_a = obs_token(sid_a)
     now = datetime.now(UTC)
-    theirs = queued(sid_b, media_url=picture(b), audio_played_at=now)
+    theirs = queued(sid_b, message=None, media_url=picture(b), audio_played_at=now)
     assert ask(obs, token_a, theirs).json() == NOT_FOUND
     for foreign in (picture(b, 3), f"https://elsewhere.example/donation-media/{a}_1800000000004_{'b' * 32}.png",
                     f"{BASE}/donation-media/{a}_1800000000005_{'b' * 32}.png?x=1", f"{BASE}/tts-audio/x.mp3"):
-        did = queued(sid_a, media_url=foreign, audio_played_at=now)
+        did = queued(sid_a, message=None, media_url=foreign, audio_played_at=now)
         assert ask(obs, token_a, did).json() == NOT_FOUND, foreign
     without = queued(sid_a, audio_played_at=now)
     assert ask(obs, token_a, without).json() == NOT_FOUND
@@ -83,7 +83,7 @@ def test_a_revoked_token_gets_nothing(obs):
     slug = "authtest-pic-revoked"
     sid = make_streamer(slug)
     token = obs_token(sid)
-    did = queued(sid, media_url=picture(slug), audio_played_at=datetime.now(UTC))
+    did = queued(sid, message=None, media_url=picture(slug), audio_played_at=datetime.now(UTC))
     with db() as conn:
         conn.execute("UPDATE public.obs_tokens SET revoked_at = now() - interval '1 minute' WHERE token_hash = %s",
                      (sha256_hex(token),))
@@ -101,7 +101,7 @@ def test_unavailable_without_signing(obs):
     slug = "authtest-pic-503"
     sid = make_streamer(slug)
     token = obs_token(sid)
-    did = queued(sid, media_url=picture(slug), audio_played_at=datetime.now(UTC))
+    did = queued(sid, message=None, media_url=picture(slug), audio_played_at=datetime.now(UTC))
     obs.app_state.obs.store = None
     r = ask(obs, token, did)
     assert r.status_code == 503 and r.json()["code"] == "media_signing_unavailable"
@@ -112,7 +112,7 @@ def test_no_url_or_token_in_the_logs(obs):
     sid = make_streamer(slug)
     token = obs_token(sid)
     url = picture(slug)
-    did = queued(sid, media_url=url, audio_played_at=datetime.now(UTC))
+    did = queued(sid, message=None, media_url=url, audio_played_at=datetime.now(UTC))
     signed = ask(obs, token, did).json()["media_url"]
     text = "\n".join(obs.app_state.log_capture.records)
     for secret in (token, sha256_hex(token), url, signed, "donation-media"):
