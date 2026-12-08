@@ -1,0 +1,130 @@
+/*
+ * The 404 television's styles (phosphor-crt-404.tsx; MIT, Kedhareswer Naidu, see apps/web/THIRD-PARTY-NOTICES.md).
+ * Moved verbatim from the component's inline <style> element, which V2's security policy refuses. Imported only by
+ * the component, so they load with the television on the not-found page and nowhere else.
+ */
+.p4c-root {
+  --p4c-glow: #b8702f;
+}
+.p4c-pic {
+  transform-origin: 50% 50%;
+}
+.p4c-pic[data-power="on"] {
+  animation: p4c-on 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.p4c-pic[data-power="off"] {
+  animation: p4c-off 0.55s cubic-bezier(0.6, 0, 0.9, 0.4) both;
+}
+@keyframes p4c-on {
+  0% {
+    transform: scale(0.002, 0.004);
+    opacity: 0;
+    filter: brightness(4);
+  }
+  12% {
+    transform: scale(1, 0.004);
+    opacity: 1;
+    filter: brightness(4);
+  }
+  46% {
+    transform: scale(1, 1);
+    filter: brightness(1.8);
+  }
+  100% {
+    transform: scale(1, 1);
+    filter: brightness(1);
+  }
+}
+@keyframes p4c-off {
+  0% {
+    transform: scale(1, 1);
+    filter: brightness(1);
+  }
+  40% {
+    transform: scale(1, 0.006);
+    filter: brightness(3);
+  }
+  75% {
+    transform: scale(0.004, 0.006);
+    opacity: 1;
+    filter: brightness(5);
+  }
+  100% {
+    transform: scale(0, 0);
+    opacity: 0;
+  }
+}
+.p4c-dot {
+  opacity: 0;
+}
+.p4c-dot[data-power="off"] {
+  animation: p4c-dot 1.8s 0.45s ease-out both;
+}
+@keyframes p4c-dot {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+.p4c-flicker {
+  animation: p4c-flicker 0.13s steps(2) infinite;
+}
+@keyframes p4c-flicker {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.975;
+  }
+}
+.p4c-roll {
+  animation: p4c-roll 7.5s linear infinite;
+}
+@keyframes p4c-roll {
+  0% {
+    transform: translateY(-40%);
+  }
+  100% {
+    transform: translateY(360%);
+  }
+}
+.p4c-knob {
+  transition:
+    transform 0.18s cubic-bezier(0.2, 0.7, 0.2, 1),
+    box-shadow 0.18s;
+}
+.p4c-knob:active {
+  transform: translateY(1px) scale(0.97);
+}
+.p4c-knob:focus-visible,
+.p4c-link:focus-visible {
+  outline: 2px dashed var(--p4c-glow);
+  outline-offset: 3px;
+}
+.p4c-led[data-busy="true"] {
+  animation: p4c-led 0.12s steps(2) 5;
+}
+@keyframes p4c-led {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .p4c-pic[data-power],
+  .p4c-dot[data-power],
+  .p4c-flicker,
+  .p4c-roll,
+  .p4c-led[data-busy="true"] {
+    animation: none;
+  }
+  .p4c-pic[data-power="off"] {
+    opacity: 0;
+  }
+}
