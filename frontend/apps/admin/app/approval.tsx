@@ -27,6 +27,25 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Make the account ${s("user_id")} the owner of ${who}. If ${who} is live and that account has no approved identity verification, ${who} stops taking new donations until it has one.`;
     case "creator.owner.transfer":
       return `Move ${who} from the account ${s("expected_owner_id")} to the account ${s("user_id")}. The current owner is signed out everywhere and loses this creator's dashboard. Its OBS links keep working: make new ones if the wrong person had them.`;
+    case "admin.user.change": {
+      const role: Record<string, string> = {
+        streamer: "creator account",
+        user: "plain account",
+        admin: "administrator",
+      };
+      return (
+        `Set ${who} to: ${role[s("role")] ?? s("role")}, ${p.is_active === false ? "DEACTIVATED" : "active"}, ` +
+        `${p.streamer_id ? `linked to the creator ${s("streamer_id")}` : "not linked to any creator"}. ` +
+        "They are signed out everywhere." +
+        (p.is_active === false
+          ? " A deactivated account cannot sign in, and its open password-reset links stop working."
+          : "")
+      );
+    }
+    case "admin.user.email":
+      return `Change the email of ${who} to ${s("email")}. They are signed out everywhere, their open reset and verification links stop working, their Google sign-in links are removed, and the new email is unverified. No email is sent.`;
+    case "user.sessions.revoke":
+      return `Sign ${who} out everywhere: every open session of this account ends. Nothing else changes.`;
     case "creator.soundboard":
       return p.enabled === true
         ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`

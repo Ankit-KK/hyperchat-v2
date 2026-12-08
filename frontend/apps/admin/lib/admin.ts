@@ -304,3 +304,56 @@ export const creators = {
   autoActivation: async (offset: number) =>
     cast<AutoActivation>(await adminApi.get("/api/v1/admin/onboarding/auto-activation", page(offset))),
 };
+
+// ── Users (phase 5d): backend/app/admin/repository.py _ADMIN_USER_COLS, service.py ──
+export type AdminUser = {
+  id: string;
+  email: string;
+  username: string | null;
+  role: string; // streamer, admin, user
+  streamer_id: string | null;
+  is_active: boolean;
+  has_password: boolean;
+  locked: boolean;
+  last_login_at: string | null;
+  created_at: string;
+};
+export type Role = "streamer" | "admin" | "user";
+export type UserPatch = { role?: Role; is_active?: boolean; streamer_id?: string | null };
+
+const user = (id: string) => ({ params: { user_id: id } });
+
+export const users = {
+  list: async (q: string, role: string, active: string, offset: number) =>
+    cast<{ total: number; users: AdminUser[] }>(
+      await adminApi.get(
+        "/api/v1/admin/users",
+        page(offset, { ...(q ? { q } : {}), ...(role ? { role } : {}), ...(active ? { active } : {}) }),
+      ),
+    ),
+  change: async (id: string, patch: UserPatch, grant: string | null) =>
+    cast<{ user: AdminUser; changed: string[]; sessions_revoked: number }>(
+      await adminApi.patch("/api/v1/admin/users/{user_id}", patch, {
+        ...user(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  email: async (id: string, email: string, grant: string | null) =>
+    cast<{
+      user: AdminUser;
+      changed: boolean;
+      sessions_revoked: number;
+      reset_tokens_burned: number;
+      identities_removed: number;
+    }>(
+      await adminApi.put(
+        "/api/v1/admin/users/{user_id}/email",
+        { email },
+        { ...user(id), init: grantHeaders(grant) },
+      ),
+    ),
+  revokeSessions: async (id: string) =>
+    cast<{ sessions_revoked: number }>(
+      await adminApi.post("/api/v1/admin/users/{user_id}/sessions/revoke", undefined, user(id)),
+    ),
+};
