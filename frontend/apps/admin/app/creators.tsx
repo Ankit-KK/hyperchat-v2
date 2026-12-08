@@ -42,7 +42,12 @@ export function Creators({ ctx }: { ctx: Ctx }) {
   const [asked, setAsked] = useState(0);
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
-  const { guard, panel, active } = useGuard(ctx);
+  const { guard, panel, cancel, active } = useGuard(ctx);
+  /** Another creator (or none): an approval still open for the previous one is declined, never sent to this one. */
+  const pick = (id: string | null) => {
+    cancel();
+    setSelected(id);
+  };
   const ids = { q: useId(), status: useId() };
 
   useEffect(() => {
@@ -145,9 +150,10 @@ export function Creators({ ctx }: { ctx: Ctx }) {
       {failed && <Retry text={failed} onRetry={() => setAsked((n) => n + 1)} />}
       {selected && current && (
         <CreatorPanel
+          key={current.id}
           creator={current}
           busy={busy}
-          onClose={() => setSelected(null)}
+          onClose={() => pick(null)}
           act={(expect, preview, send, done, options) =>
             run(() => guard({ ...expect, target: `creator:${current.id}` }, preview, send, options), done)
           }
@@ -156,7 +162,7 @@ export function Creators({ ctx }: { ctx: Ctx }) {
       {selected && list && !current && (
         <Alert>
           That creator is no longer in this list (its status changed or the search moved on).{" "}
-          <Button size="sm" variant="secondary" onClick={() => setSelected(null)}>
+          <Button size="sm" variant="secondary" onClick={() => pick(null)}>
             Close
           </Button>
         </Alert>
@@ -176,7 +182,7 @@ export function Creators({ ctx }: { ctx: Ctx }) {
                 size="sm"
                 variant="secondary"
                 aria-label={`Manage ${c.name}`}
-                onClick={() => setSelected(c.id)}
+                onClick={() => pick(c.id)}
               >
                 Manage
               </Button>

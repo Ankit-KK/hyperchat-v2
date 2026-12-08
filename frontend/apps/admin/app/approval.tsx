@@ -107,7 +107,13 @@ export function useApproval() {
       </div>
     </section>
   );
-  return { approve, panel };
+  /** Closes an open approval as declined (the pending change is not sent), e.g. when another row is picked. */
+  const cancel = useCallback(() => {
+    answer.current?.(false);
+    answer.current = null;
+    setAsked(null);
+  }, []);
+  return { approve, panel, cancel };
 }
 
 const NOT_CONFIRMED = {
@@ -127,7 +133,7 @@ const NOT_CONFIRMED = {
  * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first.
  */
 export function useGuard(ctx: Ctx) {
-  const { approve, panel } = useApproval();
+  const { approve, panel, cancel } = useApproval();
   const guard = <T,>(
     expect: Expected & { target: string },
     preview: Record<string, unknown>,
@@ -152,7 +158,7 @@ export function useGuard(ctx: Ctx) {
         ? send(null)
         : (NOT_CONFIRMED as ApiResult<T>))();
   };
-  return { guard, panel, active: ctx.enforcement === "active" };
+  return { guard, panel, cancel, active: ctx.enforcement === "active" };
 }
 
 /** An invitation link: shown once, hidden until asked for, copied without being shown, kept in memory only. */

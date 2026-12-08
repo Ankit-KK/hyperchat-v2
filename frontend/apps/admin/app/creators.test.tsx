@@ -283,3 +283,30 @@ describe("onboarding", () => {
     expect(await screen.findByText("No creators here.")).toBeTruthy();
   });
 });
+
+describe("switching creators", () => {
+  it("starts the next creator's panel empty, and an approval left open for the first is never sent", async () => {
+    answers.list = () =>
+      ok({
+        total: 2,
+        creators: [creator(), creator({ id: "c2", slug: "bee", name: "Bee", status: "active" })],
+      });
+    render(<Creators ctx={draft} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Manage Tsukii" }));
+    const a = within(screen.getByRole("region", { name: /Tsukii/ }));
+    fireEvent.change(a.getByLabelText("Current owner's account id"), { target: { value: "owner-of-a" } });
+    await act(async () => {
+      fireEvent.click(a.getByRole("button", { name: "Activate…" }));
+    });
+    expect(screen.getByRole("region", { name: "Confirm this change" })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Manage Bee" }));
+    });
+    expect(screen.queryByRole("region", { name: "Confirm this change" })).toBeNull(); // A's approval is closed
+    const b = within(screen.getByRole("region", { name: /Bee/ }));
+    expect((b.getByLabelText("Current owner's account id") as HTMLInputElement).value).toBe("");
+    expect((b.getByLabelText("Reason for suspending (required)") as HTMLInputElement).value).toBe("");
+    expect(names()).not.toContain("status"); // nothing of A was sent, to A or to B
+    expect(screen.getByText("The change was not confirmed.")).toBeTruthy();
+  });
+});
