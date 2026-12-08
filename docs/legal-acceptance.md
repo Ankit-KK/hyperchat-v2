@@ -128,8 +128,10 @@ before any Razorpay order or Stripe session is created, and the database checks 
 | Status | `code` | When |
 |---|---|---|
 | 409 | `viewer_terms_required` | the switch is on and the body has no `viewer_terms` |
-| 409 | `viewer_terms_version_mismatch` | not the version and hash in effect now, or none is in effect (reload the status) |
+| 409 | `viewer_terms_version_mismatch` | not the version and hash in effect now, or none is in effect |
 | 422 | (FastAPI) | the field's shape |
+
+After either 409, refetch the status with `cache: "no-store"` (the GET is cached for 60 seconds, so a normal refetch can return the same old version and fail again), show the terms again and ask for a new confirmation.
 
 **The switch (chosen: an explicit operator switch, off by default).** While it is off, a checkout without the field is
 accepted as before (a confirmation sent anyway is checked and recorded). Turned on, every new intent needs it. It is

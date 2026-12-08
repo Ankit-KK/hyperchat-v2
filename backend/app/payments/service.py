@@ -141,7 +141,8 @@ class PaymentService:
         self.library, self.store, self.limiter = library, store, limiter
         self._now_ms = now_ms or (lambda: int(time.time() * 1000))
         self.db_shadow = db_shadow  # migration 0052 shadow comparison (app.payments.shadow); off by default
-        # migration 0054 (test 41): production only, app.launch_gate.checkout_readiness; None elsewhere
+        # migration 0054 (test 41) and 0092 (L-C): production only, app.launch_gate.launch_readiness (0054's
+        # checkout_readiness plus the Viewer Interaction Terms switch and version); None elsewhere
         self.launch_gate = launch_gate
 
     async def check_rate(self, action: str, client_ip: str | None) -> None:
