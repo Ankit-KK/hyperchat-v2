@@ -209,6 +209,20 @@ when there are several) and shows, per creator:
   before `POST /me/kyc/session` answers with Didit's https address. Didit returns to `dashboard./kyc/return`, which only
   reads `GET /me/kyc`.
 
+### Creator dashboard: interactions and images (phase 3b)
+
+The dashboard has three sections: Setup (3a), Interactions and Images. Each is keyed by creator, so a switch never
+shows the last creator's data.
+
+- Interactions: the totals (`GET .../donations/stats`: today, this month and all time, net of refunds, in INR, with
+  the refunded amount), the history 20 at a time with the API's cursor (`GET .../donations`; each interaction's kind,
+  the moderation status, "hidden on stream", refunds and disputes, AI prompts), and a CSV export of whole India-time
+  days (`GET .../donations/export.csv?from=&to=`, fetched with the session and saved as a file; the API's refusal,
+  such as more than 366 days or 10,000 rows, is shown). Replaying media and moderating are phase 3d.
+- Images: the profile picture and background as `GET /streamers/{id}/images` has them, replaced by a raw-body upload
+  (`PUT .../images/profile|background`, JPG/PNG/WebP, 5 and 10 MB, one at a time). The API checks, crops (16:9 around
+  the centre for the background, at least 1920 x 1080) and resizes; its refusal is shown. No crop rectangle yet.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`
