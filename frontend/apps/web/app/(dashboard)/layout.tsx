@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import type { ReactNode } from "react";
+import { PublicOriginProvider } from "../../components/public-origin";
 import { SiteHeader } from "../../components/site-shell";
 import { hostMap, publicOriginFor } from "../../lib/hosts";
 
@@ -9,7 +10,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   return (
     <>
       <SiteHeader home={home} />
-      {children}
+      <PublicOriginProvider value={home}>{children}</PublicOriginProvider>
     </>
   );
 }

@@ -198,6 +198,19 @@ It covers text messages, voice messages, pictures, HyperSounds and AI sounds (ef
   several builds, so no hash would hold. A **real test payment on DEV is still to be checked** (the methods inside
   the frame, and `lumberjack`); watch the console for other reports.
 
+### Creator dashboard: onboarding (phase 3a)
+
+After the session check, `dashboard.` lists the creators the account can open (`GET /me/streamers`; a switcher only
+when there are several) and shows, per creator:
+
+- The setup checklist (`GET /me/onboarding`), read only, until the creator is active. Nothing here activates anything.
+- Creator Terms (W-3): links to the website's Creator Terms and Privacy by the public host's full address (the
+  dashboard layout passes `publicOriginFor`'s answer down), and acceptance of the version `GET /me/terms` names
+  (`POST /me/terms/accept`). V2 shows no policy text of its own. On an unmapped host there is no link and no accept.
+- Identity verification (owner only): the API's own PAN notice text, recorded (`POST /me/kyc/pan-acknowledgement`)
+  before `POST /me/kyc/session` answers with Didit's https address. Didit returns to `dashboard./kyc/return`, which only
+  reads `GET /me/kyc`.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`

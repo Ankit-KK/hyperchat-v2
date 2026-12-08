@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Field, SubmitButton, failure, text, useSubmit } from "../../../components/forms";
 import { browserApi } from "../../../lib/browser-api";
 import { siblingOrigin } from "../../../lib/hosts";
+import { CreatorHome } from "./onboarding";
 
 type State =
   | { kind: "loading" }
@@ -69,6 +70,7 @@ export default function DashboardShell() {
         {state.kind === "signedIn" && (
           <>
             <Alert>Signed in as {state.user.email}.</Alert>
+            <CreatorHome />
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" onClick={() => signOut(false)}>
                 Sign out
