@@ -42,16 +42,13 @@ class FakeRepo:
 
     async def create_confirm_token(self, signup_id, token_hash, ttl):
         self.tokens.append((signup_id, token_hash, ttl))
-        return signup_id.removeprefix("id-")
+        return signup_id.removeprefix("id-"), None  # no agency link (0078's are tested with the database)
 
     async def unconfirmed_id(self, email):
         return None if email in self.confirmed or not any(r["email"] == email for r in self.rows) else f"id-{email}"
 
     async def confirm(self, token_hash):
         return self.outcome
-
-    async def context_agency(self, signup_id):
-        return None  # no agency link (0078's are tested in tests/agency/test_agency_signups_db.py)
 
 
 class CaptureSender:
