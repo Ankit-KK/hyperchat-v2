@@ -6,6 +6,8 @@ import { useEffect, useState } from "react";
 import { Field, SubmitButton, failure, text, useSubmit } from "../../../components/forms";
 import { browserApi } from "../../../lib/browser-api";
 import { siblingOrigin } from "../../../lib/hosts";
+import { LegalGate } from "./legal";
+import { LegalGate } from "./legal";
 import { CreatorHome } from "./onboarding";
 
 type State =
@@ -60,6 +62,11 @@ export default function DashboardShell() {
     setState({ kind: "signedOut" });
   }
 
+  const account =
+    state.kind === "signedIn" ? (
+      <Account email={state.user.email} onSignOut={(all) => void signOut(all)} error={signOutError} />
+    ) : null;
+
   return (
     <main className="mx-auto max-w-5xl px-4 py-12">
       <h1 className="text-2xl font-semibold">Dashboard</h1>
@@ -69,12 +76,11 @@ export default function DashboardShell() {
         {state.kind === "error" && <Alert tone="error">{state.message}</Alert>}
         {state.kind === "signedIn" && (
           // Account is the dashboard's own section (CreatorHome shows it when chosen, and below the message while the
-          // creator pages load, fail or do not exist), so sign-out is always reachable and never under other sections.
-          <CreatorHome
-            account={
-              <Account email={state.user.email} onSignOut={(all) => void signOut(all)} error={signOutError} />
-            }
-          />
+          // creator pages load, fail or do not exist; the legal screen shows it while it holds the dashboard), so
+          // sign-out is always reachable and never under other sections.
+          <LegalGate account={account}>
+            <CreatorHome account={account} />
+          </LegalGate>
         )}
       </div>
     </main>
