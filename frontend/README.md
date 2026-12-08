@@ -461,7 +461,14 @@ The overlay host serves three OBS Browser Sources: `/alerts`, `/goal` and `/lead
 - Alerts show what the API's audio player (`/obs/player`, decision D2, still its own Browser Source) is playing
   (`audio-now-playing`) and payment celebrations (`vaani-celebration`), for 10 seconds or until the next one. Goal and
   leaderboard follow the creator's settings live. One default style each: the numbered legacy styles are not rebuilt.
-  Donor pictures are not shown (the event's picture address is private and unsigned).
+  A donor picture is asked for when the event names a donation that has one: `POST /obs/donations/{id}/picture`
+  (backend PR #307; until it merges that one call is hand-typed and sent with fetch, `credentials: "omit"`, token
+  header). The text shows at once, the picture is added when it arrives, and a refusal or no answer leaves a
+  text-only alert. The event's own picture address is private and never loaded. The overlay's `img-src` is exactly
+  the media bucket's origin.
+- The dashboard's OBS section adds the three overlay links to a new link (alerts, goal, leaderboard), built on the
+  overlay twin of the dashboard host (`siblingOrigin`) from the player URL's fragment token, never the Media Source
+  query; hidden and copied like the other links.
 - On stream a failure shows nothing; only a missing, malformed or refused link says "This OBS link does not work".
 - Before it works on DEV, the overlay origin must be in the API's overlay tier (`HYPERCHAT_OVERLAY_ORIGINS`; an owner
   config step). The API's CORS already allows `x-obs-token` there, without credentials.
