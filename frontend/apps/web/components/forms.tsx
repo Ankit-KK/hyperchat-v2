@@ -26,6 +26,12 @@ export function Field({ label, ...props }: { label: string } & ComponentProps<ty
   );
 }
 
+/** A file input whose button looks like the secondary Button (the native one is plain text on the dark theme). */
+export const FILE_INPUT =
+  "block w-full text-sm text-muted-foreground file:mr-3 file:h-8 file:cursor-pointer file:rounded-md file:border " +
+  "file:border-border file:bg-background file:px-3 file:text-sm file:font-medium file:text-foreground " +
+  "hover:file:bg-muted";
+
 export type Outcome = { tone: "info" | "error"; text: ReactNode } | null;
 
 /**

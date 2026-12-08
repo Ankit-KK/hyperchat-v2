@@ -2,7 +2,7 @@
 
 import { Alert, Button } from "@hyperchat/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { failure, type Outcome } from "../../../components/forms";
+import { FILE_INPUT, failure, type Outcome } from "../../../components/forms";
 import type { Pricing } from "./creator";
 import { donorApi, type UploadKind } from "./donor-api";
 import { MEDIA_MAX_BYTES, mediaLimitBytes } from "./kinds";
@@ -220,7 +220,7 @@ export function ImagePicker({
             setProblem(bad || null);
             onChange(file && !bad ? file : null);
           }}
-          className="block w-full text-sm"
+          className={FILE_INPUT}
         />
       </label>
       <p className="text-xs text-muted-foreground">JPG, PNG, WebP or GIF, up to {formatMb(limitBytes)}.</p>

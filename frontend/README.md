@@ -215,7 +215,7 @@ The dashboard has three sections: Setup (3a), Interactions and Images. Each is k
 shows the last creator's data.
 
 - Interactions: the totals (`GET .../donations/stats`: today, this month and all time, net of refunds, in INR, with
-  the refunded amount), the history 20 at a time with the API's cursor (`GET .../donations`; each interaction's kind,
+  the amount refunded or lost to disputes), the history (approved interactions only) 20 at a time with the API's cursor (`GET .../donations`; each interaction's kind,
   the moderation status, "hidden on stream", refunds and disputes, AI prompts), and a CSV export of whole India-time
   days (`GET .../donations/export.csv?from=&to=`, fetched with the session and saved as a file; the API's refusal,
   such as more than 366 days or 10,000 rows, is shown). Replaying media and moderating are phase 3d.

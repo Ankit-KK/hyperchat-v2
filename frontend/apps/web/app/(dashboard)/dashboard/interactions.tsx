@@ -29,10 +29,17 @@ export function kindOf(d: Interaction): string {
   if (d.ai_kind) return d.ai_kind === "sfx" ? "AI sound effect" : "AI music";
   return "Message";
 }
+/** The flag's words (payments/figures.py REVERSAL_FLAG); amounts come only from the API's reversed_inr and net_inr. */
 const REVERSAL: Record<string, string> = {
-  reversed: "Refunded",
+  reversed: "Refunded or lost to a dispute",
   dispute_open: "Dispute open",
   under_review: "Under review",
+};
+const STATUS: Record<string, string> = {
+  approved: "Approved",
+  auto_approved: "Approved automatically",
+  pending: "Waiting for review",
+  rejected: "Rejected",
 };
 const today = () => new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10); // the API's days are IST days
 
@@ -74,7 +81,9 @@ function Stats({ creator }: { creator: CreatorRef }) {
           <div key={label} className="rounded-md border border-border p-4">
             <dt className="text-sm text-muted-foreground">{label}</dt>
             <dd className="text-xl font-semibold">{inr(net)}</dd>
-            {reversed > 0 && <dd className="text-xs text-muted-foreground">{inr(reversed)} refunded</dd>}
+            {reversed > 0 && (
+              <dd className="text-xs text-muted-foreground">{inr(reversed)} refunded or lost to disputes</dd>
+            )}
           </div>
         ))}
         <div className="rounded-md border border-border p-4">
@@ -83,7 +92,8 @@ function Stats({ creator }: { creator: CreatorRef }) {
         </div>
       </dl>
       <p className="text-xs text-muted-foreground">
-        Net of refunds, in INR. Days are counted in {stats.timezone}.
+        Net of refunds and lost disputes, in INR, over every paid interaction. Days are counted in{" "}
+        {stats.timezone}.
       </p>
     </section>
   );
@@ -110,7 +120,7 @@ function ExportCsv({ creator }: { creator: CreatorRef }) {
     a.href = url;
     a.download = `${creator.slug}-interactions-${from}-to-${to}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000); // revoked at once, some browsers cancel the download
   }
 
   return (
@@ -179,6 +189,7 @@ function History({ creator }: { creator: CreatorRef }) {
 
   async function loadMore() {
     if (loading || !cursor) return;
+    setProblem(null); // an earlier failure is not this attempt's
     setLoading(true);
     const r = await creatorApi.interactions(creator.id, cursor);
     setLoading(false);
@@ -194,8 +205,11 @@ function History({ creator }: { creator: CreatorRef }) {
         Interactions
       </h2>
       {problem && <Alert tone={problem.tone}>{problem.text}</Alert>}
+      <p className="text-xs text-muted-foreground">
+        Approved interactions only. The totals and the export include every paid one.
+      </p>
       {!loading && !problem && rows.length === 0 && (
-        <p className="text-muted-foreground">No interactions yet.</p>
+        <p className="text-muted-foreground">No approved interactions yet.</p>
       )}
       {rows.length > 0 && (
         <ul className="divide-y divide-border rounded-md border border-border">
@@ -213,12 +227,18 @@ function History({ creator }: { creator: CreatorRef }) {
               <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
                 <time dateTime={d.created_at}>{when(d.created_at)}</time>
                 <span>{kindOf(d)}</span>
-                <span>{d.moderation_status}</span>
+                <span>{STATUS[d.moderation_status] ?? d.moderation_status}</span>
                 {d.reversal_flag && (
                   <span className="font-medium text-foreground">{REVERSAL[d.reversal_flag]}</span>
                 )}
                 {d.ai_blocked && <span>AI prompt blocked</span>}
               </div>
+              {d.reversed_inr > 0 && (
+                // the API's own figures: a partial refund or a lost dispute is never shown as the whole amount
+                <p className="text-xs">
+                  {inr(d.reversed_inr)} refunded or lost to a dispute; net {inr(d.net_inr)}
+                </p>
+              )}
               {d.message && (
                 <p className="break-words">
                   {d.message}

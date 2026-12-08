@@ -2,7 +2,7 @@
 
 import { Alert } from "@hyperchat/ui";
 import { useEffect, useId, useRef, useState } from "react";
-import { failure, type Outcome } from "../../../components/forms";
+import { FILE_INPUT, failure, type Outcome } from "../../../components/forms";
 import { creatorApi, type CreatorRef, type CurrentImage, type ImageKind } from "./creator-api";
 
 /** The API's rules (backend/app/onboarding/images.py SPECS): checked here for the creator, and again there. */
@@ -131,7 +131,7 @@ function ImageSlot({
           accept={TYPES.join(",")}
           disabled={pending}
           onChange={(e) => void upload(e.target.files?.[0], e.currentTarget)}
-          className="block w-full text-sm"
+          className={FILE_INPUT}
         />
         <p className="text-xs text-muted-foreground">{rule.hint}</p>
       </div>

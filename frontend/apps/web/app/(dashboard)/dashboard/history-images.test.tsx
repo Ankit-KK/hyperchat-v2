@@ -76,11 +76,27 @@ beforeEach(() => {
         : ok({
             donations: [
               row(),
+              // a partial refund: ₹100 of ₹500 (the API's figures, never computed here)
               row({
                 donation_id: "d2",
                 donor_name: "Mei",
+                amount: 500,
+                amount_inr: 500,
                 message_visible: false,
                 reversal_flag: "reversed",
+                reversed_inr: 100,
+                net_inr: 400,
+              }),
+              // held for review, with an amount already applied
+              row({
+                donation_id: "d4",
+                donor_name: "Zoya",
+                amount: 100,
+                amount_inr: 100,
+                reversal_flag: "under_review",
+                reversed_inr: 50,
+                net_inr: 50,
+                moderation_status: "auto_approved",
               }),
             ],
             next_cursor: "cur-1",
@@ -111,13 +127,55 @@ describe("interactions", () => {
     const totals = within(await screen.findByRole("region", { name: "Totals" }));
     expect(totals.getByText("42")).toBeTruthy();
     expect(totals.getByText("₹1,200.00")).toBeTruthy();
-    expect(totals.getAllByText("₹100.00 refunded")).toHaveLength(2); // this month and all time; none today
+    expect(totals.getAllByText("₹100.00 refunded or lost to disputes")).toHaveLength(2); // month and all time
+    expect(screen.getByText(/Net of refunds and lost disputes/)).toBeTruthy();
     const history = within(await screen.findByRole("region", { name: "Interactions" }));
     expect(await history.findByText("Ravi")).toBeTruthy();
     expect(history.getByText("(hidden on stream)")).toBeTruthy();
-    expect(history.getByText("Refunded")).toBeTruthy();
+    expect(
+      history.getByText("Approved interactions only. The totals and the export include every paid one."),
+    ).toBeTruthy();
+    expect(history.getAllByText("Approved")).toHaveLength(2);
+    expect(history.getByText("Approved automatically")).toBeTruthy();
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
     expect(violations).toEqual([]);
+  });
+
+  it("shows a partial refund and a held amount from the API's figures, never as the whole amount", async () => {
+    render(<Interactions creator={creator} />);
+    const history = within(await screen.findByRole("region", { name: "Interactions" }));
+    const mei = within((await history.findByText("Mei")).closest("li")!);
+    expect(mei.getByText("₹500.00")).toBeTruthy();
+    expect(mei.getByText("Refunded or lost to a dispute")).toBeTruthy();
+    expect(mei.getByText("₹100.00 refunded or lost to a dispute; net ₹400.00")).toBeTruthy();
+    const zoya = within(history.getByText("Zoya").closest("li")!);
+    expect(zoya.getByText("Under review")).toBeTruthy();
+    expect(zoya.getByText("₹50.00 refunded or lost to a dispute; net ₹50.00")).toBeTruthy();
+    const ravi = within(history.getByText("Ravi").closest("li")!);
+    expect(ravi.queryByText(/refunded or lost/)).toBeNull(); // nothing reversed: no line
+  });
+
+  it("clears an earlier error when a retry of the next page succeeds", async () => {
+    let first = true;
+    const page = answers.interactions!;
+    answers.interactions = (id, cursor) => {
+      if (cursor && first) {
+        first = false;
+        return fail(503, "Service unavailable");
+      }
+      return page(id, cursor);
+    };
+    render(<Interactions creator={creator} />);
+    const more = await screen.findByRole("button", { name: "Load more" });
+    await act(async () => {
+      fireEvent.click(more);
+    });
+    expect(screen.getByText(/Service unavailable/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    });
+    expect(screen.queryByText(/Service unavailable/)).toBeNull();
+    expect(screen.getByText("Asha")).toBeTruthy();
   });
 
   it("loads the next page with the API's cursor and appends it", async () => {
@@ -167,7 +225,7 @@ describe("interactions", () => {
   it("says so when there is nothing yet", async () => {
     answers.interactions = () => ok({ donations: [], next_cursor: null, has_more: false });
     render(<Interactions creator={creator} />);
-    expect(await screen.findByText("No interactions yet.")).toBeTruthy();
+    expect(await screen.findByText("No approved interactions yet.")).toBeTruthy();
   });
 });
 

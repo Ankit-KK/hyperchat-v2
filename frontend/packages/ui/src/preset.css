@@ -41,6 +41,10 @@
 }
 
 @layer base {
+  /* The theme is dark: native controls (date pickers, selects, scrollbars) draw their own parts for it. */
+  :root {
+    color-scheme: dark;
+  }
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
