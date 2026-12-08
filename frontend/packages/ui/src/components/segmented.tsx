@@ -41,7 +41,8 @@ export function Segmented<T extends string>({
             className={cn(
               "flex min-h-11 cursor-pointer items-center justify-center gap-2 px-3 py-2 text-sm",
               "text-accent transition-colors hover:bg-muted",
-              "peer-checked:bg-accent peer-checked:text-background",
+              // hover: before checked, so a hovered checked segment keeps its own colours (readable)
+              "peer-checked:bg-accent peer-checked:text-background peer-checked:hover:bg-accent",
               "peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring",
               "peer-disabled:cursor-not-allowed peer-disabled:opacity-50",
             )}
