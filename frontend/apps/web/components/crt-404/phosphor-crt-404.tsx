@@ -7,8 +7,9 @@
  * V2 changes: decoration only (the not-found page's server HTML owns the heading, the text and the links, so this
  * component is aria-hidden with nothing focusable: its own hidden heading, live status, link bar, channel and power
  * buttons are gone; clicking the picture still changes the channel); its <style> element moved to
- * phosphor-crt-404.css (V2's security policy refuses inline style elements); strict-index type fixes. No asset
- * files: glyphs and sprites are bitmaps in this file; the static sound is synthesized and stays off.
+ * phosphor-crt-404.css (V2's security policy refuses inline style elements); strict-index type fixes; a `paused`
+ * prop for the page's pause button (television-set.tsx) takes the reduced-motion still path and stops the flicker
+ * and the rolling band. No asset files: glyphs and sprites are bitmaps in this file; the static sound is synthesized and stays off.
  */
 
 import * as React from "react";
@@ -774,6 +775,7 @@ export default function PhosphorCrt404({
   phosphor = "#B8702F",
   channel = 4,
   sound = false,
+  paused = false,
   height = "max(640px, calc(100svh - 90px))",
   className = "",
   style,
@@ -814,6 +816,7 @@ export default function PhosphorCrt404({
     layout,
     ramp,
     sound,
+    paused,
     msg: 0,
     ch: channel,
     power: true,
@@ -827,6 +830,7 @@ export default function PhosphorCrt404({
     layout,
     ramp,
     sound,
+    paused,
     onRetune,
   };
 
@@ -852,7 +856,7 @@ export default function PhosphorCrt404({
     const l = live.current;
     if (!l.power || s.retuneAt > 0) return;
     const now = performance.now() / 1000;
-    if (s.reduced) {
+    if (s.reduced || l.paused) {
       l.msg = (l.msg + 1) % l.list.length;
       l.ch = l.ch + 1;
       setMsgIndex(l.msg);
@@ -955,7 +959,14 @@ export default function PhosphorCrt404({
     const onMove = (e: PointerEvent) => {
       const fr = fit.getBoundingClientRect();
       // Powered off, the picture is scaled to a dot: a near-zero rect would send the loop below to Infinity.
-      if (s.reduced || e.pointerType === "touch" || !live.current.power || fr.width < 1 || fr.height < 1)
+      if (
+        s.reduced ||
+        live.current.paused ||
+        e.pointerType === "touch" ||
+        !live.current.power ||
+        fr.width < 1 ||
+        fr.height < 1
+      )
         return;
       const gx = ((e.clientX - fr.left) / fr.width) * gw;
       const gy = ((e.clientY - fr.top) / fr.height) * gh;
@@ -986,6 +997,7 @@ export default function PhosphorCrt404({
     let last = 0;
     let frameNo = 0;
     let stillKey = "";
+    let wasStill = false;
 
     const frame = (ms: number) => {
       raf = requestAnimationFrame(frame);
@@ -997,7 +1009,14 @@ export default function PhosphorCrt404({
       frameNo++;
       const now = ms / 1000;
       if (!l.power && s.offAt > 0 && now - s.offAt > 0.7) return;
-      const reduced = s.reduced;
+      // V2: paused (the page's pause button) takes the same still path as reduced motion.
+      const reduced = s.reduced || l.paused;
+      if (reduced && !wasStill) {
+        s.retuneAt = -1;
+        s.swapped = true;
+        trail.fill(0);
+      }
+      wasStill = reduced;
       const key = [
         l.msg,
         l.ch,
@@ -1126,6 +1145,7 @@ export default function PhosphorCrt404({
       aria-hidden="true"
       data-channel={ch}
       data-powered={power}
+      data-paused={paused || undefined}
     >
       {/* The picture. */}
       <div
@@ -1232,6 +1252,8 @@ export type PhosphorCrt404Props = {
   channel?: number;
   /** Static and power sounds. Only played after a click. */
   sound?: boolean;
+  /** V2: a still frame, as for reduced motion (the page's pause button). */
+  paused?: boolean;
   /** A definite height. Never a percentage: an installed page has no height chain. */
   height?: string;
   className?: string;

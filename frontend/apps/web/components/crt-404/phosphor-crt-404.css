@@ -128,3 +128,10 @@
     opacity: 0;
   }
 }
+/* V2: the page's pause button stops the flicker and hides the rolling band, as reduced motion does. */
+.p4c-root[data-paused] .p4c-flicker {
+  animation: none;
+}
+.p4c-root[data-paused] .p4c-roll {
+  display: none;
+}
