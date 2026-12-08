@@ -217,7 +217,7 @@ secrets. The agency app is built once `apps/agency` is on main.
 - No `token=` or `order_id=` in `/var/log/nginx/access.log`.
 - `systemctl show hyperchat-frontend.slice -p MemoryCurrent -p CPUUsageNSec` within the caps.
 - `bash deploy/check_isolation.sh dev` passes, including the website section.
-- The marketing build: `find /opt/hyperchat-site \( ! -user root -o ! -group www-data -o -perm /0027 \) -print` prints
+- The marketing build: `find /opt/hyperchat-site \( ! -user root -o ! -group www-data -o \( ! -type l -perm /0027 \) \) -print` prints
   nothing, and `runuser -u www-data -- test -r /opt/hyperchat-site/current/dist/index.html` succeeds (nginx can read
   it, nobody else).
 - The next scheduled backup, off-site copy and monitor run still pass; the backend smoke suites still pass.
