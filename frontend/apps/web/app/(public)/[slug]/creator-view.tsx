@@ -4,66 +4,80 @@ import { DonatePanel } from "./donate-panel";
 
 type Props = { creator: Creator; pricing: Pricing | null; goal: Goal | null };
 
-/** The public creator page body. Pure: page.tsx loads the data, tests render this from fixtures. */
+/**
+ * The public creator page body. Pure: page.tsx loads the data, tests render this from fixtures.
+ * Layout: the website's "Creator Edition" (hyperchat-frontend prototypes/donation-experience/demos/creator-edition at
+ * 57a072f119, owner-approved direction 2026-12-08): the creator on the left, "Send an interaction" on the right, so
+ * the form is on the first screen on desktop. On phones: a compact name row, then the form, then the rest.
+ * There is no tagline field in V2, so the prototype's tagline line is left out.
+ */
 export function CreatorView({ creator, pricing, goal }: Props) {
   const accent = accentColor(creator.brand_color);
   const background = imageSrc(creator.background_url);
   const profile = imageSrc(creator.brand_logo_url);
   return (
-    <main className="mx-auto max-w-5xl px-4 pb-12 sm:px-6">
-      <div className="mt-4 aspect-video w-full overflow-hidden rounded-lg bg-muted sm:mt-6">
-        {background ? (
-          // eslint-disable-next-line @next/next/no-img-element -- remote creator images; width/height prevent layout shift
-          <img
-            src={background}
-            alt=""
-            width={1920}
-            height={1080}
-            fetchPriority="high"
-            className="size-full object-cover"
-          />
-        ) : (
+    <main className="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
+      <div className="hc-creator-spread mt-5 grid items-start gap-6 lg:mt-10 lg:gap-x-14 lg:gap-y-8">
+        <div className="[grid-area:id] flex items-center gap-4 border-b border-border/60 pb-4 lg:border-0 lg:pb-0">
           <div
-            data-testid="background-placeholder"
-            className="size-full"
-            style={{ borderTop: `4px solid ${accent}` }}
-          />
-        )}
-      </div>
-
-      <div className="-mt-10 flex flex-col items-start gap-4 px-2 sm:-mt-14 sm:flex-row sm:items-end sm:px-4">
-        <div
-          className="size-24 shrink-0 overflow-hidden rounded-full border-4 bg-muted sm:size-32"
-          style={{ borderColor: accent }}
-        >
-          {profile ? (
-            // eslint-disable-next-line @next/next/no-img-element -- as above
-            <img src={profile} alt="" width={256} height={256} className="size-full object-cover" />
-          ) : (
-            <span
-              data-testid="profile-placeholder"
-              aria-hidden="true"
-              className="flex size-full items-center justify-center font-display text-4xl text-foreground"
-            >
-              {creator.name.trim().charAt(0).toUpperCase()}
-            </span>
-          )}
+            className="size-14 shrink-0 overflow-hidden rounded-full border-2 bg-muted sm:size-20 lg:size-24"
+            style={{ borderColor: accent }}
+          >
+            {profile ? (
+              // eslint-disable-next-line @next/next/no-img-element -- remote creator images; width/height prevent layout shift
+              <img src={profile} alt="" width={256} height={256} className="size-full object-cover" />
+            ) : (
+              <span
+                data-testid="profile-placeholder"
+                aria-hidden="true"
+                className="flex size-full items-center justify-center font-display text-3xl text-foreground"
+              >
+                {creator.name.trim().charAt(0).toUpperCase()}
+              </span>
+            )}
+          </div>
+          <h1 className="min-w-0 break-words font-display text-[clamp(2rem,6vw,4.75rem)] leading-[0.98]">
+            {creator.name}
+          </h1>
         </div>
-        <h1 className="text-3xl break-words sm:pb-2 sm:text-4xl">{creator.name}</h1>
-      </div>
 
-      <div className="mt-8 grid gap-6 md:grid-cols-[3fr_2fr]">
-        <section aria-labelledby="send-heading" className="rounded-lg border border-border p-5">
-          <h2 id="send-heading" className="text-2xl">
-            Interact with {creator.name}
+        <section
+          aria-labelledby="send-heading"
+          className="[grid-area:send] min-w-0 rounded-[10px] border border-border/70 bg-muted/60 p-5 sm:p-8 lg:sticky lg:top-6"
+        >
+          <h2 id="send-heading" className="text-[clamp(1.5rem,3vw,2.25rem)] leading-tight">
+            Send an interaction
           </h2>
-          <p className="mt-2 text-muted-foreground">Send a message that appears live on stream.</p>
+          <p className="mt-2 text-sm text-muted-foreground">
+            It appears live on {creator.name}&apos;s stream.
+          </p>
           <DonatePanel creator={creator} pricing={pricing} accent={accent} />
         </section>
 
-        <div className="flex flex-col gap-6">
-          {goal && <GoalCard goal={goal} accent={accent} />}
-          {pricing && <PricingCard pricing={pricing} creator={creator} />}
+        <div className="[grid-area:more] min-w-0 space-y-6">
+          <div className="aspect-video w-full overflow-hidden rounded-[10px] bg-muted">
+            {background ? (
+              // eslint-disable-next-line @next/next/no-img-element -- as above
+              <img
+                src={background}
+                alt=""
+                width={1920}
+                height={1080}
+                fetchPriority="high"
+                className="size-full object-cover"
+              />
+            ) : (
+              <div
+                data-testid="background-placeholder"
+                className="size-full"
+                style={{ borderTop: `4px solid ${accent}` }}
+              />
+            )}
+          </div>
+          <div className="grid gap-6 sm:grid-cols-2">
+            {goal && <GoalCard goal={goal} accent={accent} />}
+            {pricing && <PricingCard pricing={pricing} creator={creator} />}
+          </div>
         </div>
       </div>
     </main>
@@ -75,7 +89,7 @@ function GoalCard({ goal, accent }: { goal: Goal; accent: string }) {
   const target = goal.target_amount_inr;
   const percent = target ? Math.min(100, Math.round((progress / target) * 100)) : null;
   return (
-    <section aria-labelledby="goal-heading" className="rounded-lg border border-border p-5">
+    <section aria-labelledby="goal-heading" className="rounded-[10px] border border-border/70 p-5">
       <h2 id="goal-heading" className="text-xl">
         {goal.name || "Stream goal"}
       </h2>
@@ -117,7 +131,7 @@ function PricingCard({ pricing, creator }: { pricing: Pricing; creator: Creator 
       : []),
   ]);
   return (
-    <section aria-labelledby="pricing-heading" className="rounded-lg border border-border p-5">
+    <section aria-labelledby="pricing-heading" className="rounded-[10px] border border-border/70 p-5">
       <h2 id="pricing-heading" className="text-xl">
         Interactions start at
       </h2>

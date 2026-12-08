@@ -240,6 +240,28 @@ describe("paying with Razorpay", () => {
   });
 });
 
+describe("the Creator Edition form (package 1b)", () => {
+  it("suggests 1, 2 and 5 times the API's minimum for the kind, and sets the amount", async () => {
+    await fill("", "");
+    const group = screen.getByRole("group", { name: "Suggested amounts" });
+    const buttons = Array.from(group.querySelectorAll("button"));
+    expect(buttons.map((b) => b.textContent)).toEqual(["₹40.00", "₹80.00", "₹200.00"]); // min_text 40 from the pricing call
+    fireEvent.click(buttons[1]!);
+    expect((screen.getByLabelText("Amount") as HTMLInputElement).value).toBe("80");
+    expect(buttons[1]!.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("offers the kinds as a named radio group with icons hidden, and shows the total on Send without renaming it", async () => {
+    await fill("120");
+    const group = screen.getByRole("group", { name: "What to send" });
+    expect(group.querySelectorAll('input[type="radio"][name="kind"]').length).toBeGreaterThan(1);
+    expect(screen.getByRole("radio", { name: "Message" })).toBeTruthy();
+    expect(group.querySelectorAll('[aria-hidden="true"] svg').length).toBeGreaterThan(0);
+    const send = screen.getByRole("button", { name: "Send" });
+    expect(send.textContent).toContain("₹120");
+  });
+});
+
 describe("paying again", () => {
   // The payment window reports paid, and the API's answer to that confirmation sets the state shown.
   async function answered(state: string, canRetry = false) {

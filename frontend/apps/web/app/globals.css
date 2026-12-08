@@ -1,3 +1,14 @@
 @import "tailwindcss";
 @import "@hyperchat/ui/preset.css";
 @source "../../../packages/ui/src";
+
+/* The creator page (Creator Edition): name row, form, then the rest on phones; two columns from lg. */
+.hc-creator-spread {
+  grid-template-areas: "id" "send" "more";
+}
+@media (min-width: 1024px) {
+  .hc-creator-spread {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template-areas: "id send" "more send";
+  }
+}

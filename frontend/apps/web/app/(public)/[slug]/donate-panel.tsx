@@ -1,6 +1,17 @@
 "use client";
 
-import { Alert, Button, Label } from "@hyperchat/ui";
+import {
+  Alert,
+  AudioLines,
+  Button,
+  ImageIcon,
+  Label,
+  Mic,
+  Music,
+  Segmented,
+  Sparkles,
+  Type,
+} from "@hyperchat/ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Field, failure, text, type Outcome } from "../../../components/forms";
 import { FINAL_STATES, messageLimit, payWithRazorpay, tokenStore } from "./checkout-support";
@@ -25,6 +36,15 @@ import {
 import "./razorpay-checkout.css";
 
 /** The currencies the API takes (backend/app/public/pricing.py); anything else is a 400 there. */
+const KIND_ICONS: Record<Kind, React.ReactNode> = {
+  text: <Type size={16} />,
+  voice: <Mic size={16} />,
+  media: <ImageIcon size={16} />,
+  hypersound: <AudioLines size={16} />,
+  ai_sfx: <Sparkles size={16} />,
+  ai_music: <Music size={16} />,
+};
+
 export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "PHP"] as const;
 export const POLL_MS = 5_000; // the status bucket (60/min per IP) is shared with payment-options
 export const AI_PROMPT_MAX = 500; // backend/app/payments/rules.py AI_PROMPT_MAX
@@ -141,6 +161,15 @@ function DonateForm({
     };
   }, [creator.slug, currency, own]);
 
+  // Suggested amounts: 1, 2 and 5 times the API's own minimum for this kind and currency (never fixed rates).
+  const presets =
+    prices && prices.currency === currency
+      ? [1, 2, 5].map((k) => String(Math.round(minimumFor(prices, kind) * k * 100) / 100))
+      : [];
+  const total =
+    /^[0-9]+(\.[0-9]{1,2})?$/.test(amount) && Number(amount) > 0
+      ? formatMoney(Number(amount), currency)
+      : null;
   const limit = messageLimit(prices?.message_char_tiers, Number(amount) || 0);
   const voiceMax =
     kind === "voice" && prices ? voiceMaxSeconds(prices.voice_duration_tiers, Number(amount) || 0) : null;
@@ -245,18 +274,30 @@ function DonateForm({
           </select>
         </div>
       </div>
+      {presets.length > 0 && (
+        <div role="group" aria-label="Suggested amounts" className="flex flex-wrap gap-2">
+          {presets.map((p) => (
+            <button
+              key={p}
+              type="button"
+              aria-pressed={amount === p}
+              onClick={() => setAmount(p)}
+              className="min-h-11 rounded-[7px] border border-border/70 px-4 text-sm tabular-nums hover:border-primary aria-pressed:border-primary aria-pressed:bg-muted"
+            >
+              {formatMoney(Number(p), currency)}
+            </button>
+          ))}
+        </div>
+      )}
       {kinds.length > 1 && (
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">What to send</legend>
-          <div className="flex flex-wrap gap-x-4 gap-y-2">
-            {kinds.map((k) => (
-              <label key={k} className="flex items-center gap-2 text-sm">
-                <input type="radio" name="kind" value={k} checked={kind === k} onChange={() => setKind(k)} />
-                {KIND_LABELS[k]}
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        // The website's segmented tabs (package 1a), real radio buttons underneath: keyboard and screen readers as before.
+        <Segmented
+          legend="What to send"
+          name="kind"
+          value={kind}
+          onChange={setKind}
+          options={kinds.map((k) => ({ value: k, label: KIND_LABELS[k], icon: KIND_ICONS[k] }))}
+        />
       )}
       {prices && (
         <p className="text-sm text-muted-foreground">
@@ -339,9 +380,15 @@ function DonateForm({
         size="lg"
         disabled={pending || !options}
         aria-busy={pending}
-        className="w-full sm:w-auto"
+        className="w-full justify-between"
       >
         {pending ? (stage === "upload" ? "Uploading…" : "Starting payment…") : "Send"}
+        {/* The total, as on the website's button; the button's name stays "Send" (the amount field says it). */}
+        {!pending && total && (
+          <span aria-hidden="true" className="tabular-nums">
+            {total}
+          </span>
+        )}
       </Button>
       {/* The website's own policies (W-2, owner 2026-12-08): links only, never a V2 copy; a new tab keeps the form. */}
       <nav aria-label="Policies">
