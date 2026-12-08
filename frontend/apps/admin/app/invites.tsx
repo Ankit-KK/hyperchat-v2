@@ -206,6 +206,7 @@ function NewInvite({
   }
   return (
     <form
+      method="post"
       onSubmit={(e) => void submit(e)}
       className="space-y-3 rounded-md border border-border p-3"
       aria-labelledby={`${ids.email}-h`}
