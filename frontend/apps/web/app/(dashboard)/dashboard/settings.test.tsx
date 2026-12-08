@@ -123,6 +123,45 @@ describe("settings", () => {
     expect(names()).not.toContain("saveSettings");
   });
 
+  it("says an emptied amount cannot be saved, keeps Undo, and shows Platform minimum only for unset ones", async () => {
+    await open();
+    const voice = screen.getByLabelText("Voice message") as HTMLInputElement;
+    expect(voice.placeholder).toBe(""); // a stored value: no "Platform minimum" behind it
+    expect((screen.getByLabelText("Text message") as HTMLInputElement).placeholder).toBe("Platform minimum");
+    fireEvent.change(voice, { target: { value: "" } });
+    expect(
+      screen.getByText("Voice message cannot be empty. Enter an amount or undo the change."),
+    ).toBeTruthy();
+    const saveButton = screen.getByRole("button", { name: /Save|No changes/ }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(false);
+    await act(async () => save());
+    expect(names()).not.toContain("saveSettings");
+    fireEvent.click(screen.getByRole("button", { name: "Undo changes" }));
+    expect(voice.value).toBe("50");
+    expect(screen.queryByText(/cannot be empty/)).toBeNull();
+  });
+
+  it("locks the fields while a save runs, so no edit is lost when it ends", async () => {
+    let finish!: (r: Result) => void;
+    answers.saveSettings = () => new Promise<Result>((resolve) => (finish = resolve)) as never;
+    await open();
+    fireEvent.click(screen.getByLabelText("Pictures and GIFs"));
+    await act(async () => save());
+    expect(screen.getByLabelText("HyperSounds").matches(":disabled")).toBe(true); // the fieldset is disabled
+    expect(screen.getByLabelText("Goal name").matches(":disabled")).toBe(true);
+    await act(async () => finish(ok({ settings: { ...stored, media_upload_enabled: true }, changed: [] })));
+    expect(screen.getByLabelText("HyperSounds").matches(":disabled")).toBe(false);
+  });
+
+  it("shows a stored choice the list does not name, instead of the first option", async () => {
+    answers.settings = () => ok({ ...stored, tts_language_boost: "hindi-legacy" });
+    await open();
+    expect((screen.getByLabelText("Text-to-speech language") as HTMLSelectElement).value).toBe(
+      "hindi-legacy",
+    );
+    expect(screen.getByText(/starts its progress from that moment/)).toBeTruthy();
+  });
+
   it("changes the display name on its own route and reports the changes left", async () => {
     await open();
     fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "  Tsukii Live " } });
@@ -173,10 +212,13 @@ describe("changesFrom", () => {
     });
   });
 
-  it("leaves an emptied amount as stored (the API takes no null there) and refuses a non-number", () => {
-    expect(changesFrom({ voice_min_amount: "" }, base)).toEqual({ changes: {}, problem: null });
+  it("refuses an emptied stored value (the API cannot clear it), and a non-number", () => {
+    expect(changesFrom({ voice_min_amount: "" }, base).problem).toBe(
+      "Voice message cannot be empty. Enter an amount or undo the change.",
+    );
     expect(changesFrom({ goal_target_amount: "1e" }, base).problem).toBe(
       "Goal target (INR) must be a number.",
     );
+    expect(changesFrom({ message_min_amount: "" }, base)).toEqual({ changes: {}, problem: null }); // stored null
   });
 });

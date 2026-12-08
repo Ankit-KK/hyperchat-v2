@@ -13,8 +13,16 @@ import { creatorApi, type CreatorRef, type Settings, type SettingsPatch } from "
  */
 type Key = keyof SettingsPatch & keyof Settings;
 type Field =
-  | { key: Key; label: string; kind: "bool" }
-  | { key: Key; label: string; kind: "number"; min?: number; max?: number; step?: number; empty?: string }
+  | { key: Key; label: string; kind: "bool"; hint?: string }
+  | {
+      key: Key;
+      label: string;
+      kind: "number";
+      min?: number;
+      max?: number;
+      step?: number | "any";
+      empty?: string;
+    }
   | { key: Key; label: string; kind: "text"; maxLength?: number; nullable?: boolean; hint?: string }
   | { key: Key; label: string; kind: "select"; options: [string, string][] }
   | { key: Key; label: string; kind: "color" };
@@ -72,25 +80,37 @@ export const GROUPS: { title: string; fields: Field[] }[] = [
         key: "message_min_amount",
         label: "Text message",
         kind: "number",
-        step: 1,
+        step: "any",
         empty: "Platform minimum",
       },
-      { key: "voice_min_amount", label: "Voice message", kind: "number", step: 1, empty: "Platform minimum" },
+      {
+        key: "voice_min_amount",
+        label: "Voice message",
+        kind: "number",
+        step: "any",
+        empty: "Platform minimum",
+      },
       {
         key: "media_min_amount",
         label: "Picture or GIF",
         kind: "number",
-        step: 1,
+        step: "any",
         empty: "Platform minimum",
       },
       {
         key: "ai_sfx_min_amount",
         label: "AI sound effect",
         kind: "number",
-        step: 1,
+        step: "any",
         empty: "Platform minimum",
       },
-      { key: "ai_music_min_amount", label: "AI music", kind: "number", step: 1, empty: "Platform minimum" },
+      {
+        key: "ai_music_min_amount",
+        label: "AI music",
+        kind: "number",
+        step: "any",
+        empty: "Platform minimum",
+      },
     ],
   },
   {
@@ -128,9 +148,15 @@ export const GROUPS: { title: string; fields: Field[] }[] = [
   {
     title: "Goal",
     fields: [
-      { key: "goal_is_active", label: "Show a goal", kind: "bool" },
+      {
+        key: "goal_is_active",
+        label: "Show a goal",
+        kind: "bool",
+        // dashboard/repository.py update_settings: turning it on stamps a new start (D-G); progress counts from there
+        hint: "Turning the goal on starts its progress from that moment. Turning it off and on again starts over.",
+      },
       { key: "goal_name", label: "Goal name", kind: "text", maxLength: 120 },
-      { key: "goal_target_amount", label: "Goal target (INR)", kind: "number", min: 1, step: 1 },
+      { key: "goal_target_amount", label: "Goal target (INR)", kind: "number", step: "any" },
     ],
   },
   {
@@ -147,7 +173,8 @@ const shown = (value: unknown): string | boolean =>
 
 /**
  * The changes to send: each edited field whose value differs from the stored one, converted back to the API's type.
- * A number field left empty keeps its stored value (only el_voice_id may be cleared to null).
+ * Only el_voice_id can be cleared (to null): emptying any other stored value is a problem to show, never a silent
+ * "no change", because the API cannot set those back and the stored value would stay in force.
  */
 export function changesFrom(
   draft: Draft,
@@ -159,14 +186,19 @@ export function changesFrom(
       if (!(field.key in draft)) continue;
       const value = draft[field.key]!;
       if (value === shown(base[field.key])) continue; // back to the stored value: nothing to send
+      if (value === "" && !(field.kind === "text" && field.nullable)) {
+        return {
+          changes: {},
+          problem: `${field.label} cannot be empty. Enter ${field.kind === "number" ? "an amount" : "a value"} or undo the change.`,
+        };
+      }
       if (field.kind === "bool") changes[field.key] = value;
       else if (field.kind === "number" || (field.kind === "select" && field.key === "alert_box_scale")) {
-        if (value === "") continue;
         const n = Number(value);
         if (!Number.isFinite(n)) return { changes: {}, problem: `${field.label} must be a number.` };
         changes[field.key] = n;
       } else if (field.kind === "text" && field.nullable && value === "") changes[field.key] = null;
-      else if (value !== "") changes[field.key] = value;
+      else changes[field.key] = value;
     }
   }
   return { changes: changes as SettingsPatch, problem: null };
@@ -193,11 +225,12 @@ export function SettingsView({ creator }: { creator: CreatorRef }) {
     return outcome ? <Alert tone={outcome.tone}>{outcome.text}</Alert> : <p>Loading your settings…</p>;
   const { changes, problem } = changesFrom(draft, base);
   const count = Object.keys(changes).length;
+  const edited = Object.keys(draft).length > 0;
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
     if (pending || !base) return;
-    if (problem) return setOutcome({ tone: "error", text: problem });
+    if (problem) return; // already shown under the form; nothing is sent
     if (!count) return setOutcome({ tone: "info", text: "Nothing to save." });
     setPending(true);
     setOutcome(null);
@@ -205,7 +238,7 @@ export function SettingsView({ creator }: { creator: CreatorRef }) {
     setPending(false);
     if (!r.ok) return setOutcome(failure(r)); // the edits stay, so the creator can correct and save again
     setBase(r.data.settings);
-    setDraft({});
+    setDraft({}); // the fields were disabled while saving: no edit is lost here
     setOutcome({ tone: "info", text: "Saved." });
   }
 
@@ -214,27 +247,50 @@ export function SettingsView({ creator }: { creator: CreatorRef }) {
 
   return (
     <div className="space-y-10">
-      <DisplayName creator={creator} current={base.name} onRenamed={(name) => setBase({ ...base, name })} />
-      <form id={formId} onSubmit={(e) => void save(e)} className="space-y-8">
+      <DisplayName
+        creator={creator}
+        current={base.name}
+        onRenamed={(name) => setBase((b) => b && { ...b, name })}
+      />
+      {/* noValidate: the API is the authority; a browser rule must never block a save over an untouched old value. */}
+      <form id={formId} noValidate onSubmit={(e) => void save(e)} className="space-y-8">
         {GROUPS.map((group) => (
-          <fieldset key={group.title} className="space-y-3">
+          <fieldset key={group.title} disabled={pending} className="space-y-3">
             <legend className="text-lg font-semibold">{group.title}</legend>
             {group.fields.map((field) => (
-              <FieldRow key={field.key} field={field} value={value(field.key)} onChange={edit} />
+              <FieldRow
+                key={field.key}
+                field={field}
+                value={value(field.key)}
+                storedEmpty={shown(base[field.key]) === ""}
+                onChange={edit}
+              />
             ))}
           </fieldset>
         ))}
         <div className="sticky bottom-0 flex flex-wrap items-center gap-3 border-t border-border bg-background py-3">
-          <Button type="submit" disabled={pending || count === 0} aria-busy={pending}>
+          <Button type="submit" disabled={pending || (count === 0 && !problem)} aria-busy={pending}>
             {pending ? "Saving…" : count ? `Save ${count} change${count === 1 ? "" : "s"}` : "No changes"}
           </Button>
-          {count > 0 && (
-            <Button type="button" variant="secondary" onClick={() => setDraft({})}>
+          {edited && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={pending}
+              onClick={() => {
+                setDraft({});
+                setOutcome(null);
+              }}
+            >
               Undo changes
             </Button>
           )}
           <div aria-live="polite" className="min-w-0 flex-1">
-            {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
+            {problem ? (
+              <Alert tone="error">{problem}</Alert>
+            ) : (
+              outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>
+            )}
           </div>
         </div>
       </form>
@@ -245,24 +301,34 @@ export function SettingsView({ creator }: { creator: CreatorRef }) {
 function FieldRow({
   field,
   value,
+  storedEmpty,
   onChange,
 }: {
   field: Field;
   value: string | boolean;
+  storedEmpty: boolean;
   onChange: (key: Key, value: string | boolean) => void;
 }) {
   const id = useId();
   if (field.kind === "bool") {
     return (
-      <label htmlFor={id} className="flex items-center gap-2 text-sm">
-        <input
-          id={id}
-          type="checkbox"
-          checked={value === true}
-          onChange={(e) => onChange(field.key, e.target.checked)}
-        />
-        {field.label}
-      </label>
+      <div>
+        <label htmlFor={id} className="flex items-center gap-2 text-sm">
+          <input
+            id={id}
+            type="checkbox"
+            checked={value === true}
+            aria-describedby={field.hint ? `${id}-hint` : undefined}
+            onChange={(e) => onChange(field.key, e.target.checked)}
+          />
+          {field.label}
+        </label>
+        {field.hint && (
+          <p id={`${id}-hint`} className="ml-6 text-xs text-muted-foreground">
+            {field.hint}
+          </p>
+        )}
+      </div>
     );
   }
   const input = "h-10 w-full max-w-xs rounded-md border border-border bg-background px-3";
@@ -279,6 +345,10 @@ function FieldRow({
           className={input}
         >
           {value === "" && <option value="">Not set</option>}
+          {/* a stored value the list does not name (an older spelling): shown as it is, never replaced silently */}
+          {value !== "" && !field.options.some(([v]) => v === value) && (
+            <option value={String(value)}>{String(value)}</option>
+          )}
           {field.options.map(([v, label]) => (
             <option key={v} value={v}>
               {label}
@@ -306,7 +376,7 @@ function FieldRow({
           max={field.kind === "number" ? field.max : undefined}
           step={field.kind === "number" ? (field.step ?? 1) : undefined}
           maxLength={field.kind === "text" ? field.maxLength : undefined}
-          placeholder={field.kind === "number" ? field.empty : undefined}
+          placeholder={field.kind === "number" && storedEmpty ? field.empty : undefined}
           onChange={(e) => onChange(field.key, e.target.value)}
           className={input}
         />
