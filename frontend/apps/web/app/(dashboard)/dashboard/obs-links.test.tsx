@@ -116,6 +116,35 @@ describe("OBS links", () => {
     expect(document.body.textContent).not.toContain(SECRET); // gone with the view's memory
   });
 
+  it("after a create with no clear answer, reads the list again and says a link may have been made", async () => {
+    await open();
+    answers.createObsToken = () => ({
+      ok: false,
+      error: { kind: "network", error: "The API could not be reached" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Make a new link…" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Make a new link" }));
+    });
+    expect(screen.getByText(/could not confirm the new link/)).toBeTruthy();
+    expect(screen.getByText(new RegExp(`stops working within ${GRACE_SECONDS} seconds`))).toBeTruthy();
+    expect(names()).toEqual(["obsTokens", "createObsToken", "obsTokens"]); // read again, never retried
+  });
+
+  it("shows a plain refusal as the API words it", async () => {
+    await open();
+    answers.createObsToken = () => ({
+      ok: false,
+      error: { kind: "http", status: 429, error: "Too many requests", code: "rate_limited" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Make a new link…" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Make a new link" }));
+    });
+    expect(screen.getByText("Too many requests")).toBeTruthy();
+    expect(screen.queryByText(/could not confirm/)).toBeNull();
+  });
+
   it("revokes a link only after a confirmation", async () => {
     await open();
     const list = within(screen.getByRole("region", { name: "Your links" }));
