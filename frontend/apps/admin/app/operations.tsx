@@ -14,6 +14,7 @@ import {
   type Resolution,
   type SystemAlert,
 } from "../lib/admin";
+import { plain } from "../lib/text";
 import { Retry, when } from "./applications";
 import { useGuard } from "./approval";
 
@@ -125,7 +126,7 @@ function Donations({ ctx }: { ctx: Ctx }) {
           {data.donations.map((d: AdminDonation) => (
             <li key={d.donation_id} className="space-y-1 px-3 py-2">
               <p>
-                <span className="font-medium">{d.donor_name}</span> · {d.amount} {d.currency} (net ₹
+                <span className="font-medium">{plain(d.donor_name)}</span> · {d.amount} {d.currency} (net ₹
                 {d.net_inr}) to /{d.streamer_slug} · {d.moderation_status}
                 {d.reversal_flag ? ` · ${d.reversal_flag}` : ""}
               </p>
@@ -135,7 +136,11 @@ function Donations({ ctx }: { ctx: Ctx }) {
                 {d.hypersound_url ? " · HyperSound" : ""}
                 {d.media_url ? " · picture" : ""}
                 {d.ai_kind ? ` · AI ${d.ai_kind}` : ""}
-                {d.message && d.message_visible ? ` · "${d.message}"` : d.message ? " · message hidden" : ""}
+                {d.message && d.message_visible
+                  ? ` · "${plain(d.message)}"`
+                  : d.message
+                    ? " · message hidden"
+                    : ""}
               </p>
             </li>
           ))}
@@ -250,6 +255,9 @@ function Alerts({ ctx }: { ctx: Ctx }) {
                 {a.severity}
               </span>{" "}
               · {a.kind} · {a.code} · {when(a.created_at)}
+              {contextText(a.context) && (
+                <span className="block text-muted-foreground">{contextText(a.context)}</span>
+              )}
               {a.notified_at ? " · sent to Discord" : " · not delivered yet"}
             </li>
           ))}
@@ -323,6 +331,20 @@ function Payments({ ctx }: { ctx: Ctx }) {
             {Object.entries(data.accounting.counts)
               .map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`)
               .join(" · ")}
+          </p>
+          <p>
+            Refunds Razorpay reports:{" "}
+            <span
+              className={
+                data.refund_snapshots.counts.missing_refund_evidence ? "font-semibold text-destructive" : ""
+              }
+            >
+              {data.refund_snapshots.counts.missing_refund_evidence ?? 0} not recorded by HyperChat
+            </span>{" "}
+            · {data.refund_snapshots.counts.pending_refunds ?? 0} pending ·{" "}
+            {data.refund_snapshots.counts.snapshot_behind ?? 0} snapshot(s) behind ·{" "}
+            {data.refund_snapshots.counts.consistent ?? 0} consistent ·{" "}
+            {data.refund_snapshots.counts.no_snapshot ?? 0} without a snapshot
           </p>
           {data.items.filter((i) => i.attention).length > 0 && (
             <ul className="space-y-1">
@@ -424,6 +446,15 @@ function CaptureRow({
       )}
     </li>
   );
+}
+
+/** An alert's context as text (ids and codes), without the delivery bookkeeping, as its Discord message does. */
+export function contextText(context: Record<string, unknown> | null) {
+  if (!context) return "";
+  return Object.entries(context)
+    .filter(([k, v]) => !k.startsWith("delivery_") && v !== null && v !== undefined && v !== "")
+    .map(([k, v]) => `${k.replace(/_/g, " ")}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`)
+    .join(" · ");
 }
 
 function Select({
