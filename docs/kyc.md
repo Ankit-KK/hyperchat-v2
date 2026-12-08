@@ -185,6 +185,65 @@ in Didit's `document_subtype`. `document_type` is a human label ("Tax Card"), so
 it is, every approval is non-PAN, i.e. activated with payouts held. Adjust `kyc_document_policy` as the operator if
 the sandbox shows otherwise.
 
+## PAN identity matching (migration 0082, OD-P9): prepared, DISABLED
+
+Owner, 2026-12-08: "If an approved creator's verified identity matches another existing creator, hold the case for
+manual owner review. Do not automatically suspend, merge or modify either account."
+
+**What it does once enabled.** After the database accepts a signed Approved webhook, the API takes the decision's PAN
+(trimmed, upper-cased, strictly `AAAAA9999A`; anything else is refused), computes
+`HMAC-SHA256(key, "hyperchat/pan-identity/v1:" + PAN)` in memory and hands only the hex digest to
+`kyc_identity_fingerprint_record`. The database keeps one fingerprint per KYC session (closed to every runtime role).
+When two creator owners share a digest under the same key, it opens **one review case** for the pair, and nothing else:
+no status, affiliation, page, payout, KYC, login, rate or commission change on either account. Repeating a call never
+opens another case; concurrent recordings are serialised by one advisory lock.
+
+**Review.** `GET /api/v1/admin/kyc/identity-matches` (any admin) lists the cases with the two accounts and their
+creators, never a PAN or a digest. `POST /api/v1/admin/kyc/identity-matches/{case_id}/resolve` records
+`same_person` or `different_people` with a reason (10 to 500 characters). Only the account named in
+`kyc_identity_matching_policy.reviewer_user_id` may decide, with the step-up grant `kyc.identity_match.resolve` on
+`identity-match-case:{id}` with `{decision}`; the grant is required even while step-up enforcement is `draft`. The
+decision changes no account: any action uses the existing admin routes, by hand.
+
+**After a decision.** `different_people`: the same two fingerprints never reopen; a new matching fingerprint (a
+re-verification) may open a new case. `same_person`: stays resolved for that pair while they still match; a yearly
+re-verification does not reopen it.
+
+**The G7 verdict** (`agency_identity_verdict(signup)`, owner only, read live from the fingerprints): `unavailable`
+(disabled, no key id, no fingerprint of the creator under the key, or any other KYC-approved creator owner not yet
+fingerprinted under it), `match` (a pair resolved `same_person`), `ambiguous` (an open case, or a matching
+fingerprint without a `different_people` decision on those two fingerprints), else `none`. Activation (F2) proceeds
+only on `none` and writes nothing else on any other answer. Agencies never see a verdict, a case or why an activation
+waits.
+
+**Never stored or shown:** the PAN, the digest (outside its closed table), the key. Early or replayed webhooks carry
+only statuses, so nothing is recorded for them: those users stay `unavailable` until they re-verify or the
+controlled backfill runs.
+
+**The key.** A root-only credential file the owner types in (systemd `LoadCredential` or equivalent), named by
+`HYPERCHAT_PAN_IDENTITY_KEY_FILE`, at least 32 bytes, with its label in `HYPERCHAT_PAN_IDENTITY_KEY_ID`; never in the
+database or the repository. Changing the key means every older fingerprint stops matching: the verdict is
+`unavailable` until re-verification or the backfill under the new key.
+
+**Gates before enabling (none is met today):**
+1. Didit's `document_number` field and its PAN format confirmed on a real PAN result (the code reads
+   `id_verifications[].document_number` of the Approved documents, all agreeing).
+2. Didit capability and the privacy validation of the HMAC (OD-P9).
+3. Key custody: the owner creates the credential on the host; nobody else holds it.
+4. The owner names the reviewer and enables the policy, as the schema owner:
+   `UPDATE public.kyc_identity_matching_policy SET enabled = true, key_id = '<label>', reviewer_user_id = '<id>',
+   changed_at = now(), change_note = '<why>'`.
+5. Coverage: until every KYC-approved creator owner has a fingerprint, every verdict is `unavailable`. Count the gap
+   before and after the backfill:
+   ```sql
+   SELECT count(DISTINCT s.user_id) FROM public.streamers s
+   WHERE s.user_id IS NOT NULL
+     AND EXISTS (SELECT 1 FROM public.kyc_provider_config c WHERE public.user_kyc_approved(s.user_id, c.environment))
+     AND NOT EXISTS (SELECT 1 FROM public.kyc_identity_fingerprints f, public.kyc_identity_matching_policy p
+                     WHERE f.user_id = s.user_id AND f.key_id = p.key_id);
+   ```
+   The controlled backfill (OD-P9) is a separate, owner-approved step; it is not built here.
+
 ## Didit accounts (migration 0040)
 
 The database can hold several Didit accounts (owner requirement 2026-11-27: spread cost and free quota, and

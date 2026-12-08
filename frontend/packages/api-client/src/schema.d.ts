@@ -952,6 +952,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/kyc/identity-matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Identity Matches
+         * @description The identity match queue (0082): open cases first, then resolved ones with the decision and reason.
+         */
+        get: operations["identity_matches_api_v1_admin_kyc_identity_matches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/kyc/identity-matches/{case_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Identity Match
+         * @description Record the reviewer's decision (step-up kyc.identity_match.resolve on identity-match-case:{id} with
+         *     {decision}). It records the decision only: any change to either account uses the existing admin actions.
+         */
+        post: operations["resolve_identity_match_api_v1_admin_kyc_identity_matches__case_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/onboarding": {
         parameters: {
             query?: never;
@@ -3978,6 +4019,13 @@ export interface components {
             /** Sounds */
             sounds: components["schemas"]["Hypersound"][];
         };
+        /** IdentityResolve */
+        IdentityResolve: {
+            /** Decision */
+            decision: string;
+            /** Reason */
+            reason: string;
+        };
         /** ImageReplace */
         ImageReplace: {
             /** Image Key */
@@ -6492,6 +6540,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    identity_matches_api_v1_admin_kyc_identity_matches_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    resolve_identity_match_api_v1_admin_kyc_identity_matches__case_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityResolve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

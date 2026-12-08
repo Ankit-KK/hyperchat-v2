@@ -48,6 +48,7 @@ GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/agency-applications/{application_id}/reject"): "an application holds no authority",
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/commission-rates"): "sets a future rate (never edits one; no money moves)",
     ("POST", "/api/v1/admin/agencies/{agency_id}/owner-invite"): "grants (an invite)",
+    ("POST", "/api/v1/admin/kyc/identity-matches/{case_id}/resolve"): "records the owner's decision only (0082: no account changes)",
     ("POST", "/api/v1/admin/users/{user_id}/kyc/refresh"):"reconciles with Didit; the KYC witness covers its result",
 }
 

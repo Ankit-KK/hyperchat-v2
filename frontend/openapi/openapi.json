@@ -2174,6 +2174,28 @@
         "title": "Hypersounds",
         "type": "object"
       },
+      "IdentityResolve": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "maxLength": 32,
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "reason"
+        ],
+        "title": "IdentityResolve",
+        "type": "object"
+      },
       "ImageReplace": {
         "additionalProperties": false,
         "properties": {
@@ -7533,6 +7555,77 @@
           }
         },
         "summary": "Enforcement Preview",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/kyc/identity-matches": {
+      "get": {
+        "description": "The identity match queue (0082): open cases first, then resolved ones with the decision and reason.",
+        "operationId": "identity_matches_api_v1_admin_kyc_identity_matches_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Identity Matches",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/kyc/identity-matches/{case_id}/resolve": {
+      "post": {
+        "description": "Record the reviewer's decision (step-up kyc.identity_match.resolve on identity-match-case:{id} with\n{decision}). It records the decision only: any change to either account uses the existing admin actions.",
+        "operationId": "resolve_identity_match_api_v1_admin_kyc_identity_matches__case_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityResolve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Identity Match",
         "tags": [
           "admin"
         ]

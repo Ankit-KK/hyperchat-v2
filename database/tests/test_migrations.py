@@ -78,6 +78,10 @@ EXPECTED_TABLES = {
     "agency_margin_cost_inputs",  # 0081
     "agency_commission_loss_approvals",  # 0081
     "agency_commission_rate_margins",  # 0081
+    "kyc_identity_matching_policy",  # 0082
+    "kyc_identity_fingerprints",  # 0082
+    "kyc_identity_match_cases",  # 0082
+    "kyc_identity_match_resolutions",  # 0082
 }
 
 
@@ -868,7 +872,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_suspend(uuid,uuid,text,text)", "agency_reinstate(uuid,uuid,text)", "agency_portal_access(uuid)",
                 # 0081 (margins): app and readonly SELECT on the three records, app's EXECUTE on the two admin views
                 "agency_margin_cost_inputs", "agency_commission_loss_approvals", "agency_commission_rate_margins",
-                "agency_commission_margins(uuid)", "agency_commission_margin_warnings()")
+                "agency_commission_margins(uuid)", "agency_commission_margin_warnings()",
+                # 0082 (PAN identity matching): app's EXECUTE on its three definers; the self-check pins them
+                "kyc_identity_fingerprint_record(uuid,text,text)", "kyc_identity_match_resolve(uuid,text,text)",
+                "kyc_identity_match_cases_list()")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6735,5 +6742,51 @@ def test_agency_margins_round_trip_restores_the_policy_row_and_the_rate_setter(m
         finally:
             with _owner() as conn:
                 conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = NULL")
+    finally:
+        command.upgrade(cfg, "head")
+
+
+# ── PAN identity matching, prepared and disabled (migration 0082, OD-P9) ──
+IDENTITY_MATCHING = "0082"
+
+
+def _identity_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relname IN ('kyc_identity_matching_policy', "
+                             "'kyc_identity_fingerprints', 'kyc_identity_match_cases', "
+                             "'kyc_identity_match_resolutions')").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE proname IN ('kyc_identity_fingerprint_record', "
+                             "'kyc_identity_match_resolve', 'kyc_identity_match_cases_list', "
+                             "'agency_identity_verdict')").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%kyc.identity_match.resolve%' FROM pg_constraint "
+                             "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0])
+
+
+def test_identity_matching_round_trip_ships_disabled_and_refuses_a_configured_policy(monkeypatch):
+    """Head-agnostic: down to its base and back. It ships disabled with no key id and no reviewer; the downgrade
+    refuses, changing nothing, once the owner configured the policy."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(IDENTITY_MATCHING).down_revision
+    try:
+        command.downgrade(cfg, base)
+        before = _identity_state()
+        assert before == (0, 0, False)
+        command.upgrade(cfg, IDENTITY_MATCHING)
+        assert _identity_state() == (4, 4, True)
+        with _owner() as conn:
+            assert conn.execute("SELECT enabled, key_id, reviewer_user_id FROM public.kyc_identity_matching_policy"
+                                ).fetchall() == [(False, None, None)]
+            conn.execute("UPDATE public.kyc_identity_matching_policy SET key_id = 'test-only'")
+        try:
+            with pytest.raises(Exception, match="downgrade of 0082 stopped"):
+                command.downgrade(cfg, base)
+            assert _identity_state() == (4, 4, True)
+        finally:
+            with _owner() as conn:
+                conn.execute("UPDATE public.kyc_identity_matching_policy SET key_id = NULL")
+        command.downgrade(cfg, base)
+        assert _identity_state() == before
     finally:
         command.upgrade(cfg, "head")

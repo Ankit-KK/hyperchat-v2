@@ -1934,6 +1934,11 @@ HEAD_DELTAS = {
                              "read-only margin definers over the ledger, and agency_commission_rate_set redrawn; the "
                              "pinned commission poster, agency_commission_rate_at and every ledger and payment object "
                              "untouched; no rate is rewritten"),
+    "0082": no_payment_delta("PAN identity matching, prepared and disabled (OD-P9; owner 2026-12-08): four KYC tables "
+                             "closed to every runtime role (policy, fingerprints, match cases, resolutions; not "
+                             "TRIGGER_RELS), three app definers (record, resolve, the case list) and the owner-only "
+                             "agency_identity_verdict; the step-up action CHECK widened; no existing definer redrawn, "
+                             "no account, payout, ledger or payment object changed"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

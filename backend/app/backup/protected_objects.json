@@ -136,6 +136,10 @@
    "from": "0001",
    "roles": []
   },
+  "public.agency_identity_verdict(uuid)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.agency_invitation_agency(text,text)": {
    "from": "0001",
    "roles": [
@@ -599,6 +603,24 @@
   "public.kyc_hmac_sha256(bytea,bytea)": {
    "from": "0001",
    "roles": []
+  },
+  "public.kyc_identity_fingerprint_record(uuid,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.kyc_identity_match_cases_list()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.kyc_identity_match_resolve(uuid,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
   },
   "public.kyc_lift_restriction(uuid,uuid,text,text)": {
    "from": "0001",
@@ -2615,6 +2637,94 @@
      "hyperchat_app",
      "hyperchat_readonly"
     ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "kyc_identity_fingerprints": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "kyc_identity_match_cases": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "kyc_identity_match_resolutions": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "kyc_identity_matching_policy": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
    },
    "TRUNCATE": {
     "from": "0001",
@@ -4764,5 +4874,5 @@
    }
   }
  },
- "through": "0081"
+ "through": "0082"
 }

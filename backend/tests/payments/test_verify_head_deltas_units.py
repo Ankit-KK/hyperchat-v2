@@ -1546,3 +1546,20 @@ def test_the_margins_head_moves_no_payment_expectation():
         FIXTURE_MARGINS["behaviour_heads"][MARGINS_HEAD]]
     assert snap == snapshot.canonical(after_fields(HOLDS_HEAD))
     assert found(at(MARGINS_HEAD), MARGINS_HEAD) == []
+
+
+IDENTITY_HEAD = "0082"  # PAN identity matching, prepared and disabled (OD-P9)
+FIXTURE_IDENTITY = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{IDENTITY_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_identity_matching_head_moves_no_payment_expectation():
+    """Head 0082: closed KYC tables and new definers only. Its expectations are the margins head's (0081) exactly."""
+    snap = snapshot.canonical(after_fields(IDENTITY_HEAD))
+    assert list(FIXTURE_IDENTITY["heads"]) == [IDENTITY_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_IDENTITY["heads"][IDENTITY_HEAD]
+    assert snap == FIXTURE_IDENTITY["snapshots"][FIXTURE_IDENTITY["heads"][IDENTITY_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, IDENTITY_HEAD) == FIXTURE_IDENTITY["behaviours"][
+        FIXTURE_IDENTITY["behaviour_heads"][IDENTITY_HEAD]]
+    assert snap == snapshot.canonical(after_fields(MARGINS_HEAD))
+    assert found(at(IDENTITY_HEAD), IDENTITY_HEAD) == []

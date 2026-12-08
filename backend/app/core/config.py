@@ -343,6 +343,11 @@ class Settings(BaseSettings):
     # KYC PR4 restore witness (app.kyc.witness): an append-only file OUTSIDE PostgreSQL holding the highest KYC
     # enforcement generation / state seen. Unset: only the untouched pre-rollout database is accepted.
     kyc_witness_path: str | None = None
+    # Migration 0082 (OD-P9), DISABLED unless both are set AND the database policy is enabled by the owner: a
+    # root-only credential file holding the PAN identity HMAC key (never in the database or the repository) and its
+    # label. A new key makes older fingerprints stop matching (the verdict becomes 'unavailable').
+    pan_identity_key_file: str | None = None
+    pan_identity_key_id: str | None = None
 
     @property
     def didit_configured(self) -> bool:

@@ -70,6 +70,8 @@ ACTIONS = {
     # Partner Program (migration 0080): an admin suspends or reinstates an agency (OD-P4)
     "agency.suspend": "action",
     "agency.reinstate": "action",
+    # migration 0082: the named reviewer resolves a PAN identity match case (owner 2026-12-08)
+    "kyc.identity_match.resolve": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")

@@ -155,7 +155,9 @@ Existing-creator protection, email/account half (`agency_creator_match`, owner o
 | `none` | no match | `pending_identity` |
 
 The KYC identity half (CR-07..CR-11 "plus verified KYC identity") needs G7 evidence and is not built: no affiliation
-state beyond `pending_identity` exists, so no affiliation can take effect.
+state beyond `pending_identity` exists, so no affiliation can take effect. Its cross-creator identity check is
+0082's `agency_identity_verdict(signup)` (docs/kyc.md, "PAN identity matching"): owner-only, disabled today, so it
+answers `unavailable`; activation may proceed only on `none`, and no agency ever sees the verdict or a case.
 
 Admin: `GET /api/v1/admin/agency-affiliations?state=needs_admin_review|pending_identity|refused|all`, `GET .../{id}`
 (with events), `POST .../{id}/resolve` `{decision: clear|refuse, note}`. Clearing needs step-up
