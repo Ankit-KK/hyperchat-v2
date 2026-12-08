@@ -23,9 +23,29 @@ type Body<O> = O extends { requestBody?: { content: { "application/json": infer 
  */
 export type ApiError =
   | { kind: "unauthorized"; status: 401; error: string; code: string | null }
-  | { kind: "http"; status: number; error: string; code: string | null }
+  | {
+      kind: "http";
+      status: number;
+      error: string;
+      code: string | null;
+      /** Step-up errors (backend app/stepup/grants.py) name their reason, not a code: mfa_required, step_up_required... */
+      reason?: string;
+      /** With step_up_required: exactly the action, target and params to approve (never guessed by the client). */
+      step_up?: StepUpAction;
+    }
   | { kind: "timeout"; error: string }
   | { kind: "network"; error: string };
+
+/** The action a passkey approves (backend app/stepup/canonical.py): checked again before any ceremony. */
+export type StepUpAction = { action: string; target: string; params: Record<string, unknown> };
+const isStepUp = (v: unknown): v is StepUpAction =>
+  !!v &&
+  typeof v === "object" &&
+  typeof (v as StepUpAction).action === "string" &&
+  typeof (v as StepUpAction).target === "string" &&
+  !!(v as StepUpAction).params &&
+  typeof (v as StepUpAction).params === "object" &&
+  !Array.isArray((v as StepUpAction).params);
 
 export type ApiResult<T> = { ok: true; status: number; data: T } | { ok: false; error: ApiError };
 
@@ -124,7 +144,14 @@ export function createApiClient({
       typeof fields.error === "string" ? fields.error : `Request failed (HTTP ${response.status})`;
     const code = typeof fields.code === "string" ? fields.code : null;
     if (response.status === 401) return fail({ kind: "unauthorized", status: 401, error, code });
-    return fail({ kind: "http", status: response.status, error, code });
+    return fail({
+      kind: "http",
+      status: response.status,
+      error,
+      code,
+      ...(typeof fields.reason === "string" ? { reason: fields.reason } : {}),
+      ...(isStepUp(fields.step_up) ? { step_up: fields.step_up } : {}),
+    });
   }
 
   function fail(error: ApiError) {
