@@ -48,7 +48,9 @@ describe("tier editor", () => {
     show("message_char_tiers", chars);
     expect(field("Tier 1 from (INR)").value).toBe("40");
     expect(field("Tier 2 characters").value).toBe("300");
-    expect(screen.getByText(/below your lowest tier has no character limit/)).toBeTruthy();
+    expect(
+      screen.getByText(/below your lowest tier can be up to HyperChat.s standard 500 characters/),
+    ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save tiers" }).matches(":disabled")).toBe(true);
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
     expect(violations).toEqual([]);
@@ -114,14 +116,18 @@ describe("tier editor", () => {
 
   it("allows at most five tiers", () => {
     show("message_char_tiers", []);
-    expect(screen.getByText(/a message of any amount has no character limit/)).toBeTruthy();
+    expect(
+      screen.getByText(/a message of any amount can be up to HyperChat.s standard 500 characters/),
+    ).toBeTruthy();
     for (let i = 0; i < 5; i++) fireEvent.click(screen.getByRole("button", { name: "Add a tier" }));
     expect(screen.getByRole("button", { name: "Add a tier" }).matches(":disabled")).toBe(true);
   });
 
-  it("says when stored entries in an older form are left out", () => {
+  it("says when stored entries in an older form are left out, and saving unchanged rows replaces them", async () => {
     show("message_char_tiers", [{ min_amount: 40, max_chars: 200 }, { min_amount: "x" }]);
     expect(screen.getByText(/older form and are not shown here/)).toBeTruthy();
+    await save();
+    expect(calls[0]!.args).toEqual(["c1", { message_char_tiers: [{ min_amount: 40, max_chars: 200 }] }]);
     expect(rowsFrom("message_char_tiers", null)).toEqual({ rows: [], skipped: false });
     expect(rowsFrom("message_char_tiers", { a: 1 }).skipped).toBe(true);
     expect(tierProblem("message_char_tiers", [{ amount: "40.5", size: "100" }])).toMatch(
