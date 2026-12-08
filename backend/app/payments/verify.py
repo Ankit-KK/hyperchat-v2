@@ -1923,11 +1923,12 @@ HEAD_DELTAS = {
     "0079": no_payment_delta("Partner Program agency owner password reset: agency_password_reset_tokens (new table, "
                              "closed to the runtime roles, not TRIGGER_RELS) and two definers for hyperchat_auth "
                              "(issue, redeem: password, link burn, agency session revocation); no payment object"),
-    "0080": no_payment_delta("Partner Program suspension, reinstatement, OD-P4 hold releases and OD-P5 holds: three "
-                             "append-only partner tables (not TRIGGER_RELS), partner definers and the shared portal "
-                             "access rule; re-renders partner functions only (agency_close, agency_affiliation_terminate, the agency session trigger, "
-                             "agency_invoice_balance / _submit / _decide / _threshold_set, the agency reset); the pinned commission "
-                             "poster and every payment object untouched; no commission is cancelled or paid"),
+    "0080": no_payment_delta("Partner Program suspension, reinstatement, OD-P5 for-cause holds, owner decisions and hold "
+                             "lifts: four append-only partner tables (not TRIGGER_RELS), partner definers and the "
+                             "shared portal access rule; redraws partner functions only (agency_close, "
+                             "agency_affiliation_terminate, the agency session trigger, agency_invoice_balance / "
+                             "_submit / _decide / _threshold_set, the agency reset); the pinned commission poster and "
+                             "every payment object untouched; no commission is cancelled or paid"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
