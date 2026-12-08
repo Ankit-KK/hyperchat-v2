@@ -120,7 +120,7 @@ export function SoundPicker({
       {shown.length === 0 && (
         <p className="text-sm text-muted-foreground">No sound matches “{query.trim()}”.</p>
       )}
-      <ul className="max-h-60 space-y-1 overflow-y-auto rounded-[10px] border border-border p-2">
+      <ul className="max-h-60 space-y-1 overflow-y-auto rounded-[10px] md:max-h-44 border border-border p-2">
         {shown.map((sound) => (
           <li
             key={sound.audio_url}
