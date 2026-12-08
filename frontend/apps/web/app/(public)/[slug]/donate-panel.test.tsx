@@ -738,7 +738,7 @@ describe("uploads", () => {
     expect(names().filter((x) => x === "uploadGrant")).toHaveLength(1);
   });
 
-  it("records WebM/Opus within the amount's limit, then uploads it as audio/webm", async () => {
+  it("records WebM/Opus within the amount's limit, plays it back, then uploads it as audio/webm", async () => {
     answers.upload = () => ok({ voice_message_url: VOICE_URL }, 201);
     await open();
     fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
@@ -752,7 +752,7 @@ describe("uploads", () => {
       fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
     });
     expect(trackStops).toHaveLength(1); // the microphone is released
-    expect(screen.getByText(/^Recorded: [0-9]+ s[.]$/)).toBeTruthy();
+    expect(screen.getByLabelText("Your voice message")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Record again" })).toBeTruthy();
     send();
     await vi.waitFor(() => expect(names()).toContain("checkout"));
@@ -778,7 +778,54 @@ describe("uploads", () => {
       vi.advanceTimersByTime(1_000);
     });
     expect(recorders[0]!.state).toBe("inactive");
-    expect(screen.getByText(/^Recorded: [0-9]+ s[.]$/)).toBeTruthy();
+    expect(screen.getByLabelText("Your voice message")).toBeTruthy();
+  });
+
+  it("starts one stream and one recorder however often Record is clicked during the permission prompt", async () => {
+    let grant!: (s: unknown) => void;
+    let asked = 0;
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: () => {
+          asked += 1;
+          return new Promise((resolve) => (grant = resolve));
+        },
+      },
+    });
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    const record = screen.getByRole("button", { name: "Record a voice message" });
+    fireEvent.click(record);
+    fireEvent.click(record);
+    await act(async () => grant({ getTracks: () => [{ stop: () => trackStops.push(1) }] }));
+    expect(asked).toBe(1);
+    expect(recorders).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+    });
+    expect(recorders[0]!.state).toBe("inactive");
+    expect(trackStops).toHaveLength(1);
+  });
+
+  it("releases the microphone and says so when the recorder cannot start", async () => {
+    vi.stubGlobal(
+      "MediaRecorder",
+      class extends FakeRecorder {
+        override start() {
+          throw new DOMException("busy", "InvalidStateError");
+        }
+      },
+    );
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
+    });
+    expect(screen.getByText(/The microphone is not available/)).toBeTruthy();
+    expect(trackStops).toHaveLength(1);
+    expect(screen.queryByRole("status")).toBeNull(); // not shown as recording
+    expect(screen.getByRole("button", { name: "Record a voice message" })).toBeTruthy(); // and a new try is possible
   });
 
   describe("a browser that cannot record WebM (Safari)", () => {
