@@ -33,7 +33,7 @@ import { useEffect, useRef } from "react";
  * The website's signup background (github.com/Ankit-KK/hyperchat-frontend src/components/ui/login-form.tsx
  * SmokeyBackground at 57a072f119, itself Lightswind UI's, MIT, notice above): copper smoke on charcoal, plain WebGL, no library or remote asset. Kept from there:
  * one context, 65% resolution, no React updates on pointer movement, playback only while visible, one still frame
- * for reduced motion, full cleanup. Added: the context is released on unmount. With no WebGL nothing is drawn and the
+ * for reduced motion, full cleanup. The context itself is kept: React may run the effect again on the same canvas (Strict Mode). With no WebGL nothing is drawn and the
  * page's own charcoal background shows; the form never waits for it.
  */
 const VERTEX = `
@@ -87,7 +87,6 @@ export function SmokeyBackground() {
     const release = () => {
       shaders.forEach((s) => gl.deleteShader(s));
       gl.deleteProgram(program);
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
     };
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return release();
     gl.useProgram(program);
