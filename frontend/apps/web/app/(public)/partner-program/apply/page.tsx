@@ -14,22 +14,26 @@ export const metadata: Metadata = { title: "Apply to the Partner Program — Hyp
 export default function Page() {
   return (
     <main className="hc-partner hc-surface-ivory">
-      <div className="hc-partner-heading">
-        <p className="hc-eyebrow">HyperChat / Partner Program</p>
-        <h1 className="hc-auth-title">Apply to the Partner Program</h1>
-        <p>
-          For agencies and organizations that work with creators. Read about the program on the{" "}
-          <a className="underline" href={WEBSITE.program}>
-            Partner Program page
-          </a>{" "}
-          and how HyperChat uses these details in the{" "}
-          <a className="underline" href={WEBSITE.privacy}>
-            Privacy Policy
-          </a>
-          .
-        </p>
+      {/* The same column as the header and footer (max-w-5xl, px-4). */}
+      <div className="hc-partner-inner mx-auto max-w-5xl px-4">
+        <div className="hc-partner-heading">
+          <p className="hc-eyebrow">HyperChat / Partner Program</p>
+          <h1 className="hc-auth-title">Apply to the Partner Program</h1>
+          <p>
+            For agencies and organizations that work with creators. Read about the program on the{" "}
+            <a className="underline" href={WEBSITE.program}>
+              Partner Program page
+            </a>{" "}
+            and how HyperChat uses these details in the{" "}
+            <a className="underline" href={WEBSITE.privacy}>
+              Privacy Policy
+            </a>
+            .
+          </p>
+        </div>
+        {/* No public route publishes the Partner Program terms yet, so applications are not open. */}
+        <AgencyApplicationForm terms={null} />
       </div>
-      <AgencyApplicationForm />
     </main>
   );
 }
