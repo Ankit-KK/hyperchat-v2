@@ -1,8 +1,26 @@
 import type { Zone } from "./hosts";
 
-export type HeaderOptions = { nonce: string; apiOrigin: string; dev: boolean; https: boolean };
+/** `mediaOrigin`: the media bucket's origin (signed HyperSound previews play from it); none means no previews. */
+export type HeaderOptions = {
+  nonce: string;
+  apiOrigin: string;
+  dev: boolean;
+  https: boolean;
+  mediaOrigin?: string | null;
+};
+
+/** The origin of `HYPERCHAT_MEDIA_BASE_URL` (`https://<account>.r2.cloudflarestorage.com/<bucket>`), https only. */
+export function mediaOriginOf(base: string | undefined): string | null {
+  try {
+    const url = new URL(base ?? "");
+    return url.protocol === "https:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
 
 const RAZORPAY_CONNECT = "https://api.razorpay.com https://lumberjack.razorpay.com";
+const PUSHER_CONNECT = "wss://*.pusher.com";
 const RAZORPAY_FRAMES = "https://api.razorpay.com https://checkout.razorpay.com";
 
 /**
@@ -12,7 +30,7 @@ const RAZORPAY_FRAMES = "https://api.razorpay.com https://checkout.razorpay.com"
  */
 export function securityHeaders(
   zone: Zone,
-  { nonce, apiOrigin, dev, https }: HeaderOptions,
+  { nonce, apiOrigin, dev, https, mediaOrigin }: HeaderOptions,
 ): Record<string, string> {
   const csp = [
     "default-src 'self'",
@@ -25,10 +43,20 @@ export function securityHeaders(
     "font-src 'self'",
     // Donor checkout runs on the public host only: Razorpay Checkout's frame and its API (checkout.js itself loads
     // under 'strict-dynamic'). Razorpay publishes no host list; a real payment on DEV is still to be checked.
+    // The dashboard's live moderation updates: Pusher's websocket (ws-<cluster>.pusher.com; the cluster comes from
+    // the API at runtime, so the host is a wildcard). Dashboard host only. Also the dashboard's soundboard uploads:
+    // a presigned PUT signed against the same R2 endpoint as the signed media, so exactly the media bucket's origin.
     zone === "public"
       ? `connect-src 'self' ${apiOrigin} ${RAZORPAY_CONNECT}`
-      : `connect-src 'self' ${apiOrigin}`,
+      : zone === "dashboard"
+        ? `connect-src 'self' ${apiOrigin} ${PUSHER_CONNECT}${mediaOrigin ? ` ${mediaOrigin}` : ""}`
+        : `connect-src 'self' ${apiOrigin}`,
     ...(zone === "public" ? [`frame-src ${RAZORPAY_FRAMES}`] : []),
+    // Public host only. HyperSound previews: the API signs a bucket URL for a minute, so only that bucket's origin.
+    // blob: the donor hears their own voice recording before sending it (a local object URL, never fetched).
+    ...(zone === "public" ? [`media-src 'self' blob:${mediaOrigin ? ` ${mediaOrigin}` : ""}`] : []),
+    // Dashboard: the creator hears a voice message or sound before moderating it (signed bucket URLs only, no blob:).
+    ...(zone === "dashboard" && mediaOrigin ? [`media-src 'self' ${mediaOrigin}`] : []),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

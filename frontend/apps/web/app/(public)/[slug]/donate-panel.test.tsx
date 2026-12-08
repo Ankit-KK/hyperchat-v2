@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isMarketingPath } from "../../../lib/marketing";
 import type { Creator, Pricing } from "./creator";
 
 // The donor API and Razorpay Checkout are replaced: each test sets the answers and records every call.
@@ -16,7 +17,19 @@ const call =
   };
 vi.mock("./donor-api", () => ({
   donorApi: Object.fromEntries(
-    ["paymentOptions", "pricing", "checkout", "confirm", "status", "attempt"].map((n) => [n, call(n)]),
+    [
+      "paymentOptions",
+      "pricing",
+      "checkout",
+      "confirm",
+      "status",
+      "attempt",
+      "hypersounds",
+      "soundboard",
+      "preview",
+      "uploadGrant",
+      "upload",
+    ].map((n) => [n, call(n)]),
   ),
   isStripe: (order: object) => "checkout_url" in order,
 }));
@@ -104,6 +117,20 @@ describe("the form", () => {
     expect(violations).toEqual([]);
   });
 
+  it("links the website's Viewer Terms, Refunds and Privacy by the Send button, in a new tab", async () => {
+    await fill();
+    const policies = within(screen.getByRole("navigation", { name: "Policies" }));
+    expect(policies.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["Viewer Terms", "/viewer-terms"],
+      ["Refunds", "/cancellation-refunds"],
+      ["Privacy", "/privacy-policy"],
+    ]);
+    for (const a of policies.getAllByRole("link")) {
+      expect(a.getAttribute("target")).toBe("_blank");
+      expect(isMarketingPath(a.getAttribute("href")!)).toBe(true);
+    }
+  });
+
   it("offers Razorpay or Stripe before the first attempt, with Stripe's minimum", async () => {
     answers.paymentOptions = () =>
       ok({ gateways: ["razorpay", "stripe"], stripe_minimums: { INR: "50.00" } });
@@ -123,7 +150,18 @@ describe("the form", () => {
     expect(checkouts).toHaveLength(1);
     expect(checkouts[0]!.args).toEqual([
       "tsukii",
-      { name: "Ravi", amount: "100.50", currency: "INR", message: "hi", gateway: "razorpay" },
+      {
+        name: "Ravi",
+        amount: "100.50",
+        currency: "INR",
+        message: "hi",
+        voice_message_url: null,
+        media_url: null,
+        hypersound_url: null,
+        ai_kind: null,
+        ai_prompt: null,
+        gateway: "razorpay",
+      },
     ]);
     expect(tokenStore.get("hc_1_abc")).toBe(TOKEN); // kept for this order only
   });
@@ -401,7 +439,14 @@ describe("after a cancelled Stripe Checkout, paying with Razorpay instead", () =
     answers.confirm = () => status("pending", "Payment reported, waiting for the provider");
     const replace = vi.spyOn(window.history, "replaceState");
     await switchToRazorpay();
-    expect(await screen.findByText("Payment reported, waiting for the provider")).toBeTruthy();
+    // Not the confirm's message: with no first order (a Stripe return) the next status poll runs at once and
+    // replaces it. Wait for confirm, then for that poll's answer on screen: no retry before it or after it.
+    await vi.waitFor(() => {
+      const confirmed = names().lastIndexOf("confirm");
+      expect(confirmed).toBeGreaterThanOrEqual(0);
+      expect(names().slice(confirmed + 1)).toContain("status");
+    });
+    expect(await screen.findByText("Waiting for payment")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Pay again" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Pay with Razorpay instead" })).toBeNull();
     // The URL no longer says "cancelled" (order_id kept); a reload from it offers no retry either.
@@ -434,5 +479,542 @@ describe("the token store", () => {
     expect(tokenStore.get("../x")).toBeNull();
     sessionStorage.setItem("hyperchat:donation:hc_3", "not-a-token");
     expect(tokenStore.get("hc_3")).toBeNull();
+  });
+});
+
+describe("sounds", () => {
+  const BASE = "https://acct.r2.cloudflarestorage.com/media";
+  const lib = (name: string) => ({
+    id: name,
+    display_name: name,
+    audio_url: `${BASE}/hypersounds/${name}.mp3`,
+    thumb_url: null,
+  });
+  const soundCreator = {
+    ...creator,
+    hypersound_enabled: true,
+    ai_sfx_enabled: true,
+    ai_music_enabled: false,
+  } as Creator;
+  const soundPricing = { ...pricing, min_hypersound: 75, min_ai_sfx: 150, ai_sfx_seconds: 10 } as Pricing;
+
+  async function open(who: Creator = soundCreator) {
+    render(<DonatePanel creator={who} pricing={soundPricing} accent="#000" />);
+    await vi.waitFor(() =>
+      expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ravi" } });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "200" } });
+  }
+  const body = () => calls.find((c) => c.name === "checkout")!.args[1] as Record<string, unknown>;
+
+  it("offers only the kinds the creator takes; text and voice always", async () => {
+    await open();
+    for (const label of ["Message", "Voice message", "HyperSound", "AI sound effect"]) {
+      expect(screen.getByRole("radio", { name: label })).toBeTruthy();
+    }
+    expect(screen.queryByRole("radio", { name: "AI music" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Picture" })).toBeNull(); // media uploads are off
+    cleanup();
+    await open(creator);
+    expect(screen.getAllByRole("radio").map((r) => r.getAttribute("value"))).toEqual(["text", "voice"]);
+  });
+
+  it("sells only library sounds, never the creator's own board audio, and sends no message with one", async () => {
+    answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("airhorn")] });
+    answers.soundboard = () =>
+      ok({
+        sounds: [
+          { ...lib("airhorn"), display_name: "Horn!" },
+          {
+            id: "own",
+            display_name: "My laugh",
+            audio_url: `${BASE}/soundboards/tsukii/own.mp3`,
+            thumb_url: null,
+          },
+        ],
+      });
+    await open({ ...soundCreator, soundboard_enabled: true } as Creator);
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    expect(await screen.findByRole("radio", { name: "Horn!" })).toBeTruthy();
+    expect(screen.queryByText("My laugh")).toBeNull();
+    expect(screen.queryByText("boom")).toBeNull(); // not on this creator's board
+    expect(screen.queryByLabelText("Message (optional)")).toBeNull();
+    expect(screen.getByText(/Minimum ₹75/)).toBeTruthy();
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+    fireEvent.click(screen.getByRole("radio", { name: "Horn!" }));
+    send();
+    await vi.waitFor(() => expect(names()).toContain("checkout"));
+    expect(body()).toMatchObject({
+      hypersound_url: `${BASE}/hypersounds/airhorn.mp3`,
+      message: null,
+      ai_kind: null,
+      ai_prompt: null,
+    });
+  });
+
+  it("shows the board's error instead of guessing the list when the board is on but cannot be read", async () => {
+    answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+    answers.soundboard = () => fail(503, "Service unavailable");
+    await open({ ...soundCreator, soundboard_enabled: true } as Creator);
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    expect(await screen.findByText(/Service unavailable/)).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "boom" })).toBeNull();
+  });
+
+  it("lists the library when the board answers 404 (off)", async () => {
+    answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+    answers.soundboard = () => fail(404, "Soundboard not enabled");
+    await open({ ...soundCreator, soundboard_enabled: true } as Creator);
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    expect(await screen.findByRole("radio", { name: "boom" })).toBeTruthy();
+  });
+
+  it("says so when a preview cannot be played", async () => {
+    vi.stubGlobal(
+      "Audio",
+      class {
+        src = "";
+        pause() {}
+        play() {
+          return Promise.reject(new Error("blocked"));
+        }
+      },
+    );
+    answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+    answers.preview = () => ok({ url: "https://signed.example/boom?sig=1", expires_in: 60 });
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    const play = await screen.findByRole("button", { name: "Play boom" });
+    await act(async () => {
+      fireEvent.click(play);
+    });
+    expect(await screen.findByText("The preview could not be played. Please try again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Play boom" })).toBeTruthy();
+  });
+
+  describe("a preview interrupted before it settles", () => {
+    let audios: { src: string; played: boolean; reject?: (e: Error) => void }[];
+    beforeEach(() => {
+      audios = [];
+      vi.stubGlobal(
+        "Audio",
+        class {
+          src = "";
+          played = false;
+          reject?: (e: Error) => void;
+          onerror: (() => void) | null = null;
+          constructor() {
+            audios.push(this);
+          }
+          pause() {
+            this.reject?.(new DOMException("interrupted", "AbortError"));
+          }
+          play() {
+            this.played = true;
+            return new Promise<void>((_, reject) => (this.reject = reject)); // never settles on its own
+          }
+        },
+      );
+    });
+    const deferred = () => {
+      let resolve!: (r: Result) => void;
+      const promise = new Promise<Result>((r) => (resolve = r));
+      return { promise, resolve };
+    };
+
+    it("Stop before play() settles is not an error, and the button goes back to Play", async () => {
+      answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+      answers.preview = () => ok({ url: "https://signed.example/boom", expires_in: 60 });
+      await open();
+      fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+      const play = await screen.findByRole("button", { name: "Play boom" });
+      await act(async () => {
+        fireEvent.click(play);
+      });
+      expect(audios[0]!.played).toBe(true); // play() is pending
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Stop boom" }));
+      });
+      expect(screen.getByRole("button", { name: "Play boom" })).toBeTruthy();
+      expect(screen.queryByText(/could not be played/)).toBeNull();
+    });
+
+    it("an answer arriving after the picker is gone plays nothing", async () => {
+      const late = deferred();
+      answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+      answers.preview = () => late.promise as unknown as Result;
+      await open();
+      fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Play boom" }));
+      fireEvent.click(screen.getByRole("radio", { name: "Message" })); // the picker unmounts
+      await act(async () => late.resolve(ok({ url: "https://signed.example/boom", expires_in: 60 })));
+      expect(audios.some((a) => a.played)).toBe(false);
+    });
+
+    it("of two quick clicks, only the later sound plays, whatever order the answers come in", async () => {
+      const first = deferred();
+      answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("horn")] });
+      answers.preview = (_slug, url) =>
+        (String(url).includes("boom")
+          ? first.promise
+          : ok({ url: "https://signed.example/horn", expires_in: 60 })) as unknown as Result;
+      await open();
+      fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Play boom" }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Play horn" }));
+      });
+      await act(async () => first.resolve(ok({ url: "https://signed.example/boom", expires_in: 60 })));
+      expect(audios.filter((a) => a.played).map((a) => a.src)).toEqual(["https://signed.example/horn"]);
+      expect(screen.getByRole("button", { name: "Stop horn" })).toBeTruthy();
+      expect(screen.queryByText(/could not be played/)).toBeNull();
+    });
+  });
+
+  it("asks for a sound before any checkout", async () => {
+    answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    await screen.findByRole("radio", { name: "boom" });
+    send();
+    expect(await screen.findByText("Choose a sound.")).toBeTruthy();
+    expect(names()).not.toContain("checkout");
+  });
+
+  it("plays a preview from the URL the API signs, asked only on click", async () => {
+    const played: string[] = [];
+    vi.stubGlobal(
+      "Audio",
+      class {
+        src = "";
+        onended: (() => void) | null = null;
+        pause() {}
+        play() {
+          played.push(this.src);
+          return Promise.resolve();
+        }
+      },
+    );
+    answers.hypersounds = () => ok({ sounds: [lib("boom")] });
+    answers.preview = () => ok({ url: "https://signed.example/boom?sig=1", expires_in: 60 });
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    const play = await screen.findByRole("button", { name: "Play boom" });
+    expect(names()).not.toContain("preview");
+    await act(async () => {
+      fireEvent.click(play);
+    });
+    expect(calls.find((c) => c.name === "preview")!.args).toEqual(["tsukii", `${BASE}/hypersounds/boom.mp3`]);
+    expect(played).toEqual(["https://signed.example/boom?sig=1"]);
+    expect(screen.getByRole("button", { name: "Stop boom" })).toBeTruthy();
+  });
+
+  it("sends an AI sound effect with its prompt and no message", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "AI sound effect" }));
+    const prompt = screen.getByLabelText("Describe the sound") as HTMLTextAreaElement;
+    expect(prompt.maxLength).toBe(500);
+    expect(screen.getByText(/up to 10 seconds/)).toBeTruthy();
+    fireEvent.change(prompt, { target: { value: "  thunder over a stadium " } });
+    send();
+    await vi.waitFor(() => expect(names()).toContain("checkout"));
+    expect(body()).toMatchObject({
+      ai_kind: "sfx",
+      ai_prompt: "thunder over a stadium",
+      message: null,
+      hypersound_url: null,
+    });
+  });
+});
+
+describe("uploads", () => {
+  const VOICE_URL = "https://acct.r2.cloudflarestorage.com/media/voice-messages/tsukii_1_a.webm";
+  const MEDIA_URL = "https://acct.r2.cloudflarestorage.com/media/donation-media/tsukii_1_b.png";
+  const upPricing = {
+    ...pricing,
+    min_voice: 50,
+    min_media: 100,
+    voice_duration_tiers: [
+      { min_amount: 50, max_duration_seconds: 15 },
+      { min_amount: 150, max_duration_seconds: 30 },
+    ],
+  } as Pricing;
+  const upCreator = { ...creator, media_upload_enabled: true, media_max_file_size_mb: 1 } as Creator;
+  const recorders: { state: string; mimeType: string }[] = [];
+  const trackStops: number[] = [];
+
+  class FakeRecorder {
+    static isTypeSupported = (type: string): boolean => type === "audio/webm;codecs=opus";
+    state = "inactive";
+    mimeType: string;
+    ondataavailable: ((e: { data: Blob }) => void) | null = null;
+    onstop: (() => void) | null = null;
+    constructor(_stream: unknown, opts: { mimeType: string }) {
+      this.mimeType = opts.mimeType;
+      recorders.push(this);
+    }
+    start() {
+      this.state = "recording";
+    }
+    stop() {
+      this.state = "inactive";
+      this.ondataavailable?.({ data: new Blob(["voice"], { type: "audio/webm" }) });
+      this.onstop?.();
+    }
+  }
+
+  beforeEach(() => {
+    recorders.length = 0;
+    trackStops.length = 0;
+    URL.createObjectURL = () => "blob:local";
+    URL.revokeObjectURL = () => {};
+    vi.stubGlobal("MediaRecorder", FakeRecorder);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => trackStops.push(1) }] }) },
+    });
+    answers.uploadGrant = (_slug, kind) => ok({ grant: `grant-${String(kind)}`, expires_at: "later" }, 201);
+  });
+
+  async function open(who: Creator = upCreator, amount = "200") {
+    render(<DonatePanel creator={who} pricing={upPricing} accent="#000" />);
+    await vi.waitFor(() =>
+      expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ravi" } });
+    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: amount } });
+  }
+  const fileInput = () => document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const png = (bytes = 10) => new File([new Uint8Array(bytes)], "a.png", { type: "image/png" });
+  const body = () => calls.find((c) => c.name === "checkout")!.args[1] as Record<string, unknown>;
+
+  it("uploads the picture with a fresh grant, then sends its URL and no message", async () => {
+    answers.upload = () => ok({ media_url: MEDIA_URL, media_type: "image" }, 201);
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    expect(screen.getByText(/up to 1 MB/)).toBeTruthy();
+    const file = png();
+    fireEvent.change(fileInput(), { target: { files: [file] } });
+    expect(screen.getByRole("img", { name: "Preview of what you will send" })).toBeTruthy();
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+    send();
+    await vi.waitFor(() => expect(names()).toContain("checkout"));
+    expect(names().filter((n) => n.startsWith("upload"))).toEqual(["uploadGrant", "upload"]);
+    expect(calls.find((c) => c.name === "uploadGrant")!.args).toEqual(["tsukii", "media"]);
+    expect(calls.find((c) => c.name === "upload")!.args).toEqual([
+      "tsukii",
+      "media",
+      "grant-media",
+      file,
+      "image/png",
+    ]);
+    expect(body()).toMatchObject({ media_url: MEDIA_URL, voice_message_url: null, message: null });
+  });
+
+  it("refuses a picture of the wrong type or over the creator's limit before any upload", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.change(fileInput(), { target: { files: [png(1024 * 1024 + 1)] } });
+    expect(screen.getByText("The picture is too large. The maximum is 1 MB.")).toBeTruthy();
+    fireEvent.change(fileInput(), {
+      target: { files: [new File(["x"], "a.svg", { type: "image/svg+xml" })] },
+    });
+    expect(screen.getByText("Choose a JPG, PNG, WebP or GIF picture.")).toBeTruthy();
+    send();
+    expect(await screen.findByText("Choose a picture first.")).toBeTruthy();
+    expect(names()).not.toContain("uploadGrant");
+  });
+
+  it("shows the API's refusal of an upload and starts no payment", async () => {
+    answers.upload = () => fail(415, "File content does not match its type");
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.change(fileInput(), { target: { files: [png()] } });
+    send();
+    expect(await screen.findByText(/File content does not match its type/)).toBeTruthy();
+    expect(names()).not.toContain("checkout");
+  });
+
+  it("does not upload the same picture again when a refused checkout is sent again", async () => {
+    let n = 0;
+    answers.upload = () => ok({ media_url: MEDIA_URL, media_type: "image" }, 201);
+    answers.checkout = () => (++n === 1 ? fail(400, "Media requires minimum INR 100") : ok(rzpOrder, 201));
+    answers.status = () => status("pending");
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Picture" }));
+    fireEvent.change(fileInput(), { target: { files: [png()] } });
+    send();
+    expect(await screen.findByText(/Media requires minimum/)).toBeTruthy();
+    send();
+    await vi.waitFor(() => expect(names().filter((x) => x === "checkout")).toHaveLength(2));
+    expect(names().filter((x) => x === "upload")).toHaveLength(1);
+    expect(names().filter((x) => x === "uploadGrant")).toHaveLength(1);
+  });
+
+  it("records WebM/Opus within the amount's limit, plays it back, then uploads it as audio/webm", async () => {
+    answers.upload = () => ok({ voice_message_url: VOICE_URL }, 201);
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    expect(screen.getByText("Up to 30 seconds for this amount.")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
+    });
+    expect(recorders[0]!.mimeType).toBe("audio/webm;codecs=opus");
+    expect(screen.getByRole("status").textContent).toMatch(/Recording/);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+    });
+    expect(trackStops).toHaveLength(1); // the microphone is released
+    expect(screen.getByLabelText("Your voice message")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Record again" })).toBeTruthy();
+    send();
+    await vi.waitFor(() => expect(names()).toContain("checkout"));
+    const [, kind, grant, blob, type] = calls.find((c) => c.name === "upload")!.args;
+    expect([kind, grant, type]).toEqual(["voice", "grant-voice", "audio/webm;codecs=opus"]);
+    expect((blob as Blob).type).toBe("audio/webm");
+    expect(body()).toMatchObject({ voice_message_url: VOICE_URL, media_url: null, message: null });
+  });
+
+  it("stops the recording by itself at the amount's limit", async () => {
+    await open(upCreator, "60");
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    expect(screen.getByText("Up to 15 seconds for this amount.")).toBeTruthy();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(14_000);
+    });
+    expect(recorders[0]!.state).toBe("recording");
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(recorders[0]!.state).toBe("inactive");
+    expect(screen.getByLabelText("Your voice message")).toBeTruthy();
+  });
+
+  it("starts one stream and one recorder however often Record is clicked during the permission prompt", async () => {
+    let grant!: (s: unknown) => void;
+    let asked = 0;
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: () => {
+          asked += 1;
+          return new Promise((resolve) => (grant = resolve));
+        },
+      },
+    });
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    const record = screen.getByRole("button", { name: "Record a voice message" });
+    fireEvent.click(record);
+    fireEvent.click(record);
+    await act(async () => grant({ getTracks: () => [{ stop: () => trackStops.push(1) }] }));
+    expect(asked).toBe(1);
+    expect(recorders).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+    });
+    expect(recorders[0]!.state).toBe("inactive");
+    expect(trackStops).toHaveLength(1);
+  });
+
+  it("releases the microphone and says so when the recorder cannot start", async () => {
+    vi.stubGlobal(
+      "MediaRecorder",
+      class extends FakeRecorder {
+        override start() {
+          throw new DOMException("busy", "InvalidStateError");
+        }
+      },
+    );
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
+    });
+    expect(screen.getByText(/The microphone is not available/)).toBeTruthy();
+    expect(trackStops).toHaveLength(1);
+    expect(screen.queryByRole("status")).toBeNull(); // not shown as recording
+    expect(screen.getByRole("button", { name: "Record a voice message" })).toBeTruthy(); // and a new try is possible
+  });
+
+  describe("a browser that cannot record WebM (Safari)", () => {
+    const refused = async () => {
+      await open();
+      fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Record a voice message" }));
+      });
+    };
+    const told = () =>
+      expect(screen.getByText(/cannot record voice messages in the format HyperChat plays/)).toBeTruthy();
+
+    it("is told before recording when it reports no WebM/Opus support", async () => {
+      vi.stubGlobal(
+        "MediaRecorder",
+        class extends FakeRecorder {
+          static override isTypeSupported = () => false;
+        },
+      );
+      await open();
+      fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+      told();
+      expect(screen.queryByRole("button", { name: "Record a voice message" })).toBeNull();
+    });
+
+    it("is told, with the microphone released, when the recorder refuses WebM", async () => {
+      vi.stubGlobal(
+        "MediaRecorder",
+        class extends FakeRecorder {
+          constructor(stream: unknown, opts: { mimeType: string }) {
+            super(stream, opts);
+            throw new DOMException("unsupported", "NotSupportedError");
+          }
+        },
+      );
+      await refused();
+      told();
+      expect(trackStops).toHaveLength(1);
+    });
+
+    it("is told, and nothing is uploaded, when the recording comes out in another type", async () => {
+      vi.stubGlobal(
+        "MediaRecorder",
+        class extends FakeRecorder {
+          override stop() {
+            this.state = "inactive";
+            this.ondataavailable?.({ data: new Blob(["voice"], { type: "audio/mp4" }) });
+            this.onstop?.();
+          }
+        },
+      );
+      await refused();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
+      });
+      told();
+      send();
+      expect(await screen.findByText("Record a voice message first.")).toBeTruthy();
+      expect(names()).not.toContain("uploadGrant");
+    });
+  });
+
+  it("asks for a recording before any upload, and says so where recording is not possible", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    send();
+    expect(await screen.findByText("Record a voice message first.")).toBeTruthy();
+    expect(names()).not.toContain("uploadGrant");
+    cleanup();
+    vi.stubGlobal("MediaRecorder", undefined);
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    expect(screen.getByText(/cannot record voice messages/)).toBeTruthy();
   });
 });
