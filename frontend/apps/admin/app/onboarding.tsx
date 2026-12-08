@@ -1,16 +1,10 @@
 "use client";
 
-import { Alert, Button, Label } from "@hyperchat/ui";
-import { useEffect, useId, useState } from "react";
-import {
-  creators,
-  outcomeOf,
-  readProblem,
-  type AutoActivation,
-  type Ctx,
-  type OnboardingEntry,
-} from "../lib/admin";
-import { Retry, when } from "./applications";
+import { Alert, Label } from "@hyperchat/ui";
+import { useId, useState } from "react";
+import { creators, type AutoActivation, type Ctx, type OnboardingEntry } from "../lib/admin";
+import { when } from "./applications";
+import { Pager, useList } from "./paging";
 
 /**
  * Onboarding (phase 5c), read only: every creator's checklist (backend app/onboarding/checklist.py) and the automatic
@@ -29,43 +23,33 @@ const CONDITIONS: Record<string, string> = {
   razorpay_account: "Payment account ready",
   lifecycle_eligible: "Ready to go live",
 };
-const PAGE = 50;
 
 export function Onboarding({ ctx }: { ctx: Ctx }) {
   const [status, setStatus] = useState("pending");
   const [blockedBy, setBlockedBy] = useState("");
   const [offset, setOffset] = useState(0);
-  const [list, setList] = useState<{ total: number; creators: OnboardingEntry[] } | null>(null);
-  const [auto, setAuto] = useState<AutoActivation | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [asked, setAsked] = useState(0);
   const ids = { status: useId(), blocked: useId() };
 
-  useEffect(() => {
-    let live = true;
-    void Promise.all([creators.onboarding(status, blockedBy, offset), creators.autoActivation(0)]).then(
-      ([r, a]) => {
-        if (!live) return;
-        for (const x of [r, a]) {
-          const o = outcomeOf(x);
-          if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
-        }
-        setFailed(readProblem(r) ?? readProblem(a));
-        if (r.ok) setList(r.data);
-        if (a.ok) setAuto(a.data);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [status, blockedBy, offset, asked, ctx]);
+  const {
+    data: list,
+    shownOffset,
+    retry,
+  } = useList<{ total: number; creators: OnboardingEntry[] }>(
+    ctx,
+    () => creators.onboarding(status, blockedBy, offset),
+    [status, blockedBy],
+    offset,
+  );
+  // The automatic-activation panel is not paged: its own read, shown beside the list's.
+  const { data: auto, retry: autoRetry } = useList<AutoActivation>(ctx, () => creators.autoActivation(0));
 
   return (
     <section aria-labelledby="onboarding-heading" className="space-y-4">
       <h2 id="onboarding-heading" className="text-lg font-semibold">
         Onboarding
       </h2>
-      {failed && <Retry text={failed} onRetry={() => setAsked((n) => n + 1)} />}
+      {retry}
+      {autoRetry}
       {auto && (
         <section
           aria-labelledby="auto-heading"
@@ -169,30 +153,10 @@ export function Onboarding({ ctx }: { ctx: Ctx }) {
           })}
         </ul>
       )}
-      {list && list.total > PAGE && (
-        <div className="flex items-center gap-2 text-sm">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={offset === 0}
-            onClick={() => setOffset((o) => Math.max(0, o - PAGE))}
-          >
-            Previous
-          </Button>
-          <span>
-            {offset + 1}-{Math.min(offset + PAGE, list.total)} of {list.total}
-          </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={offset + PAGE >= list.total}
-            onClick={() => setOffset((o) => o + PAGE)}
-          >
-            Next
-          </Button>
-        </div>
+      {list && (
+        <Pager offset={shownOffset} count={list.creators.length} total={list.total} onPage={setOffset} />
       )}
-      {!list && !failed && <Alert>Loading…</Alert>}
+      {!list && !retry && <Alert>Loading…</Alert>}
     </section>
   );
 }

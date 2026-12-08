@@ -2,9 +2,10 @@
 
 import type { ApiResult } from "@hyperchat/api-client";
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { creators, outcomeOf, readProblem, type Creator, type Ctx, type DonationBlock } from "../lib/admin";
-import { Retry, when } from "./applications";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { creators, outcomeOf, type Creator, type Ctx, type DonationBlock } from "../lib/admin";
+import { when } from "./applications";
+import { Pager, useList } from "./paging";
 import { useGuard } from "./approval";
 
 /**
@@ -29,17 +30,13 @@ const BLOCK: Record<string, string> = {
 };
 const blockText = (block: DonationBlock | undefined) =>
   block ? ` It cannot take new donations yet: ${BLOCK[block] ?? block}.` : "";
-const PAGE = 50;
 
 export function Creators({ ctx }: { ctx: Ctx }) {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [offset, setOffset] = useState(0);
-  const [list, setList] = useState<{ total: number; creators: Creator[] } | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [asked, setAsked] = useState(0);
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
   const { guard, panel, cancel, active } = useGuard(ctx);
@@ -50,19 +47,17 @@ export function Creators({ ctx }: { ctx: Ctx }) {
   };
   const ids = { q: useId(), status: useId() };
 
-  useEffect(() => {
-    let live = true;
-    void creators.list(search, status, offset).then((r) => {
-      if (!live) return;
-      const o = outcomeOf(r);
-      if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
-      setFailed(readProblem(r));
-      if (r.ok) setList(r.data);
-    });
-    return () => {
-      live = false;
-    };
-  }, [search, status, offset, asked, ctx]);
+  const {
+    data: list,
+    shownOffset,
+    reread,
+    retry,
+  } = useList<{ total: number; creators: Creator[] }>(
+    ctx,
+    () => creators.list(search, status, offset),
+    [search, status],
+    offset,
+  );
 
   /** One change at a time; the list is read again whatever the answer. */
   async function run<T>(send: () => Promise<ApiResult<T>>, done: (data: T) => string) {
@@ -76,7 +71,7 @@ export function Creators({ ctx }: { ctx: Ctx }) {
       ctx.recheck();
       return false;
     }
-    setAsked((n) => n + 1);
+    reread();
     if (o.kind === "done" && r.ok) {
       setNote({ tone: "info", text: done(r.data) });
       return true;
@@ -148,7 +143,7 @@ export function Creators({ ctx }: { ctx: Ctx }) {
           Search
         </Button>
       </form>
-      {failed && <Retry text={failed} onRetry={() => setAsked((n) => n + 1)} />}
+      {retry}
       {selected && current && (
         <CreatorPanel
           key={current.id}
@@ -191,28 +186,8 @@ export function Creators({ ctx }: { ctx: Ctx }) {
           ))}
         </ul>
       )}
-      {list && list.total > PAGE && (
-        <div className="flex items-center gap-2 text-sm">
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={offset === 0}
-            onClick={() => setOffset((o) => Math.max(0, o - PAGE))}
-          >
-            Previous
-          </Button>
-          <span>
-            {offset + 1}-{Math.min(offset + PAGE, list.total)} of {list.total}
-          </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={offset + PAGE >= list.total}
-            onClick={() => setOffset((o) => o + PAGE)}
-          >
-            Next
-          </Button>
-        </div>
+      {list && (
+        <Pager offset={shownOffset} count={list.creators.length} total={list.total} onPage={setOffset} />
       )}
     </section>
   );
