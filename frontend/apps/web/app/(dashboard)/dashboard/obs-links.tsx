@@ -8,6 +8,16 @@ import { when } from "./interactions";
 
 export const GRACE_SECONDS = 60; // backend/app/obs/tokens.py: a replaced link keeps working this long
 
+/** No clear refusal (no answer, a server error or an unreadable one): the server may have made the link anyway. */
+const maybeMade = (error: { kind: string; status?: number }) =>
+  !(error.kind === "unauthorized" || (error.kind === "http" && error.status! >= 400 && error.status! < 500));
+const UNSURE: Outcome = {
+  tone: "error",
+  text:
+    `HyperChat could not confirm the new link. One may have been made anyway: if so, the old link stops working ` +
+    `within ${GRACE_SECONDS} seconds. Check "Your links" below and make another link if needed.`,
+};
+
 /**
  * The creator's OBS links. They are secrets: anyone with one can play this creator's alerts. A new link is answered
  * once, by the create call; it is kept only in this view's memory while it is open, hidden until the creator asks,
@@ -27,8 +37,7 @@ export function ObsLinksView({ creator }: { creator: CreatorRef }) {
     void creatorApi.obsTokens(creator.id).then((r) => {
       if (!live) return;
       if (!r.ok) return setProblem(failure(r));
-      setProblem(null);
-      setTokens(r.data.tokens);
+      setTokens(r.data.tokens); // a problem from making a link stays on screen; each attempt clears it first
     });
     return () => {
       live = false;
@@ -46,9 +55,9 @@ export function ObsLinksView({ creator }: { creator: CreatorRef }) {
     running.current = false;
     setBusy(false);
     setConfirming(false);
-    if (!r.ok) return setProblem(failure(r));
+    setAsked((n) => n + 1); // read the list again in every case: a failed answer may still have made a link
+    if (!r.ok) return setProblem(maybeMade(r.error) ? UNSURE : failure(r));
     setFresh(r.data);
-    setAsked((n) => n + 1);
   }
 
   return (

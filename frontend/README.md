@@ -266,7 +266,8 @@ link. The links are secrets (anyone with one plays the creator's alerts):
 
 - A link exists only in the create call's answer (`POST .../obs-tokens`). It is kept in that view's memory while it is
   open, hidden until "Show links", copyable without being shown, and never put in a page URL, browser storage or a log.
-  "Done" forgets it.
+  "Done" forgets it. A failed create reads the list again; without a clear refusal (no answer, a 5xx) it says a new
+  link may have been made and the old one may stop, and is never retried by itself.
 - Making a new link while one is in use asks first: the old one stops 60 seconds later (`GRACE_SECONDS`,
   backend/app/obs/tokens.py). Revoking asks first and stops the link at once.
 
