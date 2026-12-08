@@ -2232,6 +2232,97 @@
         "title": "KeyCreate",
         "type": "object"
       },
+      "LegalDocument": {
+        "additionalProperties": false,
+        "description": "One kind of document for creators and its current version (None: no version is effective yet).",
+        "properties": {
+          "action": {
+            "enum": [
+              "accepted",
+              "acknowledged"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "document_key": {
+            "title": "Document Key",
+            "type": "string"
+          },
+          "effective_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective At"
+          },
+          "public_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Path"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "satisfied": {
+            "title": "Satisfied",
+            "type": "boolean"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "document_key",
+          "action",
+          "version",
+          "sha256",
+          "public_path",
+          "published_at",
+          "effective_at",
+          "satisfied"
+        ],
+        "title": "LegalDocument",
+        "type": "object"
+      },
       "LoginIn": {
         "properties": {
           "email": {
@@ -4380,23 +4471,34 @@
         "title": "TermsAccept",
         "type": "object"
       },
-      "TermsAccepted": {
+      "TermsRecord": {
         "additionalProperties": false,
+        "description": "Body of POST /api/v1/me/terms/accept and /acknowledge: exactly the version and hash the account was shown.",
         "properties": {
-          "accepted": {
-            "title": "Accepted",
-            "type": "boolean"
+          "document_key": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Document Key",
+            "type": "string"
           },
-          "current_version": {
-            "title": "Current Version",
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Version",
             "type": "string"
           }
         },
         "required": [
-          "accepted",
-          "current_version"
+          "document_key",
+          "version",
+          "sha256"
         ],
-        "title": "TermsAccepted",
+        "title": "TermsRecord",
         "type": "object"
       },
       "ThresholdIn": {
@@ -4664,13 +4766,16 @@
       "app__dashboard__models__TermsStatus": {
         "additionalProperties": false,
         "properties": {
-          "accepted": {
-            "title": "Accepted",
+          "complete": {
+            "title": "Complete",
             "type": "boolean"
           },
-          "current_version": {
-            "title": "Current Version",
-            "type": "string"
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/LegalDocument"
+            },
+            "title": "Documents",
+            "type": "array"
           },
           "is_admin": {
             "title": "Is Admin",
@@ -4678,9 +4783,9 @@
           }
         },
         "required": [
-          "current_version",
-          "accepted",
-          "is_admin"
+          "is_admin",
+          "complete",
+          "documents"
         ],
         "title": "TermsStatus",
         "type": "object"
@@ -11220,12 +11325,13 @@
     },
     "/api/v1/me/terms/accept": {
       "post": {
+        "description": "Terms (action 'accepted'): the account's own explicit acceptance of the version and hash it was shown.",
         "operationId": "accept_terms_api_v1_me_terms_accept_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TermsAccept"
+                "$ref": "#/components/schemas/TermsRecord"
               }
             }
           },
@@ -11236,7 +11342,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TermsAccepted"
+                  "$ref": "#/components/schemas/app__dashboard__models__TermsStatus"
                 }
               }
             },
@@ -11254,6 +11360,48 @@
           }
         },
         "summary": "Accept Terms",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/api/v1/me/terms/acknowledge": {
+      "post": {
+        "description": "Notices (Privacy Policy, Refund Policy; action 'acknowledged'): presented and reviewed. Never consent.",
+        "operationId": "acknowledge_notice_api_v1_me_terms_acknowledge_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TermsRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/app__dashboard__models__TermsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acknowledge Notice",
         "tags": [
           "dashboard"
         ]

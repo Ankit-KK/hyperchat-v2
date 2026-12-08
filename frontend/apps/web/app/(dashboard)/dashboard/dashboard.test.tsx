@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const session = vi.fn();
 const logout = vi.fn(async () => ({ ok: true, status: 200, data: {} }));
 vi.mock("../../../lib/browser-api", () => ({ browserApi: { session, logout, post: vi.fn() } }));
-vi.mock("./onboarding", () => ({ CreatorHome: () => null })); // its own tests: onboarding.test.tsx
+vi.mock("./onboarding", () => ({ CreatorHome: () => <p>creator home</p> })); // its own tests: onboarding.test.tsx
+// The legal screen in front of it (its own tests: legal.test.tsx), here as it looks while documents are outstanding.
+vi.mock("./legal", () => ({ LegalGate: () => <p>legal documents to review</p> }));
 const { default: DashboardShell } = await import("./page");
 
 const assign = vi.fn();
@@ -51,6 +53,20 @@ describe("dashboard session", () => {
     expect((await screen.findByRole("alert")).textContent).toMatch(/Sign-out did not complete/);
     expect(assign).not.toHaveBeenCalled();
     expect(screen.getByText("Signed in as a@example.invalid.")).toBeTruthy();
+  });
+
+  it("keeps sign-out and the password change reachable while the legal screen holds the dashboard", async () => {
+    session.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      data: { user: { email: "a@example.invalid" }, csrf_token: "t" },
+    });
+    render(<DashboardShell />);
+    await screen.findByText("legal documents to review");
+    expect(screen.queryByText("creator home")).toBeNull();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign out everywhere" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Change your password" })).toBeTruthy();
   });
 
   it("signs out everywhere and returns to the sign-in page", async () => {
