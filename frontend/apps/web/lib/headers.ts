@@ -54,6 +54,8 @@ export function securityHeaders(
     // Public host only. HyperSound previews: the API signs a bucket URL for a minute, so only that bucket's origin.
     // blob: the donor hears their own voice recording before sending it (a local object URL, never fetched).
     ...(zone === "public" ? [`media-src 'self' blob:${mediaOrigin ? ` ${mediaOrigin}` : ""}`] : []),
+    // Dashboard: the creator hears a voice message or sound before moderating it (signed bucket URLs only, no blob:).
+    ...(zone === "dashboard" && mediaOrigin ? [`media-src 'self' ${mediaOrigin}`] : []),
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

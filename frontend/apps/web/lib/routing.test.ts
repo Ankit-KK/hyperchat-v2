@@ -127,7 +127,12 @@ describe("headers", () => {
     expect(securityHeaders("public", media)["Content-Security-Policy"]).toContain(
       "media-src 'self' blob: https://acct.r2.cloudflarestorage.com;",
     );
-    for (const zone of ["auth", "dashboard", "overlay"] as const) {
+    // The dashboard plays a donation's own voice or sound before moderation: the bucket only, never blob:.
+    expect(securityHeaders("dashboard", media)["Content-Security-Policy"]).toContain(
+      "media-src 'self' https://acct.r2.cloudflarestorage.com;",
+    );
+    expect(securityHeaders("dashboard", opts)["Content-Security-Policy"]).not.toContain("media-src");
+    for (const zone of ["auth", "overlay"] as const) {
       expect(securityHeaders(zone, media)["Content-Security-Policy"]).not.toContain("media-src");
     }
     expect(securityHeaders("public", opts)["Content-Security-Policy"]).toContain("media-src 'self' blob:;");
@@ -170,9 +175,12 @@ describe("proxy", () => {
       expect(at("https://quicktestspace.site/tsukii").headers.get("content-security-policy")).toContain(
         "media-src 'self' blob: https://acct.r2.cloudflarestorage.com;",
       );
-      expect(
-        at("https://dashboard.quicktestspace.site/").headers.get("content-security-policy"),
-      ).not.toContain("media-src");
+      expect(at("https://dashboard.quicktestspace.site/").headers.get("content-security-policy")).toContain(
+        "media-src 'self' https://acct.r2.cloudflarestorage.com;",
+      );
+      expect(at("https://auth.quicktestspace.site/").headers.get("content-security-policy")).not.toContain(
+        "media-src",
+      );
     } finally {
       vi.unstubAllEnvs();
       vi.resetModules();

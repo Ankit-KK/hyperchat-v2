@@ -16,6 +16,7 @@ vi.mock("./creator-api", () => ({
     [
       "queue",
       "moderate",
+      "donationMedia",
       "bans",
       "unban",
       "moderators",
@@ -142,6 +143,7 @@ describe("the queue", () => {
     await open();
     fireEvent.click(screen.getByRole("button", { name: "Ban donor…" }));
     expect(names()).not.toContain("moderate");
+    expect(screen.getByText(/The ban also rejects this interaction/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: " abuse " } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Ban Ravi" }));
@@ -181,16 +183,138 @@ describe("the queue", () => {
     expect(screen.getByText(/Live updates are off/)).toBeTruthy();
   });
 
-  it("stops polling while live updates are on", async () => {
+  it("polls every minute whatever the live state does (reconnects must not reset it)", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     await open();
-    await act(async () => liveState("live"));
-    expect(screen.getByText(/Live: new interactions appear on their own/)).toBeTruthy();
     const before = count("queue");
+    for (const state of ["connecting", "off", "connecting", "live", "off", "connecting"]) {
+      await act(async () => {
+        liveState(state);
+        vi.advanceTimersByTime(POLL_MS / 6);
+      });
+    }
+    await vi.waitFor(() => expect(count("queue")).toBe(before + 1));
+  });
+
+  it("shows only the chosen filter's rows: loading after a change, nothing stale after a failure", async () => {
+    await open();
+    let finish!: (r: Result) => void;
+    answers.queue = () => new Promise<Result>((resolve) => (finish = resolve)) as never;
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "rejected" } });
+    expect(screen.queryByText("Ravi")).toBeNull();
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    await act(async () => finish(fail(503, "Service unavailable")));
+    expect(screen.queryByText("Ravi")).toBeNull();
+    expect(screen.getByText(/Service unavailable/)).toBeTruthy();
+  });
+
+  it("loads one more page at a time, and drops a page that answers after a reload", async () => {
+    let page!: (r: Result) => void;
+    answers.queue = (_c, _s, cursor) =>
+      cursor
+        ? (new Promise<Result>((resolve) => (page = resolve)) as never)
+        : ok({ donations: [item()], pending_count: 1, next_cursor: "c2", has_more: true });
+    await open();
+    const more = screen.getByRole("button", { name: "Load more" });
+    fireEvent.click(more);
+    fireEvent.click(more);
+    expect(calls.filter((c) => c.name === "queue" && c.args[2] === "c2")).toHaveLength(1);
     await act(async () => {
-      vi.advanceTimersByTime(POLL_MS * 3);
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     });
-    expect(count("queue")).toBe(before);
+    await act(async () =>
+      page(
+        ok({
+          donations: [item({ donation_id: "d9", donor_name: "Stale" })],
+          pending_count: 1,
+          next_cursor: null,
+          has_more: false,
+        }),
+      ),
+    );
+    expect(screen.queryByText("Stale")).toBeNull();
+  });
+
+  it("plays a voice message and shows a picture from signed URLs asked on click only", async () => {
+    const played: string[] = [];
+    vi.stubGlobal(
+      "Audio",
+      class {
+        src = "";
+        pause() {}
+        play() {
+          played.push(this.src);
+          return Promise.resolve();
+        }
+      },
+    );
+    answers.queue = () =>
+      ok({
+        donations: [
+          item({ message: null, voice_message_url: "https://b/voice.webm" }),
+          item({
+            donation_id: "d2",
+            donor_name: "Mei",
+            message: null,
+            media_url: "https://b/p.png",
+            media_type: "image",
+          }),
+        ],
+        pending_count: 2,
+        next_cursor: null,
+        has_more: false,
+      });
+    answers.donationMedia = (_c, id) =>
+      ok({
+        voice_url: id === "d1" ? "https://signed/voice" : null,
+        tts_url: null,
+        hypersound_url: null,
+        media_url: id === "d2" ? "https://signed/picture" : null,
+        expires_in: 120,
+      });
+    await open();
+    expect(names()).not.toContain("donationMedia");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Play voice message" }));
+    });
+    expect(calls.find((c) => c.name === "donationMedia")!.args).toEqual(["c1", "d1"]);
+    expect(played).toEqual(["https://signed/voice"]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Play voice message" }));
+    });
+    expect(count("donationMedia")).toBe(2); // asked again: the URL is never kept for later
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Show picture" }));
+    });
+    expect(screen.getByRole("img", { name: "Sent by Mei" }).getAttribute("src")).toBe(
+      "https://signed/picture",
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("corrects a decision: reject an approved one after a warning about the total, approve a rejected one", async () => {
+    answers.queue = () =>
+      ok({
+        donations: [
+          item({ moderation_status: "approved" }),
+          item({ donation_id: "d2", donor_name: "Mei", moderation_status: "rejected" }),
+        ],
+        pending_count: 0,
+        next_cursor: null,
+        has_more: false,
+      });
+    await open();
+    const ravi = within(screen.getByText("Ravi").closest("li")!);
+    expect(ravi.queryByRole("button", { name: "Approve" })).toBeNull();
+    fireEvent.click(ravi.getByRole("button", { name: "Reject…" }));
+    expect(ravi.getByText(/also takes what it added off Ravi's total/)).toBeTruthy();
+    expect(names()).not.toContain("moderate");
+    await act(async () => {
+      fireEvent.click(ravi.getByRole("button", { name: "Reject it" }));
+    });
+    expect(calls.find((c) => c.name === "moderate")!.args).toEqual(["c1", "d1", "reject", undefined]);
+    const mei = within(screen.getByText("Mei").closest("li")!);
+    expect(mei.getByRole("button", { name: "Approve" })).toBeTruthy();
   });
 });
 
@@ -216,6 +340,24 @@ describe("bans and moderators", () => {
     expect((mods.getByLabelText("Ban donors") as HTMLInputElement).checked).toBe(true);
   });
 
+  it("lets the role decide: checkboxes only for a moderator, and Owner only after a confirmation", async () => {
+    answers.moderators = () =>
+      ok({ moderators: [moderator(), moderator({ moderator_id: "m2", mod_name: "Kabir", role: "viewer" })] });
+    await open();
+    const kabir = within(screen.getByText("Kabir").closest("li")!);
+    expect(kabir.getByText("View only")).toBeTruthy();
+    expect(kabir.queryByRole("checkbox")).toBeNull();
+    const asha = within(screen.getByText("Asha").closest("li")!);
+    fireEvent.change(asha.getByLabelText("Role of Asha"), { target: { value: "owner" } });
+    expect(names()).not.toContain("updateModerator");
+    await act(async () => {
+      fireEvent.click(asha.getByRole("button", { name: "Make Asha an owner" }));
+    });
+    expect(calls.find((c) => c.name === "updateModerator")!.args).toEqual(["c1", "m1", { role: "owner" }]);
+    expect(asha.getByText("All permissions")).toBeTruthy();
+    expect(asha.queryByRole("checkbox")).toBeNull();
+  });
+
   it("removes a moderator only after a confirmation", async () => {
     await open();
     const mods = within(screen.getByRole("region", { name: "Moderators" }));
@@ -225,6 +367,8 @@ describe("bans and moderators", () => {
       fireEvent.click(mods.getByRole("button", { name: "Remove Asha" }));
     });
     expect(calls.find((c) => c.name === "removeModerator")!.args).toEqual(["c1", "m1"]);
+    expect(mods.getByText("(removed)")).toBeTruthy(); // from the DELETE answer, at once
+    expect(mods.queryByRole("button", { name: "Remove…" })).toBeNull();
   });
 
   it("adds a moderator with a name and at least one ID", async () => {

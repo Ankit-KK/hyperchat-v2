@@ -241,16 +241,20 @@ overlay, goal, accent colour) and the display name (`PUT .../name`, its own writ
 The Moderation section shows the API's queue (`GET .../moderation/queue?status=`, the authority), the banned donors and
 the moderators.
 
-- Actions (approve, reject, hide or show a message, ban with an optional reason) go to `POST .../donations/{id}/moderation`;
-  the queue is then read again, so a row moves or changes as the API now has it. A ban and a ban's lifting each need a
-  confirmation; a refusal is shown on its row.
+- Actions go to `POST .../donations/{id}/moderation`, then the queue is read again (a row moves or changes as the API now
+  has it). A decision can be corrected both ways: rejecting an approved interaction asks first and says it takes what it
+  added off the donor's total (the 0031 writer); a ban asks first and says it also rejects the interaction. A voice
+  message, sound or picture can be heard or seen first: `POST .../donations/{id}/media` gives two-minute signed URLs,
+  asked on each click and never kept; the dashboard host's CSP allows `media-src` from the media bucket only.
 - Live updates: `live-updates.ts` is a minimal Pusher client (protocol 7) for this session's own dashboard channel
   (`GET .../realtime`, authorized through `POST /realtime/pusher/auth` with the session and CSRF). Its two events
-  (`new-donation`, `donation-updated`) only trigger a reload. When realtime is not configured, refused or dropped, the
-  queue refreshes every minute and a Refresh button is always there. The dashboard host's CSP adds
-  `connect-src wss://*.pusher.com` for it (the cluster comes from the API at runtime).
-- Moderators (Telegram or Discord identities): one permission or role change per request, removal after a
-  confirmation, and an add form that needs a name and at least one ID.
+  (`new-donation`, `donation-updated`) and each new subscription only trigger a reload. It retries (5 s up to once a
+  minute) whatever failed, the config read included. The queue also refreshes every minute in every case, and a Refresh
+  button is always there. The dashboard host's CSP adds `connect-src wss://*.pusher.com` (the cluster comes from the
+  API at runtime). A list shows only its own filter's rows and ignores an answer that arrives after a reload.
+- Moderators (Telegram or Discord identities): the role decides for owner (all permissions) and viewer (view only),
+  so the boxes show only for a moderator; making someone an owner asks first. One change per request, removal after a
+  confirmation (shown from the API's answer), and an add form that needs a name and at least one ID.
 
 ## Sharing the apex with the marketing website
 
