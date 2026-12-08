@@ -2,7 +2,9 @@
 
 import { Alert, Button } from "@hyperchat/ui";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { agency, type Principal } from "../lib/api";
+import { portalView, type Section } from "../lib/access";
+import { agency, onRestricted, type Principal } from "../lib/api";
+import { ForgotPassword } from "./forgot-password";
 import { Invitations } from "./invitations";
 import { Invoices } from "./invoices";
 import { AuthFrame, Field, Submit, message, refusal, text, useRead, type Outcome } from "./ui";
@@ -13,13 +15,16 @@ type State =
   | { kind: "in"; who: Principal }
   | { kind: "down"; note: Outcome };
 
-const TABS = { overview: "Overview", invitations: "Creator invitations", invoices: "Invoices" } as const;
-type Tab = keyof typeof TABS;
+const TABS: Record<Section, string> = {
+  overview: "Overview",
+  invitations: "Creator invitations",
+  invoices: "Invoices",
+};
 
 /** Signed in or not decides everything on the page; the API is asked (GET /agency/auth/session), never assumed. */
 export function Portal() {
   const [state, setState] = useState<State>({ kind: "loading" });
-  const [tab, setTab] = useState<Tab>("overview");
+  const [tab, setTab] = useState<Section>("overview");
   const apply = useCallback((result: Awaited<ReturnType<typeof agency.session>>) => {
     if (result.ok) setState({ kind: "in", who: result.data });
     else if (result.error.kind === "unauthorized") setState({ kind: "out", note: null });
@@ -33,6 +38,7 @@ export function Portal() {
       live = false;
     };
   }, [apply]);
+  useEffect(() => onRestricted(() => void check()), [check]); // access changed mid-session: read it again
   const signedOut = useCallback(
     () => setState({ kind: "out", note: { tone: "info", text: "Your session ended. Sign in again." } }),
     [],
@@ -50,6 +56,8 @@ export function Portal() {
     );
   if (state.kind === "out") return <SignIn note={state.note} onSignedIn={() => void check()} />;
   const { who } = state;
+  const view = portalView(who.agency);
+  const shown = view.sections.includes(tab) ? tab : view.sections[0]!;
   return (
     <Frame>
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4">
@@ -62,21 +70,22 @@ export function Portal() {
         <SignOut onDone={() => setState({ kind: "out", note: null })} />
       </header>
       <nav aria-label="Portal" className="flex gap-2">
-        {(Object.keys(TABS) as Tab[]).map((key) => (
+        {view.sections.map((key) => (
           <Button
             key={key}
-            variant={tab === key ? "primary" : "ghost"}
+            variant={shown === key ? "primary" : "ghost"}
             size="sm"
-            aria-current={tab === key ? "page" : undefined}
+            aria-current={shown === key ? "page" : undefined}
             onClick={() => setTab(key)}
           >
             {TABS[key]}
           </Button>
         ))}
       </nav>
-      {tab === "overview" && <Overview signedOut={signedOut} />}
-      {tab === "invitations" && <Invitations signedOut={signedOut} />}
-      {tab === "invoices" && <Invoices active={who.agency.status === "active"} signedOut={signedOut} />}
+      {view.notice && <Alert>{view.notice}</Alert>}
+      {shown === "overview" && <Overview signedOut={signedOut} />}
+      {shown === "invitations" && <Invitations canInvite={view.canInvite} signedOut={signedOut} />}
+      {shown === "invoices" && <Invoices active={view.canSubmit} signedOut={signedOut} />}
     </Frame>
   );
 }
@@ -91,6 +100,7 @@ function Frame({ children }: { children: React.ReactNode }) {
 }
 
 function SignIn({ note, onSignedIn }: { note: Outcome; onSignedIn: () => void }) {
+  const [forgot, setForgot] = useState(false);
   const [pending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(note);
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -104,6 +114,7 @@ function SignIn({ note, onSignedIn }: { note: Outcome; onSignedIn: () => void })
     if (result.ok) onSignedIn();
     else setOutcome(refusal(result));
   }
+  if (forgot) return <ForgotPassword onBack={() => setForgot(false)} />;
   return (
     <AuthFrame title="Sign in to your agency">
       <form method="post" className="space-y-6" onSubmit={(e) => void submit(e)}>
@@ -119,6 +130,9 @@ function SignIn({ note, onSignedIn }: { note: Outcome; onSignedIn: () => void })
         <Submit pending={pending}>Sign in</Submit>
         <div aria-live="polite">{message(outcome)}</div>
       </form>
+      <Button variant="ghost" size="sm" onClick={() => setForgot(true)}>
+        Forgot your password?
+      </Button>
       <p className="text-sm text-muted-foreground">
         The agency owner gets an account through the owner invitation HyperChat emails to the agency&apos;s
         contact address.

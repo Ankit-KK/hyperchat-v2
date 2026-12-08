@@ -1,6 +1,7 @@
 "use client";
 
 import { createApiClient, DEV_API_BASE_URL, type ApiResult } from "@hyperchat/api-client";
+import { isRestrictedRefusal } from "./access";
 
 /** Inlined at build time; every non-production build uses the DEV API (frontend/README.md). */
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || DEV_API_BASE_URL;
@@ -18,7 +19,8 @@ const withCsrf = (headers: Record<string, string> = {}) => ({
 
 export type Principal = {
   account: { id: string; email: string; role: string };
-  agency: { id: string; name: string; status: string };
+  /** portal_access (0080): "full" or "restricted"; absent from an API before 0080 (full). */
+  agency: { id: string; name: string; status: string; portal_access?: string };
   session_expires_at: string;
 };
 type Counts = Record<string, number>;
@@ -63,7 +65,17 @@ export type InvoiceBody = {
   billing_address: string;
 };
 
-const as = <T>(result: Promise<unknown>) => result as Promise<ApiResult<T>>;
+/** Told when any call answers 403 agency_restricted (the agency's access changed): the portal reads the session again. */
+const restricted = new Set<() => void>();
+export function onRestricted(listener: () => void): () => void {
+  restricted.add(listener);
+  return () => void restricted.delete(listener);
+}
+const as = async <T>(call: Promise<unknown>) => {
+  const result = (await call) as ApiResult<T>;
+  if (isRestrictedRefusal(result)) restricted.forEach((listener) => listener());
+  return result;
+};
 
 async function keepCsrf<T extends { csrf_token?: string }>(call: Promise<ApiResult<T>>) {
   const result = await call;
@@ -80,6 +92,14 @@ export const agency = {
   acceptInvite: (token: string, password: string) =>
     keepCsrf(
       as<{ csrf_token: string }>(client.post("/api/v1/agency/auth/invites/accept", { token, password })),
+    ),
+  /** Always the same answer whether or not an agency account has this address (migration 0079). */
+  forgotPassword: (email: string) =>
+    as<{ message: string }>(client.post("/api/v1/agency/auth/password/forgot", { email })),
+  /** Spends the emailed link once; every agency session of the account is signed out. */
+  resetPassword: (token: string, newPassword: string) =>
+    as<{ message: string }>(
+      client.post("/api/v1/agency/auth/password/reset", { token, new_password: newPassword }),
     ),
   async logout() {
     const result = await as<{ success: boolean }>(

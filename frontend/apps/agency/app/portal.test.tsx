@@ -23,6 +23,7 @@ vi.mock("../lib/api", () => ({
       },
     ]),
   ),
+  onRestricted: () => () => {}, // access changes have their own tests (access.test.tsx)
 }));
 const replace = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace }) }));
