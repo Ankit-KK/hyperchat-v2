@@ -118,6 +118,19 @@ describe("the creator home", () => {
     expect(screen.queryByRole("region", { name: /Set up/ })).toBeNull();
   });
 
+  it("says the steps are done but does not claim the page is ready unless the API says so", async () => {
+    const done = { ...checklist("c1"), conditions: [row("application_approved"), row("kyc_approved")] };
+    answers.onboarding = () => ok({ creators: [{ ...done, ready_for_activation: false }] });
+    await home();
+    expect(screen.getByText("Your steps are done. HyperChat still has to activate your page.")).toBeTruthy();
+    expect(screen.queryByText("Everything is in place.")).toBeNull();
+    cleanup();
+    calls.length = 0;
+    answers.onboarding = () => ok({ creators: [{ ...done, ready_for_activation: true }] });
+    await home();
+    expect(screen.getByText("Everything is in place.")).toBeTruthy();
+  });
+
   it("shows nothing for a member without a checklist (403)", async () => {
     answers.onboarding = () =>
       fail(403, "Only a creator's owner or linked account has an onboarding checklist");
@@ -166,7 +179,7 @@ describe("identity verification", () => {
     ]);
   });
 
-  it("does not record the notice again while it is current, and refuses a non-https provider address", async () => {
+  it("asks for the tick and records the notice again even when one is current, and refuses a non-https address", async () => {
     answers.kyc = () =>
       ok(
         kyc({
@@ -179,10 +192,20 @@ describe("identity verification", () => {
       );
     answers.startKyc = () => ok({ session_id: "s", status: "Not Started", url: "javascript:alert(1)" });
     await home();
+    const box = screen.getByLabelText("Only use PAN card for verification.") as HTMLInputElement;
+    expect(box.checked).toBe(false); // a retry after a decline must not reuse an acknowledgement bound to that session
+    expect(box.disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Verify my identity" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.click(box);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Verify my identity" }));
     });
-    expect(names()).not.toContain("acknowledgePan");
+    expect(names().filter((n) => n === "acknowledgePan" || n === "startKyc")).toEqual([
+      "acknowledgePan",
+      "startKyc",
+    ]);
     expect(assign).not.toHaveBeenCalled();
     expect(screen.getByText("Verification could not be started. Please try again.")).toBeTruthy();
   });
