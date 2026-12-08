@@ -162,6 +162,30 @@ decision 2026-11-26). Checked with `next start`: the server HTML is Next.js's er
 renders `[slug]/error.tsx` ("temporarily unavailable", a retry button). That text appears only after hydration, so
 a client without JavaScript gets a blank 500 page.
 
+## Admin app (apps/admin): first slice (phase 5)
+
+The admin host's sign-in, sign-out, session, passkeys and the step-up wrapper (`docs/admin-stepup.md`). No admin
+screens yet beyond the signed-in shell; applications and invitations are the next slice.
+
+- **Fail closed.** Administration content shows only with a live session (`GET /auth/session`), the `admin` role,
+  a readable `GET /auth/mfa/status` and no `mfa_required`. Any other state shows sign-in, "not an administrator",
+  or "stays closed". The API checks every request again.
+- **Passkeys.** "Add a passkey" (`mfa.register`, stored pending until the operator approves its fingerprint) and
+  "Verify with your passkey" (`session.aal2`, this session's assurance). WebAuthn's JSON form is converted by hand
+  (`lib/webauthn.ts`), so no `parse*FromJSON` support is needed.
+- **Before any ceremony** the browser rebuilds the challenge from the canonical action the API sends
+  (`lib/canonical.ts`, byte for byte as `backend/app/stepup/canonical.py`; tested against
+  `backend/tests/stepup/canonical_vectors.json`) and refuses to sign unless it is exactly the action asked for, for
+  this administrator, this site, unexpired, in canonical form, with the challenge as its hash.
+- **Step-up wrapper** (`lib/stepup.ts` `withStepUp`): on `403 step_up_required` it shows the API's exact
+  `{action, target, params}` for approval, runs a ceremony for exactly that, checks the grant binds the same action,
+  target and parameter hash, and sends the request once more with `X-Step-Up-Grant`. Never a second retry. The grant
+  lives in a local variable only: never stored, logged, shown or reused for another request.
+- The shared client keeps a step-up error's `reason` and `step_up` (backend `app/stepup/grants.py`), which use
+  `reason` instead of `code`.
+- **Config before DEV:** the admin host must be in the API's `HYPERCHAT_ADMIN_ORIGINS`, and the verifier's
+  `HYPERCHAT_WEBAUTHN_ORIGINS` must name it (`docs/admin-stepup.md` "Admin host"): owner steps.
+
 ## Sharing the apex with the marketing website
 
 The `web` app owns `hyperchat.space` (addendum §2.1 mechanism A2, owner decision R2). `apps/web/lib/marketing.ts`

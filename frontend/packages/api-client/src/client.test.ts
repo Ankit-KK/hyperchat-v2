@@ -134,6 +134,43 @@ describe("results", () => {
     expect(result.ok && result.data.streamers_live).toBe(3);
   });
 
+  it("keeps a step-up error's reason and the exact action to approve, and nothing malformed", async () => {
+    const step_up = {
+      action: "creator.activate",
+      target: "creator:c1",
+      params: { expected_status: "pending" },
+    };
+    server.use(
+      http.get(`${BASE}/api/v1/public/config`, () =>
+        HttpResponse.json(
+          { error: "Approve this action with your passkey", reason: "step_up_required", step_up },
+          { status: 403 },
+        ),
+      ),
+    );
+    expect(await client().get("/api/v1/public/config")).toEqual({
+      ok: false,
+      error: {
+        kind: "http",
+        status: 403,
+        error: "Approve this action with your passkey",
+        code: null,
+        reason: "step_up_required",
+        step_up,
+      },
+    });
+    server.use(
+      http.get(`${BASE}/api/v1/public/config`, () =>
+        HttpResponse.json(
+          { error: "x", reason: "step_up_required", step_up: { action: "a", target: "t", params: [] } },
+          { status: 403 },
+        ),
+      ),
+    );
+    const bad = await client().get("/api/v1/public/config");
+    expect(!bad.ok && bad.error.kind === "http" && bad.error.step_up).toBeUndefined();
+  });
+
   it("gives up after the timeout with kind: timeout", async () => {
     server.use(
       http.get(`${BASE}/api/v1/public/config`, async () => {

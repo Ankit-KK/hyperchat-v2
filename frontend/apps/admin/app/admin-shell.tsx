@@ -1,0 +1,241 @@
+"use client";
+
+import type { SignedIn } from "@hyperchat/api-client";
+import { Alert, Button, Input, Label } from "@hyperchat/ui";
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { adminApi } from "../lib/api";
+import { registerPasskey, verifySession } from "../lib/stepup";
+
+/**
+ * The admin host's first slice (phase 5): sign-in, sign-out, the session, passkeys and the session's assurance. Fails
+ * closed: no administration content without a live session, the admin role, a readable MFA status and the assurance
+ * the API asks for (mfa_required). The API checks every request again; nothing here authorizes anything.
+ */
+type Status = {
+  enforcement: string;
+  aal: number;
+  mfa_required: boolean;
+  verifier: string;
+  credentials: { fingerprint: string; status: string }[] | null;
+};
+type State =
+  | { kind: "loading" }
+  | { kind: "signedOut"; note?: string }
+  | { kind: "notAdmin"; user: SignedIn["user"] }
+  | { kind: "problem"; text: string }
+  | { kind: "admin"; user: SignedIn["user"]; status: Status | null; problem: string | null };
+
+export function AdminShell({ credentials }: { credentials?: CredentialsContainer }) {
+  const [state, setState] = useState<State>({ kind: "loading" });
+
+  const load = useCallback(async (note?: string) => {
+    const session = await adminApi.session();
+    if (!session.ok)
+      return setState(
+        session.error.kind === "unauthorized"
+          ? { kind: "signedOut", note }
+          : { kind: "problem", text: session.error.error },
+      );
+    const user = session.data.user;
+    if (user.role !== "admin") return setState({ kind: "notAdmin", user });
+    const status = await adminApi.get("/api/v1/auth/mfa/status");
+    if (!status.ok) return setState({ kind: "admin", user, status: null, problem: status.error.error }); // no content (fail closed)
+    setState({ kind: "admin", user, status: status.data as unknown as Status, problem: null });
+  }, []);
+
+  useEffect(() => {
+    queueMicrotask(() => void load()); // the state starts as loading; load sets it when the API answers
+  }, [load]);
+
+  async function signOut() {
+    const r = await adminApi.post("/api/v1/auth/logout");
+    if (!r.ok && r.error.kind !== "unauthorized") return setState({ kind: "problem", text: r.error.error });
+    setState({ kind: "signedOut", note: "You are signed out." });
+  }
+
+  return (
+    <main className="mx-auto max-w-2xl space-y-6 px-4 py-12">
+      <h1 className="text-2xl font-semibold">HyperChat administration</h1>
+      <div aria-live="polite" className="space-y-6">
+        {state.kind === "loading" && <p className="text-muted-foreground">Checking your session…</p>}
+        {state.kind === "problem" && (
+          <>
+            <Alert tone="error">{state.text}</Alert>
+            <Button variant="secondary" onClick={() => void load()}>
+              Try again
+            </Button>
+          </>
+        )}
+        {state.kind === "signedOut" && <SignIn note={state.note} onSignedIn={() => void load()} />}
+        {state.kind === "notAdmin" && (
+          <>
+            <Alert tone="error">{state.user.email} is not an administrator account.</Alert>
+            <Button variant="secondary" onClick={() => void signOut()}>
+              Sign out
+            </Button>
+          </>
+        )}
+        {state.kind === "admin" && (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p>Signed in as {state.user.email}.</p>
+              <Button variant="secondary" onClick={() => void signOut()}>
+                Sign out
+              </Button>
+            </div>
+            {state.problem || !state.status ? (
+              <Alert tone="error">
+                The passkey status could not be read, so administration stays closed. {state.problem}
+              </Alert>
+            ) : (
+              <>
+                <Passkeys
+                  status={state.status}
+                  admin={state.user.id}
+                  credentials={credentials}
+                  onChanged={() => void load()}
+                />
+                {state.status.mfa_required ? (
+                  <Alert>Verify with your passkey to open the administration screens.</Alert>
+                ) : (
+                  <section aria-labelledby="admin-home" className="space-y-2">
+                    <h2 id="admin-home" className="text-lg font-semibold">
+                      Administration
+                    </h2>
+                    <p className="text-muted-foreground">
+                      Applications, invitations and the other screens arrive in the next slices.
+                    </p>
+                  </section>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </main>
+  );
+}
+
+function SignIn({ note, onSignedIn }: { note?: string; onSignedIn: () => void }) {
+  const email = useId();
+  const password = useId();
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const form = new FormData(event.currentTarget);
+    setPending(true);
+    setProblem(null);
+    const r = await adminApi.login(String(form.get("email") ?? ""), String(form.get("password") ?? ""));
+    setPending(false);
+    if (!r.ok) return setProblem(r.error.error);
+    onSignedIn();
+  }
+
+  return (
+    <form onSubmit={(e) => void submit(e)} className="max-w-sm space-y-4" aria-labelledby="sign-in">
+      <h2 id="sign-in" className="text-lg font-semibold">
+        Sign in
+      </h2>
+      {note && <Alert>{note}</Alert>}
+      <div className="space-y-1">
+        <Label htmlFor={email}>Email</Label>
+        <Input id={email} name="email" type="email" autoComplete="username" required />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={password}>Password</Label>
+        <Input id={password} name="password" type="password" autoComplete="current-password" required />
+      </div>
+      <Button type="submit" disabled={pending} aria-busy={pending} className="w-full">
+        {pending ? "Signing in…" : "Sign in"}
+      </Button>
+      {problem && <Alert tone="error">{problem}</Alert>}
+    </form>
+  );
+}
+
+function Passkeys({
+  status,
+  admin,
+  credentials,
+  onChanged,
+}: {
+  status: Status;
+  admin: string;
+  credentials?: CredentialsContainer;
+  onChanged: () => void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [outcome, setOutcome] = useState<{ tone: "info" | "error"; text: string } | null>(null);
+  const active = (status.credentials ?? []).some((c) => c.status === "active");
+
+  async function run(kind: "verify" | "register") {
+    if (pending) return;
+    setPending(true);
+    setOutcome(null);
+    const r =
+      kind === "verify"
+        ? await verifySession(adminApi, admin, credentials)
+        : await registerPasskey(adminApi, admin, credentials);
+    setPending(false);
+    if (!r.ok) return setOutcome({ tone: "error", text: r.text });
+    setOutcome({
+      tone: "info",
+      text:
+        kind === "verify"
+          ? "Verified with your passkey for this session."
+          : `Passkey added and waiting for approval. HyperChat's operator approves it after checking this fingerprint with you: ${String(r.data.fingerprint)}.`,
+    });
+    onChanged();
+  }
+
+  return (
+    <section aria-labelledby="passkeys" className="space-y-3">
+      <h2 id="passkeys" className="text-lg font-semibold">
+        Passkeys
+      </h2>
+      <p className="text-sm text-muted-foreground">
+        {status.aal >= 2
+          ? "This session is verified with a passkey."
+          : "This session is not verified with a passkey."}{" "}
+        {status.enforcement === "active"
+          ? "Administration needs a verified session."
+          : "Passkey enforcement is not switched on yet."}
+      </p>
+      {status.verifier !== "ok" && <Alert>Passkey verification is not available right now.</Alert>}
+      {status.credentials && status.credentials.length > 0 && (
+        <ul className="divide-y divide-border rounded-md border border-border text-sm">
+          {status.credentials.map((c) => (
+            <li key={c.fingerprint} className="flex justify-between gap-4 px-3 py-2">
+              <span className="break-all font-mono text-xs">{c.fingerprint}</span>
+              <span>
+                {c.status === "pending"
+                  ? "Waiting for approval"
+                  : c.status === "active"
+                    ? "Active"
+                    : "Revoked"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {active && status.aal < 2 && (
+          <Button disabled={pending || status.verifier !== "ok"} onClick={() => void run("verify")}>
+            Verify with your passkey
+          </Button>
+        )}
+        <Button
+          variant="secondary"
+          disabled={pending || status.verifier !== "ok"}
+          onClick={() => void run("register")}
+        >
+          Add a passkey
+        </Button>
+      </div>
+      {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
+    </section>
+  );
+}
