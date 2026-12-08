@@ -33,8 +33,15 @@ describe("token contrast (WCAG AA)", () => {
     ["destructive", "background"],
     ["destructive", "muted"],
     ["destructive-foreground", "destructive"],
+    ["primary-foreground", "primary-fill"],
+    ["primary-foreground", "primary-fill-hover"],
   ])("text %s on %s is at least 4.5:1", (fg, bg) => {
     expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("the filled button's copper is the nearest that passes: 4.55:1, and 5.58:1 on hover", () => {
+    expect(contrast("primary-foreground", "primary-fill")).toBeCloseTo(4.55, 2);
+    expect(contrast("primary-foreground", "primary-fill-hover")).toBeCloseTo(5.58, 2);
   });
 
   // The website's copper mapping (tokens.css header): large text and UI parts only.
@@ -85,8 +92,14 @@ describe("the ivory card's tokens (.hc-surface-ivory)", () => {
     ["destructive", "muted"],
     ["destructive-foreground", "destructive"],
     ["primary-foreground", "primary"],
+    ["primary-foreground", "primary-fill"],
+    ["primary-foreground", "primary-fill-hover"],
   ])("text %s on %s is at least 4.5:1", (fg, bg) => {
     expect(ratio(fg, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps the ivory button as it was: the dark fill, and opacity-90's colour on hover", () => {
+    expect([ivory("primary-fill"), ivory("primary-fill-hover")]).toEqual([ivory("primary"), "#373430"]);
   });
 
   it.each([

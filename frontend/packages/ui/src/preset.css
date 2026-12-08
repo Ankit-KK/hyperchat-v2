@@ -17,6 +17,8 @@
   --color-ring: var(--hc-color-ring);
   --color-primary: var(--hc-color-primary);
   --color-primary-foreground: var(--hc-color-primary-foreground);
+  --color-primary-fill: var(--hc-color-primary-fill);
+  --color-primary-fill-hover: var(--hc-color-primary-fill-hover);
   --color-destructive: var(--hc-color-destructive);
   --color-destructive-foreground: var(--hc-color-destructive-foreground);
   --color-accent: var(--hc-color-accent);

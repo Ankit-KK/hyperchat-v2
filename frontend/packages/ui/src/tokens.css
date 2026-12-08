@@ -10,7 +10,10 @@
  *   accent sand                10.25:1  AA text
  *   destructive #e5735f         5.43:1  AA text; charcoal text on it 5.43:1; on the muted surface 4.71:1
  *   primary copper              4.21:1  AA for large text and UI parts (3:1) only, NOT for body-size text.
- *     The primary button (charcoal text on copper) is 4.21:1 too: the website's own mapping, kept as decided.
+ *     The brand copper stays for rings, lines and large figures. The filled primary button uses primary-fill, the
+ *     nearest copper on the same hue that passes with its charcoal text (owner 2026-12-08, package 3):
+ *   charcoal on primary-fill #c07531        4.55:1  AA text (button)
+ *   charcoal on primary-fill-hover #cf8644  5.58:1  AA text (button, hover)
  *   border stone                4.45:1  UI parts (3:1)
  */
 :root {
@@ -24,6 +27,9 @@
   --hc-color-ring: #b8702f;
   --hc-color-primary: #b8702f;
   --hc-color-primary-foreground: #221f1c;
+  /* The filled primary button only (the brand copper above is 4.21:1 with charcoal text). */
+  --hc-color-primary-fill: #c07531;
+  --hc-color-primary-fill-hover: #cf8644;
   --hc-color-accent: #d7cbb9;
   /* Not from the website: a warm terracotta red chosen to sit beside copper and pass AA (above). */
   --hc-color-destructive: #e5735f;
@@ -68,6 +74,9 @@
   --hc-color-ring: #b8702f;
   --hc-color-primary: #221f1c;
   --hc-color-primary-foreground: #f3ede2;
+  /* Unchanged look: the dark button, and on hover exactly what opacity-90 gave on ivory (#221f1c at 90%). */
+  --hc-color-primary-fill: #221f1c;
+  --hc-color-primary-fill-hover: #373430;
   --hc-color-accent: #75451d;
   --hc-color-destructive: #9b2c1c;
   --hc-color-destructive-foreground: #f3ede2;
