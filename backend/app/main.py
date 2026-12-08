@@ -47,6 +47,7 @@ from app.bots.telegram import TelegramBot
 from app.obs.queue import AudioQueue
 from app.obs.service import ObsService
 from app.obs.tokens import TokenRepository
+from app.legal.access import LegalRepository
 from app.realtime.auth import RealtimeService
 from app.realtime.payloads import RealtimeRepository
 from app.realtime.pusher import PusherApps
@@ -141,6 +142,7 @@ async def lifespan(app: FastAPI):
                                  if auth_db is not None and settings.agency_tier else None)
         app.state.partners = PartnerRepository(conn)
         app.state.dashboard = DashboardService(DashboardRepository(conn))
+        app.state.legal = LegalRepository(conn)  # migration 0091: the creator gate fails closed without it
         # S2: the isolated passkey verifier, over its Unix socket only (None: the passkey endpoints answer 503).
         stepup = StepupClient(settings.stepup_socket) if settings.stepup_socket else None
         app.state.mfa = MfaService(stepup, app.state.auth.repo)

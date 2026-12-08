@@ -1915,6 +1915,12 @@ HEAD_DELTAS = {
         roles={"hyperchat_invoice_scan": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_invoice_scan"}),
     ),
+    "0091": no_payment_delta("legal acceptance L-A: legal_document_kinds, legal_documents and legal_acceptances (new "
+                             "append-only tables, not TRIGGER_RELS), the legal_status / legal_record / "
+                             "legal_activation_block definers (not pinned), the streamers_legal_activation trigger "
+                             "(pending to active only; streamers is not a TRIGGER_RELS relation), "
+                             "onboarding_activation_block re-rendered with one clause, terms_acceptances read-only for "
+                             "the runtime roles with a RESTRICT user key; no payment object"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

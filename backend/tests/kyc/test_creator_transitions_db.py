@@ -127,3 +127,22 @@ def test_without_the_lifecycle_role_configured_status_changes_are_unavailable(en
     r = status_change(enf, sid, "activate", "pending")
     assert (r.status_code, r.json()["error"]) == (503, "Creator status changes are not configured on this server")
     assert status_of(sid) == "pending"
+
+
+def test_a_first_activation_needs_the_owners_legal_records(enf):
+    """Migration 0091 (rule 8): the admin path refuses a new creator whose owner lacks a legal record (409, nothing
+    changes); with the records the same request activates. A reactivation never asks."""
+    from tests.integration import DOMAIN, accept_legal
+
+    uid = make_user("tr-legal" + DOMAIN, legal=False)
+    verify(uid)
+    sid = standard_creator("authtest-tr-legal", uid)
+    r = status_change(enf, sid, "activate", "pending")
+    assert (r.status_code, r.json().get("error")) == (409, "The creator's owner has not accepted the current legal "
+                                                           "documents"), r.text
+    assert status_of(sid) == "pending" and audit(sid) == []
+    accept_legal(uid)
+    assert status_change(enf, sid, "activate", "pending").status_code == 200
+    legacy = make_streamer("authtest-tr-legal-old", user_id=make_user("tr-legal-old" + DOMAIN, legal=False))
+    assert status_change(enf, legacy, "suspend", "active", "check").status_code == 200
+    assert status_change(enf, legacy, "reactivate", "suspended").status_code == 200

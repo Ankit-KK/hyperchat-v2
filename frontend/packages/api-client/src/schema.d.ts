@@ -2341,8 +2341,31 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept Terms */
+        /**
+         * Accept Terms
+         * @description Terms (action 'accepted'): the account's own explicit acceptance of the version and hash it was shown.
+         */
         post: operations["accept_terms_api_v1_me_terms_accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/terms/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge Notice
+         * @description Notices (Privacy Policy, Refund Policy; action 'acknowledged'): presented and reviewed. Never consent.
+         */
+        post: operations["acknowledge_notice_api_v1_me_terms_acknowledge_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3846,6 +3869,31 @@ export interface components {
             /** Partner Slug */
             partner_slug: string;
         };
+        /**
+         * LegalDocument
+         * @description One kind of document for creators and its current version (None: no version is effective yet).
+         */
+        LegalDocument: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "accepted" | "acknowledged";
+            /** Document Key */
+            document_key: string;
+            /** Effective At */
+            effective_at: string | null;
+            /** Public Path */
+            public_path: string | null;
+            /** Published At */
+            published_at: string | null;
+            /** Satisfied */
+            satisfied: boolean;
+            /** Sha256 */
+            sha256: string | null;
+            /** Version */
+            version: string | null;
+        };
         /** LoginIn */
         LoginIn: {
             /** Email */
@@ -4474,12 +4522,17 @@ export interface components {
             /** Version */
             version: string;
         };
-        /** TermsAccepted */
-        TermsAccepted: {
-            /** Accepted */
-            accepted: boolean;
-            /** Current Version */
-            current_version: string;
+        /**
+         * TermsRecord
+         * @description Body of POST /api/v1/me/terms/accept and /acknowledge: exactly the version and hash the account was shown.
+         */
+        TermsRecord: {
+            /** Document Key */
+            document_key: string;
+            /** Sha256 */
+            sha256: string;
+            /** Version */
+            version: string;
         };
         /** ThresholdIn */
         ThresholdIn: {
@@ -4573,10 +4626,10 @@ export interface components {
         };
         /** TermsStatus */
         app__dashboard__models__TermsStatus: {
-            /** Accepted */
-            accepted: boolean;
-            /** Current Version */
-            current_version: string;
+            /** Complete */
+            complete: boolean;
+            /** Documents */
+            documents: components["schemas"]["LegalDocument"][];
             /** Is Admin */
             is_admin: boolean;
         };
@@ -8963,7 +9016,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TermsAccept"];
+                "application/json": components["schemas"]["TermsRecord"];
             };
         };
         responses: {
@@ -8973,7 +9026,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TermsAccepted"];
+                    "application/json": components["schemas"]["app__dashboard__models__TermsStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    acknowledge_notice_api_v1_me_terms_acknowledge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermsRecord"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["app__dashboard__models__TermsStatus"];
                 };
             };
             /** @description Validation Error */

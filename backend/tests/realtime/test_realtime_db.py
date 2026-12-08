@@ -805,3 +805,48 @@ def test_disabled_by_default(app):
     token = obs_token(sid)
     assert auth(app, "private-authtest-p9-off-alerts", {"x-obs-token": token}).status_code == 503
     assert app.get("/api/v1/realtime/config", params={"streamer": "authtest-p9-off"}).status_code == 503
+
+
+def test_the_dashboard_channel_needs_the_accounts_legal_records(rt):
+    """Migration 0091 (rule 7): the session path of pusher/auth is a creator route too; the OBS token path is not."""
+    from tests.integration import accept_legal
+
+    sid, h = session(rt, "authtest-p9-legal", "legal" + DOMAIN, legal=False)
+    channel = dash(rt.cookies, "authtest-p9-legal")
+    r = auth(rt, channel, h)
+    assert r.status_code == 403 and r.json()["code"] == "legal_acceptance_required" and "auth" not in r.json()
+    assert rt.get("/api/v1/dashboard/streamers/authtest-p9-legal/realtime").status_code == 403
+    token = obs_token(sid)  # an overlay keeps working without the owner's records (rule 9)
+    rt.cookies.clear()
+    overlay = rt.get("/api/v1/obs/session", headers={"x-obs-token": token})
+    assert overlay.status_code == 200, overlay.text
+    with db() as conn:
+        uid = conn.execute("SELECT user_id::text FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0]
+    accept_legal(uid)
+    r = login(rt, "legal" + DOMAIN)
+    h = {**ORIGIN, "x-csrf-token": r.json()["csrf_token"]}
+    assert auth(rt, dash(rt.cookies, "authtest-p9-legal"), h).status_code == 200
+
+
+def test_dashboard_delivery_needs_the_accounts_legal_records(only):
+    """Migration 0091: the publisher's "sessions with access right now" apply the legal gate too, so a session opened
+    before a version that needs acceptance took effect stops receiving at the next event; an admin never needs it."""
+    from tests.integration import accept_legal
+
+    slug = "authtest-p9-dash-legal"
+    owner, linked = make_user("dashl-owner" + DOMAIN, legal=False), make_user("dashl-linked" + DOMAIN)
+    sid = make_streamer(slug, user_id=owner)
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (sid, linked))
+    o1, ln = session_row(owner), session_row(linked)
+    sent = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        sent.append((body["name"], body["channels"]))
+        return httpx.Response(200, json={})
+    p = publisher(handler)
+    assert dashboard_publish(p, sid, sent) == [dashboard_channel_name(slug, ln)]  # the owner has no records yet
+    accept_legal(owner)
+    assert dashboard_publish(p, sid, sent) == sorted([dashboard_channel_name(slug, o1),
+                                                    dashboard_channel_name(slug, ln)])

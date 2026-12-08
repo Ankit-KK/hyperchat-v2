@@ -1474,3 +1474,21 @@ def test_the_invoice_scan_head_adds_only_its_role():
     changed = {k for k in snap if snap[k] != before[k]}
     assert changed <= {"roles", "schema_usage"}, changed
     assert found(at(SCAN_HEAD), SCAN_HEAD) == []
+
+
+LEGAL_HEAD = "0091"  # legal acceptance L-A (temporary number; final at merge)
+FIXTURE_LEGAL = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{LEGAL_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_legal_acceptance_head_moves_no_payment_expectation():
+    """Head 0091: the legal registry, records and activation trigger add no payment object; its expectations are the
+    invoice scan head's (0077) exactly; pinned by its fixture."""
+    snap = snapshot.canonical(after_fields(LEGAL_HEAD))
+    assert list(FIXTURE_LEGAL["heads"]) == [LEGAL_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_LEGAL["heads"][LEGAL_HEAD]
+    assert snap == FIXTURE_LEGAL["snapshots"][FIXTURE_LEGAL["heads"][LEGAL_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, LEGAL_HEAD) == FIXTURE_LEGAL["behaviours"][
+        FIXTURE_LEGAL["behaviour_heads"][LEGAL_HEAD]]
+    assert snap == snapshot.canonical(after_fields(SCAN_HEAD))
+    assert found(at(LEGAL_HEAD), LEGAL_HEAD) == []
