@@ -150,6 +150,21 @@ export function DonatePanel({ creator, pricing, accent, onDraft }: Props) {
 
 const noSubscribe = () => () => {};
 
+/** Below md (768 px): the pickers open in bottom sheets. False on the server and where matchMedia is missing. */
+const PHONE = "(max-width: 767px)";
+function usePhone(): boolean {
+  return useSyncExternalStore(
+    (changed) => {
+      if (typeof window.matchMedia !== "function") return () => {};
+      const query = window.matchMedia(PHONE);
+      query.addEventListener("change", changed);
+      return () => query.removeEventListener("change", changed);
+    },
+    () => typeof window.matchMedia === "function" && window.matchMedia(PHONE).matches,
+    () => false,
+  );
+}
+
 /** The token is this tab's, for that order only: without it the page cannot ask for the status. */
 function stripeReturn(search: string): {
   returned: "stripe" | "cancelled" | "unknown" | null;
@@ -260,6 +275,55 @@ function DonateForm({
   const voiceMax =
     kind === "voice" && prices ? voiceMaxSeconds(prices.voice_duration_tiers, Number(amount) || 0) : null;
   const stripeMinimum = chosen === "stripe" ? options?.stripe_minimums[currency] : undefined;
+  const phone = usePhone();
+  const [sheet, setSheet] = useState(false);
+  const picker =
+    kind === "voice" && voiceMax !== null
+      ? {
+          title: "Record a voice message",
+          hint: `Up to ${voiceMax} seconds for this amount.`,
+          summary: recording
+            ? `Voice message ready, ${clock(recordedSeconds)}`
+            : "No voice message recorded yet.",
+          open: recording ? "Change" : "Record",
+          body: (
+            <VoiceRecorder
+              maxSeconds={voiceMax}
+              recordedSeconds={recordedSeconds}
+              value={recording}
+              onChange={(blob, seconds) => {
+                setRecording(blob);
+                setRecordedSeconds(seconds ?? 0);
+              }}
+            />
+          ),
+        }
+      : kind === "media"
+        ? {
+            title: "Choose a picture",
+            hint: "It shows on stream with your name.",
+            summary: picture ? `Picture: ${picture.name}` : "No picture chosen yet.",
+            open: picture ? "Change" : "Choose",
+            body: <ImagePicker limitBytes={mediaLimitBytes(creator)} value={picture} onChange={setPicture} />,
+          }
+        : kind === "hypersound"
+          ? {
+              title: "Choose a sound",
+              hint: "It plays on stream with your name.",
+              summary: sound ? `Sound: ${soundName}` : "No sound chosen yet.",
+              open: sound ? "Change" : "Choose",
+              body: (
+                <SoundPicker
+                  creator={creator}
+                  value={sound}
+                  onChange={(url, name) => {
+                    setSound(url);
+                    setSoundName(name);
+                  }}
+                />
+              ),
+            }
+          : null;
   // Read aloud at this amount: the creator's TTS minimum from the pricing call (the preview's alert line).
   const spoken = !!prices && prices.tts_enabled && !!creator.tts_enabled && Number(amount) >= prices.min_tts;
   useEffect(() => {
@@ -409,33 +473,34 @@ function DonateForm({
           </p>
         </div>
       )}
-      {kind === "voice" &&
-        (voiceMax === null ? (
-          <p className="text-sm text-muted-foreground">Loading the voice limits…</p>
+      {kind === "voice" && voiceMax === null && (
+        <p className="text-sm text-muted-foreground">Loading the voice limits…</p>
+      )}
+      {picker &&
+        (phone ? (
+          // Phones: the picker opens in a bottom sheet; the form keeps a one-line summary of the choice. The choice
+          // lives in this form, so closing the sheet never loses it; closing the recorder while recording stops it.
+          <>
+            <div className="flex items-center justify-between gap-3 rounded-[10px] border border-border/70 p-3">
+              <p className="min-w-0 text-sm break-words">{picker.summary}</p>
+              <Button type="button" variant="secondary" size="sm" onClick={() => setSheet(true)}>
+                {picker.open}
+              </Button>
+            </div>
+            <Dialog open={sheet} onOpenChange={setSheet}>
+              <DialogContent layout="sheet" closeLabel="Close">
+                <DialogTitle>{picker.title}</DialogTitle>
+                <DialogDescription>{picker.hint}</DialogDescription>
+                <div className="mt-4">{picker.body}</div>
+                <DialogClose asChild>
+                  <Button className="mt-4 w-full">Done</Button>
+                </DialogClose>
+              </DialogContent>
+            </Dialog>
+          </>
         ) : (
-          <VoiceRecorder
-            maxSeconds={voiceMax}
-            recordedSeconds={recordedSeconds}
-            value={recording}
-            onChange={(blob, seconds) => {
-              setRecording(blob);
-              setRecordedSeconds(seconds ?? 0);
-            }}
-          />
+          picker.body
         ))}
-      {kind === "media" && (
-        <ImagePicker limitBytes={mediaLimitBytes(creator)} value={picture} onChange={setPicture} />
-      )}
-      {kind === "hypersound" && (
-        <SoundPicker
-          creator={creator}
-          value={sound}
-          onChange={(url, name) => {
-            setSound(url);
-            setSoundName(name);
-          }}
-        />
-      )}
       {(kind === "ai_sfx" || kind === "ai_music") && (
         <div className="space-y-1">
           <Label htmlFor={ids.prompt}>Describe the {kind === "ai_sfx" ? "sound" : "music"}</Label>

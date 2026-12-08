@@ -531,6 +531,22 @@ describe("sounds", () => {
     const sheet = await screen.findByRole("dialog", { name: "Review your interaction" });
     expect(within(sheet).getByText("airhorn")).toBeTruthy();
   });
+
+  it("on a phone, chooses the sound in a sheet and keeps it after the sheet closes", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("airhorn")] });
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "HyperSound" }));
+    expect(screen.getByText("No sound chosen yet.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+    const sheet = await screen.findByRole("dialog", { name: "Choose a sound" });
+    fireEvent.click(await within(sheet).findByRole("radio", { name: "airhorn" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("Sound: airhorn")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByRole("dialog", { name: "Review your interaction" })).toBeTruthy();
+  });
   it("searches the loaded sounds by name, and names the chosen sound in the review", async () => {
     answers.hypersounds = () => ok({ sounds: [lib("boom"), lib("airhorn"), lib("applause")] });
     await open();
@@ -1000,6 +1016,25 @@ describe("uploads", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Message" }));
     fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
     expect(screen.getByText(/Your recording: 0:03/)).toBeTruthy();
+  });
+
+  it("on a phone, records in a sheet; closing the sheet while recording stops the microphone", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    await open();
+    fireEvent.click(screen.getByRole("radio", { name: "Voice message" }));
+    fireEvent.click(screen.getByRole("button", { name: "Record" }));
+    const sheet = await screen.findByRole("dialog", { name: "Record a voice message" });
+    await act(async () => {
+      fireEvent.click(within(sheet).getByRole("button", { name: "Record a voice message" }));
+    });
+    expect(recorders[0]!.state).toBe("recording");
+    await act(async () => {
+      fireEvent.keyDown(sheet, { key: "Escape" });
+    });
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(recorders[0]!.state).toBe("inactive");
+    expect(trackStops).toHaveLength(1); // the microphone is released
+    expect(screen.getByText("No voice message recorded yet.")).toBeTruthy(); // a cut-off recording is dropped
   });
   it("stops the recording by itself at the amount's limit", async () => {
     await open(upCreator, "60");
