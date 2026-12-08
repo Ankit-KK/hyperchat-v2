@@ -145,7 +145,7 @@ syntax "catch-all + dev + production (80 + 443)" 00-catchall.conf api.quicktests
 # Access logs (security audit F1): run the REAL DEV and production site files, with their listen ports, log file,
 # ACME root and upstream pointed into this sandbox (the upstream is a stub that answers 200), send requests that
 # carry a secret marker in the query string and in the Referer, and require that the marker never reaches the
-# log. Production must drop every query string and referrer; DEV drops them under /api/v1/obs/ and
+# log. Production must drop every query string and referrer; DEV drops them under /api/v1/obs/, /api/v1/admin/ and
 # /api/v1/realtime/. A control proves the log would show a query string if one were written.
 P80=$((PORT + 2)); P443=$((PORT + 3)); STUB=$((PORT + 4))
 SECRET="obs_logcanary$$$RANDOM"; CONTROL="visiblecontrol$$$RANDOM"
@@ -180,7 +180,8 @@ for path in "/api/v1/obs/audio/next?token=$SECRET" "/api/v1/realtime/pusher/auth
 done
 codes="$codes $(curl -s -o /dev/null -w '%{http_code}' -H 'Host: api.hyperchat.space' \
     "http://127.0.0.1:$P80/api/v1/obs/audio/next?token=$SECRET")"  # port 80: the redirect to HTTPS
-for path in "/api/v1/obs/audio/next?token=$SECRET" "/api/v1/realtime/pusher/auth?token=$SECRET"; do
+for path in "/api/v1/obs/audio/next?token=$SECRET" "/api/v1/realtime/pusher/auth?token=$SECRET" \
+            "/api/v1/admin/users?q=$SECRET"; do  # admin searches carry personal data (an email) in the query
     codes="$codes $(tls api.quicktestspace.site "$path")"
 done
 codes="$codes $(curl -s -o /dev/null -w '%{http_code}' -H 'Host: api.quicktestspace.site' \
@@ -189,13 +190,13 @@ codes="$codes $(curl -sk -o /dev/null -w '%{http_code}' --resolve "api.quicktest
     "https://api.quicktestspace.site:$P443/api/v1/auth/session?control=$CONTROL")"  # DEV logs other queries in full
 ngx -c "$T/logtest.conf" -s quit 2>/dev/null || true; sleep 0.3
 echo "access-log requests:$codes"
-[ "$codes" = " 200 200 200 200 301 200 200 301 200" ] || { echo "FAIL access-log requests did not reach the sites"; fail=1; }
+[ "$codes" = " 200 200 200 200 301 200 200 200 301 200" ] || { echo "FAIL access-log requests did not reach the sites"; fail=1; }
 lines=$(grep -c . "$T/logs/site-access.log" || true)
 echo "access-log lines written: $lines"
-[ "$lines" -eq 9 ] || { echo "FAIL access log should have 9 lines"; fail=1; }
+[ "$lines" -eq 10 ] || { echo "FAIL access log should have 10 lines"; fail=1; }
 if grep -q "$SECRET" "$T/logs/site-access.log"; then
     echo "FAIL a query string or referrer secret reached the access log:"; grep -n "$SECRET" "$T/logs/site-access.log" | sed "s/$SECRET/<secret>/g"; fail=1
-else echo "access log: no query-string or referrer secret (production: every request; DEV: /obs/, /realtime/)"; fi
+else echo "access log: no query-string or referrer secret (production: every request; DEV: /obs/, /realtime/, /admin/)"; fi
 grep -q "$CONTROL" "$T/logs/site-access.log" || { echo "FAIL control: the DEV query string was not logged, so this check proves nothing"; fail=1; }
 [ "$(grep -c 'GET /api/v1/obs/audio/next HTTP' "$T/logs/site-access.log" || true)" -eq 4 ] \
     || { echo "FAIL the redacted lines should still show the path"; fail=1; }
