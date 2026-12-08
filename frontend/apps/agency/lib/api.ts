@@ -1,0 +1,113 @@
+"use client";
+
+import { createApiClient, DEV_API_BASE_URL, type ApiResult } from "@hyperchat/api-client";
+
+/** Inlined at build time; every non-production build uses the DEV API (frontend/README.md). */
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || DEV_API_BASE_URL;
+
+/**
+ * Only /api/v1/agency/* routes: the client's own login() and session() are the creator routes and are never called
+ * here. The agency session is the API's __Host-hc_agency cookie (HttpOnly, set by the API); the CSRF token it returns
+ * stays in this module's memory, never browser storage, and goes with every write.
+ */
+const client = createApiClient({ baseUrl: API_BASE_URL, init: { cache: "no-store" } });
+let csrf: string | null = null;
+const withCsrf = (headers: Record<string, string> = {}) => ({
+  init: { headers: csrf ? { ...headers, "x-csrf-token": csrf } : headers },
+});
+
+export type Principal = {
+  account: { id: string; email: string; role: string };
+  agency: { id: string; name: string; status: string };
+  session_expires_at: string;
+};
+type Counts = Record<string, number>;
+export type Dashboard = { agency: Principal["agency"]; invitations: Counts; affiliations: Counts };
+export type Invitation = {
+  id: string;
+  email: string;
+  created_at: string;
+  expires_at: string;
+  status: string;
+};
+export type NewInvitation = { id: string; expires_at: string; url: string };
+export type Balance = {
+  currency: string;
+  eligible_minor: number;
+  reserved_minor: number;
+  available_minor: number;
+  threshold_minor: number | null;
+};
+export type Invoice = {
+  id: string;
+  currency: string;
+  amount_minor: number;
+  invoice_number: string;
+  invoice_date: string;
+  state: string;
+  document_state: string;
+  decision_reason: string | null;
+  decided_at: string | null;
+  created_at: string;
+};
+export type Upload = { document_id: string; upload_url: string; content_type: string; size: number };
+export type InvoiceBody = {
+  document_id: string;
+  document_sha256: string;
+  currency: string;
+  amount_minor: number;
+  invoice_number: string;
+  invoice_date: string;
+  legal_name: string;
+  tax_id: string | null;
+  billing_address: string;
+};
+
+const as = <T>(result: Promise<unknown>) => result as Promise<ApiResult<T>>;
+
+async function keepCsrf<T extends { csrf_token?: string }>(call: Promise<ApiResult<T>>) {
+  const result = await call;
+  if (result.ok && result.data.csrf_token) csrf = result.data.csrf_token;
+  else if (!result.ok && result.error.kind === "unauthorized") csrf = null;
+  return result;
+}
+
+export const agency = {
+  /** Who is signed in, and a fresh CSRF token. 401 means signed out. */
+  session: () => keepCsrf(as<Principal & { csrf_token: string }>(client.get("/api/v1/agency/auth/session"))),
+  login: (email: string, password: string) =>
+    keepCsrf(as<{ csrf_token: string }>(client.post("/api/v1/agency/auth/login", { email, password }))),
+  acceptInvite: (token: string, password: string) =>
+    keepCsrf(
+      as<{ csrf_token: string }>(client.post("/api/v1/agency/auth/invites/accept", { token, password })),
+    ),
+  async logout() {
+    const result = await as<{ success: boolean }>(
+      client.post("/api/v1/agency/auth/logout", undefined, withCsrf()),
+    );
+    if (result.ok) csrf = null;
+    return result;
+  },
+  dashboard: () => as<Dashboard>(client.get("/api/v1/agency/dashboard")),
+  invitations: () => as<{ invitations: Invitation[] }>(client.get("/api/v1/agency/invitations")),
+  invite: (email: string) =>
+    as<NewInvitation>(client.post("/api/v1/agency/invitations", { email }, withCsrf())),
+  revoke: (id: string) =>
+    as<{ id: string; status: string }>(
+      client.post("/api/v1/agency/invitations/{invitation_id}/revoke", undefined, {
+        ...withCsrf(),
+        params: { invitation_id: id },
+      }),
+    ),
+  invoices: () => as<{ balance: Balance[]; invoices: Invoice[] }>(client.get("/api/v1/agency/invoices")),
+  upload: (size: number) =>
+    as<Upload>(client.post("/api/v1/agency/invoices/documents", { size }, withCsrf())),
+  submit: (body: InvoiceBody, idempotencyKey: string) =>
+    as<{ id: string; result: string }>(
+      client.post("/api/v1/agency/invoices", body, withCsrf({ "Idempotency-Key": idempotencyKey })),
+    ),
+  document: (id: string) =>
+    as<{ url: string; expires_in: number }>(
+      client.get("/api/v1/agency/invoices/{invoice_id}/document", { params: { invoice_id: id } }),
+    ),
+};
