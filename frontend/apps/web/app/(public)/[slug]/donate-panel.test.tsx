@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isMarketingPath } from "../../../lib/marketing";
 import type { Creator, Pricing } from "./creator";
 
 // The donor API and Razorpay Checkout are replaced: each test sets the answers and records every call.
@@ -114,6 +115,20 @@ describe("the form", () => {
     // The page puts the panel inside <main>; alone here it has no landmark, so only that rule is off.
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
     expect(violations).toEqual([]);
+  });
+
+  it("links the website's Viewer Terms, Refunds and Privacy by the Send button, in a new tab", async () => {
+    await fill();
+    const policies = within(screen.getByRole("navigation", { name: "Policies" }));
+    expect(policies.getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["Viewer Terms", "/viewer-terms"],
+      ["Refunds", "/cancellation-refunds"],
+      ["Privacy", "/privacy-policy"],
+    ]);
+    for (const a of policies.getAllByRole("link")) {
+      expect(a.getAttribute("target")).toBe("_blank");
+      expect(isMarketingPath(a.getAttribute("href")!)).toBe(true);
+    }
   });
 
   it("offers Razorpay or Stripe before the first attempt, with Stripe's minimum", async () => {

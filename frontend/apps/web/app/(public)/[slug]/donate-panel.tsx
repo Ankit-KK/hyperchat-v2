@@ -28,6 +28,12 @@ import "./razorpay-checkout.css";
 export const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "PHP"] as const;
 export const POLL_MS = 5_000; // the status bucket (60/min per IP) is shared with payment-options
 export const AI_PROMPT_MAX = 500; // backend/app/payments/rules.py AI_PROMPT_MAX
+/** The website's pages for donors (forwarded on this host, so plain paths). */
+export const DONOR_POLICIES = [
+  ["Viewer Terms", "/viewer-terms"],
+  ["Refunds", "/cancellation-refunds"],
+  ["Privacy", "/privacy-policy"],
+] as const;
 export const POLL_LIMIT = 36; // three minutes, then the donor is told the check continues server-side
 
 /** `first`: the order the first checkout returned, opened at once (a reload or a Stripe return has none). */
@@ -337,6 +343,18 @@ function DonateForm({
       >
         {pending ? (stage === "upload" ? "Uploading…" : "Starting payment…") : "Send"}
       </Button>
+      {/* The website's own policies (W-2, owner 2026-12-08): links only, never a V2 copy; a new tab keeps the form. */}
+      <nav aria-label="Policies">
+        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          {DONOR_POLICIES.map(([label, href]) => (
+            <li key={href}>
+              <a href={href} target="_blank" rel="noopener" className="underline hover:text-foreground">
+                {label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
     </form>
   );
 }
