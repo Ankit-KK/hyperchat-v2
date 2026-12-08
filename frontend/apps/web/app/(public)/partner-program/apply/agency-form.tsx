@@ -120,9 +120,14 @@ export function AgencyApplicationForm({ terms }: { terms: PartnerTerms | null })
   }
   /** As a field is left, its own message is set or cleared; the others stay as they are. */
   function left(event: FocusEvent<HTMLFormElement>) {
-    const target = event.target as HTMLInputElement;
+    const target: EventTarget = event.target;
+    if (
+      !(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) ||
+      !target.name ||
+      !formRef.current
+    )
+      return;
     const name = target.name as Name;
-    if (!name || !formRef.current) return;
     const found = validate(new FormData(formRef.current))[name];
     setErrors((all) => {
       const next = { ...all };
