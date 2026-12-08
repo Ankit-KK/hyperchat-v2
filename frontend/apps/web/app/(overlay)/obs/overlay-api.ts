@@ -66,29 +66,19 @@ export function overlayApi(token: string) {
     leaderboard: async () => cast<Leaderboard>(await api.get("/api/v1/obs/leaderboard", omit)),
     goal: (slug: string) => anon.get("/api/v1/public/streamers/{slug}/goal", { ...omit, params: { slug } }),
     /**
-     * The signed donor picture of an alert playing now (backend PR #307), or null for any refusal or no answer.
-     * shortcut: hand-typed and sent with fetch, because that route is not in this stack's generated client yet; use
-     * the typed client once #307 is merged and the stack is rebased.
+     * The signed donor picture of an alert playing now (POST /obs/donations/{id}/picture, a 120 s URL), or null for any
+     * refusal or no answer. The answer is an untyped dict in the OpenAPI document; only an https media_url is used.
      */
     picture: async (donationId: string): Promise<string | null> => {
-      try {
-        const r = await fetch(
-          `${API_BASE_URL}/api/v1/obs/donations/${encodeURIComponent(donationId)}/picture`,
-          {
-            method: "POST",
-            headers: { "x-obs-token": token, accept: "application/json" },
-            credentials: "omit",
-            cache: "no-store",
-            signal: AbortSignal.timeout(10_000),
-          },
-        );
-        if (!r.ok) return null;
-        const body: unknown = await r.json();
-        const url = (body as { media_url?: unknown })?.media_url;
-        return typeof url === "string" && url.startsWith("https://") ? url : null;
-      } catch {
-        return null;
-      }
+      const r = cast<{ media_url?: unknown }>(
+        await api.post("/api/v1/obs/donations/{donation_id}/picture", undefined, {
+          ...omit,
+          params: { donation_id: donationId },
+          timeoutMs: 10_000,
+        }),
+      );
+      const url = r.ok ? r.data?.media_url : null;
+      return typeof url === "string" && url.startsWith("https://") ? url : null;
     },
     /** A private overlay channel of this token's own (the names come from the session). */
     channel: (name: string): LiveChannel => ({

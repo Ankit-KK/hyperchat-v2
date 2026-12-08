@@ -135,7 +135,7 @@ phones and Discord invite from `GET /api/v1/public/config` and hides whatever is
 | apex (public) | `/{slug}`                     | `app/(public)/[slug]/page.tsx`: the creator page                                                               | yes, active creators    |
 | apex (public) | `/{slug}/opengraph-image`     | `opengraph-image.tsx`: 1200x630 PNG from name, colour and profile picture (`next/og`)                          | image                   |
 | apex (public) | `POST /api/revalidate`        | `app/api/revalidate/route.ts`: the backend worker's refresh call (G7). Mapped public hosts only, 404 elsewhere | no                      |
-| apex (public) | unknown or inactive `/{slug}` | `[slug]/not-found.tsx`, status 404                                                                             | no (noindex)            |
+| apex (public) | unknown or inactive `/{slug}` | `app/not-found.tsx` (the 404 television), status 404                                                           | no (noindex)            |
 | apex (public) | `/{slug}` with the API down   | `[slug]/error.tsx`, status 500 ("temporarily unavailable")                                                     | no (noindex)            |
 | `www.`        | any                           | 308 to the apex                                                                                                | no                      |
 | `auth.`       | any                           | `app/(auth)/auth/*`                                                                                            | no                      |
@@ -475,8 +475,7 @@ The overlay host serves three OBS Browser Sources: `/alerts`, `/goal` and `/lead
   (`audio-now-playing`) and payment celebrations (`vaani-celebration`), for 10 seconds or until the next one. Goal and
   leaderboard follow the creator's settings live. One default style each: the numbered legacy styles are not rebuilt.
   A donor picture is asked for when the event names a donation that has one: `POST /obs/donations/{id}/picture`
-  (backend PR #307; until it merges that one call is hand-typed and sent with fetch, `credentials: "omit"`, token
-  header). The text shows at once, the picture is added when it arrives, and a refusal or no answer leaves a
+  (backend #307, on main: the typed client, `credentials: "omit"`, token header, 10 s timeout). The text shows at once, the picture is added when it arrives, and a refusal or no answer leaves a
   text-only alert. The event's own picture address is private and never loaded. The overlay's `img-src` is exactly
   the media bucket's origin.
 - The dashboard's OBS section adds the three overlay links to a new link (alerts, goal, leaderboard), built on the
