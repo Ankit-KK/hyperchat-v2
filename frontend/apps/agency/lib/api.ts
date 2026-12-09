@@ -1,6 +1,6 @@
 "use client";
 
-import { createApiClient, DEV_API_BASE_URL, type ApiResult } from "@hyperchat/api-client";
+import { createApiClient, DEV_API_BASE_URL, type ApiResult, type components } from "@hyperchat/api-client";
 import { isRestrictedRefusal } from "./access";
 
 /** Inlined at build time; every non-production build uses the DEV API (frontend/README.md). */
@@ -53,17 +53,8 @@ export type Invoice = {
   created_at: string;
 };
 export type Upload = { document_id: string; upload_url: string; content_type: string; size: number };
-export type InvoiceBody = {
-  document_id: string;
-  document_sha256: string;
-  currency: string;
-  amount_minor: number;
-  invoice_number: string;
-  invoice_date: string;
-  legal_name: string;
-  tax_id: string | null;
-  billing_address: string;
-};
+/** The API types this request body (InvoiceIn); its responses are untyped in the schema, hence the types above. */
+export type InvoiceBody = components["schemas"]["InvoiceIn"];
 
 /** Told when any call answers 403 agency_restricted (the agency's access changed): the portal reads the session again. */
 const restricted = new Set<() => void>();

@@ -464,8 +464,15 @@ stays in memory and goes as `x-csrf-token` with every write.
   A clean document downloads by navigation to its 60-second signed address, never embedded.
 - **Environment**: `NEXT_PUBLIC_API_BASE_URL`; `INVOICE_UPLOAD_ORIGIN` (the invoice store's https origin, added to
   `connect-src`; unset, uploads are blocked by the CSP). The bucket's CORS must allow `PUT` from the portal origin.
-- **Not built yet**: password reset (#299) and the suspension and hold states (#303). The public agency application
-  form is on the public host, not here: `POST /public/agency-applications` accepts only the donor tier.
+- **Password reset** (0079): "Forgot your password?" on sign-in sends `POST /agency/auth/password/forgot` and always
+  shows the same answer; the emailed `/reset-password?token=` link sets a new password, then drops the token from the
+  address.
+- **Suspended and closed agencies** (0080): the session's `status` and `portal_access` decide what is offered
+  (`lib/access.ts`). Suspended: no new invitations, uploads or submissions. Restricted (closed): invoices only, still
+  able to submit. A 403 `agency_restricted` from any call reads the session again. The portal never says why: no
+  cause, hold or identity check is shown.
+- The public agency application form is on the public host, not here: `POST /public/agency-applications` accepts
+  only the donor tier.
 
 ## Sharing the apex with the marketing website
 
