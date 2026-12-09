@@ -30,6 +30,9 @@ REMOVES = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "Agency invoice invalidations and threshold raises",
     # 9002: a restore makes a revoked agency verification current again
     ("POST", "/api/v1/admin/agencies/{agency_id}/verification"): "Agency verification revocations",
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/void"): "Agency payment voids",
+    # a payment lost in a restore is not neutral: the invoice reads approved again and could be paid twice
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "Agency payment records",
 }
 GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/creators"): "creates a creator",

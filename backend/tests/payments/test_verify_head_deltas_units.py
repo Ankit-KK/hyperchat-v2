@@ -1617,3 +1617,21 @@ def test_the_agency_eligibility_head_moves_no_payment_expectation():
         FIXTURE_ELIGIBILITY["behaviour_heads"][ELIGIBILITY_HEAD]]
     assert snap == snapshot.canonical(after_fields(VERIFICATION_HEAD))
     assert found(at(ELIGIBILITY_HEAD), ELIGIBILITY_HEAD) == []
+
+
+PAYMENTS_HEAD = "9005"  # Partner Program item 12: agency payment records
+FIXTURE_PAYMENTS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{PAYMENTS_HEAD}.json")
+                               ).read_text(encoding="utf-8"))
+
+
+def test_the_agency_payments_head_moves_no_payment_expectation():
+    """Head 9005 (Partner item 12, fail-closed): agency invoice payment records only, none a PAY-15 payment object;
+    its expectations are the eligibility head's exactly."""
+    snap = snapshot.canonical(after_fields(PAYMENTS_HEAD))
+    assert list(FIXTURE_PAYMENTS["heads"]) == [PAYMENTS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_PAYMENTS["heads"][PAYMENTS_HEAD]
+    assert snap == FIXTURE_PAYMENTS["snapshots"][FIXTURE_PAYMENTS["heads"][PAYMENTS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, PAYMENTS_HEAD) == FIXTURE_PAYMENTS["behaviours"][
+        FIXTURE_PAYMENTS["behaviour_heads"][PAYMENTS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(ELIGIBILITY_HEAD))
+    assert found(at(PAYMENTS_HEAD), PAYMENTS_HEAD) == []

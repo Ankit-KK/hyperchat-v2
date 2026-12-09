@@ -1,0 +1,395 @@
+"""Partner Program item 12: agency payment records, the 'paid' state and its void path (OD-P7: one full payment per
+invoice, never partial). Fail-closed: the 'payments' switch record (9004) is off, no country is enabled (9001) and no
+agency is verified (9002), so nothing can be paid. A payment record writes down what an administrator did by hand: it
+moves no money and calls no provider; no code path here sends money.
+
+Revision ID: 9005  (placeholder, number at merge)
+Revises: 9004 (the funds-control eligibility writer and the finance switches), on the Partner stack 0078-0082
+
+* agency_invoices: state 'paid'; the guard (0077's body, the newest) adds approved -> paid, only with a live payment record, and
+  paid -> approved, only once that payment is voided. 'paid' is otherwise final (never invalidated).
+* agency_invoice_payments (append-only): invoice, amount and currency (always the invoice's: OD-P7), paid_on (never in
+  the future, never before the invoice date), method (bank_transfer | wire | other), reference (UTR / transaction id),
+  an optional payout batch line reference (the payout session's PR-C makes it required), note, recorder.
+  References are compared case-insensitively everywhere and stored as typed. A unique index on (invoice, method,
+  upper(reference)): a voided reference is never reused for that invoice and method; a new payment needs a new record
+  with its own reference. A LIVE reference is unique across all invoices and methods (one transfer pays one invoice,
+  OD-P7).
+* agency_invoice_payment_voids (append-only): the sibling event voiding a payment (reason, admin); the payment row stays.
+* agency_invoice_payment_record(invoice, actor, paid_on, method, reference, note, payout_line_ref) (SECURITY DEFINER,
+  EXECUTE hyperchat_app): an active admin, step-up agency.invoice.pay on agency-invoice:{id} with {method, reference}.
+  Refuses unless the payments switch is on, the invoice is approved, 0080 holds no funds (agency_funds_hold NULL:
+  'agency_suspended', 'for_cause_hold'), the portal is 'full' or 'restricted' (closed not for cause: OD-P5, owner
+  2026-12-05, legitimate pre-termination commission stays payable; 'none' refuses with 'agency_closed'), the agency
+  is verified (9002), its country is enabled in the invoice currency (9001), the available balance is >= 0 (OD-L3:
+  review first) and no live payment anywhere uses the reference, in any method or case. Paying any agency still needs the owner's
+  separate approval: this only records.
+* agency_invoice_payment_void(invoice, actor, reason): step-up agency.invoice.payment.void; paid -> approved.
+* agency_invoice_balance(agency) gains paid_minor (last column): available = eligible - reserved - paid.
+* agency_invoices_payable(as_of) (STABLE definer, EXECUTE the poster role of 9004): the payout walker's predicate
+  (payout session): approved by as_of, payments switch on, no funds hold, portal 'full' or 'restricted', agency
+  verified, country and currency enabled, available balance >= 0. Read-only.
+
+Locks, in 0080's order for payability writers: the agencies row FOR SHARE (it waits for a suspension or closure, never
+blocks an accrual insert), then 0074's per-agency advisory lock, then the invoice row FOR UPDATE, then a transaction
+advisory lock on the upper-cased reference (its own key space, REFERENCE_LOCK), in the record and the void alike. The
+per-agency locks alone would let two agencies record the same reference at once; the reference lock serializes them,
+and nothing takes the agency locks after it.
+
+Downgrade refuses while any payment record exists or any invoice is paid.
+"""
+
+import importlib.util
+import pathlib
+
+from alembic import op
+
+revision = "9005"
+down_revision = "9004"
+branch_labels = None
+depends_on = None
+
+DEFINER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
+
+
+def _load(name: str):
+    path = pathlib.Path(__file__).with_name(name)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9005", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _previous_actions() -> tuple:
+    """The step-up action list of the newest earlier migration that defines one, whatever the chain."""
+    here = pathlib.Path(__file__)
+    for path in sorted(here.parent.glob("[0-9]*_*.py"), reverse=True):
+        if path.name[:4] >= revision[:4] or "ACTIONS = " not in path.read_text(encoding="utf-8"):
+            continue
+        return tuple(_load(path.name).ACTIONS)
+    raise RuntimeError("no earlier step-up action list")
+
+
+M74 = _load("0074_agency_invoicing.py")
+M77 = _load("0077_agency_invoice_scan.py")
+M80 = _load("0080_agency_suspension_holds.py")  # the balance's newest body (NEW_BALANCE)
+M9004 = _load("9004_agency_commission_eligibility_writer.py")
+RUNTIME = M9004.RUNTIME
+EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
+POSTER_ROLE = M9004.POSTER_ROLE
+LOCK_SPACE = M74.LOCK_SPACE
+REFERENCE_LOCK = 1634887014  # pg_advisory_xact_lock(int, int) key space of payment references (ASCII 'aref'); no other user
+OLD_ACTIONS = _previous_actions()
+PAY_ACTION, VOID_ACTION = "agency.invoice.pay", "agency.invoice.payment.void"
+ACTIONS = OLD_ACTIONS + (PAY_ACTION, VOID_ACTION)  # app.stepup.canonical.ACTIONS
+STATES = M74.STATES + ("paid",)
+EVENTS = ("submitted", "under_review", "approved", "rejected", "invalidated")  # 0074
+METHODS = ("bank_transfer", "wire", "other")
+RECORD = "public.agency_invoice_payment_record(uuid, uuid, date, text, text, text, text)"
+VOID = "public.agency_invoice_payment_void(uuid, uuid, text)"
+PAYABLE = "public.agency_invoices_payable(timestamptz)"
+BALANCE = M74.BALANCE
+APP_FUNCTIONS = (RECORD, VOID)
+TABLES = ("agency_invoice_payments", "agency_invoice_payment_voids")
+_Q = lambda xs: ", ".join(f"'{x}'" for x in xs)  # noqa: E731
+
+# the guard: 0077's body (the newest), with the payment transitions tied to the payment records
+OLD_MACHINE = """                ('under_review', 'rejected'), ('approved', 'invalidated')) THEN"""
+NEW_MACHINE = """                ('under_review', 'rejected'), ('approved', 'invalidated'), ('approved', 'paid'),
+                ('paid', 'approved')) THEN"""
+PAYMENT_RULE = """        RETURN NEW;
+    END $$"""
+NEW_PAYMENT_RULE = """        -- 'paid' only with a live payment record; back to 'approved' only once it is voided (OD-P7, Q6)
+        IF NEW.state = 'paid' AND OLD.state = 'approved' AND NOT EXISTS (
+                SELECT 1 FROM public.agency_invoice_payments p WHERE p.invoice_id = NEW.id
+                AND NOT EXISTS (SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = p.id)) THEN
+            RAISE EXCEPTION 'an agency invoice is paid only with its payment record' USING ERRCODE = 'insufficient_privilege';
+        ELSIF NEW.state = 'approved' AND OLD.state = 'paid' AND EXISTS (
+                SELECT 1 FROM public.agency_invoice_payments p WHERE p.invoice_id = NEW.id
+                AND NOT EXISTS (SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = p.id)) THEN
+            RAISE EXCEPTION 'a paid agency invoice returns to approved only by voiding its payment'
+                USING ERRCODE = 'insufficient_privilege';
+        END IF;
+        RETURN NEW;
+    END $$"""
+assert M77.GUARD_SQL.count(OLD_MACHINE) == 1 and M77.GUARD_SQL.count(PAYMENT_RULE) == 1, "0077's guard changed"
+GUARD_SQL = M77.GUARD_SQL.replace(OLD_MACHINE, NEW_MACHINE).replace(PAYMENT_RULE, NEW_PAYMENT_RULE)
+OLD_GUARD_SQL = M77.GUARD_SQL
+
+OLD_RESERVED = "SELECT c.currency, COALESCE(e.v, 0), COALESCE(r.v, 0), COALESCE(e.v, 0) - COALESCE(r.v, 0), t.v"
+OLD_BALANCE_SQL = M80.NEW_BALANCE  # 0080's body: counts an accrual only when its block reason is NULL
+assert OLD_BALANCE_SQL.count(OLD_RESERVED) == 1 and OLD_BALANCE_SQL.count("threshold_minor bigint)") == 1
+BALANCE_SQL = (OLD_BALANCE_SQL
+               .replace("threshold_minor bigint)", "threshold_minor bigint, paid_minor bigint)")
+               .replace("""        ), threshold AS (""", """        ), paid AS (
+            SELECT i.currency, sum(i.amount_minor)::bigint AS v FROM public.agency_invoices i
+            WHERE i.agency_id = p_agency AND i.state = 'paid' GROUP BY i.currency
+        ), threshold AS (""")
+               .replace("SELECT currency FROM earned UNION SELECT currency FROM reserved UNION",
+                        "SELECT currency FROM earned UNION SELECT currency FROM reserved UNION "
+                        "SELECT currency FROM paid UNION")
+               .replace(OLD_RESERVED, "SELECT c.currency, COALESCE(e.v, 0), COALESCE(r.v, 0), "
+                                      "COALESCE(e.v, 0) - COALESCE(r.v, 0) - COALESCE(p.v, 0), t.v, COALESCE(p.v, 0)")
+               .replace("LEFT JOIN threshold t USING (currency)",
+                        "LEFT JOIN threshold t USING (currency) LEFT JOIN paid p USING (currency)"))
+assert BALANCE_SQL.count("paid p USING") == 1 and BALANCE_SQL.count("FROM paid UNION") == 1
+
+TABLE_SQL = f"""
+    CREATE TABLE public.agency_invoice_payments (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        invoice_id uuid NOT NULL REFERENCES public.agency_invoices(id) ON DELETE RESTRICT,
+        agency_id uuid NOT NULL REFERENCES public.agencies(id) ON DELETE RESTRICT,
+        currency text NOT NULL CHECK (currency ~ '^[A-Z]{{3}}$'),
+        amount_minor bigint NOT NULL CHECK (amount_minor > 0),
+        paid_on date NOT NULL,
+        method text NOT NULL CHECK (method IN ({_Q(METHODS)})),
+        reference text NOT NULL CHECK (char_length(reference) BETWEEN 1 AND 64 AND reference = btrim(reference)),
+        payout_line_ref text CHECK (char_length(btrim(payout_line_ref)) BETWEEN 1 AND 100),
+        note text CHECK (char_length(btrim(note)) BETWEEN 1 AND 500),
+        recorded_by uuid NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+        recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    );
+    -- case-insensitive: the same reference never repeats for an invoice and method, voided or not
+    CREATE UNIQUE INDEX agency_invoice_payments_reference_once ON public.agency_invoice_payments
+        (invoice_id, method, upper(reference));
+    CREATE INDEX agency_invoice_payments_reference_idx ON public.agency_invoice_payments (upper(reference));
+    CREATE TABLE public.agency_invoice_payment_voids (
+        payment_id uuid PRIMARY KEY REFERENCES public.agency_invoice_payments(id) ON DELETE RESTRICT,
+        reason text NOT NULL CHECK (char_length(btrim(reason)) BETWEEN 1 AND 500),
+        voided_by uuid NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+        voided_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    );
+    ALTER TABLE public.agency_invoices DROP CONSTRAINT agency_invoices_state_check,
+        ADD CONSTRAINT agency_invoices_state_check CHECK (state IN ({_Q(STATES)}));
+    ALTER TABLE public.agency_invoice_events
+        DROP CONSTRAINT agency_invoice_events_action_check,
+        ADD CONSTRAINT agency_invoice_events_action_check CHECK (action IN ({_Q(EVENTS + ('paid', 'payment_voided'))})),
+        DROP CONSTRAINT agency_invoice_events_from_state_check,
+        ADD CONSTRAINT agency_invoice_events_from_state_check CHECK (from_state IN ({_Q(STATES)})),
+        DROP CONSTRAINT agency_invoice_events_to_state_check,
+        ADD CONSTRAINT agency_invoice_events_to_state_check CHECK (to_state IN ({_Q(STATES)}))
+"""
+
+# the agency may be paid: no funds hold, portal full or restricted, verified, its country enabled in this currency
+# (9001/9002), payments switched on
+_PAYABLE_AGENCY = """public.agency_finance_switch_on('payments') AND public.agency_funds_hold(g.id) IS NULL
+              AND public.agency_portal_access(g.id) IN ('full', 'restricted') AND public.agency_verified(g.id)
+              AND EXISTS (SELECT 1 FROM public.agency_payout_availability(g.id) a
+                          WHERE a.o_available AND i.currency = ANY (a.o_currencies))"""
+
+RECORD_SQL = f"""
+    CREATE FUNCTION public.agency_invoice_payment_record(p_invoice uuid, p_actor uuid, p_paid_on date, p_method text,
+                                                         p_reference text, p_note text, p_payout_line_ref text)
+    RETURNS TABLE (o_result text, o_payment_id uuid) LANGUAGE plpgsql {DEFINER} AS $$
+    DECLARE i public.agency_invoices%ROWTYPE; g public.agencies%ROWTYPE; c record; b record; new_id uuid; hold text;
+            ref text := btrim(p_reference); note text := nullif(btrim(p_note), '');
+            line text := nullif(btrim(p_payout_line_ref), '');
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_actor AND role = 'admin' AND is_active) THEN
+            RETURN QUERY SELECT 'not_authorized'::text, NULL::uuid; RETURN;
+        END IF;
+        IF p_paid_on IS NULL OR p_paid_on > current_date OR p_method IS NULL OR p_method NOT IN ({_Q(METHODS)})
+           OR ref IS NULL OR char_length(ref) NOT BETWEEN 1 AND 64 OR char_length(note) > 500
+           OR char_length(line) > 100 THEN
+            RETURN QUERY SELECT 'bad_request'::text, NULL::uuid; RETURN;
+        END IF;
+        SELECT * INTO i FROM public.agency_invoices WHERE id = p_invoice;
+        IF NOT FOUND THEN
+            RETURN QUERY SELECT 'not_found'::text, NULL::uuid; RETURN;
+        END IF;
+        -- the lock order (docstring): the agencies row FOR SHARE, 0074's lock, then the invoice
+        SELECT * INTO g FROM public.agencies WHERE id = i.agency_id FOR SHARE;
+        PERFORM pg_advisory_xact_lock({LOCK_SPACE}, hashtext(g.id::text));
+        SELECT * INTO i FROM public.agency_invoices WHERE id = p_invoice FOR UPDATE;
+        hold := public.agency_funds_hold(g.id);
+        IF NOT public.agency_finance_switch_on('payments') THEN
+            RETURN QUERY SELECT 'payments_disabled'::text, NULL::uuid; RETURN;
+        ELSIF i.state <> 'approved' THEN
+            RETURN QUERY SELECT 'invalid_state'::text, NULL::uuid; RETURN;
+        ELSIF p_paid_on < i.invoice_date THEN
+            RETURN QUERY SELECT 'bad_request'::text, NULL::uuid; RETURN;
+        ELSIF hold = 'suspended' THEN  -- OD-P4: payments held
+            RETURN QUERY SELECT 'agency_suspended'::text, NULL::uuid; RETURN;
+        ELSIF hold IS NOT NULL THEN  -- OD-P5: held pending the owner's audited decision
+            RETURN QUERY SELECT 'for_cause_hold'::text, NULL::uuid; RETURN;
+        ELSIF public.agency_portal_access(g.id) NOT IN ('full', 'restricted') THEN  -- closed for cause or unreadable
+            RETURN QUERY SELECT 'agency_closed'::text, NULL::uuid; RETURN;
+        ELSIF NOT public.agency_verified(g.id) THEN
+            RETURN QUERY SELECT 'agency_unverified'::text, NULL::uuid; RETURN;
+        END IF;
+        SELECT a.o_available, a.o_currencies INTO c FROM public.agency_payout_availability(g.id) a;
+        IF NOT c.o_available THEN
+            RETURN QUERY SELECT 'country_not_enabled'::text, NULL::uuid; RETURN;
+        ELSIF NOT i.currency = ANY (c.o_currencies) THEN
+            RETURN QUERY SELECT 'currency_not_enabled'::text, NULL::uuid; RETURN;
+        END IF;
+        SELECT * INTO b FROM public.agency_invoice_balance(g.id) x WHERE x.currency = i.currency;
+        IF COALESCE(b.available_minor, 0) < 0 THEN  -- OD-L3: a reversal after the reservation is reviewed first
+            RETURN QUERY SELECT 'negative_balance'::text, NULL::uuid; RETURN;
+        END IF;
+        -- the reference lock (docstring), so no other agency records this reference meanwhile
+        PERFORM pg_advisory_xact_lock({REFERENCE_LOCK}, hashtext(upper(ref)));
+        IF EXISTS (SELECT 1 FROM public.agency_invoice_payments p WHERE p.invoice_id = i.id
+                   AND p.method = p_method AND upper(p.reference) = upper(ref)) THEN
+            RETURN QUERY SELECT 'reference_voided'::text, NULL::uuid; RETURN;  -- a voided reference: a new record
+        ELSIF EXISTS (SELECT 1 FROM public.agency_invoice_payments p WHERE upper(p.reference) = upper(ref)
+                      AND NOT EXISTS (SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = p.id))
+        THEN  -- one transfer pays one invoice (OD-P7): any invoice, any method
+            RETURN QUERY SELECT 'reference_in_use'::text, NULL::uuid; RETURN;
+        END IF;
+        PERFORM public.stepup_authorize('{PAY_ACTION}', 'agency-invoice:' || i.id,
+            jsonb_build_object('method', p_method, 'reference', ref), 'agency_invoice_payments.record');
+        INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, method,
+                reference, payout_line_ref, note, recorded_by)
+        VALUES (i.id, i.agency_id, i.currency, i.amount_minor, p_paid_on, p_method, ref, line, note, p_actor)
+        RETURNING id INTO new_id;
+        UPDATE public.agency_invoices SET state = 'paid' WHERE id = i.id;
+        INSERT INTO public.agency_invoice_events (invoice_id, action, from_state, to_state, actor_user_id, note)
+        VALUES (i.id, 'paid', 'approved', 'paid', p_actor, note);
+        RETURN QUERY SELECT 'paid'::text, new_id;
+    END $$
+"""
+
+VOID_SQL = f"""
+    CREATE FUNCTION public.agency_invoice_payment_void(p_invoice uuid, p_actor uuid, p_reason text)
+    RETURNS TABLE (o_result text, o_payment_id uuid) LANGUAGE plpgsql {DEFINER} AS $$
+    DECLARE i public.agency_invoices%ROWTYPE; pay uuid; pref text; reason text := nullif(btrim(p_reason), '');
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_actor AND role = 'admin' AND is_active) THEN
+            RETURN QUERY SELECT 'not_authorized'::text, NULL::uuid; RETURN;
+        ELSIF reason IS NULL THEN
+            RETURN QUERY SELECT 'reason_required'::text, NULL::uuid; RETURN;
+        ELSIF char_length(reason) > 500 THEN
+            RETURN QUERY SELECT 'bad_request'::text, NULL::uuid; RETURN;
+        END IF;
+        SELECT * INTO i FROM public.agency_invoices WHERE id = p_invoice;
+        IF NOT FOUND THEN
+            RETURN QUERY SELECT 'not_found'::text, NULL::uuid; RETURN;
+        END IF;
+        PERFORM 1 FROM public.agencies WHERE id = i.agency_id FOR SHARE;  -- the lock order (docstring)
+        PERFORM pg_advisory_xact_lock({LOCK_SPACE}, hashtext(i.agency_id::text));
+        SELECT * INTO i FROM public.agency_invoices WHERE id = p_invoice FOR UPDATE;
+        IF i.state <> 'paid' THEN
+            RETURN QUERY SELECT 'invalid_state'::text, NULL::uuid; RETURN;
+        END IF;
+        SELECT p.id, p.reference INTO pay, pref FROM public.agency_invoice_payments p WHERE p.invoice_id = i.id
+            AND NOT EXISTS (SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = p.id);
+        PERFORM pg_advisory_xact_lock({REFERENCE_LOCK}, hashtext(upper(pref)));  -- the reference lock, as the record
+        PERFORM public.stepup_authorize('{VOID_ACTION}', 'agency-invoice:' || i.id,
+            jsonb_build_object('action', 'void'), 'agency_invoice_payments.void');
+        INSERT INTO public.agency_invoice_payment_voids (payment_id, reason, voided_by) VALUES (pay, reason, p_actor);
+        UPDATE public.agency_invoices SET state = 'approved' WHERE id = i.id;
+        INSERT INTO public.agency_invoice_events (invoice_id, action, from_state, to_state, actor_user_id, note)
+        VALUES (i.id, 'payment_voided', 'paid', 'approved', p_actor, reason);
+        RETURN QUERY SELECT 'voided'::text, pay;
+    END $$
+"""
+
+PAYABLE_SQL = f"""
+    CREATE FUNCTION public.agency_invoices_payable(p_as_of timestamptz)
+    RETURNS TABLE (invoice_id uuid, agency_id uuid, currency text, amount_minor bigint, approved_at timestamptz)
+    LANGUAGE sql STABLE {DEFINER} AS $$
+        SELECT i.id, i.agency_id, i.currency, i.amount_minor, i.decided_at
+        FROM public.agency_invoices i JOIN public.agencies g ON g.id = i.agency_id
+        WHERE p_as_of IS NOT NULL AND i.state = 'approved' AND i.decided_at <= p_as_of
+          AND {_PAYABLE_AGENCY}
+          AND COALESCE((SELECT b.available_minor FROM public.agency_invoice_balance(g.id) b
+                        WHERE b.currency = i.currency), 0) >= 0
+        ORDER BY i.decided_at, i.id
+    $$
+"""
+
+SELF_CHECK_SQL = f"""
+    DO $$
+    DECLARE g text; p text; t text; f text; bad text[] := '{{}}';
+    BEGIN
+        FOREACH g IN ARRAY ARRAY[{_Q(RUNTIME)}, 'public'] LOOP
+            FOREACH t IN ARRAY ARRAY[{_Q(TABLES)}] LOOP
+                FOREACH p IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] LOOP
+                    IF has_table_privilege(g, 'public.' || t, p)
+                       <> (p = 'SELECT' AND g IN ('hyperchat_app', 'hyperchat_readonly')) THEN
+                        bad := bad || format('%s %s on %s', g, p, t);
+                    END IF;
+                END LOOP;
+            END LOOP;
+            FOREACH f IN ARRAY ARRAY[{_Q(APP_FUNCTIONS + (PAYABLE,))}] LOOP
+                IF has_function_privilege(g, f, 'EXECUTE')
+                   <> ((g = 'hyperchat_app' AND f IN ({_Q(APP_FUNCTIONS)})) OR (g = '{POSTER_ROLE}' AND f = '{PAYABLE}'))
+                THEN
+                    bad := bad || format('%s EXECUTE %s', g, f);
+                END IF;
+            END LOOP;
+            IF has_function_privilege(g, '{BALANCE}', 'EXECUTE') <> (g = 'hyperchat_app') THEN
+                bad := bad || format('%s EXECUTE %s', g, '{BALANCE}');
+            END IF;
+        END LOOP;
+        IF cardinality(bad) > 0 THEN
+            RAISE EXCEPTION '9005 stopped: unexpected privileges: %', array_to_string(bad, '; ');
+        END IF;
+    END $$
+"""
+
+
+def _action_check(actions, valid: bool = True) -> None:
+    op.execute("ALTER TABLE public.stepup_challenges DROP CONSTRAINT stepup_challenges_action_check")
+    op.execute(f"ALTER TABLE public.stepup_challenges ADD CONSTRAINT stepup_challenges_action_check "
+               f"CHECK (action IN ({_Q(actions)})){'' if valid else ' NOT VALID'}")
+
+
+def _balance(sql: str) -> None:
+    op.execute(f"DROP FUNCTION {BALANCE}")  # its result columns change: no CREATE OR REPLACE
+    op.execute(sql)
+    op.execute(f"REVOKE ALL ON FUNCTION {BALANCE} FROM {EVERYONE}")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {BALANCE} TO hyperchat_app")
+
+
+def upgrade() -> None:
+    op.execute(TABLE_SQL)
+    for t in TABLES:
+        op.execute(f"CREATE TRIGGER {t}_append_only BEFORE UPDATE OR DELETE ON public.{t} "
+                   "FOR EACH ROW EXECUTE FUNCTION public.ledger_entries_append_only()")
+        op.execute(f"CREATE TRIGGER {t}_append_only_truncate BEFORE TRUNCATE ON public.{t} "
+                   "FOR EACH STATEMENT EXECUTE FUNCTION public.ledger_entries_append_only()")
+    op.execute(GUARD_SQL)
+    _balance(BALANCE_SQL)
+    op.execute(RECORD_SQL)
+    op.execute(VOID_SQL)
+    op.execute(PAYABLE_SQL)
+    _action_check(ACTIONS)
+    op.execute(f"REVOKE ALL ON {', '.join('public.' + t for t in TABLES)} FROM {EVERYONE}")
+    op.execute(f"GRANT SELECT ON {', '.join('public.' + t for t in TABLES)} TO hyperchat_app, hyperchat_readonly")
+    op.execute(f"REVOKE ALL ON FUNCTION {', '.join(APP_FUNCTIONS + (PAYABLE,))} FROM {EVERYONE}")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {', '.join(APP_FUNCTIONS)} TO hyperchat_app")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {PAYABLE} TO {POSTER_ROLE}")
+    op.execute(SELF_CHECK_SQL)
+
+
+def downgrade() -> None:
+    op.execute("""
+        DO $$
+        DECLARE n bigint;
+        BEGIN
+            SELECT (SELECT count(*) FROM public.agency_invoice_payments)
+                 + (SELECT count(*) FROM public.agency_invoices WHERE state = 'paid') INTO n;
+            IF n > 0 THEN
+                RAISE EXCEPTION 'downgrade of 9005 stopped: % payment record(s) or paid invoice(s) (nothing was '
+                                'changed); the operational rollback is a restore', n;
+            END IF;
+        END $$
+    """)
+    _action_check(OLD_ACTIONS, valid=False)
+    op.execute(f"DROP FUNCTION {PAYABLE}, {VOID}, {RECORD}")
+    _balance(OLD_BALANCE_SQL)
+    op.execute(OLD_GUARD_SQL)
+    op.execute(f"""
+        ALTER TABLE public.agency_invoice_events
+            DROP CONSTRAINT agency_invoice_events_to_state_check,
+            ADD CONSTRAINT agency_invoice_events_to_state_check CHECK (to_state IN ({_Q(M74.STATES)})),
+            DROP CONSTRAINT agency_invoice_events_from_state_check,
+            ADD CONSTRAINT agency_invoice_events_from_state_check CHECK (from_state IN ({_Q(M74.STATES)})),
+            DROP CONSTRAINT agency_invoice_events_action_check,
+            ADD CONSTRAINT agency_invoice_events_action_check CHECK (action IN ({_Q(EVENTS)}));
+        ALTER TABLE public.agency_invoices DROP CONSTRAINT agency_invoices_state_check,
+            ADD CONSTRAINT agency_invoices_state_check CHECK (state IN ({_Q(M74.STATES)}))
+    """)
+    op.execute("DROP TABLE public.agency_invoice_payment_voids, public.agency_invoice_payments")

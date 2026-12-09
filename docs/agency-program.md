@@ -321,7 +321,7 @@ Placeholders for open decisions (each refuses, never guesses):
 | G7: agency identity and payment-detail verification | built (9002); no country is enabled (9001), so nothing can be verified and approval is refused (`agency_unverified`) |
 | D6 / OD-P5: termination and submitted invoices | `agency_close` (0070) is unchanged; a suspended or closed agency cannot submit; review of submitted invoices continues; a suspended agency's invoice is not approved |
 | D7 / OD-L3: a reversal after a reservation | a negative balance refuses submission and is listed for review; nothing is invalidated automatically |
-| OD-P7: partial payments (and payment itself) | not built: no `paid` state |
+| OD-P7: partial payments (and payment itself) | built fail-closed (9005): full payment records only, never partial; switched off |
 
 
 ## International agencies (migration 9001, fail-closed: no country enabled)
@@ -426,3 +426,46 @@ LOGIN role (`hyperchat_ledger_poster`, 0087) is in the chain. It writes records 
 
 Evidence needed before anything is eligible: W9 settlement ingestion (Razorpay settlement id + UTR reconciled to bank
 credits; Stripe transfers) re-rendering the seam, and the owner's decision record turning the switch on.
+
+## Agency payment records and `paid` (Partner item 12, migration 9005, fail-closed)
+
+A payment record writes down what an administrator paid **by hand**. It moves no money, calls no provider, and no code
+path here sends money. Paying any agency still needs the owner's separate approval.
+
+- `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, method, reference, note?, payout_line_ref?}` (201;
+  step-up `agency.invoice.pay` on `agency-invoice:{id}` with `{method, reference}`) moves `approved` to `paid` for the
+  invoice's **full** amount and currency (OD-P7: never partial).
+  - The route answers 503 while `HYPERCHAT_AGENCY_PAYMENTS_ENABLED` is false (the default). The database refuses on
+    its own while its `payments` switch record (9004) is off.
+  - It refuses (409 unless noted) when:
+    - the payments switch is off (`payments_disabled`);
+    - the invoice is not approved (`invalid_state`);
+    - 0080 holds the agency's funds (`agency_suspended`, `for_cause_hold`);
+    - the portal is `none` (`agency_closed`);
+    - the agency is not verified (`agency_unverified`);
+    - the country or the currency is not enabled (`country_not_enabled`, `currency_not_enabled`);
+    - the available balance is negative (`negative_balance`, OD-L3: review first);
+    - the reference is already used by a live payment of any invoice, in any method (`reference_in_use`: one transfer
+      pays one invoice), or by a voided payment of this invoice in this method (`reference_voided`). References are
+      compared case-insensitively and stored as typed;
+    - a field is invalid (400 `bad_request`): `paid_on` is in the future or before the invoice date, or the method is
+      unknown.
+  - A `restricted` agency (closed not for cause) may be paid (OD-P5, owner 2026-12-05).
+- `POST .../payment/void` `{reason}` (step-up `agency.invoice.payment.void` on `agency-invoice:{id}` with
+  `{action: void}`) moves `paid` back to `approved`.
+  - The payment row stays; a sibling void record marks it.
+  - Its reference is never reused for that invoice: a new payment needs a new reference.
+  - A void is re-applied after a whole-database restore (docs/backup-recovery.md).
+- The guard allows `approved -> paid` only with a live payment record, and `paid -> approved` only once that record is
+  voided. `paid` is otherwise final.
+- `agency_invoice_balance` gains `paid_minor`: `available = eligible - reserved - paid`.
+- The portal and admin invoice lists show a paid invoice's `payment` (`paid_on`, `method`, `reference`).
+- `agency_invoices_payable(as_of)` is read-only, for the payout walker (the poster role).
+  - It lists approved invoices where: the payments switch is on, there is no funds hold, the portal is `full` or
+    `restricted`, the agency is verified, the country and currency are enabled, and the balance is `>= 0`.
+  - `payout_line_ref` is optional now; the payout session's PR-C makes it required.
+- Locks, in 0080's order: the agencies row FOR SHARE, then 0074's per-agency lock, then the invoice row, then a lock
+  on the upper-cased reference (record and void alike), so two agencies never record the same reference at once.
+- A payment recorded after a backup is lost in a restore and must be recorded again as the first action after the
+  restore (the payment switches on only for that), before any agency payment or payout batch
+  (docs/backup-recovery.md).

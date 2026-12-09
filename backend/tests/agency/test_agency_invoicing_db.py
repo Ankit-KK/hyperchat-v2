@@ -102,7 +102,7 @@ def test_nothing_is_submittable_by_default(portal, store):  # noqa: F811
     r = submit(b, headers, claim(doc, 100, "INV-1"))
     assert (r.status_code, r.json()["code"], r.json()["maximum_eligible_minor"]) == (422, "below_threshold", 0)
     assert balance(b) == {"currency": "INR", "eligible_minor": 0, "reserved_minor": 0, "available_minor": 0,
-                          "threshold_minor": 5000}
+                          "threshold_minor": 5000, "paid_minor": 0}
     portal.app_state.invoice_store = None  # no private store configured: 503, never the public media store
     assert b.post(f"{INV}/documents", json={"size": 100}, headers=headers).status_code == 503
     assert submit(b, headers, claim(doc, 100, "INV-1")).status_code == 503
@@ -170,10 +170,7 @@ def test_review_approval_invalidation_and_no_paid_state(portal, store):  # noqa:
     assert balance(b)["reserved_minor"] == 7000  # approved keeps the reservation: no payment exists to consume it
     link = b.get(f"{INV}/{invoice}/document", headers=AGENCY).json()
     assert link["expires_in"] == 60 and "attachment" in link["url"]
-    with fixture_db() as conn:  # OD-P7: there is no paid state, in the CHECK or the transition guard
-        assert "paid" not in conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = "
-                                          "'public.agency_invoices'::regclass AND conname = 'agency_invoices_state_check'"
-                                          ).fetchone()[0]
+    with fixture_db() as conn:  # 9005: 'paid' only with a live payment record, never set directly (the guard)
         with pytest.raises((psycopg.errors.CheckViolation, psycopg.errors.InsufficientPrivilege)):
             conn.execute("UPDATE public.agency_invoices SET state = 'paid' WHERE id = %s", (invoice,))
     with fixture_db() as conn:

@@ -84,6 +84,7 @@ EXPECTED_TABLES = {
     "kyc_identity_match_resolutions",  # 0082
     "agency_currency_precision", "agency_payout_countries",  # 9001 (international agencies)
     "agency_finance_switches",  # 9004 (G2 eligibility writer)
+    "agency_invoice_payments", "agency_invoice_payment_voids",  # 9005 (agency payment records)
 }
 
 
@@ -885,7 +886,12 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)", "agency_affiliation_activate(uuid,uuid)",
                 # 9004 (G2): readonly SELECT on the switches, the writer and its runner for the poster role only
                 "agency_finance_switches", "agency_commission_eligibility_post(uuid)",
-                "agency_commission_eligibility_post_pending(integer,bigint)")
+                "agency_commission_eligibility_post_pending(integer,bigint)",
+                # 9005 (payment records): app and readonly SELECT on both records, app's EXECUTE on record and void,
+                # the poster role's on the payable predicate; the self-check pins them exactly
+                "agency_invoice_payments", "agency_invoice_payment_voids",
+                "agency_invoice_payment_record(uuid,uuid,date,text,text,text,text)",
+                "agency_invoice_payment_void(uuid,uuid,text)", "agency_invoices_payable(timestamp with time zone)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6917,4 +6923,32 @@ def test_agency_eligibility_round_trip_and_the_downgrade_refuses_while_a_switch_
             conn.execute("ALTER TABLE public.agency_finance_switches DISABLE TRIGGER agency_finance_switches_append_only")
             conn.execute("DELETE FROM public.agency_finance_switches WHERE reason = 'migration test'")
             conn.execute("ALTER TABLE public.agency_finance_switches ENABLE TRIGGER agency_finance_switches_append_only")
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program item 12: agency payment records (migration 9005) ──
+AGENCY_PAYMENTS = "9005"
+
+
+def _payments_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_invoice_payments') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%paid%' FROM pg_constraint "
+                             "WHERE conname = 'agency_invoices_state_check'").fetchone()[0],
+                conn.execute("SELECT count(*) FROM information_schema.routines WHERE routine_name = "
+                             "'agency_invoice_balance' AND specific_schema = 'public'").fetchone()[0])
+
+
+def test_agency_payments_round_trip_restores_its_base(monkeypatch):
+    """Head-agnostic: down to its base (no 'paid', the 0080 balance) and back."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_PAYMENTS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _payments_state() == (False, False, 1)
+        command.upgrade(cfg, AGENCY_PAYMENTS)
+        assert _payments_state() == (True, True, 1)
+    finally:
         command.upgrade(cfg, "head")
