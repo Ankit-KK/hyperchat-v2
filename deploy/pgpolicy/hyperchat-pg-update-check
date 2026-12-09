@@ -21,7 +21,8 @@
 # Output: versions, ages and unit names only. State: $STATE_DIRECTORY/first-seen ("<key> <epoch>") and the optional
 # $STATE_DIRECTORY/critical flag (created and removed by the operator).
 set -u
-export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+PATH="${PATH:-/usr/bin:/bin}:/usr/local/sbin:/usr/sbin:/sbin"; export PATH   # appended, so a test can put fakes first
 
 STATE="${STATE_DIRECTORY:-/var/lib/hyperchat-pgcheck}"
 NOW="${HYPERCHAT_PGCHECK_NOW:-$(date -u +%s)}"   # tests only: a fixed clock

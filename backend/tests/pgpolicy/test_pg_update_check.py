@@ -191,7 +191,7 @@ def test_blacklist_and_pin_say_what_the_policy_needs():
 @pytest.mark.skipif(not shutil.which("perl"), reason="needs perl")
 def test_needrestart_line_excludes_postgresql_units_and_nothing_else(tmp_path):
     conf = DIR / "hyperchat-postgresql.needrestart.conf"
-    script = ("use strict; our %nrconf; $nrconf{override_rc} = { qr(^dbus) => 0 }; do $ARGV[0] or die $@; "
+    script = ("use strict; our %nrconf; $nrconf{override_rc} = { qr(^dbus) => 0 }; do $ARGV[0]; die $@ if $@; "
               "for my $u (@ARGV[1..$#ARGV]) { my $hit = 0; for my $re (keys %{$nrconf{override_rc}}) { $hit = 1 if $u =~ $re } print \"$u=$hit\\n\"; }")
     units = ["postgresql@17-hyperchat_dev.service", "postgresql.service", "hyperchat-api.service", "nginx.service", "postgres-exporter.service"]
     r = subprocess.run(["perl", "-e", script, str(conf), *units], capture_output=True, text=True, timeout=30)
