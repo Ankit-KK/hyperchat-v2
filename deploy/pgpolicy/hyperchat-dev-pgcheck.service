@@ -1,9 +1,10 @@
 [Unit]
 Description=HyperChat DEV PostgreSQL maintenance check (read-only; PG-MAINTENANCE-POLICY): pending PostgreSQL updates and restarts
 Documentation=file:///usr/local/sbin/hyperchat-pg-update-check
-# A non-zero exit (3 first detection, 4 reminder, 5 overdue, 2 cannot check) fails this unit; the existing off-site alert
-# unit posts it to Discord with the exit status, using its own credential. No new secret.
-OnFailure=hyperchat-offsite-alert@%n.service
+# A non-zero exit (3 first detection, 4 reminder, 5 overdue, 2 cannot check) fails this unit; its own alert unit
+# (hyperchat-dev-pgcheck-alert.service) posts it to Discord with the title that fits the exit status, using the same credential as
+# the off-site alert. The off-site alert is not involved.
+OnFailure=hyperchat-dev-pgcheck-alert.service
 
 [Service]
 Type=oneshot

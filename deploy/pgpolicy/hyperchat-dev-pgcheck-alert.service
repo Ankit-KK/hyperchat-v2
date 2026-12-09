@@ -1,0 +1,32 @@
+[Unit]
+Description=HyperChat DEV PostgreSQL maintenance alert (Discord; started by OnFailure= of hyperchat-dev-pgcheck.service)
+Documentation=file:///usr/local/sbin/hyperchat-pgcheck-notify
+
+[Service]
+Type=oneshot
+# 3 and 4 = maintenance required, 5 = overdue, anything else = the check itself failed; the text is built in the notifier.
+ExecStart=/usr/local/sbin/hyperchat-pgcheck-notify
+# The same Discord credential as the off-site alert (curl --config; never in argv); the check's last run for the item list.
+LoadCredential=notify.curl:/etc/hyperchat-backup/offsite-notify.curl
+SetCredential=notify.curl:# not configured
+LoadCredential=last-run.txt:/var/lib/hyperchat-pgcheck/last-run.txt
+SetCredential=last-run.txt:# no details
+TimeoutStartSec=3min
+UMask=0077
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+InaccessiblePaths=-/etc/hyperchat -/etc/hyperchat-prod -/etc/hyperchat-backup -/etc/hyperchat-dev-backup-monitor -/var/backups -/var/lib/hyperchat-kyc -/var/lib/hyperchat-offsite -/var/lib/hyperchat-pgcheck -/etc/postgresql
