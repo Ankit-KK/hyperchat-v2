@@ -1,11 +1,12 @@
 """Shared ledger W7: Stripe shadow postings (NEW-L1, owner approval 2026-12-05, register Section 0.2).
 
 Revision ID: 0083  (granted by the coordinator, MIGRATION-QUEUE 2026-12-06)
-Revises: 0077 (main's head; re-pointed to the newest merged migration at each rebase)
+Revises: 0082 (main's head; re-pointed to the newest merged migration at each rebase)
 
 NEW-L1: append-only Stripe SHADOW postings with the provisional ECB conversion; settlement FX recorded later as
 SEPARATE adjustment entries (W9). Nothing here pays, settles or cuts over (P-8): the 0072 seams keep refusing, the
-0075 Stripe payout rule stays "not payable", and a new guard refuses any Stripe rule that would make it payable.
+0075 Stripe payout rule stays "not payable". 0083 adds no guard on ledger_payout_rules: only the owner can add a
+payout rule (0075), and the payout path must block on ledger_fx_unsettled (below).
 
 * ledger_post_stripe_donation(donation)
                         SECURITY DEFINER, EXECUTE hyperchat_ledger only. A sibling of 0067's ledger_post_donation (which
@@ -53,7 +54,7 @@ import pathlib
 from alembic import op
 
 revision = "0083"
-down_revision = "0077"
+down_revision = "0082"
 branch_labels = None
 depends_on = None
 
@@ -73,8 +74,8 @@ def _once(text: str, old: str, new: str) -> str:
 
 _LEDGER = _load("0067_ledger_foundation.py")
 CURRENCIES = _load("0065_exchange_rates_writer.py").CURRENCIES  # the columns of exchange_rates (INR per unit)
-# every runtime role at the base head, 0077's invoice scanner included (0067's list predates it), and PUBLIC
-EVERYONE = _load("0077_agency_invoice_scan.py").EVERYONE
+# every runtime role at the base head (0077's invoice scanner included; 0067's list predates it), and PUBLIC
+EVERYONE = _load("0082_identity_matching.py").EVERYONE
 POST = "public.ledger_post_stripe_donation(uuid)"
 PENDING = "public.ledger_post_stripe_pending(integer)"
 UNSETTLED = "public.ledger_fx_unsettled(uuid, timestamp with time zone)"

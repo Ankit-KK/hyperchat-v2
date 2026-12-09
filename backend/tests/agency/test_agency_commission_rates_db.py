@@ -54,9 +54,23 @@ def future(days: float = 2) -> str:
     return (datetime.now(UTC) + timedelta(days=days)).isoformat()
 
 
-def ceiling(bp: int | None) -> None:
+def costs(component_bp: int = 0, pairs=(("razorpay", "INR"), ("razorpay", "USD"))) -> None:
+    """TEST-ONLY cost inputs (0081): every component of each pair, explicitly; never real figures."""
+    with fixture_db() as conn:
+        for provider, currency in pairs:
+            for component in ("gateway", "fx", "settlement", "other"):
+                conn.execute("INSERT INTO public.agency_margin_cost_inputs (provider, currency, component, cost_bp, "
+                             "evidence) VALUES (%s, %s, %s, %s, 'TEST-ONLY fixture')",
+                             (provider, currency, component, component_bp))
+
+
+def ceiling(bp: int | None, with_costs: bool = True) -> None:
+    """The policy ceiling (0081: at most 1100) and, unless told otherwise, TEST-ONLY zero costs so a rate's margin is
+    the creator fee minus the rate."""
     with fixture_db() as conn:
         conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = %s", (bp,))
+    if with_costs:
+        costs()
 
 
 def creator_fee(streamer: str, fee_bp: int, days: float, actor: str) -> None:
@@ -73,20 +87,25 @@ def post(b, headers, aff, rate=300, when=None, reason="negotiated"):
                                                          "reason": reason}, headers=headers)
 
 
-def test_every_rate_is_refused_while_no_ceiling_is_configured(portal):  # noqa: F811
-    """OD-P8 open: the policy starts with no ceiling, so even a valid rate on an 11 % creator is refused."""
+def test_the_shipped_state_refuses_every_rate_until_costs_exist_and_no_ceiling_refuses_too(portal):  # noqa: F811
+    """0081: the migration sets the OD-P8-1 ceiling (1100) and ships no cost input, so even a valid rate on an 11 %
+    creator is refused; with no ceiling (the owner may still clear it), every rate is refused as before."""
     aff, _ = affiliation(portal, "acr-noceil")
     b, h = admin(portal, "acr-noceil-root")
     r = post(b, h, aff, rate=1)
+    assert (r.status_code, r.json()["error"]) == (409, "No validated cost inputs are recorded yet: every rate is "
+                                                       "refused")
+    assert b.get(f"{AFF}/{aff}/commission-rates").json() == {"rates": [], "ceiling_bp": 1100}
+    ceiling(None)
+    r = post(b, h, aff, rate=1)
     assert (r.status_code, r.json()["error"]) == (409, "No commission ceiling is configured yet (owner decision "
                                                        "OD-P8): every rate is refused")
-    assert b.get(f"{AFF}/{aff}/commission-rates").json() == {"rates": [], "ceiling_bp": None}
 
 
 def test_no_creator_yet_means_no_platform_share(portal):  # noqa: F811
     aff, _ = affiliation(portal, "acr-nocreator", creator=False)
     b, h = admin(portal, "acr-nocreator-root")
-    ceiling(10000)
+    ceiling(1100)
     r = post(b, h, aff)
     assert (r.status_code, r.json()["error"]) == (
         409, "The creator's platform fee is not available yet (L-FEE-1): every rate is refused")
@@ -110,11 +129,13 @@ def test_the_proposed_ceiling_rule_against_the_real_creator_fee(portal, fee, rat
         creator_fee(streamer, 1000, 0.5, admin_id(local + "-root"))
     if fee is not None:
         creator_fee(streamer, fee, 1, admin_id(local + "-root"))
-    ceiling(1100)  # test fixture only: the migration ships NULL (OD-P8-1 not confirmed)
+    ceiling(1100)  # the migration's value (0081); the helper adds TEST-ONLY zero costs
     r = post(b, h, aff, rate=rate, when=future(2))  # the commission starts after the fee takes effect
     if refusal is None:
         assert r.status_code == 201, r.text
-        assert r.json()["rates"][0]["above_domestic_break_even"] is (rate > 864)  # a flag, never a refusal
+        newest = r.json()["rates"][0]  # 0081: calculated, never a hardcoded break-even (zero test costs here)
+        assert (newest["cost_bp"], newest["break_even_bp"], newest["margin_bp"]) == (
+            0, newest["fee_bp"], newest["fee_bp"] - rate)
     else:
         from app.routers.agency_invitations import _RATE_REFUSALS
         assert (r.status_code, r.json()["error"]) == _RATE_REFUSALS[refusal]
@@ -199,7 +220,9 @@ def test_a_rate_is_prospective_effective_dated_and_never_edited(portal):  # noqa
         for sql in ("UPDATE public.agency_commission_rates SET rate_bp = 1 WHERE affiliation_id = %s",
                     "DELETE FROM public.agency_commission_rates WHERE affiliation_id = %s",
                     "TRUNCATE public.agency_commission_rates"):
-            with pytest.raises(REFUSED):  # immutable, even for the owner: no edit, no removal, no truncation
+            # immutable, even for the owner: no edit, no removal, no truncation (0081's margins table also refers
+            # to it, so a TRUNCATE can be refused by that foreign key first)
+            with pytest.raises((REFUSED, psycopg.errors.FeatureNotSupported)):
                 conn.execute(sql, (aff,) if "%s" in sql else None)
         assert conn.execute("SELECT count(*) FROM public.agency_commission_rates WHERE affiliation_id = %s",
                             (aff,)).fetchone()[0] == 2

@@ -65,6 +65,8 @@ Routes:
 | `GET /api/v1/admin/agencies[/{id}]` | admin | agencies with their owner account and latest owner invitation state |
 | `POST /api/v1/agency/auth/invites/accept` | agency origin | `{token, password}`: creates the owner account and signs it in |
 | `POST /api/v1/agency/auth/login`, `GET /auth/session`, `POST /auth/logout`, `GET /me` | agency origin | the portal session; writes need the session's CSRF token |
+| `POST /api/v1/agency/auth/password/forgot` | agency origin | `{email}`: always 202 with the same text; a link (1 hour, single use) is mailed to an active owner account of an agency that is not closed (migration 0079) |
+| `POST /api/v1/agency/auth/password/reset` | agency origin | `{token, new_password}`: sets the password and revokes every agency session of the account; never touches a HyperChat (creator) account |
 
 Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
 
@@ -75,10 +77,55 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
   resolves nothing.
 - Database: no runtime role inserts an account (only `agency_owner_invite_accept`, EXECUTE `hyperchat_auth`); only
   `hyperchat_auth` can read a password hash or token hash; a session can only slide while live or be revoked once.
-- A closed agency's or inactive account's sessions stop resolving immediately.
+- An inactive account's sessions stop resolving immediately, and so do an agency's when its access becomes `none`.
+- Access (migration 0080) is one database rule, `agency_portal_access(agency)`, used by sign-in, the session insert,
+  every request and the password reset:
+  - `full`: an active or suspended agency.
+  - `restricted`: an agency closed not for cause (OD-P5). Only the balance and invoice routes answer (`GET /me`,
+    `GET /auth/session`, `POST /auth/logout`, `GET /invoices`, `POST /invoices/documents`, `POST /invoices`,
+    `GET /invoices/{id}/document`); every other agency route answers 403 `agency_restricted`, a new route included.
+  - `none`: no sign-in, no reset link, no session, for an agency:
+    - closed for cause, whatever the owner decides;
+    - closed while an agency-wide hold is open, or while its newest decision is `withheld` with no reinstatement of the
+      agency after it (a `released` decision, or a reinstatement after `withheld`, gives restricted access back);
+    - closed with no readable closure record.
 
-Not built yet: agency password reset (an admin can re-issue nothing once the owner exists), suspension and closure
-routes, a second agency user.
+### Suspension, reinstatement and holds (migration 0080; OD-P4, OD-P5)
+
+| Route | Step-up | What it does |
+|---|---|---|
+| `POST /api/v1/admin/agencies/{id}/suspend` `{cause, note}` | `agency.suspend` `{cause}` | active -> suspended. The portal stays; no new creator invitation, no invoice upload or submission, no approval. Commission keeps being recorded, on hold. Cause `for_cause` opens an agency-wide hold |
+| `POST /api/v1/admin/agencies/{id}/reinstate` `{note}` | `agency.reinstate` `{}` | suspended -> active; refused (409) while an agency-wide hold is open. Lifts no held commission by itself |
+
+- **Holds** (`agency_for_cause_holds`, append-only) cover a whole agency or one partnership. They are opened by:
+  - a `for_cause` suspension or closure (the whole agency);
+  - a `for_cause` termination of one partnership (that partnership only);
+  - the owner, at any time, with a note (also on a closed agency, where an agency-wide hold ends the restricted portal
+    until the owner releases it, and revokes live sessions);
+  - the 0080 backfill, for every for-cause closure and termination recorded before it.
+- **While an agency-wide hold is open:** no invoice submission or approval and no reinstatement.
+- **Owner decisions** (`agency_for_cause_decisions`, owner-only, append-only, the newest governs) are `released` or
+  `withheld`.
+  - `withheld` keeps every accrual the hold covers, posted up to the decision, blocked; that includes accruals recorded
+    as `accrued`. Nothing is cancelled, and a later `released` decision supersedes it.
+  - A for-cause closure stays locked out whatever is decided.
+- **Hold lifts** are owner-only, through `agency_commission_hold_lift(agency, basis, event, decision, donations[],
+  expected_count, expected_net_minor, note)`, bound to explicit accruals.
+  - The count and net (one currency) must match the owner's expected figures.
+  - Every accrual must have an affiliation proven active at checkout (`agency_affiliation_was_active`, a G7 seam that
+    answers false today). Every lift is therefore refused until G7.
+  - `affiliation_not_active` is lifted only by the basis `active_at_checkout` (no event or decision; the agency active
+    or restricted): a donation checked out while the partnership was active but posted after its termination. That
+    basis lifts nothing else, and it too needs the G7 proof, so it is refused today.
+  - `agency_commission_held(agency)` lists what is still blocked and why.
+- **For the funds work:**
+  - `agency_commission_block_reason(donation)`: NULL, or `unknown_accrual` | `for_cause_hold` | `withheld` |
+    `agency_suspended` | `agency_closed` | `affiliation_not_active`. The invoice balance counts only NULL.
+  - `agency_funds_hold(agency)`: NULL | `suspended` | `for_cause_hold`.
+  - `agency_portal_access(agency)`.
+  - None of these replaces eligibility or the G7/G8 checks.
+
+Not built yet: a second agency user.
 
 ## Creator invitations, affiliations and existing-creator protection (G03; G04's email/account half)
 
@@ -108,7 +155,16 @@ Existing-creator protection, email/account half (`agency_creator_match`, owner o
 | `none` | no match | `pending_identity` |
 
 The KYC identity half (CR-07..CR-11 "plus verified KYC identity") needs G7 evidence and is not built: no affiliation
-state beyond `pending_identity` exists, so no affiliation can take effect.
+state beyond `pending_identity` exists, so no affiliation can take effect. Its cross-creator identity check is
+0082's `agency_identity_verdict(signup)` (docs/kyc.md, "PAN identity matching"): owner-only, disabled today, so it
+answers `unavailable`; activation may proceed only on `none`, and no agency ever sees the verdict or a case.
+
+**Requirement on F2 (#285, not changed here).** In one transaction, as the schema owner: first
+`SELECT public.kyc_identity_match_cases_open(<creator owner's user id>)` (it takes the 0082 advisory lock, held to
+commit, and opens any case still missing, for example for a creator page created after the fingerprint), then read
+`agency_identity_verdict(signup)`, then activate only on `none`. The lock must be held from the verdict to the
+activation, so no fingerprint is recorded in between. On any other answer F2 refuses, writes nothing else, and
+**commits** (never rolls back) so the opened cases stay for the owner's review.
 
 Admin: `GET /api/v1/admin/agency-affiliations?state=needs_admin_review|pending_identity|refused|all`, `GET .../{id}`
 (with events), `POST .../{id}/resolve` `{decision: clear|refuse, note}`. Clearing needs step-up
@@ -135,14 +191,51 @@ on `agency-affiliation:{id}` with `{rate_bp, effective_from}` (epoch seconds). R
 only (a future start within 366 days, after the latest rate), never edited, and each records the previous rate, the
 admin and the reason. Nothing accrues, posts or pays here: accrual belongs to the ledger lane.
 
-The proposed ceiling rule (owner 12-04, pending OD-P8-1..3): `rate_bp <= min(ceiling_bp, creator fee_bp)`, where the
-creator fee is the shared ledger's per-creator fee (L-FEE-1, migration 0067; 11 % when none is recorded) **in force at
-the rate's effective_from**. Refusals: `no_ceiling` (the ceiling is NULL: shipped that way, so every rate is refused until
-the owner confirms a value), `above_ceiling`, `zero_fee_creator` (a 0 % creator gets no commission, L-AGENCY-1 (a)),
-`above_platform_fee`, and `platform_share_unknown` (no creator exists yet for the affiliation). A later fee cut below a
-configured rate is not refused (OD-P8-3): accrual will clamp per donation to min(rate, snapshotted fee), and
-`agency_commission_rate_at` returns the configured rate **unclamped**. The GET flags (never refuses) a rate above 864 bp,
-the Razorpay domestic break-even.
+The ceiling rule: `rate_bp <= min(ceiling_bp, creator fee_bp)`, where the creator fee is the shared ledger's
+per-creator fee (L-FEE-1, migration 0067; 11 % when none is recorded) **in force at the rate's effective_from**.
+- **Ceiling (OD-P8-1, migration 0081):** 1100 bp, and a CHECK keeps it at or below 1100 (the owner may lower it).
+- **Refusals:** `no_ceiling` (the owner cleared it), `above_ceiling`, `zero_fee_creator` (a 0 % creator gets no
+  commission, L-AGENCY-1 (a)), `above_platform_fee` and `platform_share_unknown` (no creator exists yet for the
+  affiliation).
+- **A later fee cut** below a configured rate is not refused: accrual clamps per donation to min(rate, snapshotted fee),
+  and `agency_commission_rate_at` returns the configured rate **unclamped**.
+
+### Margins (migration 0081, OD-P8-2)
+
+The break-even is calculated, never hardcoded: `break_even_bp = creator fee_bp - cost_bp`, and `margin_bp =
+break_even_bp - rate_bp`. Both may be negative. Every new rate records its fee, cost, the cost pair and rows used, its
+break-even and its margin (`agency_commission_rate_margins`); the GET shows them per rate.
+
+- **Cost inputs** (`agency_margin_cost_inputs`, owner-only, append-only, the newest per provider, currency and
+  component governs):
+  - Components: `gateway`, `fx`, `settlement`, `other`. A pair is complete only when all four are recorded (0 only
+    when recorded as 0).
+  - `cost_bp` is the full effective cost, taxes and any fixed fee included, rounded up. The evidence must say how a
+    fixed fee was converted to basis points and at what donation size, and whether the provider returns its fee on a
+    refund.
+  - Pairs in use: every pair with a cost row and every pair with ledger postings. No pair: `no_cost_inputs`; any pair in
+    use incomplete: `cost_inputs_incomplete`; otherwise the worst pair (the highest total) prices every new rate.
+  - No cost figure ships with the migration: every rate is refused until the owner records them.
+- **Loss-making rates** (`margin_bp < 0`) need the affiliation's newest owner approval
+  (`agency_commission_loss_approvals`, owner-only, append-only): `rate_bp <= max_rate_bp`, `margin_bp >= min_margin_bp`
+  (the worst margin the owner accepts), and not used by another rate. A newer row approving nothing withdraws an unused
+  one. Otherwise `loss_not_approved`.
+- **Admin views** (nothing of this reaches the agency portal or a creator):
+  - `GET /api/v1/admin/agencies/{id}/margins`: per partnership and currency, the donations, gross, platform share,
+    commission (the held part separately: still owed; held means 0080's `agency_commission_block_reason()` is set, so
+    a lift or a decision moves it), estimated cost and margin, in that currency and in INR from the recorded INR
+    amounts. The cost is taken on the gross as recognized, before any refund, because nothing shows that a provider
+    returns its fee on a refund; platform and commission are net of refunds, so a fully refunded donation's margin is
+    minus its cost. Donations on a pair without complete costs are counted as cost unknown, never costed at 0, and
+    left out of the margin. The summary: per currency (never mixed) and an INR total; an agency's net is the sum of its
+    partnerships' margins and its loss the sum of the negative ones only. The cost is an estimate until settlement data
+    exists.
+  - `GET /api/v1/admin/agency-affiliations/margin-warnings`: the renegotiation warnings, `fee_below_rate` (the
+    creator's fee now below the rate in force), `margin_below_approved` (the margin now below zero, or below the
+    approved minimum, at current costs) and `margin_unknown` (a pair in use has incomplete costs, so no margin can be
+    calculated; `cost_bp` and `margin_bp` are null). A missing margin is never silent.
+- **OD-P8-3 is not finished:** the warnings are a view only. Alerting admins is the 0088 monitor's, reading
+  `agency_commission_margin_warnings()`.
 
 ## Ending a partnership (termination and agency closure, migration 0070)
 
@@ -190,7 +283,7 @@ donation the ledger has already recognized:
   L2 holds at every step. A donation PAY-15 holds waits (`held`). A PAY-15 reversal the ledger has not mirrored yet
   waits (`reversal_pending`) and resolves on the next run.
 
-While OD-P8 is open the ceiling is NULL, no rate can be set and nothing accrues; tests seed rates as the owner.
+Until the owner records cost inputs (0081) no rate can be set and nothing accrues; tests seed rates as the owner.
 
 ## Invoicing (migration 0074, fail-closed, nothing payable)
 

@@ -9,5 +9,6 @@ export {
   type RequestOptions,
   type Schemas,
   type SignedIn,
+  type StepUpAction,
 } from "./client";
 export type { components, paths } from "./schema";

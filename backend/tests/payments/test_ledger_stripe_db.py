@@ -225,6 +225,32 @@ def test_a_zero_fee_stripe_creator_accrues_no_commission(portal):  # noqa: F811
     assert _check()["invariants"]["L2"]["ok"]
 
 
+def test_a_stripe_posting_puts_its_pair_in_use_so_a_new_commission_rate_is_refused_until_costed(portal):  # noqa: F811
+    """0081 (OD-P8): every (provider, currency) with ledger postings is a pair in use. A Stripe recognition adds its
+    pair; with no recorded cost for it, a new rate is refused (fail closed). GBP: no test records a GBP cost. Every
+    cost row here is TEST-ONLY and rolled back."""
+    aff, _ = affiliation(portal, "w7-margin")
+    actor = make_user("w7-margin-root" + DOMAIN, role="admin")
+    rid = _rate()  # gbp = 1.5
+    assert _spost(_stripe_paid(_creator(), "100", "GBP", rate_id=rid, rate="1.5")) == "recognized"
+    rate_set = ("SELECT o_result FROM public.agency_commission_rate_set(%s, %s, 100, "
+                "extract(epoch FROM now() + interval '2 days')::bigint, 'TEST-ONLY margin check')")
+    cost = ("INSERT INTO public.agency_margin_cost_inputs (provider, currency, component, cost_bp, evidence) "
+            "SELECT %s, %s, c, 0, 'TEST-ONLY fixture' FROM unnest(ARRAY['gateway', 'fx', 'settlement', 'other']) c")
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        conn.execute("UPDATE public.agency_commission_policy SET ceiling_bp = 1100")
+        in_use = conn.execute("SELECT provider, currency::text FROM public.agency_margin_cost_inputs UNION SELECT "
+                              "provider, currency::text FROM public.ledger_entries WHERE entry_kind = "
+                              "'gross_recognized'").fetchall()
+        assert ("stripe", "GBP") in in_use
+        for provider, currency in in_use:
+            if (provider, currency) != ("stripe", "GBP"):
+                conn.execute(cost, (provider, currency))  # every other pair complete
+        assert conn.execute(rate_set, (aff, actor)).fetchone()[0] == "cost_inputs_incomplete"
+        conn.execute(cost, ("stripe", "GBP"))  # the Stripe pair costed: the same rate is accepted
+        assert conn.execute(rate_set, (aff, actor)).fetchone()[0] == "set"
+
+
 # ── settlement FX (W9) and L-FX-1 ──────────────────────────────────────────────
 
 def _fx_entry(did: str, minor: int = 0, inr: int = 37, version: int = 1) -> str:
