@@ -1,8 +1,7 @@
 "use client";
 
-import type { ApiResult } from "@hyperchat/api-client";
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import {
   decimalsOf,
   invoices,
@@ -15,13 +14,17 @@ import {
   type Decision,
   type InvoiceBalance,
 } from "../lib/admin";
-import { Retry, when } from "./applications";
+import { when } from "./applications";
 import { useGuard } from "./approval";
+import { AgencyVerification } from "./agency-verification";
+import { PaymentPanel } from "./invoice-payment";
 import { useRun } from "./kyc";
+import { useList } from "./use-list";
 
 /**
- * Agency invoices (phase 5h), main's routes only. An approved invoice is a reviewed claim, never a payment: there is no
- * paid state and no payout, so nothing here pays an agency or moves money. The document is an untrusted PDF the agency
+ * Agency invoices (phase 5h). An approved invoice is a reviewed claim, never a payment. A payment record (9005) says
+ * what an administrator paid by hand outside HyperChat: nothing here pays an agency or moves money, and the API refuses
+ * the record while agency payments are switched off. The document is an untrusted PDF the agency
  * uploaded: it is downloaded through a 60-second signed address (an attachment), never shown in this page, and only
  * once the scan passed it. Thresholds only control when an agency may submit an invoice.
  */
@@ -30,32 +33,11 @@ const STATES: [string, string][] = [
   ["submitted", "Submitted"],
   ["under_review", "Under review"],
   ["approved", "Approved (not paid)"],
+  ["paid", "Paid (recorded by hand)"],
   ["rejected", "Rejected"],
   ["invalidated", "Invalidated"],
   ["all", "All"],
 ];
-
-function useList<T>(ctx: Ctx, read: () => Promise<ApiResult<T>>, deps: unknown[]) {
-  const [data, setData] = useState<T | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [asked, setAsked] = useState(0);
-  useEffect(() => {
-    let live = true;
-    void read().then((r) => {
-      if (!live) return;
-      const o = outcomeOf(r);
-      if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
-      setFailed(readProblem(r));
-      if (r.ok) setData(r.data);
-    });
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `read` is rebuilt each render; its inputs are `deps`
-  }, [ctx, asked, ...deps]);
-  const reread = () => setAsked((n) => n + 1);
-  return { data, reread, retry: failed && <Retry text={failed} onRetry={reread} /> };
-}
 
 /** backend/app/routers/agency_invoices.py admin_list_invoices: ORDER BY created_at DESC LIMIT 500, no paging. */
 export const INVOICE_LIST_CAP = 500;
@@ -78,8 +60,8 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
         Agency invoices
       </h2>
       <p className="text-xs text-muted-foreground">
-        Approving an invoice records a reviewed claim; it never pays the agency. Nothing on this screen moves
-        money.
+        Approving an invoice records a reviewed claim; it never pays the agency. Recording a payment notes one
+        you made yourself, outside HyperChat. Nothing on this screen moves money.
       </p>
       {panel}
       <div aria-live="polite">{note && <Alert tone={note.tone}>{note.text}</Alert>}</div>
@@ -256,6 +238,7 @@ function InvoiceRow({
           </>
         )}
       </div>
+      <PaymentPanel invoice={i} who={who} busy={busy} guard={guard} run={run} />
       {i.state === "submitted" && i.document_state !== "clean" && (
         <p className="text-xs text-muted-foreground">
           The review can start once the document has passed its scan.
@@ -334,7 +317,8 @@ function AgencyBalance({
             <p key={b.currency}>
               {b.currency}: available {major(b.available_minor, b.currency)} (eligible{" "}
               {major(b.eligible_minor, b.currency)}, reserved by invoices{" "}
-              {major(b.reserved_minor, b.currency)}) · threshold{" "}
+              {major(b.reserved_minor, b.currency)}
+              {b.paid_minor != null ? `, paid ${major(b.paid_minor, b.currency)}` : ""}) · threshold{" "}
               {b.threshold_minor == null
                 ? "none (no invoice can be submitted)"
                 : major(b.threshold_minor, b.currency)}
@@ -354,6 +338,7 @@ function AgencyBalance({
           </details>
         </>
       )}
+      <AgencyVerification agency={agency} ctx={ctx} guard={guard} />
       {agency.status !== "closed" && (
         <form
           method="post"

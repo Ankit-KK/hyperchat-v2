@@ -2,6 +2,7 @@
 
 import { createApiClient, DEV_API_BASE_URL, type ApiResult, type components } from "@hyperchat/api-client";
 import { isRestrictedRefusal } from "./access";
+import type { Payment, Payouts } from "./payouts";
 
 /** Inlined at build time; every non-production build uses the DEV API (frontend/README.md). */
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || DEV_API_BASE_URL;
@@ -24,7 +25,13 @@ export type Principal = {
   session_expires_at: string;
 };
 type Counts = Record<string, number>;
-export type Dashboard = { agency: Principal["agency"]; invitations: Counts; affiliations: Counts };
+export type Dashboard = {
+  agency: Principal["agency"];
+  invitations: Counts;
+  affiliations: Counts;
+  /** 9001: payout availability for the agency's country; absent from an API before it. */
+  payouts?: Payouts;
+};
 export type Invitation = {
   id: string;
   email: string;
@@ -39,6 +46,7 @@ export type Balance = {
   reserved_minor: number;
   available_minor: number;
   threshold_minor: number | null;
+  paid_minor?: number;
 };
 export type Invoice = {
   id: string;
@@ -51,6 +59,8 @@ export type Invoice = {
   decision_reason: string | null;
   decided_at: string | null;
   created_at: string;
+  /** 9005: the live payment of a paid invoice, else null. */
+  payment?: Payment | null;
 };
 export type Upload = { document_id: string; upload_url: string; content_type: string; size: number };
 /** The API types this request body (InvoiceIn); its responses are untyped in the schema, hence the types above. */
