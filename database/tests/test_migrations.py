@@ -83,6 +83,8 @@ EXPECTED_TABLES = {
     "kyc_identity_match_cases",  # 0082
     "kyc_identity_match_resolutions",  # 0082
     "ledger_fx_provisional",  # 0083 (W7)
+    "payment_payout_clearances", "payment_reversal_monitor_runs",  # 0084 (W4 B)
+    "payment_evidence_mismatch_resolutions",  # 0084 (W4 B)
 }
 
 
@@ -879,7 +881,15 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "kyc_identity_match_cases_list()",
                 # 0083 (W7): readonly SELECT on the FX records, the ledger role's EXECUTE on the two Stripe posters;
                 # the migration's self-check pins them exactly
-                "ledger_fx_provisional", "ledger_post_stripe_donation(uuid)", "ledger_post_stripe_pending(integer)")
+                "ledger_fx_provisional", "ledger_post_stripe_donation(uuid)", "ledger_post_stripe_pending(integer)",
+                # 0084 (W4 B): readonly SELECT on the clearances; the block rows, gate, clearance, settle-failure and
+                # reversal monitor definers for readonly / ledger / app / paymonitor; the migration's self-check and
+                # test_payout_blocks_* pin them
+                "payment_payout_clearances", "payment_payout_block_rows()", "payment_payout_gate()",
+                "payment_payout_clearance_issue(timestamp with time zone,timestamp with time zone,interval)",
+                "payment_payout_clearance_check(uuid,text)", "payment_accounting_settle_failed(uuid,text)",
+                "payment_reversal_monitor(bigint)", "payment_reversal_monitor_failed(text)",
+                "payment_reversal_monitor_runs", "payment_evidence_mismatch_resolutions")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6842,4 +6852,46 @@ def test_stripe_ledger_round_trip_and_the_downgrade_refuses_while_a_stripe_entry
     finally:
         if _stripe_ledger_state()[0]:
             drop_entry()
+
+
+# ── W4 B: reversal alerts, payout blocks and the payout clearance (migration 0084) ──
+REVERSALS_B = "0084"
+
+
+def _reversals_b_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.payment_payout_clearances') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT to_regclass('public.payment_payout_blocks') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN "
+                             "('payment_payout_block_rows', 'payment_payout_gate', 'payment_payout_clearance_issue', "
+                             "'payment_payout_clearance_check', 'payment_accounting_settle_failed', "
+                             "'payment_reversal_monitor', 'payment_reversal_monitor_failed', "
+                             "'payout_blocks_in_force')").fetchone()[0],
+                conn.execute("SELECT to_regclass('public.system_alerts_kind_key_idx') IS NOT NULL").fetchone()[0])
+
+
+def test_reversals_b_round_trip_and_the_downgrade_refuses_while_a_reversal_alert_exists(monkeypatch):
+    """Head-agnostic: down to its base revision and back to 0084 explicitly."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(REVERSALS_B).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _reversals_b_state() == (False, False, 0, False)
+        command.upgrade(cfg, REVERSALS_B)
+        assert _reversals_b_state() == (True, True, 8, True)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.system_alerts (source, severity, message, context) VALUES "
+                         "('payments_reversals', 'error', 'migtest84', "
+                         "'{\"kind\": \"payment_refund_failed\", \"key\": \"migtest84\"}')")
+        with pytest.raises(Exception, match="downgrade of 0084 stopped"):
+            command.downgrade(cfg, base)
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.system_alerts WHERE message = 'migtest84'")
+        command.downgrade(cfg, base)
+        assert _reversals_b_state() == (False, False, 0, False)
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.system_alerts WHERE message = 'migtest84'")
         command.upgrade(cfg, "head")

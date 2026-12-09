@@ -21,7 +21,8 @@ Rules (design: PAY-15 accounting plan sections 14.4 and 15, decisions PAY15-D2 t
     flagged F-BOTH.
   * Holds (no clear amount; the caller keeps the reversal it already applied): H-CONFLICT (a conflicting dispute,
     two different current rows for one (kind, reference), a row that fails attribution, a missing or invalid
-    reference, a kind / status / phase or a counted amount that cannot be read), H-CURRENCY (a counted refund or dispute in another currency, any counted dispute on a non-INR donation, a
+    reference, a kind / status / phase or a counted amount that cannot be read), H-CURRENCY (a counted refund or dispute in another currency, any counted dispute on a non-INR Razorpay donation (OD-1: a
+    Stripe lost dispute is in the charge currency and is held as H-DISPUTE-MODE while Stripe is refunds-only), a
     donation currency outside the supported eight), H-NO-DEDUCTION (a lost dispute without a deducted amount),
     H-OVER-REFUND (R or L above the captured amount). With several, the first in that order is reported.
 The evaluation depends only on the set of current rows: their order and exact repeats change nothing.
@@ -143,8 +144,10 @@ def evaluate(donation: Mapping, evidence: Iterable[Mapping]) -> Evaluation:
                     holds.add("H-NO-DEDUCTION")
                 else:
                     disputes += deducted
-                if currency != "INR" or row.get("currency") != currency:
-                    holds.add("H-CURRENCY")  # D4: non-INR disputes are deducted at another day's rate
+                # D4: Razorpay deducts a non-INR dispute at another day's rate; OD-1 (W3 F-2): Stripe deducts it in
+                # the charge currency, so only a currency mismatch holds it
+                if (not stripe and currency != "INR") or row.get("currency") != currency:
+                    holds.add("H-CURRENCY")
     if refunds > captured or disputes > captured:
         holds.add("H-OVER-REFUND")
     if refunds and disputes:
