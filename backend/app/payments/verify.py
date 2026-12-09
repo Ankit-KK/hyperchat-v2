@@ -1949,6 +1949,10 @@ HEAD_DELTAS = {
                              "'active' (a guard trigger) and its activation definer (0082's case step and verdict); "
                              "agency_invoice_decide (0080's body), agency_payout_availability and 0080's "
                              "agency_affiliation_was_active re-created; two step-up actions. No payment object, role or grant on one changes"),
+    "9004": no_payment_delta("Partner Program G2 (fail-closed): agency_finance_switches (owner-only, append-only), a "
+                             "funds-control evidence seam returning NULL, and the agency commission eligibility writer "
+                             "and its pending runner for hyperchat_ledger (one constant; the poster's LOGIN role once 0087 is in the chain). Reads the ledger and PAY-15; writes only "
+                             "agency_commission_eligibility. No payment object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

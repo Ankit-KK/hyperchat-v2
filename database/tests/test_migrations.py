@@ -83,6 +83,7 @@ EXPECTED_TABLES = {
     "kyc_identity_match_cases",  # 0082
     "kyc_identity_match_resolutions",  # 0082
     "agency_currency_precision", "agency_payout_countries",  # 9001 (international agencies)
+    "agency_finance_switches",  # 9004 (G2 eligibility writer)
 }
 
 
@@ -881,7 +882,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # the availability reader for app; the migration's self-check pins them exactly
                 "agency_currency_precision", "agency_payout_countries", "agency_payout_availability(uuid)",
                 # 9002 (G7): the verification and activation definers for app; the self-check pins them exactly
-                "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)", "agency_affiliation_activate(uuid,uuid)")
+                "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)", "agency_affiliation_activate(uuid,uuid)",
+                # 9004 (G2): readonly SELECT on the switches, the writer and its runner for the poster role only
+                "agency_finance_switches", "agency_commission_eligibility_post(uuid)",
+                "agency_commission_eligibility_post_pending(integer,bigint)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6877,4 +6881,40 @@ def test_agency_verification_round_trip_and_the_downgrade_refuses_while_an_event
             conn.execute("ALTER TABLE public.agency_payee_verifications ENABLE TRIGGER USER")
             conn.execute("DELETE FROM public.agencies WHERE name = 'Mig V'")
             conn.execute("DELETE FROM public.users WHERE email = 'migtest90-u@x.invalid'")
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program G2: the funds-control eligibility writer (migration 9004) ──
+AGENCY_ELIGIBILITY = "9004"
+
+
+def _eligibility_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_finance_switches') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT to_regprocedure('public.agency_commission_eligibility_post(uuid)') IS NOT NULL"
+                             ).fetchone()[0])
+
+
+def test_agency_eligibility_round_trip_and_the_downgrade_refuses_while_a_switch_exists(monkeypatch):
+    """Head-agnostic: down to its base and back. A switch record blocks the downgrade."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_ELIGIBILITY).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _eligibility_state() == (False, False)
+        command.upgrade(cfg, AGENCY_ELIGIBILITY)
+        assert _eligibility_state() == (True, True)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.agency_finance_switches (switch, enabled, evidence, reason) "
+                         "VALUES ('eligibility', false, '{\"t\": 1}', 'migration test')")
+        with pytest.raises(Exception, match="downgrade of 9004 stopped"):
+            command.downgrade(cfg, base)
+        assert _eligibility_state() == (True, True)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.agency_finance_switches DISABLE TRIGGER agency_finance_switches_append_only")
+            conn.execute("DELETE FROM public.agency_finance_switches WHERE reason = 'migration test'")
+            conn.execute("ALTER TABLE public.agency_finance_switches ENABLE TRIGGER agency_finance_switches_append_only")
         command.upgrade(cfg, "head")

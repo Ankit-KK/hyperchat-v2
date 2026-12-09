@@ -392,3 +392,37 @@ out before the activation. An active partnership takes new prospective rates (00
 
 No retroactive commission (PDP §3.2 item 7): accruals held before activation are never released by it; the
 eligibility writer counts only donations at or after `activated_at`.
+
+
+## Funds-control eligibility writer (G2, migration 9004, fail-closed)
+
+An accrual counts toward the agency's invoice balance only once `agency_commission_eligibility` holds its row. The
+writer `agency_commission_eligibility_post(donation)` (and the paged `agency_commission_eligibility_post_pending(max,
+after)`, run page by page by
+`python -m app.agency.eligibility --max N` as `hyperchat_ledger` from the ledger poster's unit) writes it when **all**
+hold, otherwise it returns the first reason and writes nothing:
+
+| Condition | Reason when not |
+|---|---|
+| the `eligibility` switch record is on (`agency_finance_switches`, owner-only, append-only; no row = off) | `disabled` |
+| an accrual exists | `no_accrual` |
+| 0080 blocks nothing (`agency_commission_block_reason` is NULL: no unlifted hold, no for-cause hold, no withheld decision) | `blocked:<reason>` |
+| the agency's funds are not held (`agency_funds_hold` is NULL; OD-P4: a suspension holds eligibility) | `funds_held:<hold>` |
+| the partnership was active at the donation's checkout (`agency_affiliation_was_active`), for every accrual, `accrued` ones included: 0073 judges it at posting, so a checkout before the activation posted after it is stored `accrued` with no hold | `not_active_at_checkout` |
+| the agency is verified (9002) | `agency_unverified` |
+| the ledger recognized it; no PAY-15 hold, open dispute or unmirrored reversal (ledger or commission) | `not_recognized`, `held`, `disputed`, `reversal_pending`, `commission_reversal_pending` |
+| the 0075 payout rule in force is payable and its holdback has passed | `no_rule`, `not_payable`, `holdback` |
+| bank-reconciled funds-control evidence exists (`agency_funds_control_evidence`, a seam returning NULL until W9) | `funds_unconfirmed` |
+
+The row's evidence records the settlement evidence, the payout rule, the holdback end, the verification event and the
+activation time. `HYPERCHAT_AGENCY_ELIGIBILITY_ENABLED` is false by default (the CLI then exits 0 without connecting).
+Locks, in this order: the agencies row FOR SHARE (it waits for a suspension or closure, never for 0073's accrual
+insert, whose foreign key takes FOR KEY SHARE there), 0074's per-agency lock (an eligibility row moves the balance),
+then the ledger poster's per-donation lock, only tried: when it is held the result is `busy`, nothing is written and the
+next pass retries. A page visits at most `max` accruals (one transaction) and returns the last id visited, so locks stay
+bounded and a permanently ineligible accrual never starves a later one. The payout rule and the holdback are read with
+`clock_timestamp()` after the locks. `busy` joins the reasons. The writer's role is one constant, `hyperchat_ledger` (0073's posters' role), until the poster's
+LOGIN role (`hyperchat_ledger_poster`, 0087) is in the chain. It writes records only; no code path sends money.
+
+Evidence needed before anything is eligible: W9 settlement ingestion (Razorpay settlement id + UTR reconciled to bank
+credits; Stripe transfers) re-rendering the seam, and the owner's decision record turning the switch on.
