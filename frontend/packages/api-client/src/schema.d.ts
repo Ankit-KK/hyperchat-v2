@@ -1040,13 +1040,7 @@ export interface paths {
         /** Settlement Receipts */
         get: operations["settlement_receipts_api_v1_admin_ledger_settlements_receipts_get"];
         put?: never;
-        /**
-         * Record Receipt
-         * @description A bank receipt, entered by an administrator from the bank statement. It is evidence beside the provider's own
-         *     record and has no payout effect. Every field is bound by the step-up grant (all strings, as the database builds
-         *     them), so nothing can change between the approval and the write.
-         */
-        post: operations["record_receipt_api_v1_admin_ledger_settlements_receipts_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4508,38 +4502,6 @@ export interface components {
             /** Pending Count */
             pending_count: number;
         };
-        /** ReceiptIn */
-        ReceiptIn: {
-            /** Amount Minor */
-            amount_minor: number;
-            /** Bank Last4 */
-            bank_last4?: string | null;
-            /** Currency */
-            currency: string;
-            /** Note */
-            note?: string | null;
-            /**
-             * Provider
-             * @enum {string}
-             */
-            provider: "razorpay" | "stripe";
-            /**
-             * Received On
-             * Format: date
-             */
-            received_on: string;
-            /** Reference */
-            reference?: string | null;
-            /** Settlement Ref */
-            settlement_ref?: string | null;
-            /**
-             * Stage
-             * @enum {string}
-             */
-            stage: "bank_credit" | "partner_received" | "hyperchat_control";
-            /** Supersedes Id */
-            supersedes_id?: number | null;
-        };
         /** RefundConfirmation */
         RefundConfirmation: {
             /** Reason */
@@ -6802,39 +6764,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-        };
-    };
-    record_receipt_api_v1_admin_ledger_settlements_receipts_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReceiptIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -24,7 +24,7 @@ r2). Provider-reported facts and the bank receipt are **separate records, never 
 | `ledger_settlement_policy` | the one owner-set row | `receipt_grace_days` (default 3) |
 
 All are owner-owned; all but the policy row are append-only for every role, the owner too (0067's
-`ledger_entries_append_only`). The only runtime access is `hyperchat_readonly` SELECT and, through six definers,
+`ledger_entries_append_only`). The only runtime access is `hyperchat_readonly` SELECT and, through five definers,
 `hyperchat_app`. No new database role in this PR.
 
 ## How a line is matched
@@ -50,12 +50,25 @@ its `source_version` will be the positive `ledger_settlements.id` (0083's CHECK 
 Until it is posted, a Stripe donation stays in `ledger_fx_unsettled` and its payout stays blocked.
 
 ## The bank receipt and the reconciliation
-A receipt is entered by an administrator from the bank statement:
-`POST /api/v1/admin/ledger/settlements/receipts`, step-up `ledger.settlement.receipt` on
-`settlement-receipt:{provider}:{stage}`, **required even in draft, every field bound by the grant** (all strings: provider,
-stage, settlement reference, bank reference, currency, amount, value date, last four, note, superseded id). Stages:
-Razorpay `bank_credit`; Stripe `partner_received` (the **US partner's** bank) and `hyperchat_control` (funds under
-HyperChat's control). One current receipt per bank reference. Statement import comes later.
+A receipt is entered **by the owner, with psql**, from the bank statement. There is **no app route and no step-up action** for
+it: `ledger_settlement_receipt_record` is a database-owner function with no `hyperchat_app` EXECUTE (the convention of 0080's
+for-cause decisions); an app route can come later, only once an owner identity exists and the owner approves it. Admins read
+the receipts and reconciliations (`GET .../receipts`, `GET .../reconciliations`, `GET .../batches`).
+
+```
+sudo -u postgres psql -X -d <database> -c "SELECT public.ledger_settlement_receipt_record(
+    'razorpay', 'bank_credit', 'setl_XXXX', '<bank reference>', 'INR', <amount in minor units>, DATE '2026-12-09',
+    '<last four of the account>', '<note>', NULL)"
+```
+Arguments: provider, stage, settlement reference, bank reference (unique per provider and stage), currency, amount (minor units),
+value date, last four, note, and the id of the receipt it corrects (NULL for a new one; an amount of 0 withdraws the corrected
+one). The answer is `recorded`, `duplicate_reference`, `already_superseded`, `not_found` or `bad_request`. The row records the
+database login that entered it (`entered_by`).
+
+Stages: Razorpay `bank_credit`; Stripe `partner_received` (settlement landing at the **US partner's** bank, a stated fact).
+**A Stripe `hyperchat_control` receipt is refused as `arrangement_not_approved`** (and a CHECK on the table says the same):
+no US-partner-to-HyperChat route is approved, and none is assumed. The later PR that adds the approved arrangements relaxes
+the guard and the CHECK. Statement import comes later.
 
 Each stage is reconciled on its own: the **provider-reported net** (today `basis = line_sum`, the sum of the stored lines:
 only as complete as what was imported; the API PRs add `reported_total`) against that stage's receipts: `matched`, `short`,
@@ -112,8 +125,8 @@ A restore drops the batches imported and the receipts entered after its point. T
    not a SHA-256 the custody store holds is not imported at all. Compare `GET .../batches` with the custody listing; any stored
    hash the custody store lacks is a finding.
 2. **Receipts** are the owner's own entries and have **no file**: re-enter each from the bank statement (a receipt's bank
-   reference is unique, so a repeat is refused rather than doubled). The `ledger_settlement_receipt_recorded` log lines name
-   each one (provider, stage, settlement, reference, amount).
+   reference is unique, so a repeat is refused rather than doubled), with the psql call above. The bank statements are the
+   record (the database login that entered each receipt is in `entered_by`).
 3. As the owner run `SELECT public.ledger_settlement_rematch(NULL, NULL);` and
    `SELECT public.ledger_settlement_reconcile('razorpay', NULL);` (and `'stripe'`) to re-evaluate everything.
 

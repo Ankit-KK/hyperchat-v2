@@ -34,9 +34,9 @@ Provider-reported facts and the bank receipt are SEPARATE records, never merged:
                                  difference. Classes: exact, fx_difference, unexplained, needs_fx_evidence, pending,
                                  unmatched, not_compared.
 * ledger_settlement_receipts     the BANK RECEIPT, a separate record: provider, stage (Razorpay bank_credit; Stripe
-                                 partner_received at the US partner's bank, hyperchat_control), the settlement it claims
+                                 partner_received at the US partner's bank; hyperchat_control is refused until an arrangement is approved), the settlement it claims
                                  to cover, bank reference, amount, value date, last four of the account, and how it arrived
-                                 (owner entry now, statement import later). Append-only; a correction supersedes a row.
+                                 (owner entry through psql now, statement import later). Append-only; a correction supersedes a row.
 * ledger_settlement_reconciliations  append-only, newest per key governs: provider-reported net (today the SUM OF THE STORED
                                  LINES, basis 'line_sum': only as complete as what was imported; the API PRs add the
                                  provider's reported total, basis 'reported_total') against the receipts of a stage:
@@ -49,9 +49,11 @@ Objects (owner-owned; the append-only tables use 0067's ledger_entries_append_on
 * ledger_settlement_import / _preview / _batches_list      hyperchat_app only. Import needs step-up
       ledger.settlement.import on settlement-file:{sha256} (the actor is the grant's user, an active admin, a grant is
       required even in draft: 0082's rule); the same SHA-256 answers already_imported; the preview writes nothing at all.
-* ledger_settlement_receipt_record / _receipts_list / _reconciliations_list   hyperchat_app only. Recording a receipt needs
-      step-up ledger.settlement.receipt on settlement-receipt:{provider}:{stage}.
-* ledger_settlement_row_ok, _validate, _diff, _ready, _classify, _rematch, _reconcile, _status   owner-only.
+* ledger_settlement_receipts_list / _reconciliations_list   hyperchat_app only (admins read).
+* ledger_settlement_receipt_record, _row_ok, _validate, _diff, _ready, _classify, _rematch, _reconcile, _status   owner-only.
+      A bank receipt is entered by the OWNER with psql (0080's convention: no hyperchat_app EXECUTE, no app route, no
+      step-up action); a Stripe hyperchat_control receipt is refused as arrangement_not_approved (no arrangement is
+      approved; the arrangements PR relaxes it).
 
 No new database role in this PR (the sync worker's hyperchat_settle comes with the Razorpay PR). The step-up action CHECK
 gains the two actions (0082's pattern). A self-check refuses unless the grants are exactly these. Downgrade refuses while
@@ -93,8 +95,7 @@ def _previous_actions() -> tuple:
 EVERYONE = _load("0083_ledger_stripe_postings.py").EVERYONE  # every runtime role at the base head, and PUBLIC
 OLD_ACTIONS = _previous_actions()
 ACTION = "ledger.settlement.import"
-RECEIPT_ACTION = "ledger.settlement.receipt"
-ACTIONS = OLD_ACTIONS + (ACTION, RECEIPT_ACTION)  # app.stepup.canonical.ACTIONS
+ACTIONS = OLD_ACTIONS + (ACTION,)  # app.stepup.canonical.ACTIONS
 LOCK = "pg_advisory_xact_lock(1936025708, 0)"  # ASCII 'setl': imports, receipts, rematches; no other user
 BATCHES, SETTLEMENTS, STATES, LINES, LINE_STATES, MATCHES, RECEIPTS, RECONCILIATIONS, POLICY = (
     "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states", "ledger_settlement_lines",
@@ -116,8 +117,8 @@ CLASSIFY = "public.ledger_settlement_classify(text, text, text, text, bigint, bo
 REMATCH = "public.ledger_settlement_rematch(bigint, bigint[])"
 RECONCILE = "public.ledger_settlement_reconcile(text, text)"
 STATUS = "public.ledger_settlement_status(uuid, timestamp with time zone)"
-APP_FUNCTIONS = (IMPORT, PREVIEW, BATCHES_LIST, RECEIPT, RECEIPTS_LIST, RECONCILIATIONS_LIST)
-OWNER_ONLY_FUNCTIONS = (ROW_OK, VALIDATE, DIFF, READY, CLASSIFY, REMATCH, RECONCILE, STATUS)
+APP_FUNCTIONS = (IMPORT, PREVIEW, BATCHES_LIST, RECEIPTS_LIST, RECONCILIATIONS_LIST)
+OWNER_ONLY_FUNCTIONS = (RECEIPT, ROW_OK, VALIDATE, DIFF, READY, CLASSIFY, REMATCH, RECONCILE, STATUS)
 FUNCTIONS = APP_FUNCTIONS + OWNER_ONLY_FUNCTIONS
 _Q = lambda xs: ", ".join(f"'{x}'" for x in xs)  # noqa: E731
 CLASSES = ("exact", "fx_difference", "unexplained", "needs_fx_evidence", "pending", "unmatched", "not_compared")
@@ -127,7 +128,7 @@ KINDS = ("payment", "refund", "dispute", "adjustment", "fee", "transfer", "payou
 STATUSES = ("created", "processed", "failed", "pending", "in_transit", "paid", "canceled")
 STAGES = ("bank_credit", "partner_received", "hyperchat_control")
 SUBST = {"@OWNER_FN@": OWNER_FN, "@DEFINER@": DEFINER, "@LOCK@": LOCK, "@ACTION@": ACTION,
-         "@RECEIPT_ACTION@": RECEIPT_ACTION, "@BATCHES@": BATCHES, "@SETTLEMENTS@": SETTLEMENTS, "@STATES@": STATES,
+         "@BATCHES@": BATCHES, "@SETTLEMENTS@": SETTLEMENTS, "@STATES@": STATES,
          "@LINES@": LINES, "@LINE_STATES@": LINE_STATES, "@MATCHES@": MATCHES, "@RECEIPTS@": RECEIPTS,
          "@RECONCILIATIONS@": RECONCILIATIONS, "@POLICY@": POLICY, "@KINDS@": _Q(KINDS), "@CLASSES@": _Q(CLASSES),
          "@RECON_CLASSES@": _Q(RECON_CLASSES), "@STATUSES@": _Q(STATUSES), "@STAGES@": _Q(STAGES)}
@@ -253,9 +254,9 @@ TABLES_SQL = _sql("""
         source text NOT NULL CHECK (source IN ('owner_entry', 'statement_import')),
         note text CHECK (note IS NULL OR char_length(note) <= 500),
         supersedes_id bigint UNIQUE REFERENCES public.@RECEIPTS@ (id),
-        entered_by uuid NOT NULL,
-        grant_id uuid NOT NULL,
+        entered_by text NOT NULL DEFAULT session_user,  -- the owner's database login (no app route, no grant)
         entered_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        CHECK (provider <> 'stripe' OR stage <> 'hyperchat_control'),  -- no approved arrangement: the arrangements PR drops this
         CHECK (""" + PAIR + """),
         CHECK (amount_minor > 0 OR supersedes_id IS NOT NULL)  -- zero only withdraws an earlier receipt
     );
@@ -526,8 +527,7 @@ RECONCILE_SQL = _sql("""
             FROM public.@SETTLEMENTS@ s
             JOIN public.@LINES@ l ON l.settlement_id = s.id
             JOIN public.@BATCHES@ b ON b.id = s.first_batch_id
-            CROSS JOIN (VALUES ('razorpay', 'bank_credit'), ('stripe', 'partner_received'),
-                               ('stripe', 'hyperchat_control')) st (provider, stage)
+            CROSS JOIN (VALUES ('razorpay', 'bank_credit'), ('stripe', 'partner_received')) st (provider, stage)
             WHERE s.provider = p_provider AND st.provider = p_provider AND (p_ref IS NULL OR s.provider_ref = p_ref)
             GROUP BY s.provider_ref, st.stage
         LOOP
@@ -743,8 +743,8 @@ RECEIPT_SQL = _sql("""
     CREATE FUNCTION public.ledger_settlement_receipt_record(
         p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint,
         p_received_on date, p_last4 text, p_note text, p_supersedes bigint)
-    RETURNS jsonb LANGUAGE plpgsql @DEFINER@ AS $$
-    DECLARE v_note text := nullif(btrim(p_note), ''); v_prev record; v_grant uuid; v_actor uuid; v_id bigint;
+    RETURNS jsonb LANGUAGE plpgsql @OWNER_FN@ AS $$
+    DECLARE v_note text := nullif(btrim(p_note), ''); v_prev record; v_id bigint;
             v_recon integer;
     BEGIN
         IF p_provider IS NULL OR p_stage IS NULL
@@ -759,6 +759,9 @@ RECEIPT_SQL = _sql("""
            OR (v_note IS NOT NULL AND char_length(v_note) > 500)
            OR (p_amount = 0 AND p_supersedes IS NULL) THEN
             RETURN jsonb_build_object('result', 'bad_request');
+        END IF;
+        IF p_provider = 'stripe' AND p_stage = 'hyperchat_control' THEN
+            RETURN jsonb_build_object('result', 'arrangement_not_approved');
         END IF;
         PERFORM @LOCK@;
         IF p_supersedes IS NOT NULL THEN
@@ -777,27 +780,10 @@ RECEIPT_SQL = _sql("""
                AND NOT EXISTS (SELECT 1 FROM public.@RECEIPTS@ x WHERE x.supersedes_id = c.id)) THEN
             RETURN jsonb_build_object('result', 'duplicate_reference');  -- one bank reference, one receipt
         END IF;
-        v_grant := public.stepup_authorize('@RECEIPT_ACTION@', 'settlement-receipt:' || p_provider || ':' || p_stage,
-                                           jsonb_build_object('provider', p_provider, 'stage', p_stage,
-                                                              'settlement_ref', COALESCE(p_settlement_ref, ''),
-                                                              'reference', COALESCE(p_reference, ''),
-                                                              'currency', p_currency, 'amount_minor', p_amount::text,
-                                                              'received_on', p_received_on::text,
-                                                              'last4', COALESCE(p_last4, ''),
-                                                              'note', COALESCE(v_note, ''),
-                                                              'supersedes', COALESCE(p_supersedes::text, '')),
-                                           '@RECEIPTS@.record');
-        IF v_grant IS NULL THEN
-            RETURN jsonb_build_object('result', 'step_up_required');
-        END IF;
-        SELECT g.user_id INTO v_actor FROM public.stepup_grants g WHERE g.id = v_grant;
-        IF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = v_actor AND u.is_active AND u.role = 'admin') THEN
-            RETURN jsonb_build_object('result', 'not_authorized');
-        END IF;
         INSERT INTO public.@RECEIPTS@ (provider, stage, settlement_ref, reference, currency, amount_minor, received_on,
-                                       bank_last4, source, note, supersedes_id, entered_by, grant_id)
+                                       bank_last4, source, note, supersedes_id)
         VALUES (p_provider, p_stage, p_settlement_ref, p_reference, p_currency, p_amount, p_received_on, p_last4,
-                'owner_entry', v_note, p_supersedes, v_actor, v_grant)
+                'owner_entry', v_note, p_supersedes)
         RETURNING id INTO v_id;
         v_recon := public.ledger_settlement_reconcile(p_provider, p_settlement_ref);
         RETURN jsonb_build_object('result', 'recorded', 'receipt_id', v_id, 'reconciliations_written', v_recon);
@@ -923,7 +909,7 @@ def downgrade() -> None:
             IF EXISTS (SELECT 1 FROM public.{BATCHES}) OR EXISTS (SELECT 1 FROM public.{RECEIPTS}) THEN
                 RAISE EXCEPTION 'downgrade of 9006 refused: settlement records exist (rollback of a deployed ledger is a restore)';
             END IF;
-            IF EXISTS (SELECT 1 FROM public.stepup_challenges WHERE action IN ('{ACTION}', '{RECEIPT_ACTION}')) THEN
+            IF EXISTS (SELECT 1 FROM public.stepup_challenges WHERE action = '{ACTION}') THEN
                 RAISE EXCEPTION 'downgrade of 9006 stopped: step-up challenges for settlement records exist';
             END IF;
         END $$

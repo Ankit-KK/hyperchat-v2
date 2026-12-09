@@ -11,10 +11,8 @@ no payout function reads these tables (a settlement, a receipt or a reconciliati
        draft (0082's rule). expected_sha256 is the re-apply guard: a file whose computed SHA-256 differs from the name the
        operator gives it (its custody name) is refused.
   GET  /api/v1/admin/ledger/settlements/batches        the stored batches and their SHA-256s (the custody comparison)
-  POST /api/v1/admin/ledger/settlements/receipts       a BANK RECEIPT, owner entry: a separate record from the provider's
-       settlement data. Step-up ledger.settlement.receipt on settlement-receipt:{provider}:{stage}. A correction
-       supersedes an earlier receipt (supersedes_id; amount 0 withdraws it).
-  GET  /api/v1/admin/ledger/settlements/receipts       every receipt, current or superseded
+  GET  /api/v1/admin/ledger/settlements/receipts       every bank receipt, current or superseded. There is NO write route:
+       the owner records a receipt with psql (ledger_settlement_receipt_record is owner-only, as 0080's decisions).
   GET  /api/v1/admin/ledger/settlements/reconciliations   the newest reconciliation per settlement and stage, or per
        receipt; open_only lists everything not matched, accounted or withdrawn. A STATUS for review: no payout effect.
 
@@ -22,7 +20,6 @@ The column mapping is PROVISIONAL (every file result says so) until frozen again
 """
 
 import re
-from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -30,7 +27,6 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
@@ -42,21 +38,17 @@ from app.stepup.grants import StepUpRequired, consume
 router = APIRouter(prefix="/api/v1/admin/ledger/settlements", tags=["ledger"])
 NO_STORE = {"Cache-Control": "no-store"}
 ACTION = "ledger.settlement.import"
-RECEIPT_ACTION = "ledger.settlement.receipt"
 _SHA = re.compile(r"^[0-9a-f]{64}\Z")
 
 # the definers' results that are refusals, as (status, message)
 _REFUSALS = {
-    "bad_request": (400, "Check the request: provider, stage, amounts, dates and references"),
+    "bad_request": (400, "Check the request"),
     "bad_row": (422, "A row in the file is not valid; nothing was recorded"),
     "duplicate_line": (422, "The file lists the same settlement line twice; nothing was recorded"),
     "utr_conflict": (422, "The file gives one settlement two different UTRs; nothing was recorded"),
     "conflict": (409, "A line disagrees with the same line already recorded; nothing was recorded"),
     "not_authorized": (403, "Only an active administrator can record settlement evidence"),
     "step_up_required": (403, "Approve this action with your passkey"),
-    "not_found": (404, "The receipt to supersede does not exist"),
-    "already_superseded": (409, "That receipt was already corrected"),
-    "duplicate_reference": (409, "A current receipt with this bank reference already exists"),
 }
 
 
@@ -142,54 +134,6 @@ async def settlement_batches(request: Request, current: CurrentUser = Depends(re
                           "FROM public.ledger_settlement_batches_list()")
         batches = await cur.fetchall()
     return JSONResponse(jsonable_encoder({"batches": batches}), headers=NO_STORE)
-
-
-class ReceiptIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    provider: Literal["razorpay", "stripe"]
-    stage: Literal["bank_credit", "partner_received", "hyperchat_control"]
-    settlement_ref: StrictStr | None = Field(None, pattern=r"^[A-Za-z0-9_]{1,80}$")
-    reference: StrictStr | None = Field(None, pattern=r"^[A-Za-z0-9_/.-]{1,64}$")
-    currency: StrictStr = Field(pattern=r"^[A-Z]{3}$")
-    amount_minor: StrictInt = Field(ge=0, le=9_999_999_999_999)
-    received_on: date
-    bank_last4: StrictStr | None = Field(None, pattern=r"^[0-9]{4}$")
-    note: StrictStr | None = Field(None, max_length=500)
-    supersedes_id: StrictInt | None = Field(None, ge=1)
-
-
-@router.post("/receipts", status_code=201)
-async def record_receipt(body: ReceiptIn, request: Request, current: CurrentUser = Depends(require_admin),
-                         stepup: StepUp = Depends(step_up(RECEIPT_ACTION))):
-    """A bank receipt, entered by an administrator from the bank statement. It is evidence beside the provider's own
-    record and has no payout effect. Every field is bound by the step-up grant (all strings, as the database builds
-    them), so nothing can change between the approval and the write."""
-    note = (body.note or "").strip(" ") or None  # as the definer's btrim
-    target = f"settlement-receipt:{body.provider}:{body.stage}"
-    params = {"provider": body.provider, "stage": body.stage, "settlement_ref": body.settlement_ref or "",
-              "reference": body.reference or "", "currency": body.currency, "amount_minor": str(body.amount_minor),
-              "received_on": body.received_on.isoformat(), "last4": body.bank_last4 or "", "note": note or "",
-              "supersedes": str(body.supersedes_id) if body.supersedes_id else ""}
-    grant = stepup.bind(target, params)
-    if grant is None:  # a grant is required even while enforcement is draft (as 0082)
-        raise StepUpRequired(RECEIPT_ACTION, target, params)
-    try:
-        async with request.app.state.db.connection() as conn, conn.transaction(), \
-                conn.cursor(row_factory=dict_row) as cur:
-            await consume(cur, grant)
-            await cur.execute("SELECT public.ledger_settlement_receipt_record(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) AS r",
-                              (body.provider, body.stage, body.settlement_ref, body.reference, body.currency,
-                               body.amount_minor, body.received_on, body.bank_last4, note, body.supersedes_id))
-            result = (await cur.fetchone())["r"]
-            if result.get("result") != "recorded":
-                raise _Refused
-    except _Refused:
-        raise _refuse(result) from None
-    security_event("ledger_settlement_receipt_recorded", level=20, user_id=current.user.id, provider=body.provider,
-                   stage=body.stage, receipt_id=result["receipt_id"], settlement_ref=body.settlement_ref,
-                   reference=body.reference, amount_minor=body.amount_minor, currency=body.currency,
-                   supersedes_id=body.supersedes_id, client_ip=client_ip(request))
-    return JSONResponse(result, status_code=201, headers=NO_STORE)
 
 
 @router.get("/receipts")

@@ -1603,12 +1603,11 @@ SETTLEMENT_TABLES = ("ledger_settlement_batches", "ledger_settlements", "ledger_
                      "ledger_settlement_lines", "ledger_settlement_line_states", "ledger_settlement_matches",
                      "ledger_settlement_receipts", "ledger_settlement_reconciliations")
 SETTLEMENT_DEFINERS = {"ledger_settlement_import", "ledger_settlement_preview", "ledger_settlement_batches_list",
-                       "ledger_settlement_receipt_record", "ledger_settlement_receipts_list",
-                       "ledger_settlement_reconciliations_list"}
+                       "ledger_settlement_receipts_list", "ledger_settlement_reconciliations_list"}
 SETTLEMENT_FNS = SETTLEMENT_DEFINERS | {"ledger_settlement_row_ok", "ledger_settlement_validate", "ledger_settlement_diff",
                                         "ledger_settlement_ready", "ledger_settlement_classify",
                                         "ledger_settlement_rematch", "ledger_settlement_reconcile",
-                                        "ledger_settlement_status"}
+                                        "ledger_settlement_status", "ledger_settlement_receipt_record"}
 
 
 def test_the_settlement_head_adds_its_functions_tables_and_triggers_and_repins_nothing():

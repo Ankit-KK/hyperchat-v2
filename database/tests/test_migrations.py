@@ -883,14 +883,13 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0083 (W7): readonly SELECT on the FX records, the ledger role's EXECUTE on the two Stripe posters;
                 # the migration's self-check pins them exactly
                 "ledger_fx_provisional", "ledger_post_stripe_donation(uuid)", "ledger_post_stripe_pending(integer)",
-                # 9006 (settlement records): readonly SELECT on the nine tables, app's EXECUTE on the six definers
-                # (everything else owner-only); the migration's self-check pins them exactly
+                # 9006 (settlement records): readonly SELECT on the nine tables, app's EXECUTE on the five definers
+                # (everything else, the receipt entry included, owner-only); the migration's self-check pins them exactly
                 "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states", "ledger_settlement_lines",
                 "ledger_settlement_line_states", "ledger_settlement_matches", "ledger_settlement_receipts",
                 "ledger_settlement_reconciliations", "ledger_settlement_policy",
                 "ledger_settlement_import(text,text,text,bigint,text,text,jsonb)",
                 "ledger_settlement_preview(uuid,text,text,jsonb)", "ledger_settlement_batches_list()",
-                "ledger_settlement_receipt_record(text,text,text,text,text,bigint,date,text,text,bigint)",
                 "ledger_settlement_receipts_list()", "ledger_settlement_reconciliations_list(text,boolean)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
@@ -6873,7 +6872,7 @@ def _settlement_state() -> tuple:
                 conn.execute("SELECT count(*) FROM pg_proc WHERE proname = ANY(%s)",
                              (list(SETTLEMENT_FUNCTIONS),)).fetchone()[0],
                 conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%ledger.settlement.import%' AND "
-                             "pg_get_constraintdef(oid) LIKE '%ledger.settlement.receipt%' FROM pg_constraint "
+                             "pg_get_constraintdef(oid) NOT LIKE '%ledger.settlement.receipt%' FROM pg_constraint "
                              "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0])
 
 
@@ -6889,8 +6888,7 @@ def test_settlement_records_round_trip_and_the_downgrade_refuses_while_a_batch_o
              "amount_unit, row_count, imported_by, grant_id) VALUES ('razorpay', 'migtest.csv', repeat('a', 64), 10, "
              "'razorpay-recon-1', 'minor', 1, gen_random_uuid(), gen_random_uuid())")
     receipt = ("INSERT INTO public.ledger_settlement_receipts (provider, stage, currency, amount_minor, received_on, "
-               "source, reference, entered_by, grant_id) VALUES ('razorpay', 'bank_credit', 'INR', 1, current_date, "
-               "'owner_entry', 'MIGTEST', gen_random_uuid(), gen_random_uuid())")
+               "source, reference) VALUES ('razorpay', 'bank_credit', 'INR', 1, current_date, 'owner_entry', 'MIGTEST')")
 
     def drop(table: str, column: str, value: str) -> None:
         with _owner() as conn, conn.transaction():

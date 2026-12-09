@@ -840,9 +840,7 @@
   },
   "public.ledger_settlement_receipt_record(text,text,text,text,text,bigint,date,text,text,bigint)": {
    "from": "0001",
-   "roles": [
-    "hyperchat_app"
-   ]
+   "roles": []
   },
   "public.ledger_settlement_receipts_list()": {
    "from": "0001",

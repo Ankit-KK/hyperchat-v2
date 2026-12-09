@@ -1,23 +1,21 @@
 """Ledger item 5 (migration 9006) over HTTP: the real API, cookies, CSRF and Origin, the real step-up verifier with a
 software passkey, and PostgreSQL. The report is the raw request body; the SHA-256 is computed by the server; a dry run
 writes nothing and needs no grant; an import needs a grant even in draft and an already-stored file spends none; a bank
-receipt is its own record with its own step-up action, bound to every field."""
+receipt has NO write route (the owner records it with psql); the admins read receipts and reconciliations."""
 
 import hashlib
 import uuid
-from datetime import date
-
 import pytest
 
 from tests.integration import DOMAIN, ORIGIN, new_browser, requires_db, signed_in
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_settlement_db import (  # noqa: F401 (_clean: the autouse fixture)
     ACTION,
-    RECEIPT_ACTION,
     _clean,
     _counts,
     _count,
     _inr_donation,
+    _receipt_call,
 )
 from tests.stepup.test_mfa_api import admin_browser, api, ceremony, consumed, enroll  # noqa: F401 (api: the fixture)
 
@@ -53,11 +51,9 @@ def test_only_a_signed_in_admin_reaches_the_import_and_the_lists(api):
     assert anonymous.post(_url(dry_run=True), headers=ORIGIN, content=b"x").status_code == 401
     for path in ("batches", "receipts", "reconciliations"):
         assert anonymous.get(f"{BASE}/{path}").status_code == 401
-    assert anonymous.post(f"{BASE}/receipts", headers=ORIGIN, json={}).status_code == 401
     user = new_browser(api)
     uh = signed_in(user, "stl-user" + DOMAIN, role="user")
     assert user.post(_url(dry_run=True), headers=uh, content=b"x").status_code == 403
-    assert user.post(f"{BASE}/receipts", headers=uh, json={}).status_code == 403
     for path in ("batches", "receipts", "reconciliations"):
         assert user.get(f"{BASE}/{path}").status_code == 403
     b, headers = admin_browser(api, "stl-list")
@@ -162,43 +158,18 @@ def test_the_custody_name_must_equal_the_computed_hash_and_a_conflicting_file_sp
     assert _counts() == (1, 1, 1, 1)
 
 
-def _receipt_body(**over) -> dict:
-    return {"provider": "razorpay", "stage": "bank_credit", "settlement_ref": "setl_TESTroute1",
-            "reference": "UTRROUTE1", "currency": "INR", "amount_minor": 10000, "received_on": date.today().isoformat(),
-            "bank_last4": "4321", "note": "from the bank statement", **over}
-
-
-def _receipt_params(body: dict) -> dict:
-    """The step-up params exactly as the route builds them (every value a string)."""
-    return {"provider": body["provider"], "stage": body["stage"], "settlement_ref": body.get("settlement_ref") or "",
-            "reference": body.get("reference") or "", "currency": body["currency"],
-            "amount_minor": str(body["amount_minor"]), "received_on": body["received_on"],
-            "last4": body.get("bank_last4") or "", "note": (body.get("note") or "").strip(" "),
-            "supersedes": str(body["supersedes_id"]) if body.get("supersedes_id") else ""}
-
-
-def test_a_bank_receipt_needs_its_own_grant_bound_to_every_field_and_reconciles_against_the_settlement(api):
+def test_a_bank_receipt_has_no_route_the_owner_records_it_and_the_admins_read_it_beside_the_reconciliation(api):
     pid, body = _donation_and_csv()
     sha = hashlib.sha256(body).hexdigest()
     b, headers = admin_browser(api, "stl-receipt")
     auth = enroll(api, b, headers, "stl-receipt" + DOMAIN)
     imp = ceremony(b, headers, auth, ACTION, f"settlement-file:{sha}", {"provider": "razorpay", "rows": "1", "sha256": sha})
     assert _post(b, headers, body, _url(), grant=imp["grant_id"]).status_code == 200
-    rec = _receipt_body(settlement_ref="setl_TESTroute1")
-    assert b.post(f"{BASE}/receipts", headers=headers, json=rec).status_code == 403  # no grant, draft: refused
-    r = b.post(f"{BASE}/receipts", headers=headers, json=rec)
-    assert r.json()["reason"] == "step_up_required"
-    target = "settlement-receipt:razorpay:bank_credit"
-    wrong = ceremony(b, headers, auth, RECEIPT_ACTION, target, {**_receipt_params(rec), "amount_minor": "10001"})["grant_id"]
-    r = b.post(f"{BASE}/receipts", headers={**headers, "x-step-up-grant": wrong}, json=rec)
-    assert (r.status_code, r.json()["reason"], r.json()["detail"]) == (403, "step_up_refused", "mismatch")
-    assert _count("ledger_settlement_receipts") == 0 and not consumed(wrong)
-    good = ceremony(b, headers, auth, RECEIPT_ACTION, target, _receipt_params(rec))["grant_id"]
-    r = b.post(f"{BASE}/receipts", headers={**headers, "x-step-up-grant": good}, json=rec)
-    assert r.status_code == 201 and r.json()["result"] == "recorded" and consumed(good), r.text
-    again = ceremony(b, headers, auth, RECEIPT_ACTION, target, _receipt_params(rec))["grant_id"]
-    r = b.post(f"{BASE}/receipts", headers={**headers, "x-step-up-grant": again}, json=rec)  # the same bank reference
-    assert r.status_code == 409 and r.json()["code"] == "duplicate_reference" and not consumed(again)
+    for method in ("post", "put", "patch", "delete"):  # no app route writes a receipt
+        assert getattr(b, method)(f"{BASE}/receipts", headers=headers).status_code in (404, 405), method
+    got = _receipt_call(settlement_ref="setl_TESTroute1", reference="UTRROUTE1", amount=10000, last4="4321",
+                        note="from the bank statement")  # the owner, through psql
+    assert got["result"] == "recorded"
     receipts = b.get(f"{BASE}/receipts").json()["receipts"]
     assert [(x["reference"], x["amount_minor"], x["current"], x["source"], x["bank_last4"]) for x in receipts] == [
         ("UTRROUTE1", 10000, True, "owner_entry", "4321")]
@@ -206,13 +177,3 @@ def test_a_bank_receipt_needs_its_own_grant_bound_to_every_field_and_reconciles_
     assert [(x["stage"], x["class"], x["provider_net_minor"], x["receipt_total_minor"], x["diff_minor"])
             for x in reconciled if x["receipt_id"] is None] == [("bank_credit", "matched", 10000, 10000, 0)]
     assert b.get(f"{BASE}/reconciliations?open_only=true").json() == {"reconciliations": []}
-
-
-@pytest.mark.parametrize("over", [{"stage": "elsewhere"}, {"currency": "inr"}, {"amount_minor": -1},
-                                  {"received_on": "not-a-date"}, {"bank_last4": "12"}, {"reference": "bad ref"},
-                                  {"unknown": 1}])
-def test_a_malformed_receipt_is_refused_by_request_validation_before_any_grant_is_read(api, over):
-    """(The provider/stage pairing and the other domain rules are the definer's, tested in the database module.)"""
-    b, headers = admin_browser(api, "stl-rbad")
-    r = b.post(f"{BASE}/receipts", headers={**headers, "x-step-up-grant": str(uuid.uuid4())}, json=_receipt_body(**over))
-    assert r.status_code == 422 and _count("ledger_settlement_receipts") == 0

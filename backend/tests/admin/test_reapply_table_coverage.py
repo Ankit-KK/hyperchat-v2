@@ -30,7 +30,6 @@ REMOVES = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "Agency invoice invalidations and threshold raises",
     # 9006: settlement evidence is added, not removed; a restore loses the imports after its point (re-import the files)
     ("POST", "/api/v1/admin/ledger/settlements/import"): "Settlement imports",
-    ("POST", "/api/v1/admin/ledger/settlements/receipts"): "Settlement receipts",
 }
 GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/creators"): "creates a creator",

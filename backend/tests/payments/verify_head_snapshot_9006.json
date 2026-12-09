@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "9006": "f5e4e1687b80a472dfb6abf2cc2113f55897a957a112f247a1a1f4bde30483a3"
+  "9006": "e7021c948941e7f0e1e5bc0ef85292d561f77906f91891ca9c20fc80267596e8"
  },
  "behaviours": {
-  "f5e4e1687b80a472dfb6abf2cc2113f55897a957a112f247a1a1f4bde30483a3": {
+  "e7021c948941e7f0e1e5bc0ef85292d561f77906f91891ca9c20fc80267596e8": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -2446,6 +2446,7 @@
      "exec:ledger_settlement_receipt_record": [
       "function|ledger_settlement_receipt_record|function_acl:ledger_settlement_receipt_record(p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint):PUBLIC:EXECUTE",
       "function|ledger_settlement_receipt_record|function_acl:ledger_settlement_receipt_record(p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_settlement_receipt_record|function_acl:ledger_settlement_receipt_record(p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint):hyperchat_app:EXECUTE",
       "function|ledger_settlement_receipt_record|function_acl:ledger_settlement_receipt_record(p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint):hyperchat_auth:EXECUTE",
       "function|ledger_settlement_receipt_record|function_acl:ledger_settlement_receipt_record(p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint):hyperchat_invoice_scan:EXECUTE",
       "function|ledger_settlement_receipt_record|function_acl:ledger_settlement_receipt_record(p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint):hyperchat_ledger:EXECUTE",
@@ -11749,6 +11750,7 @@
      "exec:ledger_settlement_receipt_record": [
       "function|ledger_settlement_receipt_record|function_acl:ledger_settlement_receipt_record(p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint):PUBLIC:EXECUTE",
       "function|ledger_settlement_receipt_record|function_acl:ledger_settlement_receipt_record(p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_settlement_receipt_record|function_acl:ledger_settlement_receipt_record(p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint):hyperchat_app:EXECUTE",
       "function|ledger_settlement_receipt_record|function_acl:ledger_settlement_receipt_record(p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint):hyperchat_auth:EXECUTE",
       "function|ledger_settlement_receipt_record|function_acl:ledger_settlement_receipt_record(p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint):hyperchat_invoice_scan:EXECUTE",
       "function|ledger_settlement_receipt_record|function_acl:ledger_settlement_receipt_record(p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint):hyperchat_ledger:EXECUTE",
@@ -18613,10 +18615,10 @@
   }
  },
  "heads": {
-  "9006": "0dd6c9ceb11f80d15ccbf1b2ad7aa1948c29ff6a89622791c7004f10e74cfc85"
+  "9006": "f7719ffe112c6309c902b2026d47a153369a6fb346179b60e22bc1c65eb4fab9"
  },
  "snapshots": {
-  "0dd6c9ceb11f80d15ccbf1b2ad7aa1948c29ff6a89622791c7004f10e74cfc85": {
+  "f7719ffe112c6309c902b2026d47a153369a6fb346179b60e22bc1c65eb4fab9": {
    "column_acl": [
     [
      "donations",
@@ -18872,7 +18874,6 @@
     "ledger_settlement_batches_list",
     "ledger_settlement_import",
     "ledger_settlement_preview",
-    "ledger_settlement_receipt_record",
     "ledger_settlement_receipts_list",
     "ledger_settlement_reconciliations_list",
     "payment_accounting_apply_evaluation",
@@ -18982,9 +18983,7 @@
      "hyperchat_app"
     ],
     "ledger_settlement_ready": [],
-    "ledger_settlement_receipt_record": [
-     "hyperchat_app"
-    ],
+    "ledger_settlement_receipt_record": [],
     "ledger_settlement_receipts_list": [
      "hyperchat_app"
     ],
@@ -20105,9 +20104,9 @@
     "ledger_settlement_import": "fbb8afadbc56aa3dfe112f941f055245",
     "ledger_settlement_preview": "6a72e130e2da352c6a42e3ce2a5e5e51",
     "ledger_settlement_ready": "79878e70dd9cca29c4af5e0c82fa0925",
-    "ledger_settlement_receipt_record": "e0f81319599ec279001fdf2c62b9c025",
+    "ledger_settlement_receipt_record": "1fb2d38e939e23a9b8b781b8a2554460",
     "ledger_settlement_receipts_list": "83ac4ccac1a73dcfc6bbf4d1c96ab3d3",
-    "ledger_settlement_reconcile": "cca5528ef4e27b2df2c88f608f6449ea",
+    "ledger_settlement_reconcile": "8a778a05d65b1155974a351f9c9a7db3",
     "ledger_settlement_reconciliations_list": "ed01b08c698d75e561be8e75941c1bee",
     "ledger_settlement_record": "90bc8ab452def5d3135b7df7c83a6948",
     "ledger_settlement_rematch": "2fef3599957d858397eb0c37cdc562bd",

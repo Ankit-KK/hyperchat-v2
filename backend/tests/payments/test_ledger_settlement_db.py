@@ -22,7 +22,6 @@ from tests.stepup.test_stepup_db import enrolled, grant, verifier  # noqa: F401 
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 ACTION = "ledger.settlement.import"
-RECEIPT_ACTION = "ledger.settlement.receipt"
 CORE = ("ledger_settlement_matches", "ledger_settlement_lines", "ledger_settlements", "ledger_settlement_batches")
 DELETE_ORDER = ("ledger_settlement_reconciliations", "ledger_settlement_receipts", "ledger_settlement_matches",
                 "ledger_settlement_line_states", "ledger_settlement_lines", "ledger_settlement_states",
@@ -31,10 +30,10 @@ TABLES = DELETE_ORDER + ("ledger_settlement_policy",)
 APP_FUNCTIONS = {"public.ledger_settlement_import(text, text, text, bigint, text, text, jsonb)",
                  "public.ledger_settlement_preview(uuid, text, text, jsonb)",
                  "public.ledger_settlement_batches_list()",
-                 "public.ledger_settlement_receipt_record(text, text, text, text, text, bigint, date, text, text, bigint)",
                  "public.ledger_settlement_receipts_list()",
                  "public.ledger_settlement_reconciliations_list(text, boolean)"}
-OWNER_FUNCTIONS = {"public.ledger_settlement_row_ok(jsonb)", "public.ledger_settlement_validate(text, jsonb)",
+OWNER_FUNCTIONS = {"public.ledger_settlement_receipt_record(text, text, text, text, text, bigint, date, text, text, bigint)",
+                   "public.ledger_settlement_row_ok(jsonb)", "public.ledger_settlement_validate(text, jsonb)",
                    "public.ledger_settlement_diff(text, jsonb)",
                    "public.ledger_settlement_ready(text, boolean, boolean, text)",
                    "public.ledger_settlement_classify(text, text, text, text, bigint, boolean)",
@@ -116,7 +115,7 @@ def _receipt_rows(ref: str) -> list[tuple]:
 @pytest.fixture
 def importer(verifier):  # noqa: F811
     """An enrolled admin; `importer(rows)` imports through the real step-up grant as the app does, and
-    `importer.receipt(...)` records a bank receipt the same way."""
+    `importer.receipt(...)` records a bank receipt as the owner does (psql)."""
     uid, sid, auth = enrolled(verifier, "stl-" + secrets.token_hex(4))
 
     def present(action, target, params, call, between=None, who=None):
@@ -138,18 +137,8 @@ def importer(verifier):  # noqa: F811
             (provider, name, sha, 1000, fmt, unit, Jsonb(rows))).fetchone()[0], between, who)
         return result, sha
 
-    def receipt(*, provider="razorpay", stage="bank_credit", settlement_ref="setl_TEST1", reference=None,
-                currency="INR", amount=1, received_on=None, last4=None, note=None, supersedes=None, between=None,
-                params_override=None, who=None):
-        received_on = received_on or date.today()
-        params = {"provider": provider, "stage": stage, "settlement_ref": settlement_ref or "",
-                  "reference": reference or "", "currency": currency, "amount_minor": str(amount),
-                  "received_on": received_on.isoformat(), "last4": last4 or "", "note": (note or "").strip(" "),
-                  "supersedes": str(supersedes) if supersedes else "", **(params_override or {})}
-        return present(RECEIPT_ACTION, f"settlement-receipt:{provider}:{stage}", params, lambda conn: conn.execute(
-            "SELECT public.ledger_settlement_receipt_record(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (provider, stage, settlement_ref, reference, currency, amount, received_on, last4, note,
-             supersedes)).fetchone()[0], between, who)
+    def receipt(**kw):  # the OWNER records a receipt (psql); no app route, no grant
+        return _receipt_call(**kw)
 
     go.uid, go.sid, go.auth, go.receipt = uid, sid, auth, receipt
     return go
@@ -497,16 +486,19 @@ def test_a_receipt_is_a_separate_record_reconciled_against_the_provider_net(impo
                             ).fetchone()[0] == 2
 
 
-def _receipt_refusal(**kw) -> str:
-    """The definer's answer for a request refused BEFORE the step-up check (validation, supersession, duplicates): no
-    grant is needed, so none is minted (the verifier rate-limits ceremonies per session)."""
-    a = {"provider": "razorpay", "stage": "bank_credit", "settlement_ref": "setl_TEST1", "reference": "UTRX1",
-         "currency": "INR", "amount": 100, "received_on": date.today(), "last4": None, "note": None,
+def _receipt_call(**kw) -> dict:
+    """The owner's psql call of ledger_settlement_receipt_record (owner-only; no hyperchat_app EXECUTE, no grant)."""
+    a = {"provider": "razorpay", "stage": "bank_credit", "settlement_ref": "setl_TEST1", "reference": None,
+         "currency": "INR", "amount": 1, "received_on": date.today(), "last4": None, "note": None,
          "supersedes": None, **kw}
-    with db() as conn:
+    with fixture_db() as conn, conn.transaction():
         return conn.execute("SELECT public.ledger_settlement_receipt_record(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                             (a["provider"], a["stage"], a["settlement_ref"], a["reference"], a["currency"],
-                             a["amount"], a["received_on"], a["last4"], a["note"], a["supersedes"])).fetchone()[0]["result"]
+                             a["amount"], a["received_on"], a["last4"], a["note"], a["supersedes"])).fetchone()[0]
+
+
+def _receipt_refusal(**kw) -> str:
+    return _receipt_call(**{"reference": "UTRX1", "amount": 100, **kw})["result"]
 
 
 def test_a_receipt_is_refused_when_it_is_malformed_duplicated_or_for_another_provider_stage(importer):
@@ -532,18 +524,25 @@ def test_a_receipt_is_refused_when_it_is_malformed_duplicated_or_for_another_pro
                             currency="USD", amount=7, supersedes=first["receipt_id"]) == "already_superseded"
 
 
-def test_a_receipt_needs_a_grant_even_in_draft_that_matches_every_field(importer):
-    with db() as conn:  # no grant, draft enforcement: refused, nothing written
-        assert conn.execute("SELECT public.ledger_settlement_receipt_record('razorpay', 'bank_credit', 'setl_TEST1', "
-                            "'UTRNOGRANT', 'INR', 5, current_date, NULL, NULL, NULL)").fetchone()[0] == {
-            "result": "step_up_required"}
-    with pytest.raises(psycopg.Error):  # a grant for another amount is not this receipt's grant
-        importer.receipt(settlement_ref="setl_TEST1", reference="UTRMISMATCH", amount=5,
-                         params_override={"amount_minor": "6"})
-    with pytest.raises(psycopg.Error):  # nor is one for another note
-        importer.receipt(settlement_ref="setl_TEST1", reference="UTRMISMATCH2", amount=5, note="real",
-                         params_override={"note": "other"})
+def test_a_receipt_is_owner_only_the_app_cannot_execute_it_and_no_hyperchat_control_receipt_for_stripe_exists():
+    sig = "public.ledger_settlement_receipt_record(text, text, text, text, text, bigint, date, text, text, bigint)"
+    with fixture_db() as conn:
+        assert conn.execute("SELECT has_function_privilege('hyperchat_app', %s, 'EXECUTE')", (sig,)).fetchone()[0] is False
+    with db() as conn, pytest.raises(REFUSED):  # the app role, which serves the admin routes, cannot record a receipt
+        conn.execute("SELECT public.ledger_settlement_receipt_record('razorpay', 'bank_credit', NULL, 'UTRAPP', 'INR', 5, "
+                     "current_date, NULL, NULL, NULL)")
+    # no approved arrangement: a Stripe hyperchat_control receipt is refused (the arrangements PR relaxes this)
+    assert _receipt_call(provider="stripe", stage="hyperchat_control", settlement_ref=None, reference="UTRCTRL",
+                         currency="USD", amount=5)["result"] == "arrangement_not_approved"
+    with fixture_db() as conn, pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
+        conn.execute("INSERT INTO public.ledger_settlement_receipts (provider, stage, currency, amount_minor, received_on, "
+                     "source) VALUES ('stripe', 'hyperchat_control', 'USD', 5, current_date, 'owner_entry')")
     assert _count("ledger_settlement_receipts") == 0
+
+
+def test_the_settlement_policy_is_owner_set_only_the_app_cannot_update_it():
+    with db() as conn, pytest.raises(REFUSED):
+        conn.execute("UPDATE public.ledger_settlement_policy SET receipt_grace_days = 99")
 
 
 def test_a_receipt_without_its_settlement_is_unexpected_until_the_settlement_is_imported(importer):
@@ -592,7 +591,7 @@ def test_settlement_lines_in_two_currencies_or_a_receipt_in_another_currency_are
     assert _recon("razorpay", other) == [("bank_credit", "unreconcilable", 10000, 10000, None)]
 
 
-def test_stripe_has_two_receipt_stages_and_each_is_reconciled_on_its_own(importer):
+def test_stripe_has_one_receipt_stage_until_an_arrangement_is_approved(importer):
     sid = _creator()
     rid = _rate("89.074")
     did = _stripe_paid(sid, "100", "USD", rate_id=rid, rate="89.074")
@@ -600,15 +599,10 @@ def test_stripe_has_two_receipt_stages_and_each_is_reconciled_on_its_own(importe
     payout = _ref("po_")
     importer([_line(_ref("txn_"), _pay_id(did), 10000, currency="USD", fee=320, settlement=payout, utr=None,
                     settled=None, status="available")], provider="stripe", fmt="stripe-itemised-1")  # net 9680 USD
-    assert _recon("stripe", payout) == [("hyperchat_control", "no_receipt", 9680, None, None),
-                                         ("partner_received", "no_receipt", 9680, None, None)]
+    assert _recon("stripe", payout) == [("partner_received", "no_receipt", 9680, None, None)]  # no hyperchat_control stage
     importer.receipt(provider="stripe", stage="partner_received", settlement_ref=payout, reference=_ref("WIRE"),
                      currency="USD", amount=9680)
-    assert _recon("stripe", payout) == [("hyperchat_control", "no_receipt", 9680, None, None),
-                                         ("partner_received", "matched", 9680, 9680, 0)]  # a payout.paid is not receipt
-    importer.receipt(provider="stripe", stage="hyperchat_control", settlement_ref=payout, reference=_ref("CTRL"),
-                     currency="USD", amount=9000)
-    assert [r[:2] for r in _recon("stripe", payout)] == [("hyperchat_control", "short"), ("partner_received", "matched")]
+    assert _recon("stripe", payout) == [("partner_received", "matched", 9680, 9680, 0)]  # a payout.paid is not receipt
 
 
 # ── shadow only, fail-closed ───────────────────────────────────────────────────────────────────────────────────────

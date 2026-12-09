@@ -1968,10 +1968,11 @@ HEAD_DELTAS = {
     "9006": _delta(
         "shared ledger item 5 PR 1, settlement records (placeholder 9006; coordinator-approved design r2 2026-12-09): "
         "SHADOW EVIDENCE ONLY. Eight append-only owner-owned tables (0067's ledger_entries_append_only, the owner too) and "
-        "the owner's policy row, hyperchat_readonly SELECT only (the verifier reads none of their rows); six "
-        "hyperchat_app definers (file import and its dry-run preview, the batch list, the bank-receipt entry, the receipt "
-        "and reconciliation lists; both writers are step-up anchored, a grant required even in draft) and eight owner-only "
-        "helpers. No ledger entry, payout rule, instruction or figure is written; no payout function reads these tables; "
+        "the owner's policy row, hyperchat_readonly SELECT only (the verifier reads none of their rows); five "
+        "hyperchat_app definers (file import and its dry-run preview, the batch list, the receipt and reconciliation "
+        "lists; the import is step-up anchored, a grant required even in draft) and nine owner-only functions (the bank-receipt "
+        "entry among them: the owner records a receipt with psql, 0080's convention, and a Stripe hyperchat_control receipt "
+        "is refused as arrangement_not_approved). No ledger entry, payout rule, instruction or figure is written; no payout function reads these tables; "
         "0072's refusing ledger_settlement_record seam and 0075 are untouched; no new role.",
         functions={"ledger_settlement_row_ok": _fn("e jsonb", "boolean", "plpgsql", _SPT, volatile="s"),
                    "ledger_settlement_validate": _fn("p_provider text, p_rows jsonb", "text", "plpgsql", _SPT, volatile="s"),
@@ -1993,12 +1994,12 @@ HEAD_DELTAS = {
               "ledger_settlement_ready": "79878e70dd9cca29c4af5e0c82fa0925",
               "ledger_settlement_classify": "0672f078bb6d97f1a9f12746a77f5c97",
               "ledger_settlement_rematch": "2fef3599957d858397eb0c37cdc562bd",
-              "ledger_settlement_reconcile": "cca5528ef4e27b2df2c88f608f6449ea",
+              "ledger_settlement_reconcile": "8a778a05d65b1155974a351f9c9a7db3",
               "ledger_settlement_status": "05ae9a5d9d3c589064d6284e423f38f7",
               "ledger_settlement_import": "fbb8afadbc56aa3dfe112f941f055245",
               "ledger_settlement_preview": "6a72e130e2da352c6a42e3ce2a5e5e51",
               "ledger_settlement_batches_list": "870f32b2acbd8a31a4a41d61b7a93bce",
-              "ledger_settlement_receipt_record": "e0f81319599ec279001fdf2c62b9c025",
+              "ledger_settlement_receipt_record": "1fb2d38e939e23a9b8b781b8a2554460",
               "ledger_settlement_receipts_list": "83ac4ccac1a73dcfc6bbf4d1c96ab3d3",
               "ledger_settlement_reconciliations_list": "ed01b08c698d75e561be8e75941c1bee"},  # md5(prosrc), PG15 = PG17
         triggers={("ledger_settlement_batches", "ledger_settlement_batches_append_only"):
@@ -2033,7 +2034,7 @@ HEAD_DELTAS = {
                   ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
                   ("ledger_settlement_reconciliations", "ledger_settlement_reconciliations_append_only_truncate"):
                   ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
-        definers=frozenset({"ledger_settlement_batches_list", "ledger_settlement_import", "ledger_settlement_preview", "ledger_settlement_receipt_record", "ledger_settlement_receipts_list", "ledger_settlement_reconciliations_list"}),
+        definers=frozenset({"ledger_settlement_batches_list", "ledger_settlement_import", "ledger_settlement_preview", "ledger_settlement_receipts_list", "ledger_settlement_reconciliations_list"}),
         fn_acls={"ledger_settlement_row_ok": frozenset(),
                  "ledger_settlement_validate": frozenset(),
                  "ledger_settlement_diff": frozenset(),
@@ -2045,7 +2046,7 @@ HEAD_DELTAS = {
                  "ledger_settlement_import": frozenset({"hyperchat_app"}),
                  "ledger_settlement_preview": frozenset({"hyperchat_app"}),
                  "ledger_settlement_batches_list": frozenset({"hyperchat_app"}),
-                 "ledger_settlement_receipt_record": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_receipt_record": frozenset(),
                  "ledger_settlement_receipts_list": frozenset({"hyperchat_app"}),
                  "ledger_settlement_reconciliations_list": frozenset({"hyperchat_app"})},
         relations={"ledger_settlement_batches": {"data": False}, "ledger_settlements": {"data": False}, "ledger_settlement_states": {"data": False}, "ledger_settlement_lines": {"data": False}, "ledger_settlement_line_states": {"data": False}, "ledger_settlement_matches": {"data": False}, "ledger_settlement_receipts": {"data": False}, "ledger_settlement_reconciliations": {"data": False}, "ledger_settlement_policy": {"data": False}},
