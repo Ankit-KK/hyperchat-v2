@@ -1,0 +1,83 @@
+"""Read-only admin views over the SHADOW ledger (migration 9008, placeholder number).
+
+GET only: no CSRF, no step-up, no write path. Every answer is `Cache-Control: no-store` and says mode "shadow": nothing
+here pays anyone. Each route runs one SECURITY DEFINER reader as hyperchat_app (the app role holds no table privilege on
+the ledger). The actor passed to the reader is ALWAYS the authenticated session's user id (SEC-09), never a client
+value; the reader re-checks that it is an active administrator and the paging limits (limit 1..200, offset 0..100000),
+so a route bug cannot widen them.
+"""
+
+import uuid
+from datetime import UTC, datetime
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query, Request, Response
+from psycopg.rows import dict_row
+
+from app.auth.dependencies import CurrentUser, require_admin
+from app.auth.service import AuthError
+
+LedgerKind = Literal["gross_recognized", "platform_allocation", "creator_entitlement", "tds_withheld",
+                     "agency_commission_accrued", "component_reversal", "fx_settlement_adjustment"]
+
+_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can read the ledger"),
+    "bad_request": (400, "Check the filters: the kind, the dates (from not after to) and the page size"),
+    "not_found": (404, "Creator not found"),
+}
+
+
+def _no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+router = APIRouter(prefix="/api/v1/admin/ledger", tags=["ledger"], dependencies=[Depends(_no_store)])
+
+
+def _creator(value: str) -> str:
+    try:
+        return str(uuid.UUID(value))
+    except (ValueError, AttributeError, TypeError):
+        raise AuthError(404, "Creator not found", "not_found") from None
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    return None if value is None else (value if value.tzinfo else value.replace(tzinfo=UTC))
+
+
+async def _read(request: Request, sql: str, args: tuple) -> dict:
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(sql, args)
+        row = await cur.fetchone()
+    if row["o_result"] != "ok":
+        status, message = _REFUSALS[row["o_result"]]
+        raise AuthError(status, message, row["o_result"])
+    return row["o_data"]
+
+
+@router.get("/creators/{streamer_id}/summary")
+async def creator_summary(streamer_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    """A creator's shadow balance (what a payout batch would use, as of now) and their ledger totals per kind and
+    component, in INR paise."""
+    return await _read(request, "SELECT o_result, o_data FROM public.ledger_admin_summary(%s, %s)",
+                       (current.user.id, _creator(streamer_id)))
+
+
+@router.get("/entries")
+async def entries(request: Request, streamer_id: str | None = None, kind: LedgerKind | None = None,
+                  date_from: datetime | None = None, date_to: datetime | None = None,
+                  limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
+                  current: CurrentUser = Depends(require_admin)) -> dict:
+    """Ledger entries, newest first, filtered by creator, kind and posting date (naive dates are UTC)."""
+    return await _read(
+        request, "SELECT o_result, o_data FROM public.ledger_admin_entries(%s, %s, %s, %s, %s, %s, %s)",
+        (current.user.id, _creator(streamer_id) if streamer_id else None, kind, _utc(date_from), _utc(date_to),
+         limit, offset))
+
+
+@router.get("/fx")
+async def fx_records(request: Request, streamer_id: str | None = None, limit: int = Query(50, ge=1, le=200),
+                     current: CurrentUser = Depends(require_admin)) -> dict:
+    """The provisional FX records (0083), unsettled ones first, with the unsettled count and INR total (L-FX-1)."""
+    return await _read(request, "SELECT o_result, o_data FROM public.ledger_admin_fx(%s, %s, %s)",
+                       (current.user.id, _creator(streamer_id) if streamer_id else None, limit))

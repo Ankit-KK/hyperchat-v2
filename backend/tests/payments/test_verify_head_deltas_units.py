@@ -1594,3 +1594,23 @@ def test_the_stripe_ledger_head_adds_its_posters_and_fx_table_and_repins_nothing
         assert {n: v for n, v in snap[k].items() if n not in STRIPE_LEDGER_FNS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(STRIPE_LEDGER_HEAD), STRIPE_LEDGER_HEAD) == []
+
+
+LEDGER_READS_HEAD = "9008"  # admin ledger reads (read only; placeholder number)
+FIXTURE_LEDGER_READS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{LEDGER_READS_HEAD}.json"))
+                                  .read_text(encoding="utf-8"))
+
+
+def test_the_admin_ledger_reads_head_moves_no_payment_expectation():
+    """Head 9008 (read-only definers over the shadow ledger, EXECUTE hyperchat_app): no table, grant, trigger or
+    payment object changes, so its expectations are the preceding head's exactly (head-agnostic)."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(LEDGER_READS_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(LEDGER_READS_HEAD))
+    assert list(FIXTURE_LEDGER_READS["heads"]) == [LEDGER_READS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_LEDGER_READS["heads"][LEDGER_READS_HEAD]
+    assert snap == FIXTURE_LEDGER_READS["snapshots"][FIXTURE_LEDGER_READS["heads"][LEDGER_READS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, LEDGER_READS_HEAD) == FIXTURE_LEDGER_READS["behaviours"][
+        FIXTURE_LEDGER_READS["behaviour_heads"][LEDGER_READS_HEAD]]
+    assert snap == before
+    assert found(at(LEDGER_READS_HEAD), LEDGER_READS_HEAD) == []

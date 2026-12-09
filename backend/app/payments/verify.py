@@ -1965,6 +1965,10 @@ HEAD_DELTAS = {
         table_acls={"ledger_fx_provisional": {"hyperchat_readonly": ("SELECT",)}},
         runtime_rights={"ledger_fx_provisional": frozenset()},
     ),
+    "9008": no_payment_delta("admin ledger reads (read only; placeholder number): three STABLE SECURITY DEFINER readers "
+                             "over the shadow ledger (summary, entries, FX records), each refusing a non-admin actor, "
+                             "EXECUTE hyperchat_app only; no table, grant, trigger or role changes, no write, and no "
+                             "existing ledger or payment object is replaced"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
