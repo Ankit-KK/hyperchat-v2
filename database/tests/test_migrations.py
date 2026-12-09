@@ -83,6 +83,9 @@ EXPECTED_TABLES = {
     "kyc_identity_match_cases",  # 0082
     "kyc_identity_match_resolutions",  # 0082
     "ledger_fx_provisional",  # 0083 (W7)
+    "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states",  # 9006 (settlement records)
+    "ledger_settlement_lines", "ledger_settlement_line_states", "ledger_settlement_matches",  # 9006
+    "ledger_settlement_receipts", "ledger_settlement_reconciliations", "ledger_settlement_policy",  # 9006
 }
 
 
@@ -879,7 +882,16 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "kyc_identity_match_cases_list()",
                 # 0083 (W7): readonly SELECT on the FX records, the ledger role's EXECUTE on the two Stripe posters;
                 # the migration's self-check pins them exactly
-                "ledger_fx_provisional", "ledger_post_stripe_donation(uuid)", "ledger_post_stripe_pending(integer)")
+                "ledger_fx_provisional", "ledger_post_stripe_donation(uuid)", "ledger_post_stripe_pending(integer)",
+                # 9006 (settlement records): readonly SELECT on the nine tables, app's EXECUTE on the six definers
+                # (everything else owner-only); the migration's self-check pins them exactly
+                "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states", "ledger_settlement_lines",
+                "ledger_settlement_line_states", "ledger_settlement_matches", "ledger_settlement_receipts",
+                "ledger_settlement_reconciliations", "ledger_settlement_policy",
+                "ledger_settlement_import(text,text,text,bigint,text,text,jsonb)",
+                "ledger_settlement_preview(uuid,text,text,jsonb)", "ledger_settlement_batches_list()",
+                "ledger_settlement_receipt_record(text,text,text,text,text,bigint,date,text,text,bigint)",
+                "ledger_settlement_receipts_list()", "ledger_settlement_reconciliations_list(text,boolean)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6842,4 +6854,67 @@ def test_stripe_ledger_round_trip_and_the_downgrade_refuses_while_a_stripe_entry
     finally:
         if _stripe_ledger_state()[0]:
             drop_entry()
+        command.upgrade(cfg, "head")
+
+
+# ── ledger item 5: settlement records (migration 9006, placeholder number) ──
+SETTLEMENT = "9006"
+SETTLEMENT_FUNCTIONS = ("ledger_settlement_row_ok", "ledger_settlement_validate", "ledger_settlement_diff",
+                        "ledger_settlement_ready", "ledger_settlement_classify", "ledger_settlement_rematch",
+                        "ledger_settlement_reconcile", "ledger_settlement_status", "ledger_settlement_import",
+                        "ledger_settlement_preview", "ledger_settlement_batches_list",
+                        "ledger_settlement_receipt_record", "ledger_settlement_receipts_list",
+                        "ledger_settlement_reconciliations_list")
+
+
+def _settlement_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.ledger_settlement_batches') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE proname = ANY(%s)",
+                             (list(SETTLEMENT_FUNCTIONS),)).fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%ledger.settlement.import%' AND "
+                             "pg_get_constraintdef(oid) LIKE '%ledger.settlement.receipt%' FROM pg_constraint "
+                             "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0])
+
+
+def test_settlement_records_round_trip_and_the_downgrade_refuses_while_a_batch_or_receipt_exists(monkeypatch):
+    """Head-agnostic: down to the revision before 9006 and back to 9006 explicitly. The step-up action CHECK follows the
+    objects, and rolling back a deployed record store is a restore, so the downgrade refuses while a batch or a receipt
+    exists (each on its own)."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    before = ScriptDirectory.from_config(cfg).get_revision(SETTLEMENT).down_revision
+    batch = ("INSERT INTO public.ledger_settlement_batches (provider, label, sha256, size_bytes, format_version, "
+             "amount_unit, row_count, imported_by, grant_id) VALUES ('razorpay', 'migtest.csv', repeat('a', 64), 10, "
+             "'razorpay-recon-1', 'minor', 1, gen_random_uuid(), gen_random_uuid())")
+    receipt = ("INSERT INTO public.ledger_settlement_receipts (provider, stage, currency, amount_minor, received_on, "
+               "source, reference, entered_by, grant_id) VALUES ('razorpay', 'bank_credit', 'INR', 1, current_date, "
+               "'owner_entry', 'MIGTEST', gen_random_uuid(), gen_random_uuid())")
+
+    def drop(table: str, column: str, value: str) -> None:
+        with _owner() as conn, conn.transaction():
+            conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+            conn.execute(f"DELETE FROM public.{table} WHERE {column} = %s", (value,))
+            conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
+
+    def clean() -> None:
+        if _settlement_state()[0]:
+            drop("ledger_settlement_receipts", "reference", "MIGTEST")
+            drop("ledger_settlement_batches", "label", "migtest.csv")
+    try:
+        command.downgrade(cfg, before)
+        assert _settlement_state() == (False, 0, False)
+        command.upgrade(cfg, SETTLEMENT)
+        assert _settlement_state() == (True, len(SETTLEMENT_FUNCTIONS), True)
+        for sql, table, column, value in ((batch, "ledger_settlement_batches", "label", "migtest.csv"),
+                                          (receipt, "ledger_settlement_receipts", "reference", "MIGTEST")):
+            with _owner() as conn:
+                conn.execute(sql)
+            with pytest.raises(Exception, match="downgrade of 9006 refused"):
+                command.downgrade(cfg, before)
+            assert _settlement_state() == (True, len(SETTLEMENT_FUNCTIONS), True)
+            drop(table, column, value)
+    finally:
+        clean()
         command.upgrade(cfg, "head")

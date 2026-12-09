@@ -3472,6 +3472,113 @@
         "title": "QueuePage",
         "type": "object"
       },
+      "ReceiptIn": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_minor": {
+            "maximum": 9999999999999.0,
+            "minimum": 0.0,
+            "title": "Amount Minor",
+            "type": "integer"
+          },
+          "bank_last4": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{4}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Last4"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "provider": {
+            "enum": [
+              "razorpay",
+              "stripe"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "received_on": {
+            "format": "date",
+            "title": "Received On",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_/.-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "settlement_ref": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_]{1,80}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settlement Ref"
+          },
+          "stage": {
+            "enum": [
+              "bank_credit",
+              "partner_received",
+              "hyperchat_control"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "supersedes_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Id"
+          }
+        },
+        "required": [
+          "provider",
+          "stage",
+          "currency",
+          "amount_minor",
+          "received_on"
+        ],
+        "title": "ReceiptIn",
+        "type": "object"
+      },
       "RefundConfirmation": {
         "additionalProperties": false,
         "properties": {
@@ -7628,6 +7735,239 @@
         "summary": "Resolve Identity Match",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/batches": {
+      "get": {
+        "description": "The stored batches (newest first, at most 1000): the owner compares their SHA-256s with the custody store.",
+        "operationId": "settlement_batches_api_v1_admin_ledger_settlements_batches_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Settlement Batches",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/import": {
+      "post": {
+        "operationId": "import_settlement_api_v1_admin_ledger_settlements_import_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "razorpay",
+                "stripe"
+              ],
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "amount_unit",
+            "required": true,
+            "schema": {
+              "enum": [
+                "minor",
+                "major"
+              ],
+              "title": "Amount Unit",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Sha256"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Dry Run",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Settlement",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/receipts": {
+      "get": {
+        "operationId": "settlement_receipts_api_v1_admin_ledger_settlements_receipts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Settlement Receipts",
+        "tags": [
+          "ledger"
+        ]
+      },
+      "post": {
+        "description": "A bank receipt, entered by an administrator from the bank statement. It is evidence beside the provider's own\nrecord and has no payout effect. Every field is bound by the step-up grant (all strings, as the database builds\nthem), so nothing can change between the approval and the write.",
+        "operationId": "record_receipt_api_v1_admin_ledger_settlements_receipts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiptIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Receipt",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/reconciliations": {
+      "get": {
+        "description": "Provider-reported net against the receipts. basis `line_sum` is only as complete as what was imported.",
+        "operationId": "settlement_reconciliations_api_v1_admin_ledger_settlements_reconciliations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "razorpay",
+                    "stripe"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Provider"
+            }
+          },
+          {
+            "in": "query",
+            "name": "open_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Open Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Settlement Reconciliations",
+        "tags": [
+          "ledger"
         ]
       }
     },

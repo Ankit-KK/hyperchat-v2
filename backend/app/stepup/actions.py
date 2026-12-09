@@ -57,6 +57,8 @@ ROUTES = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/suspend"): "agency.suspend",  # 0080
     ("POST", "/api/v1/admin/agencies/{agency_id}/reinstate"): "agency.reinstate",  # 0080
     ("POST", "/api/v1/admin/kyc/identity-matches/{case_id}/resolve"): "kyc.identity_match.resolve",  # 0082
+    ("POST", "/api/v1/admin/ledger/settlements/import"): "ledger.settlement.import",  # 9006
+    ("POST", "/api/v1/admin/ledger/settlements/receipts"): "ledger.settlement.receipt",  # 9006
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "agency.invoice_threshold.set",  # 0074
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "agency.invoice.decide",  # 0074
 }
