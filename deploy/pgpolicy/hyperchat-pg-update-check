@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Daily PostgreSQL maintenance check for the Oracle DEV host (PG-MAINTENANCE-POLICY-20261209, owner decisions D1-D5).
+# READ-ONLY: it reads apt policy, dpkg versions and needrestart's LIST mode, and keeps first-seen dates in its own state
+# directory. It never installs, upgrades, restarts or reloads anything and makes no network call.
+#
+# What it watches (the held PostgreSQL packages are only ever changed in a planned maintenance window):
+#   security set    postgresql-17, postgresql-client-17 (a 17.x minor release), libpq5 (an 18.x minor release; the pin file
+#                   hyperchat-pg-pin keeps libpq5 on 18.*): installed version differs from the apt candidate. Limit 7 days,
+#                   2 days when the operator created the "critical" flag file.
+#   restart set     needrestart (list mode) names postgresql@* or hyperchat-* as running outdated libraries. Limit 7 days.
+#   packaging set   postgresql-common, postgresql-client-common (pinned to 257*), postgresql-15, postgresql-client-15:
+#                   installed differs from candidate. Limit 30 days.
+#   new majors      a candidate that only exists when the pin is ignored (libpq5 19.x, postgresql-common from PGDG): one
+#                   LOG line, never an alert, never installed without its own owner decision.
+# Exit status (non-zero = the unit fails = OnFailure alert to Discord through the existing off-site alert unit):
+#   0  nothing pending, or pending and already alerted and not yet near its limit
+#   2  the check itself could not run (a tool is missing or failed)
+#   3  first detection of an item (day 0)
+#   4  reminder: from limit-2 days (critical: from day 0) up to the limit, on every run
+#   5  overdue: older than the limit
+# Output: versions, ages and unit names only. State: $STATE_DIRECTORY/first-seen ("<key> <epoch>") and the optional
+# $STATE_DIRECTORY/critical flag (created and removed by the operator).
+set -u
+export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+STATE="${STATE_DIRECTORY:-/var/lib/hyperchat-pgcheck}"
+NOW="${HYPERCHAT_PGCHECK_NOW:-$(date -u +%s)}"   # tests only: a fixed clock
+SEC_PKGS=(postgresql-17 postgresql-client-17 libpq5)
+PKG_PKGS=(postgresql-common postgresql-client-common postgresql-15 postgresql-client-15)
+MAJOR_PKGS=(libpq5 postgresql-common postgresql-client-common)
+LIMIT_SEC=7 LIMIT_CRIT=2 LIMIT_PKG=30
+
+say() { echo "pgcheck: $*"; }
+fatal() { say "CANNOT CHECK: $*"; exit 2; }
+for t in apt-cache dpkg-query needrestart; do command -v "$t" >/dev/null || fatal "$t not found"; done
+[[ "$NOW" =~ ^[0-9]+$ ]] || fatal "bad clock"
+mkdir -p "$STATE" && chmod 700 "$STATE" || fatal "state directory $STATE"
+SEEN="$STATE/first-seen"; touch "$SEEN" || fatal "cannot write $SEEN"
+CRITICAL=0; [ -e "$STATE/critical" ] && CRITICAL=1
+
+installed() { dpkg-query -W -f '${Version}' "$1" 2>/dev/null; }
+policy_field() {  # policy_field <field> <package...>: "<package> <value>" per package, from apt-cache policy
+  apt-cache "${APT_ARGS[@]}" policy "${@:2}" 2>/dev/null | awk -v f="$1:" '
+    /^[^ ].*:$/ { p = $0; sub(/:.*$/, "", p) }
+    $1 == f { print p, $2 }'
+}
+APT_ARGS=()
+declare -A CAND UNPINNED
+while read -r p v; do CAND[$p]=$v; done < <(policy_field Candidate "${SEC_PKGS[@]}" "${PKG_PKGS[@]}")
+# the same candidates with the pin files ignored: what a new major or a PGDG packaging origin would offer
+APT_ARGS=(-o Dir::Etc::preferences=/dev/null -o Dir::Etc::preferencesparts=/nonexistent)
+while read -r p v; do UNPINNED[$p]=$v; done < <(policy_field Candidate "${MAJOR_PKGS[@]}")
+APT_ARGS=()
+
+NR="$(needrestart -b -r l 2>/dev/null)" || fatal "needrestart -b -r l failed"
+grep -q '^NEEDRESTART-VER:' <<<"$NR" || fatal "needrestart gave no version line"
+
+declare -A KEEP   # keys still pending now; the others are dropped from first-seen
+worst=0
+note() { local c=$1; (( c > worst )) && worst=$c; }
+track() {  # track <key> <limit-days> <what>: age from the first-seen file; the exit code of this item
+  local key=$1 limit=$2 what=$3 first age code=0 remind
+  KEEP[$key]=1
+  first="$(awk -v k="$key" '$1 == k { print $2; exit }' "$SEEN")"
+  if [ -z "$first" ]; then
+    echo "$key $NOW" >> "$SEEN"; age=0; code=3
+  else
+    age=$(( (NOW - first) / 86400 ))
+    remind=$(( limit - 2 )); (( CRITICAL == 1 && limit == LIMIT_CRIT )) && remind=0
+    if   (( age > limit ));    then code=5
+    elif (( age >= remind ));  then code=4
+    fi
+  fi
+  say "$what age=${age}d limit=${limit}d code=$code"
+  note "$code"
+}
+
+for p in "${SEC_PKGS[@]}"; do
+  i="$(installed "$p")"; c="${CAND[$p]:-}"
+  [ -n "$i" ] || { say "$p not installed (ignored)"; continue; }
+  [ -n "$c" ] && [ "$c" != "(none)" ] || fatal "no apt candidate for $p"
+  [ "$i" = "$c" ] || track "sec:$p=$c" $(( CRITICAL == 1 ? LIMIT_CRIT : LIMIT_SEC )) "update pending: $p installed $i candidate $c"
+done
+for p in "${PKG_PKGS[@]}"; do
+  i="$(installed "$p")"; c="${CAND[$p]:-}"
+  [ -n "$i" ] || { say "$p not installed (ignored)"; continue; }
+  [ -n "$c" ] && [ "$c" != "(none)" ] || fatal "no apt candidate for $p"
+  [ "$i" = "$c" ] || track "pkg:$p=$c" "$LIMIT_PKG" "packaging update pending: $p installed $i candidate $c"
+done
+while read -r unit; do
+  [ -n "$unit" ] && track "restart:$unit" $(( CRITICAL == 1 ? LIMIT_CRIT : LIMIT_SEC )) "restart pending (outdated libraries): $unit"
+done < <(sed -n 's/^NEEDRESTART-SVC: //p' <<<"$NR" | grep -E '^(postgresql@|hyperchat-)' | sort -u)
+
+# new majors / packaging origin: a log line only, no state, no alert, never installed without an owner decision
+for p in "${MAJOR_PKGS[@]}"; do
+  u="${UNPINNED[$p]:-}"; c="${CAND[$p]:-$(installed "$p")}"
+  [ -n "$u" ] && [ "$u" != "(none)" ] && [ "$u" != "$c" ] && say "new major or packaging origin available, NOT installed: $p $u (pinned candidate $c)"
+done
+
+# forget items that are no longer pending (applied in a window); keep the others' dates
+tmp="$SEEN.new"; : > "$tmp"
+while read -r k t; do [ -n "${KEEP[$k]:-}" ] && echo "$k $t" >> "$tmp"; done < "$SEEN"
+mv "$tmp" "$SEEN"
+(( CRITICAL == 1 )) && say "critical flag present: 2-day limit for the security and restart sets"
+say "result: exit $worst ($(wc -l < "$SEEN") pending item(s) tracked)"
+exit "$worst"
