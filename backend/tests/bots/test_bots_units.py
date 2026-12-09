@@ -80,7 +80,7 @@ def test_message_excerpt():
 
 def test_discord_payload_escapes_and_limits_mentions():
     mods = ["333333333333333333", "444444444444444444"]
-    p = fmt.discord_payload(donation(), {"approve": "m:" + "a" * 16}, [("📊 Dashboard", f"{FRONT}/dashboard/ankit")], mods)
+    p = fmt.discord_payload(donation(), {"approve": "m:" + "a" * 16}, [("📊 Dashboard", f"{FRONT}/?streamer=ankit")], mods)
     assert p["allowed_mentions"] == {"parse": [], "users": mods}  # donor text can never ping anyone
     assert p["content"].startswith("<@333333333333333333> <@444444444444444444>")
     raw = json.dumps(p)
@@ -91,7 +91,7 @@ def test_discord_payload_escapes_and_limits_mentions():
 
 
 VOICE_URL = f"{BASE}/voice-messages/ankit_1800000000000_{'a' * 32}.webm"
-DASHBOARD = [("📊 Dashboard", f"{FRONT}/dashboard/ankit")]
+DASHBOARD = [("📊 Dashboard", f"{FRONT}/?streamer=ankit")]
 
 
 def media_store(**attrs):
