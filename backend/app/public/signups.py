@@ -122,6 +122,8 @@ class SignupRepository:
             if named:  # the link accepts the invitation, so its email names the agency (else a plain email)
                 await cur.execute("SELECT public.agency_signup_context_agency(%s)", (signup_id,))
                 agency = (await cur.fetchone())[0]
+                if agency is None:  # never a named link with a plain email: roll back, no link and no email
+                    raise RuntimeError("confirmation link names an agency invitation without an agency name")
             return row[0], agency
 
     async def confirm(self, token_hash: str) -> tuple[str, str | None, str | None, str | None]:

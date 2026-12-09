@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import axe from "axe-core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+type Result = { ok: true; status: number; data: unknown } | { ok: false; error: unknown };
+const ok = (data: unknown): Result => ({ ok: true, status: 200, data });
+const signedOut: Result = {
+  ok: false,
+  error: { kind: "unauthorized", status: 401, error: "Not signed in", code: null },
+};
+const calls: string[] = [];
+let answers: Record<string, () => Result>;
+vi.mock("../lib/api", () => ({
+  adminApi: {
+    session: async () => (calls.push("session"), answers.session!()),
+    login: async () => (calls.push("login"), answers.login!()),
+    get: async (path: string) => (calls.push(`GET ${path}`), answers[`GET ${path}`]!()),
+    post: async (path: string) => (calls.push(`POST ${path}`), answers[`POST ${path}`]!()),
+  },
+}));
+const verifySession = vi.fn(async () => ({ ok: true, data: { aal: 2 } }));
+vi.mock("../lib/stepup", () => ({ verifySession, registerPasskey: vi.fn() }));
+// The screens have their own tests (screens.test.tsx); here only whether the shell lets them show.
+vi.mock("./applications", () => ({ Applications: () => <p>applications screen</p> }));
+vi.mock("./invites", () => ({ Invites: () => <p>invitations screen</p> }));
+const { AdminShell } = await import("./admin-shell");
+
+const admin = {
+  csrf_token: "t",
+  user: { id: "u1", email: "admin@example.invalid", role: "admin", streamer_id: null, username: null },
+};
+const status = (over: object = {}) =>
+  ok({
+    enforcement: "active",
+    aal: 2,
+    mfa_required: false,
+    verifier: "ok",
+    credentials: [{ fingerprint: "SHA256:ab", status: "active" }],
+    ...over,
+  });
+
+beforeEach(() => {
+  calls.length = 0;
+  verifySession.mockClear();
+  answers = {
+    session: () => ok(admin),
+    login: () => ok(admin),
+    "GET /api/v1/auth/mfa/status": () => status(),
+    "POST /api/v1/auth/logout": () => ok({ success: true }),
+  };
+});
+afterEach(cleanup);
+
+const home = () => screen.queryByRole("heading", { name: "Administration" });
+
+describe("admin shell", () => {
+  it("opens for a signed-in administrator whose session has the assurance the API asks for", async () => {
+    render(<AdminShell />);
+    expect(await screen.findByRole("heading", { name: "Administration" })).toBeTruthy();
+    expect(screen.getByText("Signed in as admin@example.invalid.")).toBeTruthy();
+    const { violations } = await axe.run(document.body);
+    expect(violations).toEqual([]);
+  });
+
+  it("signs in from the form, then reads the session again", async () => {
+    let signedIn = false;
+    answers.session = () => (signedIn ? ok(admin) : signedOut);
+    answers.login = () => ((signedIn = true), ok(admin));
+    render(<AdminShell />);
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(home()).toBeNull();
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "admin@example.invalid" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "pw" } });
+    await act(async () => {
+      fireEvent.submit(screen.getByRole("button", { name: "Sign in" }).closest("form")!);
+    });
+    expect(await screen.findByRole("heading", { name: "Administration" })).toBeTruthy();
+    expect(calls).toEqual(["session", "login", "session", "GET /api/v1/auth/mfa/status"]);
+  });
+
+  it("stays closed without the assurance the API asks for, and offers the passkey", async () => {
+    answers["GET /api/v1/auth/mfa/status"] = () => status({ aal: 1, mfa_required: true });
+    render(<AdminShell />);
+    await screen.findByText(/Verify with your passkey to open/);
+    expect(home()).toBeNull();
+    answers["GET /api/v1/auth/mfa/status"] = () => status();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Verify with your passkey" }));
+    });
+    expect(verifySession).toHaveBeenCalledWith(expect.anything(), "u1", undefined);
+    expect(await screen.findByRole("heading", { name: "Administration" })).toBeTruthy();
+  });
+
+  it("stays closed when the passkey status cannot be read", async () => {
+    answers["GET /api/v1/auth/mfa/status"] = () => ({
+      ok: false,
+      error: { kind: "http", status: 503, error: "Passkey verification is not configured", code: null },
+    });
+    render(<AdminShell />);
+    await screen.findByText(/administration stays closed/);
+    expect(home()).toBeNull();
+  });
+
+  it("shows nothing of the administration to an account that is not an administrator", async () => {
+    answers.session = () => ok({ ...admin, user: { ...admin.user, role: "streamer" } });
+    render(<AdminShell />);
+    await screen.findByText(/is not an administrator account/);
+    expect(home()).toBeNull();
+    expect(calls).not.toContain("GET /api/v1/auth/mfa/status");
+  });
+
+  it("signs out and shows the sign-in form", async () => {
+    render(<AdminShell />);
+    await screen.findByRole("heading", { name: "Administration" });
+    answers.session = () => signedOut;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    });
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(home()).toBeNull();
+    expect(calls).toContain("POST /api/v1/auth/logout");
+  });
+});

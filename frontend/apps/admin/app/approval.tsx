@@ -1,0 +1,283 @@
+"use client";
+
+import type { ApiResult, StepUpAction } from "@hyperchat/api-client";
+import { Button } from "@hyperchat/ui";
+import { useCallback, useRef, useState } from "react";
+import { major, type Ctx } from "../lib/admin";
+import { adminApi } from "../lib/api";
+import { withStepUp, type Expected } from "../lib/stepup";
+
+/**
+ * What an approval does, in plain words, from the exact values the passkey will sign (never from the form). `who`
+ * names the creator or account the caller is acting on, for the words only (the values stay the API's).
+ */
+export function describe({ action, params }: StepUpAction, who = "this creator"): string {
+  const p = params as Record<string, unknown>;
+  const s = (key: string) => String(p[key] ?? "");
+  switch (action) {
+    case "creator.create":
+      return `Create the creator "${s("name")}" at /${s("slug")}, paid into the "${s("razorpay_account")}" payment account. It starts pending: not live and with no owner until someone activates it.`;
+    case "creator.activate":
+      return `Activate ${who}: its public page goes live at once and it can take donations.`;
+    case "creator.reactivate":
+      return `Reactivate ${who}: its public page comes back and it can take donations again.`;
+    case "creator.suspend":
+      return `Suspend ${who}: its public page disappears, as if it did not exist, and it refuses new donations. Its owner keeps the dashboard, the OBS links and the history. Reason: ${s("reason")}`;
+    case "creator.owner.assign":
+      return `Make the account ${s("user_id")} the owner of ${who}. If ${who} is live and that account has no approved identity verification, ${who} stops taking new donations until it has one.`;
+    case "creator.owner.transfer":
+      return `Move ${who} from the account ${s("expected_owner_id")} to the account ${s("user_id")}. The current owner is signed out everywhere and loses this creator's dashboard. Its OBS links keep working: make new ones if the wrong person had them.`;
+    case "admin.user.change": {
+      const role: Record<string, string> = {
+        streamer: "creator account",
+        user: "plain account",
+        admin: "administrator",
+      };
+      return (
+        `Set ${who} to: ${role[s("role")] ?? s("role")}, ${p.is_active === false ? "DEACTIVATED" : "active"}, ` +
+        `${p.streamer_id ? `linked to the creator ${s("streamer_id")}` : "not linked to any creator"}. ` +
+        "They are signed out everywhere." +
+        (p.is_active === false
+          ? " A deactivated account cannot sign in, and its open password-reset links stop working."
+          : "")
+      );
+    }
+    case "admin.user.email":
+      return `Change the email of ${who} to ${s("email")}. They are signed out everywhere, their open reset and verification links stop working, their Google sign-in links are removed, and the new email is unverified. No email is sent.`;
+    case "user.sessions.revoke":
+      return `Sign ${who} out everywhere: every open session of this account ends. Nothing else changes.`;
+    case "kyc.restriction.add":
+      return `Restrict ${who} (${s("reason")}): it stops taking new donations and cannot be activated until HyperChat's operator lifts the restriction (only the operator can). Any grace it has ends now. Its public page stays.`;
+    case "kyc.grace.revoke":
+      return `End all of ${who}'s KYC grace. While enforcement is active, a creator that relied on it stops taking new donations until its owner's identity is verified, and grace is never granted again for this owner. Reason: ${s("reason")}`;
+    case "kyc.refresh":
+      return `Ask the verification provider again for ${who}'s newest result. It never approves anyone; it can record a decline or an expiry, which stops new donations to their creators and can hold their payouts.`;
+    case "kyc.payout_hold.clear":
+      return `Release the payout hold of ${who}: payouts held because they verified without a PAN card are no longer held, and the hold is not opened again for the same verification. Donations and the public page are not affected.`;
+    case "payments.capture.resolve": {
+      const how: Record<string, string> = {
+        refunded: `Record that the payment ${who} was refunded by hand in the Razorpay dashboard (refund ${s("refund_id")}).`,
+        not_charged: `Record that the payment ${who} was never charged, with no refund id.`,
+        duplicate: `Record the payment ${who} as a duplicate, with no refund id.`,
+      };
+      return `${how[s("reason")] ?? `Record the payment ${who} as ${s("reason")}.`} It then leaves this list. This only records it: it never refunds anything and moves no money. Make any refund in the Razorpay dashboard first.`;
+    }
+    // Partners and agencies (0062-0074): no action here pays an agency or moves money.
+    case "partner_key.create":
+      return `Create a new API key for the partner "${s("partner_slug")}". The key is shown once, here, and only its hash is kept. The partner's existing keys keep working until you revoke them.`;
+    case "partner_key.revoke":
+      return `Revoke the API key ${who} for good: requests with it are refused from now on. The partner's other keys keep working.`;
+    case "agency.application.approve":
+      return `Approve the agency application of "${s("organization_name")}" (contact ${s("email")}): an active agency is created. It gets no account, no commission rate and no right to invoice yet, and no email is sent.`;
+    case "agency.application.reject":
+      return `Reject the agency application of ${who}, with the reason given. No email is sent, and they may apply again.`;
+    case "agency.owner.invite":
+      return `Email an owner invitation for ${who} to ${s("email")}. Any earlier open owner invitation stops working. The owner account is created only if they accept within 7 days.`;
+    case "agency.close":
+      return `Close ${who} for good (cause: ${s("cause")}). It can never reopen; every partnership it has with a creator ends; its open invitations are withdrawn; everyone signed in to its portal is signed out and cannot sign in again. No money moves: invoices already submitted stay reviewable and nothing it has earned is cancelled.`;
+    case "agency.affiliation.clear":
+      return `Clear the partnership ${who}: it moves on to the creator's identity check. Nothing becomes active yet, no commission is earned and no money moves.`;
+    case "agency.affiliation.refuse":
+      return `Refuse the partnership ${who}: the agency sees the invitation as closed, with no reason given. No email is sent and no money moves.`;
+    case "agency.affiliation.terminate":
+      return `End the partnership ${who} for good (cause: ${s("cause")}): from now on it earns no commission and no new rate can be set. Its history stays and nothing earned before is cancelled. No money moves.`;
+    case "agency.commission.set": {
+      const from = Number(p.effective_from);
+      const date =
+        Number.isFinite(from) && from > 0
+          ? new Date(from * 1000).toLocaleString("en-IN")
+          : s("effective_from");
+      return `Set the commission rate of the partnership ${who} to ${Number(p.rate_bp) / 100}% (${s("rate_bp")} basis points) from ${date}. Earlier rates, earlier earnings and invoices are not changed, and nothing is paid. Commission recorded from that date is held, as all agency earnings are today.`;
+    }
+    case "agency.invoice_threshold.set":
+      return `Set the balance ${who} must reach before it can submit an invoice in ${s("currency")} to ${major(Number(p.minimum_minor), s("currency"))} (${s("minimum_minor")} in minor units). It only controls when the agency may submit an invoice; it moves no money and pays nothing.`;
+    case "agency.invoice.decide": {
+      const what: Record<string, string> = {
+        review: `Start reviewing the invoice ${who}.`,
+        approve: `Mark the invoice ${who} as an approved claim. This is not a payment: nothing is paid to the agency, by this or by anything else here.`,
+        reject: `Reject the invoice ${who}: the amount it reserved goes back to the agency's available balance.`,
+        invalidate: `Withdraw the approval of the invoice ${who}: the amount it reserved goes back to the agency's available balance.`,
+      };
+      return `${what[s("action")] ?? `"${s("action")}" the invoice ${who}.`} No money moves.`;
+    }
+    case "creator.soundboard":
+      return p.enabled === true
+        ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`
+        : `Turn off the Custom Soundboard for ${who}.`;
+    case "application.approve":
+      return `Approve this application and create the creator "${s("name")}" at /${s("slug")} (not live until it is activated), paid into the "${s("razorpay_account")}" payment account, for the applicant ${s("email")}.`;
+    case "application.reopen":
+      return "Reopen this rejected application, so it can be reviewed again.";
+    case "application.invite":
+      return "Send the applicant their account invitation; any earlier open invitation link stops working.";
+    case "admin.invite":
+      return p.role === "admin"
+        ? `Invite ${s("email")} as an ADMINISTRATOR, with full administration access.`
+        : `Invite ${s("email")} as a ${s("role")}, linked to the creator ${s("streamer_id")}.`;
+    default:
+      return `Approve "${action}".`;
+  }
+}
+
+/**
+ * The approval step: `approve(action, mode)` shows what will happen and to whom, next to the exact values, and resolves
+ * when the administrator approves or cancels. "passkey": the passkey prompt follows. "draft": a passkey-bound change
+ * while enforcement is not active, so this confirmation alone sends it (and the text says so). "confirm": a change that
+ * never takes a passkey but is always asked first.
+ */
+type Mode = "passkey" | "draft" | "confirm";
+
+export function useApproval() {
+  const [asked, setAsked] = useState<{ action: StepUpAction; mode: Mode; who?: string } | null>(null);
+  const answer = useRef<((yes: boolean) => void) | null>(null);
+  const approve = useCallback(
+    (action: StepUpAction, mode: Mode = "passkey", who?: string) =>
+      new Promise<boolean>((resolve) => {
+        answer.current?.(false); // an approval still open elsewhere on the page is declined, never left hanging
+        answer.current = resolve;
+        setAsked({ action, mode, who });
+      }),
+    [],
+  );
+  const decide = (yes: boolean) => {
+    answer.current?.(yes);
+    answer.current = null;
+    setAsked(null);
+  };
+  const panel = asked && (
+    <section
+      aria-labelledby="approval-heading"
+      className="space-y-3 rounded-md border-2 border-primary p-4 text-sm"
+    >
+      <h3 id="approval-heading" className="text-base font-semibold">
+        {asked.mode === "passkey" ? "Approve with your passkey" : "Confirm this change"}
+      </h3>
+      <p>{describe(asked.action, asked.who)}</p>
+      {asked.mode === "draft" && (
+        <p className="text-muted-foreground">
+          No passkey is used yet: passkey approval is not switched on, so confirming sends it straight away.
+        </p>
+      )}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-xs">
+        <dt className="text-muted-foreground">action</dt>
+        <dd className="break-all">{asked.action.action}</dd>
+        <dt className="text-muted-foreground">target</dt>
+        <dd className="break-all">{asked.action.target}</dd>
+        {Object.entries(asked.action.params).map(([key, value]) => (
+          <div key={key} className="contents">
+            <dt className="text-muted-foreground">{key}</dt>
+            <dd className="break-all">{JSON.stringify(value)}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="flex gap-2">
+        <Button size="sm" onClick={() => decide(true)}>
+          {asked.mode === "passkey" ? "Approve with passkey" : "Confirm and send"}
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => decide(false)}>
+          Cancel
+        </Button>
+      </div>
+    </section>
+  );
+  /** Closes an open approval as declined (the pending change is not sent), e.g. when another row is picked. */
+  const cancel = useCallback(() => {
+    answer.current?.(false);
+    answer.current = null;
+    setAsked(null);
+  }, []);
+  return { approve, panel, cancel };
+}
+
+const NOT_CONFIRMED = {
+  ok: false as const,
+  error: {
+    kind: "http" as const,
+    status: 403,
+    error: "The change was not confirmed.",
+    code: "not_confirmed",
+  },
+};
+
+/**
+ * A sensitive change. Enforcement "active": withStepUp, whose single approval shows the API's own exact values. Any
+ * other state: the API never asks for a passkey, so the same plain-words confirmation is shown first, with the values
+ * about to be sent (`preview`), and only a confirmation sends the request (once, no grant). `passkey: false`: a change
+ * no route binds to a passkey (suspend, sessions/revoke) that is still always asked first.
+ */
+export function useGuard(ctx: Ctx) {
+  const { approve, panel, cancel } = useApproval();
+  const guard = <T,>(
+    expect: Expected & { target: string },
+    preview: Record<string, unknown>,
+    send: (grant: string | null) => Promise<ApiResult<T>>,
+    { passkey = true, who }: { passkey?: boolean; who?: string } = {},
+  ): Promise<ApiResult<T>> => {
+    if (passkey && ctx.enforcement === "active")
+      return withStepUp({
+        send,
+        expect,
+        approve: (a) => approve(a, "passkey", who),
+        api: adminApi,
+        admin: ctx.admin,
+        credentials: ctx.credentials,
+      }) as Promise<ApiResult<T>>;
+    return (async () =>
+      (await approve(
+        { action: expect.action, target: expect.target, params: preview },
+        passkey ? "draft" : "confirm",
+        who,
+      ))
+        ? send(null)
+        : (NOT_CONFIRMED as ApiResult<T>))();
+  };
+  return { guard, panel, cancel, active: ctx.enforcement === "active" };
+}
+
+/** An invitation link: shown once, hidden until asked for, copied without being shown, kept in memory only. */
+export function SecretLink({
+  url,
+  onDone,
+  label = "Invitation link",
+  noun = "link",
+}: {
+  url: string;
+  onDone: () => void;
+  label?: string;
+  noun?: string;
+}) {
+  const [shown, setShown] = useState(false);
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      setShown(true); // no clipboard: show it so it can be copied by hand
+    }
+  }
+  return (
+    <div className="space-y-2 rounded-md border border-border p-3 text-sm">
+      <p className="font-medium">{label}. It will not be shown again.</p>
+      {shown ? (
+        <code className="block break-all rounded-md bg-muted p-2 text-xs">{url}</code>
+      ) : (
+        <p className="text-muted-foreground">Hidden.</p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="secondary" onClick={() => void copy()}>
+          Copy {noun}
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => setShown((s) => !s)}>
+          {shown ? `Hide ${noun}` : `Show ${noun}`}
+        </Button>
+        <Button size="sm" onClick={onDone}>
+          Done
+        </Button>
+      </div>
+      <p aria-live="polite" className="text-xs">
+        {copied && `${noun[0]!.toUpperCase()}${noun.slice(1)} copied.`}
+      </p>
+    </div>
+  );
+}
