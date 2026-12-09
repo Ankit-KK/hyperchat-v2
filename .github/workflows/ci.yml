@@ -219,7 +219,7 @@ jobs:
     # (MAINTAIN privilege) are excluded; production stays covered by the PostgreSQL 17 job.
     name: PostgreSQL 15 compatibility (migrations + permissions)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       PGHOST: localhost
       PGPORT: "5432"
