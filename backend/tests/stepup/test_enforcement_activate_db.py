@@ -146,7 +146,7 @@ def test_every_argument_is_required(monkeypatch):
 
 
 @pytest.mark.parametrize("role", ["hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle",
-                                  "hyperchat_stepup", "hyperchat_readonly"])
+                                  "hyperchat_stepup", "hyperchat_readonly", "hyperchat_migrator"])
 def test_no_api_role_can_activate_enforcement(clean, role):
     two_passkeys(clean, "p4-e")  # even when the database would otherwise accept it
     with db(role) as conn:

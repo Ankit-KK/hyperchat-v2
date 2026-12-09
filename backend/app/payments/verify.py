@@ -2025,6 +2025,10 @@ HEAD_DELTAS = {
         runtime_rights={"payment_payout_clearances": frozenset(), "payment_reversal_monitor_runs": frozenset(),
                         "payment_evidence_mismatch_resolutions": frozenset()},
     ),
+    "0095": no_payment_delta("P4 administrator MFA enforcement activation (owner approval for the mechanism: "
+                             "2026-12-09 P4 scope): public.stepup_enforcement_activate, owner-only, EXECUTE revoked "
+                             "from PUBLIC and every runtime role; no payment object, no PAY-15 pin and no trigger "
+                             "is touched"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
