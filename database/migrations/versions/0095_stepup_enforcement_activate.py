@@ -1,7 +1,7 @@
 """Audited activation of administrator MFA enforcement (P4): public.stepup_enforcement_activate(operator, reason).
 
 Revision ID: 0095 (allocated by the coordinator, MERGE-QUEUE)
-Revises: 0084 (main head) for CI now. Rebase onto 0094 (#345) before merge: down_revision must become "0094".
+Revises: 0085 (main head, #350) for CI now. Rebase onto 0094 (#345) before merge: down_revision must become "0094".
 
 Before: enforcement could only be activated by hand-written SQL as hyperchat_owner, and the operator tool had no
 activation command (only enforcement-draft). Now:
@@ -20,7 +20,7 @@ Downgrade drops the function only. The enforcement state and the guard are uncha
 from alembic import op
 
 revision = "0095"
-down_revision = "0084"
+down_revision = "0085"
 branch_labels = None
 depends_on = None
 
