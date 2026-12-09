@@ -1563,3 +1563,34 @@ def test_the_identity_matching_head_moves_no_payment_expectation():
         FIXTURE_IDENTITY["behaviour_heads"][IDENTITY_HEAD]]
     assert snap == snapshot.canonical(after_fields(MARGINS_HEAD))
     assert found(at(IDENTITY_HEAD), IDENTITY_HEAD) == []
+
+
+STRIPE_LEDGER_HEAD = "0083"  # shared ledger W7, Stripe shadow postings (NEW-L1)
+FIXTURE_STRIPE_LEDGER = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{STRIPE_LEDGER_HEAD}.json"))
+                                   .read_text(encoding="utf-8"))
+STRIPE_LEDGER_FNS = {"ledger_post_stripe_donation", "ledger_post_stripe_pending", "ledger_fx_unsettled"}
+
+
+def test_the_stripe_ledger_head_adds_its_posters_and_fx_table_and_repins_nothing():
+    """Head 0083 (W7): three new functions, the FX table and its append-only triggers; every other
+    expectation is the preceding head's (head-agnostic: whichever head precedes 0083 in HEAD_DELTAS)."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(STRIPE_LEDGER_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(STRIPE_LEDGER_HEAD))
+    assert list(FIXTURE_STRIPE_LEDGER["heads"]) == [STRIPE_LEDGER_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_STRIPE_LEDGER["heads"][STRIPE_LEDGER_HEAD]
+    assert snap == FIXTURE_STRIPE_LEDGER["snapshots"][FIXTURE_STRIPE_LEDGER["heads"][STRIPE_LEDGER_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, STRIPE_LEDGER_HEAD) == FIXTURE_STRIPE_LEDGER["behaviours"][
+        FIXTURE_STRIPE_LEDGER["behaviour_heads"][STRIPE_LEDGER_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == STRIPE_LEDGER_FNS
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == STRIPE_LEDGER_FNS
+    assert set(snap["definers"]) - set(before["definers"]) == {"ledger_post_stripe_donation",
+                                                                "ledger_post_stripe_pending"}
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        "ledger_fx_provisional.ledger_fx_provisional_append_only",
+        "ledger_fx_provisional.ledger_fx_provisional_append_only_truncate"}
+    assert snap["runtime_rights"]["ledger_fx_provisional"] == []
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in STRIPE_LEDGER_FNS} == before[k], k
+    assert snap["roles"] == before["roles"]
+    assert found(at(STRIPE_LEDGER_HEAD), STRIPE_LEDGER_HEAD) == []

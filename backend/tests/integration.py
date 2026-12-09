@@ -441,6 +441,14 @@ def cleanup_synthetic_rows() -> None:
                 owner.execute(f"DELETE FROM public.ledger_entries WHERE donation_id IN {SYNTHETIC_DONATIONS}",
                               {"slug": SLUG_PREFIX + "%"})
                 owner.execute("ALTER TABLE public.ledger_entries ENABLE TRIGGER ledger_entries_append_only")
+                # 0083: the provisional FX records (append-only; FK RESTRICT on the synthetic rate rows removed below)
+                if owner.execute("SELECT to_regclass('public.ledger_fx_provisional') IS NOT NULL").fetchone()[0]:
+                    owner.execute("ALTER TABLE public.ledger_fx_provisional "
+                                  "DISABLE TRIGGER ledger_fx_provisional_append_only")
+                    owner.execute(f"DELETE FROM public.ledger_fx_provisional WHERE donation_id IN "
+                                  f"{SYNTHETIC_DONATIONS}", {"slug": SLUG_PREFIX + "%"})
+                    owner.execute("ALTER TABLE public.ledger_fx_provisional "
+                                  "ENABLE TRIGGER ledger_fx_provisional_append_only")
                 # the synthetic creators' rate rows (FK RESTRICT on streamers, append-only like the entries)
                 owner.execute("ALTER TABLE public.ledger_creator_rates DISABLE TRIGGER ledger_creator_rates_append_only")
                 owner.execute("DELETE FROM public.ledger_creator_rates WHERE streamer_id IN "

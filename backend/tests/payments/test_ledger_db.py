@@ -366,7 +366,8 @@ def test_enforced_step_up_refuses_a_rate_change_without_its_grant():
 @pytest.mark.parametrize("column, value", [("mode", "'live'"), ("provider", "'stripe'"), ("account", "'stripe'"),
                                            ("fee_bp", "NULL"), ("tds_bp", "9000")])
 def test_no_authoritative_or_non_razorpay_entry_can_exist(column, value):
-    """Shadow only and Razorpay only are CHECKs, not conventions: not even the owner can write another row."""
+    """Shadow only and each provider with its own account (0083: Stripe joins, with account 'stripe') are CHECKs, not
+    conventions: not even the owner can write a Razorpay row with a Stripe provider or account."""
     did, _ = _paid(_creator())
     _post(did)
     cols = {"donation_id": "gen_random_uuid()", "streamer_id": "streamer_id", "entry_kind": "'gross_recognized'",

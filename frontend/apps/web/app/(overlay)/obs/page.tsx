@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * overlay. host shell for OBS browser sources. It never uses the session: the alerts and goal overlays (Phase 7) read
- * an OBS token from the URL fragment and send it as x-obs-token (review §3.2 step 6).
+ * overlay. host root. The OBS views are /alerts, /goal and /leaderboard (phase 4, overlay.tsx), each reading its OBS
+ * token from the URL fragment; this page shows nothing and never uses the session.
  */
 export default function OverlayShell() {
   return <main aria-label="HyperChat overlay" className="min-h-screen bg-transparent" />;

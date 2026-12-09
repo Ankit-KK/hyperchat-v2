@@ -101,6 +101,7 @@ V2_ROWS = f"""
            max(l.tds_bp) AS tds_bp
     FROM public.ledger_entries l LEFT JOIN public.streamers s ON s.id = l.streamer_id
     WHERE l.component IN ('gross', 'creator')
+      AND l.provider = 'razorpay'  -- 0083: V1 never took Stripe, so a Stripe posting has nothing to compare with
     GROUP BY l.provider_payment_id, l.donation_id
     ORDER BY l.provider_payment_id
 """

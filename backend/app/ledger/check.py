@@ -16,6 +16,8 @@ invariant violation (0 otherwise). A poster that has not caught up yet is report
       currency; the recognized gross is the donation's captured amount and amount_inr.
   L5  not applicable at L1: no payout instruction exists (none can: the schema has no payout kind).
   L6  no entry for an imported legacy donation (PAY15-D8: its history is the cutover opening balance).
+  L7  (0083, NEW-L1) every non-INR Stripe recognition has exactly one provisional FX record, explaining its gross and
+      amount_inr at the donation's own rate snapshot; no other donation has one, and no record lacks its recognition.
 """
 
 import argparse
@@ -29,7 +31,7 @@ from psycopg.rows import dict_row
 
 from app.payments.figures import REVERSED_INR
 
-CHECKER_VERSION = "L1.2"
+CHECKER_VERSION = "L1.3"
 ROLE = "hyperchat_readonly"
 MAX_LISTED = 100  # donation ids listed per finding (the count is always complete)
 
@@ -83,20 +85,34 @@ LEDGER_ROWS = f"""
               FROM (SELECT s.target AS applied_reversed_paise) dr) AS want_rg_inr,
            pr.applied_reversed_paise AS pay15_applied, pr.hold AS pay15_hold,
            (SELECT max(ce.id) FROM public.donation_credit_events ce
-             WHERE ce.donation_id = s.donation_id AND ce.reversed_after_paise IS NOT NULL) AS pay15_event
+             WHERE ce.donation_id = s.donation_id AND ce.reversed_after_paise IS NOT NULL) AS pay15_event,
+           f.donation_id IS NOT NULL AS fx, f.amount_minor AS fx_minor, f.amount_inr_paise AS fx_inr,
+           f.exchange_rate_id AS fx_rate_id, f.exchange_rate_inr AS fx_rate, d.exchange_rate_id AS d_rate_id,
+           d.exchange_rate_inr AS d_rate
     FROM s
     LEFT JOIN public.donations d ON d.id = s.donation_id
     LEFT JOIN public.donation_reversals pr ON pr.donation_id = s.donation_id
+    LEFT JOIN public.ledger_fx_provisional f ON f.donation_id = s.donation_id
     ORDER BY s.donation_id
 """
 
-# paid V2 Razorpay donations the poster has not recognized yet (the poster's scope; reported as behind)
+# paid V2 donations a poster has not recognized yet (each poster's scope; reported as behind): Razorpay (0067) and
+# Stripe attempts of a donation intent (0083)
 UNRECOGNIZED = """
     SELECT count(*) FROM public.donations d
-    WHERE d.payment_status = 'success' AND d.legacy_source_table IS NULL AND d.payment_provider = 'razorpay'
-      AND d.payment_account = 'primary' AND d.provider_order_id IS NOT NULL AND d.provider_payment_id <> ''
+    WHERE d.payment_status = 'success' AND d.legacy_source_table IS NULL
+      AND ((d.payment_provider = 'razorpay' AND d.payment_account = 'primary')
+           OR (d.payment_provider = 'stripe' AND d.payment_account = 'stripe' AND d.intent_id IS NOT NULL))
+      AND d.provider_order_id IS NOT NULL AND d.provider_payment_id <> ''
       AND NOT EXISTS (SELECT 1 FROM public.ledger_entries l
                       WHERE l.donation_id = d.id AND l.entry_kind = 'gross_recognized')
+"""
+
+# provisional FX records whose donation the ledger never recognized (L7)
+FX_ORPHANS = """
+    SELECT f.donation_id::text AS donation_id FROM public.ledger_fx_provisional f
+    WHERE NOT EXISTS (SELECT 1 FROM public.ledger_entries l
+                      WHERE l.donation_id = f.donation_id AND l.entry_kind = 'gross_recognized')
 """
 
 
@@ -144,9 +160,17 @@ def _l4(r) -> bool:
             and r["g"] == r["d_gross"] and r["g_inr"] == r["d_gross_inr"])
 
 
-def evaluate(rows: list[dict], unrecognized: int) -> dict:
+def _l7(r) -> bool:
+    if r["provider"] != "stripe" or r["currency"] == "INR":
+        return not r.get("fx")
+    return bool(r.get("fx")) and (r["fx_minor"], r["fx_inr"], r["fx_rate_id"], r["fx_rate"]) == (
+        r["g"], r["g_inr"], r["d_rate_id"], r["d_rate"])
+
+
+def evaluate(rows: list[dict], unrecognized: int, fx_orphans: tuple = ()) -> dict:
     """The report body from the checker's rows (pure: unit-tested without a database)."""
-    found = {k: [] for k in ("L1", "L2", "L3", "L4", "L6")}
+    found = {k: [] for k in ("L1", "L2", "L3", "L4", "L6", "L7")}
+    found["L7"].extend(fx_orphans)
     behind, held = [], []
     for r in rows:
         did = str(r["donation_id"])
@@ -160,6 +184,8 @@ def evaluate(rows: list[dict], unrecognized: int) -> dict:
             found["L4"].append(did)
         if r["imported"]:
             found["L6"].append(did)
+        if not _l7(r):
+            found["L7"].append(did)
     invariants = {k: {"ok": not v, "count": len(v), "donations": sorted(v)[:MAX_LISTED]} for k, v in found.items()}
     invariants["L5"] = {"ok": True, "count": 0, "not_applicable": "no payout instruction exists at L1"}
     return {"checker_version": CHECKER_VERSION, "donations": len(rows),
@@ -181,7 +207,8 @@ def run(conn: psycopg.Connection) -> dict:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         rows = cur.execute(LEDGER_ROWS).fetchall()
         unrecognized = cur.execute(UNRECOGNIZED).fetchone()["count"]
-    return with_digest(evaluate(rows, unrecognized))
+        orphans = tuple(r["donation_id"] for r in cur.execute(FX_ORPHANS).fetchall())
+    return with_digest(evaluate(rows, unrecognized, orphans))
 
 
 def main(argv=None) -> int:

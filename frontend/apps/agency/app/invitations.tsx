@@ -69,8 +69,9 @@ export function Invitations({ canInvite, signedOut }: { canInvite: boolean; sign
           />
           <p className="text-sm text-muted-foreground">
             HyperChat sends no email: you get a link to share with this creator yourself. It works for 14
-            days, only for this address. Creator applications do not record invitations yet, so for now a
-            creator who applies through the link is not linked to your agency.
+            days, only for this address. The application form records the invitation when the creator applies
+            with that address and accepts the creator agreement. The link becomes usable once HyperChat has
+            configured the agreement text.
           </p>
           <Submit pending={pending}>Create the invitation link</Submit>
         </form>
