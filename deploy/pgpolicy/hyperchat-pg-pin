@@ -1,0 +1,10 @@
+# DEV (PG-MAINTENANCE-POLICY, 2026-12-09): a new MAJOR is never pulled in by accident. libpq5 stays on PGDG's 18.x (19.x
+# exists); postgresql-common and postgresql-client-common stay on Ubuntu's 257 (PGDG's 297 exists). A new major is a
+# separate owner decision that changes or removes this file. postgresql-17 and postgresql-client-17 need no pin.
+Package: libpq5
+Pin: version 18.*
+Pin-Priority: 990
+
+Package: postgresql-common postgresql-client-common
+Pin: version 257*
+Pin-Priority: 990
