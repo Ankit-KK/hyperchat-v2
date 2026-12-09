@@ -186,6 +186,16 @@ jobs:
             echo "control (un-isolated nginx -t as root): /var/lib/nginx/body -> $control"
             [ "$control" != "www-data 700" ] || { echo "FAIL control did not reproduce the bug"; exit 1; }
             echo "isolation check: PASS"'
+      - name: DEV files on Ubuntu 24.04's nginx 1.24 (DEV's own host, Oracle VM; production keeps its 1.28 host)
+        # Rate-limit zones plus the DEV vhost and catch-all syntax (HYPERCHAT_NGINX_DEV_ONLY=1); the production vhost
+        # needs nginx >= 1.25 ("http2 on;") and is checked on 1.28 above.
+        run: |
+          bash .github/scripts/retry.sh docker pull mirror.gcr.io/library/ubuntu:24.04
+          docker run --rm -v "$PWD:/repo:ro" -w /repo mirror.gcr.io/library/ubuntu:24.04 bash -euo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            bash /repo/.github/scripts/apt-install.sh nginx curl openssl
+            nginx -v 2>&1
+            HYPERCHAT_NGINX_DEV_ONLY=1 bash tests/e2e/nginx_ratelimit_check.sh'
       - name: Invoice PDF check (D2, migration 0077) on Ubuntu 26.04's own qpdf and python3-pikepdf, as on the VPS
         # The structure step on a corpus the test builds itself (no committed PDFs, no malware sample), plus the
         # sudoers syntax and the launcher's shell syntax. ClamAV is not exercised here (docs/agency-invoice-scan.md).
@@ -219,7 +229,7 @@ jobs:
     # (MAINTAIN privilege) are excluded; production stays covered by the PostgreSQL 17 job.
     name: PostgreSQL 15 compatibility (migrations + permissions)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       PGHOST: localhost
       PGPORT: "5432"

@@ -1,5 +1,8 @@
 # PAY-15 stage 6b: the DEV window gates (migrations 0030–0035, accounting switch OFF)
 
+Historical: these gates are bound to the DEV cluster `15/restoretest` on the shared VPS (its host and system identifier);
+they are not for DEV's own PostgreSQL 17 host and are not updated for it.
+
 These are the gate scripts of the stage 6b DEV packet. The packet adds one file, `release.env`, plus the release
 archives, the dependency lock and a manifest. Nothing here runs by itself: every gate needs its own owner approval,
 and it runs on the DEV host only, started from a reviewed wrapper file, never an inline ssh command.

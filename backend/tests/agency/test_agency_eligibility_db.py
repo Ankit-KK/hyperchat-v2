@@ -204,6 +204,30 @@ def test_a_for_cause_hold_or_a_withheld_decision_blocks(portal, decision, reason
     assert post(did) == reason and eligibility(did) is None
 
 
+def test_a_pay15_hold_is_held(portal):  # noqa: F811
+    """A PAY-15 hold (H-CONFLICT) on the donation, everything else satisfied: 'held'."""
+    _, _, _, did, pid = ready(portal, "elig-held")
+    _refund(did, pid, 2500, [])
+    assert _apply(did, None, hold="H-CONFLICT") == "hold"
+    assert post(did) == "held" and eligibility(did) is None
+
+
+def test_a_revoked_verification_is_unverified_until_verified_again(portal):  # noqa: F811
+    aff, _, agency, did, _ = ready(portal, "elig-unver")
+    with fixture_db() as conn:  # a revocation, as the admin route records it
+        conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by, action, reason) "
+                     "SELECT %s, '{\"fixture\": true}', activated_by, 'revoked', 'test' FROM public.agency_affiliations "
+                     "WHERE id = %s", (agency, aff))
+    assert post(did) == "agency_unverified" and eligibility(did) is None
+    with fixture_db() as conn:  # a new 'verified' record for the agency's country: the same donation is eligible again
+        conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by, country_code, "
+                     "legal_name, registered_address, payout_method, account_last4, bank_code) SELECT g.id, "
+                     "'{\"fixture\": true}', f.activated_by, g.country_code, 'Northwind Talent LLP', '1 MG Road', "
+                     "'bank_transfer', '1234', 'HDFC0001234' FROM public.agencies g JOIN public.agency_affiliations f "
+                     "ON f.agency_id = g.id WHERE f.id = %s", (aff,))
+    assert post(did) == "eligible" and eligibility(did) is not None
+
+
 # ── locks and paging ─────────────────────────────────────────────────────────────────────────────────────────────
 
 def _start(statement: str, args: tuple) -> tuple[threading.Thread, threading.Event]:

@@ -14,6 +14,12 @@ vi.mock("../../../lib/api", () => ({
   }),
 }));
 
+// The donation flow has its own tests (donate-panel.test.tsx); here it only has to render.
+vi.mock("./donor-api", () => ({
+  donorApi: { paymentOptions: () => new Promise(() => {}), pricing: () => new Promise(() => {}) },
+  isStripe: () => false,
+}));
+
 const { default: CreatorPage, generateMetadata } = await import("./page");
 const { CreatorView } = await import("./creator-view");
 const { accentColor, imageSrc, ogImageSrc } = await import("./creator");
@@ -89,7 +95,7 @@ describe("creator page", () => {
     expect(violations.map((v) => v.id)).toContain("button-name");
   });
 
-  it("renders an active creator: images with dimensions, name, goal, pricing and a disabled call to action", async () => {
+  it("renders an active creator: images with dimensions, name, goal, pricing and the send form", async () => {
     serve(creator);
     const { container } = render(await CreatorPage(params()));
     expect(screen.getByRole("heading", { level: 1, name: "Tsukii" })).toBeTruthy();
@@ -102,12 +108,19 @@ describe("creator page", () => {
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
     const prices = within(screen.getByRole("region", { name: "Interactions start at" }));
     expect(prices.getByText("Text-to-speech")).toBeTruthy();
-    expect(prices.getByText("Sound")).toBeTruthy();
+    // The same switches as the form: HyperSound from hypersound_enabled (not the board), and each AI kind.
+    expect(prices.getAllByRole("term").map((dt) => dt.textContent)).toEqual([
+      "Text message",
+      "Text-to-speech",
+      "Voice message",
+      "HyperSound",
+      "AI sound effect",
+      "AI music",
+    ]);
     expect(prices.queryByText("Image or GIF")).toBeNull(); // media uploads are off for this creator
-    const cta = screen.getByRole("button", { name: "Send an interaction" }) as HTMLButtonElement;
-    expect(cta.disabled).toBe(true);
-    expect(cta.getAttribute("aria-describedby")).toBe("send-soon");
-    expect(container.textContent).toMatch(/coming soon/i);
+    // Disabled only until the payment options (asked from the browser) arrive.
+    expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByLabelText("Your name")).toBeTruthy();
     expect(container.textContent).not.toMatch(/donat/i);
     await expectAccessible(container);
   });
@@ -143,7 +156,7 @@ describe("creator page", () => {
     const { container } = render(await CreatorPage(params()));
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.queryByRole("region", { name: "Interactions start at" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Send an interaction" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
     await expectAccessible(container);
   });
 
