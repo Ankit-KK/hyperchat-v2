@@ -1,7 +1,7 @@
 "use client";
 
 import type { ApiResult } from "@hyperchat/api-client";
-import { adminApi } from "./api";
+import { adminApi, API_BASE_URL } from "./api";
 import { grantHeaders } from "./stepup";
 
 /**
@@ -871,6 +871,95 @@ export const invoices = {
     ),
 };
 const agencyIdParams = (id: string) => ({ params: { agency_id: id } });
+
+// ── Payout batches (0090, #282): SHADOW only. Nothing here pays anyone. ──
+export type PayoutBatch = {
+  id: number;
+  as_of: string;
+  mode: string; // always "shadow"
+  line_count: number;
+  total_inr_paise: number;
+  excluded_count: number;
+  line_digest: string;
+  built_at: string;
+  approvals: number;
+  closed_as: string | null; // rejected, expired, exported
+  manifest_sha256: string | null;
+};
+export type PayoutLine = {
+  instruction_id: string;
+  streamer_id: string;
+  amount_inr_paise: number;
+  account_last4: string | null;
+  excluded_reason: string | null;
+};
+export type PayoutEvent = {
+  event: string;
+  actor_user_id: string | null;
+  reason: string | null;
+  recorded_at: string;
+};
+export type PayoutBatchDetail = {
+  mode: string;
+  batch: PayoutBatch;
+  lines: PayoutLine[];
+  events: PayoutEvent[];
+};
+const batchParams = (id: number) => ({ params: { batch_id: String(id) } });
+
+export const payouts = {
+  list: async () =>
+    cast<{ mode: string; batches: PayoutBatch[] }>(await adminApi.get("/api/v1/admin/payouts/batches")),
+  get: async (id: number) =>
+    cast<PayoutBatchDetail>(await adminApi.get("/api/v1/admin/payouts/batches/{batch_id}", batchParams(id))),
+  approve: async (id: number, digest: string, grant: string | null) =>
+    cast<{ id: number; mode: string; result: string; approvals: number }>(
+      await adminApi.post(
+        "/api/v1/admin/payouts/batches/{batch_id}/approve",
+        { digest },
+        { ...batchParams(id), init: grantHeaders(grant) },
+      ),
+    ),
+  reject: async (id: number, reason: string, grant: string | null) =>
+    cast<{ id: number; mode: string; result: string; voided: number }>(
+      await adminApi.post(
+        "/api/v1/admin/payouts/batches/{batch_id}/reject",
+        { reason },
+        { ...batchParams(id), init: grantHeaders(grant) },
+      ),
+    ),
+  buildManifest: async (id: number, grant: string | null) =>
+    cast<{ id: number; mode: string; sha256: string }>(
+      await adminApi.post("/api/v1/admin/payouts/batches/{batch_id}/manifest", undefined, {
+        ...batchParams(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  /** The stored CSV, unchanged. It is not JSON, so it is read here; the caller checks its SHA-256 against the record. */
+  manifest: async (id: number): Promise<ApiResult<{ text: string }>> => {
+    try {
+      const r = await fetch(`${API_BASE_URL}/api/v1/admin/payouts/batches/${id}/manifest`, {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!r.ok) {
+        const body = (await r.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
+        return {
+          ok: false,
+          error: {
+            kind: r.status === 401 ? "unauthorized" : "http",
+            status: r.status,
+            error: typeof body.error === "string" ? body.error : `Request failed (HTTP ${r.status})`,
+            code: typeof body.code === "string" ? body.code : null,
+          },
+        } as ApiResult<{ text: string }>;
+      }
+      return { ok: true, status: r.status, data: { text: await r.text() } };
+    } catch {
+      return { ok: false, error: { kind: "network", error: "The API could not be reached" } };
+    }
+  },
+};
 
 /** Integer minor units as a readable amount, with the currency's own number of decimals (INR 2, JPY 0). */
 export function decimalsOf(currency: string) {
