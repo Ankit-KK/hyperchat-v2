@@ -317,7 +317,8 @@ def test_a_submission_racing_the_closure_sees_it(portal, store):  # noqa: F811
         done.set()
     with db() as conn:
         conn.execute("BEGIN")
-        assert conn.execute("SELECT public.agency_close(%s, %s, 'admin_decision', 'race')",
+        # for cause: 0080 leaves a closure not for cause a restricted portal that may still submit (OD-P5)
+        assert conn.execute("SELECT public.agency_close(%s, %s, 'for_cause', 'race')",
                             (agency_id, actor)).fetchone()[0] == "closed"
         worker = threading.Thread(target=racing)
         worker.start()
