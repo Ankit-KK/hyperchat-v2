@@ -1915,6 +1915,30 @@ HEAD_DELTAS = {
         roles={"hyperchat_invoice_scan": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_invoice_scan"}),
     ),
+    "0078": no_payment_delta("Partner Program signups wiring (CR-07; owner OD-P1, OD-P2, OD-P6 2026-12-05): "
+                             "agency_signup_context (new table, closed to the runtime roles, not TRIGGER_RELS), four "
+                             "partner definers for app, an AFTER trigger on agency_affiliations that rejects a refused "
+                             "invitee's still-submitted application, app's EXECUTE on agency_invitation_redeem revoked; "
+                             "no payment object, no commission"),
+    "0079": no_payment_delta("Partner Program agency owner password reset: agency_password_reset_tokens (new table, "
+                             "closed to the runtime roles, not TRIGGER_RELS) and two definers for hyperchat_auth "
+                             "(issue, redeem: password, link burn, agency session revocation); no payment object"),
+    "0080": no_payment_delta("Partner Program suspension, reinstatement, OD-P5 for-cause holds, owner decisions and hold "
+                             "lifts: four append-only partner tables (not TRIGGER_RELS), partner definers and the "
+                             "shared portal access rule; redraws partner functions only (agency_close, "
+                             "agency_affiliation_terminate, the agency session trigger, agency_invoice_balance / "
+                             "_submit / _decide / _threshold_set, the agency reset); the pinned commission poster and "
+                             "every payment object untouched; no commission is cancelled or paid"),
+    "0081": no_payment_delta("Partner Program margins (OD-P8): the 1100 bp ceiling on agency_commission_policy, three "
+                             "append-only partner tables (cost inputs, loss approvals, rate margins; not TRIGGER_RELS), "
+                             "read-only margin definers over the ledger, and agency_commission_rate_set redrawn; the "
+                             "pinned commission poster, agency_commission_rate_at and every ledger and payment object "
+                             "untouched; no rate is rewritten"),
+    "0082": no_payment_delta("PAN identity matching, prepared and disabled (OD-P9; owner 2026-12-08): four KYC tables "
+                             "closed to every runtime role (policy, fingerprints, match cases, resolutions; not "
+                             "TRIGGER_RELS), three app definers (record, resolve, the case list) and the owner-only "
+                             "agency_identity_verdict; the step-up action CHECK widened; no existing definer redrawn, "
+                             "no account, payout, ledger or payment object changed"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
