@@ -154,10 +154,31 @@ def test_findings_list_is_capped_but_counted():
     assert l6["count"] == check.MAX_LISTED + 5 and len(l6["donations"]) == check.MAX_LISTED
 
 
+def stripe_row(**over) -> dict:
+    """A consistent non-INR Stripe donation (0083): USD 100.00 at 89.074 with its provisional FX record."""
+    usd = {"provider": "stripe", "account": "stripe", "payment_provider": "stripe", "payment_account": "stripe",
+           "currency": "USD", "d_currency": "USD", "fx": True, "fx_minor": 10000, "fx_inr": 10000,
+           "fx_rate_id": 9, "fx_rate": Decimal("89.074"), "d_rate_id": 9, "d_rate": Decimal("89.074")}
+    return row(**{**usd, **over})
+
+
+@pytest.mark.parametrize("over", [{"fx": False}, {"fx_inr": 9999}, {"fx_minor": 1}, {"fx_rate_id": 8},
+                                  {"fx_rate": Decimal("89.075")}])
+def test_l7_a_stripe_recognition_needs_its_own_matching_fx_record(over):
+    assert failing([stripe_row()]) == {}
+    assert failing([stripe_row(**over)]) == {"L7": ["d1"]}
+
+
+def test_l7_no_fx_record_on_razorpay_or_inr_and_none_without_its_recognition():
+    assert failing([row(fx=True)]) == {"L7": ["d1"]}
+    assert failing([stripe_row(currency="INR", d_currency="INR", fx=False)]) == {}
+    assert check.evaluate([row()], 0, ("d9",))["invariants"]["L7"]["donations"] == ["d9"]
+
+
 def test_no_module_outside_the_ledger_package_names_a_ledger_object():
     """CR-02 (creators see gross only): the ledger is internal. Its relations and writers are named only by
     app.ledger; no route, repository, dashboard or worker module may read or call them."""
-    pattern = re.compile(r"\bledger_(entries|creator_rates?\w*|post_donation|post_pending|rule_\w+|reversal_state|holdback_apply|carry_forward|adjustment_post|settlement_record)\b")
+    pattern = re.compile(r"\bledger_(entries|creator_rates?\w*|post_donation|post_pending|post_stripe_\w+|fx_\w+|rule_\w+|reversal_state|holdback_apply|carry_forward|adjustment_post|settlement_record)\b")
     catalog_only = {"payments/verify.py"}  # the PAY-15 registry names them for catalog checks only (data False)
     offenders = [p.relative_to(APP).as_posix() for p in APP.rglob("*.py")
                  if p.relative_to(APP).parts[0] != "ledger" and pattern.search(p.read_text(encoding="utf-8"))]

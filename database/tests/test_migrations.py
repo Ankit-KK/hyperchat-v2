@@ -82,6 +82,7 @@ EXPECTED_TABLES = {
     "kyc_identity_fingerprints",  # 0082
     "kyc_identity_match_cases",  # 0082
     "kyc_identity_match_resolutions",  # 0082
+    "ledger_fx_provisional",  # 0083 (W7)
 }
 
 
@@ -875,7 +876,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_commission_margins(uuid)", "agency_commission_margin_warnings()",
                 # 0082 (PAN identity matching): app's EXECUTE on its three definers; the self-check pins them
                 "kyc_identity_fingerprint_record(uuid,text,text)", "kyc_identity_match_resolve(uuid,text,text)",
-                "kyc_identity_match_cases_list()")
+                "kyc_identity_match_cases_list()",
+                # 0083 (W7): readonly SELECT on the FX records, the ledger role's EXECUTE on the two Stripe posters;
+                # the migration's self-check pins them exactly
+                "ledger_fx_provisional", "ledger_post_stripe_donation(uuid)", "ledger_post_stripe_pending(integer)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6789,4 +6793,53 @@ def test_identity_matching_round_trip_ships_disabled_and_refuses_a_configured_po
         command.downgrade(cfg, base)
         assert _identity_state() == before
     finally:
+        command.upgrade(cfg, "head")
+
+
+# ── W7: Stripe ledger shadow postings (migration 0083) ──
+STRIPE_LEDGER = "0083"
+
+
+def _stripe_ledger_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.ledger_fx_provisional') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE proname IN ('ledger_post_stripe_donation', "
+                             "'ledger_post_stripe_pending', 'ledger_fx_unsettled')"
+                             ).fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%stripe%' FROM pg_constraint "
+                             "WHERE conname = 'ledger_entries_provider_check'").fetchone()[0])
+
+
+def test_stripe_ledger_round_trip_and_the_downgrade_refuses_while_a_stripe_entry_exists(monkeypatch):
+    """Head-agnostic: steps to the revision before 0083 and back to 0083 explicitly; the 0067 CHECKs come back."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    before = ScriptDirectory.from_config(cfg).get_revision(STRIPE_LEDGER).down_revision
+    insert = ("INSERT INTO public.ledger_entries (donation_id, streamer_id, entry_kind, component, currency, "
+              "amount_minor, amount_inr_paise, provider, account, provider_payment_id, source_version, rule_digest, "
+              "fee_bp, tds_bp) VALUES (gen_random_uuid(), gen_random_uuid(), 'gross_recognized', 'gross', 'USD', 1, "
+              "89, 'stripe', 'stripe', 'pi_TESTmigration83', 0, repeat('a', 32), 1100, 0)")
+
+    def drop_entry():
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_entries DISABLE TRIGGER ledger_entries_append_only")
+            conn.execute("DELETE FROM public.ledger_entries WHERE provider_payment_id = 'pi_TESTmigration83'")
+            conn.execute("ALTER TABLE public.ledger_entries ENABLE TRIGGER ledger_entries_append_only")
+    try:
+        command.downgrade(cfg, before)
+        assert _stripe_ledger_state() == (False, 0, False)
+        with _owner() as conn, pytest.raises(Exception, match="ledger_entries_(provider|account)_check"):
+            conn.execute(insert)  # 0067's Razorpay-only CHECKs are back (either may fire first)
+        command.upgrade(cfg, STRIPE_LEDGER)
+        assert _stripe_ledger_state() == (True, 3, True)
+        with _owner() as conn:
+            conn.execute(insert)
+        with pytest.raises(Exception, match="downgrade of 0083 refused"):
+            command.downgrade(cfg, before)
+        assert _stripe_ledger_state() == (True, 3, True)
+        drop_entry()
+    finally:
+        if _stripe_ledger_state()[0]:
+            drop_entry()
         command.upgrade(cfg, "head")
