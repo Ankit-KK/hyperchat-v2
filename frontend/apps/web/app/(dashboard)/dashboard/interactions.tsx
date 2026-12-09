@@ -3,6 +3,7 @@
 import { Alert, Button } from "@hyperchat/ui";
 import { useEffect, useId, useState } from "react";
 import { failure, type Outcome } from "../../../components/forms";
+import { plain } from "../../../lib/text";
 import { creatorApi, type CreatorRef, type Interaction, type InteractionStats } from "./creator-api";
 
 export const inr = (n: number) =>
@@ -243,17 +244,17 @@ function History({ creator }: { creator: CreatorRef }) {
                   className="align-top max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-4 max-sm:py-3"
                 >
                   <td className="px-4 py-3 max-sm:p-0">
-                    <span className="font-medium">{d.donor_name}</span>
+                    <span className="font-medium">{plain(d.donor_name)}</span>
                     {d.message && (
                       <p className="mt-1 break-words">
-                        {d.message}
+                        {plain(d.message)}
                         {!d.message_visible && (
                           <span className="ml-2 text-xs text-muted-foreground">(hidden on stream)</span>
                         )}
                       </p>
                     )}
                     {d.ai_prompt && (
-                      <p className="mt-1 break-words text-muted-foreground">Prompt: {d.ai_prompt}</p>
+                      <p className="mt-1 break-words text-muted-foreground">Prompt: {plain(d.ai_prompt)}</p>
                     )}
                   </td>
                   <td className="px-4 py-3 text-xs text-muted-foreground max-sm:col-span-2 max-sm:row-start-2 max-sm:p-0">

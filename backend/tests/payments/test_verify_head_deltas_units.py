@@ -1474,3 +1474,123 @@ def test_the_invoice_scan_head_adds_only_its_role():
     changed = {k for k in snap if snap[k] != before[k]}
     assert changed <= {"roles", "schema_usage"}, changed
     assert found(at(SCAN_HEAD), SCAN_HEAD) == []
+
+
+SIGNUPS_HEAD = "0078"  # Partner Program signups wiring (CR-07)
+FIXTURE_SIGNUPS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SIGNUPS_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_signups_head_moves_no_payment_expectation():
+    """Head 0078 (CR-07; OD-P1/P2/P6): a signup table, four app definers and a trigger, none a payment object; its
+    expectations are the invoice scan head's (0077) exactly."""
+    snap = snapshot.canonical(after_fields(SIGNUPS_HEAD))
+    assert list(FIXTURE_SIGNUPS["heads"]) == [SIGNUPS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_SIGNUPS["heads"][SIGNUPS_HEAD]
+    assert snap == FIXTURE_SIGNUPS["snapshots"][FIXTURE_SIGNUPS["heads"][SIGNUPS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SIGNUPS_HEAD) == FIXTURE_SIGNUPS["behaviours"][
+        FIXTURE_SIGNUPS["behaviour_heads"][SIGNUPS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(SCAN_HEAD))
+    assert found(at(SIGNUPS_HEAD), SIGNUPS_HEAD) == []
+
+
+RESET_HEAD = "0079"  # Partner Program agency owner password reset
+FIXTURE_RESET = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{RESET_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_agency_reset_head_moves_no_payment_expectation():
+    """Head 0079: a closed table and two hyperchat_auth definers, none a payment object; its expectations are the
+    signups head's (0078) exactly."""
+    snap = snapshot.canonical(after_fields(RESET_HEAD))
+    assert list(FIXTURE_RESET["heads"]) == [RESET_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_RESET["heads"][RESET_HEAD]
+    assert snap == FIXTURE_RESET["snapshots"][FIXTURE_RESET["heads"][RESET_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, RESET_HEAD) == FIXTURE_RESET["behaviours"][
+        FIXTURE_RESET["behaviour_heads"][RESET_HEAD]]
+    assert snap == snapshot.canonical(after_fields(SIGNUPS_HEAD))
+    assert found(at(RESET_HEAD), RESET_HEAD) == []
+
+
+HOLDS_HEAD = "0080"  # Partner Program suspension, reinstatement and holds
+FIXTURE_HOLDS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{HOLDS_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_agency_holds_head_moves_no_payment_expectation():
+    """Head 0080: partner tables and functions only (the pinned commission poster untouched); its expectations are the
+    reset head's (0079) exactly."""
+    snap = snapshot.canonical(after_fields(HOLDS_HEAD))
+    assert list(FIXTURE_HOLDS["heads"]) == [HOLDS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_HOLDS["heads"][HOLDS_HEAD]
+    assert snap == FIXTURE_HOLDS["snapshots"][FIXTURE_HOLDS["heads"][HOLDS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, HOLDS_HEAD) == FIXTURE_HOLDS["behaviours"][
+        FIXTURE_HOLDS["behaviour_heads"][HOLDS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(RESET_HEAD))
+    assert found(at(HOLDS_HEAD), HOLDS_HEAD) == []
+
+
+MARGINS_HEAD = "0081"  # Partner Program margins (OD-P8)
+FIXTURE_MARGINS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{MARGINS_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_margins_head_moves_no_payment_expectation():
+    """Head 0081: partner tables, read-only margin definers and the rate setter redrawn; the ledger and the commission
+    poster untouched. Its expectations are the holds head's (0080) exactly."""
+    snap = snapshot.canonical(after_fields(MARGINS_HEAD))
+    assert list(FIXTURE_MARGINS["heads"]) == [MARGINS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_MARGINS["heads"][MARGINS_HEAD]
+    assert snap == FIXTURE_MARGINS["snapshots"][FIXTURE_MARGINS["heads"][MARGINS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, MARGINS_HEAD) == FIXTURE_MARGINS["behaviours"][
+        FIXTURE_MARGINS["behaviour_heads"][MARGINS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(HOLDS_HEAD))
+    assert found(at(MARGINS_HEAD), MARGINS_HEAD) == []
+
+
+IDENTITY_HEAD = "0082"  # PAN identity matching, prepared and disabled (OD-P9)
+FIXTURE_IDENTITY = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{IDENTITY_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_identity_matching_head_moves_no_payment_expectation():
+    """Head 0082: closed KYC tables and new definers only. Its expectations are the margins head's (0081) exactly."""
+    snap = snapshot.canonical(after_fields(IDENTITY_HEAD))
+    assert list(FIXTURE_IDENTITY["heads"]) == [IDENTITY_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_IDENTITY["heads"][IDENTITY_HEAD]
+    assert snap == FIXTURE_IDENTITY["snapshots"][FIXTURE_IDENTITY["heads"][IDENTITY_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, IDENTITY_HEAD) == FIXTURE_IDENTITY["behaviours"][
+        FIXTURE_IDENTITY["behaviour_heads"][IDENTITY_HEAD]]
+    assert snap == snapshot.canonical(after_fields(MARGINS_HEAD))
+    assert found(at(IDENTITY_HEAD), IDENTITY_HEAD) == []
+
+
+STRIPE_LEDGER_HEAD = "0083"  # shared ledger W7, Stripe shadow postings (NEW-L1)
+FIXTURE_STRIPE_LEDGER = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{STRIPE_LEDGER_HEAD}.json"))
+                                   .read_text(encoding="utf-8"))
+STRIPE_LEDGER_FNS = {"ledger_post_stripe_donation", "ledger_post_stripe_pending", "ledger_fx_unsettled"}
+
+
+def test_the_stripe_ledger_head_adds_its_posters_and_fx_table_and_repins_nothing():
+    """Head 0083 (W7): three new functions, the FX table and its append-only triggers; every other
+    expectation is the preceding head's (head-agnostic: whichever head precedes 0083 in HEAD_DELTAS)."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(STRIPE_LEDGER_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(STRIPE_LEDGER_HEAD))
+    assert list(FIXTURE_STRIPE_LEDGER["heads"]) == [STRIPE_LEDGER_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_STRIPE_LEDGER["heads"][STRIPE_LEDGER_HEAD]
+    assert snap == FIXTURE_STRIPE_LEDGER["snapshots"][FIXTURE_STRIPE_LEDGER["heads"][STRIPE_LEDGER_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, STRIPE_LEDGER_HEAD) == FIXTURE_STRIPE_LEDGER["behaviours"][
+        FIXTURE_STRIPE_LEDGER["behaviour_heads"][STRIPE_LEDGER_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == STRIPE_LEDGER_FNS
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == STRIPE_LEDGER_FNS
+    assert set(snap["definers"]) - set(before["definers"]) == {"ledger_post_stripe_donation",
+                                                                "ledger_post_stripe_pending"}
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        "ledger_fx_provisional.ledger_fx_provisional_append_only",
+        "ledger_fx_provisional.ledger_fx_provisional_append_only_truncate"}
+    assert snap["runtime_rights"]["ledger_fx_provisional"] == []
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in STRIPE_LEDGER_FNS} == before[k], k
+    assert snap["roles"] == before["roles"]
+    assert found(at(STRIPE_LEDGER_HEAD), STRIPE_LEDGER_HEAD) == []

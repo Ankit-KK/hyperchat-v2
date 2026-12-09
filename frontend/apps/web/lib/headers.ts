@@ -39,7 +39,10 @@ export function securityHeaders(
     // checkout.js's own <style> is refused here on purpose; its rules ship in [slug]/razorpay-checkout.css.
     dev ? "style-src 'self' 'unsafe-inline'" : `style-src 'self' 'nonce-${nonce}'`,
     "style-src-attr 'unsafe-inline'",
-    "img-src 'self' data: blob: https:",
+    // The OBS overlay shows only donor pictures, signed on the media bucket: exactly that origin.
+    zone === "overlay"
+      ? `img-src 'self'${mediaOrigin ? ` ${mediaOrigin}` : ""}`
+      : "img-src 'self' data: blob: https:",
     "font-src 'self'",
     // Donor checkout runs on the public host only: Razorpay Checkout's frame and its API (checkout.js itself loads
     // under 'strict-dynamic'). Razorpay publishes no host list; a real payment on DEV is still to be checked.
@@ -50,7 +53,10 @@ export function securityHeaders(
       ? `connect-src 'self' ${apiOrigin} ${RAZORPAY_CONNECT}`
       : zone === "dashboard"
         ? `connect-src 'self' ${apiOrigin} ${PUSHER_CONNECT}${mediaOrigin ? ` ${mediaOrigin}` : ""}`
-        : `connect-src 'self' ${apiOrigin}`,
+        : // The OBS overlay's live alerts, goal and leaderboard: the same Pusher websocket, nothing else.
+          zone === "overlay"
+          ? `connect-src 'self' ${apiOrigin} ${PUSHER_CONNECT}`
+          : `connect-src 'self' ${apiOrigin}`,
     ...(zone === "public" ? [`frame-src ${RAZORPAY_FRAMES}`] : []),
     // Public host only. HyperSound previews: the API signs a bucket URL for a minute, so only that bucket's origin.
     // blob: the donor hears their own voice recording before sending it (a local object URL, never fetched).

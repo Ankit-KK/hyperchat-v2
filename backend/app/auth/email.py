@@ -27,11 +27,16 @@ TEMPLATES = Path(__file__).parent / "templates"
 SUBJECTS = {"reset-password": "Reset your HyperChat password", "invite": "You're invited to HyperChat",
             "verify-email": "Confirm your HyperChat email",
             "confirm-application": "Confirm your HyperChat creator application",
-            "agency-owner-invite": "Your HyperChat Partner Program account"}
+            "agency-owner-invite": "Your HyperChat Partner Program account",
+            "confirm-application-agency": "Confirm your HyperChat creator application (agency invitation)",
+            "agency-invitation-not-eligible": "About your HyperChat agency invitation",
+            "agency-reset-password": "Reset your HyperChat partner portal password"}
 # Every invitation, an admin's included, is onboarding; a password reset is authentication (owner decision). An
 # account's address check is authentication; an application's is onboarding (migration 0051).
 TEMPLATE_CATEGORY = {"reset-password": "authentication", "invite": "onboarding", "verify-email": "authentication",
-                     "confirm-application": "onboarding", "agency-owner-invite": "onboarding"}
+                     "confirm-application": "onboarding", "agency-owner-invite": "onboarding",
+                     "confirm-application-agency": "onboarding", "agency-invitation-not-eligible": "onboarding",
+                     "agency-reset-password": "authentication"}
 assert TEMPLATE_CATEGORY.keys() == SUBJECTS.keys() and set(TEMPLATE_CATEGORY.values()) <= EMAIL_DEV_DOMAINS.keys()
 _MESSAGE_ID = re.compile(r"^[A-Za-z0-9._-]{1,100}\Z")  # Resend ids are UUIDs; anything else is not logged
 
@@ -51,6 +56,10 @@ TEXTS = {
     "invite": ("Open this link to accept the invitation and set your password:",
                "This invitation is for {to}. The link works once and expires in 7 days. If you weren't expecting "
                "it, ignore this email: nothing changes unless the link is used."),
+    "agency-reset-password": ("Open this link to choose a new password for your HyperChat partner portal account:",
+                              "This resets only the agency owner account, not any other HyperChat account. The link "
+                              "works once and expires in 1 hour. If you didn't request it, ignore this email: your "
+                              "password won't change."),
     "reset-password": ("Open this link to choose a new password:",
                        "The link expires in 1 hour. If you didn't request a password reset, ignore this email: "
                        "your password won't change."),
@@ -64,17 +73,32 @@ TEXTS = {
                             "This invitation creates the agency owner account for {to}, separate from any other "
                             "HyperChat account. The link works once and expires in 7 days. If you didn't apply to "
                             "the Partner Program, ignore this email."),
+    "confirm-application-agency": ("Open this link to confirm your creator application and the agency invitation:",
+                                   "The application came through an invitation from the HyperChat partner agency "
+                                   "{AgencyName}, with the creator agreement accepted. Confirming accepts that "
+                                   "agreement and links your application to this agency. The link works once and "
+                                   "expires in 1 hour. If you didn't apply or don't want this, ignore this email."),
+    "agency-invitation-not-eligible": ("HyperChat:",
+                                       "A HyperChat partner agency invited this address to apply as a creator. "
+                                       "Agency invitations are only for creators who are new to HyperChat, and this "
+                                       "address already belongs to a HyperChat account or an earlier creator "
+                                       "application, so the invitation can't be used and an application made through "
+                                       "it is not accepted. Your existing account or application is unchanged. The "
+                                       "agency is only told that the invitation is not eligible, never why."),
 }
 
 
-def render(template: str, to: str, url: str) -> Email:
+def render(template: str, to: str, url: str, **values: str) -> Email:
+    """`values` fill named placeholders ({{ .AgencyName }}), escaped in HTML like the address and the link."""
     body = (TEMPLATES / f"{template}.html").read_text(encoding="utf-8")
     body = body.replace("{{ .ConfirmationURL }}", html.escape(url, quote=True))
     body = body.replace("{{ .Email }}", html.escape(to, quote=True))
+    for name, value in values.items():
+        body = body.replace("{{ ." + name + " }}", html.escape(value, quote=True))
     if "{{" in body:  # a placeholder render() does not fill would reach the recipient verbatim
         raise ValueError(f"unfilled placeholder in the {template} template")
     action, note = TEXTS[template]
-    text = f"{SUBJECTS[template]}\n\n{action}\n{url}\n\n{note.format(to=to)}"
+    text = f"{SUBJECTS[template]}\n\n{action}\n{url}\n\n{note.format(to=to, **values)}"
     return Email(to=to, template=template, subject=SUBJECTS[template], html=body, text=text)
 
 
