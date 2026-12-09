@@ -31,10 +31,10 @@ REMOVES = {
     # 9002: a restore makes a revoked agency verification current again
     ("POST", "/api/v1/admin/agencies/{agency_id}/verification"): "Agency verification revocations",
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/void"): "Agency payment voids",
+    # a payment lost in a restore is not neutral: the invoice reads approved again and could be paid twice
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "Agency payment records",
 }
 GRANTS_OR_NEUTRAL = {
-    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "grants (a payment record; one lost in a restore is "
-                                                                    "recorded again from the bank statement)",
     ("POST", "/api/v1/admin/creators"): "creates a creator",
     ("POST", "/api/v1/admin/creators/{streamer_id}/owner"): "assigns an owner to an unclaimed creator",
     ("POST", "/api/v1/admin/creators/{streamer_id}/activate"): "grants",

@@ -125,6 +125,7 @@ def test_a_full_payment_its_void_and_no_reused_reference(enabled, store):  # noq
     assert r.status_code == 200 and r.json()["state"] == "approved", r.text
     assert balance(b)["paid_minor"] == 0 and balance(b)["reserved_minor"] == 3000
     assert pay(a, h, invoice).json()["code"] == "reference_voided"  # never reused for that invoice
+    assert pay(a, h, invoice, "utr0001").json()["code"] == "reference_voided"  # in any case
     r = pay(a, h, invoice, "UTR0003")
     assert r.status_code == 201, r.text
     with fixture_db() as conn:
@@ -140,7 +141,56 @@ def test_a_live_reference_is_not_reused_for_another_invoice(enabled, store):  # 
     _, _, _, second, _, _ = approved(enabled, "apay-ref2", "XN")
     assert pay(a, h, first, "UTR-SHARED").status_code == 201
     assert pay(a, h, second, "UTR-SHARED").json()["code"] == "reference_in_use"
-    assert pay(a, h, second, "UTR-SHARED", method="wire").status_code == 201  # unique per method
+    assert pay(a, h, second, "utr-shared").json()["code"] == "reference_in_use"  # case-insensitive
+    assert pay(a, h, second, "UTR-SHARED", method="wire").json()["code"] == "reference_in_use"  # any method (OD-P7)
+    with fixture_db() as conn:  # stored as typed
+        assert conn.execute("SELECT reference FROM public.agency_invoice_payments WHERE invoice_id = %s",
+                            (first,)).fetchone()[0] == "UTR-SHARED"
+    assert pay(a, h, second, "UTR-OTHER").status_code == 201
+
+
+RECORD = ("SELECT o_result FROM public.agency_invoice_payment_record(%s, %s, current_date, 'bank_transfer', %s, NULL, "
+          "NULL)")
+
+
+def test_two_agencies_never_record_one_reference_at_once(enabled, store):  # noqa: F811
+    """The per-agency locks alone let two agencies pass the reference check together; the reference lock makes the
+    second wait, then see the first."""
+    _, _, _, first, _, _ = approved(enabled, "apay-race1", "XT")
+    _, _, _, second, _, _ = approved(enabled, "apay-race2", "XU")
+    actor = admin_id("apay-race1-root")
+    result, done = {}, threading.Event()
+
+    def second_record():
+        with db() as c:
+            result["value"] = c.execute(RECORD, (second, actor, "utr-race")).fetchone()[0]
+        done.set()
+    with db() as conn:
+        conn.execute("BEGIN")
+        assert conn.execute(RECORD, (first, actor, "UTR-RACE")).fetchone()[0] == "paid"
+        worker = threading.Thread(target=second_record)
+        worker.start()
+        assert not done.wait(1.5), "the second agency's record did not wait for the reference"
+        conn.execute("COMMIT")
+    worker.join(10)
+    assert result.get("value") == "reference_in_use", result
+
+
+def test_a_negative_balance_is_never_paid(enabled, store):  # noqa: F811
+    """OD-L3: an approved invoice whose eligible commission was taken away after approval (here a for-cause hold on
+    its partnership, which 0080's balance no longer counts) leaves available below 0; neither the record nor the payout
+    walker's predicate lets it be paid."""
+    b, _, agency_id, invoice, a, h = approved(enabled, "apay-neg", "XV")
+    with fixture_db() as conn:
+        aff = conn.execute("SELECT affiliation_id FROM public.agency_commission_accruals WHERE agency_id = %s LIMIT 1",
+                           (agency_id,)).fetchone()[0]
+        conn.execute("INSERT INTO public.agency_for_cause_holds (agency_id, affiliation_id, opened_by, note, "
+                     "recorded_by) VALUES (%s, %s, 'owner', 'test hold', 'test')", (agency_id, aff))
+    assert balance(b)["available_minor"] < 0
+    r = pay(a, h, invoice)
+    assert (r.status_code, r.json()["code"]) == (409, "negative_balance"), r.text
+    with as_role(LEDGER) as conn:
+        assert invoice not in [r[0] for r in conn.execute(PAYABLE).fetchall()]
 
 
 @pytest.mark.parametrize("change, code", [

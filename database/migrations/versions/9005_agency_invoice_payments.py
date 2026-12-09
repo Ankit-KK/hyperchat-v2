@@ -11,8 +11,10 @@ Revises: 9004 (the funds-control eligibility writer and the finance switches), o
 * agency_invoice_payments (append-only): invoice, amount and currency (always the invoice's: OD-P7), paid_on (never in
   the future, never before the invoice date), method (bank_transfer | wire | other), reference (UTR / transaction id),
   an optional payout batch line reference (the payout session's PR-C makes it required), note, recorder.
-  UNIQUE (invoice, method, reference): a voided reference is never reused for that invoice; a new payment needs a new
-  record with its own reference.
+  References are compared case-insensitively everywhere and stored as typed. A unique index on (invoice, method,
+  upper(reference)): a voided reference is never reused for that invoice and method; a new payment needs a new record
+  with its own reference. A LIVE reference is unique across all invoices and methods (one transfer pays one invoice,
+  OD-P7).
 * agency_invoice_payment_voids (append-only): the sibling event voiding a payment (reason, admin); the payment row stays.
 * agency_invoice_payment_record(invoice, actor, paid_on, method, reference, note, payout_line_ref) (SECURITY DEFINER,
   EXECUTE hyperchat_app): an active admin, step-up agency.invoice.pay on agency-invoice:{id} with {method, reference}.
@@ -20,7 +22,7 @@ Revises: 9004 (the funds-control eligibility writer and the finance switches), o
   'agency_suspended', 'for_cause_hold'), the portal is 'full' or 'restricted' (closed not for cause: OD-P5, owner
   2026-12-05, legitimate pre-termination commission stays payable; 'none' refuses with 'agency_closed'), the agency
   is verified (9002), its country is enabled in the invoice currency (9001), the available balance is >= 0 (OD-L3:
-  review first) and no live payment elsewhere uses the reference. Paying any agency still needs the owner's
+  review first) and no live payment anywhere uses the reference, in any method or case. Paying any agency still needs the owner's
   separate approval: this only records.
 * agency_invoice_payment_void(invoice, actor, reason): step-up agency.invoice.payment.void; paid -> approved.
 * agency_invoice_balance(agency) gains paid_minor (last column): available = eligible - reserved - paid.
@@ -29,7 +31,10 @@ Revises: 9004 (the funds-control eligibility writer and the finance switches), o
   verified, country and currency enabled, available balance >= 0. Read-only.
 
 Locks, in 0080's order for payability writers: the agencies row FOR SHARE (it waits for a suspension or closure, never
-blocks an accrual insert), then 0074's per-agency advisory lock, then the invoice row FOR UPDATE.
+blocks an accrual insert), then 0074's per-agency advisory lock, then the invoice row FOR UPDATE, then a transaction
+advisory lock on the upper-cased reference (its own key space, REFERENCE_LOCK), in the record and the void alike. The
+per-agency locks alone would let two agencies record the same reference at once; the reference lock serializes them,
+and nothing takes the agency locks after it.
 
 Downgrade refuses while any payment record exists or any invoice is paid.
 """
@@ -73,6 +78,7 @@ RUNTIME = M9004.RUNTIME
 EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
 POSTER_ROLE = M9004.POSTER_ROLE
 LOCK_SPACE = M74.LOCK_SPACE
+REFERENCE_LOCK = 1634887014  # pg_advisory_xact_lock(int, int) key space of payment references (ASCII 'aref'); no other user
 OLD_ACTIONS = _previous_actions()
 PAY_ACTION, VOID_ACTION = "agency.invoice.pay", "agency.invoice.payment.void"
 ACTIONS = OLD_ACTIONS + (PAY_ACTION, VOID_ACTION)  # app.stepup.canonical.ACTIONS
@@ -141,10 +147,12 @@ TABLE_SQL = f"""
         payout_line_ref text CHECK (char_length(btrim(payout_line_ref)) BETWEEN 1 AND 100),
         note text CHECK (char_length(btrim(note)) BETWEEN 1 AND 500),
         recorded_by uuid NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
-        recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-        UNIQUE (invoice_id, method, reference)
+        recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
     );
-    CREATE INDEX agency_invoice_payments_reference_idx ON public.agency_invoice_payments (method, reference);
+    -- case-insensitive: the same reference never repeats for an invoice and method, voided or not
+    CREATE UNIQUE INDEX agency_invoice_payments_reference_once ON public.agency_invoice_payments
+        (invoice_id, method, upper(reference));
+    CREATE INDEX agency_invoice_payments_reference_idx ON public.agency_invoice_payments (upper(reference));
     CREATE TABLE public.agency_invoice_payment_voids (
         payment_id uuid PRIMARY KEY REFERENCES public.agency_invoice_payments(id) ON DELETE RESTRICT,
         reason text NOT NULL CHECK (char_length(btrim(reason)) BETWEEN 1 AND 500),
@@ -219,12 +227,14 @@ RECORD_SQL = f"""
         IF COALESCE(b.available_minor, 0) < 0 THEN  -- OD-L3: a reversal after the reservation is reviewed first
             RETURN QUERY SELECT 'negative_balance'::text, NULL::uuid; RETURN;
         END IF;
+        -- the reference lock (docstring), so no other agency records this reference meanwhile
+        PERFORM pg_advisory_xact_lock({REFERENCE_LOCK}, hashtext(upper(ref)));
         IF EXISTS (SELECT 1 FROM public.agency_invoice_payments p WHERE p.invoice_id = i.id
-                   AND p.method = p_method AND p.reference = ref) THEN
+                   AND p.method = p_method AND upper(p.reference) = upper(ref)) THEN
             RETURN QUERY SELECT 'reference_voided'::text, NULL::uuid; RETURN;  -- a voided reference: a new record
-        ELSIF EXISTS (SELECT 1 FROM public.agency_invoice_payments p WHERE p.method = p_method AND p.reference = ref
+        ELSIF EXISTS (SELECT 1 FROM public.agency_invoice_payments p WHERE upper(p.reference) = upper(ref)
                       AND NOT EXISTS (SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = p.id))
-        THEN
+        THEN  -- one transfer pays one invoice (OD-P7): any invoice, any method
             RETURN QUERY SELECT 'reference_in_use'::text, NULL::uuid; RETURN;
         END IF;
         PERFORM public.stepup_authorize('{PAY_ACTION}', 'agency-invoice:' || i.id,
@@ -243,7 +253,7 @@ RECORD_SQL = f"""
 VOID_SQL = f"""
     CREATE FUNCTION public.agency_invoice_payment_void(p_invoice uuid, p_actor uuid, p_reason text)
     RETURNS TABLE (o_result text, o_payment_id uuid) LANGUAGE plpgsql {DEFINER} AS $$
-    DECLARE i public.agency_invoices%ROWTYPE; pay uuid; reason text := nullif(btrim(p_reason), '');
+    DECLARE i public.agency_invoices%ROWTYPE; pay uuid; pref text; reason text := nullif(btrim(p_reason), '');
     BEGIN
         IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_actor AND role = 'admin' AND is_active) THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::uuid; RETURN;
@@ -262,8 +272,9 @@ VOID_SQL = f"""
         IF i.state <> 'paid' THEN
             RETURN QUERY SELECT 'invalid_state'::text, NULL::uuid; RETURN;
         END IF;
-        SELECT p.id INTO pay FROM public.agency_invoice_payments p WHERE p.invoice_id = i.id
+        SELECT p.id, p.reference INTO pay, pref FROM public.agency_invoice_payments p WHERE p.invoice_id = i.id
             AND NOT EXISTS (SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = p.id);
+        PERFORM pg_advisory_xact_lock({REFERENCE_LOCK}, hashtext(upper(pref)));  -- the reference lock, as the record
         PERFORM public.stepup_authorize('{VOID_ACTION}', 'agency-invoice:' || i.id,
             jsonb_build_object('action', 'void'), 'agency_invoice_payments.void');
         INSERT INTO public.agency_invoice_payment_voids (payment_id, reason, voided_by) VALUES (pay, reason, p_actor);

@@ -381,7 +381,7 @@ async def admin_invoice_document(invoice_id: str, request: Request,
     return await _document_link(request, row[0], invoice_id)
 
 
-# ── admin: agency payment records (Partner item 12, migration 0092; OD-P7: one full payment per invoice) ───────────
+# ── admin: agency payment records (Partner item 12, migration 9005; OD-P7: one full payment per invoice) ───────────
 
 class PaymentIn(BaseModel):
     """What an administrator paid by hand: the record moves no money and calls no provider."""

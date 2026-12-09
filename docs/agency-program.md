@@ -445,8 +445,9 @@ path here sends money. Paying any agency still needs the owner's separate approv
     - the agency is not verified (`agency_unverified`);
     - the country or the currency is not enabled (`country_not_enabled`, `currency_not_enabled`);
     - the available balance is negative (`negative_balance`, OD-L3: review first);
-    - the reference is already used by a live payment (`reference_in_use`), or by a voided payment of this invoice
-      (`reference_voided`);
+    - the reference is already used by a live payment of any invoice, in any method (`reference_in_use`: one transfer
+      pays one invoice), or by a voided payment of this invoice in this method (`reference_voided`). References are
+      compared case-insensitively and stored as typed;
     - a field is invalid (400 `bad_request`): `paid_on` is in the future or before the invoice date, or the method is
       unknown.
   - A `restricted` agency (closed not for cause) may be paid (OD-P5, owner 2026-12-05).
@@ -463,4 +464,7 @@ path here sends money. Paying any agency still needs the owner's separate approv
   - It lists approved invoices where: the payments switch is on, there is no funds hold, the portal is `full` or
     `restricted`, the agency is verified, the country and currency are enabled, and the balance is `>= 0`.
   - `payout_line_ref` is optional now; the payout session's PR-C makes it required.
-- Locks, in 0080's order: the agencies row FOR SHARE, then 0074's per-agency lock, then the invoice row.
+- Locks, in 0080's order: the agencies row FOR SHARE, then 0074's per-agency lock, then the invoice row, then a lock
+  on the upper-cased reference (record and void alike), so two agencies never record the same reference at once.
+- A payment recorded after a backup is lost in a restore and must be recorded again before any agency payment or
+  payout batch (docs/backup-recovery.md).
