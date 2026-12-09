@@ -1,11 +1,13 @@
 [Unit]
-Description=HyperChat PostgreSQL logical backup (DEV: hyperchat_dev on 15/restoretest)
-After=postgresql@15-restoretest.service
-Requires=postgresql@15-restoretest.service
+Description=HyperChat PostgreSQL logical backup (DEV: hyperchat_dev)
+# The cluster dependency lives in exactly one drop-in, installed together with this unit (docs/backup-recovery.md):
+# hyperchat-dev-pgbackup.service.d/cluster-15-restoretest.conf (shared VPS) or cluster-17-hyperchat_dev.conf (DEV's
+# own host). A drop-in cannot remove a dependency, so none is here; without a cluster drop-in the unit fails.
+AssertPathExistsGlob=/etc/systemd/system/hyperchat-dev-pgbackup.service.d/cluster-*.conf
 
 [Service]
 Type=oneshot
-# The same installed script as production, DEV profile: its own database, cluster tools (15), directory
+# The same installed script as production, DEV profile: its own database, its cluster's tools, directory
 # (/var/backups/hyperchat-dev) and witness. docs/backup-recovery.md.
 Environment=HYPERCHAT_BACKUP_ENV=dev
 ExecStart=/usr/local/sbin/hyperchat-pgbackup

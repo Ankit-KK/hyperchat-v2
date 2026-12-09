@@ -1,5 +1,6 @@
-import { Button } from "@hyperchat/ui";
 import { accentColor, formatAmount, imageSrc, type Creator, type Goal, type Pricing } from "./creator";
+import { kindsFor, minimumFor, type Kind } from "./kinds";
+import { DonatePanel } from "./donate-panel";
 
 type Props = { creator: Creator; pricing: Pricing | null; goal: Goal | null };
 
@@ -56,15 +57,8 @@ export function CreatorView({ creator, pricing, goal }: Props) {
           <h2 id="send-heading" className="text-2xl">
             Interact with {creator.name}
           </h2>
-          <p className="mt-2 text-muted-foreground">
-            Send a message, a voice note or a sound that plays live on stream.
-          </p>
-          <Button size="lg" className="mt-5 w-full sm:w-auto" disabled aria-describedby="send-soon">
-            Send an interaction
-          </Button>
-          <p id="send-soon" className="mt-2 text-sm text-muted-foreground">
-            Coming soon: sending interactions from this page is not open yet.
-          </p>
+          <p className="mt-2 text-muted-foreground">Send a message that appears live on stream.</p>
+          <DonatePanel creator={creator} pricing={pricing} accent={accent} />
         </section>
 
         <div className="flex flex-col gap-6">
@@ -105,12 +99,23 @@ function GoalCard({ goal, accent }: { goal: Goal; accent: string }) {
   );
 }
 
+const CARD_LABELS: Record<Kind, string> = {
+  text: "Text message",
+  voice: "Voice message",
+  media: "Image or GIF",
+  hypersound: "HyperSound",
+  ai_sfx: "AI sound effect",
+  ai_music: "AI music",
+};
+
 function PricingCard({ pricing, creator }: { pricing: Pricing; creator: Creator }) {
-  const rows: [string, number][] = [["Text message", pricing.min_text]];
-  if (pricing.tts_enabled && creator.tts_enabled) rows.push(["Text-to-speech", pricing.min_tts]);
-  rows.push(["Voice message", pricing.min_voice]);
-  if (creator.soundboard_enabled) rows.push(["Sound", pricing.min_hypersound]);
-  if (creator.media_upload_enabled) rows.push(["Image or GIF", pricing.min_media]);
+  // The kinds the form offers, from the same switches (kindsFor), so the card never lists what cannot be sent.
+  const rows: [string, number][] = kindsFor(creator).flatMap((kind): [string, number][] => [
+    [CARD_LABELS[kind], minimumFor(pricing, kind)],
+    ...(kind === "text" && pricing.tts_enabled && creator.tts_enabled
+      ? [["Text-to-speech", pricing.min_tts] as [string, number]]
+      : []),
+  ]);
   return (
     <section aria-labelledby="pricing-heading" className="rounded-lg border border-border p-5">
       <h2 id="pricing-heading" className="text-xl">

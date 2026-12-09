@@ -2,7 +2,8 @@
  * Host routing for apps/web (review §3.1, §9.3): one deploy serves the public site, auth., dashboard. and overlay.
  * The Host header picks a zone; every zone except public lives under an internal path segment that the proxy
  * rewrites to. The segments are reserved creator slugs (backend/app/admin/service.py RESERVED_SLUGS), so no creator
- * page can ever collide with them, and the proxy answers 404 when one is requested directly on any host.
+ * page can ever collide with them, and the proxy answers 404 when one is requested directly on any host (except the
+ * auth host's exact `/auth`, the API's Google failure link, which redirects to `/`).
  */
 export type Zone = "public" | "auth" | "dashboard" | "overlay";
 
@@ -71,10 +72,52 @@ export function zoneFor(host: string | null, map: Map<string, Zone>): Zone {
   return (host && map.get(normalizeHost(host))) || "public";
 }
 
-export type Route = { kind: "notFound" } | { kind: "next" } | { kind: "rewrite"; pathname: string };
+export type Route =
+  | { kind: "notFound" }
+  | { kind: "next" }
+  | { kind: "rewrite"; pathname: string }
+  | { kind: "redirect"; pathname: string };
 
 export function routeFor(zone: Zone, pathname: string): Route {
+  // The API sends a failed Google sign-in to {auth}/auth?error= (backend routers/auth.py): send it to the sign-in
+  // page, query kept. Only this exact path is redirected; nothing under it is ever served.
+  if (zone === "auth" && /^\/auth\/?$/i.test(pathname)) return { kind: "redirect", pathname: "/" };
   if (INTERNAL.test(pathname)) return { kind: "notFound" }; // never reachable by its internal path, on any host
   if (zone === "public") return { kind: "next" };
   return { kind: "rewrite", pathname: `/${ZONE_SEGMENT[zone]}${pathname === "/" ? "" : pathname}` };
 }
+
+/** A path-only redirect target (`?next=`): one leading slash, no "//" and no backslash, the API's own rule. */
+export function safeNext(next: string | null | undefined): string {
+  return next && next.startsWith("/") && !next.startsWith("//") && !next.includes("\\") ? next : "/";
+}
+
+/**
+ * The same deployment's origin for another zone, from the browser's own origin: auth.X <-> dashboard.X. Every mapped
+ * host pair follows that naming (DEFAULT_HOST_MAP); any other origin gets null and the caller stays where it is.
+ */
+export function siblingOrigin(origin: string, to: "auth" | "dashboard"): string | null {
+  const from = to === "auth" ? "dashboard" : "auth";
+  const url = new URL(origin);
+  if (!url.hostname.startsWith(`${from}.`)) return null;
+  url.hostname = `${to}.${url.hostname.slice(from.length + 1)}`;
+  return url.origin;
+}
+
+/**
+ * The public host's origin for a page on auth. or dashboard. (links back to the website): the same name without that
+ * label, kept only if the host map calls it public (*.localhost counts: the built-in map's localhost entries). The port
+ * is kept; http only for localhost. Anything else gets null, and the caller shows no link.
+ */
+export function publicOriginFor(host: string | null, map: Map<string, Zone>): string | null {
+  if (!host) return null;
+  const name = normalizeHost(host);
+  const match = /^(?:auth|dashboard)\.(.+)$/.exec(name);
+  if (!match || map.get(match[1]!) !== "public") return null;
+  const port = /:(\d+)$/.exec(host.trim())?.[1];
+  const local = match[1] === "localhost" || match[1]!.endsWith(".localhost");
+  return `${local ? "http" : "https"}://${match[1]}${port ? `:${port}` : ""}`;
+}
+
+/** The host map this deployment serves (WEB_HOST_MAP, else the built-in one). */
+export const hostMap = () => parseHostMap(process.env.WEB_HOST_MAP || DEFAULT_HOST_MAP);

@@ -13,7 +13,10 @@
   var startBtn = document.getElementById("start");
   var audio = document.getElementById("audio");
   var token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
-  history.replaceState(null, "", location.pathname);  // the token leaves the address bar at once
+  // In a normal browser the token leaves the address bar at once. Inside OBS (window.obsstudio, set by obs-browser
+  // when the page's script context is created) it stays: OBS's refresh options reload the CURRENT URL, OBS has no
+  // address bar, and a fragment is never sent to a server.
+  if (!("obsstudio" in window)) history.replaceState(null, "", location.pathname);
 
   function status(text) { statusEl.textContent = text; }
   if (!/^obs_[0-9a-f]{64}$/.test(token) && !/^[A-Za-z0-9_-]{16,200}$/.test(token)) {
