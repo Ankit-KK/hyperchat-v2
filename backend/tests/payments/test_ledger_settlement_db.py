@@ -275,12 +275,13 @@ def test_a_line_progresses_from_pending_to_settled_without_a_conflict(importer):
     sid = _creator()
     did, pid = _inr_donation(sid)
     ref = _ref("pay_")
-    importer([_line(ref, pid, 10000, settled=False)])
+    w = _when()
+    importer([_line(ref, pid, 10000, settled=False, when=w)])
     assert _matches(ref) == [("pending", None, 10000, None)]
-    later, _ = importer([_line(ref, pid, 10000, settled=True)])  # the same line, now settled: a state row, not a conflict
+    later, _ = importer([_line(ref, pid, 10000, settled=True, when=w)])  # the same line, now settled: a state row, not a conflict
     assert later["result"] == "imported" and later["lines_new"] == 0 and later["classes"] == {"exact": 1}
     assert [m[0] for m in _matches(ref)] == ["pending", "exact"] and _count("ledger_settlement_line_states") == 2
-    again, _ = importer([_line(ref, pid, 10000, settled=True)])  # the same state again: nothing new
+    again, _ = importer([_line(ref, pid, 10000, settled=True, when=w)])  # the same state again: nothing new
     assert _count("ledger_settlement_line_states") == 2 and [m[0] for m in _matches(ref)] == ["pending", "exact"]
 
 
