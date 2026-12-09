@@ -40,7 +40,7 @@ from app.payments import rules
 from app.payments.stripe import CHARGE_ID, PAYMENT_INTENT, StripeError
 from app.security.audit import security_event
 
-COUNTRY = re.compile(r"^[A-Z]{2}$")
+COUNTRY = re.compile(r"^[A-Z]{2}\Z")
 logger = logging.getLogger(__name__)
 
 OPEN_ATTEMPT_SQLSTATE = "HC075"  # donations_intent_guard: an earlier attempt is paid or may still be paid
@@ -129,7 +129,8 @@ class AttemptStore:
 async def record_card_signal(service, donation_id: str, payment_intent) -> str:
     """P-2 (register 2026-12-05): after a signed Stripe completion, the card's issuing country from the charge, read
     with the read-only key (OD-S2), stored once on the attempt; a country other than the routing record's is logged
-    for targeted review (GP-03, GP-26: never a hold, a refusal or a payout exclusion). Best effort: every failure is
+    for targeted review (GP-03, GP-26: never a hold, a refusal or a payout exclusion). It runs after the webhook's
+    response is sent (the route's BackgroundTasks), so a slow Stripe read never delays it. Best effort: every failure is
     logged by reason and changes nothing; it never touches the webhook's answer. shortcut: a failed read is not
     retried, so that attempt keeps no card country; a later reader (e.g. the monitor) would be the upgrade.
     The outcome (a reason code) is returned for tests and the log."""
@@ -162,7 +163,7 @@ async def record_card_signal(service, donation_id: str, payment_intent) -> str:
         return _signal(donation_id, "record_failed")
     if row is None:
         return "already_recorded"
-    if row["intent_country"] != country:
+    if row["intent_country"] is not None and row["intent_country"] != country:  # no routed country: no mismatch
         security_event("payment_card_country_mismatch", donation_id=donation_id, card_country=country,
                        routed_country=row["intent_country"])
         return "mismatch"

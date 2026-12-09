@@ -20,7 +20,7 @@ from app.payments.service import GATEWAY_UNAVAILABLE
 from app.payments.stripe import SessionState, StaticCountry, StripeError
 from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_streamer, make_user, requires_db, signed_in
 from tests.payments.test_payments_db import client, rz_env, webhook  # noqa: F401 (fixtures)
-from tests.payments.test_stripe_db import FakeStripe, event, header, post, stripe  # noqa: F401 (fixture)
+from tests.payments.test_stripe_db import W, FakeStripe, event, header, post, stripe  # noqa: F401 (fixture)
 
 pytestmark = requires_db
 P = "/api/v1/public/streamers"
@@ -457,3 +457,49 @@ def test_gp07_the_preference_reorders_the_offer_and_never_unlocks_a_gateway(both
         assert options() == ["razorpay"]
     finally:
         both.app_state.payments.launch_gate = None
+
+
+def test_p2_the_webhook_answers_before_the_card_country_read_which_still_records_afterwards(both):
+    """The two Stripe GETs run after the response is sent (BackgroundTasks): a blocked reader never holds the 200."""
+    import anyio
+    out = pay(both, "authtest-at-p2bg", "stripe")
+    pi = "pi_TEST" + secrets.token_hex(8)
+    _reader(both.fake_stripe, pi)
+    unblock, reading, answered = threading.Event(), threading.Event(), threading.Event()
+    sent: list[dict] = []
+    inner = both.fake_stripe.retrieve_raw
+
+    async def blocked(path):
+        reading.set()
+        await anyio.to_thread.run_sync(unblock.wait)
+        return await inner(path)
+    both.fake_stripe.retrieve_raw = blocked
+    raw = event(row(out["order_id"])["provider_order_id"], out["order_id"], intent=pi)
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "https",
+             "path": W, "raw_path": W.encode(), "query_string": b"", "root_path": "",
+             "server": ("testserver", 443), "client": ("127.0.0.1", 50000),
+             "headers": [(b"host", b"testserver"), (b"content-type", b"application/json"),
+                         (b"content-length", str(len(raw)).encode()),
+                         (b"stripe-signature", header(both.secret, raw).encode())]}
+    chunks = [{"type": "http.request", "body": raw, "more_body": False}]
+
+    async def receive():
+        if chunks:
+            return chunks.pop()
+        await anyio.sleep_forever()
+
+    async def send(message):
+        sent.append(message)
+        if message["type"] == "http.response.body" and not message.get("more_body"):
+            answered.set()
+    done = both.portal.start_task_soon(both.app, scope, receive, send)
+    try:
+        assert answered.wait(10) and reading.wait(10)  # the full answer went out while the reader is still blocked
+        assert not unblock.is_set() and sent[0]["status"] == 200
+        assert json.loads(b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")) == {
+            "status": "completed"}
+        assert _card(out["order_id"]) == (None, "success")  # paid, and not yet signalled
+    finally:
+        unblock.set()
+        done.result(10)
+    assert _card(out["order_id"]) == ("US", "success")  # recorded afterwards

@@ -162,10 +162,11 @@ intent's advisory lock) and refuses a Stripe attempt for an India-routed or unkn
 - **Stripe eligibility (OD-F1, OD-G1)**: `HYPERCHAT_STRIPE_CURRENCY_MINIMUMS` lists the only currencies Stripe takes
   and each minimum; nothing is built in and INR refuses to start. Stripe itself stays off until it is approved.
 - **Card country (P-2)**: `donations.card_country`, set once on a Stripe attempt, is a review signal only: nothing reads
-  it to hold, refuse or exclude a payment. After a signed paid completion commits, the webhook reads the PaymentIntent
-  and its latest charge with the read-only key (`HYPERCHAT_STRIPE_READONLY_KEY`) and stores
+  it to hold, refuse or exclude a payment. After a signed paid completion commits, and after the webhook's response is
+  sent (BackgroundTasks, so Stripe's delivery never waits on it), the app reads the PaymentIntent and its latest charge with the read-only key (`HYPERCHAT_STRIPE_READONLY_KEY`) and stores
   `payment_method_details.card.country`. A country other than the intent's routed country logs
-  `payment_card_country_mismatch` (ids and the two countries) for targeted review. Any failure logs
+  `payment_card_country_mismatch` (ids and the two countries) for targeted review; without a routed country it is
+  recorded and nothing is logged as a mismatch. Any failure logs
   `payment_card_country_unavailable` with a reason and changes nothing, never the webhook's answer; a failed read is
   not retried. **The read-only key needs Charges read** for this: the W3 sandbox key (Checkout Sessions and
   PaymentIntents read) is refused on `/v1/charges` (reason `stripe_auth`).

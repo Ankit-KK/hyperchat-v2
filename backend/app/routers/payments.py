@@ -14,7 +14,7 @@ The status token is only ever read from the X-Status-Token header, never from th
 
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import JSONResponse
 
 from app.auth.dependencies import client_ip
@@ -94,13 +94,15 @@ async def razorpay_webhook(request: Request):
 
 
 @webhooks_router.post("/stripe")
-async def stripe_webhook(request: Request):
+async def stripe_webhook(request: Request, background: BackgroundTasks):
     """Migration 0058, as the Razorpay webhook: server to server, the raw body capped, then verified inside
     PostgreSQL (Stripe-Signature) before anything is parsed or written."""
     received_at = datetime.now(UTC)
     service = _service(request)
     body = await _capped_body(request, STRIPE_WEBHOOK_MAX_BYTES)
-    result = await service.stripe_webhook(body, request.headers.get("stripe-signature"), received_at)
+    # P-2: the card-country read runs after this response is sent (background.add_task)
+    result = await service.stripe_webhook(body, request.headers.get("stripe-signature"), received_at,
+                                          background.add_task)
     return JSONResponse(result, headers=NO_STORE)
 
 

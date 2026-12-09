@@ -555,7 +555,7 @@ class PaymentService:
         return {**hint, **({"app_check": check} if check else {})}
 
     # ── POST /api/v1/webhooks/stripe (migration 0058) ──────────────────────
-    async def stripe_webhook(self, body: bytes, header: str | None, received_at: datetime) -> dict:
+    async def stripe_webhook(self, body: bytes, header: str | None, received_at: datetime, defer=None) -> dict:
         """Verified by the database's secrets first (503 / 401 as Razorpay's), then the moderation hint, then the
         receive definer, which re-verifies and binds everything from the signed body."""
         signed = await self.repo.stripe_signers(body, header)
@@ -573,11 +573,13 @@ class PaymentService:
             raise ApiError(400, "Malformed payload", "webhook_malformed")
         result = await self.repo.stripe_receive(body, header, received_at, await self._stripe_hint(payload))
         answer = self._answer(result)
-        if result.get("result") == "completed" and result.get("donation_id"):  # P-2: committed, then the signal
+        # P-2: only a committed paid completion, and only after the response is sent (`defer` is the route's
+        # BackgroundTasks.add_task: two Stripe GETs must never hold Stripe's delivery); without `defer`, no signal
+        if defer is not None and result.get("result") == "completed" and result.get("donation_id"):
             data = payload.get("data")
             session = data.get("object") if isinstance(data, dict) else None
             pi = session.get("payment_intent") if isinstance(session, dict) else None
-            await record_card_signal(self, result["donation_id"], pi.get("id") if isinstance(pi, dict) else pi)
+            defer(record_card_signal, self, result["donation_id"], pi.get("id") if isinstance(pi, dict) else pi)
         return answer
 
     async def _stripe_hint(self, payload: dict) -> dict:
