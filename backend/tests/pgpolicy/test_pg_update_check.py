@@ -163,7 +163,7 @@ def test_the_check_has_no_command_that_installs_or_restarts():
 
 def test_service_alerts_through_the_existing_unit_and_has_no_network():
     svc = (DIR / "hyperchat-dev-pgcheck.service").read_text(encoding="utf-8")
-    assert "OnFailure=hyperchat-offsite-alert@%n.service" in svc
+    assert "OnFailure=hyperchat-dev-pgcheck-alert.service" in svc and "offsite-alert" not in svc.replace("off-site alert", "")
     assert "ExecStart=/usr/local/sbin/hyperchat-pg-update-check" in svc
     assert "StateDirectory=hyperchat-pgcheck" in svc and "RestrictAddressFamilies=AF_UNIX" in svc
     for line in ("NoNewPrivileges=yes", "ProtectSystem=strict", "PrivateTmp=yes", "ProtectHome=yes"):

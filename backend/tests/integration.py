@@ -309,8 +309,12 @@ def drop_synthetic_payment_evidence() -> None:
                                "on a scratch database")
         # Stripe reversals stage A: pending Stripe evidence (append-only, RESTRICT on the webhook events); absent below
         pending = owner.execute("SELECT to_regclass('public.payment_integrity_pending')").fetchone()[0] is not None
+        # 0084 (W4 B): owner resolutions of mismatch events (append-only, RESTRICT on the webhook events)
+        resolved = owner.execute("SELECT to_regclass('public.payment_evidence_mismatch_resolutions')").fetchone()[0]
         guards = EVIDENCE_GUARDS + ((("payment_integrity_pending", "payment_integrity_pending_guard"),)
-                                    if pending else ())
+                                    if pending else ()) + (((
+                                        "payment_evidence_mismatch_resolutions",
+                                        "payment_evidence_mismatch_resolutions_guard"),) if resolved else ())
         with owner.transaction():
             for table, guard in guards:
                 owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {guard}")
@@ -321,6 +325,9 @@ def drop_synthetic_payment_evidence() -> None:
                           "OR order_id LIKE %(slug)s", params)  # 0053's audit (RESTRICT on donations)
             owner.execute(f"DELETE FROM public.payment_integrity_events WHERE webhook_event_id IN {synthetic_events} "
                           f"OR donation_id IN {SYNTHETIC_DONATIONS}", params)
+            if resolved:
+                owner.execute(f"DELETE FROM public.payment_evidence_mismatch_resolutions WHERE webhook_event_id IN "
+                              f"{synthetic_events}", params)
             owner.execute(f"DELETE FROM public.payment_webhook_events WHERE id IN {synthetic_events}", params)
             for table, guard in guards:
                 owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {guard}")
@@ -478,6 +485,14 @@ def cleanup_synthetic_rows() -> None:
             owner.execute("DO $$ BEGIN IF to_regclass('public.exchange_rate_fetch_failures') IS NOT NULL THEN "
                           "DELETE FROM public.exchange_rate_fetch_failures; END IF; END $$")
             owner.execute("DELETE FROM public.system_alerts WHERE source = 'exchange_rates'")
+            # 0084 (W4 B): the reversal alerts and the payout clearances (append-only; scratch databases only)
+            owner.execute("DELETE FROM public.system_alerts WHERE source = 'payments_reversals'")
+            if owner.execute("SELECT to_regclass('public.payment_payout_clearances') IS NOT NULL").fetchone()[0]:
+                owner.execute("ALTER TABLE public.payment_payout_clearances DISABLE TRIGGER "
+                              "payment_payout_clearances_guard_truncate")
+                owner.execute("TRUNCATE public.payment_payout_clearances")
+                owner.execute("ALTER TABLE public.payment_payout_clearances ENABLE TRIGGER "
+                              "payment_payout_clearances_guard_truncate")
         with fixture_db() as owner:  # creator audits are RESTRICT / append-only for the runtime roles (0020, 0023)
             synthetic_creators = "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)"
             # 0042: automatic activations (RESTRICT on the creator and its status event), and the test operator's
