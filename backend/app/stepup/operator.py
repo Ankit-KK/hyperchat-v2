@@ -36,8 +36,12 @@ cannot do any of this.
                               EMERGENCY ROLLBACK (e.g. administrators locked out): MFA enforcement active -> draft.
                               Admin routes then work without passkey assurance again; passkeys, grants and the audit
                               history are untouched. Recorded as an enforcement_changed event with the operator and
-                              reason. Already draft: changes and records nothing (exit 0). Activation is NOT a command
-                              here: it stays a separately approved step.
+                              reason. Already draft: changes and records nothing (exit 0).
+  enforcement-activate --reason TEXT --operator NAME --confirm-database DB
+                              MFA enforcement draft -> active, a SEPARATELY APPROVED step (P4). Refused by the database
+                              (exit 2, nothing changed) unless every active administrator has two active passkeys and
+                              at least one administrator is active. Recorded as an enforcement_changed event with the
+                              operator and reason. Already active: changes and records nothing (exit 0).
 Every change is a single audited database function; exit codes: 0 done, 2 refused.
 """
 
@@ -111,6 +115,9 @@ def main(argv: list[str] | None = None, *, google: GoogleOAuth | None = None, sl
     draft = sub.add_parser("enforcement-draft")
     for flag in ("--reason", "--operator", "--confirm-database"):
         draft.add_argument(flag, required=True)
+    activate = sub.add_parser("enforcement-activate")
+    for flag in ("--reason", "--operator", "--confirm-database"):
+        activate.add_argument(flag, required=True)
     args = parser.parse_args(argv)
 
     with _connect() as conn:
@@ -152,6 +159,19 @@ def main(argv: list[str] | None = None, *, google: GoogleOAuth | None = None, sl
             if outcome != "ok":
                 return _refuse(outcome)
             print(f"enforcement-draft: {database} is now draft (administrator MFA no longer enforced).")
+            return 0
+        if args.command == "enforcement-activate":
+            try:
+                outcome = conn.execute("SELECT public.stepup_enforcement_activate(%s, %s) AS r",
+                                       (args.operator, args.reason)).fetchone()["r"]
+            except psycopg.errors.Error as exc:
+                return _refuse(exc.diag.message_primary or exc.sqlstate or "database error")
+            if outcome == "already_active":
+                print(f"enforcement-activate: {database} is already active; nothing changed.")
+                return 0
+            if outcome != "ok":
+                return _refuse(outcome)
+            print(f"enforcement-activate: {database} is now active (administrator MFA enforced).")
             return 0
         if args.command == "link-google":
             if not args.verified_by.strip():
