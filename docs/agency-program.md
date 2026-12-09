@@ -397,7 +397,8 @@ eligibility writer counts only donations at or after `activated_at`.
 ## Funds-control eligibility writer (G2, migration 9004, fail-closed)
 
 An accrual counts toward the agency's invoice balance only once `agency_commission_eligibility` holds its row. The
-writer `agency_commission_eligibility_post(donation)` (and `agency_commission_eligibility_post_pending(max)`, run by
+writer `agency_commission_eligibility_post(donation)` (and the paged `agency_commission_eligibility_post_pending(max,
+after)`, run page by page by
 `python -m app.agency.eligibility --max N` as `hyperchat_ledger` from the ledger poster's unit) writes it when **all**
 hold, otherwise it returns the first reason and writes nothing:
 
@@ -415,8 +416,12 @@ hold, otherwise it returns the first reason and writes nothing:
 
 The row's evidence records the settlement evidence, the payout rule, the holdback end, the verification event and the
 activation time. `HYPERCHAT_AGENCY_ELIGIBILITY_ENABLED` is false by default (the CLI then exits 0 without connecting).
-Lock order: the agencies row, 0074's per-agency lock (an eligibility row moves the balance), then the ledger poster's
-per-donation lock. The writer's role is one constant, `hyperchat_ledger` (0073's posters' role), until the poster's
+Locks, in this order: the agencies row FOR SHARE (it waits for a suspension or closure, never for 0073's accrual
+insert, whose foreign key takes FOR KEY SHARE there), 0074's per-agency lock (an eligibility row moves the balance),
+then the ledger poster's per-donation lock, only tried: when it is held the result is `busy`, nothing is written and the
+next pass retries. A page visits at most `max` accruals (one transaction) and returns the last id visited, so locks stay
+bounded and a permanently ineligible accrual never starves a later one. The payout rule and the holdback are read with
+`clock_timestamp()` after the locks. `busy` joins the reasons. The writer's role is one constant, `hyperchat_ledger` (0073's posters' role), until the poster's
 LOGIN role (`hyperchat_ledger_poster`, 0087) is in the chain. It writes records only; no code path sends money.
 
 Evidence needed before anything is eligible: W9 settlement ingestion (Razorpay settlement id + UTR reconciled to bank

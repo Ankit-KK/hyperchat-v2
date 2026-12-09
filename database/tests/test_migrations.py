@@ -885,7 +885,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)", "agency_affiliation_activate(uuid,uuid)",
                 # 9004 (G2): readonly SELECT on the switches, the writer and its runner for the poster role only
                 "agency_finance_switches", "agency_commission_eligibility_post(uuid)",
-                "agency_commission_eligibility_post_pending(integer)")
+                "agency_commission_eligibility_post_pending(integer,bigint)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}

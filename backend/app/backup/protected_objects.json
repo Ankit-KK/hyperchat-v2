@@ -70,7 +70,7 @@
     "hyperchat_ledger"
    ]
   },
-  "public.agency_commission_eligibility_post_pending(integer)": {
+  "public.agency_commission_eligibility_post_pending(integer,bigint)": {
    "from": "0001",
    "roles": [
     "hyperchat_ledger"

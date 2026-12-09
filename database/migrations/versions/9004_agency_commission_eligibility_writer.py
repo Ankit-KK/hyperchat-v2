@@ -28,12 +28,22 @@ Revises: 9002 (agency verification and affiliation activation), on the Partner s
   The row's evidence: the funds-control evidence, the payout rule id, the holdback end, the verification event and the
   activation time. Rows stay append-only; a later reversal lowers the 0074/0080 balance, never deletes eligibility
   (OD-L3).
-* agency_commission_eligibility_post_pending(max) -> jsonb counts: accruals with no eligibility row, oldest first (held
-  ones too: a lifted hold makes one eligible), at most `max` written; {"disabled": 1} at once while the switch is off.
+* agency_commission_eligibility_post_pending(max, after) -> jsonb {"counts", "last"}: ONE PAGE. It visits at most `max`
+  accruals with no eligibility row and ledger_entry_id > after (NULL: from the start), in ledger_entry_id order (held
+  ones too: a lifted hold makes one eligible), and returns the counts and the last id visited, or "last": NULL when
+  the page was not full (done). Each page is one transaction, so the locks one transaction holds stay bounded by
+  `max`, and a permanently ineligible accrual never starves a later one. {"counts": {"disabled": 1}, "last": NULL} at
+  once while the switch is off. The CLI loops over pages.
 
-Lock order: the agencies row, then 0074's per-agency advisory lock (0080's order for every payability writer: an
-eligibility row moves the balance), then the ledger poster's per-donation lock (0067). The poster holds only the last,
-and 0080's writers only the first two, so no wait forms a cycle.
+Locks, in this order:
+* the agencies row FOR SHARE (as 0074's submission): it waits for a suspension or closure, but not for 0073's accrual
+  insert, whose foreign key takes FOR KEY SHARE on the same row while the poster holds its per-donation locks;
+* 0074's per-agency advisory lock (0080's order for every payability writer: an eligibility row moves the balance);
+* the ledger poster's per-donation lock (0067), only TRIED (pg_try_advisory_xact_lock): when the poster or another
+  batch holds it, the result is 'busy', nothing is written and the next pass retries. Two batches walking in different
+  orders (ledger_post_pending by created_at, this one by ledger_entry_id) therefore never wait on each other.
+The payout rule in force and the holdback are read with clock_timestamp() after the locks, so a rule committed while
+the writer waited is seen.
 
 The poster role is ONE constant: hyperchat_ledger, the role 0073's posters run as, until the poster's LOGIN role
 (hyperchat_ledger_poster, PR 279's 0087, not yet in this chain) is; then only POSTER_ROLE changes (and, as 0087 does,
@@ -70,7 +80,7 @@ EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
 POSTER_ROLE = "hyperchat_ledger"  # the ONE role that runs the writer (coordinator Q3; see the docstring)
 SWITCHES = ("eligibility", "payments")
 POST = "public.agency_commission_eligibility_post(uuid)"
-PENDING = "public.agency_commission_eligibility_post_pending(integer)"
+PENDING = "public.agency_commission_eligibility_post_pending(integer, bigint)"
 POSTER_FUNCTIONS = (POST, PENDING)
 INTERNAL = ("public.agency_finance_switch_on(text)", "public.agency_funds_control_evidence(uuid)")
 WRITER = "agency_commission_eligibility_post"
@@ -111,10 +121,12 @@ POST_SQL = f"""
         IF NOT FOUND THEN
             RETURN 'no_accrual';
         END IF;
-        -- the lock order (module docstring): the agencies row, 0074's lock, then the ledger poster's own lock
-        SELECT * INTO g FROM public.agencies WHERE id = k.agency_id FOR UPDATE;
+        -- the lock order (module docstring): the agencies row FOR SHARE, 0074's lock, then the poster's lock, tried
+        SELECT * INTO g FROM public.agencies WHERE id = k.agency_id FOR SHARE;
         PERFORM pg_advisory_xact_lock({AGENCY_LOCK}, hashtext(g.id::text));
-        PERFORM pg_advisory_xact_lock({LEDGER_LOCK}, hashtext(p_donation::text));
+        IF NOT pg_try_advisory_xact_lock({LEDGER_LOCK}, hashtext(p_donation::text)) THEN
+            RETURN 'busy';  -- the poster or another batch holds this donation: nothing written, the next pass retries
+        END IF;
         IF EXISTS (SELECT 1 FROM public.agency_commission_eligibility WHERE donation_id = p_donation) THEN
             RETURN 'already_eligible';
         END IF;
@@ -161,7 +173,7 @@ POST_SQL = f"""
             RETURN 'commission_reversal_pending';  -- the commission has not followed the ledger's newest step
         END IF;
         SELECT x.id, x.payable, x.holdback_days INTO r FROM public.ledger_payout_rules x
-            WHERE x.provider = s.provider AND x.effective_from <= now()
+            WHERE x.provider = s.provider AND x.effective_from <= clock_timestamp()  -- after the locks
             ORDER BY x.effective_from DESC, x.id DESC LIMIT 1;
         IF NOT FOUND THEN
             RETURN 'no_rule';
@@ -169,7 +181,7 @@ POST_SQL = f"""
             RETURN 'not_payable';
         END IF;
         v_until := d.created_at + make_interval(days => r.holdback_days);
-        IF v_until > now() THEN
+        IF v_until > clock_timestamp() THEN
             RETURN 'holdback';
         END IF;
         v_funds := public.agency_funds_control_evidence(p_donation);
@@ -188,30 +200,30 @@ POST_SQL = f"""
 """
 
 PENDING_SQL = f"""
-    CREATE FUNCTION {PENDING.replace('(integer)', '(p_max integer)')} RETURNS jsonb LANGUAGE plpgsql {DEFINER} AS $$
-    DECLARE r record; v_out text; v_written integer := 0; v_counts jsonb := '{{}}'::jsonb;
+    CREATE FUNCTION {PENDING.replace('(integer, bigint)', '(p_max integer, p_after bigint)')} RETURNS jsonb
+    LANGUAGE plpgsql {DEFINER} AS $$
+    DECLARE r record; v_out text; v_visited integer := 0; v_last bigint; v_counts jsonb := '{{}}'::jsonb;
     BEGIN
         IF p_max IS NULL OR p_max < 1 OR p_max > 1000 THEN
             RAISE EXCEPTION 'max is between 1 and 1000' USING ERRCODE = 'invalid_parameter_value';
         END IF;
         IF NOT public.agency_finance_switch_on('eligibility') THEN
-            RETURN jsonb_build_object('disabled', 1);
+            RETURN jsonb_build_object('counts', jsonb_build_object('disabled', 1), 'last', NULL);
         END IF;
-        -- shortcut: rescans every accrual without an eligibility row per call (held ones too, since a lift makes one
-        -- eligible); fine at launch volume, a watermark later
+        -- one page: at most p_max VISITED (not written), so the locks of this transaction stay bounded
         FOR r IN
-            SELECT k.donation_id FROM public.agency_commission_accruals k
-            WHERE NOT EXISTS (SELECT 1 FROM public.agency_commission_eligibility e WHERE e.donation_id = k.donation_id)
+            SELECT k.donation_id, k.ledger_entry_id FROM public.agency_commission_accruals k
+            WHERE k.ledger_entry_id > COALESCE(p_after, -1)
+              AND NOT EXISTS (SELECT 1 FROM public.agency_commission_eligibility e WHERE e.donation_id = k.donation_id)
             ORDER BY k.ledger_entry_id
+            LIMIT p_max
         LOOP
             v_out := public.agency_commission_eligibility_post(r.donation_id);
             v_counts := jsonb_set(v_counts, ARRAY[v_out], to_jsonb(COALESCE((v_counts ->> v_out)::integer, 0) + 1));
-            IF v_out = 'eligible' THEN
-                v_written := v_written + 1;
-                EXIT WHEN v_written >= p_max;
-            END IF;
+            v_visited := v_visited + 1;
+            v_last := r.ledger_entry_id;
         END LOOP;
-        RETURN v_counts;
+        RETURN jsonb_build_object('counts', v_counts, 'last', CASE WHEN v_visited = p_max THEN v_last END);
     END $$
 """
 

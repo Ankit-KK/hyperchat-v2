@@ -18,9 +18,20 @@ MAX = 1000
 
 
 async def run_once(connect, limit: int) -> dict:
-    async with connect() as conn, conn.cursor() as cur:  # autocommit: one statement, one transaction
-        await cur.execute("SELECT public.agency_commission_eligibility_post_pending(%s)", (limit,))
-        return (await cur.fetchone())[0]
+    """Every page, one transaction each (autocommit: one statement each), until the database says it is done. A page
+    visits at most `limit` accruals, so one transaction's locks stay bounded and an ineligible accrual never starves a
+    later one."""
+    totals: dict = {}
+    after = None
+    async with connect() as conn, conn.cursor() as cur:
+        while True:
+            await cur.execute("SELECT public.agency_commission_eligibility_post_pending(%s, %s)", (limit, after))
+            page = (await cur.fetchone())[0]
+            for reason, n in page["counts"].items():
+                totals[reason] = totals.get(reason, 0) + n
+            if page["last"] is None:
+                return totals
+            after = page["last"]
 
 
 async def run_cli(settings, argv: list[str] | None = None) -> int:
