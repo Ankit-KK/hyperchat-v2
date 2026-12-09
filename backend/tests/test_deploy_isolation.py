@@ -1210,6 +1210,7 @@ def test_each_website_app_runs_hardened_in_the_frontend_slice(app, port):
     assert_loopback_bind(env, app)  # loopback only; nginx is the only way in
     assert u["EnvironmentFile"] == f"-/etc/{user}/{app}.env"
     assert u["CacheDirectory"] == user
+    assert u["CacheDirectoryMode"] == "0700"  # the other apps' users cannot list or read it (systemd default: 0755)
     assert u["BindPaths"] == f"/var/cache/{user}:/opt/{user}/current/apps/{app}/.next/cache"
     hidden = {p.lstrip("-") for p in u["InaccessiblePaths"].split()}
     assert FRONTEND_HIDDEN <= hidden, FRONTEND_HIDDEN - hidden

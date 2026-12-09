@@ -32,6 +32,7 @@ MemoryMax=384M
 # Next.js's disposable on-disk cache. The release stays root-owned and read-only; it ships an empty .next/cache
 # directory, and systemd mounts this app's own cache directory (/var/cache/hyperchat-agency) over it.
 CacheDirectory=hyperchat-agency
+CacheDirectoryMode=0700
 BindPaths=/var/cache/hyperchat-agency:/opt/hyperchat-agency/current/apps/agency/.next/cache
 
 # Hardening (as hyperchat-api.service; no MemoryDenyWriteExecute: Node's JIT needs writable code pages)
