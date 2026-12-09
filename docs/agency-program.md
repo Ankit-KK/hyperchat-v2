@@ -466,5 +466,6 @@ path here sends money. Paying any agency still needs the owner's separate approv
   - `payout_line_ref` is optional now; the payout session's PR-C makes it required.
 - Locks, in 0080's order: the agencies row FOR SHARE, then 0074's per-agency lock, then the invoice row, then a lock
   on the upper-cased reference (record and void alike), so two agencies never record the same reference at once.
-- A payment recorded after a backup is lost in a restore and must be recorded again before any agency payment or
-  payout batch (docs/backup-recovery.md).
+- A payment recorded after a backup is lost in a restore and must be recorded again as the first action after the
+  restore (the payment switches on only for that), before any agency payment or payout batch
+  (docs/backup-recovery.md).
