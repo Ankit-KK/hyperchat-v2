@@ -1953,6 +1953,12 @@ HEAD_DELTAS = {
                              "funds-control evidence seam returning NULL, and the agency commission eligibility writer "
                              "and its pending runner for hyperchat_ledger (one constant; the poster's LOGIN role once 0087 is in the chain). Reads the ledger and PAY-15; writes only "
                              "agency_commission_eligibility. No payment object, role or grant on one changes"),
+    "9005": no_payment_delta("Partner Program item 12 (fail-closed, records only): agency_invoices gains 'paid' (0077's "
+                             "guard re-rendered: approved -> paid only with a live payment record, paid -> approved only "
+                             "by a void), agency_invoice_payments and agency_invoice_payment_voids (append-only), the "
+                             "record and void definers for hyperchat_app, agency_invoice_balance re-created from 0080 "
+                             "with paid_minor, and agency_invoices_payable for the poster role. Agency records only: no "
+                             "PAY-15 payment object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

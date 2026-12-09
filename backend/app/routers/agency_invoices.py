@@ -39,6 +39,10 @@ UPLOAD_LIMIT = ("agency:invoice-upload", 30, 24 * 3600)  # per agency per day
 SUBMIT_LIMIT = ("agency:invoice-submit", 30, 24 * 3600)
 _INVOICE_COLUMNS = ("id::text, currency, amount_minor, invoice_number, invoice_date, state, document_state, "
                     "decision_reason, decided_at, created_at")
+# 9005: the live (not voided) payment of a paid invoice, or null: what was paid by hand, never an account detail
+_PAYMENT = ("(SELECT jsonb_build_object('paid_on', p.paid_on, 'method', p.method, 'reference', p.reference) "
+            "FROM public.agency_invoice_payments p WHERE p.invoice_id = i.id AND NOT EXISTS "
+            "(SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = p.id)) AS payment")
 
 # The newest D2 scan attempt of an invoice's document (0077) for the admin list, or null: outcome pending | pass | reject
 # | retry, its reason code, whether the PDF links out (/URI: flagged for the reviewer, never a reject) and the attempts.
@@ -138,7 +142,7 @@ async def _known_currency(cur, currency: str) -> bool:
 
 
 async def _balance(cur, agency_id: str) -> list[dict]:
-    await cur.execute("SELECT currency, eligible_minor, reserved_minor, available_minor, threshold_minor "
+    await cur.execute("SELECT currency, eligible_minor, reserved_minor, available_minor, threshold_minor, paid_minor "
                       "FROM public.agency_invoice_balance(%s)", (agency_id,))
     return await cur.fetchall()
 
@@ -185,7 +189,7 @@ async def agency_invoices(request: Request, principal: AgencyPrincipal = Depends
     """The agency's aggregate balance per currency and its own invoices. Never a creator or a donation."""
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         balance = await _balance(cur, principal.agency_id)
-        await cur.execute(f"SELECT {_INVOICE_COLUMNS} FROM public.agency_invoices WHERE agency_id = %s "
+        await cur.execute(f"SELECT {_INVOICE_COLUMNS}, {_PAYMENT} FROM public.agency_invoices i WHERE agency_id = %s "
                           "ORDER BY created_at DESC LIMIT 200", (principal.agency_id,))
         invoices = [_iso(r) for r in await cur.fetchall()]
     return {"balance": balance, "invoices": invoices}
@@ -320,10 +324,10 @@ async def set_invoice_threshold(agency_id: str, body: ThresholdIn, request: Requ
 
 @admin_invoices_router.get("")
 async def admin_list_invoices(request: Request, current: CurrentUser = Depends(require_admin),
-                              state: Literal["submitted", "under_review", "approved", "rejected", "invalidated",
-                                             "all"] = Query("submitted")) -> dict:
+                              state: Literal["submitted", "under_review", "approved", "paid", "rejected",
+                                             "invalidated", "all"] = Query("submitted")) -> dict:
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(f"SELECT {_INVOICE_COLUMNS}, agency_id::text, legal_name, tax_id, billing_address, "
+        await cur.execute(f"SELECT {_INVOICE_COLUMNS}, {_PAYMENT}, agency_id::text, legal_name, tax_id, billing_address, "
                           f"{_LATEST_SCAN} AS scan FROM public.agency_invoices i WHERE %s = 'all' OR state = %s "
                           "ORDER BY created_at DESC LIMIT 500", (state, state))
         return {"invoices": [_iso(r) for r in await cur.fetchall()]}
@@ -375,3 +379,94 @@ async def admin_invoice_document(invoice_id: str, request: Request,
     if row is None:
         raise AuthError(404, "Invoice not found", "not_found")
     return await _document_link(request, row[0], invoice_id)
+
+
+# ── admin: agency payment records (Partner item 12, migration 0092; OD-P7: one full payment per invoice) ───────────
+
+class PaymentIn(BaseModel):
+    """What an administrator paid by hand: the record moves no money and calls no provider."""
+    model_config = ConfigDict(extra="forbid")
+    paid_on: date
+    method: Literal["bank_transfer", "wire", "other"]
+    reference: StrictStr = Field(min_length=1, max_length=64, pattern=r"^\S(.*\S)?$")  # the definer btrims: none to trim
+    note: StrictStr | None = Field(default=None, max_length=500)
+    payout_line_ref: StrictStr | None = Field(default=None, max_length=100)  # the payout batch line, once PR-C lands
+
+
+class VoidIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: StrictStr = Field(min_length=1, max_length=500)
+
+
+_PAYMENT_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can record a payment"),
+    "bad_request": (400, "Check the payment date (not in the future, not before the invoice date), method and reference"),
+    "not_found": (404, "Invoice not found"),
+    "payments_disabled": (409, "Agency payments are not switched on"),
+    "invalid_state": (409, "Only an approved invoice can be paid, and only a paid one voided"),
+    "agency_suspended": (409, "The agency is suspended: payments are held"),
+    "for_cause_hold": (409, "The agency's payments are held pending the owner's decision"),
+    "agency_closed": (409, "The agency is closed for cause"),
+    "agency_unverified": (409, "The agency's identity and payment details are not verified"),
+    "country_not_enabled": (409, "Agency payouts are not enabled in this agency's country"),
+    "currency_not_enabled": (409, "Agency payouts are not enabled in this currency for the agency's country"),
+    "negative_balance": (409, "The agency's balance is negative: review it before paying"),
+    "reference_voided": (409, "This reference belongs to a voided payment of this invoice: record the new payment's own"),
+    "reference_in_use": (409, "This reference is already recorded for another payment"),
+    "reason_required": (400, "A reason is required to void a payment"),
+}
+
+
+def _payments_enabled(request: Request) -> None:
+    if not request.app.state.settings.agency_payments_enabled:
+        raise AuthError(503, "Agency payment records are switched off", "payments_unavailable", "payments_unavailable")
+
+
+async def _payment_call(request: Request, grant, sql: str, args: tuple, ok: str) -> str:
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            await consume(cur, grant)
+            await cur.execute(sql, args)
+            result, payment_id = await cur.fetchone()
+            if result != ok:
+                raise _Refused(result)
+    except _Refused as refused:
+        status, message = _PAYMENT_REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused), str(refused)) from None
+    return payment_id
+
+
+@admin_invoices_router.post("/{invoice_id}/payment", status_code=201)
+async def record_invoice_payment(invoice_id: str, body: PaymentIn, request: Request,
+                                 current: CurrentUser = Depends(require_admin),
+                                 stepup: StepUp = Depends(step_up("agency.invoice.pay"))) -> dict:
+    """approved -> paid, for the invoice's full amount (step-up agency.invoice.pay on agency-invoice:{id} with
+    {method, reference}). 503 while HYPERCHAT_AGENCY_PAYMENTS_ENABLED is false; the database refuses on its own while
+    its 'payments' switch record is off."""
+    _payments_enabled(request)
+    invoice_id = _uuid(invoice_id, "Invoice not found")
+    grant = stepup.bind(f"agency-invoice:{uid(invoice_id)}", {"method": body.method, "reference": body.reference})
+    payment_id = await _payment_call(
+        request, grant, "SELECT o_result, o_payment_id::text FROM public.agency_invoice_payment_record("
+        "%s, %s, %s, %s, %s, %s, %s)",
+        (invoice_id, current.user.id, body.paid_on, body.method, body.reference, body.note, body.payout_line_ref), "paid")
+    security_event("agency_invoice_paid", level=20, user_id=current.user.id, invoice_id=invoice_id,
+                   payment_id=payment_id, client_ip=client_ip(request))
+    return {"id": invoice_id, "state": "paid", "payment_id": payment_id}
+
+
+@admin_invoices_router.post("/{invoice_id}/payment/void")
+async def void_invoice_payment(invoice_id: str, body: VoidIn, request: Request,
+                               current: CurrentUser = Depends(require_admin),
+                               stepup: StepUp = Depends(step_up("agency.invoice.payment.void"))) -> dict:
+    """paid -> approved (step-up agency.invoice.payment.void on agency-invoice:{id} with {action: void}). The payment
+    record stays, voided by a sibling event; its reference is never reused for this invoice."""
+    _payments_enabled(request)
+    invoice_id = _uuid(invoice_id, "Invoice not found")
+    grant = stepup.bind(f"agency-invoice:{uid(invoice_id)}", {"action": "void"})
+    payment_id = await _payment_call(
+        request, grant, "SELECT o_result, o_payment_id::text FROM public.agency_invoice_payment_void(%s, %s, %s)",
+        (invoice_id, current.user.id, body.reason), "voided")
+    security_event("agency_invoice_payment_voided", level=20, user_id=current.user.id, invoice_id=invoice_id,
+                   payment_id=payment_id, client_ip=client_ip(request))
+    return {"id": invoice_id, "state": "approved", "payment_id": payment_id}

@@ -267,6 +267,9 @@ class Settings(BaseSettings):
     # Partner G2 (migration 9004): the agency commission eligibility writer (python -m app.agency.eligibility, run by
     # the ledger poster's unit). Off by default; the database also refuses while its 'eligibility' switch record is off.
     agency_eligibility_enabled: bool = False
+    # Partner item 12 (migration 9005): the admin payment-record routes. Off by default (503); the database also refuses
+    # while its 'payments' switch record is off. A record moves no money.
+    agency_payments_enabled: bool = False
 
     # ── Razorpay (app.payments): one account, 'primary' (D6); test vs live is the environment's job.
     #    Checkout is "on hold" until its key id and key secret are set; webhooks are refused (401) until its
