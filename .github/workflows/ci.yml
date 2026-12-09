@@ -293,7 +293,7 @@ jobs:
   integration:
     name: Database + integration tests (PostgreSQL 17)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     services:
       postgres:
         image: mirror.gcr.io/library/postgres:17  # Docker Hub's official image via its public mirror (see deploy-config)
