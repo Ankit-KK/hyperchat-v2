@@ -4,7 +4,7 @@ Documentation=file:///usr/local/sbin/hyperchat-pgcheck-notify
 
 [Service]
 Type=oneshot
-# 3 and 4 = maintenance required, 5 = overdue, anything else = the check itself failed; the text is built in the notifier.
+# The notifier picks the message from the check's exit status (see its header); no message text lives in this unit.
 ExecStart=/usr/local/sbin/hyperchat-pgcheck-notify
 # The same Discord credential as the off-site alert (curl --config; never in argv); the check's last run for the item list.
 LoadCredential=notify.curl:/etc/hyperchat-backup/offsite-notify.curl
