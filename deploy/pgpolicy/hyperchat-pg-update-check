@@ -12,7 +12,7 @@
 #                   installed differs from candidate. Limit 30 days.
 #   new majors      a candidate that only exists when the pin is ignored (libpq5 19.x, postgresql-common from PGDG): one
 #                   LOG line, never an alert, never installed without its own owner decision.
-# Exit status (non-zero = the unit fails = OnFailure alert to Discord through the existing off-site alert unit):
+# Exit status (non-zero = the unit fails = OnFailure starts hyperchat-dev-pgcheck-alert.service, which words the alert from it):
 #   0  nothing pending, or pending and already alerted and not yet near its limit
 #   2  the check itself could not run (a tool is missing or failed)
 #   3  first detection of an item (day 0)
