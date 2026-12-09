@@ -58,7 +58,10 @@ _SUBMIT_REFUSALS = {
     "duplicate_number": (409, "An invoice with this number already exists"),
     "duplicate_document": (409, "This document was already submitted"),
     "idempotency_conflict": (409, "This Idempotency-Key was used for a different invoice"),
+    # 0080: a for-cause hold, told to the agency neutrally (it never learns of a fraud hold from an error)
+    "invoicing_on_hold": (409, "Invoicing is on hold for this agency"),
 }
+_SUBMIT_CODES = {"for_cause_hold": "invoicing_on_hold"}
 _DECIDE_REFUSALS = {
     "not_authorized": (403, "Only an active administrator can decide on invoices"),
     "bad_request": (400, "action must be review, approve, reject or invalidate (reason at most 500 characters)"),
@@ -68,6 +71,10 @@ _DECIDE_REFUSALS = {
     "document_unverified": (409, "The document has not passed validation (the PDF scan must pass first: owner decision D2)"),
     "agency_unverified": (409, "The agency's identity and payment details are not verified yet (G7)"),
     "agency_suspended": (409, "The agency is suspended: approval is held pending review"),
+    # 0080 (admin only)
+    "for_cause_hold": (409, "A for-cause hold is open on this agency: approval waits for the owner's decision"),
+    "balance_insufficient": (409, "The agency's balance no longer covers this invoice (a hold, a withheld decision or "
+                                  "a refund after submission): approval is refused"),
 }
 _THRESHOLD_REFUSALS = {
     "not_authorized": (403, "Only an active administrator can set an invoice threshold"),
@@ -86,6 +93,7 @@ class SubmitRefused(AuthError):
     """A refused submission: a machine-readable code, and the maximum eligible amount when the size was the cause."""
 
     def __init__(self, result: str, maximum: int | None) -> None:
+        result = _SUBMIT_CODES.get(result, result)
         status, message = _SUBMIT_REFUSALS[result]
         super().__init__(status, message, result, code=result)
         self.maximum = maximum
@@ -180,7 +188,7 @@ async def invoice_document_upload(body: DocumentIn, request: Request,
                                   principal: AgencyPrincipal = Depends(require_agency)) -> dict:
     """A presigned PUT into the private store's quarantine prefix, for one PDF of exactly `size` bytes."""
     store = _store(request)
-    if principal.agency_status != "active":
+    if principal.agency_status != "active" and principal.access != "restricted":  # OD-P5 restricted portal (0080)
         raise AuthError(409, "A suspended or closed agency cannot submit invoices", "agency_inactive")
     if not await agency_auth(request).limiter.hit_rate_limit(f"agency:{principal.agency_id}", *UPLOAD_LIMIT):
         raise AuthError(429, "Too many uploads today. Please try again tomorrow.", "rate_limited")

@@ -2,7 +2,7 @@
 failure fact (OD-7), Razorpay parity alerts (OD-8 (a)) and the refund-evidence alert (OD-S01-2).
 
 Revision ID: 0084  (reserved for W4 B by the coordinator, 2026-12-06; the final number is set when the PR opens)
-Revises: 0077
+Revises: 0083 (main's head; re-pointed to the newest merged migration at each merge)
 
 Owner approval 2026-12-05 (register Section 0) and 2026-12-06 (OD-5 mechanism: D:\\tmp\\hyperchat-w4\\
 OD5-FAIL-CLOSED-DESIGN.md section 2; no V2 money is paid by any process before G5 and a cutover approval). Nothing
@@ -66,7 +66,9 @@ Objects (owner-owned, search path pg_catalog, pg_temp; every name schema-qualifi
 Alert kinds (source payments_reversals; app.alerts.DB_ONLY_KINDS): payment_dispute_opened, payment_dispute_closed,
 payment_dispute_funds_withdrawn, payment_refund_succeeded (OD-3 (a): error when full or at or above the threshold,
 info otherwise), payment_refund_failed, payment_reversal_held, payment_reversal_failed, payment_accounting_backlog,
-payment_evidence_unattributed, payment_refund_evidence_overdue (OD-S01-2), payment_payout_gate_closed.
+payment_evidence_unattributed, payment_refund_evidence_overdue (OD-S01-2), payment_payout_gate_closed (critical; the
+reversal monitor raises it once per provider, reason set and UTC day while a gate stays closed, and at once when the
+reasons change; a failed monitor run raises it once per hour).
 
 Downgrade refuses while any clearance, mismatch resolution or alert of these kinds exists.
 """
@@ -74,7 +76,7 @@ Downgrade refuses while any clearance, mismatch resolution or alert of these kin
 from alembic import op
 
 revision = "0084"
-down_revision = "0077"
+down_revision = "0083"
 branch_labels = None
 depends_on = None
 
@@ -441,6 +443,7 @@ MONITOR_SQL = f"""
         v_key text;
         v_hour text := pg_catalog.to_char(pg_catalog.date_trunc('hour', pg_catalog.now() AT TIME ZONE 'UTC'),
                                           'YYYY-MM-DD"T"HH24"Z"');
+        v_day text := pg_catalog.to_char(pg_catalog.now() AT TIME ZONE 'UTC', 'YYYY-MM-DD');
     BEGIN
         IF p_refund_threshold_inr_paise IS NULL OR p_refund_threshold_inr_paise < 0 THEN
             RAISE EXCEPTION 'the refund alert threshold is a non-negative INR paise amount' USING ERRCODE = '22023';
@@ -546,12 +549,13 @@ MONITOR_SQL = f"""
                     "'payment_id', r.payment_id, 'donation_id', r.donation_id)", "n_overdue")}
         END LOOP;
 
-        -- the payout gate (OD-4 / OD-5): a closed gate for a provider that has paid V2 donations; once per hour
+        -- the payout gate (OD-4 / OD-5): a closed gate for a provider that has paid V2 donations; once per UTC day
+        -- and per set of reasons (a changed reason set is a new key, so it alerts at once)
         FOR r IN SELECT g.provider, g.reasons FROM {GATE} g
                  WHERE NOT g.ok AND EXISTS (SELECT 1 FROM public.donations d
                                             WHERE d.payment_provider::text = g.provider AND {V2_PAID})
         LOOP
-            v_key := r.provider || ':' || pg_catalog.array_to_string(r.reasons, ',') || ':' || v_hour;
+            v_key := r.provider || ':' || pg_catalog.array_to_string(r.reasons, ',') || ':' || v_day;
             {_alert("payment_payout_gate_closed", "v_key", "'critical'", "'payout_gate_closed'",
                     "pg_catalog.jsonb_build_object('provider', r.provider, 'reasons', "
                     "pg_catalog.array_to_string(r.reasons, ','))", "n_gate")}

@@ -6,6 +6,7 @@ accounting active with dispute mode 'apply' unless a test changes it."""
 import hashlib
 import secrets
 import uuid
+from datetime import UTC, datetime
 
 import psycopg
 import pytest
@@ -390,12 +391,26 @@ def test_a_transient_database_error_in_the_settle_is_not_contained(monkeypatch):
 
 def test_the_sweep_does_nothing_while_accounting_is_disabled_or_not_active():
     assert run(PaymentRepository(factory(), accounting=False).sweep_accounting()) == {
-        "pending": 0, "settled": 0, "failed": 0, "inactive": 0}
+        "pending": 0, "settled": 0, "failed": 0, "inactive": 0, "skipped": 0}
     set_accounting("frozen")
     did, pid = _paid(_creator())
     _evidence(did, pid, "refund", _ref("refund"), "processed", 2500)
     summary = run(PaymentRepository(factory(), accounting=True).sweep_accounting())
     assert summary["inactive"] >= 1 and summary["settled"] == 0
+    assert [b[0] for b in _blocks(did)] == ["evaluation_pending"]
+
+
+def test_the_sweep_counts_a_donation_it_cannot_evaluate_as_skipped_not_settled(monkeypatch):
+    """PAY15-D8: an evaluation that answers None (imported or ambiguous provenance) settles nothing: the donation stays
+    evaluation_pending, so the summary must not call it settled."""
+    did, pid = _paid(_creator())
+    _evidence(did, pid, "refund", _ref("refund"), "processed", 2500)
+
+    async def not_v2(self, cur, donation_id):
+        return None
+    monkeypatch.setattr(PaymentRepository, "_settle_accounting", not_v2)
+    summary = run(PaymentRepository(factory(), accounting=True).sweep_accounting())
+    assert summary["pending"] >= 1 and summary["skipped"] == summary["pending"] and summary["settled"] == 0
     assert [b[0] for b in _blocks(did)] == ["evaluation_pending"]
 
 
@@ -461,6 +476,87 @@ def test_holds_unattributed_evidence_backlog_and_a_closed_gate_are_alerted():
     _reversal_monitor()
     assert len(_alerts("payment_payout_gate_closed", provider="razorpay")) == 1  # once per reasons and hour
     assert len(_alerts("payment_reversal_held", donation_id=did)) == 1
+
+
+def test_a_closed_gate_alerts_once_per_provider_reasons_and_utc_day_and_at_once_when_the_reasons_change():
+    """Review fix: the gate-closed alert's key is provider:reasons:UTC date, not the hour. A gate that stays closed
+    (Stripe until W8, Razorpay wherever accounting is off) is one critical alert per day, not one per hour; a changed
+    reason set is a new key and alerts at once; a new day alerts again."""
+    _monitor_ran()
+    did, pid = _paid(_creator())
+    _evidence_at(did, pid, "refund", _ref("refund"), "processed", 11, 2500)  # a backlog: the gate closes
+    days = {datetime.now(UTC).strftime("%Y-%m-%d")}
+    _reversal_monitor()
+    days.add(datetime.now(UTC).strftime("%Y-%m-%d"))
+    [(severity, _, context)] = _alerts("payment_payout_gate_closed", provider="razorpay")
+    assert severity == "critical" and context["reasons"] == "evaluation_backlog"
+    assert context["key"] in {f"razorpay:evaluation_backlog:{d}" for d in days}  # no hour in it
+    for _ in range(2):
+        _reversal_monitor()
+    assert len(_alerts("payment_payout_gate_closed", provider="razorpay")) == 1  # the same day: nothing more
+    _mismatch("account_mismatch")  # the reasons change: a new key, so an alert at once
+    _reversal_monitor()
+    reasons = sorted(a[2]["reasons"] for a in _alerts("payment_payout_gate_closed", provider="razorpay"))
+    assert len(reasons) == 2 and reasons[0] != reasons[1]
+    assert all(a[0] == "critical" for a in _alerts("payment_payout_gate_closed", provider="razorpay"))
+    with fixture_db() as conn:  # yesterday's alerts are no longer today's key: the next run alerts again
+        conn.execute("ALTER TABLE public.system_alerts DISABLE TRIGGER USER")
+        conn.execute("UPDATE public.system_alerts SET context = jsonb_set(context, '{key}', to_jsonb("
+                     "regexp_replace(context ->> 'key', '[0-9]{4}-[0-9]{2}-[0-9]{2}$', '2000-01-01'))) "
+                     "WHERE context ->> 'kind' = 'payment_payout_gate_closed' AND context ->> 'provider' = 'razorpay'")
+        conn.execute("ALTER TABLE public.system_alerts ENABLE TRIGGER USER")
+    before = len(_alerts("payment_payout_gate_closed", provider="razorpay"))
+    _reversal_monitor()
+    assert len(_alerts("payment_payout_gate_closed", provider="razorpay")) == before + 1
+
+
+def test_the_daily_gate_key_changes_no_other_alert_key_nor_the_gate_itself():
+    """Owner's condition on the review fix: only payment_payout_gate_closed repeats daily instead of hourly. Every
+    other kind keeps its own per-incident key and still fires on a new incident the same day, a failed monitor run
+    still alerts per hour, and the gate result and the blocks are the same before and after a monitor run."""
+    import re
+    with fixture_db() as conn:  # the key of every alert the monitor and its failure path write, as installed
+        src = conn.execute("SELECT string_agg(prosrc, ' ') FROM pg_proc WHERE proname IN "
+                           "('payment_reversal_monitor', 'payment_reversal_monitor_failed')").fetchone()[0]
+    keys = [" ".join(k.split()) for k in re.findall(r"v_key(?: text)? :=\s*(.+?);", src, re.S)]
+    assert keys == [
+        "r.provider_ref", "r.provider_ref || ':' || r.status", "r.provider_ref", "r.provider_ref", "r.provider_ref",
+        "r.donation_id::text || ':' || r.hold || ':' || r.fp",  # held reversals
+        "v_hour",  # the evaluation backlog stays hourly
+        "r.id::text",  # unattributed evidence
+        "r.alert_id::text",  # refund evidence overdue
+        "r.provider || ':' || pg_catalog.array_to_string(r.reasons, ',') || ':' || v_day",  # the gate: the only change
+        "'reversal_monitor:' || pg_catalog.to_char( pg_catalog.date_trunc('hour', pg_catalog.now() AT TIME ZONE "
+        "'UTC'), 'YYYY-MM-DD\"T\"HH24\"Z\"')",  # a failed monitor run: still per hour
+    ]
+    _monitor_ran()
+    did, pid = _paid(_creator())
+    d1 = _ref("dispute")
+    _evidence(did, pid, "dispute", d1, "open")
+    _reversal_monitor()
+    gate_before = _gate()
+    assert len(_alerts("payment_dispute_opened", key=d1)) == 1
+    # later the same day: a new dispute, a new refund and new unattributed evidence each alert at once
+    d2 = _ref("dispute")
+    r1 = _ref("refund")
+    stray = _ref("refund")
+    _evidence(did, pid, "dispute", d2, "open")
+    _evidence(did, pid, "refund", r1, "processed", 2500)
+    _evidence(None, "pay_TESTstray" + secrets.token_hex(4), "refund", stray, "processed", 2500)
+    _reversal_monitor()
+    assert len(_alerts("payment_dispute_opened", key=d2)) == 1
+    assert len(_alerts("payment_refund_succeeded", key=r1)) == 1
+    assert len(_alerts("payment_evidence_unattributed", provider_ref=stray)) == 1
+    assert len(_alerts("payment_dispute_opened", key=d1)) == 1  # and the old one is not repeated
+    # the monitor writes alerts only: a run with nothing new leaves the gate and the block rows exactly as they were
+    before = (_gate(), _blocks(did))
+    _reversal_monitor()
+    assert (_gate(), _blocks(did)) == before
+    assert gate_before["stripe"] == _gate()["stripe"]
+    # a monitor failure alerts, and a second one in the same hour does not (unchanged)
+    with fixture_db() as conn:
+        assert conn.execute("SELECT public.payment_reversal_monitor_failed('first')").fetchone()[0]
+        assert not conn.execute("SELECT public.payment_reversal_monitor_failed('second')").fetchone()[0]
 
 
 def test_a_negative_threshold_is_refused():

@@ -38,6 +38,7 @@ from app.auth.repository import User
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.kyc.didit import CreatedSession, DiditClient, DiditError, as_uuid, canonical, check_statuses
+from app.kyc.identity import IdentityKey, load_key, pan_from_decision
 from app.security.audit import security_event
 from app.stepup.grants import consume
 
@@ -207,6 +208,34 @@ class KycRepository:
             await cur.execute("SELECT public.kyc_receive_webhook(%s, %s, %s)", (canonical_body, signature, x_timestamp))
             return (await cur.fetchone())[0]
 
+    async def record_fingerprint(self, session_id: str, key_id: str, digest: str) -> str:
+        async with self._conn() as conn, conn.cursor() as cur:
+            await cur.execute("SELECT public.kyc_identity_fingerprint_record(%s, %s, %s)", (session_id, key_id, digest))
+            return (await cur.fetchone())[0]
+
+    async def identity_cases(self) -> list[dict]:
+        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SELECT case_id::text, opened_at, user_low::text, email_low, creators_low, "
+                              "user_high::text, email_high, creators_high, decision, reason, "
+                              "reviewer_user_id::text, resolved_at FROM public.kyc_identity_match_cases_list()")
+            return [{**r, "opened_at": _iso(r["opened_at"]), "resolved_at": _iso(r["resolved_at"])}
+                    for r in await cur.fetchall()]
+
+    async def resolve_identity_case(self, case_id: str, decision: str, reason: str, grant) -> str:
+        """0082: the reviewer's decision; any result but 'resolved' rolls back (the grant stays unspent)."""
+        class _Refused(Exception):
+            pass
+        try:
+            async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+                await consume(cur, grant)
+                await cur.execute("SELECT public.kyc_identity_match_resolve(%s, %s, %s)", (case_id, decision, reason))
+                result = (await cur.fetchone())[0]
+                if result != "resolved":
+                    raise _Refused(result)
+                return result
+        except _Refused as refused:
+            return str(refused)
+
     async def clock(self):
         async with self._conn() as conn, conn.cursor() as cur:
             await cur.execute("SELECT clock_timestamp()")
@@ -226,6 +255,7 @@ class KycService:
         self.repo, self.settings, self.limiter, self.alerts = repo, settings, limiter, alerts
         self.clients = {**({"primary": client} if client is not None else {}), **(clients or {})}
         self.client = client if client is not None else next(iter(self.clients.values()), None)
+        self.identity: IdentityKey | None = load_key(settings.pan_identity_key_file, settings.pan_identity_key_id)
 
     @classmethod
     def from_settings(cls, repo: KycRepository, settings: Settings, limiter, alerts=None) -> "KycService":
@@ -362,7 +392,24 @@ class KycService:
             raise ApiError(code, message, reason)
         if outcome in ("identity_mismatch", "unknown_status", "incomplete"):
             security_event("kyc_webhook_not_applied", reason=outcome, client_ip=ip)
+        if outcome == "applied" and self.identity is not None:  # 0082: inert without the owner's key
+            await self._fingerprint(body, ip)
         return {"status": outcome}
+
+    async def _fingerprint(self, body: dict, ip: str | None) -> None:
+        """After the database accepted the signed body: its PAN's HMAC, recorded by the database (which stores
+        nothing while the policy is disabled; the PAN is still hashed in memory). Never raises into the webhook; never logs the PAN or the digest."""
+        try:
+            pan = pan_from_decision(body)
+            if pan is None or not isinstance(body.get("session_id"), str):
+                return
+            result = await self.repo.record_fingerprint(body["session_id"], self.identity.key_id,
+                                                        self.identity.digest(pan))
+            del pan
+            if result not in ("recorded", "kept", "disabled"):
+                security_event("kyc_identity_not_recorded", reason=result, client_ip=ip)
+        except Exception as exc:  # noqa: BLE001 - the webhook itself was applied; this is best effort
+            security_event("kyc_identity_failed", level=40, reason=type(exc).__name__, client_ip=ip)
 
     # ── admin ─────────────────────────────────────────────────────────────
     async def admin_view(self, user_id: str) -> dict:

@@ -114,8 +114,32 @@ def test_every_location_that_proxies_to_the_socket_sets_x_forwarded_for_itself(c
     """A location proxying to the socket without the header would make every public request LOCAL (NV5-2 review)."""
     text = conf.read_text(encoding="utf-8")
     assert unsafe_socket_locations(text) == []
-    if conf.parent.name == "snippets":  # an include can neither proxy nor replace the location's headers
+    if conf.parent.name == "snippets" and conf.name != FRONTEND_PROXY.name:  # neither proxy nor replace headers
         assert "proxy_pass" not in text and "proxy_set_header" not in text
+
+
+# The DEV website's proxy settings (deploy/README.md "DEV website on Oracle") are the one snippet that sets headers.
+# It is safe only while it proxies to nothing itself and no location that reaches an API socket ever includes it.
+FRONTEND_PROXY = ROOT / "deploy/nginx/snippets/hyperchat-frontend-proxy.conf"
+FRONTEND_INCLUDE = "include /etc/nginx/snippets/hyperchat-frontend-proxy.conf;"
+
+
+def socket_locations_including_the_frontend_proxy(text: str) -> list[str]:
+    return [h for h, body in location_blocks(text) if "proxy_pass http://unix:" in body and FRONTEND_INCLUDE in body]
+
+
+def test_the_frontend_proxy_snippet_never_reaches_an_api_socket():
+    assert "proxy_pass" not in FRONTEND_PROXY.read_text(encoding="utf-8")
+    for conf in sorted((ROOT / "deploy/nginx").rglob("*.conf")):
+        text = conf.read_text(encoding="utf-8")
+        assert socket_locations_including_the_frontend_proxy(text) == [], conf.name
+        if conf in SITES or conf.name.startswith("api."):  # no API or production vhost includes it at all
+            assert FRONTEND_INCLUDE not in text, conf.name
+    # the check catches it: the include added to an API location is found
+    for site in SITES:
+        text = site.read_text(encoding="utf-8")
+        added = text.replace(XFF, XFF + "\n        " + FRONTEND_INCLUDE, 1)
+        assert socket_locations_including_the_frontend_proxy(added) != []
 
 
 def test_the_location_check_catches_a_missing_or_overridden_header():

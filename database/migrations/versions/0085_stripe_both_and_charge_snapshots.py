@@ -488,7 +488,7 @@ PINS_BEFORE = {"donation_accounting_core": "344c080272fd6ffda754413dcfc4579a",
                "payment_accounting_set_state": "168bbcbe25cb0a5fcc6f15bfd720dde1",
                "payment_accounting_state_guard": "d248d1851c140236c3035244075d191f",
                "payment_payout_block_rows": "7854f12f2ab207cfc243783977bd247e",  # 0084
-               "payment_reversal_monitor": "3537378eae081b7cb8d7980de6fe9f55"}
+               "payment_reversal_monitor": "5eae5a7cb899b94eaada461503710db3"}
 
 
 def upgrade() -> None:

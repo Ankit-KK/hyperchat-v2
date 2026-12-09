@@ -103,7 +103,7 @@ react to that state in later phases.
 |---|---|---|
 | Frontend | `https://app.quicktestspace.site`, `http://localhost:5173` | `https://hyperchat.space` (legacy site until cutover) |
 | API | `https://api.quicktestspace.site` (`/run/hyperchat-api.sock`) | `https://api.hyperchat.space` (`/run/hyperchat-prod-api.sock`) |
-| Database | `hyperchat_dev` (cluster `15/restoretest`, 5433), rehearsal load of the legacy dump | `hyperchat` (cluster `17/hyperchat`, 5432) |
+| Database | `hyperchat_dev` (cluster `17/hyperchat_dev`, 5433, on DEV's own host since 2026-12-07; deploy/README.md), first loaded from the legacy dump | `hyperchat` (cluster `17/hyperchat`, 5432) |
 | Trusted browser origins | `https://app.quicktestspace.site`, `http://localhost:5173` | `https://hyperchat.space` |
 | Cookie SameSite | `none` (localhost development is cross-site) | `lax` (frontend and API are same-site) |
 | Status | all development, previews and testing | deployed and idle; used only from the final cutover phase |

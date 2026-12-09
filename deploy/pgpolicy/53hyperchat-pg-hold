@@ -1,0 +1,7 @@
+// DEV: PostgreSQL is never upgraded or restarted by an automatic path (PG-MAINTENANCE-POLICY, 2026-12-09).
+// A second layer behind apt-mark hold. Unattended-Upgrade::Allowed-Origins stays Ubuntu-only and is not widened here.
+Unattended-Upgrade::Package-Blacklist {
+    "postgresql-.*";
+    "libpq5";
+    "libpq-dev";
+};

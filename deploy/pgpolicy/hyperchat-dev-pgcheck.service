@@ -1,0 +1,33 @@
+[Unit]
+Description=HyperChat DEV PostgreSQL maintenance check (read-only; PG-MAINTENANCE-POLICY): pending PostgreSQL updates and restarts
+Documentation=file:///usr/local/sbin/hyperchat-pg-update-check
+# A non-zero exit (3 first detection, 4 reminder, 5 overdue, 2 cannot check) fails this unit; its own alert unit
+# (hyperchat-dev-pgcheck-alert.service) posts it to Discord with the title that fits the exit status, using the same credential as
+# the off-site alert. The off-site alert is not involved.
+OnFailure=hyperchat-dev-pgcheck-alert.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hyperchat-pg-update-check
+StateDirectory=hyperchat-pgcheck
+StateDirectoryMode=0700
+TimeoutStartSec=5min
+Nice=10
+UMask=0077
+# Runs as root only because needrestart's list mode reads other processes' mappings; everything else is closed.
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+InaccessiblePaths=-/etc/hyperchat -/etc/hyperchat-backup -/var/backups -/var/lib/hyperchat-kyc -/etc/postgresql

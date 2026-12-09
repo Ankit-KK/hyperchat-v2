@@ -353,6 +353,9 @@ def test_setup_cluster_syncs_each_clusters_own_map_and_no_longer_appends_once():
     script = read("postgres/setup_cluster.sh")
     assert re.search(r'17/hyperchat\)\s+IDENT="\$HERE/pg_ident\.production\.conf"', script)
     assert re.search(r'15/restoretest\)\s+IDENT="\$HERE/pg_ident\.conf"', script)
+    # DEV on its own PostgreSQL 17 host: the DEV map, never the production one
+    assert re.search(r'17/hyperchat_dev\)\s+IDENT="\$HERE/pg_ident\.conf"', script)
+    assert not re.search(r'17/hyperchat_dev\)\s+IDENT="\$HERE/pg_ident\.production\.conf"', script)
     assert re.search(r"\*\) echo .*no ident map.*exit 1", script)  # any other cluster is refused
     assert ">> \"$CONF/pg_ident.conf\"" not in script and "sync_pg_ident.sh" in script
     for check in ("pg_hba_file_rules", "pg_ident_file_mappings", "restore_backups"):
@@ -762,6 +765,49 @@ def test_the_audit_refuses_a_process_tree_in_another_group(tmp_path):
                for line in out.stdout.splitlines()), out.stdout
 
 
+def test_a_new_cluster_gets_utf8_and_c_utf8_never_the_callers_locale():
+    # D-6: DEV's database on 15/restoretest is UTF8 / C.UTF-8; a C locale once gave a SQL_ASCII scratch cluster
+    create = [line for line in read("postgres/setup_cluster.sh").splitlines() if line.strip().startswith("pg_createcluster")]
+    assert len(create) == 1 and "--encoding=UTF8 --locale=C.UTF-8" in create[0] and "--data-checksums" in create[0]
+
+
+def move_dev_cluster(root: Path) -> None:
+    """The same correct DEV layout, with DEV's cluster at 17/hyperchat_dev (DEV's own PostgreSQL 17 host)."""
+    old, new = root / "etc/postgresql/15/restoretest", root / "etc/postgresql/17/hyperchat_dev"
+    new.parent.mkdir(parents=True)
+    old.rename(new)
+    new.parent.chmod(0o750)
+
+
+@needs_bash
+def test_the_audit_reads_devs_own_pg17_cluster_only_when_told(tmp_path, monkeypatch):
+    base, moved = tmp_path / "vps", tmp_path / "own"
+    for root in (base, moved):
+        root.mkdir()
+        fake_dev(root)
+    move_dev_cluster(moved)
+    today = audit(base)  # no setting: exactly today's audit
+    monkeypatch.setenv("HYPERCHAT_DEV_CLUSTER", "17/hyperchat_dev")
+    own = audit(moved)
+    assert today.returncode == own.returncode == 0, own.stdout + own.stderr
+    assert own.stdout.replace("17/hyperchat_dev", "15/restoretest") == today.stdout  # the same checks, its own files
+    monkeypatch.delenv("HYPERCHAT_DEV_CLUSTER")
+    unset = audit(moved)  # the PG17 layout without the setting looks for 15/restoretest and fails
+    assert unset.returncode == 1 and "FAIL  /etc/postgresql/15/restoretest/pg_hba.conf or pg_ident.conf missing" in unset.stdout
+
+
+@needs_bash
+@pytest.mark.parametrize("value", ["17/hyperchat", "18/hyperchat_dev", "15/hyperchat_dev", "", "17/hyperchat_dev "])
+def test_the_audit_refuses_any_other_dev_cluster(tmp_path, monkeypatch, value):
+    fake_dev(tmp_path)
+    monkeypatch.setenv("HYPERCHAT_DEV_CLUSTER", value)
+    out = audit(tmp_path)
+    if value == "":  # empty = unset (the shell default): today's cluster
+        assert out.returncode == 0, out.stdout
+        return
+    assert out.returncode == 2 and out.stdout == "" and "must be 15/restoretest or 17/hyperchat_dev" in out.stderr
+
+
 @needs_bash
 def test_the_audit_passes_a_correct_layout(tmp_path):
     fake_dev(tmp_path)
@@ -1082,3 +1128,234 @@ def test_the_acl_narrowing_script_refuses_hyperchat_and_system_databases_and_bad
     r = subprocess.run(["bash", str(DEPLOY / "postgres/narrow_database_acl.sh"), *args], capture_output=True,
                        text=True)
     assert r.returncode == 2 and r.stdout == "", (r.stdout, r.stderr)  # refused before touching anything (or root)
+
+
+# ── DEV website on Oracle (deploy/README.md "DEV website on Oracle") ─────────────────────────────────────────────────
+
+FRONTEND_APPS = {"web": 3000, "admin": 3001, "agency": 3003}
+FRONTEND_SETTINGS = {"web": {"HYPERCHAT_MEDIA_BASE_URL", "HYPERCHAT_REVALIDATE_SECRET", "WEB_HOST_MAP"},
+                     "admin": {"ADMIN_HOSTS"}, "agency": {"AGENCY_HOSTS", "INVOICE_UPLOAD_ORIGIN"}}
+BACKEND_ENV_EXAMPLES = ["api.env.example", "api.env.production.example", "stepup.env.example",
+                        "stepup.env.production.example", "alert-delivery.env.example", "paymonitor.env.example",
+                        "rates.env.example", "invscan.env.example"]
+# Paths a website process must never see (the unit's InaccessiblePaths).
+FRONTEND_HIDDEN = {"/etc/hyperchat", "/opt/hyperchat", "/run/hyperchat-api.sock", "/run/hyperchat-stepup.sock",
+                   "/run/postgresql", "/var/lib/postgresql", "/etc/postgresql", "/var/backups", "/etc/letsencrypt",
+                   "/etc/nginx", "/var/lib/hyperchat-kyc"}
+
+
+def env_names(text: str) -> set[str]:
+    """Setting names in an env file or example, commented-out ones included."""
+    return set(re.findall(r"^\s*#?\s*([A-Z][A-Z0-9_]+)=", text, re.M))
+
+
+def unit_section(rel: str, section: str) -> dict[str, str]:
+    text = re.sub(r"\\\n\s*", " ", read(rel))
+    body = text.split(f"[{section}]", 1)[1].split("\n[", 1)[0]
+    return dict(line.split("=", 1) for line in body.splitlines() if "=" in line and not line.lstrip().startswith("#"))
+
+
+def unit_environment(rel: str) -> dict[str, str]:
+    """The Environment= assignments of a unit (quoted values joined), as systemd reads them."""
+    import shlex
+    out: dict[str, str] = {}
+    for value in re.findall(r"^Environment=(.+)$", read(rel), re.M):
+        for item in shlex.split(value):
+            key, _, val = item.partition("=")
+            out[key] = val
+    return out
+
+
+def assert_loopback_bind(env: dict[str, str], where: str) -> None:
+    """The Next.js servers listen on IPv4 loopback: ipv4first prefers 127.0.0.1 when localhost has both addresses, and
+    the install's `ss -ltn` hard stop catches any other case (deploy/README.md). Bound to the literal 127.0.0.1 the
+    web app's proxy rewrites to a host its map does not know (auth, dashboard and overlay answer 404, checked
+    2026-12-09), so the bind name stays `localhost` and Node is told to resolve it IPv4 first (127.0.0.1)."""
+    assert env.get("HOSTNAME") == "localhost", (where, env.get("HOSTNAME"))  # never 0.0.0.0, ::, * or a public name
+    assert "--dns-result-order=ipv4first" in env.get("NODE_OPTIONS", "").split(), where
+    assert "HOST" not in env and not re.search(r"(0\.0\.0\.0|::|\*)", env.get("HOSTNAME", "")), where
+
+
+@pytest.mark.parametrize("bad", ["0.0.0.0", "::", "*", "::1", "api.quicktestspace.site", "10.0.0.5", ""])
+def test_the_bind_check_refuses_every_non_loopback_address(bad):
+    good = {"HOSTNAME": "localhost", "NODE_OPTIONS": "--max-old-space-size=512 --dns-result-order=ipv4first"}
+    assert_loopback_bind(good, "control")
+    with pytest.raises(AssertionError):
+        assert_loopback_bind({**good, "HOSTNAME": bad}, bad)
+    with pytest.raises(AssertionError):  # without ipv4first, localhost may resolve to ::1 (a container's /etc/hosts)
+        assert_loopback_bind({**good, "NODE_OPTIONS": "--max-old-space-size=512"}, "no ipv4first")
+
+
+@pytest.mark.parametrize("app,port", FRONTEND_APPS.items())
+def test_each_website_app_runs_hardened_in_the_frontend_slice(app, port):
+    u, api = unit(f"systemd/hyperchat-{app}.service"), unit("systemd/hyperchat-api.service")
+    user = f"hyperchat-{app}"
+    assert (u["User"], u["Group"]) == (user, user) and u["Slice"] == "hyperchat-frontend.slice"
+    # the API unit's hardening, key for key; never MemoryDenyWriteExecute (Node's JIT)
+    for key in ("NoNewPrivileges", "PrivateTmp", "PrivateDevices", "ProtectSystem", "ProtectHome",
+                "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs", "ProtectControlGroups",
+                "ProtectClock", "ProtectHostname", "RestrictAddressFamilies", "RestrictNamespaces", "RestrictRealtime",
+                "RestrictSUIDSGID", "LockPersonality", "SystemCallArchitectures", "CapabilityBoundingSet",
+                "AmbientCapabilities", "UMask"):
+        assert u[key] == api[key], (app, key)
+    assert "MemoryDenyWriteExecute" not in u
+    assert int(u["OOMScoreAdjust"]) > 0 and u["MemoryMax"].endswith("M")  # ended before the backend and PostgreSQL
+    assert u["Restart"] == "on-failure" and "SupplementaryGroups" not in u
+    start = unit_section(f"systemd/hyperchat-{app}.service", "Unit")
+    assert int(start["StartLimitBurst"]) <= 5 and int(start["StartLimitIntervalSec"]) >= 300  # no restart loop
+    assert u["ExecStart"] == f"/opt/hyperchat-node/current/bin/node /opt/{user}/current/apps/{app}/server.js"
+    assert u["WorkingDirectory"] == f"/opt/{user}/current/apps/{app}"
+    env = unit_environment(f"systemd/hyperchat-{app}.service")
+    assert env["PORT"] == str(port) and env["NODE_ENV"] == "production"
+    assert_loopback_bind(env, app)  # loopback only; nginx is the only way in
+    assert u["EnvironmentFile"] == f"-/etc/{user}/{app}.env"
+    assert u["CacheDirectory"] == user
+    assert u["BindPaths"] == f"/var/cache/{user}:/opt/{user}/current/apps/{app}/.next/cache"
+    hidden = {p.lstrip("-") for p in u["InaccessiblePaths"].split()}
+    assert FRONTEND_HIDDEN <= hidden, FRONTEND_HIDDEN - hidden
+    assert {f"/opt/hyperchat-{o}" for o in FRONTEND_APPS if o != app} <= hidden  # not the other apps' trees either
+    assert f"/opt/{user}" not in hidden and "/opt/hyperchat-node" not in hidden
+
+
+def test_the_frontend_slice_caps_all_three_apps_below_the_backend():
+    s = unit_section("systemd/hyperchat-frontend.slice", "Slice")
+    mb = lambda v: int(v.rstrip("M"))  # noqa: E731
+    assert int(s["CPUQuota"].rstrip("%")) <= 100  # at most one of the host's two CPUs
+    assert int(s["CPUWeight"]) < 100  # below every backend unit (default weight 100)
+    assert mb(s["MemoryHigh"]) < mb(s["MemoryMax"]) <= 1536 and mb(s["MemorySwapMax"]) <= 512
+    assert 0 < int(s["TasksMax"]) <= 1024
+    apps = sum(mb(unit(f"systemd/hyperchat-{a}.service")["MemoryMax"]) for a in FRONTEND_APPS)
+    assert apps <= mb(s["MemoryMax"])  # the per-app caps fit inside the shared one
+
+
+def test_no_website_env_or_unit_names_a_database_setting_or_a_backend_secret():
+    backend = set().union(*(env_names(read(rel)) for rel in BACKEND_ENV_EXAMPLES))
+    for app in FRONTEND_APPS:
+        names = env_names(read(f"{app}.env.example"))
+        assert names == FRONTEND_SETTINGS[app], app
+        unit_text = read(f"systemd/hyperchat-{app}.service")
+        names |= set(re.findall(r"\b([A-Z][A-Z0-9_]{2,})=", unit_text))
+        assert not names & backend, (app, names & backend)
+        assert not [n for n in names if re.search(r"DB|DATABASE|PG|POSTGRES|RAZORPAY|STRIPE|DIDIT|RESEND|SMTP|PUSHER|R2_|"
+                                                   r"ACCESS_KEY|PRIVATE|PASSWORD|TOKEN", n)], (app, names)
+        # the one secret: the page-refresh route's own, never a backend name (the worker's is ..._FRONTEND_...)
+        assert [n for n in names if "SECRET" in n] in ([], ["HYPERCHAT_REVALIDATE_SECRET"])
+    script = read("check_isolation.sh")
+    for app, settings in FRONTEND_SETTINGS.items():  # the audit enforces the same lists on the server
+        assert set(re.search(rf'FRONTEND_SETTINGS_{app}="([^"]*)"', script).group(1).split()) == settings
+
+
+def fake_frontend(root: Path, app: str = "web") -> None:
+    """One website app installed correctly next to the DEV API: its tree, unit, slice and env file."""
+    user = f"hyperchat-{app}"
+    release = root / f"opt/{user}/releases/abc123"
+    (release / f"apps/{app}/.next/cache").mkdir(parents=True)
+    (release / f"apps/{app}/server.js").write_text("")
+    (release / "RELEASE").write_text("abc123\n")
+    link(root / f"opt/{user}/current", release)
+    (root / f"etc/{user}").mkdir(parents=True)
+    (root / f"etc/{user}/{app}.env").write_text("HYPERCHAT_MEDIA_BASE_URL=https://example.invalid/bucket\n")
+    shutil.copy(DEPLOY / f"systemd/{user}.service", root / f"etc/systemd/system/{user}.service")
+    shutil.copy(DEPLOY / "systemd/hyperchat-frontend.slice", root / "etc/systemd/system/hyperchat-frontend.slice")
+    for path in [root / f"opt/{user}", *(root / f"opt/{user}").rglob("*"), root / f"etc/{user}",
+                 root / f"etc/{user}/{app}.env", root / f"etc/systemd/system/{user}.service",
+                 root / "etc/systemd/system/hyperchat-frontend.slice"]:
+        if not path.is_symlink():
+            path.chmod(0o750 if path.is_dir() else 0o640)
+
+
+def frontend_audit(root: Path) -> subprocess.CompletedProcess:
+    import grp
+    os.environ["HYPERCHAT_CHECK_FGROUP"] = grp.getgrgid(os.getgid()).gr_name
+    try:
+        return audit(root)
+    finally:
+        del os.environ["HYPERCHAT_CHECK_FGROUP"]
+
+
+@needs_bash
+def test_the_audit_skips_the_website_until_installed_then_passes_a_correct_install(tmp_path):
+    fake_dev(tmp_path)
+    out = audit(tmp_path)
+    for app in FRONTEND_APPS:
+        assert f"OK    hyperchat-{app} not installed (skipped)" in out.stdout
+    fake_frontend(tmp_path)
+    out = frontend_audit(tmp_path)
+    assert out.returncode == 0, out.stdout + out.stderr
+    for line in ("OK    hyperchat-web runs as hyperchat-web in hyperchat-frontend.slice from /opt/hyperchat-web",
+                 "OK    hyperchat-web is ended before the backend", "OK    hyperchat-web hides the backend's files",
+                 "OK    web.env names only web's settings", "OK    pg_ident never maps hyperchat-web",
+                 "OK    hyperchat-frontend.slice sets CPUQuota", "OK    current -> /opt/hyperchat-web/releases/abc123"):
+        assert any(o.startswith(line) for o in out.stdout.splitlines()), (line, out.stdout)
+
+
+def _web_env_with_a_database_setting(root):
+    (root / "etc/hyperchat-web/web.env").write_text("HYPERCHAT_DB_PASSWORD=x\n")
+
+
+def _web_unit_sees_postgres(root):
+    p = root / "etc/systemd/system/hyperchat-web.service"
+    p.write_text(p.read_text().replace(" -/run/postgresql", ""))
+
+
+def _web_unit_not_sacrificed_first(root):
+    p = root / "etc/systemd/system/hyperchat-web.service"
+    p.write_text(p.read_text().replace("OOMScoreAdjust=500", "OOMScoreAdjust=0"))
+
+
+def _web_outside_the_slice(root):
+    p = root / "etc/systemd/system/hyperchat-web.service"
+    p.write_text(p.read_text().replace("Slice=hyperchat-frontend.slice", "Slice=system.slice"))
+
+
+def _slice_without_cpu_quota(root):
+    p = root / "etc/systemd/system/hyperchat-frontend.slice"
+    p.write_text(p.read_text().replace("CPUQuota=100%", ""))
+
+
+def _web_mapped_to_a_database_role(root):
+    p = root / "etc/postgresql/15/restoretest/pg_ident.conf"
+    p.write_text(p.read_text() + "hyperchat hyperchat-web hyperchat_readonly\n")
+
+
+def _web_tree_open_to_other(root):
+    (root / "opt/hyperchat-web/releases/abc123/apps/web/server.js").chmod(0o644)
+
+
+@needs_bash
+@pytest.mark.parametrize("break_it,expected", [
+    (_web_env_with_a_database_setting, "web.env names only web's settings"),
+    (_web_unit_sees_postgres, "hyperchat-web hides the backend's files"),
+    (_web_unit_not_sacrificed_first, "hyperchat-web OOMScoreAdjust"),
+    (_web_outside_the_slice, "hyperchat-web unit:"),
+    (_slice_without_cpu_quota, "hyperchat-frontend.slice has no CPUQuota"),
+    (_web_mapped_to_a_database_role, "pg_ident never maps hyperchat-web"),
+    (_web_tree_open_to_other, "release tree /opt/hyperchat-web"),
+])
+def test_the_audit_fails_each_broken_website_boundary(tmp_path, break_it, expected):
+    fake_dev(tmp_path)
+    fake_frontend(tmp_path)
+    break_it(tmp_path)
+    out = frontend_audit(tmp_path)
+    assert out.returncode == 1 and any(o.startswith(f"FAIL  {expected}") for o in out.stdout.splitlines()), out.stdout
+
+
+# Read only at build time (next.config.ts), by every runtime, or inlined at build time: never in a runtime env file.
+NOT_RUNTIME = {"NODE_ENV", "VERCEL_ENV"}
+# Allowed before its code is on main: the page-refresh route (docs/frontend-revalidation.md), not merged yet.
+PENDING = {"web": {"HYPERCHAT_REVALIDATE_SECRET"}, "admin": set(), "agency": set()}
+
+
+@pytest.mark.parametrize("app", FRONTEND_APPS)
+def test_each_website_apps_runtime_settings_equal_its_allowed_list(app):
+    """The names an app reads from process.env at run time are exactly its env file's names (and the audit's list)."""
+    src = REPO / f"frontend/apps/{app}"
+    if not src.is_dir():
+        pytest.skip(f"apps/{app} is not on this branch yet")
+    read_names = set()
+    for f in [*src.rglob("*.ts"), *src.rglob("*.tsx")]:
+        if "node_modules" in f.parts or ".next" in f.parts or f.name == "next.config.ts" or ".test." in f.name:
+            continue
+        read_names |= set(re.findall(r"process\.env\.([A-Z][A-Z0-9_]*)", f.read_text(encoding="utf-8")))
+    runtime = {n for n in read_names if n not in NOT_RUNTIME and not n.startswith("NEXT_PUBLIC_")}
+    assert runtime | PENDING[app] == FRONTEND_SETTINGS[app], (app, runtime)

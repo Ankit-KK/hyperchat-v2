@@ -24,10 +24,15 @@ RESERVED_SLUGS = frozenset({
     "privacy-policy", "public", "register", "renew-hyperchat-brand-ambassador", "reset-password",
     "reset-password-request", "selected-as-hyperchat-brand-ambassador", "settings", "signup", "sitemap", "static",
     "status", "support", "terms", "terms-and-conditions", "www",
+    # Pages the frontend serves on the public host (the agency invitation link {public}/apply?agency_invite=).
+    "apply",
     # The marketing site's paths and static folders, forwarded on the apex (PDP v2.0 addendum §2.1, owner R6
     # 2026-11-26), plus robots (robots.txt). Any new marketing route needs its name reserved here first.
     "company", "creators", "demo-signup", "features", "images", "intro", "legal-archive", "licenses", "mascot",
-    "partners", "robots", "sculpture", "shipping", "social", "viewer-terms", "whats-new",
+    "partner-program", "partners", "robots", "sculpture", "shipping", "social", "viewer-terms", "whats-new",
+    # The website's other files at the root (404.html, index.html) and its donation prototype, which stays off the
+    # forwarding list (a 404 on the apex) but must never become a creator's page (owner W-1, 2026-12-08).
+    "404", "index", "donation-page-priview",
 })
 ORDER_PREFIX = re.compile(r"[a-z0-9]{1,10}_rp_")  # legacy shape ("sx_rp_"); our order ids stay <= 40 characters
 CREATOR_NAME_MAX = 100
