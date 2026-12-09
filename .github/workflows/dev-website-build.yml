@@ -5,6 +5,11 @@
 name: DEV website build (manual)
 
 on:
+  # TEMPORARY (removed in the next commit): run once on this pull request, inputs-free. The PR head is built with the
+  # marketing website's main commit pinned below.
+  pull_request:
+    paths:
+      - ".github/workflows/dev-website-build.yml"
   workflow_dispatch:
     inputs:
       v2_commit:
@@ -27,8 +32,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     env:
-      V2_COMMIT: ${{ inputs.v2_commit }}
-      SITE_COMMIT: ${{ inputs.site_commit }}
+      V2_COMMIT: ${{ inputs.v2_commit || github.event.pull_request.head.sha }}
+      SITE_COMMIT: ${{ inputs.site_commit || '57a072f119ef0ad880c1da98083a5e5eaa3de5b7' }}
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - name: Validate the inputs (full SHAs only; never interpolated into a script)
@@ -39,10 +44,15 @@ jobs:
           done
           [ "$(uname -m)" = aarch64 ] || { echo "runner is $(uname -m), not aarch64"; exit 1; }
 
+      - name: TEMPORARY memory sampler (total resident memory of the runner, every 2 s)
+        run: |
+          nohup setsid bash -c 'while :; do ps -eo rss= | awk "{s+=\$1} END{printf \"%d\\n\", s/1024}" >> /tmp/rss.samples; sleep 2; done' >/dev/null 2>&1 &
+          sleep 3; echo "baseline sample (MiB): $(head -1 /tmp/rss.samples)"
+
       - name: Check out hyperchat-v2 at the given commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.v2_commit }}
+          ref: ${{ inputs.v2_commit || github.event.pull_request.head.sha }}
           path: v2
           persist-credentials: false
 
@@ -50,7 +60,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository_owner }}/hyperchat-frontend
-          ref: ${{ inputs.site_commit }}
+          ref: ${{ inputs.site_commit || '57a072f119ef0ad880c1da98083a5e5eaa3de5b7' }}
           path: site
           persist-credentials: false
 
@@ -176,10 +186,50 @@ jobs:
           (cd out && sha256sum hyperchat-*.tar.gz MANIFEST.txt > SHA256SUMS)
           cat out/SHA256SUMS
 
+      - name: TEMPORARY arm64 evidence (platform, native packages, sizes, bind, idle memory)
+        run: |
+          set -uo pipefail
+          fail=0
+          echo "== platform"; uname -m; lscpu | grep -E 'Model name|^CPU\(s\)'; free -m | sed -n 1,2p; df -m . | tail -1
+          echo "== node"; node --version; file -L "$(command -v node)" | cut -c1-150
+          echo "== native binaries shipped in each release (ELF files, by architecture)"
+          for app in $APPS site; do
+            find rel/$app -type f \( -name '*.node' -o -name '*.so' -o -name '*.so.*' \) -print0 | xargs -0 -r file > "/tmp/elf-$app.txt"
+            echo "-- $app: $(grep -c 'ELF' /tmp/elf-$app.txt) ELF files; aarch64: $(grep -c 'ARM aarch64' /tmp/elf-$app.txt); x86-64: $(grep -c 'x86-64' /tmp/elf-$app.txt); other: $(grep 'ELF' /tmp/elf-$app.txt | grep -vc -e 'ARM aarch64' -e 'x86-64')"
+            sed 's#^rel/##' "/tmp/elf-$app.txt" | cut -c1-170
+            if grep -q 'ELF' "/tmp/elf-$app.txt" && grep 'ELF' "/tmp/elf-$app.txt" | grep -qv 'ARM aarch64'; then echo "FAIL $app ships a non-aarch64 binary"; fail=1; fi
+          done
+          echo "== native package folders in the standalone output"
+          find rel -type d \( -name '*sharp*' -o -name '*swc*' -o -name '*libvips*' -o -name '*resvg*' \) -path '*node_modules*' | sed 's#^rel/##' | sort | head -40
+          echo "== sizes"; ls -l out | awk '{print $5, $9}' | sed '/^ /d'; du -sm rel/* ; du -sm v2/frontend/node_modules site/node_modules ~/.local/share/pnpm 2>/dev/null; du -sm . | tail -1
+          echo "== start the apps as the units do, then check the bind"
+          pkill -f next-server 2>/dev/null || true; sleep 2
+          start() { (cd "rel/$1/apps/$1" && NODE_ENV=production HOSTNAME=localhost NODE_OPTIONS=--dns-result-order=ipv4first PORT="$2" setsid node server.js > "/tmp/$1.run.log" 2>&1 < /dev/null &); }
+          start web 3000; start admin 3001
+          case " $APPS " in *" agency "*) start agency 3003 ;; esac
+          for port in 3000 3001 3003; do for _ in $(seq 1 30); do curl -s -o /dev/null "http://127.0.0.1:$port/" && break; sleep 1; done; done
+          echo "-- /etc/hosts localhost lines:"; grep -E 'localhost' /etc/hosts
+          ss -ltnp 2>/dev/null | grep -E ':(3000|3001|3003|8081)\b' | awk '{print $4, $6}' | cut -c1-90
+          for port in 3000 3001 3003; do
+            case " $APPS " in *" agency "*) ;; *) [ "$port" = 3003 ] && continue ;; esac
+            listeners="$(ss -ltn "sport = :$port" | awk 'NR>1{print $4}' | sort | tr '\n' ' ')"
+            [ "$listeners" = "127.0.0.1:$port " ] && echo "ok   bind: port $port listens on 127.0.0.1 only" || { echo "FAIL bind: port $port listens on: $listeners"; fail=1; }
+          done
+          rss() { for pid in $(pgrep -f next-server); do echo "pid $pid $(readlink /proc/$pid/cwd | sed 's#.*/rel/##') rss=$(awk '/VmRSS/{printf "%.0f", $2/1024}' /proc/$pid/status) MiB hwm=$(awk '/VmHWM/{printf "%.0f", $2/1024}' /proc/$pid/status) MiB"; done; }
+          echo "== idle memory of each service"
+          for t in 10 20 30; do sleep 10; echo "-- after $t s idle"; rss; done
+          for host in quicktestspace.site auth.quicktestspace.site dashboard.quicktestspace.site overlay.quicktestspace.site; do
+            for _ in 1 2 3 4 5; do curl -s -o /dev/null -H "Host: $host" http://localhost:3000/; done; done
+          for _ in 1 2 3 4 5; do curl -s -o /dev/null -H 'Host: admin.quicktestspace.site' http://localhost:3001/; curl -s -o /dev/null -H 'Host: partners.quicktestspace.site' http://localhost:3003/; done
+          sleep 5; echo "-- after 30 requests"; rss
+          echo "== peak total resident memory of the runner during the job (MiB): $(sort -n /tmp/rss.samples | tail -1) (baseline $(head -1 /tmp/rss.samples))"
+          for f in web admin agency; do [ -f /tmp/$f.run.log ] && { echo "-- /tmp/$f.run.log"; tail -n 4 /tmp/$f.run.log | cut -c1-160; }; done
+          [ "$fail" -eq 0 ] || exit 1
+
       - name: Upload the release artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dev-website-${{ inputs.v2_commit }}
+          name: dev-website-${{ env.V2_COMMIT }}
           path: out/
           if-no-files-found: error
           retention-days: 14
