@@ -736,6 +736,24 @@
    "from": "0001",
    "roles": []
   },
+  "public.ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_admin_fx(uuid,uuid,integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_admin_summary(uuid,uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.ledger_carry_forward(uuid,bigint)": {
    "from": "0001",
    "roles": []
@@ -4918,5 +4936,5 @@
    }
   }
  },
- "through": "0083"
+ "through": "9008"
 }

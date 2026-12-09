@@ -16,6 +16,7 @@ import {
 } from "../lib/admin";
 import { plain } from "../lib/text";
 import { Retry, when } from "./applications";
+import { Ledger } from "./ledger";
 import { Pager, useList } from "./paging";
 import { useGuard } from "./approval";
 
@@ -26,7 +27,7 @@ import { useGuard } from "./approval";
  * refund is not offered: no route lists the refund queue (B5). Donor names and messages appear on screen only, never
  * in a URL, a log or browser storage; stored media addresses are private and never loaded.
  */
-type View = "donations" | "jobs" | "alerts" | "payments";
+type View = "donations" | "jobs" | "alerts" | "payments" | "ledger";
 const money = (paise: number | null, currency: string | null) =>
   paise == null ? "" : `${(paise / 100).toFixed(2)} ${currency ?? ""}`.trim();
 
@@ -44,6 +45,7 @@ export function Operations({ ctx }: { ctx: Ctx }) {
             ["jobs", "Jobs"],
             ["alerts", "Alerts"],
             ["payments", "Payments"],
+            ["ledger", "Ledger (shadow)"],
           ] as const
         ).map(([key, label]) => (
           <Button
@@ -61,6 +63,7 @@ export function Operations({ ctx }: { ctx: Ctx }) {
       {view === "jobs" && <Jobs ctx={ctx} />}
       {view === "alerts" && <Alerts ctx={ctx} />}
       {view === "payments" && <Payments ctx={ctx} />}
+      {view === "ledger" && <Ledger ctx={ctx} />}
     </section>
   );
 }

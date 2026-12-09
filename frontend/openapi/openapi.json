@@ -7631,6 +7631,250 @@
         ]
       }
     },
+    "/api/v1/admin/ledger/creators/{streamer_id}/summary": {
+      "get": {
+        "description": "A creator's shadow balance (what a payout batch would use, as of now) and their ledger totals per kind and\ncomponent, in INR paise.",
+        "operationId": "creator_summary_api_v1_admin_ledger_creators__streamer_id__summary_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Summary Api V1 Admin Ledger Creators  Streamer Id  Summary Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Summary",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/entries": {
+      "get": {
+        "description": "Ledger entries, newest first, filtered by creator, kind and posting date (naive dates are UTC).",
+        "operationId": "entries_api_v1_admin_ledger_entries_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "streamer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Streamer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "gross_recognized",
+                    "platform_allocation",
+                    "creator_entitlement",
+                    "tds_withheld",
+                    "agency_commission_accrued",
+                    "component_reversal",
+                    "fx_settlement_adjustment"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "date_to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date To"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Entries Api V1 Admin Ledger Entries Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Entries",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/fx": {
+      "get": {
+        "description": "The provisional FX records (0083), unsettled ones first, with the unsettled count and INR total (L-FX-1).",
+        "operationId": "fx_records_api_v1_admin_ledger_fx_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "streamer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Streamer Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Fx Records Api V1 Admin Ledger Fx Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fx Records",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
     "/api/v1/admin/onboarding": {
       "get": {
         "description": "Onboarding progress (Stage 5 Phase A, read-only): every creator's checklist (app.onboarding.checklist), its\napplication id and invitation delivery; optionally one status and/or only creators a condition blocks. Ids and\nslugs only: never the applicant's name, email or phone.",

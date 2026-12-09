@@ -872,6 +872,100 @@ export const invoices = {
 };
 const agencyIdParams = (id: string) => ({ params: { agency_id: id } });
 
+// ── The shadow ledger (9008): read only. Nothing here is paid; every answer says mode "shadow". ──
+export type LedgerKind =
+  | "gross_recognized"
+  | "platform_allocation"
+  | "creator_entitlement"
+  | "tds_withheld"
+  | "agency_commission_accrued"
+  | "component_reversal"
+  | "fx_settlement_adjustment";
+export type LedgerTotal = {
+  entry_kind: string;
+  component: string;
+  entries: number;
+  amount_inr_paise: number;
+};
+export type LedgerSummary = {
+  mode: string;
+  streamer_id: string;
+  as_of: string;
+  eligible_net_inr_paise: number;
+  reserved_inr_paise: number;
+  adjustments_inr_paise: number;
+  instructed_before_inr_paise: number;
+  balance_inr_paise: number;
+  retained_platform_inr_paise: number;
+  waived_inr_paise: number;
+  held_inr_paise: number;
+  totals: LedgerTotal[];
+  unsettled_fx: number;
+};
+export type LedgerEntry = {
+  id: number;
+  donation_id: string;
+  streamer_id: string;
+  entry_kind: string;
+  component: string;
+  currency: string;
+  amount_minor: number;
+  amount_inr_paise: number;
+  provider: string;
+  source_version: number;
+  fee_bp: number | null;
+  tds_bp: number | null;
+  rate_bp: number | null;
+  posted_at: string;
+};
+export type LedgerFxRecord = {
+  donation_id: string;
+  streamer_id: string;
+  currency: string;
+  amount_minor: number;
+  amount_inr_paise: number;
+  exchange_rate_inr: number;
+  rate_date: string;
+  rate_source: string;
+  recorded_at: string;
+  settled: boolean;
+};
+export type LedgerFx = {
+  mode: string;
+  limit: number;
+  unsettled_count: number;
+  unsettled_inr_paise: number;
+  records: LedgerFxRecord[];
+};
+
+export const ledger = {
+  summary: async (streamerId: string) =>
+    cast<LedgerSummary>(
+      await adminApi.get("/api/v1/admin/ledger/creators/{streamer_id}/summary", {
+        params: { streamer_id: streamerId },
+      }),
+    ),
+  entries: async (f: { streamer: string; kind: LedgerKind | ""; from: string; to: string }, offset: number) =>
+    cast<{ mode: string; limit: number; offset: number; entries: LedgerEntry[] }>(
+      await adminApi.get("/api/v1/admin/ledger/entries", {
+        query: {
+          limit: "50",
+          offset: String(offset),
+          ...(f.streamer ? { streamer_id: f.streamer } : {}),
+          ...(f.kind ? { kind: f.kind } : {}),
+          ...(f.from ? { date_from: `${f.from}T00:00:00Z` } : {}),
+          ...(f.to ? { date_to: `${f.to}T23:59:59Z` } : {}),
+        },
+      }),
+    ),
+  fx: async (streamer: string) =>
+    cast<LedgerFx>(
+      await adminApi.get("/api/v1/admin/ledger/fx", {
+        query: { limit: "50", ...(streamer ? { streamer_id: streamer } : {}) },
+      }),
+    ),
+};
+
 /** Integer minor units as a readable amount, with the currency's own number of decimals (INR 2, JPY 0). */
 export function decimalsOf(currency: string) {
   try {
