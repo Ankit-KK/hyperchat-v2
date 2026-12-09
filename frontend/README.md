@@ -63,13 +63,14 @@ frontend/
 
 Only `*.env.example` files are committed. Copy one to `.env.local` in the same app for a local run.
 
-| App        | Variable                   | Meaning                                                                                                                                                                                                                                                                                                                  |
-| ---------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| web, admin | `NEXT_PUBLIC_API_BASE_URL` | API base URL, inlined at build time. Default and every non-production value: `https://api.quicktestspace.site`                                                                                                                                                                                                           |
-| web        | `MARKETING_ORIGIN`         | the marketing website's deployment, an https origin, read at build time. Required when `VERCEL_ENV=production`; unset elsewhere: `http://localhost:5174`                                                                                                                                                                 |
-| web        | `HYPERCHAT_MEDIA_BASE_URL` | the media bucket's S3 address `https://<account>.r2.cloudflarestorage.com/<bucket>`. The share card (opengraph-image) fetches a profile picture only from under it, and the public CSP's `media-src` allows its origin for HyperSound previews; unset: no picture and no previews. Required when `VERCEL_ENV=production` |
-| web        | `WEB_HOST_MAP`             | optional `host=zone,...` (zones `public`, `auth`, `dashboard`, `overlay`); unset uses the built-in map below                                                                                                                                                                                                             |
-| admin      | `ADMIN_HOSTS`              | optional comma-separated hosts the admin app answers on; unset uses the built-in list below                                                                                                                                                                                                                              |
+| App        | Variable                      | Meaning                                                                                                                                                                                                                                                                                                                  |
+| ---------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| web, admin | `NEXT_PUBLIC_API_BASE_URL`    | API base URL, inlined at build time. Default and every non-production value: `https://api.quicktestspace.site`                                                                                                                                                                                                           |
+| web        | `MARKETING_ORIGIN`            | the marketing website's deployment, an https origin, read at build time. Required when `VERCEL_ENV=production`; unset elsewhere: `http://localhost:5174`                                                                                                                                                                 |
+| web        | `HYPERCHAT_MEDIA_BASE_URL`    | the media bucket's S3 address `https://<account>.r2.cloudflarestorage.com/<bucket>`. The share card (opengraph-image) fetches a profile picture only from under it, and the public CSP's `media-src` allows its origin for HyperSound previews; unset: no picture and no previews. Required when `VERCEL_ENV=production` |
+| web        | `WEB_HOST_MAP`                | optional `host=zone,...` (zones `public`, `auth`, `dashboard`, `overlay`); unset uses the built-in map below                                                                                                                                                                                                             |
+| web        | `HYPERCHAT_REVALIDATE_SECRET` | server-only, the same value as the backend worker's `HYPERCHAT_FRONTEND_REVALIDATE_SECRET` (at least 32 characters). Unset or empty: `POST /api/revalidate` refuses every call with 401                                                                                                                                  |
+| admin      | `ADMIN_HOSTS`                 | optional comma-separated hosts the admin app answers on; unset uses the built-in list below                                                                                                                                                                                                                              |
 
 ## Hosts
 
@@ -128,17 +129,18 @@ phones and Discord invite from `GET /api/v1/public/config` and hides whatever is
 
 ## Route map (apps/web)
 
-| Host (zone)   | Path                          | Served by                                                                             | Indexed                 |
-| ------------- | ----------------------------- | ------------------------------------------------------------------------------------- | ----------------------- |
-| apex (public) | marketing allow-list, `/`     | the marketing website, through the rewrites below                                     | the website's own rules |
-| apex (public) | `/{slug}`                     | `app/(public)/[slug]/page.tsx`: the creator page                                      | yes, active creators    |
-| apex (public) | `/{slug}/opengraph-image`     | `opengraph-image.tsx`: 1200x630 PNG from name, colour and profile picture (`next/og`) | image                   |
-| apex (public) | unknown or inactive `/{slug}` | `[slug]/not-found.tsx`, status 404                                                    | no (noindex)            |
-| apex (public) | `/{slug}` with the API down   | `[slug]/error.tsx`, status 500 ("temporarily unavailable")                            | no (noindex)            |
-| `www.`        | any                           | 308 to the apex                                                                       | no                      |
-| `auth.`       | any                           | `app/(auth)/auth/*`                                                                   | no                      |
-| `dashboard.`  | any                           | `app/(dashboard)/dashboard/*`                                                         | no                      |
-| `overlay.`    | any                           | `app/(overlay)/obs/*`                                                                 | no                      |
+| Host (zone)   | Path                          | Served by                                                                                                      | Indexed                 |
+| ------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| apex (public) | marketing allow-list, `/`     | the marketing website, through the rewrites below                                                              | the website's own rules |
+| apex (public) | `/{slug}`                     | `app/(public)/[slug]/page.tsx`: the creator page                                                               | yes, active creators    |
+| apex (public) | `/{slug}/opengraph-image`     | `opengraph-image.tsx`: 1200x630 PNG from name, colour and profile picture (`next/og`)                          | image                   |
+| apex (public) | `POST /api/revalidate`        | `app/api/revalidate/route.ts`: the backend worker's refresh call (G7). Mapped public hosts only, 404 elsewhere | no                      |
+| apex (public) | unknown or inactive `/{slug}` | `app/not-found.tsx` (the 404 television), status 404                                                           | no (noindex)            |
+| apex (public) | `/{slug}` with the API down   | `[slug]/error.tsx`, status 500 ("temporarily unavailable")                                                     | no (noindex)            |
+| `www.`        | any                           | 308 to the apex                                                                                                | no                      |
+| `auth.`       | any                           | `app/(auth)/auth/*`                                                                                            | no                      |
+| `dashboard.`  | any                           | `app/(dashboard)/dashboard/*`                                                                                  | no                      |
+| `overlay.`    | any                           | `app/(overlay)/obs/*`                                                                                          | no                      |
 
 The creator page is server-rendered from `GET /api/v1/public/streamers/{slug}`, `/pricing` and `/goal` with the 60 s
 revalidate in `lib/api.ts`. The page still renders per request (the root layout's `force-dynamic`, for the CSP
@@ -152,7 +154,18 @@ if either call fails the page renders without that section. Images load only fro
 `/assets/...` path (now the website's bundle folder) or a missing image gets a placeholder.
 
 On-demand revalidation (G7, PDP v2.0 §5.6): the backend worker posts a changed creator's slug to a revalidate route
-so the page does not wait out the 60 s. The route is not built yet; its contract is `docs/frontend-revalidation.md`.
+so the page does not wait out the 60 s. `app/api/revalidate/route.ts` implements `docs/frontend-revalidation.md`:
+`Authorization: Bearer <HYPERCHAT_REVALIDATE_SECRET>` compared in constant time (SHA-256 digests of both sides,
+`timingSafeEqual`) and checked before the body, the creator page's slug rule, then 401, 400 or
+`200 {"revalidated": true}` (unknown slugs too), `Cache-Control: no-store`, POST only, no redirect. It is served
+only on hosts the host map calls public (the apex, and DEV's `quicktestspace.site` and `app.quicktestspace.site`);
+the other zones never reach it, and an unmapped host (a `*.vercel.app` URL) gets 404. The creator, `/pricing` and
+`/goal` fetches carry the tag `creator:{slug}` (`creatorTag` in `lib/api.ts`); the route calls
+`revalidateTag(tag, { expire: 0 })`, which in Next.js 16 makes the next request a blocking miss (the default `"max"`
+would serve the stale page once more). `/public/config` is not tagged. Checked 2026-12-09 with `next start`
+against a counting stub: a rename in the API showed on the first view after the POST, with one new call each to the
+creator, `/pricing` and `/goal`; another creator and `/public/config` were not called again; the Open Graph image
+read the creator again and drew the new name; a creator that turned 404 showed the 404 page on the next view.
 
 The creator's colour (`brand_color`) is decoration only (rings, the goal bar, the Open Graph image border), never
 text, and it must stay on the warm palette: `accentColor` in `[slug]/creator.ts` keeps near-greys (chroma under
@@ -440,6 +453,37 @@ it does and does not do, checked against its route and database function (migrat
   balance and the threshold history (there is no `GET …/invoice-thresholds` on main). A new threshold
   (`agency.invoice_threshold.set`, entered in the currency's own decimals, sent in minor units) only controls when
   the agency may submit an invoice.
+
+### OBS overlay (phase 4)
+
+The overlay host serves three OBS Browser Sources: `/alerts`, `/goal` and `/leaderboard`, each opened as
+`https://overlay.<domain>/<view>#token=<OBS token>` (new tokens and URLs only; nothing legacy is redirected).
+
+- The token is read once from the URL fragment (never the query), kept in memory, and
+  sent only as `x-obs-token` on the token's own calls (`GET /obs/session`, `/obs/overlay-config`, `/obs/leaderboard`,
+  `POST /realtime/pusher/auth`). It is never logged or stored. Every overlay request is `credentials: "omit"`. The
+  public goal read (`GET /public/streamers/{slug}/goal`) carries no token.
+- In a normal browser the fragment then leaves the address bar. Inside OBS (`window.obsstudio`, which obs-browser
+  sets when the page's script context is created) it stays: OBS's "Refresh cache of current page" and "Refresh
+  browser when scene becomes active" reload the page's current URL, there is no address bar, and a fragment is never
+  sent to a server.
+- Live updates use the token's own Pusher channels named by `/obs/session` (alerts, settings, leaderboard) and the
+  public `{slug}-goal` channel (`lib/pusher.ts`, shared with the dashboard). Each view reads its state again after
+  every (re)subscription and once a minute while not live; repeated `event_id`s and `truncated` payloads are dropped.
+  The overlay host's CSP gains `wss://*.pusher.com` only.
+- Alerts show what the API's audio player (`/obs/player`, decision D2, still its own Browser Source) is playing
+  (`audio-now-playing`) and payment celebrations (`vaani-celebration`), for 10 seconds or until the next one. Goal and
+  leaderboard follow the creator's settings live. One default style each: the numbered legacy styles are not rebuilt.
+  A donor picture is asked for when the event names a donation that has one: `POST /obs/donations/{id}/picture`
+  (backend #307, on main: the typed client, `credentials: "omit"`, token header, 10 s timeout). The text shows at once, the picture is added when it arrives, and a refusal or no answer leaves a
+  text-only alert. The event's own picture address is private and never loaded. The overlay's `img-src` is exactly
+  the media bucket's origin.
+- The dashboard's OBS section adds the three overlay links to a new link (alerts, goal, leaderboard), built on the
+  overlay twin of the dashboard host (`siblingOrigin`) from the player URL's fragment token, never the Media Source
+  query; hidden and copied like the other links.
+- On stream a failure shows nothing; only a missing, malformed or refused link says "This OBS link does not work".
+- Before it works on DEV, the overlay origin must be in the API's overlay tier (`HYPERCHAT_OVERLAY_ORIGINS`; an owner
+  config step). The API's CORS already allows `x-obs-token` there, without credentials.
 
 ## Sharing the apex with the marketing website
 

@@ -93,11 +93,13 @@ export function safeNext(next: string | null | undefined): string {
 }
 
 /**
- * The same deployment's origin for another zone, from the browser's own origin: auth.X <-> dashboard.X. Every mapped
- * host pair follows that naming (DEFAULT_HOST_MAP); any other origin gets null and the caller stays where it is.
+ * The same deployment's origin for another zone, from the browser's own origin: auth.X <-> dashboard.X, and
+ * dashboard.X -> overlay.X (the OBS links). Every mapped host set follows that naming (DEFAULT_HOST_MAP); any other
+ * origin gets null and the caller stays where it is (or shows no link).
  */
-export function siblingOrigin(origin: string, to: "auth" | "dashboard"): string | null {
-  const from = to === "auth" ? "dashboard" : "auth";
+const SIBLING_FROM = { auth: "dashboard", dashboard: "auth", overlay: "dashboard" } as const;
+export function siblingOrigin(origin: string, to: "auth" | "dashboard" | "overlay"): string | null {
+  const from = SIBLING_FROM[to];
   const url = new URL(origin);
   if (!url.hostname.startsWith(`${from}.`)) return null;
   url.hostname = `${to}.${url.hostname.slice(from.length + 1)}`;

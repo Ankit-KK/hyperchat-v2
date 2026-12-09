@@ -1,7 +1,7 @@
 import type { Schemas } from "@hyperchat/api-client";
 import { notFound } from "next/navigation";
 import { cache } from "react";
-import { serverApi } from "../../../lib/api";
+import { creatorTag, serverApi } from "../../../lib/api";
 import { isMarketingName } from "../../../lib/marketing";
 
 export type Creator = Schemas["PublicStreamer"];
@@ -12,7 +12,7 @@ export type Goal = Schemas["Goal"];
 export const SITE_ORIGIN = "https://hyperchat.space";
 
 // The API's slug rule (backend/app/public/service.py): anything else cannot be a creator, so the API is not asked.
-const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 /** Thrown when the API cannot answer (network, timeout, 5xx): the page shows "unavailable", never "not found". */
 export class CreatorUnavailable extends Error {}
@@ -25,7 +25,9 @@ export const loadCreator = cache(async (slug: string): Promise<Creator> => {
   // A marketing name is forwarded to the website before it gets here; never treat one as a creator either way.
   if (!SLUG.test(slug) || isMarketingName(slug)) notFound();
   const read = (fresh: boolean) =>
-    serverApi({ fresh }).get("/api/v1/public/streamers/{slug}", { params: { slug } });
+    serverApi({ fresh, tags: [creatorTag(slug)] }).get("/api/v1/public/streamers/{slug}", {
+      params: { slug },
+    });
   let result = await read(false);
   if (
     result.ok &&
@@ -40,7 +42,7 @@ export const loadCreator = cache(async (slug: string): Promise<Creator> => {
 
 /** Pricing and goal are extras: when either call fails the page still renders, without that section. */
 export async function loadExtras(slug: string): Promise<{ pricing: Pricing | null; goal: Goal | null }> {
-  const api = serverApi();
+  const api = serverApi({ tags: [creatorTag(slug)] });
   const [pricing, goal] = await Promise.all([
     api.get("/api/v1/public/streamers/{slug}/pricing", { params: { slug } }),
     api.get("/api/v1/public/streamers/{slug}/goal", { params: { slug } }),
