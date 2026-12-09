@@ -16,10 +16,11 @@ Slice=hyperchat-frontend.slice
 WorkingDirectory=/opt/hyperchat-web/current/apps/web
 # No secrets and no database settings: only what deploy/web.env.example names ("-": the file is optional).
 EnvironmentFile=-/etc/hyperchat-web/web.env
-# HOSTNAME=localhost, not 127.0.0.1: the web app's proxy rewrites to the server's own host name, which must be one
-# its host map knows (checked 2026-12-09: bound to 127.0.0.1, the auth, dashboard and overlay zones answered 404).
-# On the DEV host localhost is 127.0.0.1 only (/etc/hosts), so the apps still listen on loopback IPv4 alone.
-Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=localhost PORT=3000 NODE_OPTIONS=--max-old-space-size=512
+# Bind: HOSTNAME=localhost with ipv4first resolves to 127.0.0.1 whatever /etc/hosts says, so the app listens on
+# IPv4 loopback only (nginx is the only way in). The literal 127.0.0.1 is not used: the web app's proxy rewrites to
+# the server's own host name, which must be one its host map knows (checked 2026-12-09: bound to 127.0.0.1, the auth,
+# dashboard and overlay zones answered 404). A test refuses any other bind.
+Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=localhost PORT=3000 "NODE_OPTIONS=--max-old-space-size=512 --dns-result-order=ipv4first"
 ExecStart=/opt/hyperchat-node/current/bin/node /opt/hyperchat-web/current/apps/web/server.js
 Restart=on-failure
 RestartSec=5

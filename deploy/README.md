@@ -80,7 +80,7 @@ with those paths: every forwarded name is in the backend's `RESERVED_SLUGS`.
 | File | What |
 |---|---|
 | `systemd/hyperchat-frontend.slice` | one budget for all three apps: MemoryHigh 1280M, MemoryMax 1536M, MemorySwapMax 256M, CPUQuota 100% (one of two CPUs), CPUWeight 20, TasksMax 512 |
-| `systemd/hyperchat-{web,admin,agency}.service` | Next.js standalone `server.js` on loopback (`HOSTNAME=localhost`), own user, the API unit's hardening (not MemoryDenyWriteExecute), OOMScoreAdjust 500, per-app MemoryMax, start limit 5 in 300 s, every backend path in InaccessiblePaths |
+| `systemd/hyperchat-{web,admin,agency}.service` | Next.js standalone `server.js` on IPv4 loopback (`HOSTNAME=localhost` with `--dns-result-order=ipv4first`), own user, the API unit's hardening (not MemoryDenyWriteExecute), OOMScoreAdjust 500, per-app MemoryMax, start limit 5 in 300 s, every backend path in InaccessiblePaths |
 | `{web,admin,agency}.env.example` | runtime names only; no database setting or backend secret (tested) |
 | `nginx/quicktestspace.site.conf`, `admin.…`, `partners.…` | the vhosts: one certificate `quicktestspace.site` for the seven names |
 | `nginx/hyperchat-site-internal.conf` | the marketing build on 127.0.0.1:8081 |
@@ -215,7 +215,9 @@ secrets. The agency app is built once `apps/agency` is on main.
 - An unsigned webhook still gets the API's own refusal, not nginx's 401.
 - The API sees server-side reads from 127.0.0.1 and does not rate-limit them.
 - No `token=` or `order_id=` in `/var/log/nginx/access.log`.
-- `systemctl show hyperchat-frontend.slice -p MemoryCurrent -p CPUUsageNSec` within the caps.
+- `systemctl show hyperchat-frontend.slice -p MemoryCurrent -p CPUUsageNSec` within the caps. Next.js renames its
+  process to `next-server`, so find a service's process with `systemctl show -p MainPID --value hyperchat-<app>`
+  (never by `server.js`), then read `VmRSS` in `/proc/<pid>/status`.
 - `bash deploy/check_isolation.sh dev` passes, including the website section.
 - The marketing build: `find /opt/hyperchat-site \( ! -user root -o ! -group www-data -o \( ! -type l -perm /0027 \) \) -print` prints
   nothing, and `runuser -u www-data -- test -r /opt/hyperchat-site/current/dist/index.html` succeeds (nginx can read
@@ -225,9 +227,11 @@ secrets. The agency app is built once `apps/agency` is on main.
 ### Open points
 
 - **ARM64 is not verified** until the workflow has run once; the local checks ran on Windows x86-64.
-- The apps bind `HOSTNAME=localhost`, not `127.0.0.1`: bound to `127.0.0.1`, the web app's proxy rewrites to a host
-  name its map does not know and the auth, dashboard and overlay zones answer 404 (checked locally 2026-12-09; with
-  `localhost` all three answer 200). On the DEV host `localhost` is 127.0.0.1 only; Verify checks it.
+- The apps bind `HOSTNAME=localhost` with `NODE_OPTIONS=--dns-result-order=ipv4first`, not the literal `127.0.0.1`:
+  bound to `127.0.0.1`, the web app's proxy rewrites to a host name its map does not know and the auth, dashboard and
+  overlay zones answer 404 (checked locally 2026-12-09, also under plain `next start`). With `localhost` all three
+  answer 200, and `ipv4first` makes Node bind `127.0.0.1` even where `/etc/hosts` lists `::1` as `localhost` (a
+  container, a laptop); a test refuses any other bind setting. Verify checks the listening addresses.
 - The apex and `www` of `quicktestspace.site` point to another server today; the owner confirms what is there before
   any DNS change.
 - The public IP is ephemeral: if it is ever lost, every A record must change and certificate renewal fails meanwhile.

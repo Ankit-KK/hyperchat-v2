@@ -133,7 +133,7 @@ jobs:
           EOF
           node site-server.mjs rel/site/dist > site.log 2>&1 &
           start() {  # $1 = app, $2 = port
-            (cd "rel/$1/apps/$1" && NODE_ENV=production HOSTNAME=localhost PORT="$2" node server.js > "../../../../$1.log" 2>&1 &)
+            (cd "rel/$1/apps/$1" && NODE_ENV=production HOSTNAME=localhost NODE_OPTIONS=--dns-result-order=ipv4first PORT="$2" node server.js > "../../../../$1.log" 2>&1 &)
           }
           start web 3000; start admin 3001
           case " $APPS " in *" agency "*) start agency 3003 ;; esac

@@ -1155,6 +1155,36 @@ def unit_section(rel: str, section: str) -> dict[str, str]:
     return dict(line.split("=", 1) for line in body.splitlines() if "=" in line and not line.lstrip().startswith("#"))
 
 
+def unit_environment(rel: str) -> dict[str, str]:
+    """The Environment= assignments of a unit (quoted values joined), as systemd reads them."""
+    import shlex
+    out: dict[str, str] = {}
+    for value in re.findall(r"^Environment=(.+)$", read(rel), re.M):
+        for item in shlex.split(value):
+            key, _, val = item.partition("=")
+            out[key] = val
+    return out
+
+
+def assert_loopback_bind(env: dict[str, str], where: str) -> None:
+    """The Next.js servers listen on IPv4 loopback only, whatever /etc/hosts says. Bound to the literal 127.0.0.1 the
+    web app's proxy rewrites to a host its map does not know (auth, dashboard and overlay answer 404, checked
+    2026-12-09), so the bind name stays `localhost` and Node is told to resolve it IPv4 first (127.0.0.1)."""
+    assert env.get("HOSTNAME") == "localhost", (where, env.get("HOSTNAME"))  # never 0.0.0.0, ::, * or a public name
+    assert "--dns-result-order=ipv4first" in env.get("NODE_OPTIONS", "").split(), where
+    assert "HOST" not in env and not re.search(r"(0\.0\.0\.0|::|\*)", env.get("HOSTNAME", "")), where
+
+
+@pytest.mark.parametrize("bad", ["0.0.0.0", "::", "*", "::1", "api.quicktestspace.site", "10.0.0.5", ""])
+def test_the_bind_check_refuses_every_non_loopback_address(bad):
+    good = {"HOSTNAME": "localhost", "NODE_OPTIONS": "--max-old-space-size=512 --dns-result-order=ipv4first"}
+    assert_loopback_bind(good, "control")
+    with pytest.raises(AssertionError):
+        assert_loopback_bind({**good, "HOSTNAME": bad}, bad)
+    with pytest.raises(AssertionError):  # without ipv4first, localhost may resolve to ::1 (a container's /etc/hosts)
+        assert_loopback_bind({**good, "NODE_OPTIONS": "--max-old-space-size=512"}, "no ipv4first")
+
+
 @pytest.mark.parametrize("app,port", FRONTEND_APPS.items())
 def test_each_website_app_runs_hardened_in_the_frontend_slice(app, port):
     u, api = unit(f"systemd/hyperchat-{app}.service"), unit("systemd/hyperchat-api.service")
@@ -1174,7 +1204,9 @@ def test_each_website_app_runs_hardened_in_the_frontend_slice(app, port):
     assert int(start["StartLimitBurst"]) <= 5 and int(start["StartLimitIntervalSec"]) >= 300  # no restart loop
     assert u["ExecStart"] == f"/opt/hyperchat-node/current/bin/node /opt/{user}/current/apps/{app}/server.js"
     assert u["WorkingDirectory"] == f"/opt/{user}/current/apps/{app}"
-    assert f"HOSTNAME=localhost PORT={port}" in u["Environment"]  # loopback only (localhost); nginx is the way in
+    env = unit_environment(f"systemd/hyperchat-{app}.service")
+    assert env["PORT"] == str(port) and env["NODE_ENV"] == "production"
+    assert_loopback_bind(env, app)  # loopback only; nginx is the only way in
     assert u["EnvironmentFile"] == f"-/etc/{user}/{app}.env"
     assert u["CacheDirectory"] == user
     assert u["BindPaths"] == f"/var/cache/{user}:/opt/{user}/current/apps/{app}/.next/cache"
