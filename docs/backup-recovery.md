@@ -26,7 +26,9 @@ Repository-side backup, verification and recovery for HyperChat V2 (A3).
 PostgreSQL 17 is the only application version. PostgreSQL 15 is used only to restore retained historical sets (every set taken
 before 2026-12-07 is a PostgreSQL 15 dump, and `restore_check` refuses any `pg_restore` of another major): CI keeps that path
 tested (`backend/tests/backup/test_pg15_historical_restore.py` restores a real PG15-format set with the PG15 tools and shows the
-17 tools refuse it; the job fails, never skips, when the PG15 tools are missing).
+17 tools refuse it; the job fails, never skips, when the PG15 tools are missing). That test builds its PG15 set at the current
+migration head; if a migration ever needs PostgreSQL 16 or later, pin the test to the retained sets' revision (0077) instead of
+dropping it.
 
 | | Production | DEV |
 |---|---|---|

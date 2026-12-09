@@ -116,6 +116,8 @@ def test_a_real_pg15_set_is_checked_and_restored_with_pg15_tools_and_refused_by_
             admin.execute(f'CREATE DATABASE "{db}" OWNER hyperchat_owner')
             admin.execute(f'REVOKE ALL ON DATABASE "{db}" FROM PUBLIC')
             admin.execute(f'GRANT CONNECT ON DATABASE "{db}" TO {RUNTIME_ROLES}')
+        # shortcut: builds the PG15 set at current head; if a migration ever needs PostgreSQL 16+, pin this to the retained
+        # sets' revision (0077) instead of dropping the test
         migrate = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=REPO / "database", capture_output=True,
                                  text=True, timeout=600,
                                  env={**os.environ, "HYPERCHAT_MIGRATION_DSN":
