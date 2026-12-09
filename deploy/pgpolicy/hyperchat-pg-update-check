@@ -20,7 +20,7 @@
 #   5  overdue: older than the limit
 # Output: versions, ages and unit names only. State: $STATE_DIRECTORY/first-seen ("<key> <epoch>") and the optional
 # $STATE_DIRECTORY/critical flag (created and removed by the operator), and this run's output lines in
-# $STATE_DIRECTORY/last-run.txt (read by hyperchat-pgcheck-notify to word the Discord alert).
+# $STATE_DIRECTORY/last-run.txt (read by hyperchat-pgcheck-notify to word the alert).
 set -u
 export LC_ALL=C
 PATH="${PATH:-/usr/bin:/bin}:/usr/local/sbin:/usr/sbin:/sbin"; export PATH   # appended, so a test can put fakes first
