@@ -526,6 +526,7 @@ def test_the_daily_gate_key_changes_no_other_alert_key_nor_the_gate_itself():
         "r.id::text",  # unattributed evidence
         "r.alert_id::text",  # refund evidence overdue
         "r.provider || ':' || pg_catalog.array_to_string(r.reasons, ',') || ':' || v_day",  # the gate: the only change
+        "r.provider_payment_id || '/' || r.amount_refunded::text",  # 0085: a reconciliation mismatch (its own key)
         "'reversal_monitor:' || pg_catalog.to_char( pg_catalog.date_trunc('hour', pg_catalog.now() AT TIME ZONE "
         "'UTC'), 'YYYY-MM-DD\"T\"HH24\"Z\"')",  # a failed monitor run: still per hour
     ]

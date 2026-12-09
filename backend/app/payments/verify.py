@@ -2076,7 +2076,7 @@ HEAD_DELTAS = {
               "payment_accounting_set_state": "4e7cf8cb7c389665bbe7e2844d1df4e7",
               "payment_accounting_state_guard": "cfe45cfb93b783eb743ab686f7a75e0a",
               "payment_payout_block_rows": "8014e57516ecdaba83e526f6a6f8d400",
-              "payment_reversal_monitor": "cab5fb16e09a4e0550eddfb0e8c1a75d"},  # md5(prosrc), read on PG17
+              "payment_reversal_monitor": "9d9e84d6585e248f7da05dd7f3bf9cdd"},  # md5(prosrc), read on PG17
         triggers={("stripe_charge_snapshots", "stripe_charge_snapshots_guard"):
                   ("payment_evidence_guard", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
                   ("stripe_charge_snapshots", "stripe_charge_snapshots_guard_truncate"):
