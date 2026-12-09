@@ -466,6 +466,33 @@ def test_fresh_start_cutover_load_reconciles_and_verifies(verify_db, legacy_db):
     _assert_verified(_verify(verify_db), "after a writer debit on a migrated donation")
 
 
+def test_a_fresh_target_holds_exactly_the_seeds_the_load_expects(verify_db):
+    """EXACT_SEEDS is the migrations' own content: a fresh database at head matches it row for row."""
+    with psycopg.connect(_dsn(verify_db, "hyperchat_migrator"), autocommit=True) as c:
+        c.execute("SET ROLE hyperchat_owner")
+        for table, columns, seeded in rehearsal.EXACT_SEEDS:
+            rows = c.execute(f"SELECT {', '.join(columns)} FROM public.{table}").fetchall()
+            assert frozenset(rows) == seeded and len(rows) == len(seeded), table
+
+
+@pytest.mark.parametrize("change", [
+    "INSERT INTO public.agency_currency_precision (currency, minor_digits) VALUES ('JPY', 0)",  # an extra row
+    "UPDATE public.agency_currency_precision SET minor_digits = 0 WHERE currency = 'INR'",     # a changed row
+    "DELETE FROM public.agency_currency_precision WHERE currency = 'PHP'",                      # a missing row
+])
+def test_the_load_refuses_a_changed_currency_seed(verify_db, change):
+    with psycopg.connect(_dsn(verify_db, "hyperchat_migrator"), autocommit=True) as c, c.transaction():
+        c.execute("SET ROLE hyperchat_owner")
+        # TEST-ONLY: the table is append-only for every role; this throwaway database stands in for one in use
+        c.execute("ALTER TABLE public.agency_currency_precision DISABLE TRIGGER USER")
+        c.execute(change)
+        c.execute("ALTER TABLE public.agency_currency_precision ENABLE TRIGGER USER")
+    with psycopg.connect(_dsn(verify_db, "hyperchat_migrator")) as tgt:
+        with pytest.raises(SystemExit, match="not fresh .*agency_currency_precision"):
+            rehearsal.Loader(None, tgt).prepare_target()
+        tgt.rollback()
+
+
 def test_the_load_refuses_a_target_that_is_not_fresh(verify_db):
     with psycopg.connect(_dsn(verify_db, "hyperchat_migrator"), autocommit=True) as c:
         c.execute("SET ROLE hyperchat_owner")

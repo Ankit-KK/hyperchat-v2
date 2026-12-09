@@ -1939,6 +1939,11 @@ HEAD_DELTAS = {
                              "TRIGGER_RELS), three app definers (record, resolve, the case list) and the owner-only "
                              "agency_identity_verdict; the step-up action CHECK widened; no existing definer redrawn, "
                              "no account, payout, ledger or payment object changed"),
+    "9001": no_payment_delta("Partner Program international agency support (Partner item 14; fail-closed, no country "
+                             "enabled): agency_currency_precision (seeded) and agency_payout_countries (new tables, "
+                             "not TRIGGER_RELS; append-only via 0067's ledger_entries_append_only, unchanged), a "
+                             "known-currency trigger on agency_invoice_thresholds and agency_invoices, and the "
+                             "agency_payout_availability reader. No payment object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
