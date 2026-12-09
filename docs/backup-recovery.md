@@ -23,11 +23,18 @@ Repository-side backup, verification and recovery for HyperChat V2 (A3).
 | Production backup tools | `app/backup/{sets,offsite}.py` of a merged commit and a venv with the boto3 closure, for production's off-site unit only | `/opt/hyperchat-backup-tools/releases/<commit>`, `current` link ([below](#production-tools-tree)) |
 
 ### Environments
+PostgreSQL 17 is the only application version. PostgreSQL 15 is used only to restore retained historical sets (every set taken
+before 2026-12-07 is a PostgreSQL 15 dump, and `restore_check` refuses any `pg_restore` of another major): CI keeps that path
+tested (`backend/tests/backup/test_pg15_historical_restore.py` restores a real PG15-format set with the PG15 tools and shows the
+17 tools refuse it; the job fails, never skips, when the PG15 tools are missing). That test builds its PG15 set at the current
+migration head; if a migration ever needs PostgreSQL 16 or later, pin the test to the retained sets' revision (0077) instead of
+dropping it.
+
 | | Production | DEV |
 |---|---|---|
 | Database | `hyperchat` | `hyperchat_dev` |
 | Cluster | `17/hyperchat`, port 5432 | `17/hyperchat_dev`, port 5433 (DEV's own host, PostgreSQL 17, since 2026-12-07); before that `15/restoretest`, port 5433, on the shared VPS |
-| Tools | `/usr/lib/postgresql/17/bin` | the cluster's major: `/usr/lib/postgresql/15/bin` or `/usr/lib/postgresql/17/bin` |
+| Tools | `/usr/lib/postgresql/17/bin` | `/usr/lib/postgresql/17/bin`; `/usr/lib/postgresql/15/bin` **only** to check and restore the retained historical sets taken on `15/restoretest` |
 | Local directory | `/var/backups/hyperchat` (root 0700) | `/var/backups/hyperchat-dev` (root 0700) |
 | KYC witness | `/var/lib/hyperchat-kyc/prod.witness` | `/var/lib/hyperchat-kyc/dev.witness` |
 | Off-site prefix | `prod/` | `dev/` |
@@ -400,7 +407,7 @@ existed, or an alert that was never delivered: `GET /api/v1/admin/alerts?deliver
 
 ### VPS failure / restoration to a new VPS
 1. **Provision [APPROVAL]:**
-   - A new Ubuntu VPS, PostgreSQL 17 (production) / 15 (DEV) clusters.
+   - A new Ubuntu VPS, PostgreSQL 17 clusters (production and DEV; PostgreSQL 17 is the only application version).
    - `deploy/postgres/setup_cluster.sh`, `roles.sql`, pg_hba / pg_ident (`deploy/README.md`).
    - OS users `hyperchat`, `hyperchat-prod`, `hyperchat-[prod-]stepup`.
 2. **Releases:** deploy the same commit the old server ran; never an unreviewed one.

@@ -50,8 +50,8 @@ def test_the_guard_matches_the_backup_tests_own_skip_texts():
 
     from tests.ci_guard import DB_SKIP
     backup = Path(__file__).resolve().parent / "backup"
-    texts = [m for f in ("test_backup_schemas.py", "test_restore_check.py")
+    texts = [m for f in ("test_backup_schemas.py", "test_restore_check.py", "test_pg15_historical_restore.py")
              for m in re.findall(r'pytest\.skip\(f"([^"]*PostgreSQL[^"]*)"\)', (backup / f).read_text(encoding="utf-8"))]
-    assert len(texts) == 2
+    assert len(texts) == 3
     for text in texts:
         assert DB_SKIP.search(text.replace("{major}", "17")), text

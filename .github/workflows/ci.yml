@@ -223,73 +223,6 @@ jobs:
             bash .github/scripts/pgdg-install.sh 15 && bash .github/scripts/pgdg-install.sh 17
             HYPERCHAT_THROWAWAY_CONTAINER=1 bash tests/e2e/postgres_cluster_check.sh'
 
-  postgres15:
-    # DEV runs PostgreSQL 15. Migrations and the role / permission suites run there too, but only when a change can
-    # affect them (otherwise this job ends after the scope check, ~15 s). The PostgreSQL-17-only D1 importer tests
-    # (MAINTAIN privilege) are excluded; production stays covered by the PostgreSQL 17 job.
-    name: PostgreSQL 15 compatibility (migrations + permissions)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      PGHOST: localhost
-      PGPORT: "5432"
-      PGUSER: postgres
-      HYPERCHAT_CI_DB_SETUP: "1"
-      HYPERCHAT_TEST_PG_HOST: localhost
-      HYPERCHAT_TEST_MIGRATION_DSN: postgresql+psycopg://hyperchat_migrator@localhost:5432/hyperchat_ci
-      HYPERCHAT_TEST_ROLE_DB: hyperchat_ci:5432
-      HYPERCHAT_TEST_AUTH_DB: hyperchat_ci:5432
-      HYPERCHAT_TEST_VERIFY_ADMIN: host=localhost port=5432 user=postgres dbname=postgres  # 6a-2 per-test template copies
-      HYPERCHAT_TEST_PG_BIN: /usr/lib/postgresql/15/bin  # backup / restore tools matching the server (pgdg-install.sh)
-    steps:
-      - uses: actions/checkout@v4
-      - name: Scope (database, roles, auth, KYC, step-up or CI changes)
-        id: scope
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: bash .github/scripts/pg15-scope.sh "$BASE"
-      - name: Start PostgreSQL 15 (throwaway container, trust auth)
-        if: steps.scope.outputs.run == 'true'
-        run: |
-          bash .github/scripts/retry.sh docker pull mirror.gcr.io/library/postgres:15
-          docker run -d --name pg15 -e POSTGRES_HOST_AUTH_METHOD=trust -p 5432:5432 mirror.gcr.io/library/postgres:15
-          for i in $(seq 1 60); do docker exec pg15 pg_isready -U postgres -q && break; sleep 1; done
-          docker exec pg15 psql -U postgres -tAc "SHOW server_version" | grep -q '^15\.'
-      - uses: actions/setup-python@v5
-        if: steps.scope.outputs.run == 'true'
-        with:
-          python-version: "3.14"
-          cache: pip
-          cache-dependency-path: backend/requirements*.txt
-      - if: steps.scope.outputs.run == 'true'
-        run: pip install -r backend/requirements-dev.txt
-      - name: PostgreSQL 15 client and server binaries for the backup / restore tests (PGDG, signed; no cluster)
-        if: steps.scope.outputs.run == 'true'
-        run: sudo bash .github/scripts/pgdg-install.sh 15
-      - name: Create roles and the test database, migrate to head
-        if: steps.scope.outputs.run == 'true'
-        run: bash .github/scripts/setup-test-db.sh hyperchat_ci python
-      - name: Database tests (migration round trip, role privileges) without the PostgreSQL-17-only importer
-        if: steps.scope.outputs.run == 'true'
-        working-directory: database
-        run: python -m pytest -q --deselect tests/test_auth_hash_import.py
-      - name: CI identity capture (OD-14; the verifier DB tests compare the server against it)
-        if: steps.scope.outputs.run == 'true'
-        run: bash .github/scripts/ci-identity-capture.sh 15
-      - name: Verifier DB tests (OD-14; own step so its failure summary and slowest tests always print)
-        if: steps.scope.outputs.run == 'true'
-        working-directory: backend
-        run: python -m pytest -q -ra --durations=25 --timeout=300 --timeout-method=signal -o faulthandler_timeout=240 tests/payments/test_verify_db.py
-      - name: Backend permission suites (auth, KYC, step-up, admin, alerts, backup, every payments and integrity suite but the verifier above, suspended-creator and failed-playback OBS checks, moderation)
-        if: steps.scope.outputs.run == 'true'
-        working-directory: backend
-        run: python -m pytest -q tests/auth tests/kyc tests/stepup tests/admin tests/onboarding tests/alerts tests/backup tests/payments --ignore=tests/payments/test_verify_db.py tests/obs/test_suspended_creator_access_db.py tests/obs/test_player_failed_playback_db.py tests/dashboard/test_moderation_api.py tests/test_launch_hardening_0054_db.py tests/realtime/test_realtime_db.py tests/jobs/test_jobs_db.py --junitxml=junit.xml
-      - name: Skip guard (a backup / restore test skipped for missing PostgreSQL 15 tools, or a database test for a missing
-          database, fails the job)
-        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
-        working-directory: backend
-        run: python tests/ci_guard.py junit.xml
-
   integration:
     name: Database + integration tests (PostgreSQL 17)
     runs-on: ubuntu-24.04
@@ -318,6 +251,11 @@ jobs:
       HYPERCHAT_TEST_AUTH_DB: hyperchat_ci:5432
       HYPERCHAT_TEST_VERIFY_ADMIN: host=localhost port=5432 user=postgres dbname=postgres  # 6a-2 per-test template copies
       HYPERCHAT_TEST_PG_BIN: /usr/lib/postgresql/17/bin  # backup / restore tools matching the server (pgdg-install.sh)
+      # PostgreSQL 15 is no longer an application version, but the preserved historical backup sets are PG15 dumps and
+      # restore_check refuses any other major's pg_restore: the PG15 tools stay installed in this job and
+      # tests/backup/test_pg15_historical_restore.py FAILS (not skips) when they are missing.
+      HYPERCHAT_TEST_PG15_BIN: /usr/lib/postgresql/15/bin
+      HYPERCHAT_REQUIRE_PG15_TOOLS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -328,6 +266,8 @@ jobs:
       - run: pip install -r backend/requirements-dev.txt
       - name: PostgreSQL 17 client and server binaries for the backup / restore tests (PGDG, signed; no cluster)
         run: sudo bash .github/scripts/pgdg-install.sh 17
+      - name: PostgreSQL 15 binaries for the historical backup-restore tests (PGDG, signed; no cluster, no server)
+        run: sudo bash .github/scripts/pgdg-install.sh 15
       - name: Create roles and the test database, migrate to head
         run: bash .github/scripts/setup-test-db.sh hyperchat_ci python
       - name: Database tests (migration round trip, role privileges, ETL mapping)

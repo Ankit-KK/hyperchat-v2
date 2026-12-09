@@ -32,8 +32,8 @@ as planned before the move (installed 2026-12-07): Ubuntu 24.04 LTS as installed
 `python3.14-venv` from the deadsnakes PPA, the only packages that PPA may supply (apt preferences pin, signing key
 checked against Launchpad's recorded fingerprint; community-maintained, so its security updates are watched and
 applied by hand), with a hash-pinned standalone CPython build as the fallback; Ubuntu's nginx 1.24 (the DEV vhost uses
-`listen 443 ssl http2;`, which 1.24 and 1.25+ both accept; CI checks the DEV files on 1.24); PostgreSQL 15 and 17 from
-PGDG; only the DEV units, vhost (`api.quicktestspace.site.conf`), catch-all and the four DEV snippets are installed there, never a
+`listen 443 ssl http2;`, which 1.24 and 1.25+ both accept; CI checks the DEV files on 1.24); PostgreSQL 17 from PGDG
+(the application's only version; the PostgreSQL 15 binaries are installed beside it only to restore retained historical sets); only the DEV units, vhost (`api.quicktestspace.site.conf`), catch-all and the four DEV snippets are installed there, never a
 `hyperchat-prod-*` unit or `api.hyperchat.space*` file; the PostgreSQL 15 binaries stay installed while any DEV set
 taken on `15/restoretest` is in retention (docs/backup-recovery.md); `nginx_fingerprints.txt` records the VPS, so the new
 host gets its own install record.
@@ -758,7 +758,8 @@ Install order, prerequisites and the operator tool are in [`docs/admin-stepup.md
 ("Deployment sequence"):
 - roles, pg_hba, pg_ident;
 - migrations 0020–0028 on DEV (the rehearsal above) and 0010–0028 on production;
-- PostgreSQL 15 verification, done in CI since #80.
+- PostgreSQL 15 verification: historical. It ran in CI on PostgreSQL 15 from #80 until 2026-12-09; PostgreSQL 17 is the only
+  application version now (the PostgreSQL 15 binaries remain only for restoring retained historical backup sets).
 
 Every step needs approval; `check_isolation.sh` audits the verifier once installed.
 

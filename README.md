@@ -84,9 +84,13 @@ cd ../database && ../backend/.venv/bin/pytest
 Database-backed tests are opt-in via environment variables and only ever use scratch databases;
 see `backend/README.md` and `database/README.md`. GitHub Actions (`.github/workflows/ci.yml`) runs
 the unit tests and the full database + integration suites against PostgreSQL 17 on every pull request and every
-merge to `main` (branch pushes without a pull request run nothing; start the workflow by hand if needed). Changes
-to migrations, roles, auth, KYC, step-up, admin, backup or CI also run the migration and permission suites against
-PostgreSQL 15 (DEV's version until 2026-12-07; DEV now runs 17, the only target version).
+merge to `main` (branch pushes without a pull request run nothing; start the workflow by hand if needed). A pull
+request merges when all **six** checks pass (unit tests, deployment configuration, database + integration tests on
+PostgreSQL 17, frontend, dependency audit, secret scan; the PostgreSQL 15 compatibility job was retired on
+2026-12-09). **PostgreSQL 17 is the only application version**; PostgreSQL 15 is used only to restore the retained
+historical backup sets, which are PostgreSQL 15 dumps (their tools are installed in the PostgreSQL 17 job and
+`backend/tests/backup/test_pg15_historical_restore.py` restores a real PG15-format set; the job fails if the tools
+are missing).
 
 ## Documentation
 - [`docs/architecture.md`](docs/architecture.md) — components, trust boundaries, environments
