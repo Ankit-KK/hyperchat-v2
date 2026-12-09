@@ -7631,6 +7631,201 @@
         ]
       }
     },
+    "/api/v1/admin/ledger/settlements/batches": {
+      "get": {
+        "description": "The stored batches (newest first, at most 1000): the owner compares their SHA-256s with the custody store.",
+        "operationId": "settlement_batches_api_v1_admin_ledger_settlements_batches_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Settlement Batches",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/import": {
+      "post": {
+        "operationId": "import_settlement_api_v1_admin_ledger_settlements_import_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "razorpay",
+                "stripe"
+              ],
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "amount_unit",
+            "required": true,
+            "schema": {
+              "enum": [
+                "minor",
+                "major"
+              ],
+              "title": "Amount Unit",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Sha256"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Dry Run",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Settlement",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/receipts": {
+      "get": {
+        "operationId": "settlement_receipts_api_v1_admin_ledger_settlements_receipts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Settlement Receipts",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/reconciliations": {
+      "get": {
+        "description": "Provider-reported net against the receipts. basis `line_sum` is only as complete as what was imported.",
+        "operationId": "settlement_reconciliations_api_v1_admin_ledger_settlements_reconciliations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "razorpay",
+                    "stripe"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Provider"
+            }
+          },
+          {
+            "in": "query",
+            "name": "open_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Open Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Settlement Reconciliations",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
     "/api/v1/admin/onboarding": {
       "get": {
         "description": "Onboarding progress (Stage 5 Phase A, read-only): every creator's checklist (app.onboarding.checklist), its\napplication id and invitation delivery; optionally one status and/or only creators a condition blocks. Ids and\nslugs only: never the applicant's name, email or phone.",

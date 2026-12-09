@@ -72,6 +72,8 @@ ACTIONS = {
     "agency.reinstate": "action",
     # migration 0082: the named reviewer resolves a PAN identity match case (owner 2026-12-08)
     "kyc.identity_match.resolve": "action",
+    # migration 9006: an admin imports a gateway settlement report as shadow evidence (no money moves)
+    "ledger.settlement.import": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")

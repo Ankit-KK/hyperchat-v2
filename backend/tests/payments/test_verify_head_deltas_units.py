@@ -1594,3 +1594,41 @@ def test_the_stripe_ledger_head_adds_its_posters_and_fx_table_and_repins_nothing
         assert {n: v for n, v in snap[k].items() if n not in STRIPE_LEDGER_FNS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(STRIPE_LEDGER_HEAD), STRIPE_LEDGER_HEAD) == []
+
+
+SETTLEMENT_HEAD = "9006"  # shared ledger item 5, settlement records (placeholder number)
+FIXTURE_SETTLEMENT = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SETTLEMENT_HEAD}.json"))
+                                .read_text(encoding="utf-8"))
+SETTLEMENT_TABLES = ("ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states",
+                     "ledger_settlement_lines", "ledger_settlement_line_states", "ledger_settlement_matches",
+                     "ledger_settlement_receipts", "ledger_settlement_reconciliations")
+SETTLEMENT_DEFINERS = {"ledger_settlement_import", "ledger_settlement_preview", "ledger_settlement_batches_list",
+                       "ledger_settlement_receipts_list", "ledger_settlement_reconciliations_list"}
+SETTLEMENT_FNS = SETTLEMENT_DEFINERS | {"ledger_settlement_row_ok", "ledger_settlement_validate", "ledger_settlement_diff",
+                                        "ledger_settlement_ready", "ledger_settlement_classify",
+                                        "ledger_settlement_rematch", "ledger_settlement_reconcile",
+                                        "ledger_settlement_status", "ledger_settlement_receipt_record"}
+
+
+def test_the_settlement_head_adds_its_functions_tables_and_triggers_and_repins_nothing():
+    """Head 9006: fourteen new functions (six definers for hyperchat_app, eight owner-only), eight append-only tables
+    with their trigger pairs and the policy table, no runtime right on any; every other expectation is the preceding
+    head's (head-agnostic)."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(SETTLEMENT_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(SETTLEMENT_HEAD))
+    assert list(FIXTURE_SETTLEMENT["heads"]) == [SETTLEMENT_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_SETTLEMENT["heads"][SETTLEMENT_HEAD]
+    assert snap == FIXTURE_SETTLEMENT["snapshots"][FIXTURE_SETTLEMENT["heads"][SETTLEMENT_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SETTLEMENT_HEAD) == FIXTURE_SETTLEMENT["behaviours"][
+        FIXTURE_SETTLEMENT["behaviour_heads"][SETTLEMENT_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == SETTLEMENT_FNS
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == SETTLEMENT_FNS
+    assert set(snap["definers"]) - set(before["definers"]) == SETTLEMENT_DEFINERS
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        f"{t}.{t}_append_only{suffix}" for t in SETTLEMENT_TABLES for suffix in ("", "_truncate")}
+    assert all(snap["runtime_rights"][t] == [] for t in (*SETTLEMENT_TABLES, "ledger_settlement_policy"))
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in SETTLEMENT_FNS} == before[k], k
+    assert snap["fn_acls"]["ledger_settlement_import"] == ["hyperchat_app"] and snap["roles"] == before["roles"]
+    assert found(at(SETTLEMENT_HEAD), SETTLEMENT_HEAD) == []

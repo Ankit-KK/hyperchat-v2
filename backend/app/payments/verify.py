@@ -1965,6 +1965,110 @@ HEAD_DELTAS = {
         table_acls={"ledger_fx_provisional": {"hyperchat_readonly": ("SELECT",)}},
         runtime_rights={"ledger_fx_provisional": frozenset()},
     ),
+    "9006": _delta(
+        "shared ledger item 5 PR 1, settlement records (placeholder 9006; coordinator-approved design r2 2026-12-09): "
+        "SHADOW EVIDENCE ONLY. Eight append-only owner-owned tables (0067's ledger_entries_append_only, the owner too) and "
+        "the owner's policy row, hyperchat_readonly SELECT only (the verifier reads none of their rows); five "
+        "hyperchat_app definers (file import and its dry-run preview, the batch list, the receipt and reconciliation "
+        "lists; the import is step-up anchored, a grant required even in draft) and nine owner-only functions (the bank-receipt "
+        "entry among them: the owner records a receipt with psql, 0080's convention, and a Stripe hyperchat_control receipt "
+        "is refused as arrangement_not_approved). No ledger entry, payout rule, instruction or figure is written; no payout function reads these tables; "
+        "0072's refusing ledger_settlement_record seam and 0075 are untouched; no new role.",
+        functions={"ledger_settlement_row_ok": _fn("e jsonb", "boolean", "plpgsql", _SPT, volatile="s"),
+                   "ledger_settlement_validate": _fn("p_provider text, p_rows jsonb", "text", "plpgsql", _SPT, volatile="s"),
+                   "ledger_settlement_diff": _fn("p_provider text, p_rows jsonb", "record", "sql", _SPT, volatile="s"),
+                   "ledger_settlement_ready": _fn("p_provider text, p_settled boolean, p_on_hold boolean, p_status text", "boolean", "sql", _SPT, volatile="i"),
+                   "ledger_settlement_classify": _fn("p_provider text, p_kind text, p_payment_id text, p_currency text, p_gross bigint, p_ready boolean", "record", "plpgsql", _SPT, volatile="s"),
+                   "ledger_settlement_rematch": _fn("p_batch bigint, p_settlements bigint[]", "integer", "plpgsql", _SPT),
+                   "ledger_settlement_reconcile": _fn("p_provider text, p_ref text", "integer", "plpgsql", _SPT),
+                   "ledger_settlement_status": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record", "sql", _SPT, volatile="s"),
+                   "ledger_settlement_import": _fn("p_provider text, p_label text, p_sha256 text, p_size bigint, p_format text, p_unit text, p_rows jsonb", "jsonb", "plpgsql", _SPT),
+                   "ledger_settlement_preview": _fn("p_actor uuid, p_provider text, p_sha256 text, p_rows jsonb", "jsonb", "plpgsql", _SPT, volatile="s"),
+                   "ledger_settlement_batches_list": _fn("", "record", "sql", _SPT, volatile="s"),
+                   "ledger_settlement_receipt_record": _fn("p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint", "jsonb", "plpgsql", _SPT),
+                   "ledger_settlement_receipts_list": _fn("", "record", "sql", _SPT, volatile="s"),
+                   "ledger_settlement_reconciliations_list": _fn("p_provider text, p_open_only boolean", "record", "sql", _SPT, volatile="s")},
+        pins={"ledger_settlement_row_ok": "91861d802cc5f77204389319652a8185",
+              "ledger_settlement_validate": "11fb855f91d8528f7c5fccb885f39d62",
+              "ledger_settlement_diff": "ca8b30970401d6e52af433e61894b3e8",
+              "ledger_settlement_ready": "79878e70dd9cca29c4af5e0c82fa0925",
+              "ledger_settlement_classify": "0672f078bb6d97f1a9f12746a77f5c97",
+              "ledger_settlement_rematch": "2fef3599957d858397eb0c37cdc562bd",
+              "ledger_settlement_reconcile": "8a778a05d65b1155974a351f9c9a7db3",
+              "ledger_settlement_status": "05ae9a5d9d3c589064d6284e423f38f7",
+              "ledger_settlement_import": "fbb8afadbc56aa3dfe112f941f055245",
+              "ledger_settlement_preview": "6a72e130e2da352c6a42e3ce2a5e5e51",
+              "ledger_settlement_batches_list": "870f32b2acbd8a31a4a41d61b7a93bce",
+              "ledger_settlement_receipt_record": "1fb2d38e939e23a9b8b781b8a2554460",
+              "ledger_settlement_receipts_list": "83ac4ccac1a73dcfc6bbf4d1c96ab3d3",
+              "ledger_settlement_reconciliations_list": "ed01b08c698d75e561be8e75941c1bee"},  # md5(prosrc), PG15 = PG17
+        triggers={("ledger_settlement_batches", "ledger_settlement_batches_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_settlement_batches", "ledger_settlement_batches_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  ("ledger_settlements", "ledger_settlements_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_settlements", "ledger_settlements_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  ("ledger_settlement_states", "ledger_settlement_states_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_settlement_states", "ledger_settlement_states_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  ("ledger_settlement_lines", "ledger_settlement_lines_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_settlement_lines", "ledger_settlement_lines_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  ("ledger_settlement_line_states", "ledger_settlement_line_states_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_settlement_line_states", "ledger_settlement_line_states_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  ("ledger_settlement_matches", "ledger_settlement_matches_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_settlement_matches", "ledger_settlement_matches_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  ("ledger_settlement_receipts", "ledger_settlement_receipts_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_settlement_receipts", "ledger_settlement_receipts_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  ("ledger_settlement_reconciliations", "ledger_settlement_reconciliations_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_settlement_reconciliations", "ledger_settlement_reconciliations_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset({"ledger_settlement_batches_list", "ledger_settlement_import", "ledger_settlement_preview", "ledger_settlement_receipts_list", "ledger_settlement_reconciliations_list"}),
+        fn_acls={"ledger_settlement_row_ok": frozenset(),
+                 "ledger_settlement_validate": frozenset(),
+                 "ledger_settlement_diff": frozenset(),
+                 "ledger_settlement_ready": frozenset(),
+                 "ledger_settlement_classify": frozenset(),
+                 "ledger_settlement_rematch": frozenset(),
+                 "ledger_settlement_reconcile": frozenset(),
+                 "ledger_settlement_status": frozenset(),
+                 "ledger_settlement_import": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_preview": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_batches_list": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_receipt_record": frozenset(),
+                 "ledger_settlement_receipts_list": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_reconciliations_list": frozenset({"hyperchat_app"})},
+        relations={"ledger_settlement_batches": {"data": False}, "ledger_settlements": {"data": False}, "ledger_settlement_states": {"data": False}, "ledger_settlement_lines": {"data": False}, "ledger_settlement_line_states": {"data": False}, "ledger_settlement_matches": {"data": False}, "ledger_settlement_receipts": {"data": False}, "ledger_settlement_reconciliations": {"data": False}, "ledger_settlement_policy": {"data": False}},
+        table_acls={"ledger_settlement_batches": {"hyperchat_readonly": ("SELECT",)},
+                      "ledger_settlements": {"hyperchat_readonly": ("SELECT",)},
+                      "ledger_settlement_states": {"hyperchat_readonly": ("SELECT",)},
+                      "ledger_settlement_lines": {"hyperchat_readonly": ("SELECT",)},
+                      "ledger_settlement_line_states": {"hyperchat_readonly": ("SELECT",)},
+                      "ledger_settlement_matches": {"hyperchat_readonly": ("SELECT",)},
+                      "ledger_settlement_receipts": {"hyperchat_readonly": ("SELECT",)},
+                      "ledger_settlement_reconciliations": {"hyperchat_readonly": ("SELECT",)},
+                      "ledger_settlement_policy": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"ledger_settlement_batches": frozenset(),
+                        "ledger_settlements": frozenset(),
+                        "ledger_settlement_states": frozenset(),
+                        "ledger_settlement_lines": frozenset(),
+                        "ledger_settlement_line_states": frozenset(),
+                        "ledger_settlement_matches": frozenset(),
+                        "ledger_settlement_receipts": frozenset(),
+                        "ledger_settlement_reconciliations": frozenset(),
+                        "ledger_settlement_policy": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

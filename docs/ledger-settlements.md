@@ -1,0 +1,137 @@
+# Ledger settlement records (migration 9006, ledger item 5)
+
+**Shadow evidence only. Nothing here moves money, posts to the ledger, changes a payout rule, instruction or figure, or
+calls a gateway. No payout function reads these tables: a settlement, a bank receipt or a reconciliation never authorizes a
+creator or agency payout** (only 0075's `ledger_payout_rules` decide eligibility, and a test asserts nothing outside the
+settlement family reads these tables; a later payout change may add a *block* on them, never an authorization).
+
+A settlement record is a gateway's own report of what it paid out and for which payments. This PR (PR 1) holds the evidence
+model, the **file import** (the historical, independent-check and recovery path) and the **owner's entry of bank
+receipts**. The API sync workers for Razorpay and Stripe are later PRs on the same tables (`SETTLEMENT-RECORDS-DESIGN`
+r2). Provider-reported facts and the bank receipt are **separate records, never merged**.
+
+## What is recorded
+| Table | One row per | Notes |
+|---|---|---|
+| `ledger_settlement_batches` | evidence batch | today a **file**: provider, label, **SHA-256 (unique)**, size, format, amount unit, mapping `provisional`, row count, period, who, the step-up grant. **The raw file is not stored.** The API PRs add `source` values. |
+| `ledger_settlements` | provider settlement / payout | Razorpay `setl_...`, Stripe `po_...` |
+| `ledger_settlement_states` | observed settlement facts | **mutable facts, appended, newest governs**: status, UTR |
+| `ledger_settlement_lines` | transaction | **immutable money facts only**: kind, payment id, currency, gross, fee, tax, net (= gross - fee - tax), FX facts. A line that disagrees with the stored one is a conflict and refuses the whole batch. |
+| `ledger_settlement_line_states` | observed line facts | settled, on hold, provider status, available on, settled at; appended, newest governs |
+| `ledger_settlement_matches` | match of a line to the ledger | append-only; the newest row per line governs |
+| `ledger_settlement_receipts` | **bank receipt** | provider, stage, the settlement it claims to cover, bank reference, amount, value date, last four of the account, how it arrived (owner entry now, statement import later). A correction supersedes a row; amount 0 withdraws one. |
+| `ledger_settlement_reconciliations` | settlement and stage, or receipt | provider-reported net against the receipts of a stage (newest governs) |
+| `ledger_settlement_policy` | the one owner-set row | `receipt_grace_days` (default 3) |
+
+All are owner-owned; all but the policy row are append-only for every role, the owner too (0067's
+`ledger_entries_append_only`). The only runtime access is `hyperchat_readonly` SELECT and, through five definers,
+`hyperchat_app`. No new database role in this PR.
+
+## How a line is matched
+By `(provider, provider_payment_id)` against the ledger's `gross_recognized` entry (Razorpay `pay_...`, Stripe the
+PaymentIntent `pi_...`). A payment line is compared **only when the provider says it is settled** (Razorpay: settled and not
+on hold) **or available** (Stripe); anything else, **including unknown**, is `pending` and nothing is compared.
+
+| Class | Meaning |
+|---|---|
+| `exact` | settled INR equals the ledger's gross INR (for a Stripe non-INR donation, its 0083 provisional amount) |
+| `fx_difference` | not equal, and the donation was in a foreign currency: the L-FX-1 class a human explains |
+| `unexplained` | not equal on an INR donation |
+| `needs_fx_evidence` | the line is not in INR, so its INR value is unknown (G4); never guessed, still blocking |
+| `pending` | the provider has not settled / made it available (or says nothing) |
+| `unmatched` | no posted donation has that payment id yet; `ledger_settlement_rematch` fixes it after the poster catches up |
+| `not_compared` | fee, transfer, payout, adjustment; refunds and disputes are linked to their donation, not compared per line |
+
+`ledger_settlement_status(streamer, as_of)` (owner-only) counts a creator's payment lines by class, the donations with no
+settlement line at all, and the donations still in `ledger_fx_unsettled` with no `exact`/`fx_difference` evidence.
+
+**Evidence is not an adjustment.** The settlement FX adjustment (`fx_settlement_adjustment`, signed INR) is ledger item 6;
+its `source_version` will be the positive `ledger_settlements.id` (0083's CHECK and 0067's unique key already expect that).
+Until it is posted, a Stripe donation stays in `ledger_fx_unsettled` and its payout stays blocked.
+
+## The bank receipt and the reconciliation
+A receipt is entered **by the owner, with psql**, from the bank statement. There is **no app route and no step-up action** for
+it: `ledger_settlement_receipt_record` is a database-owner function with no `hyperchat_app` EXECUTE (the convention of 0080's
+for-cause decisions); an app route can come later, only once an owner identity exists and the owner approves it. Admins read
+the receipts and reconciliations (`GET .../receipts`, `GET .../reconciliations`, `GET .../batches`).
+
+```
+sudo -u postgres psql -X -d <database> -c "SELECT public.ledger_settlement_receipt_record(
+    'razorpay', 'bank_credit', 'setl_XXXX', '<bank reference>', 'INR', <amount in minor units>, DATE '2026-12-09',
+    '<last four of the account>', '<note>', NULL)"
+```
+Arguments: provider, stage, settlement reference, bank reference (unique per provider and stage), currency, amount (minor units),
+value date, last four, note, and the id of the receipt it corrects (NULL for a new one; an amount of 0 withdraws the corrected
+one). The answer is `recorded`, `duplicate_reference`, `already_superseded`, `not_found` or `bad_request`. The row records the
+database login that entered it (`entered_by`).
+
+Stages: Razorpay `bank_credit`; Stripe `partner_received` (settlement landing at the **US partner's** bank, a stated fact).
+**A Stripe `hyperchat_control` receipt is refused as `arrangement_not_approved`** (and a CHECK on the table says the same):
+no US-partner-to-HyperChat route is approved, and none is assumed. The later PR that adds the approved arrangements relaxes
+the guard and the CHECK. Statement import comes later.
+
+Each stage is reconciled on its own: the **provider-reported net** (today `basis = line_sum`, the sum of the stored lines:
+only as complete as what was imported; the API PRs add `reported_total`) against that stage's receipts: `matched`, `short`,
+`over`, `no_receipt`, `late` (no receipt after the grace), `unexpected_receipt` (a receipt naming a settlement that does not
+exist yet; `accounted` once it does; `withdrawn` if replaced), `unreconcilable` (more than one currency, or a receipt in
+another one). **It is a status for review only.** The `late` alert and any payout effect are not part of this PR (the
+worker PR raises the alert; nothing ever changes a payout).
+- `GET .../receipts`, `GET .../reconciliations?provider=&open_only=` read them (open = not matched, accounted or withdrawn).
+
+## Importing a file
+`POST /api/v1/admin/ledger/settlements/import?provider=razorpay|stripe&amount_unit=minor|major&filename=...` with the raw
+report as the request body (at most 10 MB and 50,000 rows). Admin session, CSRF and Origin as every admin write.
+- The **server** computes the SHA-256. Optional `expected_sha256`: a file whose hash is not the one its custody name gives
+  is refused (`sha256_mismatch`) before anything else.
+- `amount_unit` is never guessed: `minor` = integer subunits, `major` = decimals. It is recorded with the file.
+- `dry_run=true`: parse, validate and classify, **write nothing (no batch row either)**, no grant needed.
+- Without `dry_run`: step-up `ledger.settlement.import` on `settlement-file:{sha256}` with `{provider, rows, sha256}` (all
+  strings), **required even while enforcement is draft**. The actor is the grant's user and must be an active admin. The file
+  is accepted **whole or not at all**: any bad row, unknown type or category, missing column, duplicate line, two UTRs for one
+  settlement, or a line whose immutable facts disagree with the stored line refuses it, writes nothing and spends no grant.
+  The same SHA-256 answers `already_imported` without spending a grant. An identical overlap with an earlier file adds no
+  second line; a changed settled/available state is **appended**, never a conflict.
+- Errors name a row number and a column, never a cell value (the reports can hold donor-identifying fields).
+- `GET .../batches` lists the stored SHA-256s (newest 1000) for the custody comparison below.
+
+## Column mapping: PROVISIONAL
+Every batch is stored with `mapping = 'provisional'`. The parser (`app/ledger/settlement_import.py`) was written from Stripe's
+documented payout-reconciliation (itemised) columns and Razorpay's documented settlement-reconciliation API fields and sample
+arithmetic. **Razorpay's Dashboard CSV column list is not in its documentation**, and Stripe's balance-transaction currency
+when charge and settlement currencies differ is not stated. It is frozen against real exported files or API responses **before
+any non-draft use**; until then a result is evidence for review, not for any decision.
+- Razorpay (`razorpay-recon-1`): required `entity_id`, `type` (`payment`, `refund`, `adjustment`, `transfer`), `settlement_id`,
+  `currency`, `credit`, `debit`, `amount`; optional `fee`, `tax`, `settlement_utr`, `payment_id`, `settled_at`, `created_at`,
+  `settled`, `on_hold`. Per the documented sample, `credit` is **net** of fee and tax (97100 = 100000 - 2900) and `debit` gross
+  of them, so for payments and refunds **gross is `amount`** and the file is refused if `credit` is not `amount - fee - tax`
+  (payment) or `debit` not `amount + fee + tax` (refund). Transfers and adjustments are never compared: their signed
+  credit/debit is the net and the gross is derived (the sample's own figures for them do not add up). `settled` is the column
+  if present, else **inferred from a non-empty `settled_at`** (provisional). A refund must name its payment.
+- Stripe (`stripe-itemised-1`): `automatic_payout_id`, `balance_transaction_id`, `reporting_category`, `currency`, `gross`,
+  `fee`, `net`; optional `payment_intent_id`, `created`, `available_on`, `customer_facing_amount` and `_currency`,
+  `exchange_rate`. `net` must equal gross - fee. A row with no payout id refuses the file. A row in a payout report is
+  recorded `available` (provisional). An unknown category refuses the file.
+
+## Custody of the original file (owner)
+The database keeps **no copy** of an imported file, only its SHA-256, size, provider, label and period. The owner keeps the
+original: **encrypted, off the database, on the PC and in the private R2 bucket, with the same GPG recipient as the off-site
+backups, each object named by its SHA-256** (`<sha256>.<ext>.gpg`). Never in Git, chat or an email.
+
+## After a whole-database restore (re-apply)
+A restore drops the batches imported and the receipts entered after its point. Two rows in the mandatory table of
+`docs/backup-recovery.md`:
+1. **Imported files**: for each object in the custody store, decrypted by the owner, import it with `expected_sha256` set to
+   **the SHA-256 in its name**. A file that does not hash to its name is refused (`sha256_mismatch`); an object whose name is
+   not a SHA-256 the custody store holds is not imported at all. Compare `GET .../batches` with the custody listing; any stored
+   hash the custody store lacks is a finding.
+2. **Receipts** are the owner's own entries and have **no file**: re-enter each from the bank statement (a receipt's bank
+   reference is unique, so a repeat is refused rather than doubled), with the psql call above. The bank statements are the
+   record (the database login that entered each receipt is in `entered_by`).
+3. As the owner run `SELECT public.ledger_settlement_rematch(NULL, NULL);` and
+   `SELECT public.ledger_settlement_reconcile('razorpay', NULL);` (and `'stripe'`) to re-evaluate everything.
+
+Until then those payments read as unsettled and every payout stays blocked (L-FX-1): fail closed.
+
+## Checker
+`python -m app.ledger.check` (version L1.4) adds **L8**: every match that names a ledger entry names the real
+`gross_recognized` entry of its donation, for the line's provider and payment id. Findings are match ids.

@@ -28,6 +28,8 @@ REMOVES = {
     # 0074: a restore makes an invalidated invoice approved again and a raised threshold lower again
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "Agency invoice invalidations and threshold raises",
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "Agency invoice invalidations and threshold raises",
+    # 9006: settlement evidence is added, not removed; a restore loses the imports after its point (re-import the files)
+    ("POST", "/api/v1/admin/ledger/settlements/import"): "Settlement imports",
 }
 GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/creators"): "creates a creator",

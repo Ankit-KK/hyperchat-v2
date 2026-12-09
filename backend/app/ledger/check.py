@@ -18,6 +18,8 @@ invariant violation (0 otherwise). A poster that has not caught up yet is report
   L6  no entry for an imported legacy donation (PAY15-D8: its history is the cutover opening balance).
   L7  (0083, NEW-L1) every non-INR Stripe recognition has exactly one provisional FX record, explaining its gross and
       amount_inr at the donation's own rate snapshot; no other donation has one, and no record lacks its recognition.
+  L8  (9006, settlement records) every settlement match that names a ledger entry names the real gross recognition of the
+      donation it says, in the line's provider and for the line's payment id. Findings list match ids, not donations.
 """
 
 import argparse
@@ -31,7 +33,7 @@ from psycopg.rows import dict_row
 
 from app.payments.figures import REVERSED_INR
 
-CHECKER_VERSION = "L1.3"
+CHECKER_VERSION = "L1.4"
 ROLE = "hyperchat_readonly"
 MAX_LISTED = 100  # donation ids listed per finding (the count is always complete)
 
@@ -108,6 +110,18 @@ UNRECOGNIZED = """
                       WHERE l.donation_id = d.id AND l.entry_kind = 'gross_recognized')
 """
 
+# settlement matches whose ledger entry is not the recognition they claim (L8)
+SETTLEMENT_ORPHANS = """
+    SELECT m.id::text AS id FROM public.ledger_settlement_matches m
+    WHERE m.ledger_entry_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM public.ledger_entries e
+                      JOIN public.ledger_settlement_lines l ON l.id = m.line_id
+                      JOIN public.ledger_settlements s ON s.id = l.settlement_id
+                      WHERE e.id = m.ledger_entry_id AND e.entry_kind = 'gross_recognized'
+                        AND e.donation_id = m.donation_id AND e.provider = s.provider
+                        AND e.provider_payment_id = l.provider_payment_id)
+"""
+
 # provisional FX records whose donation the ledger never recognized (L7)
 FX_ORPHANS = """
     SELECT f.donation_id::text AS donation_id FROM public.ledger_fx_provisional f
@@ -167,10 +181,11 @@ def _l7(r) -> bool:
         r["g"], r["g_inr"], r["d_rate_id"], r["d_rate"])
 
 
-def evaluate(rows: list[dict], unrecognized: int, fx_orphans: tuple = ()) -> dict:
+def evaluate(rows: list[dict], unrecognized: int, fx_orphans: tuple = (), settlement_orphans: tuple = ()) -> dict:
     """The report body from the checker's rows (pure: unit-tested without a database)."""
-    found = {k: [] for k in ("L1", "L2", "L3", "L4", "L6", "L7")}
+    found = {k: [] for k in ("L1", "L2", "L3", "L4", "L6", "L7", "L8")}
     found["L7"].extend(fx_orphans)
+    found["L8"].extend(settlement_orphans)
     behind, held = [], []
     for r in rows:
         did = str(r["donation_id"])
@@ -208,7 +223,8 @@ def run(conn: psycopg.Connection) -> dict:
         rows = cur.execute(LEDGER_ROWS).fetchall()
         unrecognized = cur.execute(UNRECOGNIZED).fetchone()["count"]
         orphans = tuple(r["donation_id"] for r in cur.execute(FX_ORPHANS).fetchall())
-    return with_digest(evaluate(rows, unrecognized, orphans))
+        stale = tuple(r["id"] for r in cur.execute(SETTLEMENT_ORPHANS).fetchall())
+    return with_digest(evaluate(rows, unrecognized, orphans, stale))
 
 
 def main(argv=None) -> int:

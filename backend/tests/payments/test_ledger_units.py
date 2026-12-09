@@ -183,3 +183,11 @@ def test_no_module_outside_the_ledger_package_names_a_ledger_object():
     offenders = [p.relative_to(APP).as_posix() for p in APP.rglob("*.py")
                  if p.relative_to(APP).parts[0] != "ledger" and pattern.search(p.read_text(encoding="utf-8"))]
     assert set(offenders) <= catalog_only, offenders
+
+
+def test_l8_a_settlement_match_naming_no_real_recognition_is_a_violation():
+    """9006: the findings are match ids; with none, L8 is ok and the report version moves with the invariant."""
+    assert check.evaluate([row()], 0)["invariants"]["L8"] == {"ok": True, "count": 0, "donations": []}
+    broken = check.evaluate([row()], 0, (), ("77", "5"))
+    assert broken["invariants"]["L8"] == {"ok": False, "count": 2, "donations": ["5", "77"]} and not broken["ok"]
+    assert check.CHECKER_VERSION == "L1.4"
