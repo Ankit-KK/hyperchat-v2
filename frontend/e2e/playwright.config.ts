@@ -59,8 +59,11 @@ export default defineConfig({
       use: {
         ...BROWSERS[browser],
         baseURL: host(name, fallback),
-        // Sent only after a 401 challenge, so hosts without the password (overlay) never see it.
-        ...(user && password ? { httpCredentials: { username: user, password } } : {}),
+        // Sent only after a 401 challenge and only to this project's own origin, so no other host the page touches
+        // (overlay, api, a third party) can ever receive the DEV password.
+        ...(user && password
+          ? { httpCredentials: { username: user, password, origin: new URL(host(name, fallback)).origin } }
+          : {}),
       },
     })),
   ),
