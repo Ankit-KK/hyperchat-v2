@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
+import { CANONICAL_ORIGIN, DEV, DEV_ROBOTS } from "./expect";
 
 /**
  * The apex split (apps/web/lib/marketing.ts). Needs both deployments, or this app with MARKETING_ORIGIN pointing
- * at a running copy of the marketing website. E2E_CREATOR_SLUG names an active creator on the API in use.
+ * at a running copy of the marketing website. E2E_CREATOR_SLUG names an active creator on the API in use (required
+ * under E2E_DEV=1, see playwright.config.ts).
  */
 const creator = process.env.E2E_CREATOR_SLUG ?? "tsukii";
 
@@ -22,10 +24,11 @@ test("marketing pages come from the website, without this app's nonce CSP", asyn
   }
 });
 
-test("an active creator gets this app's page, which may be indexed", async ({ page }) => {
+test("an active creator gets this app's page, indexable outside DEV", async ({ page }) => {
   const response = await page.goto(`/${creator}`);
   expect(response?.status()).toBe(200);
-  expect(response?.headers()["x-robots-tag"]).toBeUndefined();
+  // The app sends no X-Robots-Tag here (the page may be indexed); on DEV nginx adds its noindex to every response.
+  expect(response?.headers()["x-robots-tag"]).toBe(DEV ? DEV_ROBOTS : undefined);
   expect(response?.headers()["content-security-policy"]).toContain("'nonce-");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 });
@@ -59,7 +62,7 @@ test.describe("creator page", () => {
     await expect(page).toHaveTitle(/ — Support on HyperChat$/);
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
       "href",
-      `https://hyperchat.space/${creator}`,
+      `${CANONICAL_ORIGIN}/${creator}`, // the production apex in every mode, DEV included (tests/expect.ts)
     );
     const og = await page.locator('meta[property="og:image"]').getAttribute("content");
     const image = await request.get(new URL(og!).pathname + new URL(og!).search);

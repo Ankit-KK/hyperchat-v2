@@ -85,6 +85,7 @@ EXPECTED_TABLES = {
     "ledger_fx_provisional",  # 0083 (W7)
     "payment_payout_clearances", "payment_reversal_monitor_runs",  # 0084 (W4 B)
     "payment_evidence_mismatch_resolutions",  # 0084 (W4 B)
+    "stripe_charge_snapshots",  # 0085 (W4 C)
 }
 
 
@@ -889,7 +890,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "payment_payout_clearance_issue(timestamp with time zone,timestamp with time zone,interval)",
                 "payment_payout_clearance_check(uuid,text)", "payment_accounting_settle_failed(uuid,text)",
                 "payment_reversal_monitor(bigint)", "payment_reversal_monitor_failed(text)",
-                "payment_reversal_monitor_runs", "payment_evidence_mismatch_resolutions")
+                "payment_reversal_monitor_runs", "payment_evidence_mismatch_resolutions",
+                # 0085 (W4 C): readonly SELECT on the charge snapshots; resolve-both and the parser owner only
+                "stripe_charge_snapshots", "payment_accounting_resolve_both(uuid,bigint,bigint)",
+                "stripe_charge_parse(bytea)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -4377,6 +4381,7 @@ DONATION_DEFINERS_53 = {
     "payment_accounting_apply_evaluation": "other", "payment_accounting_revert": "other",
     "donation_audio_replay": "other",  # 0054: the replay re-arm (audio_played_at, audio_scheduled_at only)
     "payment_attempt_mark_final": "other",  # 0076: attempt_finality of a failed Stripe attempt only
+    "payment_accounting_resolve_both": "other",  # 0085 (W4 C): updated_at only (the writer moves the credit)
 }
 
 
@@ -6894,4 +6899,45 @@ def test_reversals_b_round_trip_and_the_downgrade_refuses_while_a_reversal_alert
     finally:
         with _owner() as conn:
             conn.execute("DELETE FROM public.system_alerts WHERE message = 'migtest84'")
+        command.upgrade(cfg, "head")
+
+
+REVERSALS_C = "0085"
+
+
+def _reversals_c_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regprocedure('public.payment_accounting_resolve_both(uuid, bigint, bigint)') "
+                             "IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%H-BOTH%' FROM pg_constraint "
+                             "WHERE conname = 'donation_reversals_hold_check'").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%resolve-both%' FROM pg_constraint "
+                             "WHERE conname = 'payment_accounting_runs_command_check'").fetchone()[0],
+                conn.execute("SELECT to_regclass('public.stripe_charge_snapshots') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT prosrc LIKE '%H-BOTH%' FROM pg_proc "
+                             "WHERE oid = 'public.donation_accounting_core(uuid, bigint, text, text[], text[], text, "
+                             "bigint)'::regprocedure").fetchone()[0])
+
+
+def test_reversals_c_round_trip_and_the_downgrade_refuses_while_a_resolve_both_run_exists(monkeypatch):
+    """Head-agnostic: down to its base revision and back to 0085 explicitly; the core returns to 0071's body."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(REVERSALS_C).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _reversals_c_state() == (False, False, False, False, False)
+        command.upgrade(cfg, REVERSALS_C)
+        assert _reversals_c_state() == (True, True, True, True, True)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.payment_accounting_runs (command, operator, reason, scope, db_user) "
+                         "VALUES ('resolve-both', 'migtest85', 'a migration test run', '{}', session_user)")
+        with pytest.raises(Exception, match="downgrade of 0085 stopped"):
+            command.downgrade(cfg, base)
+    finally:
+        with _owner() as conn, conn.transaction():  # the runs are append-only: lifted here only, as the owner
+            conn.execute("ALTER TABLE public.payment_accounting_runs DISABLE TRIGGER payment_accounting_runs_guard")
+            conn.execute("DELETE FROM public.payment_accounting_runs WHERE operator = 'migtest85'")
+            conn.execute("ALTER TABLE public.payment_accounting_runs ENABLE TRIGGER payment_accounting_runs_guard")
         command.upgrade(cfg, "head")

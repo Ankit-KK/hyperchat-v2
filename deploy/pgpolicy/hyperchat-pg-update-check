@@ -12,14 +12,15 @@
 #                   installed differs from candidate. Limit 30 days.
 #   new majors      a candidate that only exists when the pin is ignored (libpq5 19.x, postgresql-common from PGDG): one
 #                   LOG line, never an alert, never installed without its own owner decision.
-# Exit status (non-zero = the unit fails = OnFailure alert to Discord through the existing off-site alert unit):
+# Exit status (non-zero = the unit fails = OnFailure starts hyperchat-dev-pgcheck-alert.service, which words the alert from it):
 #   0  nothing pending, or pending and already alerted and not yet near its limit
 #   2  the check itself could not run (a tool is missing or failed)
 #   3  first detection of an item (day 0)
 #   4  reminder: from limit-2 days (critical: from day 0) up to the limit, on every run
 #   5  overdue: older than the limit
 # Output: versions, ages and unit names only. State: $STATE_DIRECTORY/first-seen ("<key> <epoch>") and the optional
-# $STATE_DIRECTORY/critical flag (created and removed by the operator).
+# $STATE_DIRECTORY/critical flag (created and removed by the operator), and this run's output lines in
+# $STATE_DIRECTORY/last-run.txt (read by hyperchat-pgcheck-notify to word the alert).
 set -u
 export LC_ALL=C
 PATH="${PATH:-/usr/bin:/bin}:/usr/local/sbin:/usr/sbin:/sbin"; export PATH   # appended, so a test can put fakes first
@@ -31,12 +32,14 @@ PKG_PKGS=(postgresql-common postgresql-client-common postgresql-15 postgresql-cl
 MAJOR_PKGS=(libpq5 postgresql-common postgresql-client-common)
 LIMIT_SEC=7 LIMIT_CRIT=2 LIMIT_PKG=30
 
-say() { echo "pgcheck: $*"; }
+say() { echo "pgcheck: $*"; if [ -n "${LASTTMP:-}" ]; then echo "pgcheck: $*" >> "$LASTTMP"; fi; }
 fatal() { say "CANNOT CHECK: $*"; exit 2; }
 for t in apt-cache dpkg-query needrestart; do command -v "$t" >/dev/null || fatal "$t not found"; done
 [[ "$NOW" =~ ^[0-9]+$ ]] || fatal "bad clock"
 mkdir -p "$STATE" && chmod 700 "$STATE" || fatal "state directory $STATE"
 SEEN="$STATE/first-seen"; touch "$SEEN" || fatal "cannot write $SEEN"
+LAST="$STATE/last-run.txt"; LASTTMP="$LAST.new"; : > "$LASTTMP" || fatal "cannot write $LASTTMP"
+trap 'mv -f "$LASTTMP" "$LAST" 2>/dev/null' EXIT   # this run's lines, for the alert text (hyperchat-pgcheck-notify); replaced at exit
 CRITICAL=0; [ -e "$STATE/critical" ] && CRITICAL=1
 
 installed() { dpkg-query -W -f '${Version}' "$1" 2>/dev/null; }

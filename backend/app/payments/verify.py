@@ -75,7 +75,15 @@ STATUS_OF = {0: "clean", 1: "attention", 2: "violation"}
 ACCOUNTING_CAUSES = ("evaluation", "hold", "resolved", "manual", "activation", "revert")
 HOLD_CODES = frozenset(accounting.HOLDS + (accounting.DISPUTE_MODE_HOLD,))
 FLAG_CODES = frozenset({"F-BOTH", "F-OPEN"})
-RUN_COMMAND = {"activation": "reconcile", "revert": "revert", "keep": "resolve-keep", "apply": "resolve-apply"}
+RUN_COMMAND = {"activation": "reconcile", "revert": "revert", "keep": "resolve-keep", "apply": "resolve-apply",
+               "both": "resolve-both"}  # 0085 (W4 C): OD-11 (a)
+BOTH_HOLD = "H-BOTH"
+
+
+def _is_resolve_both(h) -> bool:
+    """0085's resolve-both history row: manual, no evidence references, releasing H-BOTH (a keep releases
+    H-DISPUTE-MODE)."""
+    return h["cause"] == "manual" and h["evidence_refs"] is None and h["hold_before"] == BOTH_HOLD
 RUNTIME_ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
                  "hyperchat_readonly")
 
@@ -226,11 +234,22 @@ ALL_EVENTS = ("SELECT e.id::text AS id, e.kind, e.provider_ref, e.provider_payme
               "e.account, e.match_type, e.phase, e.status, e.amount_paise, e.currency, e.amount_deducted_paise, "
               "e.payment_amount_refunded_paise AS snapshot, e.provider_event_at, e.received_at, e.recorded_at "
               "FROM public.payment_integrity_events e ORDER BY e.provider_ref, e.id")
+# 0085 (W4 C): unresolved Stripe charge.refunded snapshots, compared by I17 (read at 0085+ only)
+STRIPE_SNAPSHOTS = ("SELECT sn.id::text AS id, 'stripe' AS account, sn.provider_payment_id, "
+                    "sn.amount_refunded AS snapshot, sn.currency, sn.provider_event_at "
+                    "FROM public.stripe_charge_snapshots sn "
+                    # an owner-resolved snapshot is left out, as the payout block leaves it out (0084's resolutions);
+                    # only that snapshot: a later unresolved one is compared again
+                    "WHERE NOT EXISTS (SELECT 1 FROM public.payment_evidence_mismatch_resolutions mr "
+                    "WHERE mr.webhook_event_id = sn.webhook_event_id) ORDER BY sn.id")
 EVALUATIONS = ("SELECT donation_id::text AS donation_id, evidence_fp, evaluated_at, state, dispute_mode, outcome, "
                "ack_fp, ack_run FROM public.donation_accounting_evaluations")
-STATE = "SELECT state, dispute_mode FROM public.payment_accounting_state"
-EVENTS = ("SELECT id, from_state, to_state, from_mode, to_mode, created_at FROM public.payment_accounting_events "
-          "ORDER BY id")
+STATE = ("SELECT state, dispute_mode, to_jsonb(s) ->> 'stripe_dispute_mode' AS stripe_dispute_mode "
+         "FROM public.payment_accounting_state s")
+EVENTS = ("SELECT id, from_state, to_state, from_mode, to_mode, created_at, "
+          "COALESCE(to_jsonb(e) ->> 'from_stripe_mode', 'hold') AS from_stripe_mode, "
+          "COALESCE(to_jsonb(e) ->> 'to_stripe_mode', 'hold') AS to_stripe_mode "
+          "FROM public.payment_accounting_events e ORDER BY id")
 RUNS = "SELECT id, command, scope, created_at FROM public.payment_accounting_runs ORDER BY id"
 
 # the current-state ranking of migration 0029's view, at an evidence cut (recorded_at <= cut), for one donation's
@@ -2025,6 +2044,50 @@ HEAD_DELTAS = {
         runtime_rights={"payment_payout_clearances": frozenset(), "payment_reversal_monitor_runs": frozenset(),
                         "payment_evidence_mismatch_resolutions": frozenset()},
     ),
+    "0085": _delta(
+        "W4 C (OD-11 (a), OD-1 for Stripe; migration 0085): the hold vocabularies gain H-BOTH and the run commands "
+        "resolve-both (CHECKs, outside I10's scope); donation_accounting_core re-created from 0071's body (H-BOTH "
+        "accepted only for a Stripe refund plus a lost dispute, its acknowledgement kept like a keep's, a Stripe loss "
+        "counted in the charge currency, a Stripe clear reversal R or L, never both); the new owner-only "
+        "payment_accounting_resolve_both (no runtime EXECUTE) releases H-BOTH within [max(R, L), min(captured, R + L)] "
+        "under a scoped resolve-both run (I19). stripe_webhook_receive re-created with the charge.refunded branch: "
+        "the cumulative refund snapshot goes to the new stripe_charge_snapshots (owner, append-only, readonly "
+        "SELECT, never a money input; I17 reads it), parsed by the new IMMUTABLE stripe_charge_parse (EXECUTE "
+        "nobody), and radar.early_fraud_warning.created alerts (C4). OD-2: payment_accounting_state gains "
+        "stripe_dispute_mode, the events table its from / to columns; payment_evidence_fp, the core and "
+        "payment_accounting_keep take the donation's gateway mode (Razorpay fingerprints byte-identical); the state "
+        "guard allows a mode change with the state only out of off / frozen and one gateway per change (F-5); "
+        "payment_accounting_set_state is replaced by one function with a trailing p_stripe_mode DEFAULT NULL. C1: "
+        "payment_payout_block_rows gains the reconciliation_mismatch reason and payment_reversal_monitor its alert. "
+        "Razorpay rules unchanged.",
+        functions={"payment_accounting_resolve_both": _fn("p_donation uuid, p_reversed bigint, p_run bigint", "text",
+                                                          "plpgsql", _SPT),
+                   # OD-2: one function (the five-argument one dropped), a trailing Stripe mode DEFAULT NULL
+                   "payment_accounting_set_state": _fn(
+                       "p_state text, p_mode text, p_operator text, p_reason text, p_ref text, "
+                       "p_stripe_mode text", "text", "plpgsql", (*_SPT, "lock_timeout=5s")),  # identity arguments
+                   "stripe_charge_parse": _fn("p_raw bytea", "jsonb", "plpgsql", _SPT_ONLY, volatile="i")},
+        pins={"donation_accounting_core": "e19f875a2e38ba98b0ae3d94b186a45e",
+              "payment_accounting_resolve_both": "6c8cecf7fd12d52d7404bba29d459929",
+              "stripe_charge_parse": "40413224e51677f7276899359f9d154c",
+              "stripe_webhook_receive": "70d2df004489e71b60f85093ce15fee7",
+              "payment_evidence_fp": "b77b0165a8bb101cd87d8d1d68ea87dd",
+              "payment_accounting_keep": "2974fe612e5e677b75c31aaa4f6b9043",
+              "payment_accounting_set_state": "4e7cf8cb7c389665bbe7e2844d1df4e7",
+              "payment_accounting_state_guard": "cfe45cfb93b783eb743ab686f7a75e0a",
+              "payment_payout_block_rows": "8014e57516ecdaba83e526f6a6f8d400",
+              "payment_reversal_monitor": "9d9e84d6585e248f7da05dd7f3bf9cdd"},  # md5(prosrc), read on PG17
+        triggers={("stripe_charge_snapshots", "stripe_charge_snapshots_guard"):
+                  ("payment_evidence_guard", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("stripe_charge_snapshots", "stripe_charge_snapshots_guard_truncate"):
+                  ("payment_evidence_guard", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset({"payment_accounting_resolve_both"}),
+        fn_acls={"payment_accounting_resolve_both": frozenset(), "stripe_charge_parse": frozenset(),
+                 "payment_accounting_set_state": frozenset()},  # owner only, as before
+        relations={"stripe_charge_snapshots": {"data": True}},  # I17 reads it
+        table_acls={"stripe_charge_snapshots": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"stripe_charge_snapshots": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
@@ -2554,6 +2617,8 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
 # ── the verifier ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 class Verifier:
+    smode = None  # OD-2 (0085): the Stripe dispute mode, set by load(); None at earlier heads and in unit fixtures
+
     def __init__(self, cur, first: dict, scope_kind: str, scope_id: str | None, *, budget=None,
                  admins=frozenset(), admin_list_sha256: str | None = None):
         self.cur, self.first = cur, first
@@ -2598,6 +2663,7 @@ class Verifier:
             self.evidence[r["donation_id"]].append(r)
         self.evals = {r["donation_id"]: r for r in each(q(EVALUATIONS))}
         self.all_events = q(ALL_EVENTS)
+        self.stripe_snaps = q(STRIPE_SNAPSHOTS) if head in HEAD_DELTAS and head >= "0085" else []
         self.events_by_ref = defaultdict(list)
         for e in self.all_events:
             tick()
@@ -2606,6 +2672,9 @@ class Verifier:
         if len(states) != 1:
             raise Refused("the accounting state row is missing or duplicated")
         self.state, self.mode = states[0]["state"], states[0]["dispute_mode"]
+        # OD-2 (0085): the Stripe mode; None at earlier heads, where a Stripe donation was refunds-only and its
+        # fingerprint and evaluation row carried the global mode
+        self.smode = states[0].get("stripe_dispute_mode")
         self.events = q(EVENTS)
         self.runs = {r["id"]: r for r in each(q(RUNS))}
         self.by_donation = defaultdict(list)
@@ -2684,13 +2753,14 @@ class Verifier:
                 return "over_bound", {"bound": "combinations", "combinations": combinations}
         sets = [{"mode": m, "rows": [r for r in combo if r is not None]}
                 for m in modes for combo in self.budget.each(itertools.product(*per_ref))]
-        sets.append({"mode": self.mode, "rows": [{k: r[k] for k in (*ROW_FIELDS, "conflicting")}
+        mode_now = self.mode_of(self.donations.get(did))
+        sets.append({"mode": mode_now, "rows": [{k: r[k] for k in (*ROW_FIELDS, "conflicting")}
                                                  for r in self.budget.each(self.current.get(did, []))]})
         self.budget.check()
         payload = json.dumps(sets, default=str)  # accepted atomic: <= ENUMERATION_BOUND + 1 sets, checked around it
         self.budget.check()
         fps = [r["fp"] for r in self.budget.each(_select(self.cur, FP_SETS, {"d": did, "sets": payload}))]
-        if fps[-1] != self.fp[self.mode].get(did):
+        if fps[-1] != self.fp[mode_now].get(did):
             return "replica_failed", None
         return "ok", self.budget.collect(itertools.islice(fps, len(fps) - 1))
 
@@ -2704,27 +2774,46 @@ class Verifier:
     # CR-2 / Decisions 2-3: 0034 stamps are transaction starts and commit times are unbounded, so no historical mode
     # is chosen or excluded by timestamp proximity; a mode is excluded only by a rule the core enforces. The guard
     # changes the mode only while off / frozen, so an active period's mode is its activation event's to_mode.
-    def initial_mode(self) -> str:
-        return self.events[0]["from_mode"] if self.events else self.mode
+    def stripe_mode_of(self, d) -> bool:
+        """OD-2 (0085): the donation's mode is the Stripe mode (a Stripe donation, at a head with the column)."""
+        return self.smode is not None and accounting.stripe_payment((d or {}).get("provider_payment_id"))
 
-    def period_modes(self) -> list[tuple]:
+    def mode_of(self, d) -> str:
+        """The mode the donation's fingerprint and evaluation row carry (its gateway's)."""
+        return self.smode if self.stripe_mode_of(d) else self.mode
+
+    def eval_mode(self, d) -> str:
+        """The mode the donation is evaluated under (accounting.gateway_mode: Stripe 'hold' before 0085)."""
+        return accounting.gateway_mode(d, self.mode, self.smode)
+
+    @staticmethod
+    def _mode_keys(stripe: bool) -> tuple[str, str]:
+        return ("from_stripe_mode", "to_stripe_mode") if stripe else ("from_mode", "to_mode")
+
+    def initial_mode(self, stripe: bool = False) -> str:
+        f, _ = self._mode_keys(stripe)
+        return self.events[0].get(f, "hold") if self.events else (self.smode if stripe else self.mode)
+
+    def period_modes(self, stripe: bool = False) -> list[tuple]:
         """(start, end, mode) of every active period, the mode fixed by its activation event."""
-        modes = {e["id"]: e["to_mode"] for e in self.budget.each(self.events)}
+        _, t = self._mode_keys(stripe)
+        modes = {e["id"]: e.get(t, "hold") for e in self.budget.each(self.events)}
         return [(a, end, modes[aid]) for a, end, aid in self.budget.each(self.periods())]
 
-    def every_mode(self) -> set:
+    def every_mode(self, stripe: bool = False) -> set:
         """Every mode the state ever had: the possibilities for a keep (allowed active or frozen)."""
-        modes = {e["to_mode"] for e in self.budget.each(self.events)}
-        modes.add(self.initial_mode())
+        _, t = self._mode_keys(stripe)
+        modes = {e.get(t, "hold") for e in self.budget.each(self.events)}
+        modes.add(self.initial_mode(stripe))
         return modes
 
-    def row_modes(self, names_dispute: bool) -> set:
+    def row_modes(self, names_dispute: bool, stripe: bool = False) -> set:
         """The modes an active-only clear row could have been written under: every active period's mode (on an
         invalid I18 chain, the universe {hold, apply}: revision 7 §2.1 step 4), minus hold when its refs name a
         dispute (the core refuses a clear result in hold while a lost dispute is current, and the refs are exactly
         the counted refunds and lost disputes, so a named dispute was lost and current)."""
         if self.chain_valid:
-            modes = {m for _, _, m in self.budget.each(self.period_modes())} or {self.initial_mode()}
+            modes = {m for _, _, m in self.budget.each(self.period_modes(stripe))} or {self.initial_mode(stripe)}
         else:
             modes = {"hold", "apply"}
         if names_dispute:
@@ -2736,28 +2825,31 @@ class Verifier:
         """Replay the transitions in id order (commit order). Any defect is structural and suspends mode-dependent
         I12-H conclusions (chain_valid = False)."""
         problems = []
-        prev = ("off", "hold")  # the 0034 migration's state row
+        f5 = self.smode is not None  # 0085 (W3 F-5): a mode may change with the state, out of off / frozen
+        prev = ("off", "hold", "hold")  # the 0034 migration's state row (the Stripe mode: hold, 0085's default)
         for i, e in enumerate(self.events):
             self.budget.work()  # §2.7.3 checkpoint
-            f, t = (e["from_state"], e["from_mode"]), (e["to_state"], e["to_mode"])
-            if not (f[0] in STATES and t[0] in STATES and f[1] in MODES and t[1] in MODES):
+            f = (e["from_state"], e["from_mode"], e.get("from_stripe_mode", "hold"))
+            t = (e["to_state"], e["to_mode"], e.get("to_stripe_mode", "hold"))
+            modes_moved = f[1] != t[1] or f[2] != t[2]
+            if not (f[0] in STATES and t[0] in STATES and {f[1], t[1], f[2], t[2]} <= set(MODES)):
                 rule = "vocabulary"
             elif f != prev:
                 rule = "initial" if i == 0 else "link"
             elif f == t:
                 rule = "noop"
-            elif f[0] != t[0] and f[1] != t[1]:
-                rule = "simultaneous"
+            elif (f[1] != t[1] and f[2] != t[2]) or (not f5 and f[0] != t[0] and modes_moved):
+                rule = "simultaneous"  # both gateways' modes at once (OD-2), or state with mode before 0085
             elif f[0] != t[0] and (f[0], t[0]) not in LEGAL_STATE_PAIRS:
                 rule = "transition"
-            elif f[1] != t[1] and f[0] not in ("off", "frozen"):
+            elif modes_moved and f[0] not in ("off", "frozen"):
                 rule = "mode_change"
             else:
                 rule = None
             if rule:
                 problems.append((rule, e["id"]))
             prev = t
-        if (prev != (self.state, self.mode)):
+        if (prev != (self.state, self.mode, self.smode or "hold")):
             problems.append(("final" if self.events else "initial", None))
         for rule, eid in self.budget.each(problems):
             self.add("I18", "structural", "accounting_state", "state", problem="state_event_chain:" + rule, event=eid)
@@ -2808,6 +2900,8 @@ class Verifier:
             every[(e["account"], e["provider_payment_id"])].append(e)
             if e["snapshot"] is not None:
                 snaps[(e["account"], e["provider_payment_id"])].append(e)
+        for o in each(getattr(self, "stripe_snaps", ())):  # 0085: Stripe's cumulative charge snapshots
+            snaps[(o["account"], o["provider_payment_id"])].append(o)
         for ref, evs in each(self.events_by_ref.items()):
             w = max(each(evs), key=_rank_key)
             if w["kind"] == "refund" and w["status"] in ("processed", "pending"):
@@ -3013,7 +3107,7 @@ class Verifier:
             if h["cause"] in ("writer", "backfill", "hold") and after != before:
                 self.add("I4", "structural", "history", h["id"], donation=did, problem="reversal_changed_by_" +
                          h["cause"])
-            if h["cause"] == "manual" and h["evidence_refs"] is None and after != before:
+            if h["cause"] == "manual" and h["evidence_refs"] is None and after != before and not _is_resolve_both(h):
                 self.add("I4", "structural", "history", h["id"], donation=did, problem="keep_changed_reversal")
             if h["cause"] == "revert" and (after != 0 or h["hold_after"] is not None):
                 self.add("I4", "structural", "history", h["id"], donation=did, problem="revert_not_zero")
@@ -3127,8 +3221,8 @@ class Verifier:
             if h["cause"] not in ("manual", "activation", "revert") or h["run_id"] not in self.runs \
                     or not self.in_scope_donation(h["donation_id"], h["streamer_id"]):
                 continue
-            kind = "keep" if h["cause"] == "manual" and h["evidence_refs"] is None else (
-                "apply" if h["cause"] == "manual" else h["cause"])
+            kind = "both" if _is_resolve_both(h) else "keep" if h["cause"] == "manual" and h["evidence_refs"] is None \
+                else ("apply" if h["cause"] == "manual" else h["cause"])
             run = self.runs[h["run_id"]]
             info = self.valid_runs.get(h["run_id"])
             d = self.donations.get(h["donation_id"]) or {}
@@ -3146,8 +3240,9 @@ class Verifier:
             keep = next((h for h in self.budget.each(self.by_donation.get(did, ())) if h["run_id"] == ev["ack_run"]
                          and h["cause"] == "manual" and h["evidence_refs"] is None), None)
             d = self.donations.get(did) or {}
-            if keep is not None and (self.runs[ev["ack_run"]]["command"] != "resolve-keep" or not scope_covers(
-                    info, "resolve-keep", did, d.get("streamer_id"), bool(d.get("v2")), keep["created_at"])):
+            command = "resolve-both" if keep is not None and _is_resolve_both(keep) else "resolve-keep"
+            if keep is not None and (self.runs[ev["ack_run"]]["command"] != command or not scope_covers(
+                    info, command, did, d.get("streamer_id"), bool(d.get("v2")), keep["created_at"])):
                 self.add("D-10", "audit_integrity", "donation", did, problem="scope_mismatch", run=ev["ack_run"])
 
     def run_valid_for(self, rid, row, command) -> bool:
@@ -3250,6 +3345,11 @@ class Verifier:
             if refs is not None:
                 if command != "resolve-apply":
                     out.append("run")
+            elif _is_resolve_both(h):  # 0085: resolve-both may move the amount (I19 checks its bounds)
+                if command is None:
+                    out.append("run")
+                elif command != "resolve-both":
+                    out.append("both_run")
             else:  # a keep: the whole keep-operation contract (0034 l. 543-554)
                 if command is None:  # §2.2: a missing run is row_shape:run (and D-10's missing_run)
                     out.append("run")
@@ -3316,7 +3416,7 @@ class Verifier:
                          ref=ineligible[0], versions=len(raw[ineligible[0]]), **detail)
                 continue
             names_dispute = any(v["kind"] == "dispute" for r in each(refs) for v in each(raw[r]))
-            modes = sorted(self.row_modes(names_dispute))
+            modes = sorted(self.row_modes(names_dispute, self.stripe_mode_of(d)))
             detail["modes_checked"] = modes
             if not modes:  # step 4 on a valid chain: no dispute mode could have written it (Decision B: no downgrade)
                 proven = h["cause"] in ("activation", "manual") or h["run_id"] is not None \
@@ -3379,7 +3479,8 @@ class Verifier:
     def ack_reconstructs(self, did, keep_row, ack_fp) -> tuple[str, dict | None]:
         """A1 (revision 7 §2.4a): never proven on 0034. "forged": no conceivable state under any mode the state ever
         had gives it; "possible": some does; "over_bound" / "replica_failed": the enumeration could not finish."""
-        status, out = self.conceivable_fps(did, sorted(self.every_mode()))
+        status, out = self.conceivable_fps(
+            did, sorted(self.every_mode(self.stripe_mode_of(self.donations.get(did)))))
         if status != "ok":
             return status, out
         return ("possible" if ack_fp in out else "forged"), None
@@ -3391,13 +3492,14 @@ class Verifier:
         if ev is None:
             return (events[0], "o_ev") if events else (None, "none")
         m_e, f_e = ev["dispute_mode"], ev["evidence_fp"]
-        mode_changed = m_e != self.mode
+        mode_changed = m_e != self.mode_of(d)
+        mf, mt = self._mode_keys(self.stripe_mode_of(d))
         evidence_changed = self.fp.get(m_e, {}).get(did) != f_e
         found = []
         if mode_changed:
             # m_e != m_c itself proves a mode change committed after the evaluation; only its time is uncertain when
             # the change's transaction started before the evaluation's (CR-2): never indeterminate for that
-            changes = [e["created_at"] for e in each(self.events) if e["from_mode"] != e["to_mode"]]
+            changes = [e["created_at"] for e in each(self.events) if e.get(mf, "hold") != e.get(mt, "hold")]
             later = [t for t in each(changes) if t > ev["evaluated_at"]]
             near = [t for t in each(changes) if t > ev["evaluated_at"] - MARGIN]
             if later:
@@ -3476,12 +3578,12 @@ class Verifier:
     def classify_one(self, did, d, rows):
         cur = self.current.get(did, [])
         donation = self.eval_donation(d)
-        e = accounting.evaluate_in_mode(donation, cur, self.mode)
+        e = accounting.evaluate_in_mode(donation, cur, self.eval_mode(donation))
         rev = self.reversals.get(did)
         x_applied, x_hold = (rev["applied"], rev["hold"]) if rev else (0, None)
         x_flags = frozenset(self.budget.each(rev["flags"] or ())) if rev else frozenset()
         ev = self.evals.get(did)
-        fp_now = self.fp[self.mode].get(did)
+        fp_now = self.fp[self.mode_of(d)].get(did)
         detail = {}
         if x_hold is not None:  # F-12: what refunds alone would reverse while held
             refunds = accounting.processed_refunds_paise(donation, cur)
@@ -3491,7 +3593,7 @@ class Verifier:
             if ev["dispute_mode"] not in ("hold", "apply") or ev["state"] not in ("off", "active", "frozen"):
                 self.add("I12", "audit_integrity", "donation", did, problem="evaluation_metadata_altered")
                 return
-            if fp_now == ev["evidence_fp"] and ev["dispute_mode"] != self.mode:
+            if fp_now == ev["evidence_fp"] and ev["dispute_mode"] != self.mode_of(d):
                 self.add("I12", "audit_integrity", "donation", did, problem="evaluation_metadata_inconsistent")
                 return
         if ev is not None and ev["ack_run"] is not None and not any(
@@ -3539,7 +3641,8 @@ class Verifier:
                 if result == "replica_failed":
                     self.add("I10", "structural", "donation", did, problem="fp_replica_mismatch")
                 self.add("I12", "historical_ambiguous", "history", last_acct["id"], donation=did,
-                         reason="ack_mode_order", basis="mode" if len(self.every_mode()) > 1 else "evidence",
+                         reason="ack_mode_order",
+                         basis="mode" if len(self.every_mode(self.stripe_mode_of(d))) > 1 else "evidence",
                          run=last_acct["run_id"], enumeration="complete" if result == "possible" else result,
                          **(bound or {}), **detail)
                 if ev["ack_fp"] == fp_now and x_applied == _paise(last_acct["reversed_after_paise"]):
@@ -3548,6 +3651,23 @@ class Verifier:
                     return
                 detail["ack"] = "mode_order_uncertain"  # fceadd95 continued here; the later checks still run
             # A1: no other outcome grants the keep exception; an unproven ack never makes the keep agree
+        if not agree and x_hold is None and e.hold == BOTH_HOLD and last_acct is not None \
+                and _is_resolve_both(last_acct) and last_acct["hold_after"] is None:
+            # 0085 (W4 C): the owner's resolve-both on this exact evidence is the audited exception, within I19's
+            # bounds [max(R, L), min(captured, R + L)] of the current evidence
+            if not (self.run_valid_for(last_acct["run_id"], last_acct, "resolve-both") and ev is not None
+                    and ev["ack_run"] == last_acct["run_id"] and ev["ack_fp"] == fp_now and fp_equal):
+                self.add("I19", "structural", "donation", did, problem="resolve_both_unauthorised",
+                         run=last_acct["run_id"])
+                return
+            refunds = accounting.processed_refunds_paise(donation, cur)
+            lost = accounting.lost_deductions_paise(donation, cur)
+            low, high = max(refunds, lost), min(accounting.captured_paise(donation), refunds + lost)
+            if x_applied != _paise(last_acct["reversed_after_paise"]) or not low <= x_applied <= high:
+                self.add("I19", "structural", "donation", did, problem="resolve_both_bounds", applied=x_applied,
+                         low=low, high=high, run=last_acct["run_id"])
+                return
+            agree, exception = True, "resolve-both"
         if not agree and last_acct is not None and last_acct["cause"] == "revert" and (x_applied, x_hold) == (0, None) \
                 and self.run_valid_for(last_acct["run_id"], last_acct, "revert"):
             if self.state != "active":
@@ -3630,7 +3750,8 @@ class Verifier:
             "snapshot": {"pg_current_snapshot": first["snapshot"], "transaction_timestamp": first["t_v"],
                          "first_statement_clock": first["c_v"]},
             "scope": {"kind": self.scope_kind, "id": self.scope_id, "complete": complete},
-            "accounting": {"state": self.state, "dispute_mode": self.mode},
+            "accounting": {"state": self.state, "dispute_mode": self.mode,
+                           **({"stripe_dispute_mode": self.smode} if self.smode is not None else {})},
             "constants": {"margin_seconds": int(MARGIN.total_seconds()), "missed_seconds": int(MISS_AFTER.total_seconds()),
                           "window_seconds": int(WINDOW.total_seconds()), "r_max_ppm": int(R_MAX * 1_000_000)},
             "counts": dict(sorted(counts.items())),
@@ -3778,6 +3899,7 @@ def verify(conn: psycopg.Connection, *, creator: str | None = None, donation: st
 # §2.7.2: the approved data statements (exact module constants); each is read through a bounded cursor
 _APPROVED_SQL = frozenset({
     FIRST, DONATIONS, STREAMERS, TOTALS, HISTORY, REVERSALS, CURRENT, EVIDENCE, ALL_EVENTS, EVALUATIONS, STATE, EVENTS,
+    STRIPE_SNAPSHOTS,
     RUNS, CUT_ROWS, REF_EVENTS, FP_SETS, EVIDENCE_CUTS, FP_CUT, FP_NOW, CAT_ROLES, CAT_MEMBERS_16, CAT_MEMBERS_15,
     CAT_DATABASE, CAT_RELATIONS, CAT_SCHEMA, CAT_TABLE_RIGHTS, CAT_TABLE_RIGHTS_17, CAT_COLUMN_RIGHTS, CAT_FUNCTION_RIGHTS,
     CAT_SCHEMA_CREATE, CAT_FUNCTION_ACL, CAT_SCHEMA_ACL, CAT_TABLE_ACL, CAT_COLUMN_ACL, CAT_TRIGGERS, CAT_RULES,
