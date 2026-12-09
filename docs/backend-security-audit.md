@@ -56,6 +56,9 @@ cannot be forged without a provider secret. The open items are logging hygiene, 
     2. DEV's port-80 redirect block uses the default log.
 
     Neither is covered by this fix; both are tracked as F1-R below.
+- **Admin searches (2026-12-08):** DEV's map also covers `/api/v1/admin/`, whose searches put personal data in the
+  query (`/admin/users?q=<email>`); production already logs every request without its query. Checked by
+  `tests/e2e/nginx_ratelimit_check.sh`. Repository only; nothing was changed on a server.
 
 #### F1-R (P3): tokens in the Nginx error log and the DEV redirect log
 - **Assessment:**

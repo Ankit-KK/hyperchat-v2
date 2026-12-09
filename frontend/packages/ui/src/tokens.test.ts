@@ -33,8 +33,15 @@ describe("token contrast (WCAG AA)", () => {
     ["destructive", "background"],
     ["destructive", "muted"],
     ["destructive-foreground", "destructive"],
+    ["primary-foreground", "primary-fill"],
+    ["primary-foreground", "primary-fill-hover"],
   ])("text %s on %s is at least 4.5:1", (fg, bg) => {
     expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("the filled button's copper is the nearest that passes: 4.55:1, and 5.58:1 on hover", () => {
+    expect(contrast("primary-foreground", "primary-fill")).toBeCloseTo(4.55, 2);
+    expect(contrast("primary-foreground", "primary-fill-hover")).toBeCloseTo(5.58, 2);
   });
 
   // The website's copper mapping (tokens.css header): large text and UI parts only.
@@ -60,5 +67,50 @@ describe("token contrast (WCAG AA)", () => {
       token("border"),
       token("accent"),
     ]).toEqual(["#221f1c", "#f3ede2", "#b8702f", "#8c847b", "#d7cbb9"]);
+  });
+});
+
+describe("the ivory card's tokens (.hc-surface-ivory)", () => {
+  const block = /\.hc-surface-ivory\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const ivory = (name: string) => {
+    const value = new RegExp(`--hc-color-${name}:\\s*(#[0-9a-f]{6});`, "i").exec(block)?.[1];
+    if (!value) throw new Error(`no ivory token --hc-color-${name}`);
+    return value;
+  };
+  const ratio = (a: string, b: string) => {
+    const [hi, lo] = [luminance(ivory(a)), luminance(ivory(b))].sort((x, y) => y - x);
+    return (hi! + 0.05) / (lo! + 0.05);
+  };
+
+  it.each([
+    ["foreground", "background"],
+    ["muted-foreground", "background"],
+    ["foreground", "muted"],
+    ["muted-foreground", "muted"],
+    ["accent", "background"],
+    ["destructive", "background"],
+    ["destructive", "muted"],
+    ["destructive-foreground", "destructive"],
+    ["primary-foreground", "primary"],
+    ["primary-foreground", "primary-fill"],
+    ["primary-foreground", "primary-fill-hover"],
+  ])("text %s on %s is at least 4.5:1", (fg, bg) => {
+    expect(ratio(fg, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps the ivory button as it was: the dark fill, and opacity-90's colour on hover", () => {
+    expect([ivory("primary-fill"), ivory("primary-fill-hover")]).toEqual([ivory("primary"), "#373430"]);
+  });
+
+  it.each([
+    ["border", "background"],
+    ["ring", "background"],
+  ])("%s on %s is at least 3:1", (fg, bg) => {
+    expect(ratio(fg, bg)).toBeGreaterThanOrEqual(3);
+  });
+
+  it("never uses copper or the dark theme's red for text on ivory (both under 4.5:1 there)", () => {
+    expect(ivory("accent")).not.toBe("#b8702f");
+    expect(ivory("destructive")).not.toBe(token("destructive"));
   });
 });

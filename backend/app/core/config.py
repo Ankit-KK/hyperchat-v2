@@ -170,6 +170,10 @@ class Settings(BaseSettings):
     # SHA-256 (lowercase hex) of the text the frontend shows. Either unset: the agency application form answers 503.
     agency_terms_version: str = Field("", pattern=r"^([A-Za-z0-9._-]{1,64})?$")
     agency_terms_sha256: str = Field("", pattern=r"^([0-9a-f]{64})?$")
+    # The creator agreement an invited creator accepts in the application form (CR-07, migration 0078): exactly this
+    # version and the SHA-256 of the text the form shows. Either unset: an agency-linked application answers 503.
+    agency_creator_agreement_version: str = Field("", pattern=r"^([A-Za-z0-9._-]{1,64})?$")
+    agency_creator_agreement_sha256: str = Field("", pattern=r"^([0-9a-f]{64})?$")
     # The agency portal (app.agency.auth): its own origin tier (https://partners.hyperchat.space), disjoint from every
     # other tier. Unset: the portal answers 503; it never falls back to the shared frontend origins.
     agency_origins: str = ""
@@ -339,6 +343,11 @@ class Settings(BaseSettings):
     # KYC PR4 restore witness (app.kyc.witness): an append-only file OUTSIDE PostgreSQL holding the highest KYC
     # enforcement generation / state seen. Unset: only the untouched pre-rollout database is accepted.
     kyc_witness_path: str | None = None
+    # Migration 0082 (OD-P9), DISABLED unless both are set AND the database policy is enabled by the owner: a
+    # root-only credential file holding the PAN identity HMAC key (never in the database or the repository) and its
+    # label. A new key makes older fingerprints stop matching (the verdict becomes 'unavailable').
+    pan_identity_key_file: str | None = None
+    pan_identity_key_id: str | None = None
 
     @property
     def didit_configured(self) -> bool:

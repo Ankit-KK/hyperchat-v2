@@ -54,7 +54,7 @@ function jsonLd(name: string, slug: string) {
   };
 }
 
-/** The public creator page (PDP §5, §16). Checkout is Phase 7, so the call to action is disabled for now. */
+/** The public creator page (PDP §5, §16), with the donation flow (frontend phase 2). */
 export default async function CreatorPage({ params }: Props) {
   const { slug } = await params;
   const creator = await loadCreator(slug);

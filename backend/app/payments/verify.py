@@ -1919,6 +1919,56 @@ HEAD_DELTAS = {
         roles={"hyperchat_invoice_scan": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_invoice_scan"}),
     ),
+    "0078": no_payment_delta("Partner Program signups wiring (CR-07; owner OD-P1, OD-P2, OD-P6 2026-12-05): "
+                             "agency_signup_context (new table, closed to the runtime roles, not TRIGGER_RELS), four "
+                             "partner definers for app, an AFTER trigger on agency_affiliations that rejects a refused "
+                             "invitee's still-submitted application, app's EXECUTE on agency_invitation_redeem revoked; "
+                             "no payment object, no commission"),
+    "0079": no_payment_delta("Partner Program agency owner password reset: agency_password_reset_tokens (new table, "
+                             "closed to the runtime roles, not TRIGGER_RELS) and two definers for hyperchat_auth "
+                             "(issue, redeem: password, link burn, agency session revocation); no payment object"),
+    "0080": no_payment_delta("Partner Program suspension, reinstatement, OD-P5 for-cause holds, owner decisions and hold "
+                             "lifts: four append-only partner tables (not TRIGGER_RELS), partner definers and the "
+                             "shared portal access rule; redraws partner functions only (agency_close, "
+                             "agency_affiliation_terminate, the agency session trigger, agency_invoice_balance / "
+                             "_submit / _decide / _threshold_set, the agency reset); the pinned commission poster and "
+                             "every payment object untouched; no commission is cancelled or paid"),
+    "0081": no_payment_delta("Partner Program margins (OD-P8): the 1100 bp ceiling on agency_commission_policy, three "
+                             "append-only partner tables (cost inputs, loss approvals, rate margins; not TRIGGER_RELS), "
+                             "read-only margin definers over the ledger, and agency_commission_rate_set redrawn; the "
+                             "pinned commission poster, agency_commission_rate_at and every ledger and payment object "
+                             "untouched; no rate is rewritten"),
+    "0082": no_payment_delta("PAN identity matching, prepared and disabled (OD-P9; owner 2026-12-08): four KYC tables "
+                             "closed to every runtime role (policy, fingerprints, match cases, resolutions; not "
+                             "TRIGGER_RELS), three app definers (record, resolve, the case list) and the owner-only "
+                             "agency_identity_verdict; the step-up action CHECK widened; no existing definer redrawn, "
+                             "no account, payout, ledger or payment object changed"),
+    "0083": _delta(
+        "shared ledger W7, Stripe shadow postings (NEW-L1, owner approval 2026-12-05): two sibling poster definers "
+        "(EXECUTE hyperchat_ledger only; 0067's poster body with the scope swapped to paid Stripe attempts of a W1 "
+        "intent, the provisional conversion proved against exchange_rates, the same advisory lock and no PAY-15 lock), "
+        "the append-only ledger_fx_provisional (0067's ledger_entries_append_only, unchanged; readonly SELECT only; the "
+        "verifier reads none of its rows), the owner-only ledger_fx_unsettled (L-FX-1: the payout path must block on it); "
+        "ledger_entries CHECKs widened to Stripe and the unwritten fx_settlement_adjustment kind (signed INR only). Nothing of PAY-15, 0067, 0072, 0073 or 0075 is replaced.",
+        functions={"ledger_post_stripe_donation": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
+                   "ledger_post_stripe_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_fx_unsettled": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record", "sql",
+                                              _SPT_ONLY, volatile="s")},  # RETURNS TABLE
+        pins={"ledger_post_stripe_donation": "0616594b76c3a769131963953a208d51",  # md5(prosrc), PG15 = PG17
+              "ledger_post_stripe_pending": "3203277f46cd7a7e1c5c9b0b30693804",
+              "ledger_fx_unsettled": "05da1dbed970e3e03bf1cfed41345ace"},
+        triggers={("ledger_fx_provisional", "ledger_fx_provisional_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_fx_provisional", "ledger_fx_provisional_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset({"ledger_post_stripe_donation", "ledger_post_stripe_pending"}),
+        fn_acls={"ledger_post_stripe_donation": frozenset({"hyperchat_ledger"}),
+                 "ledger_post_stripe_pending": frozenset({"hyperchat_ledger"}),
+                 "ledger_fx_unsettled": frozenset()},
+        relations={"ledger_fx_provisional": {"data": False}},
+        table_acls={"ledger_fx_provisional": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"ledger_fx_provisional": frozenset()},
+    ),
     "0084": _delta(
         "W4 B reversal alerts and the fail-closed payout clearance (OD-5, owner 2026-12-06; OD-7, OD-8 (a), "
         "OD-S01-2): payment_payout_block_rows (the derived payout blocks; EXECUTE readonly, ledger, app for the "

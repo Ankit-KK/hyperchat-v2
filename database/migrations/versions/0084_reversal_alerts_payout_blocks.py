@@ -2,7 +2,7 @@
 failure fact (OD-7), Razorpay parity alerts (OD-8 (a)) and the refund-evidence alert (OD-S01-2).
 
 Revision ID: 0084  (reserved for W4 B by the coordinator, 2026-12-06; the final number is set when the PR opens)
-Revises: 0077
+Revises: 0083 (main's head; re-pointed to the newest merged migration at each merge)
 
 Owner approval 2026-12-05 (register Section 0) and 2026-12-06 (OD-5 mechanism: D:\\tmp\\hyperchat-w4\\
 OD5-FAIL-CLOSED-DESIGN.md section 2; no V2 money is paid by any process before G5 and a cutover approval). Nothing
@@ -74,7 +74,7 @@ Downgrade refuses while any clearance, mismatch resolution or alert of these kin
 from alembic import op
 
 revision = "0084"
-down_revision = "0077"
+down_revision = "0083"
 branch_labels = None
 depends_on = None
 

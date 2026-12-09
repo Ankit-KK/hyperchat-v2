@@ -117,6 +117,19 @@ class AudioQueue:
             due = (await cur.fetchone())["due"]
         return ClaimResult(None, skipped, max(1, due) if due is not None else None)
 
+    async def recent_picture(self, streamer_id: str, donation_id: str, minutes: int) -> str | None:
+        """The stored picture URL of the creator's paid, approved donation claimed for playback in the last
+        `minutes` (the alerts overlay shows it while its audio plays), else None. Read only."""
+        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("""
+                SELECT d.media_url FROM public.donations d
+                WHERE d.id = %(did)s AND d.streamer_id = %(sid)s AND d.payment_status = 'success'
+                  AND d.moderation_status IN ('approved', 'auto_approved')
+                  AND d.audio_played_at >= now() - make_interval(mins => %(minutes)s)
+            """, {"did": donation_id, "sid": streamer_id, "minutes": minutes})
+            row = await cur.fetchone()
+        return row["media_url"] if row else None
+
     async def replay(self, streamer_id: str, donation_id: str, *, actor_user_id: str | None, actor_label: str) -> dict:
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(f"SELECT {_DONATION} FROM public.donations d WHERE d.id = %s AND d.streamer_id = %s "

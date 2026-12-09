@@ -26,8 +26,8 @@ Repository-side backup, verification and recovery for HyperChat V2 (A3).
 | | Production | DEV |
 |---|---|---|
 | Database | `hyperchat` | `hyperchat_dev` |
-| Cluster | `17/hyperchat`, port 5432 | `15/restoretest`, port 5433 |
-| Tools | `/usr/lib/postgresql/17/bin` | `/usr/lib/postgresql/15/bin` |
+| Cluster | `17/hyperchat`, port 5432 | `17/hyperchat_dev`, port 5433 (DEV's own host, PostgreSQL 17, since 2026-12-07); before that `15/restoretest`, port 5433, on the shared VPS |
+| Tools | `/usr/lib/postgresql/17/bin` | the cluster's major: `/usr/lib/postgresql/15/bin` or `/usr/lib/postgresql/17/bin` |
 | Local directory | `/var/backups/hyperchat` (root 0700) | `/var/backups/hyperchat-dev` (root 0700) |
 | KYC witness | `/var/lib/hyperchat-kyc/prod.witness` | `/var/lib/hyperchat-kyc/dev.witness` |
 | Off-site prefix | `prod/` | `dev/` |
@@ -86,7 +86,9 @@ sudo PYTHONDONTWRITEBYTECODE=1 ../venv/bin/python -m app.backup.restore_check --
      --set hyperchat_<UTC> --pg-bin /usr/lib/postgresql/17/bin --scratch --scratch-user postgres \
      --roles-sql /root/hyperchat-roles-<commit>/roles.sql --output /root/restorecheck.json
 ```
-(from `/opt/hyperchat-prod/current/backend`; on DEV: `--env dev --dir /var/backups/hyperchat-dev --set hyperchat_dev_<UTC> --pg-bin /usr/lib/postgresql/15/bin`)
+(from `/opt/hyperchat-prod/current/backend`; on DEV: `--env dev --dir /var/backups/hyperchat-dev --set hyperchat_dev_<UTC> --pg-bin /usr/lib/postgresql/<major>/bin`,
+where `<major>` is the **set's** source major: a set taken on `15/restoretest` is verified with the 15 tools, also after
+DEV moved to PostgreSQL 17, so a DEV host keeps the 15 binaries while any 15 set is in retention)
 
 **`--roles-sql` is required on the servers.**
 - `--scratch` first creates the HyperChat roles in the empty scratch cluster from `deploy/postgres/roles.sql`.
@@ -358,6 +360,7 @@ existed, or an alert that was never delivered: `GET /api/v1/admin/alerts?deliver
 | Agency affiliation refusals | `agency_affiliation_resolved` events with `reason=refused` (they name the affiliation) | refuse each again: `POST /api/v1/admin/agency-affiliations/{id}/resolve` with `decision: refuse` |
 | Agency partnership terminations | `agency_affiliation_terminated` events (they name the affiliation and the cause) | terminate each again: `POST /api/v1/admin/agency-affiliations/{id}/terminate` with the recorded cause |
 | Agency closures | `agency_closed` events (they name the agency and the cause) | close each again: `POST /api/v1/admin/agencies/{id}/close` with the recorded cause (the event names it; it re-terminates partnerships and re-revokes invitations and sessions) |
+| Agency suspensions (0080; a for-cause suspension or closure also opens a for-cause hold, and the owner's for-cause decisions and hold releases are database records a restore can undo) | `agency_suspended` and `agency_closed` events (they name the agency and the cause) | suspend each again: `POST /api/v1/admin/agencies/{id}/suspend` with the recorded cause; the owner re-records any for-cause decision or hold release made after the backup from the owner's own records |
 | Agency invoice invalidations and threshold raises (an invalidated invoice is `approved` again, a raised threshold is lower again) | `agency_invoice_decided` events with `action=invalidate` and `agency_invoice_threshold_set` events (they name the invoice or agency) | invalidate each again and re-set each threshold from the owner's records; invoice PDFs live in the private invoice bucket, outside the database backup |
 | Moderator removals | `moderator_removed` events | review each creator's moderators with the creator |
 | Owner transfers | `creator_owner_transferred` events | transfer again from the owner's records |
@@ -473,7 +476,12 @@ Stop order is the reverse. The worker can stop at any time.
 
 ## Installation (later; each step [APPROVAL])
 - **Script:** `install -o root -g root -m 750 deploy/backup/hyperchat-pgbackup.sh /usr/local/sbin/hyperchat-pgbackup`. The same script serves both environments.
-- **Units:** `install -o root -g root -m 644 deploy/backup/hyperchat-{,dev-}pgbackup.{service,timer} /etc/systemd/system/`, then `systemctl daemon-reload`.
+- **Units:** production: `install -o root -g root -m 644 deploy/backup/hyperchat-pgbackup.{service,timer} /etc/systemd/system/`.
+  DEV: the unit carries no cluster dependency; exactly one cluster drop-in supplies it, and the unit refuses to start without
+  one (`AssertPathExistsGlob`). Install them in **one** step, with `<cluster>` = `15-restoretest` (shared VPS) or
+  `17-hyperchat_dev` (DEV's own host): `install -o root -g root -m 644 deploy/backup/hyperchat-dev-pgbackup.{service,timer} /etc/systemd/system/ && install -d -o root -g root -m 755 /etc/systemd/system/hyperchat-dev-pgbackup.service.d && install -o root -g root -m 644 deploy/backup/hyperchat-dev-pgbackup.service.d/cluster-<cluster>.conf /etc/systemd/system/hyperchat-dev-pgbackup.service.d/`.
+  Never both drop-ins on one host. Then `systemctl daemon-reload`; `systemctl show -p Requires hyperchat-dev-pgbackup.service`
+  must name the host's cluster. The S0-6 backup monitor (installed on DEV's host, not in this repository) pins the unit's hash: re-pin it in the same window.
 - **Sandbox (audit S7):** both backup units carry `NoNewPrivileges`, `ProtectSystem=strict` with `ReadWritePaths` for the environment's own backup directory only, `PrivateTmp` and `ProtectHome`.
   - **The backup script runs the PostgreSQL tools through `runuser -u postgres --`, never `sudo`.**
     - The host's sudo is sudo-rs, which refuses to run at all under `NoNewPrivileges`. The transient-unit probe of 2026-11-28 showed it on both clusters, with the message "the no new privileges flag is set, which prevents sudo from running as root".

@@ -684,6 +684,25 @@ reversal (the switch off), every figure equals the gross figure exactly.
   The override becomes the reference; the next daily fetch is compared with it.
 - **Read the current rates:** `SELECT * FROM public.exchange_rates ORDER BY id DESC LIMIT 1` (as `hyperchat_readonly`).
 
+## Stripe in the shared ledger (W7, migration 0083; NEW-L1, owner 2026-12-05)
+Shadow only: nothing here pays or settles (P-8).
+- **Who posts:** `ledger_post_stripe_donation(uuid) -> text` and `ledger_post_stripe_pending(integer) -> jsonb`, which
+  are EXECUTE `hyperchat_ledger` only. They sit beside 0067's Razorpay posters, use the same OD-L1 rule and snapshots,
+  the same cumulative reversals from PAY-15 (Stripe refunds through 0071) and the same exactly-once keys. Their scope
+  is a paid Stripe attempt of a W1 donation intent. The ledger poster process (its own session) calls them. Results:
+  `recognized`, `reversed`, `recognized_reversed`, `unchanged`, `held`, `absent`, `imported`, `not_paid`,
+  `out_of_scope`, `refused_rule_bounds`, `refused_fx_unverified`.
+- **Provisional FX:** a non-INR donation is posted at its checkout-time ECB conversion (`amount_inr`). The conversion
+  must be proved against `exchange_rates`, else `refused_fx_unverified` and nothing is written. Each posted donation
+  gets one append-only `ledger_fx_provisional` row (`hyperchat_readonly` may read it).
+- **Settlement FX:** settlement FX will be a separate `fx_settlement_adjustment` entry (component `fx`, INR only: a
+  signed, non-zero `amount_inr_paise` with `amount_minor` 0, keyed by its settlement record's id). Nothing writes one
+  until W9.
+- **L-FX-1:** `ledger_fx_unsettled(streamer, as_of)` (owner-only) lists the provisional conversions that no settlement
+  explains yet. They block those donations' payouts: the payout path (`ledger_payout_figures`, 0075) must block on
+  this function. 0083 does not touch 0075; its Stripe rule stays non-payable.
+- **Checker:** `app.ledger.check` L7 requires one matching FX record per non-INR Stripe recognition.
+
 ## Configuration (`/etc/hyperchat/api.env`, names only; see `deploy/api.env.example`)
 `HYPERCHAT_RAZORPAY_PRIMARY_{KEY_ID,KEY_SECRET,WEBHOOK_SECRET}`; W1 (§1a): `HYPERCHAT_STRIPE_CURRENCY_MINIMUMS`,
 `HYPERCHAT_STRIPE_READONLY_KEY`, `HYPERCHAT_ROUTING_IP_PEPPER`. `HYPERCHAT_PAYMENT_ACCOUNTING_ENABLED` stays unset

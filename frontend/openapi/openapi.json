@@ -431,6 +431,35 @@
         "title": "AgencyCloseIn",
         "type": "object"
       },
+      "AgencyForgotIn": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "AgencyForgotIn",
+        "type": "object"
+      },
+      "AgencyInviteIn": {
+        "properties": {
+          "agency_invite": {
+            "maxLength": 256,
+            "title": "Agency Invite",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agency_invite"
+        ],
+        "title": "AgencyInviteIn",
+        "type": "object"
+      },
       "AgencyLoginIn": {
         "additionalProperties": false,
         "properties": {
@@ -450,6 +479,69 @@
           "password"
         ],
         "title": "AgencyLoginIn",
+        "type": "object"
+      },
+      "AgencyReinstateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "AgencyReinstateIn",
+        "type": "object"
+      },
+      "AgencyResetIn": {
+        "additionalProperties": false,
+        "properties": {
+          "new_password": {
+            "maxLength": 1024,
+            "title": "New Password",
+            "type": "string"
+          },
+          "token": {
+            "maxLength": 256,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "new_password"
+        ],
+        "title": "AgencyResetIn",
+        "type": "object"
+      },
+      "AgencySuspendIn": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "enum": [
+              "agency_request",
+              "admin_decision",
+              "for_cause"
+            ],
+            "title": "Cause",
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cause",
+          "note"
+        ],
+        "title": "AgencySuspendIn",
         "type": "object"
       },
       "AmountTier": {
@@ -2080,6 +2172,28 @@
           "sounds"
         ],
         "title": "Hypersounds",
+        "type": "object"
+      },
+      "IdentityResolve": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "maxLength": 32,
+            "title": "Decision",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision",
+          "reason"
+        ],
+        "title": "IdentityResolve",
         "type": "object"
       },
       "ImageReplace": {
@@ -3900,6 +4014,53 @@
       "SignupRequest": {
         "additionalProperties": false,
         "properties": {
+          "accept_agreement": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accept Agreement"
+          },
+          "agency_invite": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agency Invite"
+          },
+          "agreement_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreement Sha256"
+          },
+          "agreement_version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreement Version"
+          },
           "email": {
             "maxLength": 255,
             "minLength": 5,
@@ -4850,7 +5011,7 @@
     },
     "/api/v1/admin/agencies/{agency_id}/close": {
       "post": {
-        "description": "End the partnership with an agency (step-up agency.close on agency:{id} with {cause}; final): it becomes\nclosed, its open partnerships are terminated, its open invitations and owner invitations revoked and its portal\nsessions revoked, in one transaction (audited with the cause). No commission, hold or invoice effect (OD-P4, OD-P5\nopen).",
+        "description": "End the partnership with an agency (step-up agency.close on agency:{id} with {cause}; final): it becomes\nclosed, its open partnerships are terminated, its open invitations and owner invitations revoked and its portal\nsessions revoked, in one transaction (audited with the cause). Commission earned before stays (OD-P5); a closure\nnot for cause leaves the owner a restricted portal (balance and invoice submission), a closure for cause locks the\nportal and opens a for-cause hold (0080).",
         "operationId": "close_agency_api_v1_admin_agencies__agency_id__close_post",
         "parameters": [
           {
@@ -5002,6 +5163,51 @@
         ]
       }
     },
+    "/api/v1/admin/agencies/{agency_id}/margins": {
+      "get": {
+        "description": "Estimated and actual commission margins of one agency (0081, admin only; nothing of this reaches the agency\nportal or a creator): per partnership and currency, the summary, and the agency's renegotiation warnings. The cost\nis estimated on the gross as recognized, before refunds (a provider may keep its fee); platform and commission are\nnet of refunds.",
+        "operationId": "agency_margins_api_v1_admin_agencies__agency_id__margins_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Margins Api V1 Admin Agencies  Agency Id  Margins Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agency Margins",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
     "/api/v1/admin/agencies/{agency_id}/owner-invite": {
       "post": {
         "description": "Send (or resend: the previous open link is revoked) the agency owner's invitation to the approved\napplication's contact address. Accepting it creates the agency owner account (agency portal only).",
@@ -5042,6 +5248,116 @@
           }
         },
         "summary": "Invite Agency Owner",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/reinstate": {
+      "post": {
+        "description": "Reinstate a suspended agency (step-up agency.reinstate on agency:{id}); refused while a for-cause hold is open.\nHeld commission is not released by this: the owner records the release (OD-P4).",
+        "operationId": "reinstate_agency_api_v1_admin_agencies__agency_id__reinstate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyReinstateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reinstate Agency Api V1 Admin Agencies  Agency Id  Reinstate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reinstate Agency",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/suspend": {
+      "post": {
+        "description": "Suspend an active agency (OD-P4; step-up agency.suspend on agency:{id} with {cause}). Its commission keeps being\nrecorded, on hold; it cannot submit invoices and none is approved. Cause for_cause also opens a for-cause hold\n(OD-P5) that only the owner's recorded decision closes.",
+        "operationId": "suspend_agency_api_v1_admin_agencies__agency_id__suspend_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencySuspendIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Suspend Agency Api V1 Admin Agencies  Agency Id  Suspend Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Suspend Agency",
         "tags": [
           "agency"
         ]
@@ -5111,6 +5427,30 @@
           }
         },
         "summary": "List Affiliations",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-affiliations/margin-warnings": {
+      "get": {
+        "description": "OD-P8-3 renegotiation warnings (admin only): the creator's fee now below the rate in force, or the margin now\nbelow zero (or below the owner-approved minimum) at current costs. The alert itself is the 0088 monitor's.",
+        "operationId": "margin_warnings_api_v1_admin_agency_affiliations_margin_warnings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Margin Warnings Api V1 Admin Agency Affiliations Margin Warnings Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Margin Warnings",
         "tags": [
           "agency"
         ]
@@ -7220,6 +7560,77 @@
         ]
       }
     },
+    "/api/v1/admin/kyc/identity-matches": {
+      "get": {
+        "description": "The identity match queue (0082): open cases first, then resolved ones with the decision and reason.",
+        "operationId": "identity_matches_api_v1_admin_kyc_identity_matches_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Identity Matches",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/kyc/identity-matches/{case_id}/resolve": {
+      "post": {
+        "description": "Record the reviewer's decision (step-up kyc.identity_match.resolve on identity-match-case:{id} with\n{decision}). It records the decision only: any change to either account uses the existing admin actions.",
+        "operationId": "resolve_identity_match_api_v1_admin_kyc_identity_matches__case_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdentityResolve"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Identity Match",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/onboarding": {
       "get": {
         "description": "Onboarding progress (Stage 5 Phase A, read-only): every creator's checklist (app.onboarding.checklist), its\napplication id and invitation delivery; optionally one status and/or only creators a condition blocks. Ids and\nslugs only: never the applicant's name, email or phone.",
@@ -8190,6 +8601,94 @@
           }
         },
         "summary": "Agency Logout",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/auth/password/forgot": {
+      "post": {
+        "description": "Request an agency owner reset link (migration 0079). The same answer whether or not the address has an agency\naccount; the lookup and the email run after the response. Never touches a HyperChat (creator) account.",
+        "operationId": "agency_forgot_password_api_v1_agency_auth_password_forgot_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyForgotIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Forgot Password Api V1 Agency Auth Password Forgot Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agency Forgot Password",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/auth/password/reset": {
+      "post": {
+        "description": "Spend a reset link once: sets the new password and signs every agency session of the account out.",
+        "operationId": "agency_reset_password_api_v1_agency_auth_password_reset_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyResetIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Reset Password Api V1 Agency Auth Password Reset Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agency Reset Password",
         "tags": [
           "agency"
         ]
@@ -11340,6 +11839,47 @@
         ]
       }
     },
+    "/api/v1/obs/donations/{donation_id}/picture": {
+      "post": {
+        "description": "The alerts overlay: one signed donor picture (120 s) for an alert being played now, or 404.",
+        "operationId": "donation_picture_api_v1_obs_donations__donation_id__picture_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "donation_id",
+            "required": true,
+            "schema": {
+              "title": "Donation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Donation Picture",
+        "tags": [
+          "obs"
+        ]
+      }
+    },
     "/api/v1/obs/leaderboard": {
       "get": {
         "operationId": "leaderboard_api_v1_obs_leaderboard_get",
@@ -11697,9 +12237,49 @@
         ]
       }
     },
+    "/api/v1/public/signups/agency-invitation": {
+      "post": {
+        "description": "The form's prefill for an agency link: the inviting agency's name and the agreement to accept. 404 for a link\nthat is unknown, used, revoked, expired or from an agency that is not active. Never the invited address.",
+        "operationId": "agency_invitation_api_v1_public_signups_agency_invitation_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyInviteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agency Invitation",
+        "tags": [
+          "public"
+        ]
+      }
+    },
     "/api/v1/public/signups/confirm": {
       "post": {
-        "description": "Redeem a confirmation link (single use, 1 hour). 400 with code email_not_verified when it is unknown, used,\nreplaced by a newer one or expired.",
+        "description": "Redeem a confirmation link (single use, 1 hour). 400 with code email_not_verified when it is unknown, used,\nreplaced by a newer one or expired. A recorded agency invitation is redeemed in the same transaction; whatever\nits outcome, the answer is the same (OD-P1).",
         "operationId": "confirm_signup_api_v1_public_signups_confirm_post",
         "requestBody": {
           "content": {
