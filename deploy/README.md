@@ -186,7 +186,9 @@ secrets. The agency app is built once `apps/agency` is on main.
    cannot see it, `InaccessiblePaths`). Point each `current` at its new release.
 4. Env files from the examples: `/etc/hyperchat-<app>/<app>.env`, `root:hyperchat-<app>` 0640.
 5. Units and the slice into `/etc/systemd/system`; `systemctl daemon-reload`; start each app (not yet enabled) and
-   check it on its loopback port with a `Host:` header per zone.
+   check it on its loopback port with a `Host:` header per zone. **Hard stop:** run `ss -ltn` now; each app must be
+   listening on exactly `127.0.0.1:3000`, `127.0.0.1:3001`, `127.0.0.1:3003` and on no other address (not `::1`, not
+   `*`). Anything else: stop the apps and do not continue to the nginx, DNS or enable steps until it is fixed.
 6. `/etc/hosts`: `127.0.0.1 api.quicktestspace.site`.
 7. The owner types the DEV password into `/etc/nginx/hyperchat-dev.htpasswd` (`root:www-data` 0640).
 8. DNS (owner) for the seven names; then one certificate with certbot's webroot (`/var/www/acme`), cert name
@@ -208,8 +210,8 @@ secrets. The agency app is built once `apps/agency` is on main.
 ### Verify
 
 - Each host answers as its zone; `www.` 308 to the apex; `robots.txt` disallows everywhere.
-- `ss -ltn` shows the apps on `127.0.0.1:3000`, `:3001`, `:3003` and the marketing server on `127.0.0.1:8081`, nothing
-  on another address.
+- **Hard stop, as in install step 5:** `ss -ltn` shows the apps on `127.0.0.1:3000`, `:3001`, `:3003` and the
+  marketing server on `127.0.0.1:8081`, nothing on another address (any other result fails the install; roll back).
 - Without the password: 401 on every host but `overlay.` and `api.`; ACME on port 80 served.
 - One copy each of HSTS, `X-Content-Type-Options` and `X-Robots-Tag` per response; one CSP from the app.
 - An unsigned webhook still gets the API's own refusal, not nginx's 401.
@@ -230,8 +232,9 @@ secrets. The agency app is built once `apps/agency` is on main.
 - The apps bind `HOSTNAME=localhost` with `NODE_OPTIONS=--dns-result-order=ipv4first`, not the literal `127.0.0.1`:
   bound to `127.0.0.1`, the web app's proxy rewrites to a host name its map does not know and the auth, dashboard and
   overlay zones answer 404 (checked locally 2026-12-09, also under plain `next start`). With `localhost` all three
-  answer 200, and `ipv4first` makes Node bind `127.0.0.1` even where `/etc/hosts` lists `::1` as `localhost` (a
-  container, a laptop); a test refuses any other bind setting. Verify checks the listening addresses.
+  answer 200, and `ipv4first` prefers `127.0.0.1` when `localhost` has both addresses. If `localhost` mapped to `::1`
+  alone, Node would still bind `::1`: the install's `ss -ltn` check (a hard stop, step 5 and Verify) catches that and
+  any other case. A test refuses any other bind setting.
 - The apex and `www` of `quicktestspace.site` point to another server today; the owner confirms what is there before
   any DNS change.
 - The public IP is ephemeral: if it is ever lost, every A record must change and certificate renewal fails meanwhile.

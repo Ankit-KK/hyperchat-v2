@@ -16,8 +16,8 @@ Slice=hyperchat-frontend.slice
 WorkingDirectory=/opt/hyperchat-agency/current/apps/agency
 # No secrets and no database settings: only what deploy/agency.env.example names ("-": the file is optional).
 EnvironmentFile=-/etc/hyperchat-agency/agency.env
-# Bind: HOSTNAME=localhost with ipv4first resolves to 127.0.0.1 whatever /etc/hosts says, so the app listens on
-# IPv4 loopback only (nginx is the only way in). The literal 127.0.0.1 is not used: the web app's proxy rewrites to
+# Bind: HOSTNAME=localhost with ipv4first prefers 127.0.0.1 when localhost has both addresses; the install's Verify
+# step (ss -ltn shows 127.0.0.1:PORT) catches any other case. The literal 127.0.0.1 is not used: the web app's proxy rewrites to
 # the server's own host name, which must be one its host map knows (checked 2026-12-09: bound to 127.0.0.1, the auth,
 # dashboard and overlay zones answered 404). A test refuses any other bind.
 Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=localhost PORT=3003 "NODE_OPTIONS=--max-old-space-size=256 --dns-result-order=ipv4first"

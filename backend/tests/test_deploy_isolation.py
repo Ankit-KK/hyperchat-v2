@@ -1167,7 +1167,8 @@ def unit_environment(rel: str) -> dict[str, str]:
 
 
 def assert_loopback_bind(env: dict[str, str], where: str) -> None:
-    """The Next.js servers listen on IPv4 loopback only, whatever /etc/hosts says. Bound to the literal 127.0.0.1 the
+    """The Next.js servers listen on IPv4 loopback: ipv4first prefers 127.0.0.1 when localhost has both addresses, and
+    the install's `ss -ltn` hard stop catches any other case (deploy/README.md). Bound to the literal 127.0.0.1 the
     web app's proxy rewrites to a host its map does not know (auth, dashboard and overlay answer 404, checked
     2026-12-09), so the bind name stays `localhost` and Node is told to resolve it IPv4 first (127.0.0.1)."""
     assert env.get("HOSTNAME") == "localhost", (where, env.get("HOSTNAME"))  # never 0.0.0.0, ::, * or a public name
