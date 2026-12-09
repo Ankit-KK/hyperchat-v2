@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Result = { ok: true; status: number; data: unknown } | { ok: false; error: unknown };
 const calls: { path: string; body?: unknown; opts?: unknown }[] = [];
-const answers: Record<string, () => Result> = {};
+const answers: Record<string, () => Result | Promise<Result>> = {};
 vi.mock("../../../lib/browser-api", () => ({
   browserApi: {
     post: async (path: string, body?: unknown, opts?: unknown) => {
@@ -109,6 +109,60 @@ describe("/apply from an agency link", () => {
     await settle();
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
     expect(violations).toEqual([]);
+  });
+
+  it("never carries a tick over to an agreement that arrives while the box is shown", async () => {
+    const NEW = "Fixture clause, second version.";
+    const texts = { ...TEXTS, "2027-01": NEW };
+    answers[SIGNUP] = () => http(400, "Accept the current creator agreement", "agreement_not_accepted");
+    render(<ApplyForm agreements={texts} />);
+    await settle();
+    fill();
+    fireEvent.click(screen.getByLabelText(/I have read and accept the creator agreement/));
+    let release!: (r: Result) => void;
+    answers[LOOKUP] = () => new Promise<Result>((resolve) => (release = resolve));
+    await send(); // refused: the prefill is asked for again and held
+    await waitFor(() => expect(calls.map((c) => c.path)).toEqual([LOOKUP, SIGNUP, LOOKUP]));
+    fireEvent.click(screen.getByLabelText(/I have read and accept the creator agreement/)); // tick while held
+    await send(); // nothing goes out while the agreement is being checked again
+    expect(calls.filter((c) => c.path === SIGNUP)).toHaveLength(1);
+    expect(
+      (screen.getByLabelText(/I have read and accept the creator agreement/) as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      screen.getByText("The creator agreement is being checked again. Read it once it is shown."),
+    ).toBeTruthy();
+    const newHash = await sha256Hex(NEW);
+    await act(async () =>
+      release({
+        ok: true,
+        status: 200,
+        data: { agency_name: "Northstar Talent", agreement_version: "2027-01", agreement_sha256: newHash },
+      }),
+    );
+    // the hash of the new text resolves after a few turns
+    expect(
+      (await screen.findByRole("region", { name: "Creator agreement (version 2027-01)" })).textContent,
+    ).toBe(NEW);
+    const box = screen.getByLabelText(/I have read and accept the creator agreement/) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    await send();
+    expect(calls.filter((c) => c.path === SIGNUP)).toHaveLength(1);
+  });
+
+  it("ties the invited-address hint to Email, and says how to tell the application is linked", async () => {
+    render(<ApplyForm agreements={TEXTS} />);
+    await settle();
+    const hint = document.getElementById(screen.getByLabelText("Email").getAttribute("aria-describedby")!);
+    expect(hint?.textContent).toBe(
+      "Use the email address the agency invited. The invitation works only with that address.",
+    );
+    fill();
+    fireEvent.click(screen.getByLabelText(/I have read and accept the creator agreement/));
+    await send();
+    expect(
+      screen.getByText(/If it does not name Northstar Talent, the application is not linked to the agency/),
+    ).toBeTruthy();
   });
 
   it("asks for a new acceptance of a fresh prefill when the API answers agreement_not_accepted", async () => {
@@ -219,6 +273,7 @@ describe("/apply from an agency link", () => {
     render(<ApplyForm agreements={TEXTS} />);
     await settle();
     expect(screen.queryByText(/invited you/)).toBeNull();
+    expect(screen.getByLabelText("Email").getAttribute("aria-describedby")).toBeNull();
     fill();
     await send();
     expect(calls).toEqual([{ path: SIGNUP, body: PLAIN, opts: { credentials: "omit" } }]);

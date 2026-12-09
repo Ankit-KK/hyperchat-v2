@@ -72,16 +72,22 @@ export function useAgencyInvite(texts?: Readonly<Record<string, string>>) {
   const token = useRef<string | null>(null);
   const taken = useRef(false);
   const [invite, setInvite] = useState<Invite | null>(null);
-  /** Bumped by every lookup: the acceptance box is a new one (unticked) for each answer the form shows. */
+  /** Bumped with every answer applied: the acceptance box is a new one (unticked) for each agreement shown. */
   const [round, setRound] = useState(0);
+  /** A lookup is running: nothing may be accepted or sent until its answer is shown. */
+  const [rechecking, setRechecking] = useState(false);
 
   const check = useCallback(async () => {
     const current = token.current;
     if (current === null) return;
-    setRound((n) => n + 1);
+    setRechecking(true);
     setInvite((shown) => (shown?.kind === "ready" ? shown : { kind: "checking" })); // a shown form keeps its answers
     const next = await lookUpInvite(current, texts);
-    if (token.current === current) setInvite(next);
+    if (token.current === current) {
+      setRound((n) => n + 1);
+      setInvite(next);
+    }
+    setRechecking(false);
   }, [texts]);
 
   useEffect(() => {
@@ -94,6 +100,7 @@ export function useAgencyInvite(texts?: Readonly<Record<string, string>>) {
   return {
     invite,
     round,
+    rechecking,
     check,
     /** The applicant's explicit choice: the token is forgotten and the form sends a plain application. */
     applyWithout: useCallback(() => {
@@ -104,7 +111,7 @@ export function useAgencyInvite(texts?: Readonly<Record<string, string>>) {
     unavailable: useCallback(() => setInvite({ kind: "unavailable" }), []),
     /** The four fields POST /signups takes together, once the applicant accepted the shown agreement. */
     fields: (accepted: boolean): AgencyFields | null =>
-      accepted && invite?.kind === "ready" && token.current
+      accepted && !rechecking && invite?.kind === "ready" && token.current
         ? {
             agency_invite: token.current,
             agreement_version: invite.version,

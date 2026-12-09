@@ -24,11 +24,18 @@ const optional = (form: FormData, name: string) => text(form, name).trim() || nu
  * plain application only after the applicant chooses that.
  */
 export function ApplyForm({ agreements }: { agreements?: Readonly<Record<string, string>> } = {}) {
-  const [sent, setSent] = useState(false);
+  /** False, or sent: with the inviting agency's name for an application through its link. */
+  const [sent, setSent] = useState<false | { agency: string | null }>(false);
+  const hintId = useId();
   const agency = useAgencyInvite(agreements);
   const { invite } = agency;
   const form = useSubmit(async (data) => {
     const viaAgency = invite?.kind === "ready";
+    if (viaAgency && agency.rechecking)
+      return {
+        tone: "info",
+        text: "The creator agreement is being checked again. Read it once it is shown.",
+      };
     const fields = agency.fields(data.get("accept_agreement") === "yes");
     if (viaAgency && !fields)
       return { tone: "error", text: "Accept the creator agreement to apply through this invitation." };
@@ -45,7 +52,7 @@ export function ApplyForm({ agreements }: { agreements?: Readonly<Record<string,
       { credentials: "omit" },
     );
     if (result.ok) {
-      setSent(true);
+      setSent({ agency: fields && invite?.kind === "ready" ? invite.agency : null });
       return null;
     }
     if (viaAgency && result.error.kind === "http" && result.error.status === 503) {
@@ -72,6 +79,13 @@ export function ApplyForm({ agreements }: { agreements?: Readonly<Record<string,
         Thank you. Check your email for a link to confirm your application; the link works for one hour. An
         application is reviewed only after its email is confirmed. If no email arrives, this address may
         already have an application.
+        {sent.agency && (
+          <>
+            {" "}
+            The email names {sent.agency} when the application is linked to the agency. If it does not name{" "}
+            {sent.agency}, the application is not linked to the agency.
+          </>
+        )}
       </Alert>
     );
   if (invite && invite.kind !== "ready")
@@ -91,7 +105,14 @@ export function ApplyForm({ agreements }: { agreements?: Readonly<Record<string,
         minLength={5}
         maxLength={255}
         pattern={EMAIL}
+        aria-describedby={invite ? hintId : undefined}
       />
+      {invite && (
+        // 0078 records the link only for the invited address; the API answers the same either way (no enumeration)
+        <p id={hintId} className="text-sm">
+          Use the email address the agency invited. The invitation works only with that address.
+        </p>
+      )}
       <Field
         label="Mobile number"
         name="mobile_number"
@@ -104,7 +125,14 @@ export function ApplyForm({ agreements }: { agreements?: Readonly<Record<string,
       />
       <Field label="YouTube channel (optional)" name="youtube_channel" maxLength={500} />
       <Field label="Instagram handle (optional)" name="instagram_handle" maxLength={100} />
-      {invite && <Agreement key={agency.round} version={invite.version} text={invite.text} />}
+      {invite && (
+        <Agreement
+          key={agency.round}
+          version={invite.version}
+          text={invite.text}
+          checking={agency.rechecking}
+        />
+      )}
       <SubmitButton pending={form.pending}>Send my application</SubmitButton>
       <div aria-live="polite">{form.message}</div>
       {invite && (
@@ -117,7 +145,7 @@ export function ApplyForm({ agreements }: { agreements?: Readonly<Record<string,
 }
 
 /** The agreement exactly as hashed (lib/agency-agreements.ts), and its acceptance. */
-function Agreement({ version, text: body }: { version: string; text: string }) {
+function Agreement({ version, text: body, checking }: { version: string; text: string; checking: boolean }) {
   const id = useId();
   return (
     <div className="space-y-2">
@@ -132,9 +160,17 @@ function Agreement({ version, text: body }: { version: string; text: string }) {
         {body}
       </div>
       <label className="flex items-start gap-2 text-sm">
-        <input type="checkbox" name="accept_agreement" value="yes" required className="mt-1" />
+        <input
+          type="checkbox"
+          name="accept_agreement"
+          value="yes"
+          required
+          disabled={checking}
+          className="mt-1"
+        />
         <span>I have read and accept the creator agreement (version {version}).</span>
       </label>
+      {checking && <p className="text-sm">Checking the creator agreement again…</p>}
     </div>
   );
 }
