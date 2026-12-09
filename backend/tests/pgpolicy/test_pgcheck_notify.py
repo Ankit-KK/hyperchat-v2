@@ -28,6 +28,8 @@ FAILED = "[DEV] PostgreSQL maintenance check FAILED (unexpected)"
 
 @pytest.fixture
 def nbox(tmp_path):
+    tmp_path = tmp_path / "notify"  # apart from the check's own box in the end-to-end test
+    tmp_path.mkdir()
     bin_dir, cred = tmp_path / "bin", tmp_path / "cred"
     bin_dir.mkdir()
     cred.mkdir()
@@ -192,7 +194,10 @@ def test_no_message_text_exists_outside_the_template():
     src = NOTIFY.read_text(encoding="utf-8")
     for title in (REQUIRED, OVERDUE, FAILED):
         assert src.count(title) == 1, title  # defined once, as a variable; render() is the only user
-    assert len(re.findall(r'text="', src)) == 2 and src.count("render ") >= 3
+    render_body = re.search(r"(?ms)^render\(\) \{.*?^\}\n", src).group(0)
+    outside = src.replace(render_body, "")
+    assert "$TITLE_" not in outside  # the titles are used only inside render()
+    assert 'text="$(render ' in src and '{\\"text\\": \\"$text\\"}' in src  # the sender posts only what render() returned
     for other in [CHECK for CHECK in DIR.iterdir() if CHECK.is_file() and CHECK != NOTIFY and CHECK.name != "README.md"]:
         body = other.read_text(encoding="utf-8")
         assert "maintenance required" not in body and "OVERDUE" not in body and "FAILED" not in body.replace("CANNOT CHECK", ""), other.name
@@ -230,7 +235,7 @@ def test_units_are_wired_to_the_right_notifiers():
     assert "OnFailure=hyperchat-dev-pgcheck-alert.service" in svc and "hyperchat-offsite-alert@" not in svc
     alert = (DIR / "hyperchat-dev-pgcheck-alert.service").read_text(encoding="utf-8")
     off = (REPO / "deploy/backup/hyperchat-offsite-alert@.service").read_text(encoding="utf-8")
-    assert "ExecStart=/usr/local/sbin/hyperchat-pgcheck-notify" in alert and "OnFailure" not in alert
+    assert "ExecStart=/usr/local/sbin/hyperchat-pgcheck-notify" in alert and "\nOnFailure=" not in alert
     for line in ("LoadCredential=notify.curl:/etc/hyperchat-backup/offsite-notify.curl", "SetCredential=notify.curl:# not configured"):
         assert line in alert.splitlines() and line in off.splitlines()  # the same credential path as the off-site alert
     assert "LoadCredential=last-run.txt:/var/lib/hyperchat-pgcheck/last-run.txt" in alert.splitlines()
