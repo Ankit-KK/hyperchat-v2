@@ -1204,6 +1204,10 @@
    "from": "0001",
    "roles": []
   },
+  "public.streamer_slug_immutable()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.streamer_voice_tiers_check()": {
    "from": "0001",
    "roles": []
@@ -5077,5 +5081,5 @@
    }
   }
  },
- "through": "0085"
+ "through": "0086"
 }
