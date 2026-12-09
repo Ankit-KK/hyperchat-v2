@@ -1999,7 +1999,7 @@ HEAD_DELTAS = {
         pins={"payment_payout_block_rows": "7854f12f2ab207cfc243783977bd247e", "payment_payout_gate": "3b58c0ae822bd5ee1c1c4e8645c46e82",  # md5(prosrc), read on PG17
               "payment_payout_clearance_issue": "6d3115561ce49e5ec303d7c84b48e893", "payment_payout_clearance_check": "993b4790227897b5ea68cc9ff709c2a7",
               "payment_reversal_monitor_failed": "e529c363916b870356a36b5ff3b7fb1d", "payout_blocks_in_force": "61d732279cea40da692158df23e1bc2f",
-              "payment_accounting_settle_failed": "f890f38f126c895a3ad371367797cdcd", "payment_reversal_monitor": "3537378eae081b7cb8d7980de6fe9f55"},
+              "payment_accounting_settle_failed": "f890f38f126c895a3ad371367797cdcd", "payment_reversal_monitor": "5eae5a7cb899b94eaada461503710db3"},
         triggers={("payment_payout_clearances", "payment_payout_clearances_guard"):
                   ("payment_accounting_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
                   ("payment_payout_clearances", "payment_payout_clearances_guard_truncate"):

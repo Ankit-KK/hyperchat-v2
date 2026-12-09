@@ -263,8 +263,10 @@ class PaymentRepository:
 
     async def sweep_accounting(self, limit: int = 100) -> dict:
         """OD-7 (W4 B): evaluate again every paid V2 donation whose current evidence has no evaluation (the
-        evaluation_pending payout block), one transaction each, lock order L-1. Nothing while accounting is off."""
-        summary = {"pending": 0, "settled": 0, "failed": 0, "inactive": 0}
+        evaluation_pending payout block), one transaction each, lock order L-1. Nothing while accounting is off.
+        A donation whose evaluation answers None (imported or ambiguous provenance, PAY15-D8) is counted as skipped,
+        not settled: it stays evaluation_pending."""
+        summary = {"pending": 0, "settled": 0, "failed": 0, "inactive": 0, "skipped": 0}
         if not self.accounting:
             return summary
         async with self._conn() as conn, conn.cursor() as cur:
@@ -276,7 +278,8 @@ class PaymentRepository:
             async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
                 await self._lock_accounting_state(cur)  # L-1: the first lock
                 outcome = await self._settle_safely(cur, donation_id)
-            summary["failed" if outcome == "failed" else "inactive" if outcome == "inactive" else "settled"] += 1
+            summary["failed" if outcome == "failed" else "inactive" if outcome == "inactive"
+                    else "skipped" if outcome is None else "settled"] += 1
         return summary
 
     @staticmethod
