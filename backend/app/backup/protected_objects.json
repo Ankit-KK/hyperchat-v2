@@ -886,6 +886,10 @@
    "from": "0001",
    "roles": []
   },
+  "public.payment_accounting_resolve_both(uuid,bigint,bigint)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.payment_accounting_revert(uuid,bigint)": {
    "from": "0001",
    "roles": []
@@ -895,6 +899,10 @@
    "roles": []
   },
   "public.payment_accounting_set_state(text,text,text,text,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.payment_accounting_set_state(text,text,text,text,text,text)": {
    "from": "0001",
    "roles": []
   },
@@ -1229,6 +1237,10 @@
     "hyperchat_stepup",
     "hyperchat_worker"
    ]
+  },
+  "public.stripe_charge_parse(bytea)": {
+   "from": "0001",
+   "roles": []
   },
   "public.stripe_integrity_parse(bytea)": {
    "from": "0001",
@@ -4604,6 +4616,30 @@
     ]
    }
   },
+  "stripe_charge_snapshots": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "stripe_webhook_secrets": {
    "DELETE": {
     "from": "0001",
@@ -5041,5 +5077,5 @@
    }
   }
  },
- "through": "0084"
+ "through": "0085"
 }

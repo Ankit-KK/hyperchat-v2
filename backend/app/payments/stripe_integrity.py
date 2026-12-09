@@ -143,3 +143,26 @@ def parse(payload) -> Evidence | None:
         reason_code=_str(obj.get("reason"), _REASON),
         respond_by=_epoch(details.get("due_by")) if isinstance(details, dict) else None,
         provider_event_at=_epoch(payload.get("created")), complete=complete)
+
+
+CHARGE_SNAPSHOT_EVENT = "charge.refunded"  # W4 C (0085): the charge's cumulative refund snapshot
+
+
+def parse_charge(payload) -> dict | None:
+    """W4 C (migration 0085): the cumulative refund snapshot of a signed `charge.refunded` event, or None (the SQL
+    twin is public.stripe_charge_parse). Reconciliation only, never a money input: it lets the monitor see a refund
+    whose own refund events never arrived."""
+    if not isinstance(payload, dict) or payload.get("type") != CHARGE_SNAPSHOT_EVENT:
+        return None
+    data = payload.get("data")
+    obj = data.get("object") if isinstance(data, dict) else None
+    if not isinstance(obj, dict) or obj.get("object") != "charge":
+        return None
+    charge, payment = _str(obj.get("id"), CHARGE), _str(obj.get("payment_intent"), PAYMENT_INTENT)
+    captured, refunded = _int(obj.get("amount_captured")), _int(obj.get("amount_refunded"))
+    currency = _str(obj.get("currency"), _CURRENCY)
+    if charge is None or payment is None or currency is None or captured is None or refunded is None \
+            or not 0 <= refunded <= captured:
+        return None
+    return {"charge_id": charge, "payment_id": payment, "amount_captured": captured, "amount_refunded": refunded,
+            "currency": currency.upper(), "provider_event_at": _epoch(payload.get("created"))}
