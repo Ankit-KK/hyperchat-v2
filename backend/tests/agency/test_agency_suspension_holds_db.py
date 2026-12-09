@@ -455,8 +455,11 @@ def _approvable(app, local: str, amount: int = 7000) -> tuple:
         conn.execute("UPDATE public.agency_invoices SET document_state = 'clean' WHERE id = %s", (invoice,))
     assert a.post(f"{ADMIN_INV}/{invoice}/decision", json={"action": "review"}, headers=h).status_code == 200
     with fixture_db() as conn:
-        conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by) "
-                     "VALUES (%s, '{\"fixture\": true}', %s)", (agency_id, make_user(local + "-ver" + DOMAIN, role="admin")))
+        conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by, country_code, "
+                     "legal_name, registered_address, payout_method, account_last4, bank_code) SELECT g.id, "
+                     "'{\"fixture\": true}', %s, g.country_code, 'Northwind Talent LLP', '1 MG Road', 'bank_transfer', "
+                     "'1234', 'HDFC0001234' FROM public.agencies g WHERE g.id = %s",
+                     (make_user(local + "-ver" + DOMAIN, role="admin"), agency_id))  # complete since 9002
     return b, headers, agency_id, aff, invoice, a, h
 
 

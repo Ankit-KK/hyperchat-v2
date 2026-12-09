@@ -190,6 +190,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agency Verification
+         * @description The agency's verification events, newest first (masked payment details only), and whether one is current.
+         */
+        get: operations["get_agency_verification_api_v1_admin_agencies__agency_id__verification_get"];
+        put?: never;
+        /**
+         * Record Agency Verification
+         * @description verify | revoke (step-up agency.verification.record on agency:{id} with {action}). The newest event decides:
+         *     a revocation immediately blocks invoice approval and payment.
+         */
+        post: operations["record_agency_verification_api_v1_admin_agencies__agency_id__verification_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agency-affiliations": {
         parameters: {
             query?: never;
@@ -199,7 +224,8 @@ export interface paths {
         };
         /**
          * List Affiliations
-         * @description Affiliation records, newest first; state: needs_admin_review (default), pending_identity, refused or all.
+         * @description Affiliation records, newest first; state: needs_admin_review (default), pending_identity, active, refused,
+         *     terminated or all.
          */
         get: operations["list_affiliations_api_v1_admin_agency_affiliations_get"];
         put?: never;
@@ -242,6 +268,28 @@ export interface paths {
         get: operations["get_affiliation_api_v1_admin_agency_affiliations__affiliation_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-affiliations/{affiliation_id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate Affiliation
+         * @description G7: make a partnership effective (step-up agency.affiliation.activate on agency-affiliation:{id} with
+         *     {action: activate}). The database checks the agency, the creator's approval and KYC, and the identity check against
+         *     existing creators (0082; 'unavailable' while it is disabled). No commission before activated_at is ever eligible.
+         */
+        post: operations["activate_affiliation_api_v1_admin_agency_affiliations__affiliation_id__activate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4807,6 +4855,27 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /**
+         * VerificationIn
+         * @description Masked payment details only: never a full account number (an unknown field is refused).
+         */
+        VerificationIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "verify" | "revoke";
+            /** Evidence */
+            evidence: {
+                [key: string]: unknown;
+            };
+            /** Fields */
+            fields?: {
+                [key: string]: string;
+            };
+            /** Reason */
+            reason?: string | null;
+        };
         /** VerifyIn */
         VerifyIn: {
             /** Challenge Id */
@@ -5179,6 +5248,76 @@ export interface operations {
             };
         };
     };
+    get_agency_verification_api_v1_admin_agencies__agency_id__verification_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_agency_verification_api_v1_admin_agencies__agency_id__verification_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerificationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_affiliations_api_v1_admin_agency_affiliations_get: {
         parameters: {
             query?: {
@@ -5237,6 +5376,39 @@ export interface operations {
         };
     };
     get_affiliation_api_v1_admin_agency_affiliations__affiliation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                affiliation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activate_affiliation_api_v1_admin_agency_affiliations__affiliation_id__activate_post: {
         parameters: {
             query?: never;
             header?: never;

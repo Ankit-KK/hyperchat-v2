@@ -28,6 +28,8 @@ REMOVES = {
     # 0074: a restore makes an invalidated invoice approved again and a raised threshold lower again
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "Agency invoice invalidations and threshold raises",
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "Agency invoice invalidations and threshold raises",
+    # 9002: a restore makes a revoked agency verification current again
+    ("POST", "/api/v1/admin/agencies/{agency_id}/verification"): "Agency verification revocations",
 }
 GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/creators"): "creates a creator",
@@ -49,6 +51,8 @@ GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/commission-rates"): "sets a future rate (never edits one; no money moves)",
     ("POST", "/api/v1/admin/agencies/{agency_id}/owner-invite"): "grants (an invite)",
     ("POST", "/api/v1/admin/kyc/identity-matches/{case_id}/resolve"): "records the owner's decision only (0082: no account changes)",
+    ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/activate"): "grants (an activation; a refused activation writes nothing "
+                                                                             "to re-apply)",
     ("POST", "/api/v1/admin/users/{user_id}/kyc/refresh"):"reconciles with Didit; the KYC witness covers its result",
 }
 

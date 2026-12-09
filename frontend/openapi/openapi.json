@@ -4762,6 +4762,53 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VerificationIn": {
+        "additionalProperties": false,
+        "description": "Masked payment details only: never a full account number (an unknown field is refused).",
+        "properties": {
+          "action": {
+            "enum": [
+              "verify",
+              "revoke"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "maxProperties": 20,
+            "minProperties": 1,
+            "title": "Evidence",
+            "type": "object"
+          },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 10,
+            "title": "Fields",
+            "type": "object"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "action",
+          "evidence"
+        ],
+        "title": "VerificationIn",
+        "type": "object"
+      },
       "VerifyIn": {
         "additionalProperties": false,
         "properties": {
@@ -5363,9 +5410,107 @@
         ]
       }
     },
+    "/api/v1/admin/agencies/{agency_id}/verification": {
+      "get": {
+        "description": "The agency's verification events, newest first (masked payment details only), and whether one is current.",
+        "operationId": "get_agency_verification_api_v1_admin_agencies__agency_id__verification_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Agency Verification Api V1 Admin Agencies  Agency Id  Verification Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agency Verification",
+        "tags": [
+          "agency"
+        ]
+      },
+      "post": {
+        "description": "verify | revoke (step-up agency.verification.record on agency:{id} with {action}). The newest event decides:\na revocation immediately blocks invoice approval and payment.",
+        "operationId": "record_agency_verification_api_v1_admin_agencies__agency_id__verification_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerificationIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Record Agency Verification Api V1 Admin Agencies  Agency Id  Verification Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Agency Verification",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
     "/api/v1/admin/agency-affiliations": {
       "get": {
-        "description": "Affiliation records, newest first; state: needs_admin_review (default), pending_identity, refused or all.",
+        "description": "Affiliation records, newest first; state: needs_admin_review (default), pending_identity, active, refused,\nterminated or all.",
         "operationId": "list_affiliations_api_v1_admin_agency_affiliations_get",
         "parameters": [
           {
@@ -5495,6 +5640,51 @@
           }
         },
         "summary": "Get Affiliation",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-affiliations/{affiliation_id}/activate": {
+      "post": {
+        "description": "G7: make a partnership effective (step-up agency.affiliation.activate on agency-affiliation:{id} with\n{action: activate}). The database checks the agency, the creator's approval and KYC, and the identity check against\nexisting creators (0082; 'unavailable' while it is disabled). No commission before activated_at is ever eligible.",
+        "operationId": "activate_affiliation_api_v1_admin_agency_affiliations__affiliation_id__activate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "affiliation_id",
+            "required": true,
+            "schema": {
+              "title": "Affiliation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Activate Affiliation Api V1 Admin Agency Affiliations  Affiliation Id  Activate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate Affiliation",
         "tags": [
           "agency"
         ]

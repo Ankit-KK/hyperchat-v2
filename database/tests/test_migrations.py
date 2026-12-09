@@ -879,7 +879,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "kyc_identity_match_cases_list()",
                 # 9001 (international agencies): app and readonly SELECT on the currencies, readonly on the countries,
                 # the availability reader for app; the migration's self-check pins them exactly
-                "agency_currency_precision", "agency_payout_countries", "agency_payout_availability(uuid)")
+                "agency_currency_precision", "agency_payout_countries", "agency_payout_availability(uuid)",
+                # 9002 (G7): the verification and activation definers for app; the self-check pins them exactly
+                "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)", "agency_affiliation_activate(uuid,uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6830,4 +6832,49 @@ def test_agency_countries_round_trip_and_the_downgrade_refuses_while_a_country_e
                          "agency_payout_countries_append_only")
             conn.execute("DELETE FROM public.agency_payout_countries WHERE reason = 'migration test'")
             conn.execute("ALTER TABLE public.agency_payout_countries ENABLE TRIGGER agency_payout_countries_append_only")
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program G7: agency verification and affiliation activation (migration 9002) ──
+AGENCY_VERIFICATION = "9002"
+
+
+def _verification_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_name = "
+                             "'agency_payee_verifications' AND column_name IN ('action', 'account_last4')").fetchone()[0],
+                conn.execute("SELECT to_regprocedure('public.agency_affiliation_activate(uuid,uuid)') IS NOT NULL"
+                             ).fetchone()[0],
+                conn.execute("SELECT pg_get_functiondef('public.agency_invoice_decide(uuid,uuid,text,text)'::regprocedure)"
+                             " LIKE '%agency_verified(%'").fetchone()[0])
+
+
+def test_agency_verification_round_trip_and_the_downgrade_refuses_while_an_event_exists(monkeypatch):
+    """Head-agnostic: down to its base and back; the base's decide is restored. A verification event blocks it."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_VERIFICATION).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _verification_state() == (0, False, False)
+        command.upgrade(cfg, AGENCY_VERIFICATION)
+        assert _verification_state() == (2, True, True)
+        with _owner() as conn:
+            agency = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Mig V', 'IN') "
+                                  "RETURNING id").fetchone()[0]
+            user = conn.execute("INSERT INTO public.users (email) VALUES ('migtest90-u@x.invalid') RETURNING id"
+                                ).fetchone()[0]
+            conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by, action, "
+                         "reason) VALUES (%s, '{\"t\": 1}', %s, 'revoked', 'migration test')", (agency, user))
+        with pytest.raises(Exception, match="downgrade of 9002 stopped"):
+            command.downgrade(cfg, base)
+        assert _verification_state() == (2, True, True)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.agency_payee_verifications DISABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.agency_payee_verifications WHERE reason = 'migration test'")
+            conn.execute("ALTER TABLE public.agency_payee_verifications ENABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.agencies WHERE name = 'Mig V'")
+            conn.execute("DELETE FROM public.users WHERE email = 'migtest90-u@x.invalid'")
         command.upgrade(cfg, "head")

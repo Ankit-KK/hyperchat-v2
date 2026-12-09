@@ -154,17 +154,13 @@ Existing-creator protection, email/account half (`agency_creator_match`, owner o
 | `ambiguous` | only a folded form of the address (case, Unicode compatibility forms, dots and `+tags` of the local part), the mobile number (last 10 digits), YouTube channel or Instagram handle matches an account or application | `needs_admin_review` |
 | `none` | no match | `pending_identity` |
 
-The KYC identity half (CR-07..CR-11 "plus verified KYC identity") needs G7 evidence and is not built: no affiliation
-state beyond `pending_identity` exists, so no affiliation can take effect. Its cross-creator identity check is
-0082's `agency_identity_verdict(signup)` (docs/kyc.md, "PAN identity matching"): owner-only, disabled today, so it
-answers `unavailable`; activation may proceed only on `none`, and no agency ever sees the verdict or a case.
-
-**Requirement on F2 (#285, not changed here).** In one transaction, as the schema owner: first
-`SELECT public.kyc_identity_match_cases_open(<creator owner's user id>)` (it takes the 0082 advisory lock, held to
-commit, and opens any case still missing, for example for a creator page created after the fingerprint), then read
-`agency_identity_verdict(signup)`, then activate only on `none`. The lock must be held from the verdict to the
-activation, so no fingerprint is recorded in between. On any other answer F2 refuses, writes nothing else, and
-**commits** (never rolls back) so the opened cases stay for the owner's review.
+The KYC identity half (CR-07..CR-11 "plus verified KYC identity") is built fail-closed (migration 9002, "Agency
+verification and affiliation activation" below): an affiliation becomes `active` only through
+`agency_affiliation_activate`, which follows 0082's requirement exactly. In one transaction, as the schema owner, it
+calls `kyc_identity_match_cases_open(<creator owner's user id>)` (the 0082 advisory lock, held to commit), reads
+`agency_identity_verdict(signup)`, and activates only on `none`. On any other answer it refuses, writes nothing else and
+**commits**, so the opened cases stay for the owner's review. 0082 ships disabled (`unavailable`), so nothing activates
+today, and no agency ever sees the verdict or a case.
 
 Admin: `GET /api/v1/admin/agency-affiliations?state=needs_admin_review|pending_identity|refused|all`, `GET .../{id}`
 (with events), `POST .../{id}/resolve` `{decision: clear|refuse, note}`. Clearing needs step-up
@@ -322,7 +318,7 @@ Placeholders for open decisions (each refuses, never guesses):
 | Funds-control rule (02 §8; reconciler, OD-L2 holdback) | nothing writes `agency_commission_eligibility`: every balance is 0 |
 | D2: PDF validation and malware scan (owner APPROVED 2026-12-05; migration 0077, not installed) | only the scanner (`docs/agency-invoice-scan.md`, off by default, nothing installed on a server) marks a document `clean` (or `rejected`, final), after it re-hashes the quarantined bytes (the upload URL stays valid up to 5 minutes) and the database checks its evidence; until it runs, no invoice reaches `under_review` and no document is served |
 | Rejected-invoice corrections (PDP open item) | an invoice number and a document SHA-256 stay used after rejection or invalidation (UNIQUE per agency): a corrected invoice needs a new number and document |
-| G7: agency identity and payment-detail verification | nothing writes `agency_payee_verifications`: approval is refused (`agency_unverified`) |
+| G7: agency identity and payment-detail verification | built (9002); no country is enabled (9001), so nothing can be verified and approval is refused (`agency_unverified`) |
 | D6 / OD-P5: termination and submitted invoices | `agency_close` (0070) is unchanged; a suspended or closed agency cannot submit; review of submitted invoices continues; a suspended agency's invoice is not approved |
 | D7 / OD-L3: a reversal after a reservation | a negative balance refuses submission and is listed for review; nothing is invalidated automatically |
 | OD-P7: partial payments (and payment itself) | not built: no `paid` state |
@@ -348,3 +344,51 @@ verification; money is never INR-assumed.
 
 Evidence needed before a country row is written (G2 / tax): the per-country corridor and bank route, KYB rules,
 withholding / tax treatment, the invoicing currency and who bears FX, and tax counsel's sign-off.
+
+
+## Agency verification and affiliation activation (G7, migration 9002, fail-closed)
+
+**Verification** (PDP v2.0 §3.3 step 6). `agency_payee_verifications` is an append-only event log, `verified` or
+`revoked`; the newest event decides, and only for the agency's current country (`agency_verified`). Payment details
+are stored **masked only**: payout method (`bank_transfer` | `wire`), the last four characters of the account, the bank
+code (IFSC / SWIFT) and a bank-portal beneficiary reference. Any other field (a full account number included) refuses
+the call.
+
+`POST /api/v1/admin/agencies/{id}/verification` `{action: verify|revoke, fields, evidence, reason}` (201; step-up
+`agency.verification.record` on `agency:{id}` with `{action}`). `verify` needs an agency that is active or
+`restricted` (0080: closed not for cause, so it may still invoice what it earned, OD-P5; suspended and closed for cause
+are refused) whose country is enabled (9001), every field the country row requires (`required_fields`: `{field: true}` or `{field: [allowed]}`) and
+non-empty evidence. `revoke` needs a current verification and a reason; approval (and payment) stop at once.
+`GET .../verification` returns `{verified, events, payouts}`. Refusals: `country_not_enabled`, `agency_inactive`,
+`missing_required_field`, `country_misconfigured`, `not_verified`, `reason_required`, `bad_request` (422 / 409 / 404).
+A revocation is re-applied after a whole-database restore (docs/backup-recovery.md). Invoice approval asks
+`agency_verified`; the payout availability reason gains `unverified` (between `country_not_enabled` and `ok`). A
+revocation takes the agencies row and then 0074's per-agency lock, the one invoice approval holds while it reads
+`agency_verified`, so an approval never slips past a revocation.
+
+**Activation** (CR-07..CR-11). `POST /api/v1/admin/agency-affiliations/{id}/activate` (step-up
+`agency.affiliation.activate` on `agency-affiliation:{id}` with `{action: activate}`) moves `pending_identity` to
+`active` when: the agency is active; the application is approved and its creator active; the creator's current KYC is
+approved with no open payout hold; and 0082's cross-creator identity verdict is `none`. In the same transaction it
+first opens any missing identity case (`kyc_identity_match_cases_open`, whose lock is held to commit), then reads
+`agency_identity_verdict(signup)`. Any other verdict is refused with 409 (`identity_check_unavailable`,
+`identity_ambiguous`, `identity_match`) and **committed** (a committed refusal also spends the step-up approval), so the opened cases stay for the owner's review, while
+nothing else is written: a match is held for manual review and changes no account, application or partnership (owner
+2026-12-08). Such a partnership stays `pending_identity`; `POST .../resolve` takes only `needs_admin_review`, so the
+explicit way to end it is `POST /api/v1/admin/agency-affiliations/{id}/terminate` (no other route exists for it). 0082 ships disabled (`unavailable`), so **nothing activates today**. There is no manual override, and no
+agency route shows a verdict or a case. Only `terminated` follows `active`; the activation record never changes.
+
+`activated_at` is `clock_timestamp()` taken after every lock, so an activation that waited is never dated before it was
+checked.
+
+**Lock order** (every writer here): the agencies row, then 0074's per-agency advisory lock (0080's order for
+payability writers), then the affiliation row, then 0082's identity lock. 0082's record and resolve take only the
+identity lock, and the invoice definers only the agency locks, so no two writers wait on each other in a cycle.
+
+`agency_affiliation_was_active(affiliation, at)` (0080's G7 seam) is redrawn: `activated_at <= at` and not terminated
+by then. Every 0080 hold lift checks it per item; with it, `active_at_checkout` lifts an `affiliation_not_active` hold
+on a donation checked out while the partnership was active but posted after its termination, and never one checked
+out before the activation. An active partnership takes new prospective rates (0081).
+
+No retroactive commission (PDP §3.2 item 7): accruals held before activation are never released by it; the
+eligibility writer counts only donations at or after `activated_at`.
