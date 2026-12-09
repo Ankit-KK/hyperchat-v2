@@ -952,6 +952,37 @@ def _rollback_function() -> tuple[bool, bool]:
         """).fetchone()
 
 
+def _activate_function() -> tuple[bool, list]:
+    """(stepup_enforcement_activate exists, runtime roles and PUBLIC that hold EXECUTE on it)."""
+    with _owner() as conn:
+        exists = conn.execute("SELECT to_regprocedure('public.stepup_enforcement_activate(text, text)') IS NOT NULL"
+                              ).fetchone()[0]
+        if not exists:
+            return False, []
+        granted = conn.execute("""
+            SELECT r FROM unnest(ARRAY['PUBLIC', 'hyperchat_app', 'hyperchat_worker', 'hyperchat_auth',
+                                       'hyperchat_lifecycle', 'hyperchat_stepup', 'hyperchat_readonly']) AS r
+            WHERE has_function_privilege(CASE WHEN r = 'PUBLIC' THEN 'public' ELSE r END,
+                                         'public.stepup_enforcement_activate(text, text)', 'EXECUTE')
+        """).fetchall()
+        return True, [row[0] for row in granted]
+
+
+def test_pending_p4_enforcement_activation_round_trip(monkeypatch):
+    """P4: the audited activation function is owner-only and reversible; downgrading it restores exactly 0084."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    assert _activate_function() == (True, [])  # no runtime role and not PUBLIC may execute it
+    command.downgrade(cfg, "0084")
+    try:
+        assert _activate_function() == (False, [])
+        assert _stepup_privileges()[1] == "draft"
+    finally:
+        command.upgrade(cfg, "head")
+    assert _activate_function() == (True, [])
+
+
 def test_0028_stepup_enforcement_rollback_round_trip(monkeypatch):
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
