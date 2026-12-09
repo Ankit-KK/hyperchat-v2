@@ -199,3 +199,23 @@ def test_needrestart_line_excludes_postgresql_units_and_nothing_else(tmp_path):
     got = dict(line.split("=") for line in r.stdout.split())
     assert got == {"postgresql@17-hyperchat_dev.service": "1", "postgresql.service": "1", "hyperchat-api.service": "0",
                    "nginx.service": "0", "postgres-exporter.service": "0"}
+
+
+FILLER = 3_000_000  # bytes of unrelated output after the answer: more than any pipe buffer
+
+
+@pytest.mark.parametrize("shell", [["bash"], ["bash", "-o", "pipefail"]])
+def test_a_producer_writing_megabytes_cannot_break_the_check_even_under_pipefail(box, shell):
+    """03-pin of the install kit exited 141 on the real host: an early-exit consumer (awk exit, grep -q) behind a pipe under
+    pipefail kills a producer that writes more than a pipe buffer. The check reads apt-cache and needrestart through
+    pipes and here-strings; with 3 MB of filler after the answer it must give the same result, also under pipefail."""
+    configure(box, **MINOR, nr="NEEDRESTART-SVC: hyperchat-api.service\n")
+    for tool, answer in (("apt-cache", "pinned"), ("needrestart", "nr")):
+        (box / "bin" / tool).write_text(f'#!/bin/bash\n{"case \"$*\" in *preferences=/dev/null*) cat \"$FAKE_UNPINNED\";; *) cat \"$FAKE_PINNED\";; esac" if tool == "apt-cache" else "cat \"$FAKE_NR\""}\n'
+                                        f'head -c {FILLER} /dev/zero | tr "\0" "x"; echo\n')
+    env = {"PATH": f"{box / 'bin'}:/usr/bin:/bin", "STATE_DIRECTORY": str(box / "state"), "HYPERCHAT_PGCHECK_NOW": str(T0),
+           "FAKE_INSTALLED": str(box / "installed"), "FAKE_PINNED": str(box / "pinned"), "FAKE_UNPINNED": str(box / "unpinned"),
+           "FAKE_NR": str(box / "nr"), "FAKE_LOG": str(box / "log")}
+    r = subprocess.run([*shell, str(CHECK)], env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 3, r.stdout + r.stderr  # first detection of the pending minor and of the pending restart
+    assert "update pending: postgresql-17" in r.stdout and "restart pending (outdated libraries): hyperchat-api.service" in r.stdout
