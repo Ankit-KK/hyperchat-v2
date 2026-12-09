@@ -879,7 +879,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "kyc_identity_match_cases_list()",
                 # 0083 (W7): readonly SELECT on the FX records, the ledger role's EXECUTE on the two Stripe posters;
                 # the migration's self-check pins them exactly
-                "ledger_fx_provisional", "ledger_post_stripe_donation(uuid)", "ledger_post_stripe_pending(integer)")
+                "ledger_fx_provisional", "ledger_post_stripe_donation(uuid)", "ledger_post_stripe_pending(integer)",
+                # 9008 (admin ledger reads, placeholder number): app's EXECUTE on its three read-only definers; the
+                # migration's self-check pins them exactly
+                "ledger_admin_summary(uuid,uuid)", "ledger_admin_fx(uuid,uuid,integer)",
+                "ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -6842,4 +6846,29 @@ def test_stripe_ledger_round_trip_and_the_downgrade_refuses_while_a_stripe_entry
     finally:
         if _stripe_ledger_state()[0]:
             drop_entry()
+        command.upgrade(cfg, "head")
+
+
+# ── Admin ledger reads (migration 9008, placeholder number): three read-only definers ──
+LEDGER_READS = "9008"
+
+
+def _ledger_reads_count() -> int:
+    with _owner() as conn:
+        return conn.execute("SELECT count(*) FROM pg_proc WHERE proname IN ('ledger_admin_summary', "
+                            "'ledger_admin_entries', 'ledger_admin_fx')").fetchone()[0]
+
+
+def test_ledger_admin_reads_round_trip(monkeypatch):
+    """Head-agnostic: steps to the revision before 9008 and back to 9008 explicitly; the three readers go and return."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    before = ScriptDirectory.from_config(cfg).get_revision(LEDGER_READS).down_revision
+    try:
+        command.downgrade(cfg, before)
+        assert _ledger_reads_count() == 0
+        command.upgrade(cfg, LEDGER_READS)
+        assert _ledger_reads_count() == 3
+    finally:
         command.upgrade(cfg, "head")
