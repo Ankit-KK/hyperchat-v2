@@ -14,8 +14,11 @@ Completion never comes from here: only a signed webhook verified inside PostgreS
 marks a Stripe donation paid.
 """
 
+import hashlib
+import os
 import re
 from dataclasses import dataclass
+from urllib.parse import urlencode
 
 import httpx
 
@@ -31,6 +34,14 @@ TWO_DECIMAL = frozenset({"INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "PHP"}
 # Id formats from Stripe's examples (UNCONFIRMED as rules): a prefix and a generous charset, as migration 0058 checks
 SESSION_ID = re.compile(r"^cs_[A-Za-z0-9_]{1,250}\Z")
 PAYMENT_INTENT = re.compile(r"^pi_[A-Za-z0-9_]{1,250}\Z")
+CHARGE_ID = re.compile(r"^(ch|py)_[A-Za-z0-9_]{1,250}\Z")
+REFUND_ID = re.compile(r"^(re|pyr)_[A-Za-z0-9_]{1,250}\Z")
+DISPUTE_ID = re.compile(r"^(du|dp)_[A-Za-z0-9_]{1,250}\Z")
+# W8 (migration 0088): the read-only list endpoints the monitor and the reconciler use. UNCONFIRMED (sandbox gate S-8,
+# a gate before enabling): that each accepts created[gte] / created[lte] with limit and has_more / starting_after
+# pagination. The contiguous coverage depends on the created filter being exact; the order of a page does not matter.
+LIST_PATHS = {"checkout_sessions": "/checkout/sessions", "refunds": "/refunds", "disputes": "/disputes"}
+MAX_LIST_PAGES = 20  # x 100 objects; a longer listing is incomplete, so the run fails (it never moves the watermark)
 _STATUS = re.compile(r"^[a-z_]{1,40}\Z")
 _KEY = re.compile(r"^(sk|rk)_(test|live)_[A-Za-z0-9]{8,250}\Z")
 
@@ -133,8 +144,38 @@ class StripeClient:
             raise StripeError("bad_response", status)
         return Session(sid, url, total, currency)
 
-    async def _call(self, method: str, path: str, form: dict | None = None, headers: dict | None = None) -> dict:
-        """One request, never retried; the JSON object answered, or StripeError (the reasons in the module doc)."""
+    async def list_created(self, kind: str, created_gte: int, created_lte: int, *,
+                           max_pages: int = MAX_LIST_PAGES) -> list[dict]:
+        """W8: every object of `kind` (LIST_PATHS) created in [created_gte, created_lte] (epoch seconds), page by
+        page. StripeError("incomplete") when the page cap is reached: a partial listing never counts as covered."""
+        path, out, after = LIST_PATHS[kind], [], None
+        for _ in range(max_pages):
+            query = {"created[gte]": str(int(created_gte)), "created[lte]": str(int(created_lte)), "limit": "100"}
+            if after is not None:
+                query["starting_after"] = after
+            data = await self._call("GET", f"{path}?{urlencode(query)}")
+            items = data.get("data")
+            if data.get("object") != "list" or not isinstance(items, list) or not isinstance(data.get("has_more"),
+                                                                                              bool):
+                raise StripeError("bad_response", 200)
+            out.extend(items)
+            if not data["has_more"]:
+                return out
+            last = items[-1].get("id") if items and isinstance(items[-1], dict) else None
+            if not isinstance(last, str) or not re.fullmatch(r"[A-Za-z0-9_]{1,255}", last):
+                raise StripeError("bad_response", 200)
+            after = last
+        raise StripeError("incomplete")
+
+    async def retrieve_raw(self, path: str) -> tuple[dict, str]:
+        """W8 recovery: GET one object; (its JSON object, the SHA-256 hex of the raw body). The body is never kept."""
+        data, raw = await self._call(path=path, method="GET", raw=True)
+        return data, hashlib.sha256(raw).hexdigest()
+
+    async def _call(self, method: str, path: str, form: dict | None = None, headers: dict | None = None, *,
+                    raw: bool = False):
+        """One request, never retried; the JSON object answered (with raw: and its raw body), or StripeError (the
+        reasons in the module doc)."""
         try:
             async with httpx.AsyncClient(base_url=self._base_url, transport=self._transport, timeout=self._timeout,
                                          follow_redirects=False) as client:
@@ -157,7 +198,7 @@ class StripeClient:
             raise StripeError("bad_response", status) from None
         if not isinstance(data, dict):
             raise StripeError("bad_response", status)
-        return data
+        return (data, response.content) if raw else data
 
     # ── W1 / migration 0076: the provider-level finality check (P-1 amended), with the read-only key (OD-S2) ──
     async def session_state(self, session_id: str) -> SessionState:
@@ -203,3 +244,28 @@ def _session_state(data: dict, session_id: str) -> SessionState:
             or not (pi is None or (isinstance(pi, str) and PAYMENT_INTENT.match(pi)))):
         raise StripeError("bad_response", 200)
     return SessionState(session_id, status, paid, pi)
+
+
+
+def expected_mode(app_env: str) -> str:
+    """The key mode config.py requires: live in production, test everywhere else."""
+    return "live" if app_env == "production" else "test"
+
+
+def restricted_key(key: str | None, mode: str) -> str | None:
+    """OD-S2 / S08-4: the key, only when it is a restricted rk_ key of the expected mode (a full sk_ key is refused
+    for read-only use; a test key in production would list an empty account and open the gate)."""
+    return key if isinstance(key, str) and key.startswith("rk_") and key_mode(key) == mode else None
+
+
+def credential(name: str) -> str | None:
+    """A systemd credential (LoadCredential=<name>:...), read from $CREDENTIALS_DIRECTORY; None when absent. The value
+    is never logged or put in an exception."""
+    directory = os.environ.get("CREDENTIALS_DIRECTORY")
+    if not directory or not re.fullmatch(r"[a-z0-9-]{1,64}", name):
+        return None
+    try:
+        with open(os.path.join(directory, name), encoding="utf-8") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None

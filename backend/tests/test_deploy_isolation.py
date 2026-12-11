@@ -29,6 +29,9 @@ UNITS = {"systemd/hyperchat-api.service": "hyperchat", "systemd/hyperchat-worker
          "systemd/hyperchat-prod-alert-delivery.service": "hyperchat-prod-alerts",
          "systemd/hyperchat-paymonitor.service": "hyperchat-paymonitor",
          "systemd/hyperchat-prod-paymonitor.service": "hyperchat-prod-paymonitor",
+         # 0088 (W8): the Stripe monitor, its own user and tree (not installed: a separate owner go)
+         "systemd/hyperchat-paymonitor-stripe.service": "hyperchat-stripemon",
+         "systemd/hyperchat-prod-paymonitor-stripe.service": "hyperchat-prod-stripemon",
          # 0065 (F-1): the exchange-rate writer, its own release tree too
          "systemd/hyperchat-rates.service": "hyperchat-rates",
          "systemd/hyperchat-prod-rates.service": "hyperchat-prod-rates",
@@ -40,6 +43,8 @@ PROCESS_UNITS = {f"systemd/{svc}-{name}.service": (f"{svc}-{suffix}", module, en
                  for svc in ("hyperchat", "hyperchat-prod")
                  for name, suffix, module, env in (("alert-delivery", "alerts", "alert_delivery", "alert-delivery.env"),
                                                    ("paymonitor", "paymonitor", "paymonitor", "paymonitor.env"),
+                                                   ("paymonitor-stripe", "stripemon", "paymonitor --provider stripe",
+                                                    "stripemon.env"),  # 0088 (W8)
                                                    ("rates", "rates", "public.exchange_rates", "rates.env"),
                                                    ("ledger-poster", "ledger", "ledger.poster", "ledger-poster.env"))}
 # migration 0077 (D2): the invoice scanner unit -> its OS user. Not in UNITS / PROCESS_UNITS: it keeps no
@@ -106,12 +111,15 @@ def test_each_os_user_maps_to_exactly_its_roles(env):
         "hyperchat_paymonitor"} and maps[f"{user}-rates"] == {"hyperchat_rates"}  # 0065
     assert maps[f"{user}-invscan"] == {"hyperchat_invoice_scan"}  # migration 0077 (D2)
     assert maps[f"{user}-ledger"] == {"hyperchat_ledger_poster"}  # 0087
-    for role, owner in (("hyperchat_alertdelivery", f"{user}-alerts"), ("hyperchat_paymonitor", f"{user}-paymonitor"),
-                        ("hyperchat_rates", f"{user}-rates"), ("hyperchat_invoice_scan", f"{user}-invscan"),
-                        ("hyperchat_ledger_poster", f"{user}-ledger")):
-        assert [u for u, roles in maps.items() if role in roles] == [owner]  # nobody else, not root
+    assert maps[f"{user}-stripemon"] == {"hyperchat_paymonitor"}  # 0088 (W8): the Stripe monitor, OD-S08-1
+    for role, owners in (("hyperchat_alertdelivery", [f"{user}-alerts"]),
+                         ("hyperchat_paymonitor", [f"{user}-paymonitor", f"{user}-stripemon"]),
+                         ("hyperchat_rates", [f"{user}-rates"]), ("hyperchat_invoice_scan", [f"{user}-invscan"]),
+                         ("hyperchat_ledger_poster", [f"{user}-ledger"])):
+        assert [u for u, roles in maps.items() if role in roles] == owners  # nobody else, not root
     assert set(maps) == {"root", user, verifier, f"{user}-alerts", f"{user}-paymonitor", f"{user}-rates",
-                         f"{user}-invscan", f"{user}-ledger"}  # no other (the scanner's sandbox user {user}-pdfcheck: no row)
+                         f"{user}-invscan", f"{user}-ledger",
+                         f"{user}-stripemon"}  # no other (the scanner's sandbox user {user}-pdfcheck: no row)
     assert "hyperchat_migrator" not in maps[user] and "hyperchat_readonly" not in maps[user]
     # 0053 (SEC-04, test 16): only root reaches the recovery role; the API and worker OS users never do
     assert [u for u, roles in maps.items() if "hyperchat_payrecovery" in roles] == ["root"]
@@ -232,6 +240,17 @@ def test_the_release_tool_and_the_audit_name_the_same_trees_as_the_units():
     assert 'TREES="hyperchat-alerts hyperchat-paymonitor hyperchat-rates hyperchat-invscan hyperchat-ledger"' in tool
     assert 'TREES="hyperchat-prod-alerts hyperchat-prod-paymonitor hyperchat-prod-rates hyperchat-prod-invscan hyperchat-prod-ledger"' in tool
     assert 'PU="$SVC-$SUFFIX"; PAPP="/opt/$PU"' in audit
+    # 0088 (W8): the Stripe monitor's tree is optional until it exists, then held to every rule
+    assert 'dev) OPTIONAL="hyperchat-stripemon" ;; prod) OPTIONAL="hyperchat-prod-stripemon"' in tool
+    assert '"stripemon paymonitor-stripe stripemon.env paymonitor paymonitor.env paymonitor --provider stripe"' in audit
+
+
+def test_the_stripe_monitor_env_example_holds_no_payment_provider_value():
+    """0088 (W8): its own env file, so it never holds the Razorpay monitor's keys; its Stripe key is a credential."""
+    text = read("stripemon.env.example")
+    names = re.findall(r"^#?\s*(HYPERCHAT_\w+)=", text, re.M)
+    assert names and not any(w in n for n in names for w in ("RAZORPAY", "STRIPE", "SECRET", "KEY", "TOKEN"))
+    assert "HYPERCHAT_DB_USER=hyperchat_paymonitor" in text
     assert "release-trees.sh" in read("tools/check-alert-delivery.sh")
 
 
@@ -584,7 +603,8 @@ def fake_processes(root: Path) -> None:
                                       ("hyperchat-paymonitor", "hyperchat-paymonitor", "paymonitor.env"),
                                       ("hyperchat-rates", "hyperchat-rates", "rates.env"),
                                       ("hyperchat-invscan", "hyperchat-invscan", "invscan.env"),  # 0077 (D2)
-                                      ("hyperchat-ledger", "hyperchat-ledger-poster", "ledger-poster.env")):
+                                      ("hyperchat-ledger", "hyperchat-ledger-poster", "ledger-poster.env"),
+                                      ("hyperchat-stripemon", "hyperchat-paymonitor-stripe", "stripemon.env")):
         release = root / f"opt/{user}/releases/abc123"
         (release / "backend/app").mkdir(parents=True)
         (release / "backend/RELEASE").write_text("abc123\n")
@@ -598,6 +618,12 @@ def fake_processes(root: Path) -> None:
                      root / f"etc/{user}/{env_name}", root / f"etc/systemd/system/{unit_name}.service"]:
             if not path.is_symlink():
                 path.chmod(0o750 if path.is_dir() else 0o640)
+    key = root / STRIPE_KEY  # 0088 (W8): the Stripe monitor's credential (LoadCredential in the unit itself)
+    key.write_text("TEST-ONLY-not-a-key\n")
+    key.chmod(0o600)
+
+
+STRIPE_KEY = "etc/hyperchat-stripemon/stripe-monitor.key"
 
 
 @needs_bash
@@ -609,6 +635,8 @@ def test_the_audit_skips_the_0054_processes_until_installed_then_passes_a_correc
     assert "OK    hyperchat-rates not installed (skipped)" in out.stdout
     assert "OK    hyperchat-invscan not installed (skipped)" in out.stdout
     assert "OK    hyperchat-ledger-poster not installed (skipped)" in out.stdout
+    assert "OK    hyperchat-paymonitor-stripe not installed (skipped)" in out.stdout
+    assert out.returncode == 0, out.stdout  # 0088: the stripemon pg_ident line passes without the user installed
     fake_processes(tmp_path)
     out = audit(tmp_path)
     assert out.returncode == 0, out.stdout + out.stderr
@@ -620,8 +648,12 @@ def test_the_audit_skips_the_0054_processes_until_installed_then_passes_a_correc
                  "OK    hyperchat-invscan runs as hyperchat-invscan from /opt/hyperchat-invscan", "OK    invscan.env is",
                  "OK    hyperchat-ledger-poster runs as hyperchat-ledger from /opt/hyperchat-ledger",
                  "OK    ledger-poster.env is",
-                 "OK    hyperchat-alert-delivery has no supplementary group", "OK    paymonitor.env is"):
+                 "OK    hyperchat-alert-delivery has no supplementary group", "OK    paymonitor.env is",
+                 "OK    hyperchat-paymonitor-stripe runs as hyperchat-stripemon from /opt/hyperchat-stripemon",
+                 "OK    stripemon.env is", "OK    credential file /etc/hyperchat-stripemon/stripe-monitor.key is",
+                 "OK    only hyperchat-paymonitor and hyperchat-stripemon map to hyperchat_paymonitor"):
         assert any(o.startswith(line) for o in out.stdout.splitlines()), (line, out.stdout)
+    assert "TEST-ONLY-not-a-key" not in out.stdout + out.stderr
 
 
 def _process_unit(root, name, old, new):
@@ -644,6 +676,24 @@ def _monitor_as_the_api_user(root):
 
 def _monitor_runs_a_console_script(root):
     _process_unit(root, "hyperchat-paymonitor", "venv/bin/python -m app.paymonitor", "venv/bin/paymonitor")
+
+
+def _stripe_monitor_as_the_paymonitor_user(root):  # 0088: it would read the Razorpay keys
+    _process_unit(root, "hyperchat-paymonitor-stripe", "User=hyperchat-stripemon", "User=hyperchat-paymonitor")
+
+
+def _stripe_monitor_with_the_razorpay_env(root):
+    _process_unit(root, "hyperchat-paymonitor-stripe", "/etc/hyperchat-stripemon/stripemon.env",
+                  "/etc/hyperchat-paymonitor/paymonitor.env")
+
+
+def _stripe_key_group_readable(root):
+    (root / STRIPE_KEY).chmod(0o640)
+
+
+def _stripemon_mapped_to_another_role(root):
+    ident = root / "etc/postgresql/15/restoretest/pg_ident.conf"
+    ident.write_text(ident.read_text() + "hyperchat   hyperchat-stripemon hyperchat_readonly\n")
 
 
 def _alerts_tree_missing(root):
@@ -688,6 +738,10 @@ def _alerts_env_missing(root):
     (_alerts_current_outside_releases, "current does not point into /opt/hyperchat-alerts/releases/"),
     (_monitor_env_world_readable, "/etc/hyperchat-paymonitor/paymonitor.env is"),
     (_alerts_env_missing, "/etc/hyperchat-alerts/alert-delivery.env missing"),
+    (_stripe_monitor_as_the_paymonitor_user, "hyperchat-paymonitor-stripe unit:"),
+    (_stripe_monitor_with_the_razorpay_env, "hyperchat-paymonitor-stripe unit:"),
+    (_stripe_key_group_readable, "credential file /etc/hyperchat-stripemon/stripe-monitor.key is"),
+    (_stripemon_mapped_to_another_role, "only hyperchat-paymonitor and hyperchat-stripemon map to"),
 ])
 def test_the_audit_fails_each_broken_0054_process_boundary(tmp_path, break_it, expected):
     fake_dev(tmp_path)

@@ -207,3 +207,29 @@ def test_verify_refuses_a_wrong_owner_group_or_mismatched_release(tmp_path, env)
                                   ["verify", "staging"], ["deploy", "dev", OLD], ["verify", "dev", "a/b"]])
 def test_usage(tmp_path, args):
     assert run(tmp_path, *args)[0] == 2
+
+
+STRIPEMON = {"dev": "opt/hyperchat-stripemon", "prod": "opt/hyperchat-prod-stripemon"}
+
+
+@pytest.mark.parametrize("env", TREES)
+def test_the_stripe_monitor_tree_is_ignored_until_created_then_deployed_with_the_others(tmp_path, env):
+    """0088 (W8): not installed, the deploy is unchanged (every case above has no such tree); once created, copy,
+    switch and verify hold it to the same rules, and a broken one stops the switch."""
+    deployed(tmp_path, env, OLD)
+    assert not (tmp_path / STRIPEMON[env]).exists()
+    tree = tmp_path / STRIPEMON[env]
+    (tree / "releases").mkdir(parents=True)
+    tree.chmod(0o750)
+    (tree / "releases").chmod(0o750)
+    assert run(tmp_path, "verify", env)[0] == 1  # created: now it must hold the running release
+    for step in ("copy", "switch"):
+        assert run(tmp_path, step, env, OLD)[0] == 0
+    assert os.readlink(tree / "current") == f"releases/{OLD}"
+    assert run(tmp_path, "verify", env)[0] == 0
+    fake_api_release(tmp_path, env, NEW)
+    assert run(tmp_path, "copy", env, NEW)[0] == 0
+    (tree / "releases" / NEW / "backend/RELEASE").chmod(0o644)  # open to other
+    code, out = run(tmp_path, "switch", env, NEW)
+    assert code == 1 and "nothing switched" in out, out
+    assert currents(tmp_path, env) == [f"releases/{OLD}"] * len(TREES[env])

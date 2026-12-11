@@ -1,0 +1,12 @@
+# NOT INSTALLED: a separate owner go (deploy/README.md, "Stripe monitor (W8)").
+[Unit]
+Description=HyperChat v2 Stripe payment monitor every 5 minutes (W8; Stripe readiness and its payout gate want a run within 15)
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=5min
+AccuracySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

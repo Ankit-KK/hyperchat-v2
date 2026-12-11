@@ -3466,3 +3466,77 @@ def test_stripe_i17_leaves_out_an_owner_resolved_snapshot_and_reports_a_later_un
     assert i17() == []
     _stripe_snapshot(vdb, did, pi, 3000)  # a later, unresolved snapshot is compared again
     assert i17()
+
+
+# ── 0088: I20 (blocks replica), I21 (reversal-alert gaps), I22 (pending adoption) ─────────────────────────────────────
+
+def test_i20_the_blocks_view_equals_its_replica_for_every_reason_and_a_drift_is_structural(vdb, monkeypatch):
+    vdb.go("active", "apply")
+    sid = vdb.creator()
+    rows = []
+    did, pid = vdb.donation(sid)  # chargeback_open + evaluation_pending (not settled)
+    vdb.evidence(did, pid, "dispute", "disp_" + secrets.token_hex(4), "open")
+    rows.append(did)
+    did, pid = vdb.donation(sid)  # refund_pending, evaluated
+    vdb.evidence(did, pid, "refund", "rfnd_" + secrets.token_hex(4), "pending", 2500)
+    vdb.settle(did)
+    rows.append(did)
+    did, pi = _stripe_donation(vdb, sid)  # reconciliation_mismatch (Stripe snapshot above the evidence)
+    _stripe_snapshot(vdb, did, pi, 2500)
+    rows.append(did)
+    did, pi = _stripe_donation(vdb, sid)  # reconciler_unmatched (0088: a listed refund no signed evidence covers)
+    with vdb.owner() as c:
+        c.execute("SELECT public.payment_reconciler_record(%s::jsonb)", (json.dumps([
+            {"kind": "refund", "provider_ref": "re_TESTvrf" + secrets.token_hex(4), "payment_id": pi,
+             "status": "succeeded", "amount": 2500, "currency": "inr"}]),))
+    rows.append(did)
+    report = vdb.verify()
+    assert not found(report, "I20"), [f for f in report["findings"] if f["invariant"] == "I20"]
+    with vdb.owner() as c:
+        reasons = {r[0] for r in c.execute("SELECT reason FROM public.payment_payout_blocks WHERE donation_id = "
+                                           "ANY (%s::uuid[])", (rows,)).fetchall()}
+    assert reasons == {"chargeback_open", "evaluation_pending", "refund_pending", "reconciliation_mismatch",
+                       "reconciler_unmatched"}
+    real = verify.Verifier.blocks_replica
+
+    def drift(self):  # the replica forgets one reason: what a changed view (or a broken replica) looks like
+        return {k: n for k, n in real(self).items() if k[1] != "refund_pending"}
+    monkeypatch.setattr(verify.Verifier, "blocks_replica", drift)
+    (f,) = found(vdb.verify(), "I20", "structural", "blocks_replica_mismatch")
+    assert f["entity_id"] == rows[1]
+
+
+def test_i21_a_stripe_dispute_older_than_an_hour_without_its_alert_is_an_alert_gap(vdb):
+    vdb.go("active", "apply")
+    sid = vdb.creator()
+    did, pi = _stripe_donation(vdb, sid)
+    ref = "du_TESTvrf" + secrets.token_hex(4)
+    _stripe_evidence(vdb, did, pi, "dispute", ref, "lost", 4000, deducted=4000)
+    with vdb.owner() as c:  # fixture: the evidence was received two hours ago (scratch database)
+        c.execute("ALTER TABLE public.payment_integrity_events DISABLE TRIGGER payment_integrity_events_guard")
+        c.execute("UPDATE public.payment_integrity_events SET received_at = now() - interval '2 hours' "
+                  "WHERE provider_ref = %s", (ref,))
+        c.execute("ALTER TABLE public.payment_integrity_events ENABLE TRIGGER payment_integrity_events_guard")
+    gaps = sorted(f["detail"]["alert_kind"] for f in found(vdb.verify(), "I21", "alert_gap") if f["entity_id"] == ref)
+    assert gaps == ["payment_dispute_closed", "payment_dispute_opened"]
+    with vdb.owner() as c:
+        c.execute("SELECT public.payment_reversal_monitor(500000)")  # the monitor writes both alerts
+    assert not [f for f in found(vdb.verify(), "I21") if f["entity_id"] == ref]
+
+
+def test_i22_pending_evidence_of_a_paid_donation_that_was_never_adopted_is_structural(vdb):
+    vdb.go("active", "apply")
+    sid = vdb.creator()
+    did, pi = _stripe_donation(vdb, sid)
+    with vdb.owner() as c:  # an owner writes a pending row for an already-paid PaymentIntent, bypassing adoption
+        wid = c.execute(
+            "INSERT INTO public.payment_webhook_events (provider, event_id, event_type, account, provider_payment_id, "
+            "outcome, received_at, body_sha256, signed_account) VALUES ('stripe', %s, 'refund.updated', 'stripe', %s, "
+            "'integrity_pending', now(), sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'stripe') RETURNING id",
+            ("evt_TESTvrf" + secrets.token_hex(6), pi)).fetchone()[0]
+        c.execute("INSERT INTO public.payment_integrity_pending (webhook_event_id, kind, event_type, provider_ref, "
+                  "provider_payment_id, provider_status, status, amount_paise, currency, complete, received_at) "
+                  "VALUES (%s, 'refund', 'refund.updated', %s, %s, 'succeeded', 'processed', 2500, 'INR', true, now())",
+                  (wid, "re_TESTvrf" + secrets.token_hex(4), pi))
+    (f,) = [f for f in found(vdb.verify(), "I22", "structural", "pending_not_adopted") if f["entity_id"] == did]
+    assert f["detail"]["webhook_event"] == str(wid)

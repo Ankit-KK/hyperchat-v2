@@ -75,7 +75,8 @@ def _gate() -> dict:
 def _monitor_ran(ok: bool = True) -> None:
     """A capture-monitor heartbeat (ok or failed) and an ok reversal monitor run, as the owner."""
     with fixture_db() as conn:
-        conn.execute("SELECT public.payment_monitor_heartbeat(%s, 0, 0, %s)", (ok, None if ok else "monitor_error"))
+        conn.execute("SELECT public.payment_monitor_heartbeat('razorpay', %s, 0, 0, %s, NULL, NULL)",
+                     (ok, None if ok else "monitor_error"))
         conn.execute("INSERT INTO public.payment_reversal_monitor_runs (ok) VALUES (true)")
 
 
@@ -198,7 +199,7 @@ def test_evidence_of_another_payment_or_of_an_unpaid_donation_does_not_block_the
 def test_the_gate_is_closed_until_accounting_is_active_the_monitor_is_fresh_and_nothing_waits():
     _monitor_ran()
     gate = _gate()
-    assert gate["razorpay"] == (True, []) and gate["stripe"] == (False, ["no_reconciler"])
+    assert gate["razorpay"] == (True, []) and gate["stripe"] == (False, ["monitor_stale"])
     _monitor_ran(ok=False)
     assert _gate()["razorpay"] == (False, ["monitor_stale"])
     _monitor_ran()
@@ -219,7 +220,7 @@ def test_the_gate_is_closed_until_accounting_is_active_the_monitor_is_fresh_and_
     assert _gate()["razorpay"] == (True, [])
     set_accounting("frozen")  # a global reason is red on every provider's row
     assert _gate() == {"razorpay": (False, ["accounting_not_active"]),
-                       "stripe": (False, ["accounting_not_active", "no_reconciler"])}
+                       "stripe": (False, ["accounting_not_active", "monitor_stale"])}
 
 
 def test_an_unresolved_mismatch_closes_its_providers_gate_until_the_owner_records_why_it_is_harmless():
@@ -227,7 +228,7 @@ def test_an_unresolved_mismatch_closes_its_providers_gate_until_the_owner_record
     account = _mismatch("account_mismatch")
     _mismatch("integrity_mismatch")
     assert _gate()["razorpay"] == (False, ["integrity_mismatch", "account_mismatch"])
-    assert _gate()["stripe"] == (False, ["no_reconciler"])  # another provider's row is untouched
+    assert _gate()["stripe"] == (False, ["monitor_stale"])  # another provider's row is untouched
     with pytest.raises(psycopg.errors.CheckViolation), fixture_db() as conn:
         conn.execute("INSERT INTO public.payment_evidence_mismatch_resolutions (webhook_event_id, reason) "
                      "VALUES (%s, 'harmless')", (account,))  # a reason is required
@@ -247,7 +248,7 @@ def test_an_unresolved_mismatch_closes_its_providers_gate_until_the_owner_record
         conn.execute("UPDATE public.payment_evidence_mismatch_resolutions SET reason = reason || '!' "
                      "WHERE webhook_event_id = %s", (account,))
     _mismatch("account_mismatch", provider="stripe")
-    assert _gate()["stripe"] == (False, ["account_mismatch", "no_reconciler"])
+    assert _gate()["stripe"] == (False, ["account_mismatch", "monitor_stale"])
 
 
 # ── the payout build's predicate ───────────────────────────────────────────────────

@@ -159,7 +159,12 @@ def test_the_protected_objects_reach_0059_with_their_from_revisions():
                                                         "public.system_alert_delivered",
                                                         # 0084 (W4 B): the paymonitor's payout gate and reversal monitor
                                                         "public.payment_payout_gate", "public.payment_reversal_monitor",
-                                                        "public.payment_reversal_monitor_failed"} for sig in allowed), allowed
+                                                        "public.payment_reversal_monitor_failed",
+                                                        # 0088 (W8): the Stripe monitor, reconciler and recovery
+                                                        "public.payment_monitor_expiry_alerts",
+                                                        "public.payment_reconciler_record",
+                                                        "public.payment_stripe_coverage",
+                                                        "public.payment_recover_captured_stripe"} for sig in allowed), allowed
         assert any(sig.startswith(prefix) for sig in allowed)
 
 
