@@ -59,7 +59,7 @@ depends_on = None
 
 RUNTIME = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
            "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
-           "hyperchat_rates", "hyperchat_ledger", "hyperchat_invoice_scan")
+           "hyperchat_rates", "hyperchat_ledger", "hyperchat_invoice_scan", "hyperchat_ledger_poster")  # 0087's poster role too
 EVERYONE = ", ".join(RUNTIME) + ", PUBLIC"
 SP = "SET search_path = pg_catalog, pg_temp"
 SEC = f"SECURITY DEFINER {SP}"

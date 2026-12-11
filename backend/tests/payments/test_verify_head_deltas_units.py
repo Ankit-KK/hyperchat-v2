@@ -1714,7 +1714,7 @@ def test_the_w8_head_replaces_the_monitor_definers_and_reads_the_blocks_pending_
     """Head 0088: the monitor alert and heartbeat by their new signatures, four new definers, readiness, the gate and
     the block rows re-pinned; the verifier reads the blocks view, the pending evidence, the findings and (data_reads)
     system_alerts; nothing else moves (0085's)."""
-    before = snapshot.canonical(after_fields(REVERSALS_C_HEAD))
+    before = snapshot.canonical(after_fields(POSTER_HEAD))
     snap = snapshot.canonical(after_fields(W8_HEAD))
     assert list(FIXTURE_W8["heads"]) == [W8_HEAD]
     assert snapshot.digest(snap) == FIXTURE_W8["heads"][W8_HEAD]
