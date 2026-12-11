@@ -946,7 +946,25 @@
     "hyperchat_paymonitor"
    ]
   },
+  "public.payment_monitor_alert(text,text,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
+  "public.payment_monitor_expiry_alerts()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
   "public.payment_monitor_heartbeat(boolean,integer,integer,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
+  "public.payment_monitor_heartbeat(text,boolean,integer,integer,text,timestamp with time zone,timestamp with time zone)": {
    "from": "0001",
    "roles": [
     "hyperchat_paymonitor"
@@ -981,7 +999,19 @@
     "hyperchat_readonly"
    ]
   },
+  "public.payment_reconciler_record(jsonb)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
   "public.payment_recover_captured(text,jsonb,text,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_payrecovery"
+   ]
+  },
+  "public.payment_recover_captured_stripe(text,jsonb,text,text,text)": {
    "from": "0001",
    "roles": [
     "hyperchat_payrecovery"
@@ -1003,6 +1033,13 @@
    "from": "0001",
    "roles": [
     "hyperchat_paymonitor"
+   ]
+  },
+  "public.payment_stripe_coverage()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor",
+    "hyperchat_readonly"
    ]
   },
   "public.payment_webhook_secrets_audit()": {
@@ -3725,6 +3762,30 @@
     "roles": []
    }
   },
+  "payment_recovery_policy": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "payment_refund_confirmations": {
    "DELETE": {
     "from": "0001",
@@ -4649,6 +4710,54 @@
     "roles": []
    }
   },
+  "stripe_reconciler_findings": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "stripe_reconciler_resolutions": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "stripe_webhook_secrets": {
    "DELETE": {
     "from": "0001",
@@ -5086,5 +5195,5 @@
    }
   }
  },
- "through": "0087"
+ "through": "0088"
 }
