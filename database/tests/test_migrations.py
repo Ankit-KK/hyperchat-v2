@@ -7055,8 +7055,7 @@ def test_0087_the_poster_role_gets_the_two_walkers_only_and_the_downgrade_revoke
         command.upgrade(cfg, "0087")
         assert _rights87()["walkers"] == [True, True]
     finally:
-
-
+        command.upgrade(cfg, "head")
 
 
 # ── W8: the Stripe monitor, recovery and reconciler (migration 0088) ──
