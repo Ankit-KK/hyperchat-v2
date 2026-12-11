@@ -6997,3 +6997,42 @@ def test_slug_guard_refuses_every_slug_change_and_round_trips(monkeypatch):
         command.upgrade(cfg, "head")
         with _owner() as conn:
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE 'migtest86%'")  # children cascade
+
+
+POSTER_87 = "hyperchat_ledger_poster"
+WALKERS_87 = ("public.ledger_post_pending(integer)", "public.agency_commission_post_pending(integer)")
+WRITERS_87 = ("public.ledger_post_donation(uuid)", "public.agency_commission_post(uuid)",
+              "public.ledger_payout_shadow_build(uuid, timestamp with time zone)")
+
+
+def _rights87() -> dict:
+    with _owner() as conn:
+        def can(fn):
+            return conn.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')", (POSTER_87, fn)).fetchone()[0]
+        return {"walkers": [can(f) for f in WALKERS_87], "writers": [can(f) for f in WRITERS_87],
+                "usage": conn.execute("SELECT has_schema_privilege(%s, 'public', 'USAGE')", (POSTER_87,)).fetchone()[0],
+                "ledger": [conn.execute("SELECT has_function_privilege('hyperchat_ledger', %s, 'EXECUTE')",
+                                        (f,)).fetchone()[0] for f in WALKERS_87]}
+
+
+def test_0087_the_poster_role_gets_the_two_walkers_only_and_the_downgrade_revokes_them(monkeypatch):
+    """Ledger poster (coordinator option C): from 0087 hyperchat_ledger_poster may call the two pending walkers and
+    nothing else; hyperchat_ledger keeps its grants. Head-agnostic: steps to 0087's down_revision and back."""
+    import importlib.util
+    (path,) = (DATABASE / "migrations" / "versions").glob("0087_*.py")
+    spec = importlib.util.spec_from_file_location("_m0087", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        assert _rights87() == {"walkers": [True, True], "writers": [False, False, False], "usage": True,
+                               "ledger": [True, True]}
+        command.downgrade(cfg, module.down_revision)
+        assert _rights87() == {"walkers": [False, False], "writers": [False, False, False], "usage": False,
+                               "ledger": [True, True]}
+        command.upgrade(cfg, "0087")
+        assert _rights87()["walkers"] == [True, True]
+    finally:
+        command.upgrade(cfg, "head")

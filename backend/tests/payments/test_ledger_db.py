@@ -26,17 +26,18 @@ from tests.payments.test_activation_db import _revert, _run
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 LEDGER = "hyperchat_ledger"
+POSTER = "hyperchat_ledger_poster"  # migration 0087
 POST = "SELECT public.ledger_post_donation(%s)"
 ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
          "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
-         "hyperchat_rates", "hyperchat_invoice_scan", LEDGER,  # 0077 (D2): the invoice scanner
+         "hyperchat_rates", "hyperchat_invoice_scan", LEDGER, POSTER,  # 0077 (D2): invoice scanner; 0087: poster
          "public")
 TABLE_PRIVS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 TABLES = ("ledger_entries", "ledger_creator_rates")
 RATE_INSERT = ("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, previous_fee_bp, "
                "previous_tds_bp, actor_user_id, actor_email, reason) VALUES (gen_random_uuid(), 0, 0, now(), 1100, 0, "
                "gen_random_uuid(), 'x@authtest.invalid', 'a runtime rate change')")
-FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_pending(integer)": {LEDGER},
+FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_pending(integer)": {LEDGER, POSTER},
              "public.ledger_rule_creator(bigint, integer, integer)": set(),
              "public.ledger_rule_tds(bigint, integer)": set(),
              "public.ledger_entries_append_only()": set(),

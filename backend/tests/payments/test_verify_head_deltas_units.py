@@ -1679,3 +1679,28 @@ def test_the_slug_head_moves_no_payment_expectation():
         FIXTURE_SLUG["behaviour_heads"][SLUG_HEAD]]
     assert snap == snapshot.canonical(after_fields(REVERSALS_C_HEAD))
     assert found(at(SLUG_HEAD), SLUG_HEAD) == []
+
+
+POSTER_HEAD = "0087"  # the ledger poster role (audit 2026-12-06 6.1B, coordinator option C)
+FIXTURE_POSTER = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{POSTER_HEAD}.json")).read_text(
+    encoding="utf-8"))
+WALKERS = {"ledger_post_pending", "agency_commission_post_pending"}
+
+
+def test_the_poster_head_adds_its_role_and_the_two_walker_grants_only():
+    """Head 0087: hyperchat_ledger_poster (LOGIN NOINHERIT, schema USAGE) and EXECUTE on the two pending walkers next to
+    hyperchat_ledger (still NOLOGIN, as 0067 pins it); every other expectation is the previous head's exactly."""
+    previous = verify.EXPECTED_HEADS[verify.EXPECTED_HEADS.index(POSTER_HEAD) - 1]
+    snap = snapshot.canonical(after_fields(POSTER_HEAD))
+    assert list(FIXTURE_POSTER["heads"]) == [POSTER_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_POSTER["heads"][POSTER_HEAD]
+    assert snap == FIXTURE_POSTER["snapshots"][FIXTURE_POSTER["heads"][POSTER_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, POSTER_HEAD) == FIXTURE_POSTER["behaviours"][
+        FIXTURE_POSTER["behaviour_heads"][POSTER_HEAD]]
+    before = snapshot.canonical(after_fields(previous))
+    assert {k for k in snap if snap[k] != before[k]} == {"roles", "schema_usage", "fn_acls"}
+    assert {n for n in snap["fn_acls"] if snap["fn_acls"][n] != before["fn_acls"][n]} == WALKERS
+    assert all(snap["fn_acls"][n] == ["hyperchat_ledger", "hyperchat_ledger_poster"] for n in WALKERS)
+    assert snap["roles"]["hyperchat_ledger_poster"] == {"inherit": False, "login": True}
+    assert snap["roles"]["hyperchat_ledger"] == {"inherit": False, "login": False}
+    assert found(at(POSTER_HEAD), POSTER_HEAD) == []
