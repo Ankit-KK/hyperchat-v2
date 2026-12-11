@@ -1662,3 +1662,20 @@ def test_the_reversals_c_head_adds_resolve_both_the_charge_snapshots_and_moves_t
     assert snap["functions"]["payment_accounting_set_state"]["args"].endswith("p_stripe_mode text")
     assert snap["roles"] == before["roles"]
     assert found(at(REVERSALS_C_HEAD), REVERSALS_C_HEAD) == []
+
+
+SLUG_HEAD = "0086"  # E8 creator slug immutability
+FIXTURE_SLUG = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SLUG_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_slug_head_moves_no_payment_expectation():
+    """Head 0086 (E8): triggers on streamers and its slug-keyed tables only; its expectations are the previous head's
+    (0085) exactly; pinned by its fixture."""
+    snap = snapshot.canonical(after_fields(SLUG_HEAD))
+    assert list(FIXTURE_SLUG["heads"]) == [SLUG_HEAD] and snapshot.digest(snap) == FIXTURE_SLUG["heads"][SLUG_HEAD]
+    assert snap == FIXTURE_SLUG["snapshots"][FIXTURE_SLUG["heads"][SLUG_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SLUG_HEAD) == FIXTURE_SLUG["behaviours"][
+        FIXTURE_SLUG["behaviour_heads"][SLUG_HEAD]]
+    assert snap == snapshot.canonical(after_fields(REVERSALS_C_HEAD))
+    assert found(at(SLUG_HEAD), SLUG_HEAD) == []

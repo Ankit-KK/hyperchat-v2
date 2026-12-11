@@ -17,10 +17,10 @@ from tests.integration import (
     csrf_headers,
     db,
     fixture_db,
+    force_rename_slug,
     identifier,
     make_donation,
     make_streamer,
-    update_streamer,
     make_user,
     new_browser,
     owned_creator,
@@ -828,7 +828,8 @@ def test_an_old_unused_object_cannot_be_confirmed(sb):
 
 
 def test_a_reused_slug_gets_none_of_the_previous_holders_audio(sb):
-    """A rename plus reuse of the slug: sold audio and leftovers both stay out of the new creator's board."""
+    """A rename (refused since 0086; forced past the guard here) plus reuse of the slug: sold audio and leftovers
+    both stay out of the new creator's board."""
     slug = "authtest-sb-reuse"
     sid, h = creator(sb, slug)
     keys = pair(sb, h, slug)
@@ -843,7 +844,7 @@ def test_a_reused_slug_gets_none_of_the_previous_holders_audio(sb):
     leftover = f"soundboards/{slug}/0f8fad5b-d9cb-469f-a165-70867728950e.mp3"
     sb.store.objects[leftover] = StoredObject(m.mp3(3.0), "audio/mpeg", "", {}, sb.clock[0] - 86400)
 
-    update_streamer(sid, streamer_slug=slug + "-renamed")
+    force_rename_slug(sid, slug + "-renamed")  # refused since 0086; forced past the guard
     b, bh = other_creator(sb, slug)
     for key, message in ((sold, "This upload was already used"),
                          (leftover, "This upload has expired. Please upload it again.")):
