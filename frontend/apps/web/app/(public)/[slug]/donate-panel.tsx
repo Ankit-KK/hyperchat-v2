@@ -22,6 +22,8 @@ import {
   voiceMaxSeconds,
   VoiceRecorder,
 } from "./uploads";
+import { isTermsRefusal, useViewerTerms } from "./viewer-terms";
+import { ViewerTermsBox } from "./viewer-terms-box";
 import "./razorpay-checkout.css";
 
 /** The currencies the API takes (backend/app/public/pricing.py); anything else is a 400 there. */
@@ -142,6 +144,7 @@ function DonateForm({
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false); // state lags a render; two submits in one tick must still send once
   const [outcome, setOutcome] = useState<Outcome>(null);
+  const terms = useViewerTerms();
   const both = !!options && options.gateways.includes("razorpay") && options.gateways.includes("stripe");
   const onlyStripe = !!options && options.gateways.length === 1 && options.gateways[0] === "stripe";
   const chosen: Gateway = onlyStripe ? "stripe" : both ? gateway : "razorpay";
@@ -174,6 +177,9 @@ function DonateForm({
       const name = text(form, "name").trim();
       const message = text(form, "message").trim();
       if (kind === "hypersound" && !sound) return setOutcome({ tone: "error", text: "Choose a sound." });
+      if (terms.doc && !terms.confirmation) {
+        return setOutcome({ tone: "error", text: "Please confirm the Viewer Interaction Terms." });
+      }
       const file = kind === "voice" ? recording : kind === "media" ? picture : null;
       if (kind === "voice" && !file)
         return setOutcome({ tone: "error", text: "Record a voice message first." });
@@ -207,7 +213,9 @@ function DonateForm({
         ai_kind: kind === "ai_sfx" ? "sfx" : kind === "ai_music" ? "music" : null,
         ai_prompt: kind === "ai_sfx" || kind === "ai_music" ? text(form, "prompt").trim() : null,
         gateway: chosen,
+        ...(terms.confirmation && { viewer_terms: terms.confirmation }),
       });
+      if (isTermsRefusal(result)) return setOutcome({ tone: "error", text: await terms.reload() });
       if (!result.ok) return setOutcome(failure(result));
       const order = result.data;
       if (!order.status_token) {
@@ -349,6 +357,7 @@ function DonateForm({
           Stripe minimum: {formatMoney(Number(stripeMinimum), currency)}.
         </p>
       )}
+      {terms.doc && <ViewerTermsBox doc={terms.doc} checked={terms.ticked} onChange={terms.setTicked} />}
       {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
       <Button
         type="submit"
