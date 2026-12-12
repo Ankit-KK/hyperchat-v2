@@ -6,7 +6,11 @@ database to seed and remove synthetic rows, systemctl and the logs):
 Environment (defaults = v2 development):
     HYPERCHAT_SMOKE_API       https://api.quicktestspace.site
     HYPERCHAT_SMOKE_DB        hyperchat_dev:5433          (refuses hyperchat and hyperchat_restore_test)
-    HYPERCHAT_SMOKE_ORIGIN    https://app.quicktestspace.site
+    HYPERCHAT_SMOKE_ORIGIN    https://app.quicktestspace.site   session tier: login, invite acceptance, signed-in writes
+    HYPERCHAT_SMOKE_ADMIN_ORIGIN  (= HYPERCHAT_SMOKE_ORIGIN)   admin tier: the admin's sign-in and session, anonymous
+                                                          /api/v1/admin/* and /api/v1/auth/mfa/* probes
+    HYPERCHAT_SMOKE_DONOR_ORIGIN  (= HYPERCHAT_SMOKE_ORIGIN)   donor tier: donor POSTs under /api/v1/public/
+    HYPERCHAT_SMOKE_JOURNAL_DIR   /var/lib/hyperchat-smoke   root-only run journals (0700 dir, 0600 files)
     HYPERCHAT_SMOKE_LOCAL     /run/hyperchat-api.sock     the DEV API's Unix socket (release / environment details;
                                                           root or group www-data, as the suite runs on the server)
     HYPERCHAT_SMOKE_MEDIA_PROTECTED 1 once the bucket is protected (the stored media URL must then be refused)
@@ -32,6 +36,13 @@ users only; no real creator or account is touched.
 Rehearsal mode: HYPERCHAT_SMOKE_EXPECT_HEAD=0028 (docs/operations/dev-rehearsal-0020-0028.md) requires the database
 at exactly that head and turns every BLOCKED that is not an approved external integration (e.g. "not deployed on DEV
 yet") into a FAIL. Rules: smoke_policy.py (tested in backend/tests/test_smoke_harness.py).
+Origin tiers: each request carries the origin of its tier (smoke_policy.origin_tier); when the tiers differ, the
+suite also checks that the wrong tier is refused (an admin sign-in from the session origin, a donor POST from a
+non-donor origin).
+Run journal: before its first write the run records itself (tag, start, pid, API, database) in the journal directory;
+the record becomes "clean" after a verified clean cleanup, otherwise "dirty". A run refuses to start (exit 2) while an
+earlier one is dirty or was interrupted; `smoke_dev_backend.py --recover` then removes exactly that run's rows
+(smoke_policy.cleanup: exact identities, nothing when anything is ambiguous) and records the result.
 Exit code: 0 = every runnable check passed (only approved external BLOCKED remain), 1 = a check failed, 2 = refused.
 """
 
@@ -50,6 +61,7 @@ import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 from app.auth.passwords import hash_password  # noqa: E402
+from app.auth.service import ADMIN_SITE_ONLY  # noqa: E402
 from app.auth.service import GENERIC_LOGIN_ERROR as GENERIC  # noqa: E402
 from app.auth.tokens import sha256_hex  # noqa: E402
 import smoke_policy  # noqa: E402
@@ -59,12 +71,10 @@ from smoke_policy import (ADMIN_INSERT, FEATURE_HEADS, USER_INSERT, Results, Smo
 
 API = os.environ.get("HYPERCHAT_SMOKE_API", "https://api.quicktestspace.site").rstrip("/")
 LOCAL = os.environ.get("HYPERCHAT_SMOKE_LOCAL", "/run/hyperchat-api.sock")
-FRONT = os.environ.get("HYPERCHAT_SMOKE_ORIGIN", "https://app.quicktestspace.site").rstrip("/")
 DB_NAME, DB_PORT = os.environ.get("HYPERCHAT_SMOKE_DB", "hyperchat_dev:5433").split(":")
 ENV_FILE = os.environ.get("HYPERCHAT_SMOKE_ENV_FILE", "/etc/hyperchat/api.env")
 DSN = f"host=/var/run/postgresql port={DB_PORT} dbname={DB_NAME} user=hyperchat_app"
-ORIGIN = {"origin": FRONT}
-DOMAIN = "@authtest.invalid"
+DOMAIN = smoke_policy.DOMAIN
 TAG = "authtest-sm" + secrets.token_hex(3)  # this run's creators: <TAG>a, <TAG>b, <TAG>c
 SOCKET = "1234.5678"
 STARTED = datetime.now(UTC)
@@ -84,6 +94,16 @@ try:
     EXPECT_HEAD = parse_expect_head(os.environ.get("HYPERCHAT_SMOKE_EXPECT_HEAD"))
 except SmokeError as exc:
     refuse(str(exc))
+try:
+    ORIGINS = smoke_policy.parse_origins(os.environ)
+except SmokeError as exc:
+    refuse(str(exc))
+ORIGIN = {"origin": ORIGINS["session"]}  # login, invite acceptance, signed-in writes
+ADMIN_ORIGIN = {"origin": ORIGINS["admin"]}  # the admin session; anonymous /api/v1/admin/* and /auth/mfa/* probes
+DONOR_ORIGIN = {"origin": ORIGINS["donor"]}  # donor POSTs under /api/v1/public/
+if sys.argv[1:] not in ([], ["--recover"]):
+    refuse("usage: smoke_dev_backend.py [--recover]")
+RECOVER = sys.argv[1:] == ["--recover"]
 R = Results(strict=EXPECT_HEAD is not None, out=lambda line: print(line, flush=True))
 check, blocked = R.check, R.blocked
 
@@ -158,12 +178,13 @@ def reset_login_counters() -> None:
 class Session:
     """One signed-in browser: its own cookie jar, the CSRF header for writes."""
 
-    def __init__(self, who: str, pw: str):
+    def __init__(self, who: str, pw: str, origin: str | None = None):
+        origin = {"origin": origin or ORIGINS["session"]}  # an admin's session lives on the admin origin only
         self.client = httpx.Client(base_url=API, timeout=20)
-        r = self.client.post("/api/v1/auth/login", json={"email": email(who), "password": pw}, headers=ORIGIN)
+        r = self.client.post("/api/v1/auth/login", json={"email": email(who), "password": pw}, headers=origin)
         self.status = r.status_code
         self.csrf = r.json().get("csrf_token", "") if r.status_code == 200 else ""
-        self.headers = {**ORIGIN, "x-csrf-token": self.csrf}
+        self.headers = {**origin, "x-csrf-token": self.csrf}
         token = self.client.cookies.get("__Host-hc_session")
         secrets_seen.extend(t for t in (self.csrf, token) if t)
 
@@ -210,6 +231,18 @@ except ValueError as exc:
 with db() as c:
     if c.execute("SELECT current_database()").fetchone()[0] != DB_NAME:
         refuse("connected to an unexpected database")
+try:
+    JOURNALS = smoke_policy.journal_dir(os.environ.get("HYPERCHAT_SMOKE_JOURNAL_DIR") or smoke_policy.JOURNAL_DIR)
+except (SmokeError, OSError) as exc:
+    refuse(f"run journal: {exc}")
+if RECOVER:
+    with db() as c, fixture_db() as owner:
+        sys.exit(smoke_policy.recover(c, owner, JOURNALS, "smoke_dev_backend", DB_NAME,
+                                      out=lambda line: print(line, flush=True)))
+why = smoke_policy.start_refusal(JOURNALS, "smoke_dev_backend")
+if why:
+    refuse(why)
+JOURNAL = smoke_policy.journal_start(JOURNALS, "smoke_dev_backend", TAG, STARTED, API, DB_NAME)  # before any write
 
 print(f"DEV backend smoke suite: run {TAG}, API {API}, release {LOCAL_HEALTH.get('release')}"
       + (f", REHEARSAL: expect head {EXPECT_HEAD}" if EXPECT_HEAD else ""), flush=True)
@@ -254,6 +287,7 @@ try:
                        headers=ORIGIN, timeout=15)
     with db() as c:
         SUITE_IP = suite_ip(c, email("probe"))
+    smoke_policy.journal_update(JOURNAL, suite_ip=SUITE_IP)  # recovery clears exactly this host's ip: counters
     check(S, "this host's own rate-limit key identified (only its and synthetic counters are ever reset)",
           probe.status_code == 401 and bool(SUITE_IP), f"{probe.status_code} {SUITE_IP}")
     reset_login_counters()
@@ -371,9 +405,16 @@ try:
 
     # ── admin, invites, onboarding ──────────────────────────────────────────
     S = "admin"
-    admin = Session("admin", pw["admin"])
+    admin = Session("admin", pw["admin"], origin=ORIGINS["admin"])
     sessions.append(admin)
     check(S, "admin signs in", admin.status == 200, str(admin.status))
+    if ORIGINS["admin"] != ORIGINS["session"]:  # the admin tier is enforced: the wrong tier is refused, live
+        r = httpx.post(API + "/api/v1/auth/login", json={"email": email("admin"), "password": pw["admin"]},
+                       headers=ORIGIN, timeout=15)  # wrong tier on purpose
+        check(S, "admin sign-in from the session origin -> 403 (admin_off_admin_origin; reason checked in 'logs')",
+              r.status_code == 403 and r.json() == {"error": ADMIN_SITE_ONLY} and "set-cookie" not in r.headers,
+              f"{r.status_code} {r.text[:200]}")
+        reset_login_counters()
     r = owner_a.get("/api/v1/admin/users")
     check(S, "non-admin -> 403 on /admin/users", r.status_code == 403, r.text)
     r = admin.get("/api/v1/admin/users", params={"limit": 5})
@@ -843,12 +884,17 @@ try:
         r = httpx.get(API + path, timeout=15)
         check(S, f"GET {path}", r.status_code == 200, f"{r.status_code} {r.text[:120]}")
     signup = {"name": "Smoke Signup", "email": email("signup"), "mobile_number": "+91 90000 00000"}
-    a = httpx.post(API + "/api/v1/public/signups", json=signup, headers=ORIGIN, timeout=15)
-    b = httpx.post(API + "/api/v1/public/signups", json=signup, headers=ORIGIN, timeout=15)
+    a = httpx.post(API + "/api/v1/public/signups", json=signup, headers=DONOR_ORIGIN, timeout=15)
+    b = httpx.post(API + "/api/v1/public/signups", json=signup, headers=DONOR_ORIGIN, timeout=15)
     check(S, "signup form: repeated email gets the identical answer (D14)", a.status_code == b.status_code == 201
           and a.json() == b.json(), f"{a.status_code} {b.status_code}")
     r = httpx.post(API + "/api/v1/public/signups", json=signup, headers={"origin": "https://evil.invalid"}, timeout=15)
     check(S, "signup form from a foreign origin -> 403", r.status_code == 403, r.text)
+    if ORIGINS["session"] != ORIGINS["donor"]:  # the donor tier is separate: a trusted non-donor origin is refused, live
+        wrong = ADMIN_ORIGIN if ORIGINS["admin"] != ORIGINS["donor"] else ORIGIN
+        r = httpx.post(API + "/api/v1/public/signups", json=signup, headers=wrong, timeout=15)  # wrong tier on purpose
+        check(S, "signup form from a non-donor origin -> 403 (bad_origin; reason checked in 'logs')",
+              r.status_code == 403 and r.json() == {"error": "Request origin not allowed"}, r.text[:200])
     # ── owner identity verification (KYC PR3, migration 0022): no Didit call is ever made by the smoke ──
     S4 = "kyc"
     me = owner_a.get("/api/v1/me/kyc")
@@ -892,7 +938,7 @@ try:
         check(S, "KYC enforcement draft (generation 0) and MFA enforcement draft", ok, detail)
         endpoints = (("GET", "/status"), ("GET", "/credentials"), ("POST", "/registration/options"),
                      ("POST", "/registration/verify"), ("POST", "/assertion/options"), ("POST", "/assertion/verify"))
-        anon = [(p, httpx.request(m, API + MFA + p, headers=ORIGIN, json={}, timeout=15).status_code)
+        anon = [(p, httpx.request(m, API + MFA + p, headers=ADMIN_ORIGIN, json={}, timeout=15).status_code)
                 for m, p in endpoints]
         check(S, "anonymous -> 401 on every passkey endpoint", all(c == 401 for _, c in anon), str(anon))
         user = [(p, owner_a.write(m, MFA + p, json={}).status_code) for m, p in endpoints]
@@ -902,7 +948,7 @@ try:
         ok, detail = mfa_status_ok(r.status_code, r.json() if r.headers.get("content-type", "").startswith(
             "application/json") else r.text)
         check(S, "admin status: enforcement draft, no assurance, verifier not_configured, no credentials", ok, detail)
-        r = admin.client.post(MFA + "/registration/options", headers=ORIGIN)
+        r = admin.client.post(MFA + "/registration/options", headers=ADMIN_ORIGIN)
         check(S, "passkey registration without the CSRF token -> 403", r.status_code == 403, f"{r.status_code}")
         r = admin.client.post(MFA + "/registration/options", headers={**admin.headers, "origin": "https://evil.invalid"})
         check(S, "passkey registration from a foreign origin -> 403", r.status_code == 403, f"{r.status_code}")
@@ -957,7 +1003,7 @@ try:
         r = admin.write("POST", f"/api/v1/admin/applications/{app_id}/notes", json={"note": "smoke note"})
         check(S3, "internal note recorded in the history", r.is_success
               and [e["action"] for e in r.json()["events"]] == ["approve", "note"], r.text[:200])
-    r = httpx.post(f"{API}/api/v1/public/streamers/{slug_a}/upload-grant", json={"kind": "voice"}, headers=ORIGIN,
+    r = httpx.post(f"{API}/api/v1/public/streamers/{slug_a}/upload-grant", json={"kind": "voice"}, headers=DONOR_ORIGIN,
                    timeout=15)
     grant = r.json() if r.status_code in (200, 201) else {}
     check(S, "upload grant issued (no upload, no R2 write)", r.status_code in (200, 201) and bool(grant), r.text[:150])
@@ -975,7 +1021,7 @@ try:
                   timeout=15)
     check(S, "status: wrong token and unknown order give the same 404", a.status_code == b.status_code == 404
           and a.json() == b.json(), f"{a.status_code} {b.status_code}")
-    r = httpx.post(f"{API}/api/v1/public/donations/{order}/confirm", headers={**ORIGIN, "x-status-token": "0" * 43},
+    r = httpx.post(f"{API}/api/v1/public/donations/{order}/confirm", headers={**DONOR_ORIGIN, "x-status-token": "0" * 43},
                    json={"razorpay_payment_id": "pay_authtest", "razorpay_order_id": order,
                          "razorpay_signature": "0" * 64}, timeout=15)
     check(S, "confirm with a wrong status token -> 4xx before any provider call", 400 <= r.status_code < 500,
@@ -1087,7 +1133,7 @@ try:
     # ── admin email correction (D11): synthetic users only, no email sent ───
     S = "admin-email"
     anon = httpx.put(f"{API}/api/v1/admin/users/{ids['plain']}/email", json={"email": email("d11x")},
-                     headers=ORIGIN, timeout=15)
+                     headers=ADMIN_ORIGIN, timeout=15)
     if anon.status_code in (404, 405):  # the deployed release predates D11
         blocked(S, "Admin email correction (D11)", "not deployed on DEV yet; needs an approved DEV deploy")
     else:
@@ -1150,7 +1196,7 @@ try:
 
     # ── creator ownership transfer (D13): synthetic users and creator only, no external call ──
     S = "owner-transfer"
-    anon = httpx.post(f"{API}/api/v1/admin/creators/{ids['a']}/owner/transfer", headers=ORIGIN, timeout=15,
+    anon = httpx.post(f"{API}/api/v1/admin/creators/{ids['a']}/owner/transfer", headers=ADMIN_ORIGIN, timeout=15,
                       json={"user_id": ids["plain"], "expected_owner_id": ids["owner_a"]})
     if anon.status_code in (404, 405):  # the deployed release predates D13
         blocked(S, "Admin creator ownership transfer (D13)", "not deployed on DEV yet; needs an approved DEV deploy")
@@ -1346,9 +1392,9 @@ try:
                          if isinstance(v, SecretStr) and len(v.get_secret_value()) >= 8]
         check(S, "D5 no configured secret in the response", not [v for v in secret_values if v in r.text])
         check(S, "D5 read-only: POST -> 405",
-              httpx.post(API + "/api/v1/public/config", json={}, headers=ORIGIN, timeout=15).status_code == 405)
+              httpx.post(API + "/api/v1/public/config", json={}, headers=DONOR_ORIGIN, timeout=15).status_code == 405)
         check(S, "D5 no contact-form submission route", httpx.post(API + "/api/v1/public/contact", json={},
-                                                                  headers=ORIGIN, timeout=15).status_code == 404)
+                                                                  headers=DONOR_ORIGIN, timeout=15).status_code == 404)
 
     # ── bots: disabled ──────────────────────────────────────────────────────
     S = "bots"
@@ -1373,13 +1419,17 @@ finally:
                           "AND j.status IN ('queued', 'running')", (TAG + "%",)).fetchone()[0]
         return n == 0
     wait_for(_open_jobs, 60)
+    left, problems = None, []
     try:
         with db() as c, fixture_db() as owner:
-            left = cleanup(c, owner, DOMAIN, STARTED, rate_limit_keys(EMAILS, SUITE_IP), tag=TAG)
+            left = cleanup(c, owner, DOMAIN, STARTED, SUITE_IP, tag=TAG)
         print("cleanup left: " + ", ".join(f"{k}={v}" for k, v in left.items()), flush=True)
         check("cleanup", "no synthetic row left", all(v == 0 for v in left.values()), str(left))
     except Exception as exc:  # noqa: BLE001 - a failed cleanup is a FAIL with what is left, never silent
+        left, problems = getattr(exc, "left", None), getattr(exc, "problems", []) or [f"{type(exc).__name__}: {exc}"]
         check("cleanup", "no synthetic row left", False, f"{type(exc).__name__}: {exc}")
+    state = smoke_policy.journal_finish(JOURNAL, left, problems)
+    print(f"run journal {JOURNAL}: {state}" + ("" if state == "clean" else "; run again with --recover"), flush=True)
 
 # ── logs: no token, CSRF value, OBS token, reset/invite link or password anywhere ──
 since = STARTED.strftime("%Y-%m-%d %H:%M:%S")
@@ -1403,6 +1453,13 @@ if EMAIL_MODE == "guarded":
     ok, detail = smoke_policy.invite_refusal_logged(journal, ids.get("admin"), REFUSED_INVITE)
     check("logs", "the security log records the refusal reason: invite_delivery_unconfirmed (EmailRecipientNotAllowed) "
           "for this invitation, withdrawn, never created", ok, detail)
+if ORIGINS["admin"] != ORIGINS["session"]:
+    n = smoke_policy.logged(journal, security_event="login_rejected", reason="admin_off_admin_origin",
+                            user_id=ids.get("admin"))
+    check("logs", "the admin sign-in from the session origin was refused as admin_off_admin_origin", n >= 1, str(n))
+if ORIGINS["session"] != ORIGINS["donor"]:
+    n = smoke_policy.logged(journal, security_event="signup_rejected", reason="bad_origin")
+    check("logs", "the signup from a non-donor origin was refused as bad_origin", n >= 1, str(n))
 
 # ── checks this environment cannot run (credentials / approval) ─────────────
 for name, why in (
