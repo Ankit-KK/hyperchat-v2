@@ -40,6 +40,8 @@ _REFUSALS = {
     "step_up_required": (403, "Approve this action with your passkey"),
     "not_owner": (403, "Only the recorded owner account approves payout batches"),
     "already_approved": (409, "You already approved this batch"),
+    "payout_block": (409, "A payment block is in force for a creator in this batch: resolve it, or reject the batch"),
+    "payout_gate_closed": (409, "The payout gate is closed: check the payment monitors and evidence, then try again"),
     "balance_changed": (409, "A creator's balance fell since the build (refund, hold or dispute): reject the batch "
                              "and walk again"),
 }

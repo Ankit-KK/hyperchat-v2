@@ -1811,6 +1811,7 @@ FIXTURE_EXPORT = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{EX
     encoding="utf-8"))
 EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")
 EXPORT_FN = "ledger_payout_export_batch"
+BLOCK_FN = "ledger_payout_batch_payment_block"  # owner-only: W4's gate and blocks, read by every step
 EXPORT_REPLACED = {"ledger_payout_batch_problem", "ledger_payout_batch_approve", "ledger_payout_manifest_build",
                    "ledger_payout_batch_reject", "ledger_payout_walk_prepare"}
 
@@ -1826,16 +1827,16 @@ def test_the_export_head_adds_two_tables_and_one_definer_and_replaces_only_the_f
     assert snap == FIXTURE_EXPORT["snapshots"][FIXTURE_EXPORT["heads"][EXPORT_HEAD]]
     assert snapshot.behaviour(i10_problems, snap, EXPORT_HEAD) == FIXTURE_EXPORT["behaviours"][
         FIXTURE_EXPORT["behaviour_heads"][EXPORT_HEAD]]
-    assert set(snap["functions"]) - set(before["functions"]) == {EXPORT_FN}
+    assert set(snap["functions"]) - set(before["functions"]) == {EXPORT_FN, BLOCK_FN}
     assert set(snap["definers"]) - set(before["definers"]) == {EXPORT_FN}
     assert snap["functions"]["ledger_payout_batch_problem"]["args"] == "p_batch bigint, p_for text"
     assert set(snap["triggers"]) - set(before["triggers"]) == {
         f"{t}.{t}_append_only{x}" for t in EXPORT_TABLES for x in ("", "_truncate")}
     assert snap["no_data_relations"] == sorted({*before["no_data_relations"], *EXPORT_TABLES})
     changed = {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)}
-    assert changed == EXPORT_REPLACED | {EXPORT_FN}  # exactly these pins moved
-    moved = {"functions": {"ledger_payout_batch_problem", EXPORT_FN}, "fn_acls": {EXPORT_FN},
-             "pins": EXPORT_REPLACED | {EXPORT_FN}}  # headers and ACLs of the re-rendered four do not move
+    assert changed == EXPORT_REPLACED | {EXPORT_FN, BLOCK_FN}  # exactly these pins moved
+    moved = {"functions": {"ledger_payout_batch_problem", EXPORT_FN, BLOCK_FN}, "fn_acls": {EXPORT_FN, BLOCK_FN},
+             "pins": EXPORT_REPLACED | {EXPORT_FN, BLOCK_FN}}  # headers and ACLs of the re-rendered four do not move
     for k, names in moved.items():
         assert {n: v for n, v in snap[k].items() if n not in names} ==             {n: v for n, v in before[k].items() if n not in names}, k
     assert snap["roles"] == before["roles"]

@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "9007": "7cbb92d8f82daa9d772b677a104910fee3977459c8903b3a09a3f8e1343a24c9"
+  "9007": "2e6e898f2ff7f116b4cfa139a87f7903bfb3e512f5151b0bcd331671fc4d6522"
  },
  "behaviours": {
-  "7cbb92d8f82daa9d772b677a104910fee3977459c8903b3a09a3f8e1343a24c9": {
+  "2e6e898f2ff7f116b4cfa139a87f7903bfb3e512f5151b0bcd331671fc4d6522": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -2784,6 +2784,23 @@
       "function|ledger_payout_batch_close|function_acl:ledger_payout_batch_close(p_as_of timestamp with time zone):hyperchat_stepup:EXECUTE",
       "function|ledger_payout_batch_close|function_acl:ledger_payout_batch_close(p_as_of timestamp with time zone):hyperchat_worker:EXECUTE"
      ],
+     "exec:ledger_payout_batch_payment_block": [
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):PUBLIC:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_app:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_auth:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_ledger:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_migrator:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_rates:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_readonly:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_stepup:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_worker:EXECUTE"
+     ],
      "exec:ledger_payout_batch_problem": [
       "function|ledger_payout_batch_problem|function_acl:ledger_payout_batch_problem(p_batch bigint, p_for text):PUBLIC:EXECUTE",
       "function|ledger_payout_batch_problem|function_acl:ledger_payout_batch_problem(p_batch bigint, p_for text):hyperchat_alertdelivery:EXECUTE",
@@ -4229,6 +4246,9 @@
      "proisstrict:ledger_payout_batch_close": [
       "function|ledger_payout_batch_close|function_attr:proisstrict"
      ],
+     "proisstrict:ledger_payout_batch_payment_block": [
+      "function|ledger_payout_batch_payment_block|function_attr:proisstrict"
+     ],
      "proisstrict:ledger_payout_batch_problem": [
       "function|ledger_payout_batch_problem|function_attr:proisstrict"
      ],
@@ -4531,6 +4551,9 @@
      ],
      "prosecdef:ledger_payout_batch_close": [
       "function|ledger_payout_batch_close|security"
+     ],
+     "prosecdef:ledger_payout_batch_payment_block": [
+      "function|ledger_payout_batch_payment_block|security"
      ],
      "prosecdef:ledger_payout_batch_problem": [
       "function|ledger_payout_batch_problem|security"
@@ -14489,6 +14512,23 @@
       "function|ledger_payout_batch_close|function_acl:ledger_payout_batch_close(p_as_of timestamp with time zone):hyperchat_stepup:EXECUTE",
       "function|ledger_payout_batch_close|function_acl:ledger_payout_batch_close(p_as_of timestamp with time zone):hyperchat_worker:EXECUTE"
      ],
+     "exec:ledger_payout_batch_payment_block": [
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):PUBLIC:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_alertdelivery:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_app:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_auth:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_invoice_scan:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_ledger:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_ledger_poster:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_lifecycle:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_migrator:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_paymonitor:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_payrecovery:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_rates:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_readonly:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_stepup:EXECUTE",
+      "function|ledger_payout_batch_payment_block|function_acl:ledger_payout_batch_payment_block(p_batch bigint):hyperchat_worker:EXECUTE"
+     ],
      "exec:ledger_payout_batch_problem": [
       "function|ledger_payout_batch_problem|function_acl:ledger_payout_batch_problem(p_batch bigint, p_for text):PUBLIC:EXECUTE",
       "function|ledger_payout_batch_problem|function_acl:ledger_payout_batch_problem(p_batch bigint, p_for text):hyperchat_alertdelivery:EXECUTE",
@@ -15934,6 +15974,9 @@
      "proisstrict:ledger_payout_batch_close": [
       "function|ledger_payout_batch_close|function_attr:proisstrict"
      ],
+     "proisstrict:ledger_payout_batch_payment_block": [
+      "function|ledger_payout_batch_payment_block|function_attr:proisstrict"
+     ],
      "proisstrict:ledger_payout_batch_problem": [
       "function|ledger_payout_batch_problem|function_attr:proisstrict"
      ],
@@ -16236,6 +16279,9 @@
      ],
      "prosecdef:ledger_payout_batch_close": [
       "function|ledger_payout_batch_close|security"
+     ],
+     "prosecdef:ledger_payout_batch_payment_block": [
+      "function|ledger_payout_batch_payment_block|security"
      ],
      "prosecdef:ledger_payout_batch_problem": [
       "function|ledger_payout_batch_problem|security"
@@ -23417,10 +23463,10 @@
   }
  },
  "heads": {
-  "9007": "d7059683dd36f2c8b907f6a706c935064412da875fceda57fd9462804c1d696c"
+  "9007": "c4c61d4d114d0fd1f4a291eaf48f799b77101c0887ec0bd6413102e7b426ab24"
  },
  "snapshots": {
-  "d7059683dd36f2c8b907f6a706c935064412da875fceda57fd9462804c1d696c": {
+  "c4c61d4d114d0fd1f4a291eaf48f799b77101c0887ec0bd6413102e7b426ab24": {
    "column_acl": [
     [
      "donations",
@@ -23777,6 +23823,7 @@
     "ledger_payout_batch_close": [
      "hyperchat_ledger"
     ],
+    "ledger_payout_batch_payment_block": [],
     "ledger_payout_batch_problem": [],
     "ledger_payout_batch_reject": [
      "hyperchat_app"
@@ -24254,6 +24301,16 @@
      ],
      "provolatile": "v",
      "returns": "record",
+     "strict": false
+    },
+    "ledger_payout_batch_payment_block": {
+     "args": "p_batch bigint",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "s",
+     "returns": "text",
      "strict": false
     },
     "ledger_payout_batch_problem": {
@@ -25062,10 +25119,11 @@
     "ledger_payout_account_fingerprint": "852476f13dbcbc611656f98d1b0a6dae",
     "ledger_payout_batch_approve": "d81af7262c83caae02f2d0f326c2ecfe",
     "ledger_payout_batch_close": "48b9528209aa397949d3800bd7087721",
-    "ledger_payout_batch_problem": "5b124d994be40758f5a362c2e3dc716b",
+    "ledger_payout_batch_payment_block": "4b6d7010ad95cfd11adf7b63d2218319",
+    "ledger_payout_batch_problem": "0b2e6cc8f1fdb01f2640306c2edcd3ae",
     "ledger_payout_batch_reject": "0cfa273af243fc5f4b615f151a35feb5",
     "ledger_payout_config_guard": "88b99029f5247314660830730c2ec317",
-    "ledger_payout_export_batch": "2129cf0d2f3cd75d5293032bcd3e65cd",
+    "ledger_payout_export_batch": "49de8c93c98bb846eb0c3746ad624397",
     "ledger_payout_figures": "ca27ff02290e23530655415f941609c5",
     "ledger_payout_manifest_build": "de27fc405a457baf6414f49cf98c5e70",
     "ledger_payout_shadow_build": "6bbbdb9fa15aa02e9ccb3e0765a804d8",

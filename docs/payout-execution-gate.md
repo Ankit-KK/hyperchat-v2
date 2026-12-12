@@ -27,6 +27,12 @@ open | approved | manifested --reject--> rejected      open | approved | manifes
 * Audit: the `exported` event, the export row, one `ledger_payout_export_deliveries` row per delivery (actor, grant,
   sha256, time; the delivery count and last delivery are derived from them) and a `payout_export_delivered` security
   log line.
+* **W4 blocks and gate.** Approval, the manifest, the export and every re-delivery refuse, writing nothing and leaving
+  the step-up grant unspent, with `payout_gate_closed` (`payment_payout_gate()` is closed for every provider, or for a
+  provider a creator in the batch was paid through) or `payout_block` (`payout_blocks_in_force` reports any row for a
+  creator in the batch). Both are read inside the action's transaction. W4's evidence writers do not take the payout
+  lock, so a block committed while an action is running is not seen by that action. One blocked creator holds the whole
+  batch, and a new walk includes that creator again: the walker does not yet exclude them. Rejection stays allowed.
 * An exported batch keeps its instructions deducted from the creators' balances. There is **no abandon path**. If the
   file was never used, the owner voids it by hand after confirming that nothing was paid (an owner-run SQL
   statement, recorded in the owner's own log); until then the balance stays deducted.
@@ -39,8 +45,8 @@ open | approved | manifested --reject--> rejected      open | approved | manifes
    administrator or a job states.
 3. **A decided bank format** and a place that decrypts account numbers. The database cannot (the application holds the
    key), so an executor needs a controlled, audited decrypt path of its own.
-4. **The OD-5 clearance check** (`payment_payout_clearance_check`) called by every executor, and the live block and
-   gate re-checks of the payout path's later PR (W4's blocks view and gate).
+4. **The OD-5 clearance check** (`payment_payout_clearance_check`) called by every executor, and the same W4
+   block and gate re-check at the moment of execution.
 5. **L-FX-1** per-donation withholding and the Stripe payout-eligibility answers (G1, G2).
 
 Until all of this exists the export is a record of what *would* be sent, nothing more.

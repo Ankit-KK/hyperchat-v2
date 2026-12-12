@@ -16,6 +16,7 @@ from tests.integration import DOMAIN, fixture_db, make_streamer, make_user, requ
 from tests.payments.test_accounting_db import _paid
 from tests.payments.test_ledger_db import LEDGER, ROLES, _paid_in, _post, _refund, as_role
 from tests.payments.test_ledger_payout_db import _adjust, _admin, _build, _now, drop_alerts  # noqa: F401
+from tests.payments.test_reversals_b_db import _evidence_at, _monitor_ran, _resolve_mismatches
 from tests.stepup.test_mfa_api import ceremony, enroll
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture)
 from tests.stepup.test_sec_a_f_db import GRANT, api, browser  # noqa: F401 (api: the fixture)
@@ -30,7 +31,14 @@ LEDGER_FNS = {"public.ledger_payout_walk_prepare(timestamp with time zone)",
               "public.ledger_payout_walk_candidates(timestamp with time zone)",
               "public.ledger_payout_batch_close(timestamp with time zone)"}
 OWNER_FNS = {"public.ledger_payout_config_guard()", "public.ledger_payout_account_fingerprint(uuid)",
-             "public.ledger_payout_batch_problem(bigint, text)"}
+             "public.ledger_payout_batch_problem(bigint, text)", "public.ledger_payout_batch_payment_block(bigint)"}
+
+
+@pytest.fixture(autouse=True)
+def gate_open():
+    """Every step reads W4's gate (9007): fresh monitor runs and no unresolved mismatch left by another suite."""
+    _resolve_mismatches()
+    _monitor_ran()
 
 
 def _creator(account: str | None = "verified") -> tuple[str, str]:
@@ -534,6 +542,69 @@ def test_a_manifested_batch_expires_a_window_after_its_manifest_not_after_its_bu
     _age_event(batch, "manifested", "4 days")
     assert _prepare(_now())[0] >= 1 and _voided(sid) == 1  # past it: expired, owed again, not deducted forever
     assert _export(a, ha, auth, batch).json()["code"] == "not_open"
+
+
+def _written(batch: int) -> tuple:
+    with fixture_db() as conn:
+        return conn.execute(
+            "SELECT (SELECT count(*) FROM public.ledger_payout_batch_events WHERE batch_id = %(b)s), "
+            "(SELECT count(*) FROM public.ledger_payout_manifests WHERE batch_id = %(b)s), "
+            "(SELECT count(*) FROM public.ledger_payout_exports WHERE batch_id = %(b)s), "
+            "(SELECT count(*) FROM public.ledger_payout_export_deliveries WHERE batch_id = %(b)s)",
+            {"b": batch}).fetchone()
+
+
+@pytest.mark.parametrize("stage", ["approve", "manifest", "export", "redeliver"])
+def test_a_closed_gate_or_a_w4_block_refuses_every_step_and_writes_nothing(api, policy, stage):  # noqa: F811
+    sid, _ = _creator()
+    batch = _batch(sid)
+    a, ha, auth, owner = _admin_session(api, f"payb-k-{stage}")
+    policy(owner)
+    steps = {"approve": lambda: _approve(a, ha, auth, batch, _digest(batch)),
+             "manifest": lambda: _post_with(a, ha, auth, "payout.manifest.export", batch, {}, "manifest", None),
+             "export": lambda: _export(a, ha, auth, batch),
+             "redeliver": lambda: _export(a, ha, auth, batch)}
+    for name, step in steps.items():  # no block: every earlier step is allowed
+        if name == stage:
+            break
+        assert step().status_code == 200, name
+    before = _written(batch)
+
+    def refused(code: str) -> None:
+        r = steps[stage]()
+        assert r.status_code == 409 and r.json()["code"] == code, r.text
+        assert _written(batch) == before
+
+    _monitor_ran(ok=False)
+    refused("payout_gate_closed")
+    _monitor_ran()
+    assert steps[stage]().status_code == 200  # the gate is open again and nothing is blocked: allowed
+    before = _written(batch)
+    did, pid = _paid(sid, 100)  # a later payment, not in the ledger: no balance or ledger check can see its dispute
+    _evidence_at(did, pid, "dispute", f"disp_{secrets.token_hex(6)}", "open", 0)
+    if stage in ("approve", "manifest"):
+        return  # the step is done once per batch: the block case needs its own batch (next test)
+    refused("payout_block")
+
+
+@pytest.mark.parametrize("stage", ["approve", "manifest", "export"])
+def test_a_w4_block_refuses_approval_manifest_and_first_export(api, policy, stage):  # noqa: F811
+    sid, _ = _creator()
+    batch = _batch(sid)
+    a, ha, auth, owner = _admin_session(api, f"payb-w-{stage}")
+    policy(owner)
+    if stage != "approve":
+        assert _approve(a, ha, auth, batch, _digest(batch)).status_code == 200
+    if stage == "export":
+        assert _post_with(a, ha, auth, "payout.manifest.export", batch, {}, "manifest", None).status_code == 200
+    before = _written(batch)
+    did, pid = _paid(sid, 100)
+    _evidence_at(did, pid, "dispute", f"disp_{secrets.token_hex(6)}", "open", 0)
+    r = {"approve": lambda: _approve(a, ha, auth, batch, _digest(batch)),
+         "manifest": lambda: _post_with(a, ha, auth, "payout.manifest.export", batch, {}, "manifest", None),
+         "export": lambda: _export(a, ha, auth, batch)}[stage]()
+    assert r.status_code == 409 and r.json()["code"] == "payout_block", r.text
+    assert _written(batch) == before
 
 
 def test_the_batch_check_has_one_overload_and_answers_per_purpose(policy):

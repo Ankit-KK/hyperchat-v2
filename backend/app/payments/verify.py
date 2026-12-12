@@ -1394,13 +1394,14 @@ _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustm
 _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
                  "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
 _EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")  # 9007 (placeholder number)
-_PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 and PG15 (identical); the five replaced 0090 functions + the export
-    "ledger_payout_batch_problem": "5b124d994be40758f5a362c2e3dc716b",
+_PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 and PG15 (identical); the replaced 0090 functions, the W4 check, the export
+    "ledger_payout_batch_problem": "0b2e6cc8f1fdb01f2640306c2edcd3ae",
     "ledger_payout_batch_approve": "d81af7262c83caae02f2d0f326c2ecfe",
     "ledger_payout_manifest_build": "de27fc405a457baf6414f49cf98c5e70",
     "ledger_payout_batch_reject": "0cfa273af243fc5f4b615f151a35feb5",
     "ledger_payout_walk_prepare": "9fbc1e5c907a3165bf8abdc984b749dc",
-    "ledger_payout_export_batch": "2129cf0d2f3cd75d5293032bcd3e65cd"}
+    "ledger_payout_batch_payment_block": "4b6d7010ad95cfd11adf7b63d2218319",
+    "ledger_payout_export_batch": "49de8c93c98bb846eb0c3746ad624397"}
 _PAYOUT_BATCH_PINS = {  # md5(prosrc), read on PG17 and PG15 (identical)
     "ledger_payout_config_guard": "88b99029f5247314660830730c2ec317",
     "ledger_payout_account_fingerprint": "852476f13dbcbc611656f98d1b0a6dae",
@@ -2281,9 +2282,12 @@ HEAD_DELTAS = {
         "reads the export body), the one step-up bound export definer (EXECUTE hyperchat_app; the actor is the "
         "claimed grant's user, who must be the recorded owner account), and ledger_payout_batch_problem replaced by "
         "its two-argument form (the one-argument signature is dropped) with approve, manifest, reject and "
-        "walk_prepare re-rendered from 0090 (call site, terminal-event list and expiry clock only).",
+        "walk_prepare re-rendered from 0090 (call site, terminal-event list and expiry clock only); the owner-only "
+        "ledger_payout_batch_payment_block refuses every step while 0084's gate is closed or a block is in force.",
         functions={"ledger_payout_batch_problem": _fn("p_batch bigint, p_for text", "text", "plpgsql", _SPT_ONLY,
                                                       volatile="s"),
+                   "ledger_payout_batch_payment_block": _fn("p_batch bigint", "text", "plpgsql", _SPT_ONLY,
+                                                            volatile="s"),
                    "ledger_payout_export_batch": _fn("p_batch bigint", "record", "plpgsql", _SPT_ONLY)},
         pins=_PAYOUT_EXPORT_PINS,
         triggers={(t, f"{t}_append_only{x}"): ("ledger_entries_append_only", "BEFORE", level, events)
@@ -2291,7 +2295,8 @@ HEAD_DELTAS = {
                   for x, level, events in (("", "ROW", frozenset({"UPDATE", "DELETE"})),
                                            ("_truncate", "STATEMENT", frozenset({"TRUNCATE"})))},
         definers=frozenset({"ledger_payout_export_batch"}),
-        fn_acls={"ledger_payout_batch_problem": frozenset(), "ledger_payout_export_batch": frozenset({"hyperchat_app"})},
+        fn_acls={"ledger_payout_batch_problem": frozenset(), "ledger_payout_batch_payment_block": frozenset(),
+                 "ledger_payout_export_batch": frozenset({"hyperchat_app"})},
         relations={t: {"data": False} for t in _EXPORT_TABLES},
         table_acls={"ledger_payout_exports": {"hyperchat_readonly": ("SELECT",)},
                     "ledger_payout_export_deliveries": {"hyperchat_readonly": ("SELECT",),

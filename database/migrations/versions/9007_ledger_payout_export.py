@@ -26,7 +26,12 @@ Objects:
           the live re-check codes of ledger_payout_batch_problem, step_up_required.
 * ledger_payout_batch_problem(batch, p_for)  REPLACES 0090's one-argument function (that signature is DROPPED, so
           exactly one overload exists): p_for is 'approve', 'manifest' or 'export'; the first two answer exactly as
-          before, 'export' wants a manifested, unexported batch inside the window counted from the manifest.
+          before, 'export' wants a manifested, unexported batch inside the window counted from the manifest. Each
+          purpose ends with the W4 check below, so none of them passes while a payment block is in force.
+* ledger_payout_batch_payment_block(batch)  owner-only: NULL, 'payout_gate_closed' or 'payout_block', read from
+          0084's payment_payout_gate() and payout_blocks_in_force() for every included creator. Also run on a
+          re-delivery. It runs in the action's transaction, after the payout advisory lock and before the step-up
+          claim: a refusal writes nothing. W4's writers do not take that lock (docs/payout-execution-gate.md).
           approve, manifest, reject and walk_prepare are re-rendered from 0090 with only their call site or their
           terminal-event list changed.
 
@@ -66,6 +71,7 @@ NEW_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")
 APP_READ = ("ledger_payout_export_deliveries",)  # no body: the bytes come only through the step-up definer
 PROBLEM_NEW = "public.ledger_payout_batch_problem(bigint, text)"
 EXPORT_FN = "public.ledger_payout_export_batch(bigint)"
+BLOCK_FN = "public.ledger_payout_batch_payment_block(bigint)"
 REPLACED = ("APPROVE_SQL", "MANIFEST_SQL", "REJECT_SQL", "PREPARE_SQL")
 
 
@@ -108,7 +114,30 @@ _PROBLEM = _once(_PROBLEM, "        SELECT * INTO b FROM public.ledger_payout_ba
                  "        IF p_for IS NULL OR p_for NOT IN ('approve', 'manifest', 'export') THEN\n"
                  "            RETURN 'bad_request';\n        END IF;\n"
                  "        SELECT * INTO b FROM public.ledger_payout_batches WHERE id = p_batch;\n")
-PROBLEM_SQL = _once(_PROBLEM, _OPEN_OLD, _OPEN_NEW)
+_PROBLEM = _once(_PROBLEM, _OPEN_OLD, _OPEN_NEW)
+# last, so every earlier answer stays what it was
+PROBLEM_SQL = _once(_PROBLEM, "        RETURN NULL;\n    END $$",
+                    "        RETURN public.ledger_payout_batch_payment_block(p_batch);\n    END $$")
+
+# A block or a closed gate (W4, 0084): an error inside either function propagates, so it refuses too.
+BLOCK_SQL = """
+    CREATE FUNCTION public.ledger_payout_batch_payment_block(p_batch bigint) RETURNS text
+    LANGUAGE plpgsql STABLE SET search_path = pg_catalog, pg_temp AS $$
+    DECLARE v text;
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM public.payment_payout_gate() g WHERE g.ok) THEN
+            RETURN 'payout_gate_closed';  -- closed for every provider: nothing moves on, whatever the lines
+        END IF;
+        -- shortcut: one call per creator line, each scans the block rows; read them once if batches grow large
+        SELECT CASE WHEN bool_or(f.reason = 'gate_closed') THEN 'payout_gate_closed'
+                    WHEN count(*) > 0 THEN 'payout_block' END
+            INTO v
+            FROM public.ledger_payout_batch_lines l
+            CROSS JOIN LATERAL public.payout_blocks_in_force(l.streamer_id, now()) f
+            WHERE l.batch_id = p_batch AND l.excluded_reason IS NULL;
+        RETURN v;
+    END $$
+"""
 
 _CALL = "public.ledger_payout_batch_problem(p_batch)"
 APPROVE_SQL = _once(_replace_fn(M.APPROVE_SQL), _CALL, "public.ledger_payout_batch_problem(p_batch, 'approve')")
@@ -189,6 +218,11 @@ EXPORT_SQL = f"""
                            AND e.event = 'approved' AND e.actor_user_id = v_owner) THEN
                 RETURN QUERY SELECT 'not_approved'::text, NULL::text, NULL::text, NULL::integer; RETURN;
             END IF;
+        ELSE  -- the stored bytes do not leave again while a block is in force
+            v_problem := public.ledger_payout_batch_payment_block(p_batch);
+            IF v_problem IS NOT NULL THEN
+                RETURN QUERY SELECT v_problem, NULL::text, NULL::text, NULL::integer; RETURN;
+            END IF;
         END IF;
         v_grant := public.stepup_authorize('{EXPORT_ACTION}', 'payout-batch:' || p_batch, '{{}}'::jsonb,
                                            'ledger_payout_exports.insert');
@@ -247,7 +281,7 @@ SELF_CHECK_SQL = f"""
                     END IF;
                 END LOOP;
             END LOOP;
-            FOREACH f IN ARRAY ARRAY['{PROBLEM_NEW}', '{EXPORT_FN}'] LOOP
+            FOREACH f IN ARRAY ARRAY['{PROBLEM_NEW}', '{BLOCK_FN}', '{EXPORT_FN}'] LOOP
                 IF has_function_privilege(g, f, 'EXECUTE') <> (g = 'hyperchat_app' AND f = '{EXPORT_FN}') THEN
                     bad := bad || format('%s EXECUTE %s', g, f);
                 END IF;
@@ -280,6 +314,7 @@ def upgrade() -> None:
                    "FOR EACH ROW EXECUTE FUNCTION public.ledger_entries_append_only()")
         op.execute(f"CREATE TRIGGER {table}_append_only_truncate BEFORE TRUNCATE ON public.{table} "
                    "FOR EACH STATEMENT EXECUTE FUNCTION public.ledger_entries_append_only()")
+    op.execute(BLOCK_SQL)
     op.execute(PROBLEM_SQL)  # the new two-argument function first; its callers are re-rendered next
     for sql in (APPROVE_SQL, MANIFEST_SQL, REJECT_SQL, PREPARE_SQL, EXPORT_SQL):
         op.execute(sql)
@@ -289,7 +324,7 @@ def upgrade() -> None:
         op.execute(f"GRANT SELECT ON public.{table} TO hyperchat_readonly")
     for table in APP_READ:
         op.execute(f"GRANT SELECT ON public.{table} TO hyperchat_app")
-    op.execute(f"REVOKE ALL ON FUNCTION {PROBLEM_NEW}, {EXPORT_FN} FROM {EVERYONE}")
+    op.execute(f"REVOKE ALL ON FUNCTION {PROBLEM_NEW}, {BLOCK_FN}, {EXPORT_FN} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {EXPORT_FN} TO hyperchat_app")
     op.execute(SELF_CHECK_SQL)
 
@@ -312,7 +347,7 @@ def downgrade() -> None:
     op.execute(M.PROBLEM_SQL)  # the one-argument function back, then its callers as 0090 rendered them
     for sql in (M.APPROVE_SQL, M.MANIFEST_SQL, M.REJECT_SQL, M.PREPARE_SQL):
         op.execute(_replace_fn(sql))
-    op.execute(f"DROP FUNCTION {PROBLEM_NEW}")
+    op.execute(f"DROP FUNCTION {PROBLEM_NEW}, {BLOCK_FN}")
     op.execute(f"REVOKE ALL ON FUNCTION {M.PROBLEM} FROM {EVERYONE}")
     op.execute("DROP TABLE public.ledger_payout_export_deliveries, public.ledger_payout_exports")
     op.execute("DROP INDEX public.ledger_payout_batch_events_manifested")

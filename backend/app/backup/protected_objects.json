@@ -780,6 +780,10 @@
     "hyperchat_ledger"
    ]
   },
+  "public.ledger_payout_batch_payment_block(bigint)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.ledger_payout_batch_problem(bigint)": {
    "from": "0001",
    "roles": []
