@@ -1702,6 +1702,10 @@ def test_the_segment_sign_in_count_covers_the_suite():
     assert [b for b, _, _ in sp.IP_LOGIN_BUCKETS] == ["auth:login", "auth:login-day"]
     from app.auth.service import LOGIN_LIMITS
     assert [(b, lim, w) for k, b, lim, w in LOGIN_LIMITS if k == "ip"] == list(sp.IP_LOGIN_BUCKETS)
+    for bucket, limit, window, need, path in sp.RUN_IP_NEED:  # every call of the path counts (a conservative need)
+        assert src.count(path + '"') == need + (2 if bucket == "signup:create" else 0), bucket  # + 2 refused origins
+    from app.routers.signups import RATE
+    assert RATE == sp.RUN_IP_NEED[0][:3]
 
 
 ADDR = "198.51.100.77"
@@ -1813,10 +1817,15 @@ def test_the_run_refuses_without_sign_in_headroom_on_the_shared_address(ip_db):
     assert sp.ip_headroom(app, ADDR) is None  # an expired window holds nothing
     _hit(app, 80, "auth:login-day")
     assert "auth:login-day holds 80" in sp.ip_headroom(app, ADDR)
+    app.execute("DELETE FROM public.rate_limits WHERE ip_address = %s", (f"ip:{ADDR}",))
+    _hit(app, 3, "signup:create")
+    assert sp.ip_headroom(app, ADDR) is None  # 3 + the run's 2 = the limit of 5
+    _hit(app, 1, "signup:create")
+    assert "signup:create holds 4" in sp.ip_headroom(app, ADDR)
 
 
 @requires_db
-def test_cleanup_and_recover_never_touch_the_shared_address(run_db, tmp_path):
+def test_cleanup_never_touches_the_shared_address(run_db, tmp_path):
     owner, app = run_db
     started = _now(owner)
     _seed_run(owner, app)
@@ -1824,12 +1833,13 @@ def test_cleanup_and_recover_never_touch_the_shared_address(run_db, tmp_path):
         app.execute("INSERT INTO public.rate_limits (ip_address, endpoint, request_count) VALUES (%s, %s, 11)",
                     (f"ip:{ADDR}", bucket))
     try:
-        path = None
-        if hasattr(os, "getuid"):
+        if hasattr(os, "getuid"):  # an ip: key in a journal is refused, never deleted
             d = sp.journal_dir(str(tmp_path / "journal"))
             path = sp.journal_start(d, "smoke_dev_backend", TAG, started, "api", target()[0])
-            sp.journal_update(path, suite_ip=ADDR, identities={"rate_keys": [f"ip:{ADDR}"]})  # even if journaled
-        left = sp.cleanup(app, owner, DOMAIN, started, tag=TAG, journal=path)
+            sp.journal_update(path, suite_ip=ADDR, identities={"rate_keys": [f"ip:{ADDR}"]})
+            with pytest.raises(sp.CleanupRefused, match="is not one of this run's keys"):
+                sp.cleanup(app, owner, DOMAIN, started, tag=TAG, journal=path)
+        left = sp.cleanup(app, owner, DOMAIN, started, tag=TAG)
         assert all(v == 0 for v in left.values()), left
         assert owner.execute("SELECT count(*) FROM public.rate_limits WHERE ip_address = %s AND request_count = 11",
                              (f"ip:{ADDR}",)).fetchone()[0] == 4
@@ -1929,3 +1939,57 @@ def test_a_cleanup_killed_midway_is_finished_by_recover_from_the_journaled_ident
     assert owner.execute("SELECT count(*) FROM public.users WHERE id = ANY(%s::uuid[])",
                          ([ids["owner_a"], ids["admin"]],)).fetchone()[0] == 0
     assert sp.start_refusal(d, "smoke_dev_backend") is None and _guard_enabled() == ("O",)
+
+
+@requires_db
+@posix
+@pytest.mark.parametrize("case", ["a real user's id", "a real creator's slug", "a foreign rate key", "malformed",
+                                  "a non-uuid id", "an unknown field"])
+def test_recover_refuses_journaled_identities_that_are_not_provably_the_runs(run_db, tmp_path, case):
+    import json
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    real = _user(owner, None, email="keep-journal@realkeep.invalid")
+    real_c = _creator(owner, "realkeep-journal")
+    identities = {"a real user's id": {"users": [real]}, "a real creator's slug": {"slugs": ["realkeep-journal"]},
+                  "a foreign rate key": {"rate_keys": [f"user:{real}"]}, "malformed": {"users": real},
+                  "a non-uuid id": {"users": ["x'); DROP TABLE public.users; --"]},
+                  "an unknown field": {"emails": ["keep-journal@realkeep.invalid"]}}[case]
+    app.execute("INSERT INTO public.rate_limits (ip_address, endpoint) VALUES (%s, 'smoke:test')", (f"user:{real}",))
+    d = sp.journal_dir(str(tmp_path / "journal"))
+    name, _ = target()
+    path = sp.journal_start(d, "smoke_dev_backend", TAG, started, "api", name)
+    sp.journal_update(path, identities=identities)
+    before = _counts(owner)
+    lines = []
+    assert sp.recover(app, owner, d, "smoke_dev_backend", name, DOMAIN, out=lines.append) == 1, lines
+    record = json.loads(path.read_text())
+    assert record["state"] == "dirty" and record["problems"], record
+    assert _counts(owner) == before
+    assert owner.execute("SELECT count(*) FROM public.users WHERE id = ANY(%s::uuid[])",
+                         ([real, ids["owner_a"]],)).fetchone()[0] == 2
+    assert owner.execute("SELECT count(*) FROM public.streamers WHERE id = %s", (real_c,)).fetchone()[0] == 1
+    assert owner.execute("SELECT count(*) FROM public.rate_limits WHERE ip_address = %s", (f"user:{real}",)
+                         ).fetchone()[0] == 1
+
+
+@requires_db
+def test_a_changed_donation_stops_the_cleanup_before_anything_else_is_deleted(run_db):
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+
+    class ChangeAfterResolution(FailingConn):  # the donation moves between resolution and the delete
+        def execute(self, sql, args=()):
+            if "LOCK TABLE public.donations" in sql:
+                with fixture_db() as other:
+                    other.execute("UPDATE public.donations SET order_id = 'realkeep-order-2' WHERE id = %s",
+                                  (ids["donation"],))
+            return self.conn.execute(sql, args)
+    with pytest.raises(sp.CleanupError) as exc:
+        sp.cleanup(app, ChangeAfterResolution(owner, None), DOMAIN, started, tag=TAG)
+    assert "changed since it was resolved" in str(exc.value)
+    assert _guard_enabled() == ("O",)
+    for table, key in (("donations", ids["donation"]), ("streamers", ids["a"]), ("users", ids["owner_a"])):
+        assert owner.execute(f"SELECT count(*) FROM public.{table} WHERE id = %s", (key,)).fetchone()[0] == 1, table

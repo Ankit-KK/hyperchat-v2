@@ -344,6 +344,12 @@ IP_LOGIN_BUCKETS = (("auth:login", 20, 15 * 60), ("auth:login-day", 100, 24 * 36
 # deliberate 20+1 IP-throttle segment is excluded: its checks pass throttled or not); a test recounts the suite.
 SEGMENT_LOGINS = 8
 SEGMENT_NEED = {"auth:login": SEGMENT_LOGINS, "auth:login-day": 21}  # the day bucket also carries the 21-hit segment
+# The other ip:<addr> buckets one run hits (bucket, limit, window seconds, the run's hits, its call path): nothing gives
+# these back, they expire, so the run needs that much room up front (a test recounts the suite's calls).
+RUN_IP_NEED = (("signup:create", 5, 3600, 2, "/api/v1/public/signups"),
+               ("auth:reset", 10, 3600, 1, "/api/v1/auth/password/forgot"),
+               ("auth:reset-confirm", 20, 3600, 5, "/api/v1/auth/password/reset"),
+               ("auth:invite-accept", 20, 3600, 3, "/api/v1/auth/invites/accept"))
 
 
 def login_counted(status: int, body) -> bool:
@@ -402,16 +408,18 @@ class OwnIpHits:
 
 
 def ip_headroom(conn, addr: str, need: dict = SEGMENT_NEED) -> str | None:
-    """Why the run must not start (None: it may): the host's shared ip:<addr> sign-in buckets already hold so many
-    hits (in their current window) that the suite's largest segment would trip the limit."""
+    """Why the run must not start (None: it may): the host's shared ip:<addr> buckets already hold so many hits (in
+    their current window) that the suite's largest sign-in segment, or its other ip-limited calls, would trip a
+    limit."""
     over = []
-    for bucket, limit, window in IP_LOGIN_BUCKETS:
+    buckets = [(b, lim, w, need[b]) for b, lim, w in IP_LOGIN_BUCKETS] + [n[:4] for n in RUN_IP_NEED]
+    for bucket, limit, window, needed in buckets:
         row = conn.execute("SELECT request_count FROM public.rate_limits WHERE ip_address = %s AND endpoint = %s "
                            "AND window_start >= now() - make_interval(secs => %s)", (f"ip:{addr}", bucket, window)
                            ).fetchone()
         count = row[0] if row else 0
-        if count + need[bucket] > limit:
-            over.append(f"{bucket} holds {count} hit(s), the suite needs {need[bucket]} more, the limit is {limit}")
+        if count + needed > limit:
+            over.append(f"{bucket} holds {count} hit(s), the suite needs {needed} more, the limit is {limit}")
     return None if not over else (f"not enough sign-in headroom on this host's shared address ({'; '.join(over)}); "
                                   "the counters are never cleared by the smoke: wait for the window to pass")
 
@@ -858,6 +866,45 @@ IDENTITY_FIELDS = ("users", "user_emails", "creators", "slugs", "orders", "donat
                    "partner_signups", "partner_keys", "obs", "rate_keys")
 
 
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_ID_TABLES = {"users": "users", "creators": "streamers", "donations": "donations", "invites": "user_invites",
+              "signups": "user_signups", "partner_signups": "partner_signups", "partner_keys": "partner_api_keys"}
+
+
+def merge_journaled(owner, r: dict, prior) -> list[str]:
+    """Union the identities an earlier attempt journaled into the fresh resolution `r` (in place), so rows and keys of
+    parents already deleted stay findable. Nothing is taken on trust: every value must have this run's exact form
+    (address, slug, order, partner, id or key shape), and a journaled id that still exists but no longer resolves as
+    this run's is a problem. Returns the problems (non-empty: nothing may be deleted, nothing was merged)."""
+    form = r["form"]
+    if not isinstance(prior, dict) or set(prior) - set(IDENTITY_FIELDS) or not all(
+            isinstance(v, list) and all(isinstance(x, str) for x in v) for v in prior.values()):
+        return ["the journaled identities are malformed"]
+    shapes = {"user_emails": lambda v: v in form["emails"], "slugs": lambda v: v in form["slugs"],
+              "orders": lambda v: v in form["orders"] or bool(form["order"] and form["order"].fullmatch(v)),
+              "partners": lambda v: v == form["partner"], "obs": lambda v: bool(re.fullmatch(r"[0-9a-f]{32}", v)),
+              **{k: lambda v: bool(UUID.fullmatch(v)) for k in _ID_TABLES}}
+    problems = [f"journaled {k} {v!r} is not a form of this run" for k, check in shapes.items()
+                for v in prior.get(k, []) if not check(v)]
+    if problems:
+        return problems
+    for k, table in _ID_TABLES.items():
+        extra = sorted(set(prior.get(k, [])) - set(r[k]))
+        (n,) = owner.execute(f"SELECT count(*) FROM public.{table} WHERE id = ANY(%s::uuid[])", (extra,)).fetchone()
+        if n:
+            problems.append(f"{n} journaled {k} still exist but no longer resolve as this run's")
+    if problems:
+        return problems
+    merged = {k: sorted(set(r[k]) | set(prior.get(k, []))) for k in IDENTITY_FIELDS if k in r}
+    allowed = set(owned_rate_limits({**r, **merged})["exact"])
+    hashes = {_sha(e) for e in form["emails"]}
+    problems = [f"journaled rate key {k!r} is not one of this run's keys" for k in prior.get("rate_keys", [])
+                if k not in allowed and not ((m := ACCOUNT_AT_IP.fullmatch(k)) and m[1] in hashes)]
+    if not problems:
+        r.update(merged, journaled_rate_keys=prior.get("rate_keys", []))
+    return problems
+
+
 def delete_donations(conn, r: dict, started: datetime) -> int:
     """Delete this run's donations, with their jobs and moderation audit, in ONE transaction on the owner connection
     (autocommit, so a real BEGIN): credited donations are guarded against DELETE (0031), and the guard is lifted only
@@ -869,10 +916,12 @@ def delete_donations(conn, r: dict, started: datetime) -> int:
         return 0
     with conn.transaction():
         conn.execute("SET LOCAL lock_timeout = '5s'")
+        # blocks every concurrent insert, update and delete of donations until the end of the transaction
+        conn.execute("LOCK TABLE public.donations IN SHARE ROW EXCLUSIVE MODE")
         guarded = conn.execute("SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "
                                "'donations_credit_delete_guard' AND tgrelid = 'public.donations'::regclass)"
                                ).fetchone()[0]
-        if guarded:  # also takes the table's ACCESS EXCLUSIVE lock until the end of the transaction
+        if guarded:
             conn.execute("ALTER TABLE public.donations DISABLE TRIGGER donations_credit_delete_guard")
         rows = conn.execute("SELECT id::text, order_id, created_at, streamer_id::text FROM public.donations "
                             "WHERE id = ANY(%s::uuid[]) OR streamer_id = ANY(%s::uuid[])",
@@ -906,19 +955,17 @@ def cleanup(app, owner, domain: str, started: datetime, *, tag: str, journal=Non
     the first delete."""
     run_form(tag, domain)  # ValueError before any statement for a broad or malformed tag
     r = resolve(owner, tag, started, domain)
-    prior = json.loads(journal.read_text(encoding="utf-8")).get("identities") or {} if journal else {}
-    for k in IDENTITY_FIELDS:
-        if k in r:
-            r[k] = sorted(set(r[k]) | set(prior.get(k, [])))
+    record = json.loads(journal.read_text(encoding="utf-8")) if journal else {}
+    journal_problems = merge_journaled(owner, r, record["identities"]) if "identities" in record else []
     keys = {"exact": sorted(set(exact_rate_keys(owner, owned_rate_limits(r)))
-                            | {k for k in prior.get("rate_keys", []) if not k.startswith("ip:")})}
+                            | {k for k in r.get("journaled_rate_keys", []) if not k.startswith("ip:")})}
     params = {k: r[k] for k in ("users", "invites", "signups", "creators", "donations", "partner_keys",
                                 "partner_signups", "slugs")} | keys
 
     def left() -> dict[str, int]:
         return dict(zip(LEFTOVER_LABELS, owner.execute(LEFTOVERS, params).fetchone()))
 
-    problems = ambiguities(owner, r)
+    problems = journal_problems + ambiguities(owner, r)
     if problems:
         raise CleanupRefused("cleanup refused, nothing deleted: " + "; ".join(problems), left(), problems)
     if journal:
@@ -958,6 +1005,9 @@ def cleanup(app, owner, domain: str, started: datetime, *, tag: str, journal=Non
                 conn.execute(statement, args[0])
             else:
                 statement(conn, args[1])
+        except CleanupError as exc:  # a donation changed under the cleanup: stop, delete nothing further
+            errors.append(f"{label.split(' WHERE')[0]}: {exc}")
+            break
         except Exception as exc:  # noqa: BLE001 - keep cleaning; reported below
             errors.append(f"{label.split(' WHERE')[0]}: {type(exc).__name__}")
     remaining = left()

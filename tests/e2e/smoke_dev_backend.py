@@ -26,8 +26,11 @@ operator Discord channel, about 7 per full run (ids and codes only, the syntheti
 (user_updated is_active false and true, soundboard_revoked, email_recovered) and creator_created x3 (admin create,
 application approval, D6 create). They are the off-host record of the action under test, so the suite keeps them;
 nothing else leaves the server. Every synthetic row is recognizable by the run's tag (users
-<TAG>-*@authtest.invalid, creators, orders and partners <TAG>*) and removed at the end, and the cleanup is verified. The login rate-limit counters
-the suite consumes (auth:* rows) are cleared, as smoke_auth.py does. Nothing secret is printed.
+<TAG>-*@authtest.invalid, creators, orders and partners <TAG>*) and removed at the end, and the cleanup is verified. The synthetic accounts'
+own rate-limit counters are cleared by exact key. The host's own ip:<addr> counters are shared with every other client
+on the host, so they are never deleted: between sign-in blocks the two ip sign-in buckets get back only this run's own
+counted hits (smoke_policy.OwnIpHits), the rest expire, and the run refuses (exit 2) right after its probe when the
+address lacks the room the run needs (smoke_policy.ip_headroom). Nothing secret is printed.
 Feature sections (payments-account D6, payment-health D7, admin-email D11, owner-transfer D13, upload-cleanup D9,
 public-config D5, ...) report BLOCKED while the deployed release predates them. upload-cleanup also writes and deletes a few synthetic
 objects in the DEV R2 bucket, so it runs only with HYPERCHAT_SMOKE_R2=1 (an explicit approval) and otherwise reports
@@ -39,9 +42,11 @@ yet") into a FAIL. Rules: smoke_policy.py (tested in backend/tests/test_smoke_ha
 Origin tiers: each request carries the origin of its tier (smoke_policy.origin_tier); when the tiers differ, the
 suite also checks that the wrong tier is refused (an admin sign-in from the session origin; a donor POST from the
 admin origin, when the session, admin and donor origins are all distinct).
-Run journal: before its first write the run records itself (tag, start, pid, API, database) in the journal directory;
-the record becomes "clean" after a verified clean cleanup, otherwise "dirty". A run refuses to start (exit 2) while an
-earlier one is dirty or was interrupted; `smoke_dev_backend.py --recover` then removes exactly that run's rows
+Run journal: one host lock in the journal directory (both suites and --recover; a second process refuses, exit 2).
+Before its first write the run records itself (tag, start, pid, boot id, process start time, API, database); before
+its first delete the cleanup journals the exact identities it resolved. The record becomes "clean" after a verified
+clean cleanup, otherwise "dirty". A run refuses to start (exit 2) while any journal is "running" (an interrupted run:
+the lock is held), "dirty", or cannot be trusted; `smoke_dev_backend.py --recover` then removes exactly that run's rows
 (smoke_policy.cleanup: exact identities, nothing when anything is ambiguous) and records the result.
 Exit code: 0 = every runnable check passed (only approved external BLOCKED remain), 1 = a check failed, 2 = refused.
 """

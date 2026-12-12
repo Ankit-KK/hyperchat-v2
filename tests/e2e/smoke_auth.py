@@ -12,9 +12,11 @@ Environment (defaults = v2 development):
                                                (auth. or dashboard.); production only at cutover
     HYPERCHAT_SMOKE_JOURNAL_DIR  /var/lib/hyperchat-smoke   root-only run journals (as smoke_dev_backend.py)
 The synthetic account (devsmoke-<run hex>@authtest.invalid) and its sessions are deleted afterwards by exact
-identity (smoke_policy.cleanup); the password is random per run and nothing secret is printed. The run is journaled
-before its first write: a run refuses to start (exit 2) while an earlier one is dirty or was interrupted, and
-`smoke_auth.py --recover` removes exactly that run's rows. Exit code 0 = every check passed.
+identity (smoke_policy.cleanup); the password is random per run and nothing secret is printed. Its sign-ins count on
+the host's shared ip:<addr> counters, which are never deleted (they expire). The run takes the smoke host lock and is
+journaled before its first write: a run refuses to start (exit 2) while another holds the lock or any journal is
+running, dirty or untrusted, and `smoke_auth.py --recover` removes exactly that run's rows. Exit code 0 = every check
+passed.
 """
 
 import os
