@@ -337,10 +337,23 @@ def suite_ip(conn, probe_email: str) -> str | None:
     return row[0].split(":ip:", 1)[1] if row and ":ip:" in row[0] else None
 
 
+ACCOUNT_AT_IP = re.compile(r"acct:([0-9a-f]{64}):ip:[0-9A-Fa-f.:]+")  # acct:<sha256(email)>:ip:<IPv4 or IPv6>
+
+
+def exact_rate_keys(conn, keys: dict) -> list[str]:
+    """keys["exact"] plus the existing acct:<hash>:ip:<addr> keys of this run's address hashes: the prefixes only FIND
+    them; each must fullmatch with one of the run's exact hashes, and only the exact keys are ever deleted."""
+    hashes = {p.removeprefix("acct:").removesuffix(":ip:%") for p in keys["prefixes"]}
+    found = conn.execute("SELECT DISTINCT ip_address FROM public.rate_limits WHERE ip_address LIKE ANY(%s::text[])",
+                         (keys["prefixes"],)).fetchall()
+    matched = [k for (k,) in found if (m := ACCOUNT_AT_IP.fullmatch(k)) and m[1] in hashes]
+    return sorted(set(keys["exact"]) | set(matched))
+
+
 def reset_login_counters(conn, keys: dict) -> int:
     """Clear the sign-in counters this run consumed (its host's IP and its synthetic accounts), nothing else."""
     return conn.execute("DELETE FROM public.rate_limits WHERE endpoint LIKE 'auth:login%%' "
-                        "AND (ip_address = ANY(%(exact)s) OR ip_address LIKE ANY(%(prefixes)s))", keys).rowcount
+                        "AND ip_address = ANY(%(exact)s)", {"exact": exact_rate_keys(conn, keys)}).rowcount
 
 
 # ── synthetic fixtures and cleanup ─────────────────────────────────────────────────────────────────────────
@@ -663,9 +676,9 @@ def ambiguities(owner, r: dict) -> list[str]:
 
 
 def owned_rate_limits(r: dict, suite_ip: str | None) -> dict:
-    """The exact rate-limit keys of the resolved identities (app.* limiter keys): user:/admin:<user id>,
+    """The rate-limit keys of the resolved identities (app.* limiter keys): user:/admin:<user id>,
     streamer:<creator id>, obs:<token hash>, order:<order id>, partner:<slug>, the run's addresses' email:/acct: keys
-    and their acct:<hash>:ip:<addr> rows (by exact hash), and ip:<this host>."""
+    and ip:<this host>; plus acct:<hash>:ip:% prefixes that exact_rate_keys turns into exact keys."""
     keys = rate_limit_keys(r["emails"], suite_ip)
     keys["exact"] += ([f"user:{u}" for u in r["users"]] + [f"admin:{u}" for u in r["users"]]
                       + [f"streamer:{c}" for c in r["creators"]] + [f"obs:{h}" for h in r["obs"]]
@@ -689,8 +702,7 @@ LEFTOVERS = """
            (SELECT count(*) FROM public.soundboard_tnc_acceptances WHERE streamer_id = ANY(%(creators)s::uuid[])),
            (SELECT count(*) FROM public.partner_api_keys WHERE id = ANY(%(partner_keys)s::uuid[])),
            (SELECT count(*) FROM public.partner_signups WHERE id = ANY(%(partner_signups)s::uuid[])),
-           (SELECT count(*) FROM public.rate_limits WHERE ip_address = ANY(%(exact)s)
-             OR ip_address LIKE ANY(%(prefixes)s)),
+           (SELECT count(*) FROM public.rate_limits WHERE ip_address = ANY(%(exact)s)),
            (SELECT count(*) FROM public.system_alerts WHERE context->>'kind' = 'creator_created'
              AND context->>'slug' = ANY(%(slugs)s::text[]))
 """
@@ -708,7 +720,7 @@ def cleanup(app, owner, domain: str, started: datetime, suite_ip: str | None = N
     after the leftover count. The interrupted-run recovery (recover) uses this same path."""
     run_form(tag, domain)  # ValueError before any statement for a broad or malformed tag
     r = resolve(owner, tag, started, domain)
-    keys = owned_rate_limits(r, suite_ip)
+    keys = {"exact": exact_rate_keys(owner, owned_rate_limits(r, suite_ip))}
     params = {k: r[k] for k in ("users", "invites", "signups", "creators", "donations", "partner_keys",
                                 "partner_signups", "slugs")} | keys
 
@@ -737,8 +749,7 @@ def cleanup(app, owner, domain: str, started: datetime, suite_ip: str | None = N
             conn.execute("DELETE FROM public.donation_intents WHERE streamer_id = ANY(%s::uuid[])", (ids,))
 
     steps = [
-        (app, "DELETE FROM public.rate_limits WHERE ip_address = ANY(%(exact)s) OR ip_address LIKE ANY(%(prefixes)s)",
-         keys),
+        (app, "DELETE FROM public.rate_limits WHERE ip_address = ANY(%(exact)s)", keys),
         (app, "DELETE FROM public.user_invites WHERE id = ANY(%s::uuid[])", (r["invites"],)),
         # review history is append-only for the runtime roles (migration 0021)
         (owner, "DELETE FROM public.application_events WHERE signup_id = ANY(%s::uuid[])", (r["signups"],)),

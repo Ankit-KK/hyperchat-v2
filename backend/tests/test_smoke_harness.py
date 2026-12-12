@@ -1115,16 +1115,18 @@ def test_the_backend_suite_sends_each_request_from_its_tiers_origin():
     routed = [(line, name, tier) for line, name, tier, wrong in calls if not wrong]
     assert [c for c in routed if c[1] != want[c[2]]] == []
     assert {tier for _, _, tier in routed} == {"session", "admin", "donor"} and len(routed) >= 25, routed
-    # the deliberate probes: the admin login from the session origin, and a donor POST from a non-donor origin
-    assert sorted((name, tier) for _, name, tier, wrong in calls if wrong) == [("ORIGIN", "session")]
+    # the deliberate probes: the admin login from the session origin, and a donor POST from the admin origin
+    assert sorted((name, tier) for _, name, tier, wrong in calls if wrong) == [("ADMIN_ORIGIN", "donor"),
+                                                                               ("ORIGIN", "session")]
     src = SUITE.read_text(encoding="utf-8")
-    assert 'json=signup, headers=wrong, timeout=15)  # wrong tier on purpose' in src
-    assert 'wrong = ADMIN_ORIGIN if ORIGINS["admin"] != ORIGINS["donor"] else ORIGIN' in src
     # the admin session is the only session on the admin origin; every other one signs in on the session origin
     sessions = re.findall(r"\bSession\((.*)\)", src)
     assert [s for s in sessions if "origin=" in s] == ['"admin", pw["admin"], origin=ORIGINS["admin"]']
     # the two live refusals run only when the tiers differ; their reasons are proved from the security log
-    assert 'if ORIGINS["admin"] != ORIGINS["session"]:' in src and 'if ORIGINS["session"] != ORIGINS["donor"]:' in src
+    assert 'if ORIGINS["admin"] != ORIGINS["session"]:' in src and "if DONOR_PROBE:" in src
+    # the donor probe uses only the admin origin (the session origin may be donor-tier too) and needs all three distinct
+    assert ('DONOR_PROBE = ORIGINS["session"] != ORIGINS["donor"] and ORIGINS["admin"] not in (ORIGINS["session"], '
+            'ORIGINS["donor"])') in src
     assert 'reason="admin_off_admin_origin"' in src and 'security_event="signup_rejected", reason="bad_origin"' in src
     assert 'r.json() == {"error": ADMIN_SITE_ONLY}' in src
     assert src.count('"https://evil.invalid"') == 3  # the foreign-origin refusals are unchanged
@@ -1323,6 +1325,8 @@ def run_db(strict_scratch_db):
                           "(SELECT id FROM public.users WHERE email::text LIKE %s)", ("%" + DOMAIN,))
             owner.execute("DELETE FROM public.user_signups WHERE email = 'keep-signup@realkeep.invalid'")
             owner.execute("DELETE FROM public.rate_limits WHERE endpoint = 'smoke:test'")  # these tests' own rows
+            owner.execute("DELETE FROM public.creator_image_uploads WHERE streamer_id IN "
+                          "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (TAG + "%",))
             owner.execute("DELETE FROM public.donations WHERE order_id LIKE ANY(%s)", ([TAG + "%", OTHER + "%"],))
             owner.execute("UPDATE public.users SET streamer_id = NULL WHERE email::text LIKE %s", ("%" + DOMAIN,))
             owner.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE 'realkeep-%%'")
@@ -1352,6 +1356,11 @@ def test_resolution_selects_only_the_exact_forms_created_since_the_run_started(r
             f"order:{TAG}-nonexistent", f"partner:{TAG}-partner", "ip:198.51.100.10"} <= set(keys["exact"])
     assert not [k for k in keys["exact"] if "%" in k]
     assert all(re.fullmatch(r"acct:[0-9a-f]{64}:ip:%", p) for p in keys["prefixes"])  # by exact address hash
+    probe = f"acct:{_sha(TAG + '-probe' + DOMAIN)}:ip:198.51.100.10"
+    for key in (probe, probe + "x", probe.replace(":ip:", ":ip:%"), f"acct:{_sha(TAG + 'x-probe' + DOMAIN)}:ip:1.2.3.4"):
+        app.execute("INSERT INTO public.rate_limits (ip_address, endpoint) VALUES (%s, 'smoke:test')", (key,))
+    exact = sp.exact_rate_keys(owner, keys)
+    assert probe in exact and not [k for k in exact if k.startswith("acct:") and ":ip:" in k and k != probe]
 
 
 def _refusal_case(owner, ids, case):
@@ -1375,6 +1384,10 @@ def _refusal_case(owner, ids, case):
     if case == "financial or audit evidence about the run's user":
         owner.execute("INSERT INTO public.kyc_account_pins (user_id, account_id) VALUES (%s, 'dev')", (ids["owner_a"],))
         return "row(s) of public.kyc_account_pins (financial or audit evidence) reference this run's users"
+    if case == "a blocking key the cleanup does not handle":
+        owner.execute("INSERT INTO public.creator_image_uploads (streamer_id, kind, state, variants) VALUES "
+                      "(%s, 'profile', 'ready', '[{}]')", (ids["a"],))
+        return "row(s) of public.creator_image_uploads (a blocking key the cleanup does not handle) reference this run's streamers"
     if case == "an application of someone else points at the run's creator":
         owner.execute("INSERT INTO public.user_signups (name, email, mobile_number, streamer_id, review_status) "
                       "VALUES ('Real', 'keep-signup@realkeep.invalid', '+91 99999 00002', %s, 'approved')", (ids["a"],))
@@ -1387,7 +1400,7 @@ def _refusal_case(owner, ids, case):
     "creator owned by a user that is not the run's", "an owner on a creator the suite never gives one",
     "the run's user owns a creator that is not the run's", "the run's user is linked to a creator that is not the run's",
     "a candidate older than the run", "financial or audit evidence about the run's user",
-    "an application of someone else points at the run's creator"])
+    "a blocking key the cleanup does not handle", "an application of someone else points at the run's creator"])
 def test_an_ambiguous_run_is_refused_and_nothing_is_deleted(run_db, case):
     owner, app = run_db
     started = _now(owner)
@@ -1462,8 +1475,7 @@ def test_the_cleanup_deletes_by_exact_lists_only():
     assert len(deletes) >= 14, deletes
     for statement in deletes:
         if " WHERE " in statement:
-            assert "LIKE" not in statement.replace("LIKE ANY(%(prefixes)s)", ""), statement
-            assert "= ANY(%" in statement, statement
+            assert "LIKE" not in statement and "= ANY(%" in statement, statement
     assert not any("authority_changed" in s for s in deletes)  # never deleted
     assert "'kind' = 'creator_created'" in src and "'slug' = ANY(%s::text[])" in src
 

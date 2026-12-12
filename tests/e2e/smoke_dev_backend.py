@@ -37,8 +37,8 @@ Rehearsal mode: HYPERCHAT_SMOKE_EXPECT_HEAD=0028 (docs/operations/dev-rehearsal-
 at exactly that head and turns every BLOCKED that is not an approved external integration (e.g. "not deployed on DEV
 yet") into a FAIL. Rules: smoke_policy.py (tested in backend/tests/test_smoke_harness.py).
 Origin tiers: each request carries the origin of its tier (smoke_policy.origin_tier); when the tiers differ, the
-suite also checks that the wrong tier is refused (an admin sign-in from the session origin, a donor POST from a
-non-donor origin).
+suite also checks that the wrong tier is refused (an admin sign-in from the session origin; a donor POST from the
+admin origin, when the session, admin and donor origins are all distinct).
 Run journal: before its first write the run records itself (tag, start, pid, API, database) in the journal directory;
 the record becomes "clean" after a verified clean cleanup, otherwise "dirty". A run refuses to start (exit 2) while an
 earlier one is dirty or was interrupted; `smoke_dev_backend.py --recover` then removes exactly that run's rows
@@ -248,6 +248,7 @@ print(f"DEV backend smoke suite: run {TAG}, API {API}, release {LOCAL_HEALTH.get
       + (f", REHEARSAL: expect head {EXPECT_HEAD}" if EXPECT_HEAD else ""), flush=True)
 ids: dict[str, str] = {}
 sessions: list[Session] = []
+DONOR_PROBE = False  # set in the public section when the three origins are distinct
 try:
     # ── core / platform ─────────────────────────────────────────────────────
     S = "core"
@@ -890,9 +891,11 @@ try:
           and a.json() == b.json(), f"{a.status_code} {b.status_code}")
     r = httpx.post(API + "/api/v1/public/signups", json=signup, headers={"origin": "https://evil.invalid"}, timeout=15)
     check(S, "signup form from a foreign origin -> 403", r.status_code == 403, r.text)
-    if ORIGINS["session"] != ORIGINS["donor"]:  # the donor tier is separate: a trusted non-donor origin is refused, live
-        wrong = ADMIN_ORIGIN if ORIGINS["admin"] != ORIGINS["donor"] else ORIGIN
-        r = httpx.post(API + "/api/v1/public/signups", json=signup, headers=wrong, timeout=15)  # wrong tier on purpose
+    # the donor tier is separate: a trusted non-donor origin is refused, live. Only the admin origin is known not to be
+    # donor-tier (the session origin may be: auth. is in both), so the check needs all three origins distinct.
+    DONOR_PROBE = ORIGINS["session"] != ORIGINS["donor"] and ORIGINS["admin"] not in (ORIGINS["session"], ORIGINS["donor"])
+    if DONOR_PROBE:
+        r = httpx.post(API + "/api/v1/public/signups", json=signup, headers=ADMIN_ORIGIN, timeout=15)  # wrong tier on purpose
         check(S, "signup form from a non-donor origin -> 403 (bad_origin; reason checked in 'logs')",
               r.status_code == 403 and r.json() == {"error": "Request origin not allowed"}, r.text[:200])
     # ── owner identity verification (KYC PR3, migration 0022): no Didit call is ever made by the smoke ──
@@ -1457,9 +1460,9 @@ if ORIGINS["admin"] != ORIGINS["session"]:
     n = smoke_policy.logged(journal, security_event="login_rejected", reason="admin_off_admin_origin",
                             user_id=ids.get("admin"))
     check("logs", "the admin sign-in from the session origin was refused as admin_off_admin_origin", n >= 1, str(n))
-if ORIGINS["session"] != ORIGINS["donor"]:
+if DONOR_PROBE:  # two refusals: the foreign origin's and the admin origin's
     n = smoke_policy.logged(journal, security_event="signup_rejected", reason="bad_origin")
-    check("logs", "the signup from a non-donor origin was refused as bad_origin", n >= 1, str(n))
+    check("logs", "the signups from a foreign and from a non-donor origin were refused as bad_origin", n >= 2, str(n))
 
 # ── checks this environment cannot run (credentials / approval) ─────────────
 for name, why in (
