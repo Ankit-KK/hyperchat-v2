@@ -567,6 +567,31 @@ export type PaymentHealth = {
 };
 export type Resolution = { reason: "refunded" | "not_charged" | "duplicate"; refund_id?: string };
 
+/** B5 (0089): one row of the refund queue (a duplicate capture on a paid donation intent), oldest alert first. */
+export type RefundRow = {
+  alert_id: string;
+  alerted_at: string;
+  provider: string;
+  payment_id: string;
+  order_id: string | null;
+  donation_id: string | null;
+  captured_paise: number;
+  currency: string;
+  state: "queued" | "operator_confirmed" | "refund_partial" | "refunded" | "resolved";
+  refunded_paise: number | null;
+  evidence_overdue: boolean;
+  operator_confirmed_at: string | null;
+  operator_confirmed_by: string | null;
+  refund_reference: string | null;
+  operator_reason: string | null;
+  resolved_at: string | null;
+  resolved_reason: string | null;
+  resolved_by: string | null;
+  resolved_refund_id: string | null;
+};
+export type RefundView =
+  "open" | "queued" | "operator_confirmed" | "refund_partial" | "refunded" | "resolved" | "all";
+
 export const ops = {
   donations: async (streamer: string, cursor: string | null) =>
     cast<{ donations: AdminDonation[]; next_cursor: string | null; has_more: boolean }>(
@@ -591,6 +616,26 @@ export const ops = {
   captures: async () =>
     cast<{ captured_without_donation: Capture[] }>(
       await adminApi.get("/api/v1/admin/payments/captured-without-donation"),
+    ),
+  refundQueue: async (state: RefundView, offset: number) =>
+    cast<{ state: string; limit: number; offset: number; refunds: RefundRow[] }>(
+      await adminApi.get("/api/v1/admin/payments/refund-queue", {
+        query: { state, limit: "50", offset: String(offset) },
+      }),
+    ),
+  /** Records a refund made (Razorpay) or asked of the partner (Stripe); never refunds. Not a step-up action. */
+  confirmRefund: async (paymentId: string, body: { reason: string; reference: string }) =>
+    cast<{
+      payment_id: string;
+      state: string;
+      confirmation_id: string;
+      confirmed_at: string;
+      confirmed_by: string;
+      reference: string;
+    }>(
+      await adminApi.post("/api/v1/admin/payments/refund-queue/{payment_id}/confirm", body, {
+        params: { payment_id: paymentId },
+      }),
     ),
   resolve: async (paymentId: string, body: Resolution) =>
     cast<{ payment_id: string; reason: string; refund_id: string | null; resolved_at: string }>(
