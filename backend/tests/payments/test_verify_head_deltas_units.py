@@ -1804,3 +1804,21 @@ def test_the_batches_head_adds_its_tables_guard_and_definers_and_moves_nothing_e
         assert {n: v for n, v in snap[k].items() if n not in BATCH_FNS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(BATCHES_HEAD), BATCHES_HEAD) == []
+
+
+LEGAL_HEAD = "0091"  # legal acceptance L-A (after the payout batches head)
+FIXTURE_LEGAL = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{LEGAL_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_legal_acceptance_head_moves_no_payment_expectation():
+    """Head 0091: the legal registry, records and activation trigger add no payment object; its expectations are the
+    payout batches head's (0090) exactly; pinned by its fixture."""
+    snap = snapshot.canonical(after_fields(LEGAL_HEAD))
+    assert list(FIXTURE_LEGAL["heads"]) == [LEGAL_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_LEGAL["heads"][LEGAL_HEAD]
+    assert snap == FIXTURE_LEGAL["snapshots"][FIXTURE_LEGAL["heads"][LEGAL_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, LEGAL_HEAD) == FIXTURE_LEGAL["behaviours"][
+        FIXTURE_LEGAL["behaviour_heads"][LEGAL_HEAD]]
+    assert snap == snapshot.canonical(after_fields(BATCHES_HEAD))
+    assert found(at(LEGAL_HEAD), LEGAL_HEAD) == []
