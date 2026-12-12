@@ -1,0 +1,226 @@
+{
+ "01-charge.succeeded-succeeded.json": {
+  "app_answer": "ignored",
+  "scenario": "outside-app"
+ },
+ "02-payment_intent.succeeded-succeeded.json": {
+  "app_answer": "ignored",
+  "scenario": "outside-app"
+ },
+ "03-payment_intent.created-requires_payment_method.json": {
+  "app_answer": "ignored",
+  "scenario": "outside-app"
+ },
+ "04-checkout.session.completed-complete.json": {
+  "app_answer": "completed",
+  "scenario": "outside-app"
+ },
+ "05-charge.updated-succeeded.json": {
+  "app_answer": "ignored",
+  "scenario": "outside-app"
+ },
+ "06-charge.failed-failed.json": {
+  "app_answer": "ignored",
+  "scenario": "C_decline_then_switch"
+ },
+ "07-payment_intent.payment_failed-requires_payment_method.json": {
+  "app_answer": "ignored",
+  "scenario": "C_decline_then_switch"
+ },
+ "08-payment_intent.canceled-canceled.json": {
+  "app_answer": "ignored",
+  "scenario": "C_decline_then_switch"
+ },
+ "09-checkout.session.expired-expired.json": {
+  "app_answer": "failed",
+  "scenario": "C_decline_then_switch"
+ },
+ "10-payment_intent.requires_action-requires_action.json": {
+  "app_answer": "ignored",
+  "scenario": "D_3ds_abandon_then_switch"
+ },
+ "11-refund.created-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "A_partials_usd"
+ },
+ "12-charge.refunded-succeeded.json": {
+  "app_answer": "ignored",
+  "scenario": "A_partials_usd"
+ },
+ "13-refund.updated-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "A_partials_usd"
+ },
+ "14-charge.refund.updated-succeeded.json": {
+  "app_answer": "ignored",
+  "scenario": "A_partials_usd"
+ },
+ "15-refund.created-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "A_partials_usd"
+ },
+ "16-refund.updated-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "A_partials_usd"
+ },
+ "17-refund.created-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "A_partials_usd"
+ },
+ "18-refund.updated-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "A_partials_usd"
+ },
+ "19-refund.created-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "B_full_refund"
+ },
+ "20-refund.updated-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "B_full_refund"
+ },
+ "21-charge.dispute.created-needs_response.json": {
+  "app_answer": "integrity_pending",
+  "scenario": "E_dispute_sync_lose"
+ },
+ "22-charge.dispute.funds_withdrawn-needs_response.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "E_dispute_sync_lose"
+ },
+ "23-charge.dispute.created-needs_response.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "F_dispute_async_win"
+ },
+ "24-charge.dispute.funds_withdrawn-needs_response.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "F_dispute_async_win"
+ },
+ "25-charge.dispute.created-warning_needs_response.json": {
+  "app_answer": "integrity_pending",
+  "scenario": "G_inquiry"
+ },
+ "26-charge.dispute.created-needs_response.json": {
+  "app_answer": "integrity_pending",
+  "scenario": "J_eur_dispute"
+ },
+ "27-charge.dispute.funds_withdrawn-needs_response.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "J_eur_dispute"
+ },
+ "28-charge.dispute.updated-under_review.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "E_dispute_sync_lose"
+ },
+ "29-charge.dispute.updated-under_review.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "F_dispute_async_win"
+ },
+ "30-charge.dispute.closed-lost.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "E_dispute_sync_lose"
+ },
+ "31-charge.dispute.updated-warning_under_review.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "G_inquiry"
+ },
+ "32-charge.dispute.funds_reinstated-won.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "F_dispute_async_win"
+ },
+ "33-charge.dispute.closed-won.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "F_dispute_async_win"
+ },
+ "34-charge.dispute.closed-warning_closed.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "G_inquiry"
+ },
+ "35-charge.dispute.updated-under_review.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "J_eur_dispute"
+ },
+ "36-refund.created-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "H_refund_fails"
+ },
+ "37-charge.dispute.closed-lost.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "J_eur_dispute"
+ },
+ "38-refund.created-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "I_partial_refund_then_dispute"
+ },
+ "39-refund.updated-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "I_partial_refund_then_dispute"
+ },
+ "40-charge.dispute.created-needs_response.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "I_partial_refund_then_dispute"
+ },
+ "41-charge.dispute.funds_withdrawn-needs_response.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "I_partial_refund_then_dispute"
+ },
+ "42-refund.updated-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "H_refund_fails"
+ },
+ "43-refund.failed-failed.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "H_refund_fails"
+ },
+ "44-charge.refund.updated-failed.json": {
+  "app_answer": "ignored",
+  "scenario": "H_refund_fails"
+ },
+ "45-charge.dispute.funds_withdrawn-needs_response.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "R2_dispute_lose_usd_presentment"
+ },
+ "46-charge.dispute.created-needs_response.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "R2_dispute_lose_usd_presentment"
+ },
+ "47-charge.dispute.created-needs_response.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "R3_dispute_lose_inr_presentment"
+ },
+ "48-charge.dispute.funds_withdrawn-needs_response.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "R3_dispute_lose_inr_presentment"
+ },
+ "49-refund.created-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "R1_refund_partial_then_rest"
+ },
+ "50-refund.updated-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "R1_refund_partial_then_rest"
+ },
+ "51-refund.created-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "R1_refund_partial_then_rest"
+ },
+ "52-refund.updated-succeeded.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "R1_refund_partial_then_rest"
+ },
+ "53-charge.dispute.updated-under_review.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "R2_dispute_lose_usd_presentment"
+ },
+ "54-charge.dispute.updated-under_review.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "R3_dispute_lose_inr_presentment"
+ },
+ "55-charge.dispute.closed-lost.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "R2_dispute_lose_usd_presentment"
+ },
+ "56-charge.dispute.closed-lost.json": {
+  "app_answer": "integrity_recorded",
+  "scenario": "R3_dispute_lose_inr_presentment"
+ }
+}

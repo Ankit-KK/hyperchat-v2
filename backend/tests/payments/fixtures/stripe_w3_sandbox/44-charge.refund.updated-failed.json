@@ -1,0 +1,56 @@
+{
+ "api_version": "2026-04-22.dahlia",
+ "created": 1796502403,
+ "data": {
+  "object": {
+   "amount": 500,
+   "application": null,
+   "balance_transaction": "txn_W3x9c079dd00610",
+   "charge": "ch_W3x96b8d0a076c1",
+   "created": 1796502272,
+   "currency": "usd",
+   "customer": null,
+   "customer_account": null,
+   "destination_details": {
+    "card": {
+     "reference_status": "unavailable",
+     "reference_type": "acquirer_reference_number",
+     "type": "refund"
+    },
+    "type": "card"
+   },
+   "failure_balance_transaction": "txn_W3x8e528d72bdc6",
+   "failure_reason": "expired_or_canceled_card",
+   "id": "re_W3x7b9ae4b1d8cb",
+   "metadata": {
+    "w3": "H_refund_fails"
+   },
+   "object": "refund",
+   "payment_intent": "pi_W3x4685fc771a00",
+   "payment_method": "pm_W3x49834b9c3f0c",
+   "presentment_details": {
+    "presentment_amount": 48346,
+    "presentment_currency": "inr"
+   },
+   "reason": null,
+   "receipt_number": null,
+   "source_transfer_reversal": null,
+   "status": "failed",
+   "transfer_reversal": null
+  },
+  "previous_attributes": {
+   "failure_balance_transaction": null,
+   "failure_reason": null,
+   "status": "succeeded"
+  }
+ },
+ "id": "evt_W3xd6077779b026",
+ "livemode": false,
+ "object": "event",
+ "pending_webhooks": 2,
+ "request": {
+  "id": null,
+  "idempotency_key": null
+ },
+ "type": "charge.refund.updated"
+}
