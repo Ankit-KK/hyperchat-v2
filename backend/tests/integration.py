@@ -487,6 +487,18 @@ def cleanup_synthetic_rows() -> None:
                 owner.execute("ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_append_only")
             if owner.execute("SELECT to_regclass('public.ledger_payout_instructions') IS NOT NULL").fetchone()[0]:  # 0075
                 creators = "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)"
+                # 0090: the synthetic creators' batch lines, then every batch left without a line (and its events
+                # and manifest); a batch holds only lines, so nothing a real creator owns goes with it
+                if owner.execute("SELECT to_regclass('public.ledger_payout_batches') IS NOT NULL").fetchone()[0]:
+                    orphan = ("batch_id IN (SELECT b.id FROM public.ledger_payout_batches b WHERE NOT EXISTS "
+                              "(SELECT 1 FROM public.ledger_payout_batch_lines l WHERE l.batch_id = b.id))")
+                    for table, where in (("ledger_payout_batch_lines", f"streamer_id IN {creators}"),
+                                         ("ledger_payout_manifests", orphan), ("ledger_payout_batch_events", orphan),
+                                         ("ledger_payout_batches", orphan.replace("batch_id IN", "id IN"))):
+                        owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+                        owner.execute(f"DELETE FROM public.{table} WHERE {where}",
+                                      (SLUG_PREFIX + "%",) if "%s" in where else None)
+                        owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
                 for table, where in (("ledger_payout_instruction_voids", "instruction_id IN (SELECT id FROM "
                                       f"public.ledger_payout_instructions WHERE streamer_id IN {creators})"),
                                      ("ledger_payout_instructions", f"streamer_id IN {creators}"),

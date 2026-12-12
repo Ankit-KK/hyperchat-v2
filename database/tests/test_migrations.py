@@ -87,6 +87,8 @@ EXPECTED_TABLES = {
     "payment_evidence_mismatch_resolutions",  # 0084 (W4 B)
     "stripe_charge_snapshots",  # 0085 (W4 C)
     "stripe_reconciler_findings", "stripe_reconciler_resolutions", "payment_recovery_policy",  # 0088 (W8)
+    "ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",  # 0090
+    "ledger_payout_batch_events", "ledger_payout_manifests",  # 0090
 }
 
 
@@ -903,7 +905,15 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "timestamp with time zone)",
                 "payment_stripe_coverage()", "payment_reconciler_record(jsonb)", "payment_monitor_expiry_alerts()",
                 "payment_recover_captured_stripe(text,jsonb,text,text,text)", "stripe_reconciler_findings",
-                "stripe_reconciler_resolutions", "payment_recovery_policy")
+                "stripe_reconciler_resolutions", "payment_recovery_policy",
+                # 0090 (payout batches, shadow): app and readonly SELECT on four tables, readonly on the policy, the
+                # ledger role's walker functions and the app's three step-up definers; the self-check pins them
+                "ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
+                "ledger_payout_batch_events", "ledger_payout_manifests",
+                "ledger_payout_walk_prepare(timestamp with time zone)",
+                "ledger_payout_walk_candidates(timestamp with time zone)",
+                "ledger_payout_batch_close(timestamp with time zone)", "ledger_payout_batch_approve(bigint,text)",
+                "ledger_payout_batch_reject(bigint,text)", "ledger_payout_manifest_build(bigint)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -7126,4 +7136,48 @@ def test_refund_queue_read_grants_select_only_and_its_downgrade_revokes_it(monke
         command.upgrade(cfg, REFUND_READ)
         assert _refund_app_privileges() == {("public.payment_refund_queue", "SELECT")}
     finally:
+        command.upgrade(cfg, "head")
+
+
+# ── Payout path PR-A: shadow payout batches (migration 0090) ──
+BATCHES = "0090"
+
+
+def _batches_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.ledger_payout_batches') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname = 'ledger_payout_rules_config_guard'"
+                             ).fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%payout.batch.approve%' FROM pg_constraint "
+                             "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0])
+
+
+def test_payout_batches_round_trip_and_the_downgrade_refuses_while_a_policy_exists(monkeypatch):
+    """Head-agnostic: steps to the revision before 0090 and back explicitly. The 0075 seeds stay as they were."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    before = ScriptDirectory.from_config(cfg).get_revision(BATCHES).down_revision
+    try:
+        command.downgrade(cfg, before)
+        assert _batches_state() == (False, 0, False)
+        command.upgrade(cfg, BATCHES)
+        assert _batches_state() == (True, 1, True)
+        with _owner() as conn, pytest.raises(Exception, match="at or after now"):  # no backdating, the owner too
+            conn.execute("INSERT INTO public.ledger_payout_rules (provider, payable, requires_funds_control, "
+                         "holdback_days, reserve_bp, reserve_days, effective_from, reason) VALUES ('razorpay', true, "
+                         "false, 0, 0, 0, now() - interval '1 second', 'migration test rule')")
+        with _owner() as conn:  # one append-only policy row blocks the downgrade
+            conn.execute("INSERT INTO public.ledger_payout_approval_policy (approver_user_id, effective_from, "
+                         "reason) VALUES (gen_random_uuid(), now(), 'migration test policy')")
+        with pytest.raises(Exception, match="downgrade of 0090 stopped"):
+            command.downgrade(cfg, before)
+        assert _batches_state() == (True, 1, True)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.ledger_payout_approval_policy DISABLE TRIGGER "
+                         "ledger_payout_approval_policy_append_only")
+            conn.execute("DELETE FROM public.ledger_payout_approval_policy WHERE reason = 'migration test policy'")
+            conn.execute("ALTER TABLE public.ledger_payout_approval_policy ENABLE TRIGGER "
+                         "ledger_payout_approval_policy_append_only")
         command.upgrade(cfg, "head")
