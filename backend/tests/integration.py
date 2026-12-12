@@ -76,8 +76,8 @@ def make_user(email: str, password: str | None = PASSWORD, role: str = "streamer
         user_id = conn.execute(
             "INSERT INTO public.users (email, password_hash, role, streamer_id, is_active) "
             "VALUES (%s, %s, %s, %s, %s) RETURNING id::text", (email, h, role, streamer_id, is_active)).fetchone()[0]
-    if legal and role != "admin":
-        accept_legal(user_id)
+        if legal and role != "admin":
+            _accept_legal(conn, user_id)
     return user_id
 
 
@@ -101,18 +101,24 @@ def legal_registry() -> None:
 def accept_legal(user_id: str, audience: str = "creator") -> None:
     """Fixture: the account's records of every current document of `audience`, written as the owner (test setup; the
     API records through public.legal_record with a live session). Nothing when the schema predates 0091."""
-    legal_registry()
     with fixture_db() as conn:
-        if conn.execute("SELECT to_regclass('public.legal_acceptances') IS NULL").fetchone()[0]:
-            return
-        conn.execute("""
-            INSERT INTO public.legal_acceptances (user_id, document_id, document_key, version, sha256, action, session_id)
-            SELECT %s, d.id, d.document_key, d.version, d.sha256, k.action, gen_random_uuid()
-            FROM public.legal_document_kinds k
-            JOIN LATERAL (SELECT * FROM public.legal_documents d WHERE d.document_key = k.document_key
-                          AND d.effective_at <= now() ORDER BY d.effective_at DESC LIMIT 1) d ON true
-            WHERE k.audience = %s
-            ON CONFLICT (user_id, document_id) DO NOTHING""", (user_id, audience))
+        _accept_legal(conn, user_id, audience)
+
+
+def _accept_legal(conn, user_id: str, audience: str = "creator") -> None:
+    if conn.execute("SELECT to_regclass('public.legal_acceptances') IS NULL").fetchone()[0]:
+        return
+    record = """
+        INSERT INTO public.legal_acceptances (user_id, document_id, document_key, version, sha256, action, session_id)
+        SELECT %s, d.id, d.document_key, d.version, d.sha256, k.action, gen_random_uuid()
+        FROM public.legal_document_kinds k
+        JOIN LATERAL (SELECT * FROM public.legal_documents d WHERE d.document_key = k.document_key
+                      AND d.effective_at <= now() ORDER BY d.effective_at DESC LIMIT 1) d ON true
+        WHERE k.audience = %s
+        ON CONFLICT (user_id, document_id) DO NOTHING"""
+    if conn.execute(record, (user_id, audience)).rowcount == 0:  # a fresh scratch database: publish, then record
+        legal_registry()
+        conn.execute(record, (user_id, audience))
 
 
 # Existing creators (migration 0020) are active and on the legacy KYC track with their owner as the baseline owner;
@@ -599,17 +605,19 @@ def cleanup_synthetic_rows() -> None:
         with fixture_db() as owner:  # synthetic admins are not deletable by the runtime role (migration 0024)
             owner.execute("DELETE FROM public.stepup_rate_limits WHERE key IN (SELECT 'user:' || id FROM public.users "
                           "WHERE email::text LIKE %s)", ("%" + DOMAIN,))  # the verifier's own counters (0025)
-            # 0091: legal records are append-only for every role and RESTRICT on the user, as is the legacy history
-            if owner.execute("SELECT to_regclass('public.legal_acceptances') IS NOT NULL").fetchone()[0]:
-                # (and the fixture registry rows, so a scratch database can still step below 0091)
-                for table in ("legal_acceptances", "legal_documents"):
-                    owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
-                owner.execute("DELETE FROM public.legal_acceptances WHERE user_id IN (SELECT id FROM public.users "
-                              "WHERE email::text LIKE %s) OR document_id IN (SELECT id FROM public.legal_documents "
-                              "WHERE recorded_by = 'authtest')", ("%" + DOMAIN,))
-                owner.execute("DELETE FROM public.legal_documents WHERE recorded_by = 'authtest'")
-                for table in ("legal_acceptances", "legal_documents"):
-                    owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
+            # 0091: legal records are append-only for every role and RESTRICT on the user, as is the legacy history.
+            # Only when a synthetic record exists, and in one transaction: disabling a trigger is a catalog change,
+            # and four of them committed one by one cost ~150 ms in every test. The fixture registry rows stay.
+            if owner.execute("SELECT to_regclass('public.legal_acceptances') IS NOT NULL").fetchone()[0] \
+                    and owner.execute("SELECT EXISTS (SELECT 1 FROM public.legal_acceptances a JOIN public.users u "
+                                      "ON u.id = a.user_id WHERE u.email::text LIKE %s)",
+                                      ("%" + DOMAIN,)).fetchone()[0]:
+                with owner.transaction():
+                    owner.execute("SET LOCAL synchronous_commit = off")  # scratch rows
+                    owner.execute("ALTER TABLE public.legal_acceptances DISABLE TRIGGER legal_acceptances_append_only")
+                    owner.execute("DELETE FROM public.legal_acceptances WHERE user_id IN "
+                                  "(SELECT id FROM public.users WHERE email::text LIKE %s)", ("%" + DOMAIN,))
+                    owner.execute("ALTER TABLE public.legal_acceptances ENABLE TRIGGER legal_acceptances_append_only")
             owner.execute("DELETE FROM public.terms_acceptances WHERE user_id IN "
                           "(SELECT id FROM public.users WHERE email::text LIKE %s)", ("%" + DOMAIN,))
             # cascades sessions and every step-up row (passkeys, challenges, grants, assurance; 0025)
