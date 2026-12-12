@@ -1757,8 +1757,10 @@ def test_the_refund_read_head_adds_only_the_apps_select_on_the_confirmations():
         FIXTURE_REFUND_READ["behaviour_heads"][REFUND_READ_HEAD]]
     assert snap["runtime_rights"]["payment_refund_confirmations"] == [["hyperchat_app", "SELECT"]]
     changed = {k for k in snap if snap[k] != before.get(k)}
-    assert changed <= {"runtime_rights", "table_acls"}, changed
-    for k in changed:
-        assert {r: v for r, v in snap[k].items() if r != "payment_refund_confirmations"} == {
-            r: v for r, v in before[k].items() if r != "payment_refund_confirmations"}, k
+    assert changed <= {"runtime_rights", "table_acl"}, changed
+    mine = "payment_refund_confirmations"
+    assert {r: v for r, v in snap["runtime_rights"].items() if r != mine} == {
+        r: v for r, v in before["runtime_rights"].items() if r != mine}
+    for version, rows in snap["table_acl"].items():  # [relation, role, privilege], per server version
+        assert [x for x in rows if x[0] != mine] == [x for x in before["table_acl"][version] if x[0] != mine], version
     assert found(at(REFUND_READ_HEAD), REFUND_READ_HEAD) == []
