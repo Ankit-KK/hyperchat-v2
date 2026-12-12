@@ -8,16 +8,22 @@ Environment (defaults = v2 development):
     HYPERCHAT_SMOKE_DB    hyperchat_dev:5433   (never hyperchat or hyperchat_restore_test)
     HYPERCHAT_SMOKE_SAMESITE  lax              expected SameSite of the session cookie: the secure
                                                default; the v2 dev API uses "none" (cross-site dev)
-    HYPERCHAT_SMOKE_ORIGIN    https://app.quicktestspace.site   the frontend origin the API trusts
-                                               (its HYPERCHAT_FRONTEND_URL); production only at cutover
-The synthetic account (@authtest.invalid) and its sessions are deleted afterwards; the password is
-random per run and nothing secret is printed. Exit code 0 = every check passed.
+    HYPERCHAT_SMOKE_ORIGIN    https://app.quicktestspace.site   a session-tier origin the API trusts
+                                               (auth. or dashboard.); production only at cutover
+    HYPERCHAT_SMOKE_JOURNAL_DIR  /var/lib/hyperchat-smoke   root-only run journals (as smoke_dev_backend.py)
+The synthetic account (devsmoke-<run hex>@authtest.invalid) and its sessions are deleted afterwards by exact
+identity (smoke_policy.cleanup); the password is random per run and nothing secret is printed. Its sign-ins count on
+the host's shared ip:<addr> counters, which are never deleted (they expire). The run takes the smoke host lock and is
+journaled before its first write: a run refuses to start (exit 2) while another holds the lock or any journal is
+running, dirty or untrusted, and `smoke_auth.py --recover` removes exactly that run's rows. Exit code 0 = every check
+passed.
 """
 
 import os
 import secrets
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -27,8 +33,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 from app.auth.passwords import hash_password  # noqa: E402
 from app.auth.service import GENERIC_LOGIN_ERROR as GENERIC  # noqa: E402
 from app.auth.tokens import sha256_hex  # noqa: E402
+import smoke_policy  # noqa: E402
 from smoke_policy import (  # noqa: E402
-    config_values, email_provider_contacts, google_start_ok, rate_limit_keys, refusal, suite_ip)
+    SmokeError, cleanup, config_values, email_provider_contacts, google_start_ok, refusal, suite_ip)
 
 API = os.environ.get("HYPERCHAT_SMOKE_API", "https://api.quicktestspace.site").rstrip("/")
 DB_NAME, DB_PORT = os.environ.get("HYPERCHAT_SMOKE_DB", "hyperchat_dev:5433").split(":")
@@ -42,14 +49,28 @@ CFG = config_values(Path(ENV_FILE).read_text()) if Path(ENV_FILE).exists() else 
 SAMESITE = os.environ.get("HYPERCHAT_SMOKE_SAMESITE", "lax").strip().lower()
 if SAMESITE not in ("lax", "strict", "none"):
     sys.exit("HYPERCHAT_SMOKE_SAMESITE must be lax, strict or none")
-FRONT = os.environ.get("HYPERCHAT_SMOKE_ORIGIN", "https://app.quicktestspace.site").strip().rstrip("/")
-if not FRONT.startswith(("https://", "http://localhost")) or FRONT.count("/") != 2:
-    sys.exit("HYPERCHAT_SMOKE_ORIGIN must be an origin such as https://app.quicktestspace.site")
+try:
+    FRONT = smoke_policy.parse_origins(os.environ)["session"]  # this suite is session-tier only
+except SmokeError as exc:
+    sys.exit(str(exc))
 ORIGIN = {"origin": FRONT}
-EMAIL = "devsmoke@authtest.invalid"
+if sys.argv[1:] not in ([], ["--recover"]):
+    sys.exit("usage: smoke_auth.py [--recover]")
+TAG = "devsmoke-" + secrets.token_hex(6)  # this run's addresses only (smoke_policy.AUTH_TAG)
+EMAIL = f"{TAG}@authtest.invalid"
+NOBODY = f"{TAG}-nobody@authtest.invalid"  # the unknown account of the probes: never created
+STARTED = datetime.now(UTC)
 PASSWORD = secrets.token_urlsafe(18)  # never printed
 DSN = f"host=/var/run/postgresql port={DB_PORT} dbname={DB_NAME} user=hyperchat_app"
 results = []
+
+
+def owner_db() -> psycopg.Connection:
+    """The schema owner (as smoke_dev_backend.fixture_db): resolves and verifies this run's identities before the
+    cleanup, which needs to read every financial and audit table that could reference them."""
+    conn = psycopg.connect(DSN.replace("user=hyperchat_app", "user=hyperchat_migrator"), autocommit=True)
+    conn.execute("SET ROLE hyperchat_owner")
+    return conn
 
 
 def check(name, ok):
@@ -57,8 +78,23 @@ def check(name, ok):
     print(("PASS " if ok else "FAIL ") + name)
 
 
+try:
+    JOURNALS = smoke_policy.journal_dir(os.environ.get("HYPERCHAT_SMOKE_JOURNAL_DIR") or smoke_policy.JOURNAL_DIR)
+    smoke_policy.acquire_lock(JOURNALS)  # held until exit: both suites and --recover; before any journal is read
+except (SmokeError, OSError) as exc:
+    print(f"REFUSED: run journal: {exc}", file=sys.stderr)
+    sys.exit(2)
 with psycopg.connect(DSN, autocommit=True) as db:
     assert db.execute("select current_database()").fetchone()[0] == DB_NAME
+if sys.argv[1:] == ["--recover"]:
+    with psycopg.connect(DSN, autocommit=True) as db, owner_db() as owner:
+        sys.exit(smoke_policy.recover(db, owner, JOURNALS, "smoke_auth", DB_NAME))
+why = smoke_policy.start_refusal(JOURNALS, "smoke_auth")
+if why:
+    print(f"REFUSED: {why}", file=sys.stderr)
+    sys.exit(2)
+JOURNAL = smoke_policy.journal_start(JOURNALS, "smoke_auth", TAG, STARTED, API, DB_NAME)  # before any write
+with psycopg.connect(DSN, autocommit=True) as db:
     db.execute("INSERT INTO public.users (email, password_hash, role) VALUES (%s, %s, 'streamer')",
                (EMAIL, hash_password(PASSWORD)))
 
@@ -71,7 +107,7 @@ try:
                    headers={"origin": "https://evil.invalid"})
         check("login from foreign Origin -> 403", r.status_code == 403)
         a = c.post("/api/v1/auth/login", json={"email": EMAIL, "password": "wrong-" + PASSWORD}, headers=ORIGIN)
-        b = c.post("/api/v1/auth/login", json={"email": "nobody@authtest.invalid", "password": "x"}, headers=ORIGIN)
+        b = c.post("/api/v1/auth/login", json={"email": NOBODY, "password": "x"}, headers=ORIGIN)
         check("wrong password / unknown email -> identical generic 401",
               a.status_code == b.status_code == 401 and a.json() == b.json() == {"error": GENERIC})
 
@@ -104,10 +140,10 @@ try:
         check("POST /logout with CSRF token but foreign Origin -> 403",
               c.post("/api/v1/auth/logout", headers={"origin": "https://evil.invalid", "x-csrf-token": csrf}).status_code == 403)
         check("POST /invites as non-admin -> 403",
-              c.post("/api/v1/auth/invites", json={"email": "x@authtest.invalid"},
+              c.post("/api/v1/auth/invites", json={"email": NOBODY},
                      headers={**ORIGIN, "x-csrf-token": csrf}).status_code == 403)
         r = c.post("/api/v1/auth/password/forgot", json={"email": EMAIL})
-        r2 = c.post("/api/v1/auth/password/forgot", json={"email": "nobody@authtest.invalid"})
+        r2 = c.post("/api/v1/auth/password/forgot", json={"email": NOBODY})
         check("forgot password -> 202, identical for unknown email",
               r.status_code == r2.status_code == 202 and r.json() == r2.json())
         g = httpx.get(API + "/api/v1/auth/google/start", follow_redirects=False, timeout=15)
@@ -124,18 +160,22 @@ try:
         check("CORS preflight from frontend origin -> 200", pre.status_code == 200
               and pre.headers.get("access-control-allow-origin") == FRONT)
 finally:
-    with psycopg.connect(DSN, autocommit=True) as db:
-        db.execute("DELETE FROM public.users WHERE email = %s", (EMAIL,))  # this run's one account, never others
-        # only this run's counters: its host address (learned from the failed probe for nobody@) and its two
-        # synthetic addresses; real users' counters are never cleared (smoke_policy)
-        keys = rate_limit_keys([EMAIL, "nobody@authtest.invalid"], suite_ip(db, "nobody@authtest.invalid"))
-        db.execute("DELETE FROM public.rate_limits WHERE endpoint LIKE 'auth:%%' "
-                   "AND (ip_address = ANY(%(exact)s) OR ip_address LIKE ANY(%(prefixes)s))", keys)
-        left = db.execute("SELECT (SELECT count(*) FROM public.users WHERE email = %s),"
-                          " (SELECT count(*) FROM public.sessions), (SELECT count(*) FROM public.password_reset_tokens)",
-                          (EMAIL,)).fetchone()
-    print("cleanup: synthetic users / sessions / reset tokens left =", left)
-    check("cleanup: this run's synthetic account is gone", left[0] == 0)
+    # this run's one account (resolved by its exact address, verified, deleted by id) and only its two synthetic
+    # addresses' counters (smoke_policy); the host's shared ip: counters are never deleted, they expire on their own
+    left, problems = None, []
+    try:
+        with psycopg.connect(DSN, autocommit=True) as db, owner_db() as owner:
+            ip = suite_ip(db, NOBODY)
+            smoke_policy.journal_update(JOURNAL, suite_ip=ip)  # for the record only
+            left = cleanup(db, owner, "@authtest.invalid", STARTED, tag=TAG, journal=JOURNAL)
+    except Exception as exc:  # noqa: BLE001 - a failed cleanup is a FAIL with what is left, never silent
+        left, problems = getattr(exc, "left", None), getattr(exc, "problems", []) or [f"{type(exc).__name__}: {exc}"]
+        print(f"cleanup failed: {exc}")
+    print("cleanup left:", left)
+    check("cleanup: this run's synthetic account, sessions and counters are gone",
+          left is not None and not problems and all(v == 0 for v in left.values()))
+    state = smoke_policy.journal_finish(JOURNAL, left, problems)
+    print(f"run journal {JOURNAL}: {state}" + ("" if state == "clean" else "; run again with --recover"))
 
 journal = subprocess.run(["journalctl", "-u", "hyperchat-api", "--since", "-15min", "-o", "cat"],
                          capture_output=True, text=True).stdout
