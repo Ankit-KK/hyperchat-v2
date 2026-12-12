@@ -2,8 +2,10 @@
 BLOCKED reporting, the admin MFA expectations without a verifier, production refusals, and the cleanup (fakes, and a
 disposable database for the 0024 admin-fixture rule). Nothing here touches DEV or production."""
 
+import os
+import re
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psycopg
@@ -12,7 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "e2e"))
 import smoke_policy as sp  # noqa: E402
 from app.payments import verify  # noqa: E402
-from tests.integration import db, fixture_db, requires_db  # noqa: E402
+from tests.integration import db, fixture_db, requires_db, target  # noqa: E402
 
 GOOD_STATUS = {"enforcement": "draft", "aal": 1, "mfa_required": False, "verifier": "not_configured",
                "credentials": None}
@@ -1041,3 +1043,513 @@ def test_the_suite_never_sends_goal_activated_at_except_to_check_the_422_refusal
     assert "smoke_policy.goal_stamped_by_server(got.get(\"goal_activated_at\"), STARTED, datetime.now(UTC))" in backend
     activation = backend[backend.index('"goal_is_active": True, "goal_name": "Smoke goal"') - 200:][:400]
     assert "goal_activated_at" not in activation.split("check(S")[0]    # the activation PATCH carries no time
+
+
+# ── origin tiers: separate session, admin and donor origins ─────────────────────────────────────────────────────
+
+def test_the_admin_and_donor_origins_default_to_the_session_origin():
+    assert sp.parse_origins({}) == dict.fromkeys(("session", "admin", "donor"), "https://app.quicktestspace.site")
+    one = {"HYPERCHAT_SMOKE_ORIGIN": "https://auth.quicktestspace.site/"}  # a trailing slash is not a path
+    assert sp.parse_origins(one) == dict.fromkeys(("session", "admin", "donor"), "https://auth.quicktestspace.site")
+    tiers = sp.parse_origins({**one, "HYPERCHAT_SMOKE_ADMIN_ORIGIN": "https://admin.quicktestspace.site",
+                              "HYPERCHAT_SMOKE_DONOR_ORIGIN": "https://quicktestspace.site", "HYPERCHAT_SMOKE_X": "y"})
+    assert tiers == {"session": "https://auth.quicktestspace.site", "admin": "https://admin.quicktestspace.site",
+                     "donor": "https://quicktestspace.site"}
+    assert sp.parse_origins({"HYPERCHAT_SMOKE_ADMIN_ORIGIN": ""})["admin"] == "https://app.quicktestspace.site"
+    assert sp.parse_origin("x", "http://localhost:3000") == "http://localhost:3000"
+    assert sp.parse_origin("x", "https://admin.example.test:8443") == "https://admin.example.test:8443"
+
+
+@pytest.mark.parametrize("value", [
+    "http://app.quicktestspace.site", "http://localhost.evil.example", "http://127.0.0.1:3000",
+    "https://app.quicktestspace.site/admin", "https://app.quicktestspace.site//", "https://app.quicktestspace.site?x=1",
+    "https://app.quicktestspace.site#x", "https://user@app.quicktestspace.site", "https://:pw@app.quicktestspace.site",
+    "ftp://app.quicktestspace.site", "app.quicktestspace.site", "https://", "https://:443", "*",
+    "https://APP.quicktestspace.site", "https://app.quicktestspace.site:99999", "https://app.quicktestspace.site:x",
+    "https://app.quicktestspace.site https://evil.example"])
+@pytest.mark.parametrize("var", sorted(sp.ORIGIN_VARS.values()))
+def test_every_tier_origin_is_validated_as_an_origin(var, value):
+    with pytest.raises(sp.SmokeError, match=var):
+        sp.parse_origins({var: value})
+
+
+@pytest.mark.parametrize("url, tier", [
+    ("/api/v1/admin/users", "admin"), ("/api/v1/admin", "admin"), ("/api/v1/auth/mfa/status", "admin"),
+    ("/api/v1/auth/mfa", "admin"), ("https://api.quicktestspace.site/api/v1/admin/creators/x/owner/transfer", "admin"),
+    ("/api/v1/administrators", "session"), ("/api/v1/auth/mfa-x", "session"), ("/api/v1/auth/login", "session"),
+    ("/api/v1/auth/invites/accept", "session"), ("/api/v1/dashboard/streamers/a/settings", "session"),
+    ("/api/v1/public/signups", "donor"), ("https://api.quicktestspace.site/api/v1/public/streamers/a/upload-grant", "donor"),
+    ("/api/v1/public/donations/o/confirm", "donor"), ("/api/v1/public/config", "donor"),
+    ("/api/v1/public/agency-applications", "donor"), ("/api/v1/publicx", "session")])
+def test_requests_are_routed_to_their_tiers_origin(url, tier):
+    assert sp.origin_tier(url) == tier
+
+
+def _origin_calls(path):
+    """(line, header name, tier of the request's path, deliberate) of every call in a suite that sends ORIGIN,
+    ADMIN_ORIGIN or DONOR_ORIGIN and names its path; '# wrong tier on purpose' marks the deliberate refusal probes."""
+    import ast
+    src = path.read_text(encoding="utf-8")
+    lines = src.splitlines()
+    found = []
+    for node in ast.walk(ast.parse(src)):
+        if not isinstance(node, ast.Call):
+            continue
+        headers = next((k.value for k in node.keywords if k.arg == "headers"), None)
+        if headers is None:
+            continue
+        names = {n.id for n in ast.walk(headers) if isinstance(n, ast.Name)} & {"ORIGIN", "ADMIN_ORIGIN", "DONOR_ORIGIN"}
+        args = " ".join(ast.unparse(a) for a in node.args)
+        paths = re.findall(r"/api/v1/[A-Za-z0-9_/{}\-\[\]'.]*", args) or (["/api/v1/auth/mfa"] if "MFA" in args else [])
+        if not names or not paths:
+            continue
+        wrong = any("wrong tier on purpose" in lines[i] for i in range(node.lineno - 1, node.end_lineno))
+        assert len(names) == 1, (path.name, node.lineno)
+        found.append((node.lineno, names.pop(), sp.origin_tier(paths[0]), wrong))
+    return found
+
+
+def test_the_backend_suite_sends_each_request_from_its_tiers_origin():
+    want = {"session": "ORIGIN", "admin": "ADMIN_ORIGIN", "donor": "DONOR_ORIGIN"}
+    calls = _origin_calls(SUITE)
+    routed = [(line, name, tier) for line, name, tier, wrong in calls if not wrong]
+    assert [c for c in routed if c[1] != want[c[2]]] == []
+    assert {tier for _, _, tier in routed} == {"session", "admin", "donor"} and len(routed) >= 25, routed
+    # the deliberate probes: the admin login from the session origin, and a donor POST from a non-donor origin
+    assert sorted((name, tier) for _, name, tier, wrong in calls if wrong) == [("ORIGIN", "session")]
+    src = SUITE.read_text(encoding="utf-8")
+    assert 'json=signup, headers=wrong, timeout=15)  # wrong tier on purpose' in src
+    assert 'wrong = ADMIN_ORIGIN if ORIGINS["admin"] != ORIGINS["donor"] else ORIGIN' in src
+    # the admin session is the only session on the admin origin; every other one signs in on the session origin
+    sessions = re.findall(r"\bSession\((.*)\)", src)
+    assert [s for s in sessions if "origin=" in s] == ['"admin", pw["admin"], origin=ORIGINS["admin"]']
+    # the two live refusals run only when the tiers differ; their reasons are proved from the security log
+    assert 'if ORIGINS["admin"] != ORIGINS["session"]:' in src and 'if ORIGINS["session"] != ORIGINS["donor"]:' in src
+    assert 'reason="admin_off_admin_origin"' in src and 'security_event="signup_rejected", reason="bad_origin"' in src
+    assert 'r.json() == {"error": ADMIN_SITE_ONLY}' in src
+    assert src.count('"https://evil.invalid"') == 3  # the foreign-origin refusals are unchanged
+
+
+def test_smoke_auth_stays_session_tier():
+    auth = SUITE.parent / "smoke_auth.py"
+    calls = _origin_calls(auth)
+    assert calls and {(name, tier) for _, name, tier, _ in calls} == {("ORIGIN", "session")}
+    src = auth.read_text(encoding="utf-8")
+    assert "ADMIN_ORIGIN" not in src and "DONOR_ORIGIN" not in src
+    assert 'smoke_policy.parse_origins(os.environ)["session"]' in src
+
+
+def test_a_bad_tier_origin_refuses_the_suite_before_any_request():
+    import os
+    import subprocess
+    run = subprocess.run([sys.executable, str(SUITE)], capture_output=True, text=True, timeout=60,
+                         env={**os.environ, "HYPERCHAT_SMOKE_LOCAL": "/nonexistent/hyperchat-api.sock",
+                              "HYPERCHAT_SMOKE_ADMIN_ORIGIN": "https://admin.quicktestspace.site/panel"})
+    assert run.returncode == 2 and "HYPERCHAT_SMOKE_ADMIN_ORIGIN must be an origin" in run.stderr, run.stderr[-300:]
+
+
+# ── run journal ──────────────────────────────────────────────────────────────────────────────────────────────────
+posix = pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX permissions (CI runs on Linux)")
+_STARTED = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
+
+
+@posix
+def test_the_journal_directory_is_created_root_only_and_records_the_run(tmp_path):
+    import json
+    import stat
+    d = sp.journal_dir(str(tmp_path / "journal"))
+    assert stat.S_IMODE(os.stat(d).st_mode) == 0o700
+    path = sp.journal_start(d, "smoke_dev_backend", TAG, _STARTED, "https://api.quicktestspace.site", "hyperchat_dev")
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600 and path.name == f"smoke_dev_backend-{TAG}.json"
+    record = json.loads(path.read_text())
+    assert record == {"suite": "smoke_dev_backend", "tag": TAG, "started": _STARTED.isoformat(), "pid": os.getpid(),
+                      "api": "https://api.quicktestspace.site", "db": "hyperchat_dev", "state": "running"}
+    assert sp.journal_finish(path, {"users": 0, "creators": 0}) == "clean"
+    assert json.loads(path.read_text())["state"] == "clean"
+    assert sp.journal_finish(path, {"users": 1, "creators": 0}) == "dirty"
+    assert json.loads(path.read_text())["leftovers"] == {"users": 1, "creators": 0}
+    assert sp.journal_finish(path, None, ["cleanup refused"]) == "dirty"
+    assert sp.journal_finish(path, {"users": 0}, ["a problem"]) == "dirty"  # never clean with a problem
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600 and [p.name for p in d.iterdir()] == [path.name]
+
+
+@posix
+def test_a_journal_directory_of_another_user_or_writable_by_others_is_refused(tmp_path):
+    d = tmp_path / "journal"
+    sp.journal_dir(str(d))
+    with pytest.raises(sp.SmokeError, match="not owned"):
+        sp.journal_dir(str(d), uid=os.getuid() + 1)
+    for mode in (0o770, 0o702, 0o777):
+        os.chmod(d, mode)
+        with pytest.raises(sp.SmokeError, match="writable by group or others"):
+            sp.journal_dir(str(d))
+    os.chmod(d, 0o755)  # readable is fine; only writable is refused
+    assert sp.journal_dir(str(d)) == d
+    (tmp_path / "file").write_text("")
+    with pytest.raises(sp.SmokeError, match="not a directory"):
+        sp.journal_dir(str(tmp_path / "file"))
+    (tmp_path / "link").symlink_to(d)
+    with pytest.raises(sp.SmokeError, match="not a directory"):
+        sp.journal_dir(str(tmp_path / "link"))
+
+
+@posix
+def test_a_run_refuses_to_start_after_an_interrupted_or_dirty_run(tmp_path):
+    d = sp.journal_dir(str(tmp_path / "journal"))
+    assert sp.start_refusal(d, "smoke_dev_backend") is None
+    path = sp.journal_start(d, "smoke_dev_backend", TAG, _STARTED, "api", "hyperchat_dev")
+    assert sp.start_refusal(d, "smoke_dev_backend", alive=lambda pid: True) is None  # still running: not interrupted
+    why = sp.start_refusal(d, "smoke_dev_backend", alive=lambda pid: False)  # its process is gone: interrupted
+    assert why and TAG in why and "(running)" in why and "--recover" in why
+    assert sp.start_refusal(d, "smoke_auth", alive=lambda pid: False) is None  # another suite's journals are its own
+    sp.journal_finish(path, {"users": 2})
+    why = sp.start_refusal(d, "smoke_dev_backend", alive=lambda pid: True)
+    assert why and "(dirty)" in why and "--recover" in why
+    sp.journal_finish(path, {"users": 0})
+    assert sp.start_refusal(d, "smoke_dev_backend", alive=lambda pid: False) is None  # clean
+    (d / "smoke_dev_backend-broken.json").write_text("{not json")
+    assert "(corrupt)" in sp.start_refusal(d, "smoke_dev_backend")
+
+
+def test_pid_alive_sees_this_process_and_not_a_dead_one():
+    import subprocess
+    assert sp.pid_alive(os.getpid())
+    done = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
+    assert not sp.pid_alive(int(done.stdout)) and not sp.pid_alive(None) and not sp.pid_alive("x")
+
+
+def test_both_suites_journal_before_their_first_write_and_offer_recovery():
+    backend = SUITE.read_text(encoding="utf-8")
+    start = backend.index('JOURNAL = smoke_policy.journal_start(JOURNALS, "smoke_dev_backend"')
+    assert backend.index("if RECOVER:") < backend.index("why = smoke_policy.start_refusal(JOURNALS") < start
+    assert start < backend.index("probe = httpx.post(") and start < backend.index('ids["owner_a"] = make_user(')
+    assert "smoke_policy.journal_finish(JOURNAL, left, problems)" in backend
+    assert "smoke_policy.journal_update(JOURNAL, suite_ip=SUITE_IP)" in backend
+    auth = (SUITE.parent / "smoke_auth.py").read_text(encoding="utf-8")
+    start = auth.index('JOURNAL = smoke_policy.journal_start(JOURNALS, "smoke_auth"')
+    assert auth.index("why = smoke_policy.start_refusal(JOURNALS") < start < auth.index("INSERT INTO public.users")
+    assert 'smoke_policy.recover(db, owner, JOURNALS, "smoke_auth", DB_NAME)' in auth
+    assert "smoke_policy.journal_finish(JOURNAL, left, problems)" in auth
+
+
+# ── exact identities: the suite's names and forms ────────────────────────────────────────────────────────────────
+
+def test_every_synthetic_address_and_creator_of_the_suite_has_an_exact_form():
+    src = SUITE.read_text(encoding="utf-8")
+    names = set(re.findall(r'\b(?:email|make_user|Session)\("(\w+)"', src))
+    for block in re.findall(r"password\(\) for k in \(([^)]*)\)", src) + re.findall(r"for k in \(([^)]*)\):", src):
+        names |= set(re.findall(r'"(\w+)"', block))
+    assert 'email(f"nobody{i}")' in src and "for i in range(20):" in src
+    names |= {f"nobody{i}" for i in range(20)}
+    assert names == set(sp.USER_NAMES), names ^ set(sp.USER_NAMES)
+    suffixes = set(re.findall(r'make_creator\("(\w+)"', src)) | set(re.findall(r'TAG \+ "(\w+)"', src))
+    created = {s for s in suffixes if not s.startswith("zz")}  # zz*: look-ups of an unknown creator, never created
+    assert created == set(sp.CREATOR_SUFFIXES), created ^ set(sp.CREATOR_SUFFIXES)
+    assert 'PARTNER = TAG + "-partner"' in src and '{TAG}-nonexistent/status' in src
+    assert {s for s, owned in sp.CREATOR_SUFFIXES.items() if not owned} == {"pend", "d9", "app", "app2", "d6", "x"}
+    assert 'make_creator("pend", None)' in src and 'make_creator("d9", None)' in src
+
+
+@pytest.mark.parametrize("tag, ok", [(TAG, True), ("authtest-sm" + "ab12cd", True), ("devsmoke-" + "ab" * 6, True),
+                                     ("authtest-smab12cdx", False), ("authtest-smab12c", False)])
+def test_run_form_accepts_only_the_two_suites_tags(tag, ok):
+    if ok:
+        assert sp.run_form(tag)["emails"]
+    else:
+        with pytest.raises(ValueError):
+            sp.run_form(tag)
+
+
+# ── identity resolution, ambiguity refusal and the exact cleanup (disposable database) ─────────────────────────────
+
+def _user(owner, name, tag=TAG, created=None, streamer_id=None, email=None):
+    return owner.execute(
+        "INSERT INTO public.users (email, role, streamer_id, created_at) VALUES (%s, 'streamer', %s, "
+        "coalesce(%s, now())) RETURNING id::text", (email or f"{tag}-{name}{DOMAIN}", streamer_id, created)).fetchone()[0]
+
+
+def _creator(owner, slug, user_id=None, created=None):
+    return owner.execute(
+        "INSERT INTO public.streamers (streamer_slug, streamer_name, status, kyc_track, user_id, created_at) VALUES "
+        "(%s, 'Smoke', 'active', 'legacy', %s, coalesce(%s, now())) RETURNING id::text",
+        (slug, user_id, created)).fetchone()[0]
+
+
+def _counts(owner):
+    """Every synthetic and real-looking row these tests write, to prove a refused cleanup deleted nothing."""
+    return owner.execute(
+        "SELECT (SELECT count(*) FROM public.users WHERE email::text LIKE %(d)s OR email::text LIKE '%%@realkeep.invalid'),"
+        " (SELECT count(*) FROM public.streamers WHERE streamer_slug LIKE ANY(%(s)s)),"
+        " (SELECT count(*) FROM public.donations d JOIN public.streamers s ON s.id = d.streamer_id"
+        "   WHERE s.streamer_slug LIKE ANY(%(s)s)),"
+        " (SELECT count(*) FROM public.user_signups WHERE email LIKE %(d)s),"
+        " (SELECT count(*) FROM public.rate_limits WHERE ip_address LIKE ANY(%(r)s)),"
+        " (SELECT count(*) FROM public.system_alerts WHERE context->>'slug' LIKE ANY(%(s)s))",
+        {"d": "%" + DOMAIN, "s": [TAG + "%", OTHER + "%", "realkeep-%"], "r": ["%" + TAG + "%", "%realkeep%"]}).fetchone()
+
+
+ALERT = "INSERT INTO public.system_alerts (source, severity, message, context) VALUES ('smoke', 'info', 'x', %s)"
+
+
+def _seed_run(owner, app):
+    """A small run of TAG: owner and admin, an owned creator with a donation and rate-limit rows, a signup, its
+    creator_created alert and four authority_changed alerts (retained audit evidence)."""
+    from psycopg.types.json import Jsonb
+    owner_a = _user(owner, "owner_a")
+    admin = owner.execute(sp.ADMIN_INSERT, (f"{TAG}-admin{DOMAIN}", None)).fetchone()[0]
+    a = _creator(owner, TAG + "a", owner_a)
+    order = f"{TAG}-0a0b0c0d0e0f"
+    donation = owner.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, "
+                             "amount_inr, payment_status, moderation_status) VALUES (%s, %s, 'Smoke', 10, 'INR', 10, "
+                             "'success', 'pending') RETURNING id::text", (a, order)).fetchone()[0]
+    owner.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('Smoke', %s, '+91 99999 00000')",
+                  (f"{TAG}-signup{DOMAIN}",))
+    for key in (f"user:{owner_a}", f"streamer:{a}", f"order:{order}"):
+        app.execute("INSERT INTO public.rate_limits (ip_address, endpoint) VALUES (%s, 'smoke:test')", (key,))
+    owner.execute(ALERT, (Jsonb({"kind": "creator_created", "slug": TAG + "a"}),))
+    for action in ("user_updated", "user_updated", "soundboard_revoked", "email_recovered"):
+        owner.execute(ALERT, (Jsonb({"kind": "authority_changed", "action": action, "actor": admin,
+                                     "slug": TAG + "a", "target": owner_a}),))
+    return {"owner_a": owner_a, "admin": admin, "a": a, "donation": donation, "order": order}
+
+
+@pytest.fixture
+def run_db(strict_scratch_db):
+    with fixture_db() as owner, db() as app:
+        try:
+            yield owner, app
+        finally:
+            owner.execute("DELETE FROM public.kyc_account_pins WHERE account_id = 'dev' AND user_id IN "
+                          "(SELECT id FROM public.users WHERE email::text LIKE %s)", ("%" + DOMAIN,))
+            owner.execute("DELETE FROM public.user_signups WHERE email = 'keep-signup@realkeep.invalid'")
+            owner.execute("DELETE FROM public.rate_limits WHERE endpoint = 'smoke:test'")  # these tests' own rows
+            owner.execute("DELETE FROM public.donations WHERE order_id LIKE ANY(%s)", ([TAG + "%", OTHER + "%"],))
+            owner.execute("UPDATE public.users SET streamer_id = NULL WHERE email::text LIKE %s", ("%" + DOMAIN,))
+            owner.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE 'realkeep-%%'")
+            owner.execute("DELETE FROM public.users WHERE email::text LIKE '%%@realkeep.invalid'")
+            _drop_synthetic(owner)
+
+
+@requires_db
+def test_resolution_selects_only_the_exact_forms_created_since_the_run_started(run_db):
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    early = started - timedelta(hours=1)
+    lookalikes = [_user(owner, None, email=f"{TAG}x-owner_a{DOMAIN}"),  # another tag's look-alike
+                  _user(owner, None, email=f"{TAG}-owner_z{DOMAIN}"),   # not a name the suite uses
+                  _creator(owner, TAG + "x-a"), _creator(owner, TAG + "aa"),
+                  _user(owner, "plain", created=early), _creator(owner, TAG + "b", created=early)]  # older than the run
+    r = sp.resolve(owner, TAG, started, DOMAIN)
+    assert sorted(r["users"]) == sorted([ids["owner_a"], ids["admin"]])
+    assert r["creators"] == [ids["a"]] and r["slugs"] == [TAG + "a"]
+    assert r["donations"] == [ids["donation"]] and r["orders"] == [ids["order"]] and len(r["signups"]) == 1
+    assert not set(lookalikes) & set(r["users"] + r["creators"])
+    assert sorted(r["problems"]) == sorted([f"user {TAG}-plain{DOMAIN} was created before this run started",
+                                            f"creator {TAG}b was created before this run started"])
+    keys = sp.owned_rate_limits(r, "198.51.100.10")
+    assert {f"user:{ids['owner_a']}", f"admin:{ids['admin']}", f"streamer:{ids['a']}", f"order:{ids['order']}",
+            f"order:{TAG}-nonexistent", f"partner:{TAG}-partner", "ip:198.51.100.10"} <= set(keys["exact"])
+    assert not [k for k in keys["exact"] if "%" in k]
+    assert all(re.fullmatch(r"acct:[0-9a-f]{64}:ip:%", p) for p in keys["prefixes"])  # by exact address hash
+
+
+def _refusal_case(owner, ids, case):
+    if case == "creator owned by a user that is not the run's":
+        real = _user(owner, None, email="keep-owner@realkeep.invalid")
+        owner.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (real, ids["a"]))
+        return "is owned by a user that is not this run's"
+    if case == "an owner on a creator the suite never gives one":
+        _creator(owner, TAG + "d6", ids["owner_a"])
+        return "has an owner, but the suite never gives it one"
+    if case == "the run's user owns a creator that is not the run's":
+        _creator(owner, "realkeep-owned", ids["owner_a"])
+        return "own 1 creator(s) that are not this run's"
+    if case == "the run's user is linked to a creator that is not the run's":
+        real = _creator(owner, "realkeep-linked")
+        owner.execute("UPDATE public.users SET streamer_id = %s WHERE id = %s", (real, ids["owner_a"]))
+        return "is linked to a creator that is not this run's"
+    if case == "a candidate older than the run":
+        _user(owner, "plain", created=_now(owner) - timedelta(days=1))
+        return "was created before this run started"
+    if case == "financial or audit evidence about the run's user":
+        owner.execute("INSERT INTO public.kyc_account_pins (user_id, account_id) VALUES (%s, 'dev')", (ids["owner_a"],))
+        return "row(s) of public.kyc_account_pins (financial or audit evidence) reference this run's users"
+    if case == "an application of someone else points at the run's creator":
+        owner.execute("INSERT INTO public.user_signups (name, email, mobile_number, streamer_id, review_status) "
+                      "VALUES ('Real', 'keep-signup@realkeep.invalid', '+91 99999 00002', %s, 'approved')", (ids["a"],))
+        return "application(s) that are not this run's point at this run's creators"
+    raise AssertionError(case)
+
+
+@requires_db
+@pytest.mark.parametrize("case", [
+    "creator owned by a user that is not the run's", "an owner on a creator the suite never gives one",
+    "the run's user owns a creator that is not the run's", "the run's user is linked to a creator that is not the run's",
+    "a candidate older than the run", "financial or audit evidence about the run's user",
+    "an application of someone else points at the run's creator"])
+def test_an_ambiguous_run_is_refused_and_nothing_is_deleted(run_db, case):
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    expected = _refusal_case(owner, ids, case)
+    before = _counts(owner)
+    with pytest.raises(sp.CleanupRefused) as exc:
+        sp.cleanup(app, owner, DOMAIN, started, tag=TAG)
+    assert any(expected in p for p in exc.value.problems), exc.value.problems
+    assert "nothing deleted" in str(exc.value) and exc.value.left["users"] >= 1 and exc.value.left["creators"] >= 1
+    assert _counts(owner) == before
+
+
+@requires_db
+def test_every_key_to_the_runs_rows_that_the_cleanup_does_not_delete_itself_is_checked(strict_scratch_db):
+    """The evidence and blocking-key rule covers the real schema: every key to users, creators or donations is
+    deleted by the cleanup, removed or cleared with its parent, or checked before anything is deleted."""
+    with fixture_db() as owner:
+        rows = owner.execute(
+            "SELECT t.relname, c.confdeltype FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid "
+            "WHERE c.contype = 'f' AND c.confrelid = ANY(ARRAY['public.users', 'public.streamers', "
+            "'public.donations']::regclass[])").fetchall()
+    checked = {t for t, d in rows if sp.EVIDENCE_TABLES.search(t) or (d in ("r", "a") and t not in sp.HANDLED_TABLES)}
+    for table in ("kyc_sessions", "kyc_events", "payment_integrity_events", "donation_reversals",
+                  "stripe_charge_snapshots", "ledger_payout_instructions", "payout_accounts", "agency_invoices",
+                  "payment_refund_confirmations", "creator_image_uploads", "onboarding_activations",
+                  "payment_webhook_events", "kyc_account_pins"):
+        assert table in checked, table
+    assert {t for t, d in rows if d in ("r", "a")} <= checked | sp.HANDLED_TABLES
+    import inspect
+    src = inspect.getsource(sp.cleanup)
+    for table in sp.HANDLED_TABLES:
+        assert f"DELETE FROM public.{table}" in src, table
+
+
+@requires_db
+def test_cleanup_deletes_only_the_resolved_rows_and_keeps_the_authority_changed_alerts(run_db):
+    from psycopg.types.json import Jsonb
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    _seed_other_run(owner, app, audited=False)
+    for slug in (OTHER + "a", TAG + "x-a"):  # another run's and a look-alike's creator_created alerts stay
+        owner.execute(ALERT, (Jsonb({"kind": "creator_created", "slug": slug}),))
+    lookalike = _user(owner, None, email=f"{TAG}x-owner_a{DOMAIN}")
+    for key in (f"order:{TAG}-0000000000a1", f"partner:{TAG}x", f"user:{lookalike}"):
+        app.execute("INSERT INTO public.rate_limits (ip_address, endpoint) VALUES (%s, 'smoke:test')", (key,))
+    try:
+        left = sp.cleanup(app, owner, DOMAIN, started, tag=TAG)
+        assert all(v == 0 for v in left.values()), left
+        kinds = owner.execute("SELECT context->>'kind', context->>'slug', count(*) FROM public.system_alerts "
+                              "WHERE context->>'slug' LIKE ANY(%s) GROUP BY 1, 2 ORDER BY 1, 2",
+                              ([TAG + "%", OTHER + "%"],)).fetchall()
+        assert kinds == [("authority_changed", TAG + "a", 4), ("creator_created", TAG + "x-a", 1),
+                         ("creator_created", OTHER + "a", 1)]
+        assert owner.execute("SELECT count(*) FROM public.users WHERE id = ANY(%s::uuid[])",
+                             ([ids["owner_a"], ids["admin"]],)).fetchone()[0] == 0
+        assert owner.execute("SELECT count(*) FROM public.users WHERE id = %s", (lookalike,)).fetchone()[0] == 1
+        assert sorted(k for (k,) in owner.execute("SELECT ip_address FROM public.rate_limits WHERE ip_address LIKE ANY(%s)",
+                                                  ([f"%{TAG}%", f"user:{lookalike}"],)).fetchall()) == sorted(
+            [f"order:{TAG}-0000000000a1", f"partner:{TAG}x", f"user:{lookalike}"])
+        assert _other_run_rows(owner) == (1, 1, 1, 1, 1, 1, 1, 1)
+    finally:
+        _drop_other_run(owner)
+        owner.execute("DELETE FROM public.rate_limits WHERE ip_address = %s", (f"user:{lookalike}",))
+
+
+def test_the_cleanup_deletes_by_exact_lists_only():
+    import inspect
+    src = inspect.getsource(sp.cleanup)
+    deletes = ["".join(re.findall(r'"([^"]*)"', m[0])) for m in re.finditer(r'"DELETE FROM [^"]*"(?:\s*"[^"]*")*', src)]
+    assert len(deletes) >= 14, deletes
+    for statement in deletes:
+        if " WHERE " in statement:
+            assert "LIKE" not in statement.replace("LIKE ANY(%(prefixes)s)", ""), statement
+            assert "= ANY(%" in statement, statement
+    assert not any("authority_changed" in s for s in deletes)  # never deleted
+    assert "'kind' = 'creator_created'" in src and "'slug' = ANY(%s::text[])" in src
+
+
+@requires_db
+@posix
+def test_recover_cleans_an_interrupted_run_and_records_it(run_db, tmp_path):
+    import json
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    d = sp.journal_dir(str(tmp_path / "journal"))
+    name, _ = target()
+    path = sp.journal_start(d, "smoke_dev_backend", TAG, started, "api", name)
+    sp.journal_update(path, suite_ip="198.51.100.10")
+    app.execute("INSERT INTO public.rate_limits (ip_address, endpoint) VALUES ('ip:198.51.100.10', 'smoke:test')")
+    other = sp.journal_start(d, "smoke_dev_backend", OTHER, started, "api", "another_db")
+    sp.journal_finish(other, {"users": 1})
+    lines = []
+    try:
+        assert sp.recover(app, owner, d, "smoke_dev_backend", name, DOMAIN, out=lines.append,
+                          alive=lambda pid: False) == 1  # the other database's journal stays dirty
+        assert json.loads(path.read_text())["state"] == "clean" and json.loads(other.read_text())["state"] == "dirty"
+        assert any(line.startswith(f"RECOVER {TAG}: clean") for line in lines), lines
+        assert any(line.startswith(f"RECOVER {OTHER}: not recoverable here") for line in lines), lines
+        assert owner.execute("SELECT count(*) FROM public.users WHERE id = ANY(%s::uuid[])",
+                             ([ids["owner_a"], ids["admin"]],)).fetchone()[0] == 0
+        assert owner.execute("SELECT count(*) FROM public.system_alerts WHERE context->>'kind' = 'authority_changed' "
+                             "AND context->>'slug' = %s", (TAG + "a",)).fetchone()[0] == 4
+        assert sp.start_refusal(d, "smoke_dev_backend", alive=lambda pid: False)  # the other database's run
+        lines.clear()
+        assert sp.recover(app, owner, d, "smoke_dev_backend", name, DOMAIN, out=lines.append,
+                          alive=lambda pid: True) == 1 and not any(TAG in line for line in lines)  # done once
+    finally:
+        assert owner.execute("SELECT count(*) FROM public.rate_limits WHERE ip_address = 'ip:198.51.100.10'"
+                             ).fetchone()[0] == 0
+        owner.execute("DELETE FROM public.rate_limits WHERE ip_address = 'ip:198.51.100.10'")
+
+
+@requires_db
+@posix
+def test_recover_skips_a_run_that_is_still_alive(run_db, tmp_path):
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    d = sp.journal_dir(str(tmp_path / "journal"))
+    name, _ = target()
+    sp.journal_start(d, "smoke_dev_backend", TAG, started, "api", name)
+    assert sp.recover(app, owner, d, "smoke_dev_backend", name, DOMAIN, out=lambda _: None,
+                      alive=lambda pid: True) == 0
+    assert owner.execute("SELECT count(*) FROM public.users WHERE id = %s", (ids["owner_a"],)).fetchone()[0] == 1
+
+
+@requires_db
+@posix
+def test_recover_refuses_an_ambiguous_run_and_leaves_it_dirty_with_the_reason(run_db, tmp_path):
+    import json
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    owner.execute("INSERT INTO public.kyc_account_pins (user_id, account_id) VALUES (%s, 'dev')", (ids["owner_a"],))
+    d = sp.journal_dir(str(tmp_path / "journal"))
+    name, _ = target()
+    path = sp.journal_start(d, "smoke_dev_backend", TAG, started, "api", name)
+    before = _counts(owner)
+    assert sp.recover(app, owner, d, "smoke_dev_backend", name, DOMAIN, out=lambda _: None,
+                      alive=lambda pid: False) == 1
+    record = json.loads(path.read_text())
+    assert record["state"] == "dirty" and any("kyc_account_pins" in p for p in record["problems"])
+    assert _counts(owner) == before
+
+
+@requires_db
+def test_the_smoke_auth_run_resolves_and_removes_only_its_own_address(strict_scratch_db):
+    tag = "devsmoke-" + "0a" * 6
+    with fixture_db() as owner, db() as app:
+        started = _now(owner)
+        mine = app.execute("INSERT INTO public.users (email, role) VALUES (%s, 'streamer') RETURNING id::text",
+                           (f"{tag}{DOMAIN}",)).fetchone()[0]
+        other = app.execute("INSERT INTO public.users (email, role) VALUES (%s, 'streamer') RETURNING id::text",
+                            (f"{tag}x{DOMAIN}",)).fetchone()[0]  # a look-alike
+        try:
+            r = sp.resolve(owner, tag, started, DOMAIN)
+            assert r["users"] == [mine] and r["creators"] == [] and r["problems"] == []
+            left = sp.cleanup(app, owner, DOMAIN, started, tag=tag)
+            assert all(v == 0 for v in left.values()), left
+            assert owner.execute("SELECT count(*) FROM public.users WHERE id = %s", (other,)).fetchone()[0] == 1
+        finally:
+            owner.execute("DELETE FROM public.users WHERE email::text LIKE %s", (tag + "%",))

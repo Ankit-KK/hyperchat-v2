@@ -376,7 +376,7 @@ def parse_origin(name: str, value: str) -> str:
     """An origin exactly: scheme://host[:port], lower case, no path, query, fragment or user info; https, or http
     only for localhost. Raises SmokeError naming the variable."""
     from urllib.parse import urlsplit
-    v = value.strip().rstrip("/")
+    v = value.strip().removesuffix("/")
     p = urlsplit(v)
     try:
         port = p.port
