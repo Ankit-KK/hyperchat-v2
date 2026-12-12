@@ -89,6 +89,7 @@ EXPECTED_TABLES = {
     "stripe_reconciler_findings", "stripe_reconciler_resolutions", "payment_recovery_policy",  # 0088 (W8)
     "ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",  # 0090
     "ledger_payout_batch_events", "ledger_payout_manifests",  # 0090
+    "ledger_payout_exports", "ledger_payout_export_deliveries",  # 9007 (placeholder number)
 }
 
 
@@ -913,7 +914,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_payout_walk_prepare(timestamp with time zone)",
                 "ledger_payout_walk_candidates(timestamp with time zone)",
                 "ledger_payout_batch_close(timestamp with time zone)", "ledger_payout_batch_approve(bigint,text)",
-                "ledger_payout_batch_reject(bigint,text)", "ledger_payout_manifest_build(bigint)")
+                "ledger_payout_batch_reject(bigint,text)", "ledger_payout_manifest_build(bigint)",
+                # 9007 (payout export): readonly SELECT on both, app SELECT on the deliveries (no body), the app's
+                # one step-up export definer; the migration's self-check pins them
+                "ledger_payout_exports", "ledger_payout_export_deliveries", "ledger_payout_export_batch(bigint)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -7180,4 +7184,62 @@ def test_payout_batches_round_trip_and_the_downgrade_refuses_while_a_policy_exis
             conn.execute("DELETE FROM public.ledger_payout_approval_policy WHERE reason = 'migration test policy'")
             conn.execute("ALTER TABLE public.ledger_payout_approval_policy ENABLE TRIGGER "
                          "ledger_payout_approval_policy_append_only")
+        command.upgrade(cfg, "head")
+
+
+# ── Payout path PR-B: export (migration 9007, placeholder number) ──
+PAYOUT_EXPORT = "9007"
+
+
+def _export_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.ledger_payout_exports') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
+                             "AND proname = 'ledger_payout_batch_problem'").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%payout.batch.export%' FROM pg_constraint "
+                             "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%exported%' FROM pg_constraint "
+                             "WHERE conname = 'ledger_payout_batch_events_event_check'").fetchone()[0])
+
+
+def test_payout_export_round_trip_and_the_downgrade_refuses_while_an_export_exists(monkeypatch):
+    """Head-agnostic: steps to the revision before 9007 and back explicitly. Exactly one overload of the batch check
+    exists on both sides, and a recorded export blocks the downgrade (a rollback of a deployed ledger is a restore)."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    before = ScriptDirectory.from_config(cfg).get_revision(PAYOUT_EXPORT).down_revision
+    try:
+        command.downgrade(cfg, before)
+        assert _export_state() == (False, 1, False, False)
+        command.upgrade(cfg, PAYOUT_EXPORT)
+        assert _export_state() == (True, 1, True, True)
+        with _owner() as conn:  # a minimal batch, shadow manifest and export (the checksum chain is a foreign key)
+            conn.execute("INSERT INTO public.ledger_payout_batches (as_of, line_count, total_inr_paise, "
+                         "excluded_count, line_digest) VALUES ('2000-01-01T00:00:00Z', 0, 0, 0, repeat('a', 64))")
+            conn.execute("INSERT INTO public.ledger_payout_manifests (batch_id, format_version, body, sha256, "
+                         "row_count, total_inr_paise, actor_user_id, grant_id) SELECT b.id, 'shadow-1', 'x', "
+                         "encode(sha256(convert_to('x', 'UTF8')), 'hex'), 0, 0, gen_random_uuid(), gen_random_uuid() "
+                         "FROM public.ledger_payout_batches b WHERE b.as_of = '2000-01-01T00:00:00Z'")
+            conn.execute("INSERT INTO public.ledger_payout_exports (batch_id, format_version, body, sha256, "
+                         "manifest_sha256, row_count, total_inr_paise, actor_user_id, grant_id) SELECT b.id, "
+                         "'export-1', '# HYPERCHAT PAYOUT EXPORT - NOT EXECUTED - test', encode(sha256(convert_to("
+                         "'# HYPERCHAT PAYOUT EXPORT - NOT EXECUTED - test', 'UTF8')), 'hex'), m.sha256, 0, 0, "
+                         "gen_random_uuid(), gen_random_uuid() FROM public.ledger_payout_batches b "
+                         "JOIN public.ledger_payout_manifests m ON m.batch_id = b.id "
+                         "WHERE b.as_of = '2000-01-01T00:00:00Z'")
+        with pytest.raises(Exception, match="downgrade of 9007 stopped"):
+            command.downgrade(cfg, before)
+        assert _export_state() == (True, 1, True, True)
+    finally:
+        with _owner() as conn, conn.transaction():
+            for table in ("ledger_payout_exports", "ledger_payout_manifests", "ledger_payout_batches"):
+                conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+            conn.execute("DELETE FROM public.ledger_payout_exports WHERE batch_id IN (SELECT id FROM "
+                         "public.ledger_payout_batches WHERE as_of = '2000-01-01T00:00:00Z')")
+            conn.execute("DELETE FROM public.ledger_payout_manifests WHERE batch_id IN (SELECT id FROM "
+                         "public.ledger_payout_batches WHERE as_of = '2000-01-01T00:00:00Z')")
+            conn.execute("DELETE FROM public.ledger_payout_batches WHERE as_of = '2000-01-01T00:00:00Z'")
+            for table in ("ledger_payout_exports", "ledger_payout_manifests", "ledger_payout_batches"):
+                conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
         command.upgrade(cfg, "head")

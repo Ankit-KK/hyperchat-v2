@@ -1804,3 +1804,39 @@ def test_the_batches_head_adds_its_tables_guard_and_definers_and_moves_nothing_e
         assert {n: v for n, v in snap[k].items() if n not in BATCH_FNS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(BATCHES_HEAD), BATCHES_HEAD) == []
+
+
+EXPORT_HEAD = "9007"  # payout path PR-B, export only (placeholder number)
+FIXTURE_EXPORT = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{EXPORT_HEAD}.json")).read_text(
+    encoding="utf-8"))
+EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")
+EXPORT_FN = "ledger_payout_export_batch"
+EXPORT_REPLACED = {"ledger_payout_batch_problem", "ledger_payout_batch_approve", "ledger_payout_manifest_build",
+                   "ledger_payout_batch_reject", "ledger_payout_walk_prepare"}
+
+
+def test_the_export_head_adds_two_tables_and_one_definer_and_replaces_only_the_five_batch_functions():
+    """Head 9007: two catalog-only append-only tables, one app definer, the batch check in its two-argument form and
+    four 0090 functions re-rendered; every other function, pin and ACL is the batches head's exactly."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(EXPORT_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(EXPORT_HEAD))
+    assert list(FIXTURE_EXPORT["heads"]) == [EXPORT_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_EXPORT["heads"][EXPORT_HEAD]
+    assert snap == FIXTURE_EXPORT["snapshots"][FIXTURE_EXPORT["heads"][EXPORT_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, EXPORT_HEAD) == FIXTURE_EXPORT["behaviours"][
+        FIXTURE_EXPORT["behaviour_heads"][EXPORT_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == {EXPORT_FN}
+    assert set(snap["definers"]) - set(before["definers"]) == {EXPORT_FN}
+    assert snap["functions"]["ledger_payout_batch_problem"]["args"] == "p_batch bigint, p_for text"
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        f"{t}.{t}_append_only{x}" for t in EXPORT_TABLES for x in ("", "_truncate")}
+    assert snap["no_data_relations"] == sorted({*before["no_data_relations"], *EXPORT_TABLES})
+    changed = {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)}
+    assert changed == EXPORT_REPLACED | {EXPORT_FN}  # exactly these pins moved
+    moved = {"functions": {"ledger_payout_batch_problem", EXPORT_FN}, "fn_acls": {EXPORT_FN},
+             "pins": EXPORT_REPLACED | {EXPORT_FN}}  # headers and ACLs of the re-rendered four do not move
+    for k, names in moved.items():
+        assert {n: v for n, v in snap[k].items() if n not in names} ==             {n: v for n, v in before[k].items() if n not in names}, k
+    assert snap["roles"] == before["roles"]
+    assert found(at(EXPORT_HEAD), EXPORT_HEAD) == []

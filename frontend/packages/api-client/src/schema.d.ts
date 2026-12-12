@@ -1266,6 +1266,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/payouts/batches/{batch_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Batch
+         * @description Step-up payout.batch.export on payout-batch:{id} with {}: the NEUTRAL CSV export of a manifested batch, EXPORT
+         *     ONLY (nothing is paid, executed or sent anywhere). One export per batch; the first call records it, a later call
+         *     delivers the identical stored bytes again. Every delivery needs its own fresh grant and is audited. The bytes
+         *     exist only in this response: there is no GET for them. Owner account only.
+         */
+        post: operations["export_batch_api_v1_admin_payouts_batches__batch_id__export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/payouts/batches/{batch_id}/manifest": {
         parameters: {
             query?: never;
@@ -7175,6 +7198,37 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_batch_api_v1_admin_payouts_batches__batch_id__export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

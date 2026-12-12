@@ -24,13 +24,13 @@ pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 B = "/api/v1/admin/payouts/batches"
 CLOSE = "SELECT o_result, o_batch_id FROM public.ledger_payout_batch_close(%s)"
 APP_FNS = {"public.ledger_payout_batch_approve(bigint, text)", "public.ledger_payout_batch_reject(bigint, text)",
-           "public.ledger_payout_manifest_build(bigint)"}
+           "public.ledger_payout_manifest_build(bigint)", "public.ledger_payout_export_batch(bigint)"}
 PREPARE = "SELECT o_expired, o_swept FROM public.ledger_payout_walk_prepare(%s)"
 LEDGER_FNS = {"public.ledger_payout_walk_prepare(timestamp with time zone)",
               "public.ledger_payout_walk_candidates(timestamp with time zone)",
               "public.ledger_payout_batch_close(timestamp with time zone)"}
 OWNER_FNS = {"public.ledger_payout_config_guard()", "public.ledger_payout_account_fingerprint(uuid)",
-             "public.ledger_payout_batch_problem(bigint)"}
+             "public.ledger_payout_batch_problem(bigint, text)"}
 
 
 def _creator(account: str | None = "verified") -> tuple[str, str]:
@@ -410,3 +410,181 @@ def test_a_waiver_is_capped_below_the_agency_commission(portal):  # noqa: F811
     admin = _admin()  # platform 1100 paise, commission 500: HyperChat keeps 600 to waive
     assert _adjust(sid, 'fee_waiver', 601, admin)[0] == 'above_platform_share'
     assert _adjust(sid, 'fee_waiver', 600, admin)[0] == 'recorded'
+
+
+# ── payout export (migration 9007, placeholder number): EXPORT ONLY, nothing is paid ──
+
+def _manifested(api, policy, tag: str):  # noqa: F811
+    """A creator with one payable line in a batch the recorded owner approved and manifested."""
+    sid, uid = _creator()
+    batch = _batch(sid)
+    a, ha, auth, owner = _admin_session(api, tag)
+    policy(owner)
+    assert _approve(a, ha, auth, batch, _digest(batch)).json()["result"] == "approved"
+    assert _post_with(a, ha, auth, "payout.manifest.export", batch, {}, "manifest", None).status_code == 200
+    return a, ha, auth, sid, uid, batch
+
+
+def _export(a, ha, auth, batch: int):
+    return _post_with(a, ha, auth, "payout.batch.export", batch, {}, "export", None)
+
+
+def _age_event(batch: int, event: str, interval: str) -> None:
+    """Test only: the events table is append-only for every role, so age one event with its guard off."""
+    with fixture_db() as conn, conn.transaction():
+        conn.execute("ALTER TABLE public.ledger_payout_batch_events DISABLE TRIGGER "
+                     "ledger_payout_batch_events_append_only")
+        conn.execute("UPDATE public.ledger_payout_batch_events SET recorded_at = now() - %s::interval "
+                     "WHERE batch_id = %s AND event = %s", (interval, batch, event))
+        conn.execute("ALTER TABLE public.ledger_payout_batch_events ENABLE TRIGGER "
+                     "ledger_payout_batch_events_append_only")
+
+
+def test_the_export_is_checksummed_chained_and_re_delivered_as_the_identical_bytes(api, policy):  # noqa: F811
+    a, ha, auth, sid, _, batch = _manifested(api, policy, "payb-x1")
+    r = a.post(f"{B}/{batch}/export", headers=ha)  # no grant, even in draft
+    assert r.status_code == 403 and r.json()["reason"] == "step_up_required", r.text
+    first = _export(a, ha, auth, batch)
+    assert first.status_code == 200, first.text
+    sha = hashlib.sha256(first.content).hexdigest()
+    assert first.headers["x-export-sha256"] == sha and first.headers["x-export-delivery"] == "1"
+    assert first.headers["x-export-result"] == "exported" and first.headers["cache-control"] == "no-store"
+    text = first.content.decode()
+    banner, chain, header, row = text.split("\n")[:4]
+    assert banner == "# HYPERCHAT PAYOUT EXPORT - NOT EXECUTED - NO PAYMENT HAS BEEN MADE - format=export-1"
+    assert header.split(",")[:2] == ["export_batch_id", "payout_reference"]
+    assert row.split(",")[4:9] == [sid, "8900", "INR", row.split(",")[7], "4321"]
+    assert "Test Holder" not in text and "TEST0000001" not in text and "enc:" not in text  # no bank details
+    with fixture_db() as conn:
+        manifest_sha = conn.execute("SELECT sha256 FROM public.ledger_payout_manifests WHERE batch_id = %s",
+                                    (batch,)).fetchone()[0]
+        stored = conn.execute("SELECT sha256, manifest_sha256, row_count, total_inr_paise FROM "
+                              "public.ledger_payout_exports WHERE batch_id = %s", (batch,)).fetchone()
+    assert chain == f"# batch={batch} manifest_sha256={manifest_sha}" and stored == (sha, manifest_sha, 1, 8900)
+    again = _export(a, ha, auth, batch)  # a fresh grant: the identical stored bytes, never a rebuild
+    assert again.status_code == 200 and again.content == first.content, again.text
+    assert again.headers["x-export-delivery"] == "2" and again.headers["x-export-result"] == "redelivered"
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.ledger_payout_exports WHERE batch_id = %s",
+                            (batch,)).fetchone()[0] == 1
+        assert conn.execute("SELECT count(*) FROM public.ledger_payout_batch_events WHERE batch_id = %s AND "
+                            "event = 'exported'", (batch,)).fetchone()[0] == 1
+        assert conn.execute("SELECT array_agg(sha256 ORDER BY delivery_no), count(DISTINCT actor_user_id) FROM "
+                            "public.ledger_payout_export_deliveries WHERE batch_id = %s", (batch,)).fetchone() == \
+            ([sha, sha], 1)
+    assert a.get(f"{B}/{batch}/export", headers=ha).status_code in (404, 405)  # no GET returns the bytes
+
+
+def test_the_export_needs_a_manifest_and_the_recorded_owner(api, policy):  # noqa: F811
+    sid, _ = _creator()
+    batch = _batch(sid)
+    a, ha, auth_a, owner = _admin_session(api, "payb-x2")
+    b, hb, auth_b, _ = _admin_session(api, "payb-x3")
+    assert _export(a, ha, auth_a, batch).json()["code"] == "owner_unset"  # nothing seeded: nobody exports
+    policy(owner)
+    assert _export(a, ha, auth_a, batch).json()["code"] == "not_manifested"
+    assert _approve(a, ha, auth_a, batch, _digest(batch)).json()["result"] == "approved"
+    assert _export(a, ha, auth_a, batch).json()["code"] == "not_manifested"  # approved is not enough
+    assert _post_with(a, ha, auth_a, "payout.manifest.export", batch, {}, "manifest", None).status_code == 200
+    r = _export(b, hb, auth_b, batch)  # another administrator with a valid grant of their own
+    assert r.status_code == 403 and r.json()["code"] == "not_owner", r.text
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.ledger_payout_exports WHERE batch_id = %s",
+                            (batch,)).fetchone()[0] == 0  # the refusal rolled back
+    assert _export(a, ha, auth_a, batch).status_code == 200
+
+
+def test_the_export_repeats_the_live_recheck_and_refuses_an_owner_who_is_gone(api, policy):  # noqa: F811
+    a, ha, auth, sid, uid, batch = _manifested(api, policy, "payb-x4")
+    with fixture_db() as conn:  # an account edit between the manifest and the export
+        conn.execute("UPDATE public.payout_accounts SET upi_id = 'changed@test', updated_at = now() "
+                     "WHERE user_id = %s", (uid,))
+    r = _export(a, ha, auth, batch)
+    assert r.status_code == 409 and r.json()["code"] == "account_changed", r.text
+    with db("hyperchat_app") as conn:  # the owner account disabled: fail closed, to any caller
+        with fixture_db() as owner_conn:
+            owner_conn.execute("UPDATE public.users SET is_active = false WHERE id = (SELECT approver_user_id FROM "
+                               "public.ledger_payout_approval_policy ORDER BY effective_from DESC LIMIT 1)")
+        assert conn.execute("SELECT o_result FROM public.ledger_payout_export_batch(%s)",
+                            (batch,)).fetchone()[0] == "owner_inactive"
+
+
+def test_a_manifested_batch_can_be_rejected_but_an_exported_one_cannot(api, policy):  # noqa: F811
+    a, ha, auth, sid, _, batch = _manifested(api, policy, "payb-x5")
+    reason = "rejected before it was exported"
+    r = _post_with(a, ha, auth, "payout.batch.reject", batch, {"reason": reason}, "reject", {"reason": reason})
+    assert r.status_code == 200 and r.json()["voided"] == 1, r.text  # nothing left the system: owed again
+    assert _export(a, ha, auth, batch).json()["code"] == "not_open"
+    a2, ha2, auth2, sid2, _, batch2 = _manifested(api, policy, "payb-x6")
+    assert _export(a2, ha2, auth2, batch2).status_code == 200
+    r = _post_with(a2, ha2, auth2, "payout.batch.reject", batch2, {"reason": reason}, "reject", {"reason": reason})
+    assert r.status_code == 409 and r.json()["code"] == "not_open", r.text
+    assert _voided(sid2) == 0  # the exported amount stays deducted: there is no abandon path in this PR
+
+
+def test_a_manifested_batch_expires_a_window_after_its_manifest_not_after_its_build(api, policy):  # noqa: F811
+    a, ha, auth, sid, _, batch = _manifested(api, policy, "payb-x7")
+    with fixture_db() as conn, conn.transaction():  # built long ago, manifested just now
+        conn.execute("ALTER TABLE public.ledger_payout_batches DISABLE TRIGGER ledger_payout_batches_append_only")
+        conn.execute("UPDATE public.ledger_payout_batches SET built_at = now() - interval '10 days' WHERE id = %s",
+                     (batch,))
+        conn.execute("ALTER TABLE public.ledger_payout_batches ENABLE TRIGGER ledger_payout_batches_append_only")
+    _prepare(_now())
+    assert _voided(sid) == 0 and _events(batch) == 2  # approved + manifested: the window runs from the manifest
+    _age_event(batch, "manifested", "4 days")
+    assert _prepare(_now())[0] >= 1 and _voided(sid) == 1  # past it: expired, owed again, not deducted forever
+    assert _export(a, ha, auth, batch).json()["code"] == "not_open"
+
+
+def test_the_batch_check_has_one_overload_and_answers_per_purpose(policy):
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND "
+                            "proname = 'ledger_payout_batch_problem'").fetchone()[0] == 1
+    sid, _ = _creator()
+    batch = _batch(sid)
+    owner = _admin()
+    policy(owner)
+    with fixture_db() as conn:
+        def ask(b, purpose):
+            return conn.execute("SELECT public.ledger_payout_batch_problem(%s, %s)", (b, purpose)).fetchone()[0]
+        assert (ask(batch, "approve"), ask(batch, "manifest")) == (None, None)  # as before
+        assert ask(batch, "export") == "not_manifested" and ask(batch, "bogus") == "bad_request"
+        assert ask(-1, "approve") == "not_found"
+
+
+def test_nothing_in_the_payout_path_can_pay_or_execute():
+    """EXPORT ONLY: no paid, executed or settled state, name, route or outbound client exists."""
+    import re
+    from pathlib import Path
+    from app.payments.payouts_routes import admin_payouts_router
+    words = r"(^|_)(paid|executed|execution|settled|settlement|disburse|disbursed|disbursement)(_|$)"
+    with fixture_db() as conn:
+        names = conn.execute(
+            "SELECT n FROM (SELECT relname AS n FROM pg_class WHERE relnamespace = 'public'::regnamespace AND "
+            "relname LIKE 'ledger_payout%%' UNION SELECT a.attname FROM pg_attribute a JOIN pg_class c ON "
+            "c.oid = a.attrelid WHERE c.relnamespace = 'public'::regnamespace AND c.relname LIKE 'ledger_payout%%' "
+            "AND a.attnum > 0 AND NOT a.attisdropped UNION SELECT proname FROM pg_proc WHERE pronamespace = "
+            "'public'::regnamespace AND proname LIKE 'ledger_payout%%') x WHERE n ~* %s", (words,)).fetchall()
+        assert names == []
+        events = conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = "
+                              "'ledger_payout_batch_events_event_check'").fetchone()[0]
+        assert sorted(re.findall(r"'(\w+)'", events)) == ["approved", "expired", "exported", "manifested", "rejected"]
+        states = [d for (d,) in conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = "
+                                             "'public.ledger_payout_instructions'::regclass AND contype = 'c'")
+                  if "state" in d]
+        assert states and all(re.findall(r"'(\w+)'", d) == ["draft"] for d in states)  # 0075's CHECK is untouched
+        for role in ROLES:  # no runtime role writes the export tables; the app cannot even read the body
+            for t in ("ledger_payout_exports", "ledger_payout_export_deliveries"):
+                for priv in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+                    assert not conn.execute("SELECT has_table_privilege(%s, %s, %s)", (role, f"public.{t}", priv)
+                                            ).fetchone()[0], (role, t, priv)
+            assert conn.execute("SELECT has_table_privilege(%s, 'public.ledger_payout_exports', 'SELECT')",
+                                (role,)).fetchone()[0] is (role == "hyperchat_readonly"), role
+        assert conn.execute("SELECT has_table_privilege('hyperchat_app', 'public.ledger_payout_export_deliveries', "
+                            "'SELECT')").fetchone()[0] is True
+    assert not [r.path for r in admin_payouts_router.routes
+                if re.search(r"paid|execut|settle|disburs|send|transfer", r.path, re.I)]
+    root = Path(__file__).resolve().parents[2] / "app" / "payments"
+    for name in ("payouts.py", "payouts_routes.py"):  # no client that could reach a bank or a provider
+        text = (root / name).read_text(encoding="utf-8")
+        assert not re.search(r"^\s*(import|from)\s+(httpx|requests|urllib|aiohttp|boto3|stripe|razorpay)\b", text, re.M)

@@ -493,8 +493,12 @@ def cleanup_synthetic_rows() -> None:
                     orphan = ("batch_id IN (SELECT b.id FROM public.ledger_payout_batches b WHERE NOT EXISTS "
                               "(SELECT 1 FROM public.ledger_payout_batch_lines l WHERE l.batch_id = b.id))")
                     for table, where in (("ledger_payout_batch_lines", f"streamer_id IN {creators}"),
+                                         ("ledger_payout_export_deliveries", orphan),  # 9007: before their export,
+                                         ("ledger_payout_exports", orphan),            # which is before the manifest
                                          ("ledger_payout_manifests", orphan), ("ledger_payout_batch_events", orphan),
                                          ("ledger_payout_batches", orphan.replace("batch_id IN", "id IN"))):
+                        if not owner.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{table}",)).fetchone()[0]:
+                            continue  # an export table does not exist before 9007
                         owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
                         owner.execute(f"DELETE FROM public.{table} WHERE {where}",
                                       (SLUG_PREFIX + "%",) if "%s" in where else None)

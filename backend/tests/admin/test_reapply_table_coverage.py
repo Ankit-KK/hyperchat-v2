@@ -30,6 +30,8 @@ REMOVES = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "Agency invoice invalidations and threshold raises",
     # 0090: a restore reopens a rejected payout batch and un-voids its instructions
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/reject"): "Payout batch rejections",
+    # 9007: a restore forgets an export, which would let the same batch be exported (and paid from) twice
+    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "Payout exports",
 }
 GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/creators"): "creates a creator",

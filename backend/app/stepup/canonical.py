@@ -76,6 +76,7 @@ ACTIONS = {
     "payout.batch.approve": "action",
     "payout.batch.reject": "action",
     "payout.manifest.export": "action",
+    "payout.batch.export": "action",  # 9007 (placeholder): the neutral CSV export of a manifested batch
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")

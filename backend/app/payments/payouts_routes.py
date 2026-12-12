@@ -9,6 +9,8 @@ grant's user, never a value the client sends (SEC-09).
 
 import uuid
 
+import hashlib
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from psycopg.rows import dict_row
@@ -26,7 +28,8 @@ _REFUSALS = {
     "bad_request": (400, "The request is malformed"),
     "reason_required": (400, "A reason of 10 to 500 characters is required"),
     "not_found": (404, "Payout batch not found"),
-    "not_open": (409, "This batch was already rejected, expired or exported, or is older than its approval window"),
+    "not_open": (409, "This batch was already rejected, expired or exported, or is past its window"),
+    "not_manifested": (409, "Record the shadow manifest of this batch before exporting it"),
     "nothing_to_pay": (409, "This batch has no payable line"),
     "blocks_present": (409, "A creator in this batch is blocked or held now: reject the batch and walk again"),
     "account_changed": (409, "A payout account changed since the batch was built: reject the batch and walk again"),
@@ -158,6 +161,30 @@ async def build_manifest(batch_id: str, request: Request, current: CurrentUser =
     security_event("payout_manifest_built", level=20, user_id=current.user.id, batch_id=bid,
                    client_ip=client_ip(request))
     return {"id": bid, "mode": "shadow", "sha256": row["o_sha256"]}
+
+
+@admin_payouts_router.post("/{batch_id}/export")
+async def export_batch(batch_id: str, request: Request, current: CurrentUser = Depends(require_admin),
+                       stepup: StepUp = Depends(step_up("payout.batch.export"))):
+    """Step-up payout.batch.export on payout-batch:{id} with {}: the NEUTRAL CSV export of a manifested batch, EXPORT
+    ONLY (nothing is paid, executed or sent anywhere). One export per batch; the first call records it, a later call
+    delivers the identical stored bytes again. Every delivery needs its own fresh grant and is audited. The bytes
+    exist only in this response: there is no GET for them. Owner account only."""
+    bid = _batch_id(batch_id)
+    row = await _run(request, stepup, f"payout-batch:{bid}", {},
+                     "SELECT o_result, o_body, o_sha256, o_delivery FROM public.ledger_payout_export_batch(%s)",
+                     (bid,), ("exported", "redelivered"))
+    body = row["o_body"].encode("utf-8")
+    if hashlib.sha256(body).hexdigest() != row["o_sha256"]:  # the response must equal the stored, recorded bytes
+        security_event("payout_export_checksum_mismatch", level=40, user_id=current.user.id, batch_id=bid)
+        raise AuthError(500, "The export could not be verified", "export_unverified", code="export_unverified")
+    security_event("payout_export_delivered", level=20, user_id=current.user.id, batch_id=bid,
+                   delivery=row["o_delivery"], result=row["o_result"], sha256=row["o_sha256"],
+                   client_ip=client_ip(request))
+    return Response(body, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="payout-export-{bid}.csv"',
+                             "X-Export-SHA256": row["o_sha256"], "X-Export-Delivery": str(row["o_delivery"]),
+                             "X-Export-Result": row["o_result"], "Cache-Control": "no-store"})
 
 
 @admin_payouts_router.get("/{batch_id}/manifest")
