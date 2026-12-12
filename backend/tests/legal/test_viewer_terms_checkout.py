@@ -65,7 +65,7 @@ def test_production_checkout_also_needs_the_switch_on_and_a_version_in_effect(mo
 
     from app import launch_gate
 
-    async def ready(factory):
+    async def ready(factory, gateway="razorpay"):
         return True, []
 
     async def current(factory):
@@ -82,7 +82,7 @@ def test_the_0054_problems_are_kept(monkeypatch):
 
     from app import launch_gate
 
-    async def not_ready(factory):
+    async def not_ready(factory, gateway="razorpay"):
         return False, ["monitor_stale"]
 
     async def current(factory):
