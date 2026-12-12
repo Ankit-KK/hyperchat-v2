@@ -1,0 +1,233 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import axe from "axe-core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sha256Hex } from "../lib/canonical";
+
+/** Shadow payout batches with only the network mocked: the real client, guard and approval panel run. */
+type Answer = { status: number; body: unknown; text?: string };
+const requests: { method: string; path: string; body: unknown }[] = [];
+let routes: Record<string, () => Answer>;
+const answer = (body: unknown, status = 200): Answer => ({ status, body });
+vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+  const url = new URL(String(input));
+  const method = init?.method ?? "GET";
+  requests.push({
+    method,
+    path: url.pathname + url.search,
+    body: init?.body ? JSON.parse(String(init.body)) : undefined,
+  });
+  const route = routes[`${method} ${url.pathname}`];
+  const a = route ? route() : answer({ error: "no route" }, 404);
+  return a.text !== undefined
+    ? new Response(a.text, { status: a.status, headers: { "content-type": "text/csv" } })
+    : new Response(JSON.stringify(a.body), {
+        status: a.status,
+        headers: { "content-type": "application/json" },
+      });
+});
+const { PayoutBatches } = await import("./payouts");
+
+const draft = { admin: "u1", enforcement: "draft", recheck: vi.fn() };
+const active = { admin: "u1", enforcement: "active", recheck: vi.fn() };
+const DIGEST = "ab".repeat(32);
+const batch = (over: object = {}) => ({
+  id: 7,
+  as_of: "2026-12-08T00:00:00Z",
+  mode: "shadow",
+  line_count: 2,
+  total_inr_paise: 1250050,
+  excluded_count: 1,
+  line_digest: DIGEST,
+  built_at: "2026-12-08T01:00:00Z",
+  approvals: 0,
+  closed_as: null,
+  manifest_sha256: null,
+  ...over,
+});
+const lines = [
+  {
+    instruction_id: "i1",
+    streamer_id: "s1",
+    amount_inr_paise: 1000000,
+    account_last4: "6789",
+    excluded_reason: null,
+  },
+  {
+    instruction_id: "i2",
+    streamer_id: "s2",
+    amount_inr_paise: 250050,
+    account_last4: null,
+    excluded_reason: "no_account",
+  },
+];
+const detail =
+  (b = batch()) =>
+  () =>
+    answer({
+      mode: "shadow",
+      batch: b,
+      lines,
+      events: [{ event: "built", actor_user_id: null, reason: null, recorded_at: "2026-12-08T01:00:00Z" }],
+    });
+const stepUp = (action: string, target: string, params: object) => () =>
+  answer(
+    {
+      error: "Approve this action with your passkey",
+      code: null,
+      reason: "step_up_required",
+      step_up: { action, target, params },
+    },
+    403,
+  );
+const posts = () => requests.filter((r) => r.method === "POST");
+
+beforeEach(() => {
+  requests.length = 0;
+  routes = {
+    "GET /api/v1/admin/payouts/batches": () => answer({ mode: "shadow", batches: [batch()] }),
+    "GET /api/v1/admin/payouts/batches/7": detail(),
+  };
+});
+afterEach(cleanup);
+
+async function openBatch(ctx = draft) {
+  render(<PayoutBatches ctx={ctx} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open batch 7" }));
+  return screen.findByRole("region", { name: "Batch 7" });
+}
+
+describe("shadow payout batches", () => {
+  it("says plainly that nothing is paid, lists the batch and shows its lines", async () => {
+    await openBatch();
+    expect(
+      screen.getByText(/Nothing here pays anyone: no money moves, no instruction is sent to a bank/),
+    ).toBeTruthy();
+    expect(
+      screen.getAllByText(/open: waiting for the owner's approval \(shadow, not paid\)/).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText(/12500.50 INR/).length).toBeGreaterThan(0);
+    expect(screen.getByText("ending 6789")).toBeTruthy();
+    expect(screen.getByText("no_account")).toBeTruthy();
+    expect(screen.getByText(`Digest of the lines: ${DIGEST}`)).toBeTruthy();
+    for (const b of screen.getAllByRole("button"))
+      expect(b.textContent).not.toMatch(/\bpay (now|out)\b|send (the )?(money|payout)/i);
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+  });
+
+  it.each([
+    [
+      "approve",
+      "Approve this batch (shadow, pays nothing)…",
+      "payout.batch.approve",
+      { digest: DIGEST },
+      "approve",
+    ],
+    ["manifest", "Build the shadow manifest…", "payout.manifest.export", {}, "manifest"],
+  ])(
+    "asks for a passkey for %s, even while enforcement is draft, naming exactly that action",
+    async (_n, button, action, params, path) => {
+      routes[`POST /api/v1/admin/payouts/batches/7/${path}`] = stepUp(action, "payout-batch:7", params);
+      await openBatch(draft);
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: button })));
+      expect(await screen.findByRole("button", { name: "Approve with passkey" })).toBeTruthy();
+      expect(screen.getAllByText(/pays? nothing|Nothing is paid|nothing is paid/i).length).toBeGreaterThan(0);
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
+      expect(await screen.findByText("The action was not approved.")).toBeTruthy();
+      expect(posts()).toHaveLength(1); // only the first request, which carried no grant
+      expect(posts()[0]!.body).toEqual(path === "approve" ? { digest: DIGEST } : undefined); // the digest reviewed
+    },
+  );
+
+  it("refuses to approve an action the API did not name (a different one)", async () => {
+    routes["POST /api/v1/admin/payouts/batches/7/approve"] = stepUp("payout.batch.reject", "payout-batch:7", {
+      reason: "x",
+    });
+    await openBatch(active);
+    await act(
+      async () =>
+        void fireEvent.click(
+          screen.getByRole("button", { name: "Approve this batch (shadow, pays nothing)…" }),
+        ),
+    );
+    expect(
+      await screen.findByText(/asked to approve a different action, so nothing was approved or sent/),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+  });
+
+  it("rejects only with a reason of 10 to 500 characters, trimmed as the API trims it", async () => {
+    routes["POST /api/v1/admin/payouts/batches/7/reject"] = stepUp("payout.batch.reject", "payout-batch:7", {
+      reason: "Balance fell after the build",
+    });
+    await openBatch();
+    fireEvent.change(screen.getByLabelText("Reason for rejecting (10 to 500 characters)"), {
+      target: { value: "too short" },
+    });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Reject the batch…" })));
+    expect(screen.getByRole("alert").textContent).toBe("Give the reason in 10 to 500 characters.");
+    expect(posts()).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Reason for rejecting (10 to 500 characters)"), {
+      target: { value: "  Balance fell after the build " },
+    });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Reject the batch…" })));
+    expect(posts()[0]!.body).toEqual({ reason: "Balance fell after the build" });
+    expect(await screen.findByRole("button", { name: "Approve with passkey" })).toBeTruthy();
+    expect(screen.getByText(/Nothing is paid either way/)).toBeTruthy();
+  });
+
+  it("offers no action on a closed batch, and shows how it closed", async () => {
+    routes["GET /api/v1/admin/payouts/batches"] = () =>
+      answer({ mode: "shadow", batches: [batch({ closed_as: "rejected" })] });
+    routes["GET /api/v1/admin/payouts/batches/7"] = detail(batch({ closed_as: "rejected" }));
+    await openBatch();
+    expect(screen.getAllByText(/closed: rejected/).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /Approve this batch/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reject the batch…" })).toBeNull();
+  });
+
+  it("downloads the manifest only when its bytes have the recorded checksum", async () => {
+    const csv = "# SHADOW payout manifest: nothing is paid\ninstruction,amount\ni1,10000.00\n";
+    const sha = await sha256Hex(csv);
+    routes["GET /api/v1/admin/payouts/batches/7"] = detail(batch({ manifest_sha256: sha }));
+    routes["GET /api/v1/admin/payouts/batches/7/manifest"] = () => ({ status: 200, body: null, text: csv });
+    const created: Blob[] = [];
+    const realCreate = URL.createObjectURL;
+    const realRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = (b: Blob) => (created.push(b), "blob:x");
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await openBatch();
+    fireEvent.click(await screen.findByRole("button", { name: "Download the shadow manifest (CSV)" }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(await created[0]!.text()).toBe(csv);
+    expect(click).toHaveBeenCalledTimes(1);
+    // a different file under the same record is refused
+    routes["GET /api/v1/admin/payouts/batches/7/manifest"] = () => ({
+      status: 200,
+      body: null,
+      text: csv + "x",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Download the shadow manifest (CSV)" }));
+    expect(await screen.findByText(/does not match the checksum HyperChat recorded/)).toBeTruthy();
+    expect(created).toHaveLength(1);
+    click.mockRestore();
+    URL.createObjectURL = realCreate;
+    URL.revokeObjectURL = realRevoke;
+  });
+
+  it("shows the API's refusal sentence for an approval only the owner may make", async () => {
+    // a step-up that is spent at once: the second request, with a grant, is refused
+    routes["POST /api/v1/admin/payouts/batches/7/approve"] = () =>
+      answer({ error: "Only the recorded owner account approves payout batches", code: "not_owner" }, 403);
+    await openBatch(draft);
+    await act(
+      async () =>
+        void fireEvent.click(
+          screen.getByRole("button", { name: "Approve this batch (shadow, pays nothing)…" }),
+        ),
+    );
+    expect(await screen.findByText("Only the recorded owner account approves payout batches")).toBeTruthy();
+  });
+});

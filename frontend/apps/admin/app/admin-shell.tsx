@@ -12,6 +12,7 @@ import { Onboarding } from "./onboarding";
 import { Kyc } from "./kyc";
 import { Operations } from "./operations";
 import { Invoices } from "./invoices";
+import { PayoutBatches } from "./payouts";
 import { Partners } from "./partners";
 import { Users } from "./users";
 
@@ -257,7 +258,16 @@ function Passkeys({
  * status again: a lost session lands on sign-in, mfa_required on the passkey step, both closing these screens.
  */
 type Tab =
-  "applications" | "invites" | "creators" | "onboarding" | "users" | "kyc" | "ops" | "partners" | "invoices";
+  | "applications"
+  | "invites"
+  | "creators"
+  | "onboarding"
+  | "users"
+  | "kyc"
+  | "ops"
+  | "partners"
+  | "invoices"
+  | "payouts";
 
 function AdminHome({
   admin,
@@ -293,6 +303,7 @@ function AdminHome({
               ["ops", "Operations"],
               ["partners", "Partners"],
               ["invoices", "Agency invoices"],
+              ["payouts", "Payout batches (shadow)"],
             ] as const
           ).map(([key, label]) => (
             <li key={key}>
@@ -317,6 +328,7 @@ function AdminHome({
       {tab === "ops" && <Operations ctx={ctx} />}
       {tab === "partners" && <Partners ctx={ctx} />}
       {tab === "invoices" && <Invoices ctx={ctx} />}
+      {tab === "payouts" && <PayoutBatches ctx={ctx} />}
     </section>
   );
 }
