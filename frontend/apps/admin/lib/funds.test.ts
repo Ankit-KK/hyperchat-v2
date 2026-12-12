@@ -1,0 +1,82 @@
+import { describe, expect, it } from "vitest";
+import { outcomeOf } from "./admin";
+import { payoutText, paymentBody, verificationBody } from "./funds";
+
+describe("a payment record's body", () => {
+  const input = { paid_on: "2026-12-09", method: "bank_transfer", reference: " UTR-1 ", note: " " };
+  it("trims the reference, makes an empty note null, and keeps the method", () => {
+    expect(paymentBody(input)).toEqual({
+      ok: true,
+      body: { paid_on: "2026-12-09", method: "bank_transfer", reference: "UTR-1", note: null },
+    });
+  });
+  it.each([
+    [{ paid_on: "" }, "Choose the date the payment was made."],
+    [{ paid_on: "09/12/2026" }, "Choose the date the payment was made."],
+    [{ method: "cash" }, "Choose how it was paid."],
+    [{ reference: "   " }, "Enter the bank's reference (up to 64 characters)."],
+    [{ reference: "x".repeat(65) }, "Enter the bank's reference (up to 64 characters)."],
+    [{ note: "n".repeat(501) }, "The note is too long (500 characters at most)."],
+  ])("refuses %j before anything is sent", (over, text) => {
+    expect(paymentBody({ ...input, ...over })).toEqual({ ok: false, text });
+  });
+});
+
+describe("a verification body", () => {
+  it("sends only the filled fields and the evidence, and never a field it was not given", () => {
+    const built = verificationBody({
+      action: "verify",
+      fields: { legal_name: " Bright Talent LLP ", tax_id: "", account_last4: "6789" },
+      evidence: " Certificate ",
+      reason: "",
+    });
+    expect(built).toEqual({
+      ok: true,
+      body: {
+        action: "verify",
+        fields: { legal_name: "Bright Talent LLP", account_last4: "6789" },
+        evidence: { note: "Certificate" },
+        reason: null,
+      },
+    });
+  });
+  it("needs evidence to verify and a reason to revoke", () => {
+    expect(verificationBody({ action: "verify", fields: {}, evidence: " ", reason: "" }).ok).toBe(false);
+    expect(verificationBody({ action: "revoke", fields: {}, evidence: "", reason: " " }).ok).toBe(false);
+    expect(
+      verificationBody({ action: "revoke", fields: { tax_id: "x" }, evidence: "", reason: "Closed" }),
+    ).toEqual({
+      ok: true,
+      body: { action: "revoke", fields: {}, evidence: { note: "Closed" }, reason: "Closed" },
+    });
+  });
+});
+
+describe("what the API's payout answer means to an administrator", () => {
+  it("says each reason in words, and never claims payments are on", () => {
+    expect(payoutText({ available: true, reason: "ok", currencies: ["INR"] })).toMatch(
+      /set up for this agency's country \(INR\)/,
+    );
+    expect(payoutText({ available: false, reason: "unverified", currencies: [] })).toMatch(/not verified/);
+    expect(payoutText({ available: false, reason: "country_not_enabled", currencies: [] })).toMatch(
+      /not enabled/,
+    );
+  });
+});
+
+describe("a switched-off payment record", () => {
+  it("is a refusal, not an unclear answer: the 503 is sent before anything is written", () => {
+    const off = {
+      ok: false,
+      error: {
+        kind: "http",
+        status: 503,
+        error: "Agency payment records are switched off",
+        code: "payments_unavailable",
+      },
+    } as const;
+    expect(outcomeOf(off)).toEqual({ kind: "refused", text: "Agency payment records are switched off" });
+    const other = { ok: false, error: { kind: "http", status: 503, error: "down", code: null } } as const;
+    expect(outcomeOf(other).kind).toBe("unsure");
+  });
+});

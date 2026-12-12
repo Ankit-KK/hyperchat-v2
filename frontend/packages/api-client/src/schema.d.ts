@@ -190,6 +190,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agency Verification
+         * @description The agency's verification events, newest first (masked payment details only), and whether one is current.
+         */
+        get: operations["get_agency_verification_api_v1_admin_agencies__agency_id__verification_get"];
+        put?: never;
+        /**
+         * Record Agency Verification
+         * @description verify | revoke (step-up agency.verification.record on agency:{id} with {action}). The newest event decides:
+         *     a revocation immediately blocks invoice approval and payment.
+         */
+        post: operations["record_agency_verification_api_v1_admin_agencies__agency_id__verification_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agency-affiliations": {
         parameters: {
             query?: never;
@@ -199,7 +224,8 @@ export interface paths {
         };
         /**
          * List Affiliations
-         * @description Affiliation records, newest first; state: needs_admin_review (default), pending_identity, refused or all.
+         * @description Affiliation records, newest first; state: needs_admin_review (default), pending_identity, active, refused,
+         *     terminated or all.
          */
         get: operations["list_affiliations_api_v1_admin_agency_affiliations_get"];
         put?: never;
@@ -242,6 +268,28 @@ export interface paths {
         get: operations["get_affiliation_api_v1_admin_agency_affiliations__affiliation_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-affiliations/{affiliation_id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate Affiliation
+         * @description G7: make a partnership effective (step-up agency.affiliation.activate on agency-affiliation:{id} with
+         *     {action: activate}). The database checks the agency, the creator's approval and KYC, and the identity check against
+         *     existing creators (0082; 'unavailable' while it is disabled). No commission before activated_at is ever eligible.
+         */
+        post: operations["activate_affiliation_api_v1_admin_agency_affiliations__affiliation_id__activate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -464,6 +512,49 @@ export interface paths {
         get: operations["admin_invoice_document_api_v1_admin_agency_invoices__invoice_id__document_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-invoices/{invoice_id}/payment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Invoice Payment
+         * @description approved -> paid, for the invoice's full amount (step-up agency.invoice.pay on agency-invoice:{id} with
+         *     {method, reference}). 503 while HYPERCHAT_AGENCY_PAYMENTS_ENABLED is false; the database refuses on its own while
+         *     its 'payments' switch record is off.
+         */
+        post: operations["record_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-invoices/{invoice_id}/payment/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Void Invoice Payment
+         * @description paid -> approved (step-up agency.invoice.payment.void on agency-invoice:{id} with {action: void}). The payment
+         *     record stays, voided by a sibling event; its reference is never reused for this invoice.
+         */
+        post: operations["void_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_void_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4227,6 +4318,28 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /**
+         * PaymentIn
+         * @description What an administrator paid by hand: the record moves no money and calls no provider.
+         */
+        PaymentIn: {
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "bank_transfer" | "wire" | "other";
+            /** Note */
+            note?: string | null;
+            /**
+             * Paid On
+             * Format: date
+             */
+            paid_on: string;
+            /** Payout Line Ref */
+            payout_line_ref?: string | null;
+            /** Reference */
+            reference: string;
+        };
         /** PayoutHoldClear */
         PayoutHoldClear: {
             /** Reason */
@@ -4807,6 +4920,27 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /**
+         * VerificationIn
+         * @description Masked payment details only: never a full account number (an unknown field is refused).
+         */
+        VerificationIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "verify" | "revoke";
+            /** Evidence */
+            evidence: {
+                [key: string]: unknown;
+            };
+            /** Fields */
+            fields?: {
+                [key: string]: string;
+            };
+            /** Reason */
+            reason?: string | null;
+        };
         /** VerifyIn */
         VerifyIn: {
             /** Challenge Id */
@@ -4829,6 +4963,11 @@ export interface components {
             max_duration_seconds: number;
             /** Min Amount */
             min_amount: number;
+        };
+        /** VoidIn */
+        VoidIn: {
+            /** Reason */
+            reason: string;
         };
         /** TermsStatus */
         app__dashboard__models__TermsStatus: {
@@ -5179,6 +5318,76 @@ export interface operations {
             };
         };
     };
+    get_agency_verification_api_v1_admin_agencies__agency_id__verification_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_agency_verification_api_v1_admin_agencies__agency_id__verification_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerificationIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_affiliations_api_v1_admin_agency_affiliations_get: {
         parameters: {
             query?: {
@@ -5237,6 +5446,39 @@ export interface operations {
         };
     };
     get_affiliation_api_v1_admin_agency_affiliations__affiliation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                affiliation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activate_affiliation_api_v1_admin_agency_affiliations__affiliation_id__activate_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -5554,7 +5796,7 @@ export interface operations {
     admin_list_invoices_api_v1_admin_agency_invoices_get: {
         parameters: {
             query?: {
-                state?: "submitted" | "under_review" | "approved" | "rejected" | "invalidated" | "all";
+                state?: "submitted" | "under_review" | "approved" | "paid" | "rejected" | "invalidated" | "all";
             };
             header?: never;
             path?: never;
@@ -5653,6 +5895,80 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    void_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_void_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoidIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
