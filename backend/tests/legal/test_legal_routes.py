@@ -78,8 +78,12 @@ def test_money_paths_never_read_the_gate():
     import pathlib
 
     root = pathlib.Path(access.__file__).resolve().parents[1]
-    users = sorted(str(p.relative_to(root)).replace("\\", "/") for p in root.rglob("*.py")
-                   if ("app.legal" in (text := p.read_text(encoding="utf-8")) or "public.legal_" in text)
-                   and "legal" not in p.parts)
-    assert users == ["authz/dependencies.py", "main.py", "onboarding/checklist.py", "realtime/auth.py",
-                     "realtime/payloads.py", "routers/dashboard.py", "routers/realtime.py"], users
+    texts = {str(p.relative_to(root)).replace("\\", "/"): p.read_text(encoding="utf-8")
+             for p in root.rglob("*.py") if "legal" not in p.parts}
+    gate = sorted(f for f, t in texts.items() if "app.legal.access" in t or "app.legal import access" in t
+                  or "public.legal_status" in t or "public.legal_activation_block" in t)
+    assert gate == ["authz/dependencies.py", "main.py", "onboarding/checklist.py", "realtime/auth.py",
+                    "realtime/payloads.py", "routers/dashboard.py", "routers/realtime.py"], gate
+    # L-C (0092): the checkout path reads only the Viewer Interaction Terms (app.legal.viewer), never the creator gate
+    checkout = sorted(f for f, t in texts.items() if "app.legal.viewer" in t or "app.legal import viewer" in t)
+    assert checkout == ["launch_gate.py", "payments/models.py", "payments/repository.py", "routers/public.py"], checkout
