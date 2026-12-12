@@ -15,12 +15,23 @@ prepares the throwaway PostgreSQL it uses.
 | `e2e/smoke_dev_backend.py` | the whole deployed DEV backend over public HTTPS: platform (health, release, units, migration head, 0016/0017 schema and privileges), auth lifecycles and throttles, admin/invites/onboarding, role authorization, dashboard and moderation, worker jobs, realtime, OBS, public APIs, payment refusals without provider calls, the Custom Soundboard terms gate (D3), the ClipWave partner API with a synthetic DEV-only key (D4), the one-Razorpay-account model without any Razorpay call (D6), the payment-health route, auth and CLI without probing (D7), bots disabled, no secrets in the logs, verified cleanup; lists the checks it cannot run as BLOCKED (including a D3/D4/D6/D7 section the deployed release does not have yet) |
 | `e2e/smoke_integrations.py` | opt-in checks of the integrations the DEV suite reports BLOCKED: the Razorpay D7 credential probe and one test-mode order (`rzp_test_` keys only), and one delivery-check email to an exactly allowlisted address from the approved DEV sender; every check is off by default (no settings read, no network call without an opt-in), only the approved DEV settings file is read, and the output never carries a key id, a secret or the full recipient |
 
-`e2e/smoke_auth.py` runs on the VPS (see its docstring); it creates one synthetic
-`@authtest.invalid` account in the target database and removes it afterwards. It expects the secure
-default `SameSite=Lax`; against the v2 dev API (cross-site development, `SameSite=None`) run it with
-`HYPERCHAT_SMOKE_SAMESITE=none`. The frontend origin it signs in from is `HYPERCHAT_SMOKE_ORIGIN`
-(default `https://app.quicktestspace.site`, the origin the dev API trusts); the production origin is
-used only against the production API at cutover.
+`e2e/smoke_auth.py` runs on the DEV host; it creates one synthetic per-run account `devsmoke-<hex>@authtest.invalid`
+in the target database and removes it afterwards. It expects the secure default `SameSite=Lax` (override with
+`HYPERCHAT_SMOKE_SAMESITE`). It signs in from the session-tier origin `HYPERCHAT_SMOKE_ORIGIN`.
+
+Origins (both suites): `HYPERCHAT_SMOKE_ORIGIN` is the session-tier origin (sign-in and credentialed writes),
+`HYPERCHAT_SMOKE_ADMIN_ORIGIN` the admin-tier origin (the admin session and `/api/v1/admin/*`, `/auth/mfa/*`
+probes) and `HYPERCHAT_SMOKE_DONOR_ORIGIN` the donor-tier origin (public donor POSTs). The admin and donor origins
+default to the session origin. When they differ, `smoke_dev_backend.py` also checks that an admin sign-in from the
+session origin and a donor POST from a non-donor origin are refused.
+
+Run journal and recovery (both suites): before its first write a run records its exact tag in a root-only journal
+under `HYPERCHAT_SMOKE_JOURNAL_DIR` (default `/var/lib/hyperchat-smoke`, 0700 directory, 0600 files). A run refuses
+to start (exit 2) while an earlier run of the same suite is dirty or was interrupted; `--recover` then resolves
+that run's exact rows (exact synthetic form, created after its start) and deletes them by id, slug or address
+lists only. It deletes nothing and reports when ownership or dependencies are ambiguous (a non-run owner, a
+non-run creator, an older row, or a payout/ledger/KYC/evidence reference). The `authority_changed` system alerts
+are kept as audit evidence.
 
 `e2e/smoke_dev_backend.py` also runs on the VPS, as root, from a checkout at the deployed commit:
 ```

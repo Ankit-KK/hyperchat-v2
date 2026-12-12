@@ -954,7 +954,10 @@ try:
         r = admin.client.post(MFA + "/registration/options", headers=ADMIN_ORIGIN)
         check(S, "passkey registration without the CSRF token -> 403", r.status_code == 403, f"{r.status_code}")
         r = admin.client.post(MFA + "/registration/options", headers={**admin.headers, "origin": "https://evil.invalid"})
-        check(S, "passkey registration from a foreign origin -> 403", r.status_code == 403, f"{r.status_code}")
+        # with the admin tier enforced the session answers only to the admin host (auth/dependencies.py optional_user),
+        # so a foreign Origin sees "signed out" (401); without it the CSRF/origin guard refuses (403): refused either way
+        check(S, "passkey registration from a foreign origin -> refused (401/403)", r.status_code in (401, 403),
+              f"{r.status_code}")
         for path, body in (("/registration/options", None), ("/credentials", None),
                            ("/assertion/options", {"action": "session.aal2", "target": "session", "params": {}})):
             r = admin.get(MFA + path) if path == "/credentials" else admin.write("POST", MFA + path, json=body)
