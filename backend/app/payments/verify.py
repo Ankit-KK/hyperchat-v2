@@ -1227,7 +1227,8 @@ OWNED_RELATIONS = tuple(r for r in READ_RELATIONS if r != "alembic_version")  # 
 # 6a-2.12 (run-7): the pg_class.relkind a watched relation must have; every other one is a plain table ("r"). A
 # same-named view (or matview, partitioned or foreign table) owned by the owner passes ownership and the rules check
 # (a view's own "_RETURN" is allowed). 0029 creates payment_integrity_current as a view.
-RELATION_KINDS = {"payment_integrity_current": "v", "payment_payout_blocks": "v"}  # 0084's view
+RELATION_KINDS = {"payment_integrity_current": "v", "payment_payout_blocks": "v",  # 0029's and 0084's views
+                  "payment_refund_queue": "v"}  # 0076's view, watched from 0089
 SCHEMA_OWNER_CANDIDATES = frozenset({"pg_database_owner", OWNER})  # the exact one is derived in Phase 2B
 TRIGGER_RELS = (*PROTECTED_TABLES, *APPEND_ONLY_EVIDENCE, "donations")
 # (relation, trigger) -> (function, timing, level, events), from the 0004-0034 DDL; no WHEN, no args, no UPDATE OF
@@ -2200,6 +2201,14 @@ HEAD_DELTAS = {
         runtime_rights={t: frozenset() for t in ("payment_payout_blocks", "payment_integrity_pending",
                                                  "stripe_reconciler_findings", "stripe_reconciler_resolutions",
                                                  "payment_recovery_policy")},
+    ),
+    "0089": _delta(
+        "B5 (refund-queue admin list): hyperchat_app gains SELECT, and nothing else, on the payment_refund_queue view "
+        "(0076, now watched), so GET /api/v1/admin/payments/refund-queue can read it. The app keeps no privilege on "
+        "payment_refund_confirmations, still written only by payment_refund_confirm (0076).",
+        relations={"payment_refund_queue": {"data": False}},
+        table_acls={"payment_refund_queue": {"hyperchat_app": ("SELECT",), "hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"payment_refund_queue": frozenset({("hyperchat_app", "SELECT")})},
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
