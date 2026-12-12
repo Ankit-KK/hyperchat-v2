@@ -16,6 +16,13 @@ never arrived as a signed webhook, after Razorpay itself confirms it. Run as roo
    per hour rate, writes the immutable audit row (a refusal too) and, on success, the payment, its follow-ups and the
    payment_recovered operator alert.
 
+W8 (migration 0088): `--provider stripe --key-file <a file holding the recovery's read-only rk_ key>` recovers a V2
+Stripe attempt the same way: GET the Checkout Session, its PaymentIntent and the PaymentIntent's latest charge (the
+SHA-256 of each raw body kept), then public.payment_recover_captured_stripe. A refunded or disputed charge, or a
+PaymentIntent that already has evidence, is never recovered: it goes to evidence reconciliation (OD-S08-4). The
+enhanced review applies at or above payment_recovery_policy.enhanced_review_inr (INR 5,000, OD-S08-3), on the stored
+amount_inr.
+
 Fail closed: a Razorpay error, a timeout, several captures or any disagreement stops before the database is called.
 Prints JSON (ids, codes and hash prefixes only). Exit 0 recovered or already paid, 1 refused by the database, 2 stopped
 here.
@@ -43,9 +50,10 @@ ENHANCED_ABOVE_INR = Decimal("5000")  # migration 0053 ENHANCED_ABOVE_INR (provi
 ENHANCED_REASON_MIN = 100
 DONATION_SQL = """
     SELECT d.order_id, d.provider_order_id, d.payment_account, d.amount, d.currency::text AS currency, d.amount_inr,
-           d.payment_status, d.legacy_source_table IS NOT NULL AS imported
+           d.payment_status, d.legacy_source_table IS NOT NULL AS imported, d.payment_provider::text AS provider
     FROM public.donations d WHERE d.order_id = %s
 """
+POLICY_SQL = "SELECT enhanced_review_inr FROM public.payment_recovery_policy"
 
 
 @asynccontextmanager
@@ -129,6 +137,129 @@ def agrees(donation: dict, evidence: dict) -> str | None:
     return None
 
 
+async def gather_stripe(client, session_id: str) -> dict:
+    """W8: the evidence payment_recover_captured_stripe checks, or Stop: three GETs with the read-only key."""
+    from app.payments.stripe import CHARGE_ID, PAYMENT_INTENT, SESSION_ID, StripeError
+    if not SESSION_ID.match(session_id or ""):
+        raise Stop("session_id_invalid")
+    try:
+        session, session_sha = await client.retrieve_raw(f"/checkout/sessions/{session_id}")
+        pi = session.get("payment_intent")
+        pi = pi.get("id") if isinstance(pi, dict) else pi
+        if not isinstance(pi, str) or not PAYMENT_INTENT.match(pi):
+            raise Stop("payment_intent_missing")
+        intent, intent_sha = await client.retrieve_raw(f"/payment_intents/{pi}")
+        charge_id = intent.get("latest_charge")
+        charge_id = charge_id.get("id") if isinstance(charge_id, dict) else charge_id
+        if not isinstance(charge_id, str) or not CHARGE_ID.match(charge_id):
+            raise Stop("charge_missing")
+        charge, charge_sha = await client.retrieve_raw(f"/charges/{charge_id}")
+    except StripeError as exc:
+        raise Stop(f"stripe_{exc.reason}") from None
+
+    def flag(value):
+        return value if isinstance(value, bool) else None
+    return {
+        "session": {"id": _str(session.get("id")), "status": _str(session.get("status")),
+                    "payment_status": _str(session.get("payment_status")),
+                    "client_reference_id": _str(session.get("client_reference_id")),
+                    "amount_total": _int(session.get("amount_total")), "currency": _str(session.get("currency")),
+                    "livemode": flag(session.get("livemode")), "payment_intent": pi},
+        "payment_intent": {"id": _str(intent.get("id")), "status": _str(intent.get("status")),
+                           "amount_received": _int(intent.get("amount_received")),
+                           "currency": _str(intent.get("currency")), "latest_charge": charge_id},
+        "charge": {"id": _str(charge.get("id")), "paid": flag(charge.get("paid")),
+                   "captured": flag(charge.get("captured")), "amount_refunded": _int(charge.get("amount_refunded")),
+                   "disputed": flag(charge.get("disputed"))},
+        "sha256": {"session": session_sha, "payment_intent": intent_sha, "charge": charge_sha},
+        "fetched_at": datetime.now(UTC).isoformat(),
+    }
+
+
+def agrees_stripe(donation: dict, evidence: dict) -> str | None:
+    """The tool's own check before the database's (which repeats it under the row lock): a reason code, or None."""
+    subunits = int(donation["amount"] * 100)
+    s, i, c = evidence["session"], evidence["payment_intent"], evidence["charge"]
+    if donation["imported"] or donation["provider"] != "stripe" or donation["payment_account"] != "stripe":
+        return "not_a_stripe_attempt"
+    if donation["payment_status"] not in ("pending", "failed"):
+        return f"payment_status_{donation['payment_status']}"
+    if c["amount_refunded"] != 0 or c["disputed"] is not False:
+        return None  # OD-S08-4: the definer refuses it, audits it and routes it to evidence reconciliation
+    if s["id"] != donation["provider_order_id"] or s["client_reference_id"] != donation["order_id"]:
+        return "order_mismatch"
+    if s["status"] != "complete" or s["payment_status"] != "paid":
+        return "session_not_paid"
+    if i["id"] != s["payment_intent"] or c["id"] != i["latest_charge"]:
+        return "intent_mismatch"
+    if i["status"] != "succeeded" or c["paid"] is not True or c["captured"] is not True:
+        return "not_captured"
+    if (s["currency"] or "").upper() != donation["currency"] or (i["currency"] or "").upper() != donation["currency"]:
+        return "currency_mismatch"
+    if s["amount_total"] != subunits or i["amount_received"] != subunits:
+        return "amount_mismatch"
+    return None
+
+
+async def run_stripe(settings: Settings, args, *, client=None, connect=None, ask=input, out=print) -> int:
+    """W8: the Stripe recovery (the same steps and exit codes as run)."""
+    from app.payments.stripe import StripeClient, expected_mode, restricted_key
+    connect = connect or (lambda role: _connect(settings, role))
+    reason = (args.reason or "").strip()
+    if not 10 <= len(reason) <= 2000 or not args.operator.strip() or len(args.operator) > 128:
+        out(json.dumps({"result": "stopped", "reason": "operator_and_reason_required"}))
+        return 2
+    if client is None:
+        key = None
+        if getattr(args, "key_file", None):
+            try:
+                with open(args.key_file, encoding="utf-8") as f:
+                    key = restricted_key(f.read().strip(), expected_mode(settings.app_env))
+            except OSError:
+                key = None
+        if key is None:  # OD-S2 / S08-4: the recovery's own read-only rk_ key, never an sk_ key
+            out(json.dumps({"result": "stopped", "reason": "readonly_key_required",
+                            "mode": expected_mode(settings.app_env)}))
+            return 2
+        client = StripeClient(key)
+    async with connect(READONLY) as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(DONATION_SQL, (args.order,))
+        donation = await cur.fetchone()
+        await cur.execute(POLICY_SQL)
+        threshold = (await cur.fetchone())["enhanced_review_inr"]
+    if donation is None:
+        out(json.dumps({"result": "stopped", "reason": "not_found"}))
+        return 2
+    try:
+        evidence = await gather_stripe(client, donation["provider_order_id"])
+        problem = agrees_stripe(donation, evidence)
+        if problem:
+            raise Stop(problem)
+        enhanced = donation["amount_inr"] >= threshold
+        out(json.dumps({"order_id": donation["order_id"], "provider_order_id": donation["provider_order_id"],
+                        "payment_id": evidence["payment_intent"]["id"], "amount": str(donation["amount"]),
+                        "currency": donation["currency"], "enhanced_review": enhanced,
+                        "sha256": {k: v[:16] for k, v in evidence["sha256"].items()}}))
+        if ask("Type the order id to recover it: ").strip() != donation["order_id"]:
+            raise Stop("not_confirmed")
+        ack = None
+        if enhanced:
+            if len(reason) < ENHANCED_REASON_MIN:
+                raise Stop("enhanced_reason_too_short")
+            ack = ask(f"At or above Rs {threshold}: type the amount exactly as '{ack_text(donation)}': ").strip()
+            if ack != ack_text(donation):
+                raise Stop("amount_not_acknowledged")
+    except Stop as stop:
+        out(json.dumps({"result": "stopped", "reason": str(stop)}))
+        return 2
+    async with connect(RECOVERY) as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT public.payment_recover_captured_stripe(%s, %s, %s, %s, %s) AS r",
+                          (donation["order_id"], Jsonb(evidence), args.operator.strip(), reason, ack))
+        result = (await cur.fetchone())["r"]
+    out(json.dumps(result, sort_keys=True))
+    return 0 if result["result"] in ("recovered", "already_paid") else 1
+
+
 async def run(settings: Settings, args, *, client=None, connect=None, ask=input, out=print) -> int:
     """The command. connect(role) yields an autocommit connection (default: settings.db_conninfo(role=...))."""
     connect = connect or (lambda role: _connect(settings, role))
@@ -181,9 +312,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--order", required=True, help="our order id (donations.order_id)")
     parser.add_argument("--operator", required=True, help="your operator label (recorded and alerted)")
     parser.add_argument("--reason", required=True, help="why (10-2000 characters; 100+ above Rs 5,000)")
+    parser.add_argument("--provider", choices=("razorpay", "stripe"), default="razorpay")
+    parser.add_argument("--key-file", help="stripe: a root-readable file holding the recovery's read-only rk_ key")
     args = parser.parse_args(argv)
     settings = Settings(_env_file=args.env_file) if args.env_file else Settings()
-    return asyncio.run(run(settings, args))
+    return asyncio.run(run_stripe(settings, args) if args.provider == "stripe" else run(settings, args))
 
 
 if __name__ == "__main__":

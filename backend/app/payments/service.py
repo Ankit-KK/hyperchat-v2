@@ -209,7 +209,7 @@ class PaymentService:
         if not settings["order_prefix"]:  # never expected since migration 0049; the payout system could not match it
             security_event("payment_on_hold", reason="order_prefix_missing", streamer_slug=creator["streamer_slug"])
             raise ApiError(503, ON_HOLD, "payments_on_hold")
-        if self.launch_gate is not None and not (await self.launch_gate())[0]:  # 0054 / SEC-06 not in place
+        if self.launch_gate is not None and not (await self.launch_gate(gateway))[0]:  # 0054 / SEC-06 / W8
             security_event("payment_on_hold", reason="checkout_not_ready", streamer_slug=creator["streamer_slug"])
             raise ApiError(503, ON_HOLD, "checkout_not_ready")
         order_id = rules.new_order_id(settings["order_prefix"], self._now_ms())
@@ -303,6 +303,8 @@ class PaymentService:
         (P-1: an international donor picks either eligible provider), and Stripe's currencies and minimums."""
         creator = await self.public.donation_creator(slug)
         allowed = [g for g in gateways(await self.countries.country(client_ip)) if g != "stripe" or self.stripe]
+        if "stripe" in allowed and self.launch_gate is not None and not (await self.launch_gate("stripe"))[0]:
+            allowed.remove("stripe")  # W8 (T-GP-33): Stripe is offered only while its own readiness holds
         stripe = {c: str(m) for c, m in sorted(self.stripe_minimums.items())} if "stripe" in allowed else {}
         return {"gateways": allowed, "stripe_minimums": stripe}
 

@@ -11,8 +11,10 @@ import logging
 log = logging.getLogger("hyperchat.payments")
 
 
-async def checkout_readiness(connection_factory) -> tuple[bool, list[str]]:
-    """(ready, problems). Never raises."""
+async def checkout_readiness(connection_factory, gateway: str = "razorpay") -> tuple[bool, list[str]]:
+    """(ready, problems) of the gateway's checkout. Never raises. Razorpay reads the top-level answer, unchanged; Stripe
+    (W8, migration 0088) reads providers.stripe: its own monitor, coverage and live reversal accounting (OD-S08-2).
+    An answer without it (0088 not applied) is not ready for Stripe."""
     try:
         async with connection_factory() as conn, conn.cursor() as cur:
             await cur.execute("SELECT public.payment_launch_readiness()")
@@ -20,6 +22,9 @@ async def checkout_readiness(connection_factory) -> tuple[bool, list[str]]:
     except Exception as exc:  # noqa: BLE001 - 0054 missing, a lost connection: not ready
         log.warning("checkout readiness unavailable", extra={"error": type(exc).__name__})
         return False, ["readiness_unavailable"]
+    if gateway != "razorpay":
+        providers = answer.get("providers") if isinstance(answer, dict) else None
+        answer = providers.get(gateway) if isinstance(providers, dict) else None
     if not isinstance(answer, dict) or not isinstance(answer.get("problems"), list):
         return False, ["readiness_malformed"]
     problems = [str(p) for p in answer["problems"]]

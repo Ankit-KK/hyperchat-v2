@@ -86,6 +86,7 @@ EXPECTED_TABLES = {
     "payment_payout_clearances", "payment_reversal_monitor_runs",  # 0084 (W4 B)
     "payment_evidence_mismatch_resolutions",  # 0084 (W4 B)
     "stripe_charge_snapshots",  # 0085 (W4 C)
+    "stripe_reconciler_findings", "stripe_reconciler_resolutions", "payment_recovery_policy",  # 0088 (W8)
 }
 
 
@@ -893,7 +894,16 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "payment_reversal_monitor_runs", "payment_evidence_mismatch_resolutions",
                 # 0085 (W4 C): readonly SELECT on the charge snapshots; resolve-both and the parser owner only
                 "stripe_charge_snapshots", "payment_accounting_resolve_both(uuid,bigint,bigint)",
-                "stripe_charge_parse(bytea)")
+                "stripe_charge_parse(bytea)",
+                # 0088 (W8): the monitor definers by their new signatures (the old ones come back on the downgrade),
+                # the coverage, the reconciler and the Stripe recovery; readonly SELECT on the three new tables
+                "payment_monitor_alert(text,text,text)", "payment_monitor_alert(text,text,text,text)",
+                "payment_monitor_heartbeat(boolean,integer,integer,text)",
+                "payment_monitor_heartbeat(text,boolean,integer,integer,text,timestamp with time zone,"
+                "timestamp with time zone)",
+                "payment_stripe_coverage()", "payment_reconciler_record(jsonb)", "payment_monitor_expiry_alerts()",
+                "payment_recover_captured_stripe(text,jsonb,text,text,text)", "stripe_reconciler_findings",
+                "stripe_reconciler_resolutions", "payment_recovery_policy")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. Only these two
     # privileges are excluded: every other donations privilege is still compared.
     moved = {("hyperchat_app", "donations", "DELETE"), ("hyperchat_worker", "donations", "DELETE")}
@@ -4375,6 +4385,7 @@ def test_0053_the_upgrade_refuses_a_nan_amount_changing_nothing(head53):
 DONATION_DEFINERS_53 = {
     "razorpay_webhook_receive": "completion", "payment_recover_captured": "completion",
     "stripe_webhook_receive": "completion",  # 0058: the Stripe receive definer
+    "payment_recover_captured_stripe": "completion",  # 0088 (W8): the Stripe recovery
     # existing ones: the credit backfill (credit columns only) and the PAY-15 accounting functions (updated_at only)
     "donations_credit_backfill": "other", "donation_accounting_apply": "other", "donation_accounting_core": "other",
     "payment_accounting_reconcile": "other", "payment_accounting_keep": "other",
@@ -4400,7 +4411,9 @@ def test_0053_inventory_of_definers_that_write_donations(head53):
                             r"donations\M'").fetchall()
     found = {name: src for name, src in rows}
     assert set(found) <= set(DONATION_DEFINERS_53), sorted(set(found) - set(DONATION_DEFINERS_53))
-    assert {n for n, k in DONATION_DEFINERS_53.items() if k == "completion"} == set(m.COMPLETION_DEFINERS)
+    # 0088 (W8) adds the Stripe recovery, a completion definer of its own
+    assert {n for n, k in DONATION_DEFINERS_53.items() if k == "completion"} == set(m.COMPLETION_DEFINERS) | {
+        "payment_recover_captured_stripe"}
     assert set(m.COMPLETION_DEFINERS) <= set(found)
     sets = re.compile(r"update\s+(?:public\.)?donations\s+(?:\w+\s+)?set\s+(.*?)\s+where", re.I | re.S)
     for name, src in found.items():
@@ -5413,6 +5426,10 @@ FUNCTIONS_54 = {  # function -> its exact EXECUTE holders among the HyperChat ro
     "public.donations_audio_guard()": set(),
     "public.system_alert_rearm(uuid, text, text)": set(),  # owner only
 }
+W8_SIGNATURES = {"public.payment_monitor_alert(text, text, text)": "public.payment_monitor_alert(text, text, text, text)",
+                 "public.payment_monitor_heartbeat(boolean, integer, integer, text)":
+                 "public.payment_monitor_heartbeat(text, boolean, integer, integer, text, timestamp with time zone, "
+                 "timestamp with time zone)"}
 ROLES_54 = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
             "hyperchat_readonly", "hyperchat_paymonitor", "hyperchat_alertdelivery", "hyperchat_payrecovery", "public")
 PRIVS_54 = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
@@ -5429,9 +5446,12 @@ def _rights_54() -> dict:
             "WHERE a.attrelid = %s::regclass AND a.attnum > 0 AND NOT a.attisdropped "
             "AND has_column_privilege(%s, a.attrelid, a.attnum, p) AND NOT has_table_privilege(%s, a.attrelid, p)",
             (f"public.{t}", r, r)).fetchall()} for r in ROLES_54 for t in (*TABLES_54, "donations")}
+        def sig(f):  # 0088 (W8) replaces the two monitor definers: their new signature where it exists
+            new = W8_SIGNATURES.get(f)
+            return new if new and conn.execute("SELECT to_regprocedure(%s) IS NOT NULL", (new,)).fetchone()[0] else f
         execute = {f: {r for r in ROLES_54 if r != "public" and conn.execute(
-            "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (r, f)).fetchone()[0]} for f in FUNCTIONS_54}
-        definer = {f: conn.execute("SELECT prosecdef FROM pg_proc WHERE oid = %s::regprocedure", (f,)).fetchone()[0]
+            "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (r, sig(f))).fetchone()[0]} for f in FUNCTIONS_54}
+        definer = {f: conn.execute("SELECT prosecdef FROM pg_proc WHERE oid = %s::regprocedure", (sig(f),)).fetchone()[0]
                    for f in FUNCTIONS_54}
     return {"table": table, "cols": cols, "execute": execute, "definer": definer}
 
@@ -7035,4 +7055,47 @@ def test_0087_the_poster_role_gets_the_two_walkers_only_and_the_downgrade_revoke
         command.upgrade(cfg, "0087")
         assert _rights87()["walkers"] == [True, True]
     finally:
+        command.upgrade(cfg, "head")
+
+
+# ── W8: the Stripe monitor, recovery and reconciler (migration 0088) ──
+W8 = "0088"
+
+
+def _w8_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regprocedure('public.payment_monitor_alert(text, text, text, text)') "
+                             "IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT to_regprocedure('public.payment_monitor_alert(text, text, text)') "
+                             "IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT to_regclass('public.stripe_reconciler_findings') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_name = "
+                             "'payment_monitor_runs' AND column_name IN ('provider', 'watermark')").fetchone()[0],
+                conn.execute("SELECT has_function_privilege('hyperchat_paymonitor', "
+                             "'public.payment_monitor_heartbeat(boolean, integer, integer, text)', 'EXECUTE')"
+                             if not conn.execute("SELECT to_regprocedure('public.payment_monitor_heartbeat(boolean, "
+                                                 "integer, integer, text)') IS NULL").fetchone()[0]
+                             else "SELECT NULL").fetchone()[0])
+
+
+def test_w8_round_trip_restores_the_old_monitor_definers_and_refuses_while_a_stripe_run_exists(monkeypatch):
+    """Head-agnostic: down to its base and back to 0088; the 3-arg alert and 4-arg heartbeat return with their grant."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(W8).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _w8_state() == (False, True, False, 0, True)
+        command.upgrade(cfg, W8)
+        assert _w8_state() == (True, False, True, 2, None)
+        with _owner() as conn:
+            conn.execute("SELECT public.payment_monitor_heartbeat('stripe', false, 0, 0, 'stripe_network', NULL, NULL)")
+        with pytest.raises(Exception, match="downgrade of 0088 stopped"):
+            command.downgrade(cfg, base)
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.payment_monitor_runs WHERE provider = 'stripe'")
+            conn.execute("DELETE FROM public.system_alerts WHERE source = 'payments_monitor' "
+                         "AND context ->> 'provider' = 'stripe'")
         command.upgrade(cfg, "head")

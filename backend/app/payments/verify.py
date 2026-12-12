@@ -67,6 +67,7 @@ SEVERITY = {
     "deleted_creator_with_accounting_history": "attention",
     "evidence_attribution": "attention",        # I16 (revision 7 §2.3)
     "refund_snapshot_mismatch": "attention",    # I17 (revision 7 §2.4)
+    "alert_gap": "attention",                   # I21 (0088): an evidence fact without its reversal alert
     "processed": "processed",
 }
 RANK = {"processed": 0, "record": 0, "attention": 1, "violation": 2}
@@ -242,6 +243,41 @@ STRIPE_SNAPSHOTS = ("SELECT sn.id::text AS id, 'stripe' AS account, sn.provider_
                     # only that snapshot: a later unresolved one is compared again
                     "WHERE NOT EXISTS (SELECT 1 FROM public.payment_evidence_mismatch_resolutions mr "
                     "WHERE mr.webhook_event_id = sn.webhook_event_id) ORDER BY sn.id")
+# 0088 (W4 follow-up, I20-I22): the payout-blocks view, the reversal-alert gaps and the pending-adoption gaps
+BLOCKS_VIEW = ("SELECT donation_id::text AS donation_id, reason, amount_at_risk_paise AS amount "
+               "FROM public.payment_payout_blocks ORDER BY 1, 2, 3")
+_ALERT_WINDOW = ("> pg_catalog.now() - interval '7 days' + interval '10 minutes'")  # 0084's LOOKBACK, with a margin
+ALERT_GAPS = (
+    "SELECT 'payment_dispute_opened' AS kind, c.provider_ref AS ref, c.donation_id::text AS donation_id "
+    "FROM public.payment_integrity_current c WHERE c.kind = 'dispute' "
+    f"AND c.received_at {_ALERT_WINDOW} AND c.received_at < pg_catalog.now() - interval '1 hour' "
+    "AND EXISTS (SELECT 1 FROM public.payment_integrity_events w WHERE w.provider_ref = c.provider_ref "
+    "AND w.provider = 'stripe') AND NOT EXISTS (SELECT 1 FROM public.system_alerts a "
+    "WHERE a.context ->> 'kind' = 'payment_dispute_opened' AND a.context ->> 'key' = c.provider_ref) "
+    "UNION ALL "
+    "SELECT 'payment_dispute_closed', c.provider_ref, c.donation_id::text "
+    "FROM public.payment_integrity_current c WHERE c.kind = 'dispute' AND c.status = 'lost' "
+    f"AND c.received_at {_ALERT_WINDOW} AND c.received_at < pg_catalog.now() - interval '1 hour' "
+    "AND EXISTS (SELECT 1 FROM public.payment_integrity_events w WHERE w.provider_ref = c.provider_ref "
+    "AND w.provider = 'stripe') AND NOT EXISTS (SELECT 1 FROM public.system_alerts a "
+    "WHERE a.context ->> 'kind' = 'payment_dispute_closed' AND a.context ->> 'key' = c.provider_ref || ':lost') "
+    "UNION ALL "
+    "SELECT 'payment_evidence_unattributed', p.webhook_event_id::text, NULL "
+    "FROM public.payment_integrity_pending p "
+    f"WHERE p.received_at {_ALERT_WINDOW} AND p.received_at < pg_catalog.now() - interval '75 minutes' "
+    "AND NOT EXISTS (SELECT 1 FROM public.payment_integrity_events e WHERE e.webhook_event_id = p.webhook_event_id) "
+    "AND NOT EXISTS (SELECT 1 FROM public.system_alerts a WHERE a.context ->> 'kind' = "
+    "'payment_evidence_unattributed' AND a.context ->> 'key' = p.webhook_event_id::text) "
+    "ORDER BY 1, 2")
+RECONCILER_FINDINGS = ("SELECT f.provider_ref, f.provider_payment_id, f.amount, f.currency, EXISTS (SELECT 1 FROM "
+                       "public.stripe_reconciler_resolutions r WHERE r.finding_id = f.id) AS resolved "
+                       "FROM public.stripe_reconciler_findings f ORDER BY f.id")
+ADOPTION_GAPS = ("SELECT p.webhook_event_id::text AS webhook_event_id, p.provider_payment_id, d.id::text AS donation_id "
+                 "FROM public.payment_integrity_pending p JOIN public.donations d "
+                 "ON d.provider_payment_id = p.provider_payment_id AND d.payment_provider = 'stripe' "
+                 "AND d.payment_status = 'success' "
+                 "WHERE NOT EXISTS (SELECT 1 FROM public.payment_integrity_events e "
+                 "WHERE e.webhook_event_id = p.webhook_event_id) ORDER BY 1")
 EVALUATIONS = ("SELECT donation_id::text AS donation_id, evidence_fp, evaluated_at, state, dispute_mode, outcome, "
                "ack_fp, ack_run FROM public.donation_accounting_evaluations")
 STATE = ("SELECT state, dispute_mode, to_jsonb(s) ->> 'stripe_dispute_mode' AS stripe_dispute_mode "
@@ -1191,7 +1227,7 @@ OWNED_RELATIONS = tuple(r for r in READ_RELATIONS if r != "alembic_version")  # 
 # 6a-2.12 (run-7): the pg_class.relkind a watched relation must have; every other one is a plain table ("r"). A
 # same-named view (or matview, partitioned or foreign table) owned by the owner passes ownership and the rules check
 # (a view's own "_RETURN" is allowed). 0029 creates payment_integrity_current as a view.
-RELATION_KINDS = {"payment_integrity_current": "v"}
+RELATION_KINDS = {"payment_integrity_current": "v", "payment_payout_blocks": "v"}  # 0084's view
 SCHEMA_OWNER_CANDIDATES = frozenset({"pg_database_owner", OWNER})  # the exact one is derived in Phase 2B
 TRIGGER_RELS = (*PROTECTED_TABLES, *APPEND_ONLY_EVIDENCE, "donations")
 # (relation, trigger) -> (function, timing, level, events), from the 0004-0034 DDL; no WHEN, no args, no UPDATE OF
@@ -1318,13 +1354,15 @@ RUNTIME_RIGHTS = {t: frozenset({("hyperchat_app", "INSERT")}) for t in APPEND_ON
 # login as roles.sql creates it; inherit None = not compared (roles.sql makes only the migrator NOINHERIT)
 ROLE_EXPECT = {n: {"login": n != OWNER, "inherit": False if n == MIGRATOR else None} for n in APP_ROLES}
 DELTA_KEYS = ("functions", "pins", "triggers", "configs", "definers", "fn_acls", "relations", "adopted", "table_acls",
-              "runtime_rights", "roles", "schema_usage", "column_acls")
+              "runtime_rights", "roles", "schema_usage", "column_acls",
+              "data_reads")  # 0088: an earlier catalog-only relation the verifier reads from this head on
 
 
 def _delta(why: str, **keys) -> dict:
     """A head's registry entry: every key, empty unless given."""
     assert set(keys) <= set(DELTA_KEYS), keys
-    return {**{k: frozenset() if k in ("definers", "schema_usage") else {} for k in DELTA_KEYS}, **keys, "why": why}
+    return {**{k: frozenset() if k in ("definers", "schema_usage", "data_reads") else {} for k in DELTA_KEYS},
+            **keys, "why": why}
 
 
 def no_payment_delta(why: str) -> dict:
@@ -1352,6 +1390,10 @@ def _with_pg_temp(name: str) -> tuple:
 
 _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
               "ledger_payout_instruction_voids")  # 0075
+
+_W8_FNS = ("payment_monitor_alert", "payment_monitor_heartbeat", "payment_stripe_coverage", "payment_reconciler_record",
+           "payment_monitor_expiry_alerts", "payment_recover_captured_stripe", "payment_launch_readiness",
+           "payment_payout_gate", "payment_payout_block_rows")  # 0088
 
 _W4B_FNS = ("payment_payout_block_rows", "payment_payout_gate", "payment_payout_clearance_issue",
             "payment_payout_clearance_check", "payment_accounting_settle_failed", "payment_reversal_monitor",
@@ -2101,6 +2143,64 @@ HEAD_DELTAS = {
         fn_acls={"ledger_post_pending": frozenset({"hyperchat_ledger", "hyperchat_ledger_poster"}),
                  "agency_commission_post_pending": frozenset({"hyperchat_ledger", "hyperchat_ledger_poster"})},
     ),
+    "0088": _delta(
+        "W8 and the W4 verifier gate (I20-I22, coordinator C5 2026-12-07): the verifier reads the payout-blocks view "
+        "(I20's replica), payment_integrity_pending (I21, I22) and system_alerts (I21) from this head on; all three "
+        "already exist (0084, 0071, 0054) with readonly SELECT.",
+        functions={
+            "payment_monitor_alert": _fn("p_provider text, p_order_id text, p_payment_id text, p_account text",
+                                         "uuid", "plpgsql", _SPT_ONLY),
+            "payment_monitor_heartbeat": _fn(
+                "p_provider text, p_ok boolean, p_checked integer, p_alerted integer, p_error text, "
+                "p_covered_from timestamp with time zone, p_covered_through timestamp with time zone", "bigint",
+                "plpgsql", _SPT_ONLY),
+            "payment_stripe_coverage": _fn("OUT anchor timestamp with time zone, OUT watermark timestamp with time zone, "
+                                           "OUT gap boolean", "record", "sql", _SPT_ONLY, volatile="s"),
+            "payment_reconciler_record": _fn("p_items jsonb", "integer", "plpgsql", _SPT_ONLY),
+            "payment_monitor_expiry_alerts": _fn("", "integer", "plpgsql", _SPT_ONLY),
+            "payment_recover_captured_stripe": _fn(
+                "p_order_id text, p_evidence jsonb, p_operator text, p_reason text, p_amount_ack text", "jsonb",
+                "plpgsql", _SPT_ONLY)},
+        pins={"payment_launch_readiness": "7346fcfce7d141af6e70ec44e6058ffa",
+              "payment_monitor_alert": "4e4ea2facf1c1a55198b17d14a92f079",
+              "payment_monitor_expiry_alerts": "fce2bf28e7d28f35e9ac9a1218bf7b8b",
+              "payment_monitor_heartbeat": "4f91e7f72902171dec0f9bf477932dfa",
+              "payment_payout_block_rows": "4f371dd7fe8a03f61d1cf232468d4202",
+              "payment_payout_gate": "af11c166bb52a129b42396a87b7064eb",
+              "payment_reconciler_record": "2627169aad48fd26c7841c19c3072f5c",
+              "payment_recover_captured_stripe": "6c23230629dc7977ee627643a40851f4",
+              "payment_stripe_coverage": "57840401b6da46409aaa81b7f96f7da7"},  # md5(prosrc), read on PG17
+        definers=frozenset({"payment_stripe_coverage", "payment_reconciler_record", "payment_monitor_expiry_alerts",
+                            "payment_recover_captured_stripe"}),
+        fn_acls={"payment_monitor_alert": frozenset({"hyperchat_paymonitor"}),
+                 "payment_monitor_heartbeat": frozenset({"hyperchat_paymonitor"}),
+                 "payment_stripe_coverage": frozenset({"hyperchat_paymonitor", "hyperchat_readonly"}),
+                 "payment_reconciler_record": frozenset({"hyperchat_paymonitor"}),
+                 "payment_monitor_expiry_alerts": frozenset({"hyperchat_paymonitor"}),
+                 "payment_recover_captured_stripe": frozenset({"hyperchat_payrecovery"})},
+        relations={"payment_payout_blocks": {"data": True}, "payment_integrity_pending": {"data": True},
+                   "stripe_reconciler_findings": {"data": True}, "stripe_reconciler_resolutions": {"data": True},
+                   "payment_recovery_policy": {"data": False}},
+        data_reads=frozenset({"system_alerts"}),
+        triggers={("payment_integrity_pending", "payment_integrity_pending_guard"):
+                  ("payment_evidence_guard", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("payment_integrity_pending", "payment_integrity_pending_guard_truncate"):
+                  ("payment_evidence_guard", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  **{(t, f"{t}_guard"): ("payment_evidence_guard", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))
+                     for t in ("stripe_reconciler_findings", "stripe_reconciler_resolutions")},
+                  **{(t, f"{t}_guard_truncate"): ("payment_evidence_guard", "BEFORE", "STATEMENT",
+                                                  frozenset({"TRUNCATE"}))
+                     for t in ("stripe_reconciler_findings", "stripe_reconciler_resolutions")},
+                  ("payment_recovery_policy", "payment_recovery_policy_guard"):
+                  ("payment_evidence_guard", "BEFORE", "ROW", frozenset({"INSERT", "DELETE"}))},
+        table_acls={"payment_payout_blocks": {"hyperchat_readonly": ("SELECT",), "hyperchat_ledger": ("SELECT",)},
+                    **{t: {"hyperchat_readonly": ("SELECT",)}
+                       for t in ("payment_integrity_pending", "stripe_reconciler_findings",
+                                 "stripe_reconciler_resolutions", "payment_recovery_policy")}},
+        runtime_rights={t: frozenset() for t in ("payment_payout_blocks", "payment_integrity_pending",
+                                                 "stripe_reconciler_findings", "stripe_reconciler_resolutions",
+                                                 "payment_recovery_policy")},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
@@ -2125,6 +2225,7 @@ def _check_registry(deltas: dict) -> None:
         for rel, spec in d["relations"].items():
             assert rel not in rels and set(spec) == {"data"} and isinstance(spec["data"], bool), (h, rel)
         rels |= set(d["relations"])
+        assert isinstance(d["data_reads"], frozenset) and d["data_reads"] <= rels, (h, d["data_reads"])
         rights |= set(d["relations"])
         for rel, g in d["table_acls"].items():  # OWNER_ONLY, or a non-empty {non-owner grantee: non-empty privs}
             assert rel in rights and (g is OWNER_ONLY or (isinstance(g, dict) and g and OWNER not in g and all(
@@ -2210,6 +2311,7 @@ def head_expectations(head: str) -> Expectations:
             trig.append(rel)
             if not spec["data"]:
                 no_data.add(rel)
+        no_data -= d["data_reads"]
         grants |= {rel: {} if g is OWNER_ONLY else dict(g) for rel, g in d["table_acls"].items()}
         runtime |= d["runtime_rights"]
         roles |= {n: dict(a) for n, a in d["roles"].items()}
@@ -2677,6 +2779,11 @@ class Verifier:
         self.evals = {r["donation_id"]: r for r in each(q(EVALUATIONS))}
         self.all_events = q(ALL_EVENTS)
         self.stripe_snaps = q(STRIPE_SNAPSHOTS) if head in HEAD_DELTAS and head >= "0085" else []
+        at_0088 = head in HEAD_DELTAS and head >= "0088"
+        self.blocks_at = at_0088  # I20 reads the view in its phase, after I10 (a broken definer would abort here)
+        self.findings_rows = q(RECONCILER_FINDINGS) if at_0088 else []  # I20's 8th reason (0088)
+        self.alert_gaps = q(ALERT_GAPS) if at_0088 else []  # I21
+        self.adoption_gaps = q(ADOPTION_GAPS) if at_0088 else []  # I22
         self.events_by_ref = defaultdict(list)
         for e in self.all_events:
             tick()
@@ -2926,6 +3033,81 @@ class Verifier:
                 self.snapshot_one(a, snaps.get(key, []),
                                   self.budget.sort(refunds.get(key, []), key=lambda w: w["provider_ref"]),
                                   every.get(key, []))
+
+    # ── I20-I22 (0088, the W4 follow-up gate before Stripe apply or any V2 payout) ──
+    def blocks_replica(self) -> dict:
+        """I20: payment_payout_block_rows (0084, 0085's 7th reason) replayed from what the verifier read: a multiset
+        {(donation, reason, amount at risk): count} for every paid V2 donation in scope."""
+        out = defaultdict(int)
+        snaps, findings, signed = defaultdict(list), defaultdict(list), defaultdict(list)
+        for o in self.budget.each(getattr(self, "stripe_snaps", ())):
+            snaps[o["provider_payment_id"]].append(o)
+        for f in self.budget.each(getattr(self, "findings_rows", ())):
+            findings[f["provider_payment_id"]].append(f)
+        for e in self.budget.each(self.all_events):
+            if e.get("provider") == "stripe":
+                signed[e["provider_ref"]].append(e)
+
+        def covered(f):  # 0088 (D1): signed evidence of the same id covering the finding's amount and currency
+            return any(e["amount_paise"] is not None and e["amount_paise"] >= f["amount"]
+                       and e["currency"] == f["currency"] for e in signed.get(f["provider_ref"], ()))
+        for did, d in self.budget.each(self.budget.sort(self.donations.items())):
+            if not (d["v2"] and d["payment_status"] == "success") or not self.in_scope_donation(did):
+                continue
+            pid, captured = d["provider_payment_id"], accounting.captured_paise(d)
+            rows = self.current.get(did, [])
+            own = [r for r in self.budget.each(rows) if r["provider_payment_id"] == pid]
+            for r in self.budget.each(own):
+                if r["kind"] == "dispute" and r["status"] in ("open", "under_review", "action_required"):
+                    reason = ("inquiry_open" if r["phase"] == "retrieval" else "chargeback_appeal"
+                              if r["phase"] in ("pre_arbitration", "arbitration") else "chargeback_open")
+                    out[(did, reason, 0 if reason == "inquiry_open" else captured)] += 1
+                elif r["kind"] == "refund" and r["status"] == "pending":
+                    amount = r["amount_paise"] if r["amount_paise"] is not None else captured
+                    out[(did, "refund_pending", min(amount, captured))] += 1
+            rev = self.reversals.get(did)
+            if rev and rev["hold"] is not None:
+                out[(did, "accounting_hold", max(captured - rev["applied"], 0))] += 1
+            ev = self.evals.get(did)
+            if rows and (ev is None or ev["evidence_fp"] != self.fp[self.mode_of(d)].get(did)):
+                out[(did, "evaluation_pending", captured)] += 1
+            if d["payment_account"] == "stripe":
+                evidence = sum(r["amount_paise"] or 0 for r in own
+                               if r["kind"] == "refund" and r["status"] in ("processed", "pending"))
+                if any(o["currency"] != d["currency"] or o["snapshot"] > evidence for o in snaps.get(pid, ())):
+                    out[(did, "reconciliation_mismatch", captured)] += 1
+                if any(not f["resolved"] and not covered(f) for f in findings.get(pid, ())):
+                    out[(did, "reconciler_unmatched", captured)] += 1
+        return out
+
+    def payout_blocks(self):
+        """I20 (structural): the blocks view equals its replica. I21 (attention): a Stripe evidence fact the
+        reversal monitor should have alerted (0084's keys and 7-day window) has no alert. I22 (structural): pending
+        Stripe evidence of a paid donation's PaymentIntent was never adopted (0071's completion adoption)."""
+        # the view is SELECT * FROM payment_payout_block_rows() (an owner definer): read only on a structurally sound
+        # catalog, so an I10 defect (an owner or grant change) stays a finding, never a refused run
+        sound = not any(f.invariant == "I10" and f.cls == "structural" and f.detail.get("problem") != "baseline_unverified"
+                        for f in self.findings)  # the pre-activation baseline marker is not a defect
+        if getattr(self, "blocks_at", False) and sound:
+            view = defaultdict(int)
+            for r in self.budget.each(_select(self.cur, BLOCKS_VIEW)):
+                if self.in_scope_donation(r["donation_id"]):
+                    view[(r["donation_id"], r["reason"], r["amount"])] += 1
+            mine = self.blocks_replica()
+            for did in self.budget.each(self.budget.sort({k[0] for k in (*view, *mine)})):
+                v = sorted((k[1], k[2], n) for k, n in view.items() if k[0] == did)
+                m = sorted((k[1], k[2], n) for k, n in mine.items() if k[0] == did)
+                if v != m:
+                    self.add("I20", "structural", "donation", did, problem="blocks_replica_mismatch",
+                             view=[list(x) for x in v], replica=[list(x) for x in m])
+        for g in self.budget.each(self.alert_gaps):
+            if g["donation_id"] is None or self.in_scope_donation(g["donation_id"]):
+                self.add("I21", "alert_gap", "alert", g["ref"], alert_kind=g["kind"],
+                         **({"donation": g["donation_id"]} if g["donation_id"] else {}))
+        for g in self.budget.each(self.adoption_gaps):
+            if self.in_scope_donation(g["donation_id"]):
+                self.add("I22", "structural", "donation", g["donation_id"], problem="pending_not_adopted",
+                         webhook_event=g["webhook_event_id"])
 
     def snapshot_one(self, a, observations, refund_rows, events=()):
         """§2.4 for one V2 donation: the candidate set, the whole-chronology regression, refund-side exclusions and
@@ -3712,7 +3894,7 @@ class Verifier:
     def run(self) -> dict:
         for phase in (self.load, self.i10, self.view_replica, self.per_donation, self.chains, self.runs_check,
                       self.legacy_timeline, self.state_event_chain, self.evidence_attribution, self.refund_snapshots,
-                      self.classify):
+                      self.payout_blocks, self.classify):
             self.budget.check()  # §2.7.3: before and after every phase
             phase()
         self.budget.check()
@@ -3912,7 +4094,7 @@ def verify(conn: psycopg.Connection, *, creator: str | None = None, donation: st
 # §2.7.2: the approved data statements (exact module constants); each is read through a bounded cursor
 _APPROVED_SQL = frozenset({
     FIRST, DONATIONS, STREAMERS, TOTALS, HISTORY, REVERSALS, CURRENT, EVIDENCE, ALL_EVENTS, EVALUATIONS, STATE, EVENTS,
-    STRIPE_SNAPSHOTS,
+    STRIPE_SNAPSHOTS, BLOCKS_VIEW, ALERT_GAPS, ADOPTION_GAPS, RECONCILER_FINDINGS,
     RUNS, CUT_ROWS, REF_EVENTS, FP_SETS, EVIDENCE_CUTS, FP_CUT, FP_NOW, CAT_ROLES, CAT_MEMBERS_16, CAT_MEMBERS_15,
     CAT_DATABASE, CAT_RELATIONS, CAT_SCHEMA, CAT_TABLE_RIGHTS, CAT_TABLE_RIGHTS_17, CAT_COLUMN_RIGHTS, CAT_FUNCTION_RIGHTS,
     CAT_SCHEMA_CREATE, CAT_FUNCTION_ACL, CAT_SCHEMA_ACL, CAT_TABLE_ACL, CAT_COLUMN_ACL, CAT_TRIGGERS, CAT_RULES,

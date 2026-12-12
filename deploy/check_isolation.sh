@@ -242,7 +242,8 @@ if [ -f "$HBA" ] && [ -f "$IDENT" ]; then
   check "only $VSVC maps to hyperchat_stepup, and $VSVC to nothing else"    awk -v v="$VSVC" '$1 == "hyperchat" && (($3 == "hyperchat_stepup") != ($2 == v))' "$IDENT"
   # migration 0054: alert delivery and the payment monitor, each reachable from its own OS user only
   check "only $SVC-alerts maps to hyperchat_alertdelivery, and it to nothing else" awk -v v="$SVC-alerts" '$1 == "hyperchat" && (($3 == "hyperchat_alertdelivery") != ($2 == v))' "$IDENT"
-  check "only $SVC-paymonitor maps to hyperchat_paymonitor, and it to nothing else" awk -v v="$SVC-paymonitor" '$1 == "hyperchat" && (($3 == "hyperchat_paymonitor") != ($2 == v))' "$IDENT"
+  # migration 0088 (W8): the Stripe monitor's own OS user shares the role (OD-S08-1), never another OS user
+  check "only $SVC-paymonitor and $SVC-stripemon map to hyperchat_paymonitor, and they to nothing else" awk -v v="$SVC-paymonitor" -v w="$SVC-stripemon" '$1 == "hyperchat" && (($3 == "hyperchat_paymonitor") != ($2 == v || $2 == w))' "$IDENT"
   # migration 0065 (F-1): the exchange-rate writer, reachable from its own OS user only
   check "only $SVC-rates maps to hyperchat_rates, and it to nothing else" awk -v v="$SVC-rates" '$1 == "hyperchat" && (($3 == "hyperchat_rates") != ($2 == v))' "$IDENT"
   # migration 0077 (D2): the agency invoice PDF scanner, reachable from its own OS user only (its sandbox user: none)
@@ -403,12 +404,15 @@ reach_problems() {  # reach_problems USER: what USER can reach that it must not,
 }
 supplementary_groups() { grep -E '^[[:space:]]*SupplementaryGroups[[:space:]]*=' "$1"; [ "$?" -le 1 ]; }  # a match is output
 own_group_only() { local g; g="$(id -nG "$1")" || return 1; [ "$g" = "$1" ] || echo "$1 is in: $g (want only $1)"; return 0; }
-for PROC in "alerts alert-delivery alert-delivery.env alert_delivery paymonitor paymonitor.env" \
-            "paymonitor paymonitor paymonitor.env paymonitor alerts alert-delivery.env" \
-            "rates rates rates.env public.exchange_rates paymonitor paymonitor.env" \
-            "invscan invscan invscan.env agency.invoice_scan rates rates.env" \
-            "ledger ledger-poster ledger-poster.env ledger.poster paymonitor paymonitor.env"; do
-  read -r SUFFIX UNITNAME ENVNAME MODULE OSUFFIX OENVNAME <<<"$PROC"
+# Fields: OS user suffix, unit name, env file, the other process (its tree and env file it must not reach), and last
+# the module with its arguments. The Stripe monitor (0088, W8) must not reach the Razorpay monitor's env file.
+for PROC in "alerts alert-delivery alert-delivery.env paymonitor paymonitor.env alert_delivery" \
+            "paymonitor paymonitor paymonitor.env alerts alert-delivery.env paymonitor" \
+            "stripemon paymonitor-stripe stripemon.env paymonitor paymonitor.env paymonitor --provider stripe" \
+            "rates rates rates.env paymonitor paymonitor.env public.exchange_rates" \
+            "invscan invscan invscan.env rates rates.env agency.invoice_scan" \
+            "ledger ledger-poster ledger-poster.env paymonitor paymonitor.env ledger.poster"; do
+  read -r SUFFIX UNITNAME ENVNAME OSUFFIX OENVNAME MODULE <<<"$PROC"
   PU="$SVC-$SUFFIX"; PAPP="/opt/$PU"; PENV="/etc/$PU/$ENVNAME"; OAPP="/opt/$SVC-$OSUFFIX"; OENV="/etc/$SVC-$OSUFFIX/$OENVNAME"
   PUNIT="$P/etc/systemd/system/$SVC-$UNITNAME.service"; PG="${HYPERCHAT_CHECK_PGROUP:-$PU}"
   if [ ! -f "$PUNIT" ] && [ ! -e "$P$PAPP" ]; then ok "$SVC-$UNITNAME not installed (skipped)"; continue; fi
@@ -446,9 +450,10 @@ for PROC in "alerts alert-delivery alert-delivery.env alert_delivery paymonitor 
   if [ -d "$PUNIT.d" ]; then
     check "${PUNIT#"$P"}.d drop-ins owned by $OWNER, not writable by group/other" \
       find "$PUNIT.d" \( ! -user "$OWNER" -o -perm /0022 \) -print
-    CREDS="$(printf '%s\n' "$CREDS" $(cat "$PUNIT.d"/*.conf 2>/dev/null \
-      | sed -n 's/^[[:space:]]*LoadCredential[[:space:]]*=[^:]*://p') | sort -u)"
   fi
+  # credentials of the unit itself (the Stripe monitor's key, 0088) and of its drop-ins
+  CREDS="$(printf '%s\n' "$CREDS" $(cat "$PUNIT" "$PUNIT.d"/*.conf 2>/dev/null \
+    | sed -n 's/^[[:space:]]*LoadCredential[[:space:]]*=[^:]*://p') | sort -u)"
   while IFS= read -r SRC; do
     [ -n "$SRC" ] || continue
     if [ -f "$P$SRC" ] && [ ! -L "$P$SRC" ]; then

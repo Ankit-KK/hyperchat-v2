@@ -497,6 +497,43 @@ DEV alert delivery posts as its own payment-alert bot, never the API's bot. Its 
   `check-alert-delivery.sh pre`, then restart only `hyperchat-alert-delivery`.
 - **Production** has no drop-in yet and keeps the environment token until its own switch.
 
+### Stripe monitor (W8, migration 0088): not installed, a separate owner go
+`systemd/hyperchat[-prod]-paymonitor-stripe.{service,timer}` run `python -m app.paymonitor --provider stripe` every 5
+minutes: the Stripe capture monitor and the refund / dispute reconciler (OD-9 (b)). They are in the repository only:
+**not installed and not enabled; installing them, and typing the key, is a separate owner go.**
+- **User, tree, role:** its own OS user `hyperchat[-prod]-stripemon`, release tree `/opt/hyperchat[-prod]-stripemon`
+  and environment file `/etc/hyperchat[-prod]-stripemon/stripemon.env` (`stripemon.env.example`: no Razorpay value),
+  so it cannot read the Razorpay monitor's keys. The database role stays `hyperchat_paymonitor` (OD-S08-1): one
+  `pg_ident` line per environment maps the new user to it (`sync_pg_ident.sh`, then reload PostgreSQL).
+  `release-trees.sh` copies, switches and verifies the tree with the others once `/opt/<tree>` exists, and ignores it
+  until then; `check_isolation.sh` skips it until its unit or tree is installed. Install steps (documentation only,
+  each part of the owner go): `useradd --system --no-create-home --shell /usr/sbin/nologin hyperchat[-prod]-stripemon`;
+  `install -d -o root -g hyperchat[-prod]-stripemon -m 750 /opt/hyperchat[-prod]-stripemon
+  /opt/hyperchat[-prod]-stripemon/releases /etc/hyperchat[-prod]-stripemon`; the env file root:<user> 0640;
+  `release-trees.sh copy` then `switch` of the running release.
+- **Key:** its own read-only restricted Stripe key (`rk_...`, OD-S2), typed by the owner into
+  `/etc/hyperchat[-prod]-stripemon/stripe-monitor.key` (root:root 0600) and handed to the process only as the
+  systemd credential `stripe-monitor-key` (`LoadCredential`). Never in an environment file, argv or a log. Refused at
+  start, before any request or heartbeat: a full `sk_` key, and a key of the wrong mode (`HYPERCHAT_APP_ENV=production`
+  needs `rk_live_`, every other environment `rk_test_`; a test key in production would list an empty account and open
+  the gate). The production env file must therefore say `HYPERCHAT_APP_ENV=production`. The recovery's `--key-file`
+  follows the same rule.
+- **Connections:** `hyperchat_paymonitor` has `CONNECTION LIMIT 2` (`deploy/postgres/roles.sql`); each monitor holds
+  one connection at a time, so the two timers fit, with nothing to spare. A refused connection is a failed run, and a
+  failed Stripe run closes the Stripe payout gate and Stripe checkout readiness until a later run succeeds.
+- **Before enabling: the right account.** The mode check cannot tell two Stripe accounts apart. Before the timer is
+  enabled, have the installed key retrieve one known Checkout Session of ours (a `cs_` id from `donations` of that
+  environment, or one the owner created in that account) with `GET /v1/checkout/sessions/<id>`; a `resource_missing`
+  answer means the key belongs to another
+  account: do not enable.
+- **Before enabling (gate S-8):** confirm in the sandbox that `GET /v1/checkout/sessions`, `/v1/refunds` and
+  `/v1/disputes` accept `created[gte]` / `created[lte]` with `has_more` / `starting_after` paging. The contiguous
+  reconciler coverage relies on the created filter being exact (the order of a page does not matter).
+- **Deploy together:** migration 0088 replaces the monitor definers' signatures. The Razorpay monitor code of this
+  release calls the new ones, so the code and the migration go out together (the DEV timer is off).
+- **Recovery:** `python -B -m app.payments.recover --provider stripe --key-file <root-only file with the recovery's own
+  rk_ key> --env-file ... --order ... --operator ... --reason ...` (root, as the Razorpay recovery).
+
 ## Production API (`api.hyperchat.space`)
 Reserved for the final cutover phase: V2 is developed and tested against DEV only. Production runs
 on its own VPS; until 2026-12-07 DEV ran next to it there, fully separated as below:

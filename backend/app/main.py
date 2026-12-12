@@ -165,7 +165,7 @@ async def lifespan(app: FastAPI):
             health=AccountHealth(razorpay), library=app.state.hypersounds, store=store, limiter=app.state.auth.repo,
             alerts=Alerts(app.state.db.connection), db_shadow=settings.payment_db_shadow_enabled,
             # migration 0054 (SEC-03 / SEC-06): production checkout opens only while payment_launch_readiness is ready
-            launch_gate=(lambda: checkout_readiness(app.state.db.connection))
+            launch_gate=(lambda gateway="razorpay": checkout_readiness(app.state.db.connection, gateway))
             if settings.app_env == "production" else None,
             # migration 0058: Stripe Checkout (off without a key) and the trusted-country stub (unset: unknown)
             stripe=StripeClient(settings.stripe_secret_key.get_secret_value())

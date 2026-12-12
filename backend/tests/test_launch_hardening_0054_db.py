@@ -428,10 +428,10 @@ def test_t_gp_12_a_second_capture_on_a_paid_order_is_alerted_once_and_the_paying
                             "account": "primary"}
     # the definer alone (called as the monitor role) applies the same rule
     with as_role("hyperchat_paymonitor") as conn:
-        assert conn.execute("SELECT public.payment_monitor_alert(%s, %s, 'primary')",
+        assert conn.execute("SELECT public.payment_monitor_alert('razorpay', %s, %s, 'primary')",
                             (order, paying)).fetchone()[0] is None
         third = "pay_P54" + secrets.token_hex(5)
-        assert conn.execute("SELECT public.payment_monitor_alert(%s, %s, 'primary')",
+        assert conn.execute("SELECT public.payment_monitor_alert('razorpay', %s, %s, 'primary')",
                             (order, third)).fetchone()[0] is not None
     with fixture_db() as conn:  # nothing about the donation changed
         assert conn.execute("SELECT payment_status, provider_payment_id FROM public.donations WHERE id = %s",
@@ -460,9 +460,12 @@ def test_44_the_monitor_can_alert_but_never_finalize_credit_or_record_evidence(q
             SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
             WHERE n.nspname = 'public' AND has_function_privilege('hyperchat_paymonitor', p.oid, 'EXECUTE')
               AND p.prosecdef ORDER BY 1""").fetchall()
-    # 0084 (W4 B): the payout gate (read) and the reversal monitor's alerts and run record
-    assert [r[0] for r in rights] == ["payment_monitor_alert", "payment_monitor_heartbeat", "payment_payout_gate",
-                                      "payment_reversal_monitor", "payment_reversal_monitor_failed"]
+    # 0084 (W4 B): the payout gate (read) and the reversal monitor's alerts and run record; 0088 (W8): the Stripe
+    # monitor's expiry alerts, the reconciler's findings and the coverage (read)
+    assert [r[0] for r in rights] == ["payment_monitor_alert", "payment_monitor_expiry_alerts",
+                                      "payment_monitor_heartbeat", "payment_payout_gate", "payment_reconciler_record",
+                                      "payment_reversal_monitor", "payment_reversal_monitor_failed",
+                                      "payment_stripe_coverage"]
 
 
 def test_45_and_41_checkout_readiness_refuses_while_the_monitor_or_0054_is_missing(quiet_alerts):

@@ -75,13 +75,13 @@ def test_a_stripe_refund_is_blocked_while_pending_and_reversed_in_the_ledger_onc
 
 
 def test_the_stripe_gate_stays_closed_for_the_reconciler_while_shadow_postings_carry_on(sapp):  # noqa: F811
-    """0084's Stripe gate is not ok until W8's reconciler exists (no_reconciler); 0083's postings do not consult it
+    """The Stripe gate is not ok until the Stripe monitor and its reconciler have run (monitor_stale since 0088; no_reconciler before it); 0083's postings do not consult it
     (they are shadow, P-8), and a closed gate changes no posting. The Razorpay row is unaffected by either."""
     did, pi, _ = paid(sapp, "authtest-w4b-w7-gate")
     _monitor_ran()
     _reversal_monitor()
     gate = _gate()
-    assert gate["stripe"][0] is False and "no_reconciler" in gate["stripe"][1]
+    assert gate["stripe"][0] is False and gate["stripe"][1] == ["monitor_stale"]
     assert _spost(did) == "recognized"
     send(sapp, "refund.updated", refund(pi, ref(), "succeeded", amount=10000))  # a full refund
     assert _spost(did) == "reversed"

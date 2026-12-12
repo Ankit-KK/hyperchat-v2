@@ -4,6 +4,8 @@
 # and the API's group would also hand them api.env and the step-up socket, so they never get it.
 #   /opt/hyperchat[-prod]-alerts/{releases/<id>,current}      root:hyperchat[-prod]-alerts 0750
 #   /opt/hyperchat[-prod]-paymonitor/{releases/<id>,current}  root:hyperchat[-prod]-paymonitor 0750
+#   /opt/hyperchat[-prod]-stripemon/{releases/<id>,current}   root:hyperchat[-prod]-stripemon 0750 (0088, W8): OPTIONAL,
+#     copied, switched and verified with the others only once /opt/<tree> exists (its install is a separate owner go)
 # Each release there is a copy of the API's releases/<id>, backend/ and venv/ only (no database/). The units run
 # venv/bin/python -m app.<module>, never a console script: a copied script's shebang still names the API's tree.
 # Run as root; it touches only these trees and the three `current` links.
@@ -36,6 +38,10 @@ case "$CMD" in
   *) usage ;;
 esac
 P="${HYPERCHAT_CHECK_PREFIX:-}"
+case "$ENV_" in dev) OPTIONAL="hyperchat-stripemon" ;; prod) OPTIONAL="hyperchat-prod-stripemon" ;; esac
+for T in $OPTIONAL; do  # a tree not installed yet is no tree to deploy; once created it is held to every rule
+  if [ -e "$P/opt/$T" ] || [ -L "$P/opt/$T" ]; then TREES="$TREES $T"; fi
+done
 OWNER="${HYPERCHAT_CHECK_OWNER:-root}"
 grp() { echo "${HYPERCHAT_CHECK_PGROUP:-$1}"; }  # each tree's group is its OS user's own group, named like the tree
 fail() { echo "FAIL  $1"; exit 1; }

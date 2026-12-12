@@ -114,6 +114,24 @@ def test_payment_options_offer_both_gateways_abroad_and_only_razorpay_in_india(b
                                                                          "stripe_minimums": {}}
 
 
+def test_w8_payment_options_offer_stripe_only_while_its_own_readiness_holds(both):
+    """T-GP-33 (W8, migration 0088): in production (a launch gate), Stripe is offered only while
+    payment_launch_readiness().providers.stripe is ready; Razorpay is unaffected."""
+    make_streamer("authtest-at-optw8")
+    both.app_state.payments.stripe_minimums = {"USD": Decimal("5")}
+    asked = []
+
+    async def gate(gateway="razorpay"):
+        asked.append(gateway)
+        return (gateway != "stripe", [] if gateway != "stripe" else ["stripe_monitor_stale"])
+    both.app_state.payments.launch_gate = gate
+    try:
+        assert both.get(f"{P}/authtest-at-optw8/payment-options").json()["gateways"] == ["razorpay"]
+        assert asked == ["stripe"]
+    finally:
+        both.app_state.payments.launch_gate = None
+
+
 def test_a_razorpay_retry_reuses_its_order_and_a_switch_to_stripe_is_refused(both):
     out = pay(both, "authtest-at-rzp")
     orders = len(both.fake.orders)

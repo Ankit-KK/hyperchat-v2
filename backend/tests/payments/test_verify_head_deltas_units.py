@@ -1704,3 +1704,36 @@ def test_the_poster_head_adds_its_role_and_the_two_walker_grants_only():
     assert snap["roles"]["hyperchat_ledger_poster"] == {"inherit": False, "login": True}
     assert snap["roles"]["hyperchat_ledger"] == {"inherit": False, "login": False}
     assert found(at(POSTER_HEAD), POSTER_HEAD) == []
+
+
+W8_HEAD = "0088"  # W8: the Stripe monitor, recovery and reconciler; the W4 gate I20-I22
+FIXTURE_W8 = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{W8_HEAD}.json")).read_text(encoding="utf-8"))
+
+
+def test_the_w8_head_replaces_the_monitor_definers_and_reads_the_blocks_pending_and_alerts():
+    """Head 0088: the monitor alert and heartbeat by their new signatures, four new definers, readiness, the gate and
+    the block rows re-pinned; the verifier reads the blocks view, the pending evidence, the findings and (data_reads)
+    system_alerts; nothing else moves (0085's)."""
+    before = snapshot.canonical(after_fields(POSTER_HEAD))
+    snap = snapshot.canonical(after_fields(W8_HEAD))
+    assert list(FIXTURE_W8["heads"]) == [W8_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_W8["heads"][W8_HEAD]
+    assert snap == FIXTURE_W8["snapshots"][FIXTURE_W8["heads"][W8_HEAD]]
+    new = {"payment_stripe_coverage", "payment_reconciler_record", "payment_monitor_expiry_alerts",
+           "payment_recover_captured_stripe"}
+    assert set(snap["functions"]) - set(before["functions"]) == new
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == new | {
+        "payment_monitor_alert", "payment_monitor_heartbeat", "payment_launch_readiness", "payment_payout_gate",
+        "payment_payout_block_rows"}
+    assert snap["functions"]["payment_monitor_alert"]["args"].startswith("p_provider text")
+    assert snap["fn_acls"]["payment_recover_captured_stripe"] == ["hyperchat_payrecovery"]
+    assert snap["roles"] == before["roles"]
+    assert found(at(W8_HEAD), W8_HEAD) == []
+
+
+def test_data_reads_names_only_an_earlier_registered_relation():
+    """0088's data_reads key loosens nothing silently: a relation it names must be registered at an earlier head."""
+    deltas = dict(verify.HEAD_DELTAS)
+    deltas["9999"] = verify._delta("test", data_reads=frozenset({"no_such_relation"}))
+    with pytest.raises(AssertionError):
+        verify._check_registry(deltas)
