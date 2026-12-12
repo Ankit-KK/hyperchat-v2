@@ -1,17 +1,17 @@
-"""B5: the API reads the refund queue (SELECT only) so admins can list it.
+"""B5: the API reads the refund queue view (SELECT only) so admins can list it.
 
 Revision ID: 0089
 Revises: 0088 (main's head; re-pointed at each rebase)
 
 0076 gave payment_refund_queue (the view) and payment_refund_confirmations SELECT to hyperchat_readonly only, so the
-admin route GET /api/v1/admin/payments/refund-queue (running as hyperchat_app) could not read them. This grants
-hyperchat_app SELECT on exactly those two relations: no INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES or TRIGGER, and
-nothing else changes. Confirmations are still written only by payment_refund_confirm (0076, SECURITY DEFINER).
+admin route GET /api/v1/admin/payments/refund-queue (running as hyperchat_app) could not read the queue. This grants
+hyperchat_app SELECT on the view only: nothing on payment_refund_confirmations or any other base table. Confirmations
+are still written only by payment_refund_confirm (0076, SECURITY DEFINER).
 
-The view runs with its owner's rights (no security_invoker), so SELECT on it does not reach system_alerts or
-payment_integrity_current for the app beyond the view's own columns.
+The view runs with its owner's rights (no security_invoker), so SELECT on it does not reach the confirmations,
+system_alerts or payment_integrity_current for the app beyond the view's own columns.
 
-The self-check pins both relations' ACLs for every runtime role and PUBLIC; the downgrade revokes the two grants and
+The self-check pins both relations' ACLs for every runtime role and PUBLIC; the downgrade revokes the grant and
 re-checks 0076's exact ACLs.
 """
 
@@ -25,7 +25,8 @@ down_revision = "0088"
 branch_labels = None
 depends_on = None
 
-RELATIONS = ("public.payment_refund_queue", "public.payment_refund_confirmations")
+VIEW = "public.payment_refund_queue"
+RELATIONS = (VIEW, "public.payment_refund_confirmations")
 
 
 def _load(name: str):
@@ -41,7 +42,7 @@ RUNTIME = _load("0088_stripe_monitor_recovery_reconciler.py").RUNTIME  # every r
 
 def _self_check(app_reads: bool) -> None:
     roles = ", ".join(f"'{r}'" for r in (*RUNTIME, "public"))
-    app = "(r = 'hyperchat_app' AND p = 'SELECT')" if app_reads else "false"
+    app = f"(rel = '{VIEW}' AND r = 'hyperchat_app' AND p = 'SELECT')" if app_reads else "false"
     op.execute(f"""
         DO $$
         DECLARE rel text; r text; p text;
@@ -62,10 +63,12 @@ def _self_check(app_reads: bool) -> None:
 
 
 def upgrade() -> None:
-    op.execute(f"GRANT SELECT ON {', '.join(RELATIONS)} TO hyperchat_app")
+    # the verifier watches the view from this head, so its whole ACL is stated here (0076's readonly SELECT re-granted)
+    op.execute(f"REVOKE ALL ON {VIEW} FROM PUBLIC, {', '.join(RUNTIME)}")
+    op.execute(f"GRANT SELECT ON {VIEW} TO hyperchat_app, hyperchat_readonly")
     _self_check(app_reads=True)
 
 
 def downgrade() -> None:
-    op.execute(f"REVOKE SELECT ON {', '.join(RELATIONS)} FROM hyperchat_app")
+    op.execute(f"REVOKE SELECT ON {VIEW} FROM hyperchat_app")
     _self_check(app_reads=False)

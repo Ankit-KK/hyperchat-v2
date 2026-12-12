@@ -7114,8 +7114,8 @@ def _refund_app_privileges() -> set:
 
 
 def test_refund_queue_read_grants_select_only_and_its_downgrade_revokes_it(monkeypatch):
-    """Head-agnostic: at 0089 the app holds SELECT on the queue view and the confirmations, nothing else; at its base
-    it holds nothing on them (0076's design). The migration's own self-check pins every other role."""
+    """Head-agnostic: at 0089 the app holds SELECT on the queue view and nothing on the confirmations; at its base it
+    holds nothing on either (0076's design). The migration's own self-check pins every other role."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
@@ -7124,6 +7124,6 @@ def test_refund_queue_read_grants_select_only_and_its_downgrade_revokes_it(monke
         command.downgrade(cfg, base)
         assert _refund_app_privileges() == set()
         command.upgrade(cfg, REFUND_READ)
-        assert _refund_app_privileges() == {(rel, "SELECT") for rel in _REFUND_RELS}
+        assert _refund_app_privileges() == {("public.payment_refund_queue", "SELECT")}
     finally:
         command.upgrade(cfg, "head")

@@ -159,8 +159,8 @@ intent's advisory lock) and refuses a Stripe attempt for an India-routed or unkn
   refund id, and cannot be confirmed again (409).
   Operators list the queue with `GET /api/v1/admin/payments/refund-queue` (admin session, `no-store`; B5): oldest
   first, `state` = `open` (default: `queued`, `operator_confirmed` and `refund_partial`, so a confirmed refund stays
-  listed until signed evidence arrives), one state, or `all`; `limit` 1-200, `offset`. The API reads the view and
-  `payment_refund_confirmations` with SELECT only (migration 0089); it writes neither.
+  listed until signed evidence arrives), one state, or `all`; `limit` 1-200, `offset`. The API role has SELECT on
+  the view only (migration 0089) and no privilege on `payment_refund_confirmations`.
 - **Stripe eligibility (OD-F1, OD-G1)**: `HYPERCHAT_STRIPE_CURRENCY_MINIMUMS` lists the only currencies Stripe takes
   and each minimum; nothing is built in and INR refuses to start. Stripe itself stays off until it is approved.
 - **Card country (P-2)**: `donations.card_country`, set once on a Stripe attempt, is a review signal only: nothing reads

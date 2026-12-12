@@ -1744,9 +1744,9 @@ FIXTURE_REFUND_READ = json.loads((Path(__file__).with_name(f"verify_head_snapsho
     encoding="utf-8"))
 
 
-def test_the_refund_read_head_adds_only_the_apps_select_on_the_confirmations():
-    """Head 0089 (B5): hyperchat_app gains SELECT on payment_refund_confirmations and nothing else moves; every other
-    expectation is the preceding head's (head-agnostic: whichever head precedes 0089 in HEAD_DELTAS)."""
+def test_the_refund_read_head_adds_only_the_apps_select_on_the_queue_view():
+    """Head 0089 (B5): the queue view becomes watched, hyperchat_app gains SELECT on it and nothing else moves; every
+    other expectation, the confirmations' included, is the preceding head's (whichever precedes 0089)."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(REFUND_READ_HEAD) - 1]))
     snap = snapshot.canonical(after_fields(REFUND_READ_HEAD))
@@ -1755,10 +1755,14 @@ def test_the_refund_read_head_adds_only_the_apps_select_on_the_confirmations():
     assert snap == FIXTURE_REFUND_READ["snapshots"][FIXTURE_REFUND_READ["heads"][REFUND_READ_HEAD]]
     assert snapshot.behaviour(i10_problems, snap, REFUND_READ_HEAD) == FIXTURE_REFUND_READ["behaviours"][
         FIXTURE_REFUND_READ["behaviour_heads"][REFUND_READ_HEAD]]
-    assert snap["runtime_rights"]["payment_refund_confirmations"] == [["hyperchat_app", "SELECT"]]
+    mine = "payment_refund_queue"
+    assert snap["runtime_rights"][mine] == [["hyperchat_app", "SELECT"]]
+    assert snap["runtime_rights"]["payment_refund_confirmations"] == []
     changed = {k for k in snap if snap[k] != before.get(k)}
-    assert changed <= {"runtime_rights", "table_acl"}, changed
-    mine = "payment_refund_confirmations"
+    lists = {"owned_relations", "read_relations", "rights_relations", "trigger_relations", "no_data_relations"}
+    assert changed == {"runtime_rights", "table_acl"} | lists, changed
+    for k in lists:  # the view joins each scope list, nothing else does
+        assert set(snap[k]) - set(before[k]) == {mine} and set(before[k]) <= set(snap[k]), k
     assert {r: v for r, v in snap["runtime_rights"].items() if r != mine} == {
         r: v for r, v in before["runtime_rights"].items() if r != mine}
     for version, rows in snap["table_acl"].items():  # [relation, role, privilege], per server version

@@ -240,6 +240,9 @@ def confirm_refund(app, pid: str) -> None:
     assert r.status_code == 200, r.text
     who = r.json()["confirmed_by"]
     assert queue(pid) == ("operator_confirmed", who, body["reference"], body["reason"], True)
+    with db() as conn:  # B5: hyperchat_app reads the confirmation through the view, never from the table
+        assert conn.execute("SELECT state, operator_confirmed_by::text FROM public.payment_refund_queue "
+                            "WHERE payment_id = %s", (pid,)).fetchone() == ("operator_confirmed", who)
     # B5: a confirmed refund stays on the open list, with who confirmed it, until signed refund evidence arrives
     assert listed(app, admin, pid) == ("open", "operator_confirmed", who)
     assert listed(app, admin, pid, "queued") is None and listed(app, admin, pid, "all")[1] == "operator_confirmed"
@@ -253,15 +256,15 @@ def confirm_refund(app, pid: str) -> None:
 
 
 def test_refund_confirmations_are_written_only_by_the_definer_for_an_active_admin(both):
-    with db() as conn:  # B5: the runtime role reads the confirmations and the queue, and writes neither
-        for rel in ("payment_refund_confirmations", "payment_refund_queue"):
-            conn.execute(f"SELECT count(*) FROM public.{rel}")
+    with db() as conn:  # B5: the runtime role reads the queue view; on the confirmations table it has nothing
+        conn.execute("SELECT count(*) FROM public.payment_refund_queue")
+        for rel, held in (("payment_refund_queue", ["SELECT"]), ("payment_refund_confirmations", None)):
             assert conn.execute("SELECT array_agg(p) FILTER (WHERE has_table_privilege(%s, p)) FROM unnest(ARRAY["
                                 "'SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p",
-                                ("public." + rel,)).fetchone()[0] == ["SELECT"], rel
+                                ("public." + rel,)).fetchone()[0] == held, rel
         rel = "public.payment_refund_confirmations"  # and the statements themselves are refused
-        for sql in (f"INSERT INTO {rel} DEFAULT VALUES", f"UPDATE {rel} SET reason = reason", f"DELETE FROM {rel}",
-                    f"TRUNCATE {rel}"):
+        for sql in (f"SELECT 1 FROM {rel}", f"INSERT INTO {rel} DEFAULT VALUES", f"UPDATE {rel} SET reason = reason",
+                    f"DELETE FROM {rel}", f"TRUNCATE {rel}"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(sql)
     creator = make_user("rq-creator" + secrets.token_hex(3) + DOMAIN)
