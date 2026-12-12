@@ -1737,3 +1737,20 @@ def test_data_reads_names_only_an_earlier_registered_relation():
     deltas["9999"] = verify._delta("test", data_reads=frozenset({"no_such_relation"}))
     with pytest.raises(AssertionError):
         verify._check_registry(deltas)
+
+
+GP07_HEAD = "9003"  # GP-07 creator gateway preference (placeholder number)
+FIXTURE_GP07 = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{GP07_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_gateway_preference_head_moves_no_payment_expectation():
+    """Head 9003: one streamers column only; its expectations are the W8 head's exactly."""
+    snap = snapshot.canonical(after_fields(GP07_HEAD))
+    assert list(FIXTURE_GP07["heads"]) == [GP07_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_GP07["heads"][GP07_HEAD]
+    assert snap == FIXTURE_GP07["snapshots"][FIXTURE_GP07["heads"][GP07_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, GP07_HEAD) == FIXTURE_GP07["behaviours"][
+        FIXTURE_GP07["behaviour_heads"][GP07_HEAD]]
+    assert snap == snapshot.canonical(after_fields(W8_HEAD))
+    assert found(at(GP07_HEAD), GP07_HEAD) == []

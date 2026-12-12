@@ -22,11 +22,14 @@ expired session's PaymentIntent is canceled, and the restricted-key scopes, are 
 Stripe eligibility (OD-F1, OD-G1) is configuration only: HYPERCHAT_STRIPE_CURRENCY_MINIMUMS lists the currencies Stripe
 takes and each one's minimum; nothing is built in, so Stripe takes nothing until it is set (and Stripe stays disabled
 until the commercial validation). The card-country risk signal (P-2) is stored on the attempt by
-AttemptStore.record_card_country (W2 reads it from Stripe): recorded only, never a hold or a refusal.
+AttemptStore.record_card_country, called by record_card_signal after a signed Stripe completion: recorded only, never a
+hold or a refusal.
 """
 
 import hashlib
 import hmac
+import logging
+import re
 from decimal import Decimal
 
 from psycopg.rows import dict_row
@@ -34,7 +37,11 @@ from psycopg.types.json import Jsonb
 
 from app.core.errors import ApiError
 from app.payments import rules
-from app.payments.stripe import StripeError
+from app.payments.stripe import CHARGE_ID, PAYMENT_INTENT, StripeError
+from app.security.audit import security_event
+
+COUNTRY = re.compile(r"^[A-Z]{2}\Z")
+logger = logging.getLogger(__name__)
 
 OPEN_ATTEMPT_SQLSTATE = "HC075"  # donations_intent_guard: an earlier attempt is paid or may still be paid
 OPEN_ATTEMPT_INDEX = "donations_one_open_attempt_per_intent"
@@ -107,13 +114,65 @@ class AttemptStore:
                               (payment_id, reason, reference, actor_user_id))
             return await cur.fetchone()
 
-    async def record_card_country(self, donation_id: str, country: str) -> bool:
+    async def record_card_country(self, donation_id: str, country: str) -> dict | None:
         """P-2: the card's issuing country on a Stripe attempt, once (the guard refuses a second value). A signal for
-        review only: nothing reads it to hold, refuse or exclude a payment."""
-        async with self._conn() as conn, conn.cursor() as cur:
-            await cur.execute("UPDATE public.donations SET card_country = %s WHERE id = %s AND card_country IS NULL "
-                              "AND payment_provider = 'stripe'", (country, donation_id))
-            return cur.rowcount == 1
+        review only: nothing reads it to hold, refuse or exclude a payment. When recorded: the routing record's
+        country (intent_country, for the mismatch signal); None when nothing was recorded."""
+        async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("UPDATE public.donations d SET card_country = %s WHERE d.id = %s "
+                              "AND d.card_country IS NULL AND d.payment_provider = 'stripe' "
+                              "RETURNING (SELECT i.country FROM public.donation_intents i WHERE i.id = d.intent_id) "
+                              "AS intent_country", (country, donation_id))
+            return await cur.fetchone()
+
+
+async def record_card_signal(service, donation_id: str, payment_intent) -> str:
+    """P-2 (register 2026-12-05): after a signed Stripe completion, the card's issuing country from the charge, read
+    with the read-only key (OD-S2), stored once on the attempt; a country other than the routing record's is logged
+    for targeted review (GP-03, GP-26: never a hold, a refusal or a payout exclusion). It runs after the webhook's
+    response is sent (the route's BackgroundTasks), so a slow Stripe read never delays it. Best effort: every failure is
+    logged by reason and changes nothing; it never touches the webhook's answer. shortcut: a failed read is not
+    retried, so that attempt keeps no card country; a later reader (e.g. the monitor) would be the upgrade.
+    The outcome (a reason code) is returned for tests and the log."""
+    reader = service.stripe_reader
+    if reader is None:
+        return "no_reader"
+    if not isinstance(payment_intent, str) or not PAYMENT_INTENT.match(payment_intent):
+        return "payment_intent_missing"
+    try:
+        intent, _ = await reader.retrieve_raw(f"/payment_intents/{payment_intent}")
+        charge_id = intent.get("latest_charge")
+        charge_id = charge_id.get("id") if isinstance(charge_id, dict) else charge_id
+        if not isinstance(charge_id, str) or not CHARGE_ID.match(charge_id):
+            return _signal(donation_id, "charge_missing")
+        charge, _ = await reader.retrieve_raw(f"/charges/{charge_id}")
+    except StripeError as exc:  # e.g. stripe_auth: a 403, the read-only key has no Charges read (W3 F-1 scope)
+        return _signal(donation_id, f"stripe_{exc.reason}")
+    except Exception:  # noqa: BLE001 - the payment is already complete; a signal must never surface as an error
+        logger.exception("card country not read")
+        return _signal(donation_id, "read_failed")
+    details = charge.get("payment_method_details")
+    card = details.get("card") if isinstance(details, dict) else None
+    country = card.get("country") if isinstance(card, dict) else None
+    if not isinstance(country, str) or not COUNTRY.match(country):
+        return _signal(donation_id, "card_country_missing")
+    try:
+        row = await service.attempts.record_card_country(donation_id, country)
+    except Exception:  # noqa: BLE001 - the payment is already complete; a signal must never surface as an error
+        logger.exception("card country not recorded")
+        return _signal(donation_id, "record_failed")
+    if row is None:
+        return "already_recorded"
+    if row["intent_country"] is not None and row["intent_country"] != country:  # no routed country: no mismatch
+        security_event("payment_card_country_mismatch", donation_id=donation_id, card_country=country,
+                       routed_country=row["intent_country"])
+        return "mismatch"
+    return "recorded"
+
+
+def _signal(donation_id: str, reason: str) -> str:
+    security_event("payment_card_country_unavailable", donation_id=donation_id, reason=reason)
+    return reason
 
 
 async def close_stripe_attempt(service, attempt: dict) -> None:

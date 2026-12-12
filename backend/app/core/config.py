@@ -293,9 +293,10 @@ class Settings(BaseSettings):
     # object {"USD": "25.00", ...}. Empty (the default) = Stripe takes nothing. No minimum is built in: the values wait
     # for the commercial validation (G4, G8). INR is refused here (OD-F1: INR stays on Razorpay until the owner says).
     stripe_currency_minimums: dict[str, Decimal] = Field(default_factory=dict)
-    # OD-S2: a separate read-only restricted key (rk_, Checkout Sessions and PaymentIntents read) used to confirm that
-    # an attempt can no longer be paid before a gateway switch, and for the card-country risk signal (P-2). The checkout
-    # key above should itself be a restricted key with only Checkout Session write. Unset = no switch away from Stripe.
+    # OD-S2: a separate read-only restricted key (rk_, Checkout Sessions, PaymentIntents and Charges read; the card-country
+    # signal (P-2) reads the charge) used to confirm that an attempt can no longer be paid before a gateway switch, and for
+    # the card-country risk signal. The checkout key above should itself be a restricted key with only Checkout Session
+    # write. Unset = no switch away from Stripe, and no card country.
     stripe_readonly_key: SecretStr | None = None
     # OD-S01-3 (a): the pepper of the routing record's IP hash (HMAC-SHA256); unset = no IP hash is stored
     routing_ip_pepper: SecretStr | None = None

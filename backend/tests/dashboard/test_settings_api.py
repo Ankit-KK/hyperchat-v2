@@ -43,6 +43,7 @@ DEFAULTS = {  # a new creator row, as served (nullable booleans get their column
     # 0047's column defaults: the three HyperSound choices on, no own AI minimum (the floors), lengths 5 s / 10 s
     "hypersound_enabled": True, "ai_sfx_enabled": True, "ai_music_enabled": True, "ai_sfx_min_amount": None,
     "ai_music_min_amount": None, "ai_sfx_seconds": 5, "ai_music_seconds": 10,
+    "preferred_gateway": None,  # migration 9003 (GP-07): no preference
 }
 EVERYTHING = {
     "text_approval_required": True, "voice_approval_required": False, "media_approval_required": False,
@@ -57,6 +58,7 @@ EVERYTHING = {
     "voice_tiers": [{"min_amount": 0, "max_duration_seconds": 10}, {"min_amount": 300, "max_duration_seconds": 30}],
     "hypersound_enabled": False, "ai_sfx_enabled": False, "ai_music_enabled": False, "ai_sfx_min_amount": 75,
     "ai_music_min_amount": 400.5, "ai_sfx_seconds": 10, "ai_music_seconds": 30,
+    "preferred_gateway": "stripe",
 }
 
 
@@ -123,6 +125,17 @@ def test_patch_is_partial_and_clears_nullable_fields(app):
     assert _db(sid, "el_voice_id", "goal_activated_at") == (None, None)
 
 
+def test_gp07_the_creator_sets_and_clears_a_preferred_gateway(app):
+    """Migration 9003: written by the API's own role (table UPDATE covers the column); JSON null clears it."""
+    sid, headers = owned_creator(app, "authtest-gp07")
+    url = f"{S}/authtest-gp07/settings"
+    r = app.patch(url, json={"preferred_gateway": "razorpay"}, headers=headers)
+    assert (r.json()["changed"], r.json()["settings"]["preferred_gateway"]) == (["preferred_gateway"], "razorpay")
+    assert _db(sid, "preferred_gateway") == ("razorpay",)
+    assert app.patch(url, json={"preferred_gateway": None}, headers=headers).json()["changed"] == ["preferred_gateway"]
+    assert _db(sid, "preferred_gateway") == (None,) and app.get(url).json()["preferred_gateway"] is None
+
+
 def test_lowercase_language_is_canonicalised_only_when_saved(app):
     sid, headers = owned_creator(app, "authtest-lang", tts_language_boost="hindi")
     r = app.patch(f"{S}/authtest-lang/settings", json={"tts_language_boost": "HINDI"}, headers=headers)
@@ -140,6 +153,8 @@ def test_lowercase_language_is_canonicalised_only_when_saved(app):
     ({"tts_language_boost": "Klingon"}, 422),
     ({"media_min_amount": "10"}, 422),            # PAY-14: a JSON number (bounds are 400s: test_pricing_settings)
     ({"voice_tiers": [{"min_amount": 0}]}, 422),
+    ({"preferred_gateway": "paypal"}, 422),      # GP-07: only the two gateways V2 has
+    ({"preferred_gateway": "STRIPE"}, 422),
     ({"hyperemotes_min_amount": 10}, 422),       # HyperEmotes discontinued (owner decision 2026-11-13)
     ({"hyperemotes_enabled": True}, 422),
     ({"hyperemotes_enabled": False}, 422),

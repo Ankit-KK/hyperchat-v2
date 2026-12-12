@@ -2201,6 +2201,9 @@ HEAD_DELTAS = {
                                                  "stripe_reconciler_findings", "stripe_reconciler_resolutions",
                                                  "payment_recovery_policy")},
     ),
+    "9003": no_payment_delta("GP-07 creator gateway preference: a nullable streamers.preferred_gateway column with a "
+                             "CHECK (razorpay | stripe), written by the dashboard settings and read only to rank the "
+                             "payment options. No function, trigger, role or grant changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

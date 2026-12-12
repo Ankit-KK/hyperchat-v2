@@ -42,7 +42,7 @@ _SETTINGS_COLS = """streamer_slug AS slug, streamer_name AS name, status,
     COALESCE(leaderboard_widget_enabled, true) AS leaderboard_widget_enabled,
     goal_name, goal_target_amount, COALESCE(goal_is_active, false) AS goal_is_active, goal_activated_at,
     hypersound_enabled, ai_sfx_enabled, ai_music_enabled, ai_sfx_min_amount_inr AS ai_sfx_min_amount,
-    ai_music_min_amount_inr AS ai_music_min_amount, ai_sfx_seconds, ai_music_seconds"""
+    ai_music_min_amount_inr AS ai_music_min_amount, ai_sfx_seconds, ai_music_seconds, preferred_gateway"""
 
 # Column types of the writable settings: parameters are cast so that IS DISTINCT FROM compares values
 # exactly as stored (e.g. numeric 1.00 equals 1.0).
@@ -60,6 +60,7 @@ SETTINGS_SQL_TYPES = {
     "hypersound_enabled": "boolean", "ai_sfx_enabled": "boolean", "ai_music_enabled": "boolean",
     "ai_sfx_min_amount": "numeric", "ai_music_min_amount": "numeric", "ai_sfx_seconds": "smallint",
     "ai_music_seconds": "smallint",
+    "preferred_gateway": "text",
 }
 # PAY-14 fields stored under their existing legacy column names (the ones checkout and public pricing read).
 SETTINGS_COLUMNS = {"message_min_amount": "min_text_amount_inr", "voice_min_amount": "min_voice_amount_inr",

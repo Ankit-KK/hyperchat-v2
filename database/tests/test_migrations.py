@@ -7099,3 +7099,41 @@ def test_w8_round_trip_restores_the_old_monitor_definers_and_refuses_while_a_str
             conn.execute("DELETE FROM public.system_alerts WHERE source = 'payments_monitor' "
                          "AND context ->> 'provider' = 'stripe'")
         command.upgrade(cfg, "head")
+
+
+# ── GP-07: the creator's preferred gateway (migration 9003, placeholder number) ──
+GP07 = "9003"
+
+
+def _preference_column() -> bool:
+    with _owner() as conn:
+        return conn.execute("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' "
+                            "AND table_name = 'streamers' AND column_name = 'preferred_gateway')").fetchone()[0]
+
+
+def test_gp07_round_trip_checks_the_value_and_refuses_a_downgrade_that_would_drop_a_preference(monkeypatch):
+    """Head-agnostic: down to its base and back. Only razorpay / stripe / NULL fit; a stored preference blocks the
+    downgrade (it would vanish silently)."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(GP07).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert not _preference_column()
+        command.upgrade(cfg, GP07)
+        assert _preference_column()
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) "
+                               "VALUES ('migtest-gp07', 'GP07') RETURNING id").fetchone()[0]
+            with pytest.raises(psycopg.errors.CheckViolation):
+                conn.execute("UPDATE public.streamers SET preferred_gateway = 'paypal' WHERE id = %s", (sid,))
+        with _owner() as conn:
+            conn.execute("UPDATE public.streamers SET preferred_gateway = 'stripe' WHERE id = %s", (sid,))
+        with pytest.raises(Exception, match="downgrade of 9003 stopped"):
+            command.downgrade(cfg, base)
+        assert _preference_column()
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest-gp07'")
+        command.upgrade(cfg, "head")

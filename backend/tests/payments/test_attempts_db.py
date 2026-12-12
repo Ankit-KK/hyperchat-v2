@@ -6,18 +6,21 @@ state AND the signed expiry (P-1 amended), the donor's token kept across attempt
 alerted and queued for refund but never credited (OD-A3 a), OD-R1 in the database, one open / one paid attempt per
 intent (also under concurrency), the frozen attempt columns, card_country set once (P-2) and the 90-day IP purge."""
 
+import json
 import re
 import secrets
 import threading
 from decimal import Decimal
+from pathlib import Path
 
 import psycopg
 import pytest
 
-from app.payments.stripe import SessionState, StaticCountry
+from app.payments.service import GATEWAY_UNAVAILABLE
+from app.payments.stripe import SessionState, StaticCountry, StripeError
 from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_streamer, make_user, requires_db, signed_in
 from tests.payments.test_payments_db import client, rz_env, webhook  # noqa: F401 (fixtures)
-from tests.payments.test_stripe_db import FakeStripe, event, header, post, stripe  # noqa: F401 (fixture)
+from tests.payments.test_stripe_db import W, FakeStripe, event, header, post, stripe  # noqa: F401 (fixture)
 
 pytestmark = requires_db
 P = "/api/v1/public/streamers"
@@ -360,3 +363,143 @@ def test_two_concurrent_attempts_of_one_intent_leave_exactly_one_open(both):
     with db() as conn:
         assert conn.execute("SELECT count(*) FROM public.donations WHERE intent_id = %s AND attempt_finality IS NULL",
                             (row(out["order_id"])["intent_id"],)).fetchone() == (1,)
+
+
+# ── P-2: the card-country signal after a signed completion; GP-07: the creator's gateway preference ──────────────
+CHARGE = json.loads((Path(__file__).with_name("fixtures") / "stripe_w3_sandbox" /
+                     "01-charge.succeeded-succeeded.json").read_text(encoding="utf-8"))["data"]["object"]
+
+
+def _reader(fake, pi: str, *, country: str | None = "US", refuse: bool = False):
+    """The read-only key's two GETs, scripted with the W3 sandbox charge (only its card country varies)."""
+    charge = json.loads(json.dumps(CHARGE))
+    charge["payment_method_details"]["card"]["country"] = country
+    seen = []
+
+    async def retrieve_raw(path):
+        seen.append(path)
+        if refuse and path.startswith("/charges/"):
+            raise StripeError("auth", 403)  # W3: rk_read has no Charges read
+        if path == f"/payment_intents/{pi}":
+            return {"id": pi, "latest_charge": charge["id"]}, "0" * 64
+        if path == f"/charges/{charge['id']}":
+            return charge, "0" * 64
+        raise AssertionError(path)
+    fake.retrieve_raw = retrieve_raw
+    return seen
+
+
+def _complete(app, out: dict, pi: str):
+    session = row(out["order_id"])["provider_order_id"]
+    raw = event(session, out["order_id"], intent=pi)
+    return post(app, raw, header(app.secret, raw)).json()
+
+
+def _card(order_id: str):
+    with db() as conn:
+        return conn.execute("SELECT card_country, payment_status FROM public.donations WHERE order_id = %s",
+                            (order_id,)).fetchone()
+
+
+@pytest.mark.parametrize("country, mismatch", [("US", False), ("GB", True)])
+def test_p2_a_signed_completion_records_the_card_country_and_logs_a_mismatch_only(both, caplog, country, mismatch):
+    out = pay(both, f"authtest-at-p2{country.lower()}", "stripe")
+    pi = "pi_TEST" + secrets.token_hex(8)
+    seen = _reader(both.fake_stripe, pi, country=country)
+    with caplog.at_level("INFO"):
+        assert _complete(both, out, pi) == {"status": "completed"}
+    assert seen == [f"/payment_intents/{pi}", f"/charges/{CHARGE['id']}"]
+    assert _card(out["order_id"]) == (country, "success")  # recorded on the paid row, by the app's own role
+    events = [r for r in caplog.records if getattr(r, "security_event", None) == "payment_card_country_mismatch"]
+    assert [(e.donation_id, e.card_country, e.routed_country) for e in events] == (
+        [(row(out["order_id"])["id"], country, "US")] if mismatch else [])  # routed US: a signal, never a hold
+
+
+def test_p2_a_refused_read_changes_nothing_and_never_the_webhook_answer(both, caplog):
+    out = pay(both, "authtest-at-p2deny", "stripe")
+    pi = "pi_TEST" + secrets.token_hex(8)
+    _reader(both.fake_stripe, pi, refuse=True)
+    with caplog.at_level("INFO"):
+        assert _complete(both, out, pi) == {"status": "completed"}
+    assert _card(out["order_id"]) == (None, "success")
+    assert [(r.donation_id, r.reason) for r in caplog.records
+            if getattr(r, "security_event", None) == "payment_card_country_unavailable"] == [
+        (row(out["order_id"])["id"], "stripe_auth")]
+
+
+def _prefer(slug: str, gateway: str | None) -> None:
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.streamers SET preferred_gateway = %s WHERE streamer_slug = %s", (gateway, slug))
+
+
+def test_gp07_the_preference_reorders_the_offer_and_never_unlocks_a_gateway(both):
+    slug = "authtest-at-gp07"
+    make_streamer(slug)
+    both.app_state.payments.stripe_minimums = {"USD": Decimal("5")}
+    options = lambda: both.get(f"{P}/{slug}/payment-options").json()["gateways"]  # noqa: E731
+    assert options() == ["stripe", "razorpay"]
+    _prefer(slug, "razorpay")
+    assert options() == ["razorpay", "stripe"]  # abroad: ranking only, both still offered
+    _prefer(slug, "stripe")
+    assert options() == ["stripe", "razorpay"]
+    for country in ("IN", None):  # Phase 0 §2.3 (1) and (2): India and unknown stay Razorpay only
+        both.app_state.payments.countries = StaticCountry(country)
+        assert options() == ["razorpay"]
+        r = both.post(f"{P}/{slug}/donations", json={"name": "Ravi", "amount": 100, "gateway": "stripe"},
+                      headers=ORIGIN)
+        assert (r.status_code, r.json()) == (403, {"error": GATEWAY_UNAVAILABLE}), r.text
+    both.app_state.payments.countries = StaticCountry("US")
+
+    async def gate(gateway="razorpay"):
+        return (gateway != "stripe", [])
+    both.app_state.payments.launch_gate = gate  # Stripe not ready: a Stripe preference cannot bring it back
+    try:
+        assert options() == ["razorpay"]
+    finally:
+        both.app_state.payments.launch_gate = None
+
+
+def test_p2_the_webhook_answers_before_the_card_country_read_which_still_records_afterwards(both):
+    """The two Stripe GETs run after the response is sent (BackgroundTasks): a blocked reader never holds the 200."""
+    import anyio
+    out = pay(both, "authtest-at-p2bg", "stripe")
+    pi = "pi_TEST" + secrets.token_hex(8)
+    _reader(both.fake_stripe, pi)
+    unblock, reading, answered = threading.Event(), threading.Event(), threading.Event()
+    sent: list[dict] = []
+    inner = both.fake_stripe.retrieve_raw
+
+    async def blocked(path):
+        reading.set()
+        await anyio.to_thread.run_sync(unblock.wait)
+        return await inner(path)
+    both.fake_stripe.retrieve_raw = blocked
+    raw = event(row(out["order_id"])["provider_order_id"], out["order_id"], intent=pi)
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "https",
+             "path": W, "raw_path": W.encode(), "query_string": b"", "root_path": "",
+             "server": ("testserver", 443), "client": ("127.0.0.1", 50000),
+             "headers": [(b"host", b"testserver"), (b"content-type", b"application/json"),
+                         (b"content-length", str(len(raw)).encode()),
+                         (b"stripe-signature", header(both.secret, raw).encode())]}
+    chunks = [{"type": "http.request", "body": raw, "more_body": False}]
+
+    async def receive():
+        if chunks:
+            return chunks.pop()
+        await anyio.sleep_forever()
+
+    async def send(message):
+        sent.append(message)
+        if message["type"] == "http.response.body" and not message.get("more_body"):
+            answered.set()
+    done = both.portal.start_task_soon(both.app, scope, receive, send)
+    try:
+        assert answered.wait(10) and reading.wait(10)  # the full answer went out while the reader is still blocked
+        assert not unblock.is_set() and sent[0]["status"] == 200
+        assert json.loads(b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")) == {
+            "status": "completed"}
+        assert _card(out["order_id"]) == (None, "success")  # paid, and not yet signalled
+    finally:
+        unblock.set()
+        done.result(10)
+    assert _card(out["order_id"]) == ("US", "success")  # recorded afterwards

@@ -37,6 +37,8 @@ WRITABLE_SETTINGS = (
     # below the floors) and the length the creator picks
     "hypersound_enabled", "ai_sfx_enabled", "ai_music_enabled", "ai_sfx_min_amount", "ai_music_min_amount",
     "ai_sfx_seconds", "ai_music_seconds",
+    # GP-07 (migration 9003): the creator's preferred gateway, ranking only (never eligibility)
+    "preferred_gateway",
     # last: its own table, written after the streamers columns (DashboardRepository.update_settings reports it last)
     "voice_tiers",
 )
@@ -45,7 +47,7 @@ WRITABLE_SETTINGS = (
 # Shown by GET, never accepted from clients (D-G): the server stamps each goal activation, so progress cannot be
 # backdated. Sending it is an unknown field (422).
 SERVER_OWNED_SETTINGS = ("goal_activated_at",)
-NULLABLE_SETTINGS = frozenset({"el_voice_id"})
+NULLABLE_SETTINGS = frozenset({"el_voice_id", "preferred_gateway"})
 
 # The 16 values of the legacy dashboard select (SettingsPanel.tsx); stored with this capitalisation (A2).
 TTS_LANGUAGES = ("Hindi", "English", "Arabic", "Chinese", "French", "German", "Indonesian", "Italian",

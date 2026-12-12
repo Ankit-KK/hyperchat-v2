@@ -109,3 +109,44 @@ def test_payment_intent_status():
     client, seen = _client(lambda r: httpx.Response(200, json={"id": PI, "status": "canceled"}))
     assert asyncio.run(client.payment_intent_status(PI)) == "canceled"
     assert seen[0].url.path == f"/v1/payment_intents/{PI}"
+
+
+
+@pytest.mark.parametrize("routed, mismatch", [("US", False), ("GB", True), (None, False)])
+def test_p2_a_card_country_is_recorded_and_a_mismatch_needs_a_routed_country(monkeypatch, routed, mismatch):
+    """No intent or no routed country is not a mismatch: the country is recorded, nothing is logged as one."""
+    events = []
+    monkeypatch.setattr(attempts, "security_event", lambda name, **f: events.append((name, f)))
+
+    class Reader:
+        async def retrieve_raw(self, path):
+            if path.startswith("/payment_intents/"):
+                return {"latest_charge": "ch_TEST1234"}, ""
+            return {"payment_method_details": {"card": {"country": "US"}}}, ""
+
+    class Store:
+        recorded = []
+
+        async def record_card_country(self, donation_id, country):
+            self.recorded.append((donation_id, country))
+            return {"intent_country": routed}
+    service = type("S", (), {"stripe_reader": Reader(), "attempts": Store()})()
+    outcome = asyncio.run(attempts.record_card_signal(service, "d1", "pi_TEST1234"))
+    assert service.attempts.recorded == [("d1", "US")]
+    assert outcome == ("mismatch" if mismatch else "recorded")
+    assert [n for n, _ in events] == (["payment_card_country_mismatch"] if mismatch else [])
+
+
+@pytest.mark.parametrize("value", ["US" + chr(10), "us", "USA", None])
+def test_p2_a_malformed_card_country_is_never_recorded(value):
+    class Reader:
+        async def retrieve_raw(self, path):
+            if path.startswith("/payment_intents/"):
+                return {"latest_charge": "ch_TEST1234"}, ""
+            return {"payment_method_details": {"card": {"country": value}}}, ""
+
+    class Store:
+        async def record_card_country(self, donation_id, country):
+            raise AssertionError("recorded")
+    service = type("S", (), {"stripe_reader": Reader(), "attempts": Store()})()
+    assert asyncio.run(attempts.record_card_signal(service, "d1", "pi_TEST1234")) == "card_country_missing"
