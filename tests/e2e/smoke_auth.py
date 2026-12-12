@@ -78,6 +78,7 @@ def check(name, ok):
 
 try:
     JOURNALS = smoke_policy.journal_dir(os.environ.get("HYPERCHAT_SMOKE_JOURNAL_DIR") or smoke_policy.JOURNAL_DIR)
+    smoke_policy.acquire_lock(JOURNALS)  # held until exit: both suites and --recover; before any journal is read
 except (SmokeError, OSError) as exc:
     print(f"REFUSED: run journal: {exc}", file=sys.stderr)
     sys.exit(2)
@@ -157,14 +158,14 @@ try:
         check("CORS preflight from frontend origin -> 200", pre.status_code == 200
               and pre.headers.get("access-control-allow-origin") == FRONT)
 finally:
-    # this run's one account (resolved by its exact address, verified, deleted by id) and only this run's counters:
-    # its host address (learned from the failed probe for NOBODY) and its two synthetic addresses (smoke_policy)
+    # this run's one account (resolved by its exact address, verified, deleted by id) and only its two synthetic
+    # addresses' counters (smoke_policy); the host's shared ip: counters are never deleted, they expire on their own
     left, problems = None, []
     try:
         with psycopg.connect(DSN, autocommit=True) as db, owner_db() as owner:
             ip = suite_ip(db, NOBODY)
-            smoke_policy.journal_update(JOURNAL, suite_ip=ip)
-            left = cleanup(db, owner, "@authtest.invalid", STARTED, ip, tag=TAG)
+            smoke_policy.journal_update(JOURNAL, suite_ip=ip)  # for the record only
+            left = cleanup(db, owner, "@authtest.invalid", STARTED, tag=TAG, journal=JOURNAL)
     except Exception as exc:  # noqa: BLE001 - a failed cleanup is a FAIL with what is left, never silent
         left, problems = getattr(exc, "left", None), getattr(exc, "problems", []) or [f"{type(exc).__name__}: {exc}"]
         print(f"cleanup failed: {exc}")

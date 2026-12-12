@@ -168,11 +168,23 @@ def make_donation(streamer_id: str, donor: str, amount: int, moderation: str = "
             (streamer_id, f"{TAG}-{secrets.token_hex(6)}", donor, amount, amount, moderation, message)).fetchone()[0]
 
 
+IP_HITS = smoke_policy.OwnIpHits()  # this run's own counted hits on the host's shared ip: sign-in buckets
+
+
+def login_post(body: dict, headers: dict, timeout: float = 15) -> httpx.Response:
+    """Every sign-in of the suite: the answer is counted toward this run's own ip: hits when login() gave it."""
+    r = httpx.post(API + "/api/v1/auth/login", json=body, headers=headers, timeout=timeout)
+    IP_HITS.note(r)
+    return r
+
+
 def reset_login_counters() -> None:
-    """The suite signs in many times from one IP (the VPS); clear the sign-in counters THIS run consumed: its host's
-    IP and its synthetic accounts only (smoke_policy.reset_login_counters). Real users' counters are never touched."""
+    """The suite signs in more often than the IP limit allows (20 per 15 minutes). Clear its synthetic accounts'
+    sign-in counters (exact keys), and give the host's shared ip: buckets back only this run's own counted hits since
+    the last reset (smoke_policy.OwnIpHits): the ip: rows are never deleted, other clients' hits stay."""
     with db() as c:
-        smoke_policy.reset_login_counters(c, rate_limit_keys(EMAILS, SUITE_IP))
+        smoke_policy.reset_login_counters(c, rate_limit_keys(EMAILS))
+        IP_HITS.give_back(c)
 
 
 class Session:
@@ -182,6 +194,7 @@ class Session:
         origin = {"origin": origin or ORIGINS["session"]}  # an admin's session lives on the admin origin only
         self.client = httpx.Client(base_url=API, timeout=20)
         r = self.client.post("/api/v1/auth/login", json={"email": email(who), "password": pw}, headers=origin)
+        IP_HITS.note(r)
         self.status = r.status_code
         self.csrf = r.json().get("csrf_token", "") if r.status_code == 200 else ""
         self.headers = {**origin, "x-csrf-token": self.csrf}
@@ -233,6 +246,7 @@ with db() as c:
         refuse("connected to an unexpected database")
 try:
     JOURNALS = smoke_policy.journal_dir(os.environ.get("HYPERCHAT_SMOKE_JOURNAL_DIR") or smoke_policy.JOURNAL_DIR)
+    smoke_policy.acquire_lock(JOURNALS)  # held until exit: both suites and --recover; before any journal is read
 except (SmokeError, OSError) as exc:
     refuse(f"run journal: {exc}")
 if RECOVER:
@@ -284,12 +298,17 @@ try:
 
     # ── synthetic fixtures ──────────────────────────────────────────────────
     # one failed sign-in for a synthetic address: its account-at-IP row tells which address the API sees for this host
-    probe = httpx.post(API + "/api/v1/auth/login", json={"email": email("probe"), "password": "not-the-password-1"},
+    probe = login_post({"email": email("probe"), "password": "not-the-password-1"},
                        headers=ORIGIN, timeout=15)
     with db() as c:
         SUITE_IP = suite_ip(c, email("probe"))
-    smoke_policy.journal_update(JOURNAL, suite_ip=SUITE_IP)  # recovery clears exactly this host's ip: counters
-    check(S, "this host's own rate-limit key identified (only its and synthetic counters are ever reset)",
+        why = SUITE_IP and smoke_policy.ip_headroom(c, SUITE_IP)
+        if not why and SUITE_IP:
+            IP_HITS.begin(c, SUITE_IP)  # the probe's own hit came before the address was known: it expires on its own
+    smoke_policy.journal_update(JOURNAL, suite_ip=SUITE_IP)  # for the record only: ip: rows are never deleted
+    if why:
+        refuse(why)  # before any further sign-in; the finally below still removes the probe's rows
+    check(S, "this host's address identified (its shared ip: counters only get this run's own hits back)",
           probe.status_code == 401 and bool(SUITE_IP), f"{probe.status_code} {SUITE_IP}")
     reset_login_counters()
     pw = {k: password() for k in ("owner_a", "owner_b", "linked", "plain", "admin", "throttle", "change",
@@ -316,29 +335,29 @@ try:
     r = owner_a.client.patch(f"/api/v1/dashboard/streamers/{slug_a}/settings", json={"tts_enabled": False},
                              headers=ORIGIN)
     check(S, "write without CSRF token -> 403", r.status_code == 403, r.text)
-    r = httpx.post(API + "/api/v1/auth/login", json={"email": email("deact"), "password": pw["deact"]},
+    r = login_post({"email": email("deact"), "password": pw["deact"]},
                    headers=ORIGIN, timeout=15)
     check(S, "deactivated account -> generic 401", r.status_code == 401 and r.json() == {"error": GENERIC}, r.text)
 
     # account-at-IP throttle (F2): 5 failures, then even the right password is refused, generically
     for _ in range(5):
-        httpx.post(API + "/api/v1/auth/login", json={"email": email("throttle"), "password": "wrong-pass-123"},
+        login_post({"email": email("throttle"), "password": "wrong-pass-123"},
                    headers=ORIGIN, timeout=15)
-    r = httpx.post(API + "/api/v1/auth/login", json={"email": email("throttle"), "password": pw["throttle"]},
+    r = login_post({"email": email("throttle"), "password": pw["throttle"]},
                    headers=ORIGIN, timeout=15)
     check(S, "account throttle: 6th attempt with the right password -> generic 401 (F2)",
           r.status_code == 401 and r.json() == {"error": GENERIC}, r.text)
     reset_login_counters()
     # IP throttle (F2/F9): 20 attempts from this IP, then a valid account is refused too
     for i in range(20):
-        httpx.post(API + "/api/v1/auth/login", json={"email": email(f"nobody{i}"), "password": "x"},
+        login_post({"email": email(f"nobody{i}"), "password": "x"},
                    headers=ORIGIN, timeout=15)
-    r = httpx.post(API + "/api/v1/auth/login", json={"email": email("throttle"), "password": pw["throttle"]},
+    r = login_post({"email": email("throttle"), "password": pw["throttle"]},
                    headers=ORIGIN, timeout=15)
     check(S, "IP throttle: 21st attempt -> generic 401 (F2/F9)",
           r.status_code == 401 and r.json() == {"error": GENERIC}, r.text)
     reset_login_counters()
-    r = httpx.post(API + "/api/v1/auth/login", json={"email": email("throttle"), "password": pw["throttle"]},
+    r = login_post({"email": email("throttle"), "password": pw["throttle"]},
                    headers=ORIGIN, timeout=15)
     check(S, "after the window is cleared the account signs in again", r.status_code == 200, r.text)
 
@@ -360,7 +379,7 @@ try:
     check(S, "the changing session stays signed in", ch1.get("/api/v1/auth/session").status_code == 200)
     check(S, "other sessions are revoked by a password change", ch2.get("/api/v1/auth/session").status_code == 401)
     reset_login_counters()
-    r = httpx.post(API + "/api/v1/auth/login", json={"email": email("change"), "password": pw["change"]},
+    r = login_post({"email": email("change"), "password": pw["change"]},
                    headers=ORIGIN, timeout=15)
     check(S, "old password no longer signs in", r.status_code == 401, r.text)
     r = httpx.post(API + "/api/v1/auth/password/reset", json={"token": burned, "new_password": "Attacker-Pass-42"},
@@ -400,7 +419,7 @@ try:
                    timeout=15)
     check(S, "a used reset link cannot be reused", r.status_code == 400, r.text)
     reset_login_counters()
-    r = httpx.post(API + "/api/v1/auth/login", json={"email": email("reset"), "password": reset_pw},
+    r = login_post({"email": email("reset"), "password": reset_pw},
                    headers=ORIGIN, timeout=15)
     check(S, "the new password signs in", r.status_code == 200, r.text)
 
@@ -410,7 +429,7 @@ try:
     sessions.append(admin)
     check(S, "admin signs in", admin.status == 200, str(admin.status))
     if ORIGINS["admin"] != ORIGINS["session"]:  # the admin tier is enforced: the wrong tier is refused, live
-        r = httpx.post(API + "/api/v1/auth/login", json={"email": email("admin"), "password": pw["admin"]},
+        r = login_post({"email": email("admin"), "password": pw["admin"]},
                        headers=ORIGIN, timeout=15)  # wrong tier on purpose
         check(S, "admin sign-in from the session origin -> 403 (admin_off_admin_origin; reason checked in 'logs')",
               r.status_code == 403 and r.json() == {"error": ADMIN_SITE_ONLY} and "set-cookie" not in r.headers,
@@ -1188,7 +1207,7 @@ try:
                        timeout=15)
         check(S, "D11 the old reset link is dead", r.status_code == 400, r.text[:200])
         reset_login_counters()
-        r = httpx.post(API + "/api/v1/auth/login", json={"email": email("d11old"), "password": d11_pw},
+        r = login_post({"email": email("d11old"), "password": d11_pw},
                        headers=ORIGIN, timeout=15)
         check(S, "D11 the old email no longer signs in", r.status_code == 401, r.text[:200])
         d11_new = Session("d11new", d11_pw)
@@ -1428,7 +1447,8 @@ finally:
     left, problems = None, []
     try:
         with db() as c, fixture_db() as owner:
-            left = cleanup(c, owner, DOMAIN, STARTED, SUITE_IP, tag=TAG)
+            IP_HITS.give_back(c)  # the last segment's own sign-ins
+            left = cleanup(c, owner, DOMAIN, STARTED, tag=TAG, journal=JOURNAL)
         print("cleanup left: " + ", ".join(f"{k}={v}" for k, v in left.items()), flush=True)
         check("cleanup", "no synthetic row left", all(v == 0 for v in left.values()), str(left))
     except Exception as exc:  # noqa: BLE001 - a failed cleanup is a FAIL with what is left, never silent

@@ -314,19 +314,20 @@ def goal_stamped_by_server(value: object, started: datetime, now: datetime, slac
 # app.obs, app.realtime, app.kyc, app.stepup, app.payments, app.uploads, app.routers): ip:<addr>,
 # acct:<sha256(email)>:ip:<addr>, acct:<sha256(email)>, email:<sha256(email)>, user:<id>, admin:<id>, streamer:<id>, obs:<sha256(token)[:32]>,
 # order:<order id>, partner:<slug>. The suite only ever deletes keys that belong to this run, each exact: its synthetic
-# emails, users, creators, OBS tokens, orders and partner (resolved by exact identity: owned_rate_limits), and
-# ip:<the suite host's address>, which it learns from its own probe row (acct:<sha256(probe email)>:ip:<addr>) and keeps
-# in its run journal. Real users' counters are never cleared.
+# emails, users, creators, OBS tokens, orders and partner (resolved by exact identity: owned_rate_limits). It NEVER
+# deletes an ip:<addr> row: that key is the host's own address (nginx's $remote_addr), shared with every other client
+# on the host, so nobody can prove whose hits it holds. The sign-in buckets on it only get this run's own counted hits
+# back (OwnIpHits); every other ip-keyed counter is left to expire. Real users' counters are never cleared.
 
 def _sha(value: str) -> str:
     return hashlib.sha256(value.strip().lower().encode("utf-8")).hexdigest()  # as app.auth.service hashes emails
 
 
-def rate_limit_keys(emails, suite_ip: str | None) -> dict:
-    """Parameters for reset_login_counters / owned_rate_limits: exact keys, and acct:<exact hash>:ip:% prefixes."""
+def rate_limit_keys(emails) -> dict:
+    """Parameters for reset_login_counters / owned_rate_limits: exact keys of the run's synthetic addresses, and
+    acct:<exact hash>:ip:% prefixes. Never an ip:<addr> key (shared, see above)."""
     hashes = sorted({_sha(e) for e in emails})
-    exact = ([f"email:{h}" for h in hashes] + [f"acct:{h}" for h in hashes]  # acct:<h> = the account-wide bucket
-             + ([f"ip:{suite_ip}"] if suite_ip else []))
+    exact = [f"email:{h}" for h in hashes] + [f"acct:{h}" for h in hashes]  # acct:<h> = the account-wide bucket
     return {"exact": exact, "prefixes": [f"acct:{h}:ip:%" for h in hashes]}
 
 
@@ -335,6 +336,84 @@ def suite_ip(conn, probe_email: str) -> str | None:
     row = conn.execute("SELECT ip_address FROM public.rate_limits WHERE ip_address LIKE %s ORDER BY created_at DESC "
                        "LIMIT 1", (f"acct:{_sha(probe_email)}:ip:%",)).fetchone()
     return row[0].split(":ip:", 1)[1] if row and ":ip:" in row[0] else None
+
+
+# app.auth.service.LOGIN_LIMITS, the "ip" kind: (bucket, limit, window seconds). login() counts both before anything else.
+IP_LOGIN_BUCKETS = (("auth:login", 20, 15 * 60), ("auth:login-day", 100, 24 * 3600))
+# The most own sign-ins smoke_dev_backend makes between two give-backs in a segment that must not be IP-throttled (the
+# deliberate 20+1 IP-throttle segment is excluded: its checks pass throttled or not); a test recounts the suite.
+SEGMENT_LOGINS = 8
+SEGMENT_NEED = {"auth:login": SEGMENT_LOGINS, "auth:login-day": 21}  # the day bucket also carries the 21-hit segment
+
+
+def login_counted(status: int, body) -> bool:
+    """True only for an answer login() itself gave (it counts every ip bucket before anything else): 200, its 401,
+    or its two 403s (admin off the admin origin, email verification sent). The router's origin refusal (403
+    bad_origin) and a 422 answer before login() and count nothing; anything else is unsure, so not counted."""
+    from app.auth.service import ADMIN_SITE_ONLY, CHECK_EMAIL, GENERIC_LOGIN_ERROR
+    error = body.get("error") if isinstance(body, dict) else None
+    return (status == 200 and isinstance(body, dict) and "csrf_token" in body
+            or status == 401 and error == GENERIC_LOGIN_ERROR
+            or status == 403 and error in (ADMIN_SITE_ONLY, CHECK_EMAIL))
+
+
+def _ip_row(conn, key: str, bucket: str):
+    return conn.execute("SELECT request_count, window_start FROM public.rate_limits WHERE ip_address = %s "
+                        "AND endpoint = %s", (key, bucket)).fetchone()
+
+
+class OwnIpHits:
+    """This run's own counted hits on the host's shared ip:<addr> sign-in buckets, per segment. begin() snapshots each
+    bucket (count, window) or notes it absent; give_back() subtracts at most this segment's own hits and at most what
+    the bucket grew since the snapshot, in the same window only, and never below the snapshot; then begins again."""
+
+    def __init__(self):
+        self.addr, self.own, self.start = None, 0, {}
+
+    def note(self, response) -> None:
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        self.own += login_counted(response.status_code, body)
+
+    def begin(self, conn, addr: str) -> None:
+        self.addr, self.own = addr, 0
+        self.start = {b: _ip_row(conn, f"ip:{addr}", b) for b, _, _ in IP_LOGIN_BUCKETS}
+
+    def give_back(self, conn) -> dict[str, int]:
+        if not self.addr:
+            return {}
+        key, given = f"ip:{self.addr}", {}
+        for bucket, _, _ in IP_LOGIN_BUCKETS:
+            now, start = _ip_row(conn, key, bucket), self.start.get(bucket)
+            k, base = 0, 0 if start is None else start[0]
+            if now is not None and (start is None or start[1] == now[1]):  # a rolled-over window: nothing is ours
+                k = min(self.own, max(now[0] - base, 0))
+            if k:
+                # one statement: the window must still be the one just read, and the count never drops below base
+                k = k if conn.execute(
+                    "UPDATE public.rate_limits SET request_count = request_count - LEAST(%s, GREATEST(request_count - "
+                    "%s, 0)) WHERE ip_address = %s AND endpoint = %s AND window_start = %s",
+                    (k, base, key, bucket, now[1])).rowcount else 0
+            given[bucket] = k
+        self.begin(conn, self.addr)
+        return given
+
+
+def ip_headroom(conn, addr: str, need: dict = SEGMENT_NEED) -> str | None:
+    """Why the run must not start (None: it may): the host's shared ip:<addr> sign-in buckets already hold so many
+    hits (in their current window) that the suite's largest segment would trip the limit."""
+    over = []
+    for bucket, limit, window in IP_LOGIN_BUCKETS:
+        row = conn.execute("SELECT request_count FROM public.rate_limits WHERE ip_address = %s AND endpoint = %s "
+                           "AND window_start >= now() - make_interval(secs => %s)", (f"ip:{addr}", bucket, window)
+                           ).fetchone()
+        count = row[0] if row else 0
+        if count + need[bucket] > limit:
+            over.append(f"{bucket} holds {count} hit(s), the suite needs {need[bucket]} more, the limit is {limit}")
+    return None if not over else (f"not enough sign-in headroom on this host's shared address ({'; '.join(over)}); "
+                                  "the counters are never cleared by the smoke: wait for the window to pass")
 
 
 ACCOUNT_AT_IP = re.compile(r"acct:([0-9a-f]{64}):ip:[0-9A-Fa-f.:]+")  # acct:<sha256(email)>:ip:<IPv4 or IPv6>
@@ -347,11 +426,12 @@ def exact_rate_keys(conn, keys: dict) -> list[str]:
     found = conn.execute("SELECT DISTINCT ip_address FROM public.rate_limits WHERE ip_address LIKE ANY(%s::text[])",
                          (keys["prefixes"],)).fetchall()
     matched = [k for (k,) in found if (m := ACCOUNT_AT_IP.fullmatch(k)) and m[1] in hashes]
-    return sorted(set(keys["exact"]) | set(matched))
+    return sorted(k for k in set(keys["exact"]) | set(matched) if not k.startswith("ip:"))  # shared: never deleted
 
 
 def reset_login_counters(conn, keys: dict) -> int:
-    """Clear the sign-in counters this run consumed (its host's IP and its synthetic accounts), nothing else."""
+    """Clear the sign-in counters of this run's synthetic accounts (exact keys), nothing else; the host's shared ip:
+    buckets only get this run's own hits back (OwnIpHits.give_back)."""
     return conn.execute("DELETE FROM public.rate_limits WHERE endpoint LIKE 'auth:login%%' "
                         "AND ip_address = ANY(%(exact)s)", {"exact": exact_rate_keys(conn, keys)}).rowcount
 
@@ -449,6 +529,39 @@ def journal_dir(path: str, uid: int | None = None) -> "Path":
     return d
 
 
+LOCK_NAME = "smoke.lock"
+_LOCK = None  # the held lock's file; closing it (or the process ending) releases the lock
+
+
+def acquire_lock(d):
+    """One host-wide, non-blocking lock in the journal directory, shared by both suites and --recover, held for the
+    process lifetime. Taken before any journal is read, so a "running" journal is always an interrupted run."""
+    global _LOCK
+    import fcntl  # POSIX only: the suites run on the Linux hosts
+    import os
+    fd = os.open(d / LOCK_NAME, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise SmokeError(f"another smoke run or --recover holds {d / LOCK_NAME}; wait for it to finish") from None
+    _LOCK = fd
+    return fd
+
+
+def run_identity(pid: int | None = None) -> dict:
+    """This boot (/proc/sys/kernel/random/boot_id) and the process start time (/proc/<pid>/stat field 22): with the
+    pid, they identify the run; None where /proc does not exist."""
+    import os
+    pid = os.getpid() if pid is None else pid
+    try:
+        boot = open("/proc/sys/kernel/random/boot_id", encoding="ascii").read().strip()
+        start = int(open(f"/proc/{pid}/stat", encoding="ascii").read().rsplit(")", 1)[1].split()[19])
+    except OSError:
+        boot = start = None
+    return {"pid": pid, "boot_id": boot, "proc_start": start}
+
+
 def _write_journal(path, record: dict) -> None:
     import os
     tmp = path.with_name(path.name + ".tmp")
@@ -458,55 +571,84 @@ def _write_journal(path, record: dict) -> None:
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
+    if hasattr(os, "O_DIRECTORY"):  # the rename itself must survive a crash
+        dfd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
 
 
-def journals(d, suite: str) -> list[tuple]:
-    """(path, record) of every journal of `suite`; an unreadable one is reported as state "corrupt"."""
+JOURNAL_FIELDS = ("suite", "tag", "started", "pid", "boot_id", "proc_start", "api", "db", "state")
+JOURNAL_STATES = ("running", "clean", "dirty")
+
+
+def _journal_problem(path, record, uid: int) -> str | None:
+    """Why a journal cannot be trusted (None: it can): not a regular 0600 file of `uid`, not a JSON object, a missing
+    field, an unknown state, or a suite, tag, name or start that do not fit together."""
+    import os
+    import stat
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != uid or stat.S_IMODE(st.st_mode) != 0o600:
+        return f"not a regular 0600 file of uid {uid}"
+    if not isinstance(record, dict):
+        return "not a JSON object"
+    if missing := [f for f in JOURNAL_FIELDS if f not in record]:
+        return "missing " + ", ".join(missing)
+    if record["state"] not in JOURNAL_STATES:
+        return f"unknown state {record['state']!r}"
+    tag = record["tag"]
+    if not (isinstance(tag, str) and (SUITE_TAG.fullmatch(tag) or AUTH_TAG.fullmatch(tag))
+            and path.name == f"{record['suite']}-{tag}.json"):
+        return "suite, tag and file name do not match"
+    try:
+        if datetime.fromisoformat(record["started"]).tzinfo is None:
+            return "start has no time zone"
+    except (TypeError, ValueError):
+        return "start is not a timestamp"
+    return None
+
+
+def journals(d, suite: str | None = None, uid: int | None = None) -> list[tuple]:
+    """(path, record) of every journal in the directory (of `suite` when given; an untrusted one of any suite is always
+    listed). An untrusted journal (_journal_problem) is reported as state "invalid" with the reason: fail closed."""
+    import os
+    uid = os.getuid() if uid is None else uid
     found = []
-    for path in sorted(d.glob(f"{suite}-*.json")):
+    for path in sorted(d.glob("*.json")):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(record, dict):
-                raise ValueError("not an object")
+            why = _journal_problem(path, record, uid)
         except (OSError, ValueError) as exc:
-            record = {"state": "corrupt", "error": type(exc).__name__}
-        found.append((path, record))
+            record, why = {}, f"unreadable ({type(exc).__name__})"
+        if why:
+            found.append((path, {**(record if isinstance(record, dict) else {}), "state": "invalid", "invalid": why}))
+        elif suite is None or record["suite"] == suite:
+            found.append((path, record))
     return found
 
 
-def pid_alive(pid) -> bool:
-    import os
-    try:
-        os.kill(int(pid), 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except (TypeError, ValueError, OSError):
-        return False
-    return True
+def blocking_journals(d, suite: str, uid: int | None = None) -> list[tuple]:
+    """Earlier runs that block a normal run: "running" (with the lock held, an interrupted run), "dirty", or any
+    journal that cannot be trusted ("invalid")."""
+    return [(p, r) for p, r in journals(d, suite, uid) if r["state"] in ("running", "dirty", "invalid")]
 
 
-def blocking_journals(d, suite: str, alive=pid_alive) -> list[tuple]:
-    """Earlier runs that were not cleaned: "dirty", "corrupt", or "running" with a dead process."""
-    return [(p, r) for p, r in journals(d, suite)
-            if r.get("state") in ("dirty", "corrupt") or (r.get("state") == "running" and not alive(r.get("pid")))]
-
-
-def start_refusal(d, suite: str, alive=pid_alive) -> str | None:
+def start_refusal(d, suite: str, uid: int | None = None) -> str | None:
     """Why a normal run must not start (None: it may), with how to recover."""
-    bad = blocking_journals(d, suite, alive)
+    bad = blocking_journals(d, suite, uid)
     if not bad:
         return None
-    runs = ", ".join(f"{r.get('tag', p.name)} ({r.get('state')})" for p, r in bad)
-    return (f"earlier {suite} run(s) were not cleaned up: {runs}. Run it again with --recover to remove their exact "
-            f"synthetic rows (journals in {d}); a run it cannot clean safely stays dirty with the reason")
+    runs = ", ".join(f"{p.name} ({r['state']}{': ' + r['invalid'] if r['state'] == 'invalid' else ''}; pid "
+                     f"{r.get('pid')}, boot {r.get('boot_id')}, start {r.get('proc_start')})" for p, r in bad)
+    return (f"earlier smoke run(s) were not cleaned up: {runs}. Run {suite} again with --recover to remove their exact "
+            f"synthetic rows (journals in {d}); a run it cannot clean safely stays dirty with the reason, and an "
+            f"invalid journal is never guessed at: inspect it by hand")
 
 
 def journal_start(d, suite: str, tag: str, started: datetime, api: str, db: str) -> "Path":
-    import os
     path = d / f"{suite}-{tag}.json"
-    _write_journal(path, {"suite": suite, "tag": tag, "started": started.isoformat(), "pid": os.getpid(),
+    _write_journal(path, {"suite": suite, "tag": tag, "started": started.isoformat(), **run_identity(),
                           "api": api, "db": db, "state": "running"})
     return path
 
@@ -675,11 +817,11 @@ def ambiguities(owner, r: dict) -> list[str]:
     return problems
 
 
-def owned_rate_limits(r: dict, suite_ip: str | None) -> dict:
+def owned_rate_limits(r: dict) -> dict:
     """The rate-limit keys of the resolved identities (app.* limiter keys): user:/admin:<user id>,
-    streamer:<creator id>, obs:<token hash>, order:<order id>, partner:<slug>, the run's addresses' email:/acct: keys
-    and ip:<this host>; plus acct:<hash>:ip:% prefixes that exact_rate_keys turns into exact keys."""
-    keys = rate_limit_keys(r["emails"], suite_ip)
+    streamer:<creator id>, obs:<token hash>, order:<order id>, partner:<slug>, the run's addresses' email:/acct: keys;
+    plus acct:<hash>:ip:% prefixes that exact_rate_keys turns into exact keys. Never ip:<addr> (shared)."""
+    keys = rate_limit_keys(r["emails"])
     keys["exact"] += ([f"user:{u}" for u in r["users"]] + [f"admin:{u}" for u in r["users"]]
                       + [f"streamer:{c}" for c in r["creators"]] + [f"obs:{h}" for h in r["obs"]]
                       + [f"order:{o}" for o in r["orders"] + r["form"]["orders"]]
@@ -711,16 +853,65 @@ LEFTOVER_LABELS = ("users", "sessions", "reset tokens", "invites", "signups", "c
                    "partner signups", "rate limits (this run)", "creator_created alerts")
 
 
-def cleanup(app, owner, domain: str, started: datetime, suite_ip: str | None = None, *, tag: str) -> dict[str, int]:
+# The resolved identity set a cleanup journals before its first delete (recovery unions it with a fresh resolution).
+IDENTITY_FIELDS = ("users", "user_emails", "creators", "slugs", "orders", "donations", "partners", "invites", "signups",
+                   "partner_signups", "partner_keys", "obs", "rate_keys")
+
+
+def delete_donations(conn, r: dict, started: datetime) -> int:
+    """Delete this run's donations, with their jobs and moderation audit, in ONE transaction on the owner connection
+    (autocommit, so a real BEGIN): credited donations are guarded against DELETE (0031), and the guard is lifted only
+    inside it. ALTER TABLE is transactional, so a failure, a kill or a dropped connection rolls it back and the guard is
+    enabled again. Inside, under the table lock, each donation still there is re-checked: an id resolved for this run,
+    the exact synthetic order form, created at or after `started`, and a creator of this run; any other row of those
+    creators, or a delete count that differs, aborts the transaction (nothing deleted)."""
+    if not r["donations"] and not r["creators"]:
+        return 0
+    with conn.transaction():
+        conn.execute("SET LOCAL lock_timeout = '5s'")
+        guarded = conn.execute("SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "
+                               "'donations_credit_delete_guard' AND tgrelid = 'public.donations'::regclass)"
+                               ).fetchone()[0]
+        if guarded:  # also takes the table's ACCESS EXCLUSIVE lock until the end of the transaction
+            conn.execute("ALTER TABLE public.donations DISABLE TRIGGER donations_credit_delete_guard")
+        rows = conn.execute("SELECT id::text, order_id, created_at, streamer_id::text FROM public.donations "
+                            "WHERE id = ANY(%s::uuid[]) OR streamer_id = ANY(%s::uuid[])",
+                            (r["donations"], r["creators"])).fetchall()
+        ids, creators, order = set(r["donations"]), set(r["creators"]), r["form"]["order"]
+        for did, order_id, created, streamer in rows:
+            if not (did in ids and order and order.fullmatch(order_id or "") and created >= started
+                    and streamer in creators):
+                raise CleanupError(f"donation {order_id} changed since it was resolved; nothing deleted", {})
+        found = [row[0] for row in rows]
+        conn.execute("DELETE FROM public.tts_moderation_audit WHERE donation_id = ANY(%s::uuid[])", (found,))
+        # 0054: no runtime role deletes jobs; the owner removes the synthetic donations' jobs
+        conn.execute("DELETE FROM public.jobs WHERE dedupe_key = ANY(%s::text[])", (r["donations"],))
+        n = conn.execute("DELETE FROM public.donations WHERE id = ANY(%s::uuid[])", (found,)).rowcount
+        if n != len(found):
+            raise CleanupError(f"deleted {n} donation(s), expected {len(found)}; rolled back", {})
+        if guarded:
+            conn.execute("ALTER TABLE public.donations ENABLE TRIGGER donations_credit_delete_guard")
+    return n
+
+
+def cleanup(app, owner, domain: str, started: datetime, *, tag: str, journal=None) -> dict[str, int]:
     """Remove this run's synthetic rows and its own rate-limit rows, and return what is left (verified, by the same
     exact lists). Resolve first (resolve), refuse on any ambiguity (ambiguities: CleanupRefused, nothing deleted), then
     every DELETE is `= ANY(%s)` on the resolved ids, slugs or keys: never a pattern. The run's authority_changed
     alerts are kept (the off-host record of the admin actions under test); its creator_created alerts are removed.
     Each statement runs on its own (autocommit) so one failure cannot skip the rest; a failure raises CleanupError
-    after the leftover count. The interrupted-run recovery (recover) uses this same path."""
+    after the leftover count. The interrupted-run recovery (recover) uses this same path.
+    With `journal`, the identities a previous attempt journaled are unioned in (so user:<id> or obs:<hash> keys and
+    creator_created alerts stay findable after their parent rows are gone), and the set is journaled (fsynced) before
+    the first delete."""
     run_form(tag, domain)  # ValueError before any statement for a broad or malformed tag
     r = resolve(owner, tag, started, domain)
-    keys = {"exact": exact_rate_keys(owner, owned_rate_limits(r, suite_ip))}
+    prior = json.loads(journal.read_text(encoding="utf-8")).get("identities") or {} if journal else {}
+    for k in IDENTITY_FIELDS:
+        if k in r:
+            r[k] = sorted(set(r[k]) | set(prior.get(k, [])))
+    keys = {"exact": sorted(set(exact_rate_keys(owner, owned_rate_limits(r)))
+                            | {k for k in prior.get("rate_keys", []) if not k.startswith("ip:")})}
     params = {k: r[k] for k in ("users", "invites", "signups", "creators", "donations", "partner_keys",
                                 "partner_signups", "slugs")} | keys
 
@@ -730,34 +921,21 @@ def cleanup(app, owner, domain: str, started: datetime, suite_ip: str | None = N
     problems = ambiguities(owner, r)
     if problems:
         raise CleanupRefused("cleanup refused, nothing deleted: " + "; ".join(problems), left(), problems)
-
-    def guarded_donations(conn, ids):
-        # credited donations are guarded against DELETE (0031): the owner lifts the guard for this one statement, in
-        # one transaction, so the guard is back even when the delete fails (their creator is deleted next)
-        with conn.transaction():
-            guarded = conn.execute("SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = "
-                                   "'donations_credit_delete_guard' AND tgrelid = 'public.donations'::regclass)"
-                                   ).fetchone()[0]
-            if guarded:
-                conn.execute("ALTER TABLE public.donations DISABLE TRIGGER donations_credit_delete_guard")
-            conn.execute("DELETE FROM public.donations WHERE id = ANY(%s::uuid[])", (ids,))
-            if guarded:
-                conn.execute("ALTER TABLE public.donations ENABLE TRIGGER donations_credit_delete_guard")
+    if journal:
+        journal_update(journal, identities={**{k: r[k] for k in IDENTITY_FIELDS if k in r}, "rate_keys": keys["exact"]})
 
     def intents(conn, ids):  # 0076: a checkout's intent (no runtime DELETE; RESTRICT on its creator); gated by head
         if conn.execute("SELECT to_regclass('public.donation_intents') IS NOT NULL").fetchone()[0]:
             conn.execute("DELETE FROM public.donation_intents WHERE streamer_id = ANY(%s::uuid[])", (ids,))
 
     steps = [
-        (app, "DELETE FROM public.rate_limits WHERE ip_address = ANY(%(exact)s)", keys),
+        (app, "DELETE FROM public.rate_limits WHERE ip_address = ANY(%(exact)s)", keys),  # never ip: (exact_rate_keys)
         (app, "DELETE FROM public.user_invites WHERE id = ANY(%s::uuid[])", (r["invites"],)),
         # review history is append-only for the runtime roles (migration 0021)
         (owner, "DELETE FROM public.application_events WHERE signup_id = ANY(%s::uuid[])", (r["signups"],)),
         (app, "DELETE FROM public.user_signups WHERE id = ANY(%s::uuid[])", (r["signups"],)),
-        (app, "DELETE FROM public.tts_moderation_audit WHERE donation_id = ANY(%s::uuid[])", (r["donations"],)),
-        # 0054: no runtime role deletes jobs; the owner removes the synthetic donations' jobs
-        (owner, "DELETE FROM public.jobs WHERE dedupe_key = ANY(%s::text[])", (r["donations"],)),
-        (owner, guarded_donations, "DELETE FROM public.donations", r["donations"]),
+        # with their jobs and moderation audit, in one verified transaction (delete_donations)
+        (owner, lambda conn, _: delete_donations(conn, r, started), "DELETE FROM public.donations", None),
         (owner, intents, "DELETE FROM public.donation_intents", r["creators"]),
         # the status audit is append-only for the runtime roles (0020) and blocks deleting its creator (RESTRICT, 0023)
         (owner, "DELETE FROM public.creator_status_events WHERE streamer_id = ANY(%s::uuid[])", (r["creators"],)),
@@ -788,20 +966,23 @@ def cleanup(app, owner, domain: str, started: datetime, suite_ip: str | None = N
     return remaining
 
 
-def recover(app, owner, d, suite: str, db_name: str, domain: str = DOMAIN, out=print, alive=pid_alive) -> int:
-    """--recover: clean every blocking journal of `suite` through cleanup() (the same exact path as a run), and record
-    the result; 0 when every one is now clean, 1 otherwise. A journal of another database is never touched."""
-    bad = blocking_journals(d, suite, alive)
+def recover(app, owner, d, suite: str, db_name: str, domain: str = DOMAIN, out=print, uid: int | None = None) -> int:
+    """--recover (with the lock held): clean every blocking journal of `suite` through cleanup() (the same exact path
+    as a run, with the journaled identities), and record the result; 0 when every one is now clean, 1 otherwise. An
+    invalid journal or one of another database is refused untouched; ip: counters are never touched (the run's own
+    hit counts are gone with its process)."""
+    bad = blocking_journals(d, suite, uid)
     failed = 0
     for path, record in bad:
         tag = record.get("tag", path.name)
-        if record.get("state") == "corrupt" or record.get("db") != db_name:
-            out(f"RECOVER {tag}: not recoverable here ({record.get('state')}, database {record.get('db')!r})")
+        if record["state"] == "invalid" or record.get("db") != db_name:
+            out(f"RECOVER {path.name}: not recoverable here ({record['state']}: {record.get('invalid', '')}; "
+                f"database {record.get('db')!r}); nothing touched")
             failed += 1
             continue
+        out(f"RECOVER {tag}: run pid {record['pid']}, boot {record['boot_id']}, process start {record['proc_start']}")
         try:
-            left = cleanup(app, owner, domain, datetime.fromisoformat(record["started"]), record.get("suite_ip"),
-                           tag=tag)
+            left = cleanup(app, owner, domain, datetime.fromisoformat(record["started"]), tag=tag, journal=path)
         except CleanupError as exc:
             journal_finish(path, exc.left, exc.problems or [str(exc)])
             out(f"RECOVER {tag}: dirty: {exc}")

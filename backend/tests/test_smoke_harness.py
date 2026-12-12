@@ -547,12 +547,12 @@ def test_cleanup_refuses_a_broad_or_malformed_run_tag_before_any_statement(tag):
 def test_the_suite_passes_its_own_run_tag_to_the_cleanup():
     src = SUITE.read_text(encoding="utf-8")
     assert 'TAG = "authtest-sm" + secrets.token_hex(3)' in src and sp.SUITE_TAG.fullmatch("authtest-sm0a1b2c")
-    assert "cleanup(c, owner, DOMAIN, STARTED, SUITE_IP, tag=TAG)" in src
+    assert "cleanup(c, owner, DOMAIN, STARTED, tag=TAG, journal=JOURNAL)" in src
     assert 'f"{TAG}-{secrets.token_hex(6)}"' in src  # its orders: run_form's exact order form
     assert sp.run_form(TAG)["order"].fullmatch(TAG + "-" + "0a" * 6)
     auth = (SUITE.parent / "smoke_auth.py").read_text(encoding="utf-8")
     assert 'TAG = "devsmoke-" + secrets.token_hex(6)' in auth and sp.AUTH_TAG.fullmatch("devsmoke-" + "0a" * 6)
-    assert 'cleanup(db, owner, "@authtest.invalid", STARTED, ip, tag=TAG)' in auth
+    assert 'cleanup(db, owner, "@authtest.invalid", STARTED, tag=TAG, journal=JOURNAL)' in auth
     assert '"devsmoke@authtest.invalid"' not in auth and '"nobody@authtest.invalid"' not in auth  # no fixed address
 
 
@@ -733,13 +733,15 @@ def _seed_rate_limits(owner, app):
     owner.execute("INSERT INTO public.obs_tokens (streamer_id, token_hash) VALUES (%s, %s), (%s, %s)",
                   (syn_c, _sha("syn-token"), real_c, _sha("real-token")))
     emails = [TAG + "-throttle" + DOMAIN, TAG + "-probe" + DOMAIN]
-    synthetic = [(f"ip:{SUITE_IP}", "auth:login"), (f"ip:{SUITE_IP}", "auth:login-day"),
-                 (f"acct:{_sha(emails[1])}:ip:{SUITE_IP}", "auth:login-account"),
+    synthetic = [(f"acct:{_sha(emails[1])}:ip:{SUITE_IP}", "auth:login-account"),
                  (f"acct:{_sha(emails[0])}:ip:{SUITE_IP}", "auth:login-account-day"),
                  (f"email:{_sha(emails[0])}", "auth:reset-email"), (f"user:{syn_user}", "auth:password-change"),
                  (f"streamer:{syn_c}", "obs:token-create"), (f"obs:{_sha('syn-token')[:32]}", "obs:session"),
                  (f"order:{TAG}-nonexistent", "payment:poll"), (f"partner:{TAG}-partner", "partner:check")]
     unrelated = [(f"ip:{OTHER_IP}", "auth:login"), (f"ip:{OTHER_IP}", "signup:create"),
+                 # the host's own address is shared with every other client on it: never deleted
+                 (f"ip:{SUITE_IP}", "auth:login"), (f"ip:{SUITE_IP}", "auth:login-day"),
+                 (f"ip:{SUITE_IP}", "signup:create"), (f"ip:{SUITE_IP}", "auth:verify-email"),
                  (f"acct:{_sha(REAL)}:ip:{SUITE_IP}", "auth:login-account"),  # a real account, even from this host
                  (f"acct:{_sha(REAL)}:ip:{OTHER_IP}", "auth:login-account"),
                  (f"email:{_sha(REAL)}", "auth:reset-email"), (f"user:{real_user}", "auth:password-change"),
@@ -775,7 +777,7 @@ def test_setup_finds_this_hosts_key_and_resets_only_this_runs_sign_in_counters(s
         try:
             assert sp.suite_ip(app, emails[1]) == SUITE_IP  # from the run's own probe row
             assert sp.suite_ip(app, "never-used" + DOMAIN) is None
-            sp.reset_login_counters(app, sp.rate_limit_keys(emails, SUITE_IP))
+            sp.reset_login_counters(app, sp.rate_limit_keys(emails))
             assert _present(app, unrelated) == set(unrelated)
             login = [p for p in synthetic if p[1].startswith("auth:login")]
             assert not _present(app, login) and _present(app, synthetic) == set(synthetic) - set(login)
@@ -789,16 +791,10 @@ def test_repeated_sign_in_resets_never_touch_other_counters(strict_scratch_db):
         emails, synthetic, unrelated = _seed_rate_limits(owner, app)
         try:
             for _ in range(5):  # the suite resets after every block of sign-ins
-                app.execute("INSERT INTO public.rate_limits (ip_address, endpoint) VALUES (%s, 'auth:login') "
-                            "ON CONFLICT DO NOTHING", (f"ip:{SUITE_IP}",))
-                sp.reset_login_counters(app, sp.rate_limit_keys(emails, SUITE_IP))
+                sp.reset_login_counters(app, sp.rate_limit_keys(emails))
                 assert _present(app, unrelated) == set(unrelated)
-            # without an identified host address no ip:* counter is ever cleared, only the synthetic accounts'
-            app.execute("INSERT INTO public.rate_limits (ip_address, endpoint) VALUES (%s, 'auth:login')",
-                        (f"ip:{SUITE_IP}",))
-            sp.reset_login_counters(app, sp.rate_limit_keys(emails, None))
-            assert (f"ip:{SUITE_IP}", "auth:login") in _present(app, synthetic)
-            assert _present(app, unrelated) == set(unrelated)
+            assert app.execute("SELECT request_count FROM public.rate_limits WHERE ip_address = %s AND endpoint = "
+                               "'auth:login'", (f"ip:{SUITE_IP}",)).fetchone()[0] == 3  # never reset, never deleted
         finally:
             _drop_rate_limit_fixtures(owner, app, synthetic, unrelated)
 
@@ -809,7 +805,7 @@ def test_cleanup_removes_this_runs_rate_limits_and_keeps_every_other_counter(str
         started = _now(owner)
         emails, synthetic, unrelated = _seed_rate_limits(owner, app)
         try:
-            left = sp.cleanup(app, owner, DOMAIN, started, SUITE_IP, tag=TAG)
+            left = sp.cleanup(app, owner, DOMAIN, started, tag=TAG)
             assert left["rate limits (this run)"] == 0 and not _present(app, synthetic)
             assert _present(app, unrelated) == set(unrelated)
         finally:
@@ -824,7 +820,7 @@ def test_a_partial_cleanup_failure_keeps_every_other_counter(strict_scratch_db, 
         emails, synthetic, unrelated = _seed_rate_limits(owner, app)
         try:
             with pytest.raises(RuntimeError) as exc:
-                sp.cleanup(FailingConn(app, fail_on), owner, DOMAIN, started, SUITE_IP, tag=TAG)
+                sp.cleanup(FailingConn(app, fail_on), owner, DOMAIN, started, tag=TAG)
             assert fail_on in str(exc.value)
             assert _present(app, unrelated) == set(unrelated)
             if fail_on.endswith("rate_limits"):  # reported as left over, never deleted more broadly elsewhere
@@ -1100,6 +1096,8 @@ def _origin_calls(path):
             continue
         names = {n.id for n in ast.walk(headers) if isinstance(n, ast.Name)} & {"ORIGIN", "ADMIN_ORIGIN", "DONOR_ORIGIN"}
         args = " ".join(ast.unparse(a) for a in node.args)
+        if ast.unparse(node.func) == "login_post":  # the suite's one sign-in helper
+            args = "'/api/v1/auth/login' " + args
         paths = re.findall(r"/api/v1/[A-Za-z0-9_/{}\-\[\]'.]*", args) or (["/api/v1/auth/mfa"] if "MFA" in args else [])
         if not names or not paths:
             continue
@@ -1165,7 +1163,11 @@ def test_the_journal_directory_is_created_root_only_and_records_the_run(tmp_path
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600 and path.name == f"smoke_dev_backend-{TAG}.json"
     record = json.loads(path.read_text())
     assert record == {"suite": "smoke_dev_backend", "tag": TAG, "started": _STARTED.isoformat(), "pid": os.getpid(),
+                      "boot_id": record["boot_id"], "proc_start": record["proc_start"],
                       "api": "https://api.quicktestspace.site", "db": "hyperchat_dev", "state": "running"}
+    if os.path.exists("/proc/self/stat"):  # Linux: the run's identity beyond its pid
+        assert re.fullmatch(r"[0-9a-f-]{36}", record["boot_id"]) and record["proc_start"] > 0
+        assert record["proc_start"] == sp.run_identity()["proc_start"]
     assert sp.journal_finish(path, {"users": 0, "creators": 0}) == "clean"
     assert json.loads(path.read_text())["state"] == "clean"
     assert sp.journal_finish(path, {"users": 1, "creators": 0}) == "dirty"
@@ -1173,6 +1175,7 @@ def test_the_journal_directory_is_created_root_only_and_records_the_run(tmp_path
     assert sp.journal_finish(path, None, ["cleanup refused"]) == "dirty"
     assert sp.journal_finish(path, {"users": 0}, ["a problem"]) == "dirty"  # never clean with a problem
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600 and [p.name for p in d.iterdir()] == [path.name]
+    assert sp.journals(d, "smoke_dev_backend") == [(path, json.loads(path.read_text()))]  # trusted as written
 
 
 @posix
@@ -1200,31 +1203,99 @@ def test_a_run_refuses_to_start_after_an_interrupted_or_dirty_run(tmp_path):
     d = sp.journal_dir(str(tmp_path / "journal"))
     assert sp.start_refusal(d, "smoke_dev_backend") is None
     path = sp.journal_start(d, "smoke_dev_backend", TAG, _STARTED, "api", "hyperchat_dev")
-    assert sp.start_refusal(d, "smoke_dev_backend", alive=lambda pid: True) is None  # still running: not interrupted
-    why = sp.start_refusal(d, "smoke_dev_backend", alive=lambda pid: False)  # its process is gone: interrupted
-    assert why and TAG in why and "(running)" in why and "--recover" in why
-    assert sp.start_refusal(d, "smoke_auth", alive=lambda pid: False) is None  # another suite's journals are its own
+    # with the lock held, "running" is an interrupted run, whatever its pid now is (no liveness guess)
+    why = sp.start_refusal(d, "smoke_dev_backend")
+    assert why and path.name in why and "(running;" in why and "--recover" in why and f"pid {os.getpid()}" in why
+    assert sp.start_refusal(d, "smoke_auth") is None  # another suite's trusted journals are its own
     sp.journal_finish(path, {"users": 2})
-    why = sp.start_refusal(d, "smoke_dev_backend", alive=lambda pid: True)
-    assert why and "(dirty)" in why and "--recover" in why
+    why = sp.start_refusal(d, "smoke_dev_backend")
+    assert why and "(dirty;" in why and "--recover" in why
     sp.journal_finish(path, {"users": 0})
-    assert sp.start_refusal(d, "smoke_dev_backend", alive=lambda pid: False) is None  # clean
-    (d / "smoke_dev_backend-broken.json").write_text("{not json")
-    assert "(corrupt)" in sp.start_refusal(d, "smoke_dev_backend")
+    assert sp.start_refusal(d, "smoke_dev_backend") is None  # clean
 
 
-def test_pid_alive_sees_this_process_and_not_a_dead_one():
-    import subprocess
-    assert sp.pid_alive(os.getpid())
-    done = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
-    assert not sp.pid_alive(int(done.stdout)) and not sp.pid_alive(None) and not sp.pid_alive("x")
+def _journal_variants(d, path):
+    """(label, writer) pairs: each makes the journal at `path` untrusted in one way."""
+    import json
+    good = json.loads(path.read_text())
+
+    def write(record, mode=0o600, raw=None):
+        path.unlink()
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT, mode)
+        with os.fdopen(fd, "w") as f:
+            f.write(raw if raw is not None else json.dumps(record))
+        os.chmod(path, mode)
+    yield "unreadable", lambda: write(None, raw="{not json")
+    yield "not an object", lambda: write([good])
+    for field in sp.JOURNAL_FIELDS:
+        yield f"missing {field}", lambda f=field: write({k: v for k, v in good.items() if k != f})
+    yield "unknown state", lambda: write({**good, "state": "corrupt"})
+    yield "foreign tag", lambda: write({**good, "tag": "authtest-sm%"})
+    yield "name mismatch", lambda: write({**good, "suite": "smoke_auth"})
+    yield "bad start", lambda: write({**good, "started": "yesterday"})
+    yield "naive start", lambda: write({**good, "started": "2026-12-12T10:00:00"})
+    yield "group-readable", lambda: write(good, 0o640)
+    yield "a link", lambda: (path.unlink(), (d / "target.txt").write_text(json.dumps(good)),
+                             path.symlink_to(d / "target.txt"))
+
+
+@posix
+def test_any_untrusted_journal_blocks_every_run_and_is_never_recovered(tmp_path):
+    d = sp.journal_dir(str(tmp_path / "journal"))
+    path = sp.journal_start(d, "smoke_dev_backend", TAG, _STARTED, "api", "hyperchat_dev")
+    sp.journal_finish(path, {"users": 0})
+    import json
+    clean = path.read_text()
+    for label, make in _journal_variants(d, path):
+        make()
+        for suite in ("smoke_dev_backend", "smoke_auth"):  # fail closed for both suites
+            why = sp.start_refusal(d, suite)
+            assert why and "(invalid:" in why, (label, why)
+        lines = []
+        assert sp.recover(None, None, d, "smoke_dev_backend", "hyperchat_dev", out=lines.append) == 1, label
+        assert any("not recoverable here (invalid" in line and "nothing touched" in line for line in lines), lines
+        for extra in d.glob("target.txt"):
+            extra.unlink()
+        path.unlink()
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(clean)
+    assert sp.start_refusal(d, "smoke_dev_backend") is None and json.loads(path.read_text())["state"] == "clean"
+    assert sp.start_refusal(d, "smoke_dev_backend", uid=os.getuid() + 1)  # another owner's journal: untrusted
+
+
+@posix
+def test_the_host_lock_admits_one_smoke_process_at_a_time(tmp_path):
+    pytest.importorskip("fcntl")
+    d = sp.journal_dir(str(tmp_path / "journal"))
+    held = sp.acquire_lock(d)
+    try:
+        import stat
+        assert stat.S_IMODE(os.stat(d / sp.LOCK_NAME).st_mode) == 0o600
+        with pytest.raises(sp.SmokeError, match="holds"):  # a second open file description in this process conflicts
+            sp.acquire_lock(d)
+        assert sp._LOCK == held
+    finally:
+        os.close(held)
+        sp._LOCK = None
+    os.close(sp.acquire_lock(d))  # released with its file: free again
+    sp._LOCK = None
+
+
+def test_both_suites_lock_before_reading_any_journal():
+    for name, suite in (("smoke_dev_backend.py", "smoke_dev_backend"), ("smoke_auth.py", "smoke_auth")):
+        src = (SUITE.parent / name).read_text(encoding="utf-8")
+        lock = src.index("smoke_policy.acquire_lock(JOURNALS)")
+        assert src.index("smoke_policy.journal_dir(") < lock < src.index("smoke_policy.recover(")
+        assert lock < src.index("smoke_policy.start_refusal(JOURNALS") < src.index("smoke_policy.journal_start(")
+        assert "alive" not in src and "pid_alive" not in src, name
 
 
 def test_both_suites_journal_before_their_first_write_and_offer_recovery():
     backend = SUITE.read_text(encoding="utf-8")
     start = backend.index('JOURNAL = smoke_policy.journal_start(JOURNALS, "smoke_dev_backend"')
     assert backend.index("if RECOVER:") < backend.index("why = smoke_policy.start_refusal(JOURNALS") < start
-    assert start < backend.index("probe = httpx.post(") and start < backend.index('ids["owner_a"] = make_user(')
+    assert start < backend.index("probe = login_post(") and start < backend.index('ids["owner_a"] = make_user(')
     assert "smoke_policy.journal_finish(JOURNAL, left, problems)" in backend
     assert "smoke_policy.journal_update(JOURNAL, suite_ip=SUITE_IP)" in backend
     auth = (SUITE.parent / "smoke_auth.py").read_text(encoding="utf-8")
@@ -1327,7 +1398,9 @@ def run_db(strict_scratch_db):
             owner.execute("DELETE FROM public.rate_limits WHERE endpoint = 'smoke:test'")  # these tests' own rows
             owner.execute("DELETE FROM public.creator_image_uploads WHERE streamer_id IN "
                           "(SELECT id FROM public.streamers WHERE streamer_slug LIKE %s)", (TAG + "%",))
-            owner.execute("DELETE FROM public.donations WHERE order_id LIKE ANY(%s)", ([TAG + "%", OTHER + "%"],))
+            owner.execute("DELETE FROM public.donations WHERE order_id LIKE ANY(%s) OR streamer_id IN (SELECT id FROM "
+                          "public.streamers WHERE streamer_slug LIKE ANY(%s))",
+                          ([TAG + "%", OTHER + "%", "realkeep-%"], [TAG + "%", OTHER + "%", "realkeep-%"]))
             owner.execute("UPDATE public.users SET streamer_id = NULL WHERE email::text LIKE %s", ("%" + DOMAIN,))
             owner.execute("DELETE FROM public.streamers WHERE streamer_slug LIKE 'realkeep-%%'")
             owner.execute("DELETE FROM public.users WHERE email::text LIKE '%%@realkeep.invalid'")
@@ -1351,9 +1424,10 @@ def test_resolution_selects_only_the_exact_forms_created_since_the_run_started(r
     assert not set(lookalikes) & set(r["users"] + r["creators"])
     assert sorted(r["problems"]) == sorted([f"user {TAG}-plain{DOMAIN} was created before this run started",
                                             f"creator {TAG}b was created before this run started"])
-    keys = sp.owned_rate_limits(r, "198.51.100.10")
+    keys = sp.owned_rate_limits(r)
     assert {f"user:{ids['owner_a']}", f"admin:{ids['admin']}", f"streamer:{ids['a']}", f"order:{ids['order']}",
-            f"order:{TAG}-nonexistent", f"partner:{TAG}-partner", "ip:198.51.100.10"} <= set(keys["exact"])
+            f"order:{TAG}-nonexistent", f"partner:{TAG}-partner"} <= set(keys["exact"])
+    assert not [k for k in keys["exact"] if k.startswith("ip:")]  # the host's shared address: never
     assert not [k for k in keys["exact"] if "%" in k]
     assert all(re.fullmatch(r"acct:[0-9a-f]{64}:ip:%", p) for p in keys["prefixes"])  # by exact address hash
     probe = f"acct:{_sha(TAG + '-probe' + DOMAIN)}:ip:198.51.100.10"
@@ -1431,7 +1505,7 @@ def test_every_key_to_the_runs_rows_that_the_cleanup_does_not_delete_itself_is_c
         assert table in checked, table
     assert {t for t, d in rows if d in ("r", "a")} <= checked | sp.HANDLED_TABLES
     import inspect
-    src = inspect.getsource(sp.cleanup)
+    src = inspect.getsource(sp.cleanup) + inspect.getsource(sp.delete_donations)
     for table in sp.HANDLED_TABLES:
         assert f"DELETE FROM public.{table}" in src, table
 
@@ -1470,7 +1544,7 @@ def test_cleanup_deletes_only_the_resolved_rows_and_keeps_the_authority_changed_
 
 def test_the_cleanup_deletes_by_exact_lists_only():
     import inspect
-    src = inspect.getsource(sp.cleanup)
+    src = inspect.getsource(sp.cleanup) + inspect.getsource(sp.delete_donations)
     deletes = ["".join(re.findall(r'"([^"]*)"', m[0])) for m in re.finditer(r'"DELETE FROM [^"]*"(?:\s*"[^"]*")*', src)]
     assert len(deletes) >= 14, deletes
     for statement in deletes:
@@ -1491,42 +1565,31 @@ def test_recover_cleans_an_interrupted_run_and_records_it(run_db, tmp_path):
     name, _ = target()
     path = sp.journal_start(d, "smoke_dev_backend", TAG, started, "api", name)
     sp.journal_update(path, suite_ip="198.51.100.10")
-    app.execute("INSERT INTO public.rate_limits (ip_address, endpoint) VALUES ('ip:198.51.100.10', 'smoke:test')")
+    app.execute("INSERT INTO public.rate_limits (ip_address, endpoint, request_count) VALUES "
+                "('ip:198.51.100.10', 'auth:login', 7)")  # the shared address: recovery never touches it
     other = sp.journal_start(d, "smoke_dev_backend", OTHER, started, "api", "another_db")
     sp.journal_finish(other, {"users": 1})
     lines = []
     try:
-        assert sp.recover(app, owner, d, "smoke_dev_backend", name, DOMAIN, out=lines.append,
-                          alive=lambda pid: False) == 1  # the other database's journal stays dirty
+        assert sp.recover(app, owner, d, "smoke_dev_backend", name, DOMAIN, out=lines.append
+                          ) == 1  # the other database's journal stays dirty
         assert json.loads(path.read_text())["state"] == "clean" and json.loads(other.read_text())["state"] == "dirty"
         assert any(line.startswith(f"RECOVER {TAG}: clean") for line in lines), lines
-        assert any(line.startswith(f"RECOVER {OTHER}: not recoverable here") for line in lines), lines
+        assert any(line.startswith(f"RECOVER smoke_dev_backend-{OTHER}.json: not recoverable here")
+                   for line in lines), lines
+        assert any(line.startswith(f"RECOVER {TAG}: run pid {os.getpid()}, boot ") for line in lines), lines
         assert owner.execute("SELECT count(*) FROM public.users WHERE id = ANY(%s::uuid[])",
                              ([ids["owner_a"], ids["admin"]],)).fetchone()[0] == 0
         assert owner.execute("SELECT count(*) FROM public.system_alerts WHERE context->>'kind' = 'authority_changed' "
                              "AND context->>'slug' = %s", (TAG + "a",)).fetchone()[0] == 4
-        assert sp.start_refusal(d, "smoke_dev_backend", alive=lambda pid: False)  # the other database's run
+        assert sp.start_refusal(d, "smoke_dev_backend")  # the other database's run
         lines.clear()
-        assert sp.recover(app, owner, d, "smoke_dev_backend", name, DOMAIN, out=lines.append,
-                          alive=lambda pid: True) == 1 and not any(TAG in line for line in lines)  # done once
+        assert sp.recover(app, owner, d, "smoke_dev_backend", name, DOMAIN, out=lines.append
+                          ) == 1 and not any(TAG in line for line in lines)  # done once
     finally:
-        assert owner.execute("SELECT count(*) FROM public.rate_limits WHERE ip_address = 'ip:198.51.100.10'"
-                             ).fetchone()[0] == 0
+        assert owner.execute("SELECT request_count FROM public.rate_limits WHERE ip_address = 'ip:198.51.100.10'"
+                             ).fetchall() == [(7,)]
         owner.execute("DELETE FROM public.rate_limits WHERE ip_address = 'ip:198.51.100.10'")
-
-
-@requires_db
-@posix
-def test_recover_skips_a_run_that_is_still_alive(run_db, tmp_path):
-    owner, app = run_db
-    started = _now(owner)
-    ids = _seed_run(owner, app)
-    d = sp.journal_dir(str(tmp_path / "journal"))
-    name, _ = target()
-    sp.journal_start(d, "smoke_dev_backend", TAG, started, "api", name)
-    assert sp.recover(app, owner, d, "smoke_dev_backend", name, DOMAIN, out=lambda _: None,
-                      alive=lambda pid: True) == 0
-    assert owner.execute("SELECT count(*) FROM public.users WHERE id = %s", (ids["owner_a"],)).fetchone()[0] == 1
 
 
 @requires_db
@@ -1541,8 +1604,7 @@ def test_recover_refuses_an_ambiguous_run_and_leaves_it_dirty_with_the_reason(ru
     name, _ = target()
     path = sp.journal_start(d, "smoke_dev_backend", TAG, started, "api", name)
     before = _counts(owner)
-    assert sp.recover(app, owner, d, "smoke_dev_backend", name, DOMAIN, out=lambda _: None,
-                      alive=lambda pid: False) == 1
+    assert sp.recover(app, owner, d, "smoke_dev_backend", name, DOMAIN, out=lambda _: None) == 1
     record = json.loads(path.read_text())
     assert record["state"] == "dirty" and any("kyc_account_pins" in p for p in record["problems"])
     assert _counts(owner) == before
@@ -1565,3 +1627,305 @@ def test_the_smoke_auth_run_resolves_and_removes_only_its_own_address(strict_scr
             assert owner.execute("SELECT count(*) FROM public.users WHERE id = %s", (other,)).fetchone()[0] == 1
         finally:
             owner.execute("DELETE FROM public.users WHERE email::text LIKE %s", (tag + "%",))
+
+
+# ── the host's shared ip: sign-in counters: only this run's own counted hits are ever given back ─────────────────
+
+class _Answer:
+    def __init__(self, status, body):
+        self.status_code, self._body = status, body
+
+    def json(self):
+        if self._body is None:
+            raise ValueError("no JSON")
+        return self._body
+
+
+def test_only_answers_login_itself_gave_count_as_own_ip_hits():
+    from app.auth.service import ADMIN_SITE_ONLY, CHECK_EMAIL, GENERIC_LOGIN_ERROR
+    counted = [(200, {"user": {}, "csrf_token": "x"}), (401, {"error": GENERIC_LOGIN_ERROR}),
+               (403, {"error": ADMIN_SITE_ONLY}), (403, {"error": CHECK_EMAIL, "code": "email_verification_sent"})]
+    not_counted = [(403, {"error": "Request origin not allowed"}),  # the router's origin check, before login()
+                   (422, {"detail": []}), (429, None), (500, None), (502, None), (200, {"user": {}}),
+                   (401, {"error": "Not signed in"}), (403, None), (401, None)]
+    hits = sp.OwnIpHits()
+    for status, body in counted + not_counted:
+        hits.note(_Answer(status, body))
+    assert hits.own == len(counted)
+    assert all(sp.login_counted(s, b) for s, b in counted) and not any(sp.login_counted(s, b) for s, b in not_counted)
+
+
+def test_every_sign_in_of_the_suite_is_counted_and_no_ip_counter_is_ever_deleted():
+    src = SUITE.read_text(encoding="utf-8")
+    assert src.count('"/api/v1/auth/login"') == 2  # login_post and Session: the only two sign-in call sites
+    assert 'httpx.post(API + "/api/v1/auth/login", json=body, headers=headers, timeout=timeout)\n    IP_HITS.note(r)' in src
+    assert 'headers=origin)\n        IP_HITS.note(r)' in src
+    reset = src[src.index("def reset_login_counters"):src.index("class Session")]
+    assert "rate_limit_keys(EMAILS)" in reset and "IP_HITS.give_back(c)" in reset
+    # headroom before any further sign-in, right after the probe that reveals the address
+    probe = src.index("probe = login_post(")
+    assert probe < src.index("smoke_policy.ip_headroom(c, SUITE_IP)") < src.index("IP_HITS.begin(c, SUITE_IP)") \
+        < src.index('owner_a = Session("owner_a"')
+    assert src.index("IP_HITS.give_back(c)  # the last segment's own sign-ins") < src.index("left = cleanup(c, owner")
+    for script in sorted(SUITE.parent.glob("*.py")):
+        text = script.read_text(encoding="utf-8")
+        assert "f\"ip:{" not in text or script.name == "smoke_policy.py", script.name
+    policy = (SUITE.parent / "smoke_policy.py").read_text(encoding="utf-8")
+    assert "DELETE FROM public.rate_limits WHERE ip_address LIKE" not in policy
+    assert 'if not k.startswith("ip:")' in policy  # exact_rate_keys and the journaled keys drop any ip: key
+
+
+def test_the_segment_sign_in_count_covers_the_suite():
+    """SEGMENT_LOGINS is at least the most sign-ins between two resets, except the deliberate IP-throttle segment."""
+    src = SUITE.read_text(encoding="utf-8")
+    body = src[src.index("    probe = login_post("):src.index("finally:\n    for s in sessions")]
+    segments, n, text, loop, loop_indent = [], 0, "", 1, -1
+    for line in body.splitlines():
+        if "reset_login_counters()" in line:
+            segments.append((n, text))
+            n, text = 0, ""
+            continue
+        text += line + "\n"
+        indent = len(line) - len(line.lstrip())
+        if line.strip() and indent <= loop_indent:
+            loop, loop_indent = 1, -1  # out of the loop body
+        if m := re.match(r"(\s*)for \w+ in range\((\d+)\):", line):
+            loop, loop_indent = int(m[2]), len(m[1])
+            continue
+        n += (line.count("login_post(") + len(re.findall(r"\bSession\(", line))) * loop
+    segments.append((n, text))
+    marker = "# IP throttle (F2/F9)"
+    throttle = [c for c, text in segments if marker in text]
+    assert throttle == [21]  # the deliberate one: 20 failures and the refused 21st
+    assert max(c for c, text in segments if marker not in text) == sp.SEGMENT_LOGINS
+    assert sp.SEGMENT_NEED == {"auth:login": sp.SEGMENT_LOGINS, "auth:login-day": 21}
+    assert [b for b, _, _ in sp.IP_LOGIN_BUCKETS] == ["auth:login", "auth:login-day"]
+    from app.auth.service import LOGIN_LIMITS
+    assert [(b, lim, w) for k, b, lim, w in LOGIN_LIMITS if k == "ip"] == list(sp.IP_LOGIN_BUCKETS)
+
+
+ADDR = "198.51.100.77"
+
+
+def _bucket(conn, bucket="auth:login"):
+    return conn.execute("SELECT request_count, window_start FROM public.rate_limits WHERE ip_address = %s "
+                        "AND endpoint = %s", (f"ip:{ADDR}", bucket)).fetchone()
+
+
+def _hit(conn, n=1, bucket="auth:login"):
+    """n hits as app.auth.repository.count_rate_limit counts them (same window; no rollover in a test)."""
+    for _ in range(n):
+        conn.execute("INSERT INTO public.rate_limits (ip_address, endpoint, request_count, window_start) "
+                     "VALUES (%s, %s, 1, now()) ON CONFLICT (ip_address, endpoint) DO UPDATE SET "
+                     "request_count = public.rate_limits.request_count + 1", (f"ip:{ADDR}", bucket))
+
+
+def _own(hits, conn, n, bucket=None):
+    for _ in range(n):
+        for b in ([bucket] if bucket else ["auth:login", "auth:login-day"]):
+            _hit(conn, 1, b)
+        hits.note(_Answer(401, {"error": "Invalid email or password, or too many attempts. Please try again later."}))
+
+
+@pytest.fixture
+def ip_db(strict_scratch_db):
+    with db() as app:
+        app.execute("DELETE FROM public.rate_limits WHERE ip_address = %s", (f"ip:{ADDR}",))
+        try:
+            yield app
+        finally:
+            app.execute("DELETE FROM public.rate_limits WHERE ip_address = %s", (f"ip:{ADDR}",))
+
+
+@requires_db
+def test_a_foreign_count_on_the_shared_address_survives_every_reset(ip_db):
+    app = ip_db
+    _hit(app, 6)  # another client on the host, before the run
+    _hit(app, 9, "auth:login-day")
+    hits = sp.OwnIpHits()
+    hits.begin(app, ADDR)
+    for own, foreign in ((5, 2), (21, 0), (3, 4), (0, 1)):  # segments, with foreign hits in between
+        _own(hits, app, own)
+        _hit(app, foreign)
+        _hit(app, foreign, "auth:login-day")
+        given = hits.give_back(app)
+        assert given == {"auth:login": own, "auth:login-day": own}, given
+    assert _bucket(app)[0] == 6 + 2 + 4 + 1 and _bucket(app, "auth:login-day")[0] == 9 + 2 + 4 + 1
+    assert hits.own == 0  # the next segment starts from zero
+
+
+@requires_db
+def test_give_back_is_capped_by_the_growth_and_never_drops_below_the_snapshot(ip_db):
+    app = ip_db
+    _hit(app, 5)
+    hits = sp.OwnIpHits()
+    hits.begin(app, ADDR)
+    _hit(app, 2, "auth:login")  # the bucket grew by 2 only
+    for _ in range(10):  # yet 10 answers were noted (e.g. the row was cleaned meanwhile, or a miscount)
+        hits.note(_Answer(200, {"csrf_token": "x"}))
+    assert hits.give_back(app)["auth:login"] == 2 and _bucket(app)[0] == 5
+
+
+@requires_db
+def test_a_bucket_absent_at_the_segment_start_gives_back_at_most_its_count(ip_db):
+    app = ip_db
+    hits = sp.OwnIpHits()
+    hits.begin(app, ADDR)
+    assert hits.start == {"auth:login": None, "auth:login-day": None}
+    _own(hits, app, 3, "auth:login")
+    _hit(app, 1)  # a foreign hit after the row appeared
+    assert hits.give_back(app) == {"auth:login": 3, "auth:login-day": 0}  # min(own 3, count 4); no day row at all
+    assert _bucket(app)[0] == 1
+
+
+@requires_db
+def test_a_rolled_over_window_gives_back_nothing(ip_db):
+    app = ip_db
+    _hit(app, 4)
+    hits = sp.OwnIpHits()
+    hits.begin(app, ADDR)
+    _own(hits, app, 3, "auth:login")
+    app.execute("UPDATE public.rate_limits SET window_start = window_start + interval '1 second', request_count = 1 "
+                "WHERE ip_address = %s AND endpoint = 'auth:login'", (f"ip:{ADDR}",))  # a new window began
+    assert hits.give_back(app)["auth:login"] == 0 and _bucket(app)[0] == 1
+
+
+@requires_db
+def test_give_back_without_a_known_address_touches_nothing(ip_db):
+    app = ip_db
+    _hit(app, 3)
+    hits = sp.OwnIpHits()
+    _own(hits, app, 2, "auth:login")  # the probe: before the address is known
+    assert hits.give_back(app) == {} and _bucket(app)[0] == 5
+
+
+@requires_db
+def test_the_run_refuses_without_sign_in_headroom_on_the_shared_address(ip_db):
+    app = ip_db
+    assert sp.ip_headroom(app, ADDR) is None  # no row: full headroom
+    _hit(app, 20 - sp.SEGMENT_LOGINS)
+    assert sp.ip_headroom(app, ADDR) is None  # exactly enough
+    _hit(app, 1)
+    why = sp.ip_headroom(app, ADDR)
+    assert why and "auth:login holds 13 hit(s)" in why and "never cleared" in why
+    app.execute("UPDATE public.rate_limits SET window_start = now() - interval '16 minutes' WHERE ip_address = %s "
+                "AND endpoint = 'auth:login'", (f"ip:{ADDR}",))
+    assert sp.ip_headroom(app, ADDR) is None  # an expired window holds nothing
+    _hit(app, 80, "auth:login-day")
+    assert "auth:login-day holds 80" in sp.ip_headroom(app, ADDR)
+
+
+@requires_db
+def test_cleanup_and_recover_never_touch_the_shared_address(run_db, tmp_path):
+    owner, app = run_db
+    started = _now(owner)
+    _seed_run(owner, app)
+    for bucket in ("auth:login", "auth:login-day", "signup:create", "auth:verify-email"):
+        app.execute("INSERT INTO public.rate_limits (ip_address, endpoint, request_count) VALUES (%s, %s, 11)",
+                    (f"ip:{ADDR}", bucket))
+    try:
+        path = None
+        if hasattr(os, "getuid"):
+            d = sp.journal_dir(str(tmp_path / "journal"))
+            path = sp.journal_start(d, "smoke_dev_backend", TAG, started, "api", target()[0])
+            sp.journal_update(path, suite_ip=ADDR, identities={"rate_keys": [f"ip:{ADDR}"]})  # even if journaled
+        left = sp.cleanup(app, owner, DOMAIN, started, tag=TAG, journal=path)
+        assert all(v == 0 for v in left.values()), left
+        assert owner.execute("SELECT count(*) FROM public.rate_limits WHERE ip_address = %s AND request_count = 11",
+                             (f"ip:{ADDR}",)).fetchone()[0] == 4
+    finally:
+        app.execute("DELETE FROM public.rate_limits WHERE ip_address = %s", (f"ip:{ADDR}",))
+
+
+# ── the donation delete: one verified transaction; the credit guard is never left disabled ───────────────────────
+
+def _guard_enabled():
+    with fixture_db() as other:  # a second connection: what everyone else sees
+        return other.execute("SELECT tgenabled FROM pg_trigger WHERE tgname = 'donations_credit_delete_guard' "
+                             "AND tgrelid = 'public.donations'::regclass").fetchone()
+
+
+def _donations_of(owner, ids):
+    return owner.execute("SELECT count(*) FROM public.donations WHERE id = ANY(%s::uuid[])", (ids,)).fetchone()[0]
+
+
+@requires_db
+@pytest.mark.parametrize("fail_on", ["DELETE FROM public.donations", "DELETE FROM public.jobs",
+                                     "SELECT id::text, order_id"])
+def test_a_failure_after_the_guard_is_lifted_restores_it_and_deletes_nothing(run_db, fail_on):
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    assert _guard_enabled() == ("O",)
+    r = sp.resolve(owner, TAG, started, DOMAIN)
+    with pytest.raises(psycopg.errors.QueryCanceled):
+        sp.delete_donations(FailingConn(owner, fail_on), r, started)
+    assert _guard_enabled() == ("O",) and _donations_of(owner, [ids["donation"]]) == 1
+    assert sp.delete_donations(owner, r, started) == 1 and _guard_enabled() == ("O",)
+    assert _donations_of(owner, [ids["donation"]]) == 0
+
+
+@requires_db
+@pytest.mark.parametrize("change", ["moved to another creator", "order renamed", "a new donation of the creator"])
+def test_a_donation_that_changed_since_resolution_aborts_the_delete(run_db, change):
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    r = sp.resolve(owner, TAG, started, DOMAIN)
+    other = _creator(owner, "realkeep-moved")
+    added = None
+    if change == "moved to another creator":
+        owner.execute("UPDATE public.donations SET streamer_id = %s WHERE id = %s", (other, ids["donation"]))
+    elif change == "order renamed":
+        owner.execute("UPDATE public.donations SET order_id = 'realkeep-order-1' WHERE id = %s", (ids["donation"],))
+    else:
+        added = owner.execute("INSERT INTO public.donations (streamer_id, order_id, donor_name, amount, currency, "
+                              "amount_inr, payment_status, moderation_status) VALUES (%s, %s, 'Smoke', 10, 'INR', 10, "
+                              "'success', 'pending') RETURNING id::text", (ids["a"], f"{TAG}-0f0f0f0f0f0f")).fetchone()[0]
+    with pytest.raises(sp.CleanupError, match="changed since it was resolved"):
+        sp.delete_donations(owner, r, started)
+    assert _guard_enabled() == ("O",)
+    assert _donations_of(owner, [ids["donation"]] + ([added] if added else [])) == (2 if added else 1)
+    owner.execute("DELETE FROM public.donations WHERE streamer_id = %s", (other,))
+
+
+class CrashAfter(FailingConn):
+    """A connection whose process 'dies' right after one statement ran (KeyboardInterrupt is not an Exception, so the
+    cleanup does not catch it, as with a kill)."""
+
+    def execute(self, sql, args=()):
+        result = self.conn.execute(sql, args)
+        if self.fail_on in sql:
+            raise KeyboardInterrupt("killed")
+        return result
+
+
+@requires_db
+@posix
+def test_a_cleanup_killed_midway_is_finished_by_recover_from_the_journaled_identities(run_db, tmp_path):
+    import json
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    d = sp.journal_dir(str(tmp_path / "journal"))
+    name, _ = target()
+    path = sp.journal_start(d, "smoke_dev_backend", TAG, started, "api", name)
+    with pytest.raises(KeyboardInterrupt):
+        sp.cleanup(CrashAfter(app, "DELETE FROM public.streamers"), owner, DOMAIN, started, tag=TAG, journal=path)
+    record = json.loads(path.read_text())
+    assert record["state"] == "running"  # killed: the run never finished
+    journaled = record["identities"]  # written (and fsynced) before the first delete
+    assert journaled["slugs"] == [TAG + "a"] and journaled["creators"] == [ids["a"]]
+    assert f"user:{ids['owner_a']}" in journaled["rate_keys"] and journaled["donations"] == [ids["donation"]]
+    assert sp.resolve(owner, TAG, started, DOMAIN)["slugs"] == []  # a fresh resolution no longer finds the creator
+    orphan = "SELECT count(*) FROM public.system_alerts WHERE context->>'kind' = %s AND context->>'slug' = %s"
+    assert owner.execute(orphan, ("creator_created", TAG + "a")).fetchone()[0] == 1  # only the journal knows it
+    assert "(running;" in sp.start_refusal(d, "smoke_dev_backend")
+    lines = []
+    assert sp.recover(app, owner, d, "smoke_dev_backend", name, DOMAIN, out=lines.append) == 0, lines
+    assert json.loads(path.read_text())["state"] == "clean"
+    assert owner.execute(orphan, ("creator_created", TAG + "a")).fetchone()[0] == 0
+    assert owner.execute(orphan, ("authority_changed", TAG + "a")).fetchone()[0] == 4
+    assert owner.execute("SELECT count(*) FROM public.users WHERE id = ANY(%s::uuid[])",
+                         ([ids["owner_a"], ids["admin"]],)).fetchone()[0] == 0
+    assert sp.start_refusal(d, "smoke_dev_backend") is None and _guard_enabled() == ("O",)
