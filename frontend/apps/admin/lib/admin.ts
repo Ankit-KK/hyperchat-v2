@@ -872,7 +872,7 @@ export const invoices = {
 };
 const agencyIdParams = (id: string) => ({ params: { agency_id: id } });
 
-// ── The shadow ledger (9008): read only. Nothing here is paid; every answer says mode "shadow". ──
+// ── The shadow ledger (0093): read only. Nothing here is paid; every answer says mode "shadow". ──
 export type LedgerKind =
   | "gross_recognized"
   | "platform_allocation"
@@ -887,10 +887,17 @@ export type LedgerTotal = {
   entries: number;
   amount_inr_paise: number;
 };
+/** A payout block in force for the creator (0084): its scope and reason, and how many; never a payment id. */
+export type LedgerPayoutBlock = { scope: "creator" | "donation"; reason: string; count: number };
+/** What 0090's batch close would record instead of paying the creator; the first that applies, or null. */
+export type LedgerExclusion = "account_missing" | "account_unverified" | "fx_unreconciled";
 export type LedgerSummary = {
   mode: string;
   streamer_id: string;
   as_of: string;
+  basis: string;
+  payout_blocks: LedgerPayoutBlock[];
+  excluded_reason: LedgerExclusion | null;
   eligible_net_inr_paise: number;
   reserved_inr_paise: number;
   adjustments_inr_paise: number;

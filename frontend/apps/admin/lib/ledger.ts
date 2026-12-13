@@ -1,7 +1,7 @@
-import type { LedgerKind } from "./admin";
+import type { LedgerExclusion, LedgerKind, LedgerPayoutBlock } from "./admin";
 
 /**
- * The shadow ledger screen's wording (backend 9008). Everything here is a record of what the platform calculated:
+ * The shadow ledger screen's wording (backend 0093). Everything here is a record of what the platform calculated:
  * nothing is paid, and nothing on the screen can pay.
  */
 export const LEDGER_NOTICE =
@@ -17,6 +17,18 @@ export const KINDS: [LedgerKind | "", string][] = [
   ["component_reversal", "Reversal (refund or dispute)"],
   ["fx_settlement_adjustment", "Settlement FX adjustment"],
 ];
+
+/** The summary's balance is the ledger's, before anything below is applied: say so wherever it is shown. */
+export const BALANCE_BASIS = "Ledger balance before payout blocks and exclusions";
+
+export const EXCLUSIONS: Record<LedgerExclusion, string> = {
+  account_missing: "the creator has no payout account",
+  account_unverified: "the creator's payout account is not verified",
+  fx_unreconciled: "the creator has a foreign-currency donation whose rupee figure is not reconciled",
+};
+
+export const blockText = (b: LedgerPayoutBlock) =>
+  `${b.scope === "creator" ? "Creator" : "Donation"} block: ${b.reason.replace(/_/g, " ")} (${b.count})`;
 
 export const kindText = (kind: string) => KINDS.find(([k]) => k === kind)?.[1] ?? kind;
 

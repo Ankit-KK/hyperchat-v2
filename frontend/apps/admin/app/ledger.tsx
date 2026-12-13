@@ -3,12 +3,21 @@
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState } from "react";
 import { creators, ledger, major, type Ctx, type LedgerKind } from "../lib/admin";
-import { KINDS, LEDGER_NOTICE, kindText, rangeProblem } from "../lib/ledger";
+import {
+  BALANCE_BASIS,
+  EXCLUSIONS,
+  KINDS,
+  LEDGER_NOTICE,
+  blockText,
+  kindText,
+  rangeProblem,
+} from "../lib/ledger";
 import { when } from "./applications";
 import { Pager, useList } from "./paging";
 
 /**
- * The shadow ledger (backend 9008): a creator's shadow balance and totals, the entries (by creator, kind and date) and
+ * The shadow ledger (backend 0093): a creator's ledger balance before payout blocks and exclusions, what would still
+ * stop its payout, the totals, the entries (by creator, kind and date) and
  * the provisional FX records. Read only; the API says mode "shadow" and so does this screen. Amounts are INR paise
  * as the ledger holds them; a payment's own currency is shown beside it.
  */
@@ -119,13 +128,31 @@ function SummaryOf({ ctx, streamer }: { ctx: Ctx; streamer: string }) {
       {s && (
         <div className="space-y-3">
           <p>
-            Shadow balance as of {when(s.as_of)}:{" "}
+            {BALANCE_BASIS}, as of {when(s.as_of)}:{" "}
             <span className="font-medium">{inr(s.balance_inr_paise)}</span> (not paid). Eligible{" "}
             {inr(s.eligible_net_inr_paise)}, reserved {inr(s.reserved_inr_paise)}, adjustments{" "}
             {inr(s.adjustments_inr_paise)}, already instructed {inr(s.instructed_before_inr_paise)}, held{" "}
             {inr(s.held_inr_paise)}, platform retained {inr(s.retained_platform_inr_paise)}, waived{" "}
             {inr(s.waived_inr_paise)}.
           </p>
+          {s.excluded_reason && (
+            <Alert tone="info">
+              A payout batch would exclude this creator: {EXCLUSIONS[s.excluded_reason]}. Only the first
+              reason that applies is shown.
+            </Alert>
+          )}
+          {s.payout_blocks.length === 0 ? (
+            <p>No payout block in force.</p>
+          ) : (
+            <div>
+              <p>Payout blocks in force (a payout waits until each one clears):</p>
+              <ul className="list-disc pl-5">
+                {s.payout_blocks.map((b) => (
+                  <li key={`${b.scope}:${b.reason}`}>{blockText(b)}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {s.unsettled_fx > 0 && (
             <Alert tone="info">
               {s.unsettled_fx} provisional FX record{s.unsettled_fx === 1 ? "" : "s"} not yet settled: their

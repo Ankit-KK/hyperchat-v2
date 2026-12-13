@@ -1,4 +1,4 @@
-"""Read-only admin views over the SHADOW ledger (migration 9008, placeholder number).
+"""Read-only admin views over the SHADOW ledger (migration 0093).
 
 GET only: no CSRF, no step-up, no write path. Every answer is `Cache-Control: no-store` and says mode "shadow": nothing
 here pays anyone. Each route runs one SECURITY DEFINER reader as hyperchat_app (the app role holds no table privilege on
@@ -57,8 +57,10 @@ async def _read(request: Request, sql: str, args: tuple) -> dict:
 
 @router.get("/creators/{streamer_id}/summary")
 async def creator_summary(streamer_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
-    """A creator's shadow balance (what a payout batch would use, as of now) and their ledger totals per kind and
-    component, in INR paise."""
+    """A creator's shadow ledger balance BEFORE payout blocks and exclusions (as of now), their ledger totals per kind
+    and component in INR paise, and what would still stop a payout of that balance: the payout blocks in force (scope,
+    reason, count; no payment id) and the batch exclusion (account_missing, account_unverified, fx_unreconciled or
+    null; the first that applies)."""
     return await _read(request, "SELECT o_result, o_data FROM public.ledger_admin_summary(%s, %s)",
                        (current.user.id, _creator(streamer_id)))
 

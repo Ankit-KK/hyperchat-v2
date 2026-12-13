@@ -24,6 +24,12 @@ const summary = {
   mode: "shadow",
   streamer_id: "s1",
   as_of: "2026-12-09T10:00:00Z",
+  basis: "ledger balance before payout blocks and exclusions",
+  payout_blocks: [
+    { scope: "creator", reason: "gate_closed", count: 1 },
+    { scope: "donation", reason: "chargeback_open", count: 2 },
+  ],
+  excluded_reason: "fx_unreconciled",
   eligible_net_inr_paise: 1000000,
   reserved_inr_paise: 50000,
   adjustments_inr_paise: 0,
@@ -127,6 +133,12 @@ describe("ledger (shadow)", () => {
     expect(screen.getByText("Creator entitlement")).toBeTruthy();
     expect(screen.getByText("Reversal (refund or dispute)")).toBeTruthy();
     expect(screen.getByText(/2 provisional FX records not yet settled/)).toBeTruthy();
+    expect(screen.getByText(/Ledger balance before payout blocks and exclusions/)).toBeTruthy();
+    expect(screen.getByText("Creator block: gate closed (1)")).toBeTruthy();
+    expect(screen.getByText("Donation block: chargeback open (2)")).toBeTruthy();
+    expect(
+      screen.getByText(/would exclude this creator: the creator has a foreign-currency donation/),
+    ).toBeTruthy();
     expect(ledgerPaths()).toEqual(["/api/v1/admin/ledger/creators/s1/summary"]);
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
     expect(violations).toEqual([]);

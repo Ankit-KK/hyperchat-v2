@@ -1,8 +1,10 @@
-"""Admin ledger reads (migration 9008, read only; placeholder number): three SECURITY DEFINER readers over the SHADOW
-ledger that hyperchat_app may execute and no other role, while hyperchat_app keeps no table privilege on the ledger.
+"""Admin ledger reads (migration 0093, read only): three SECURITY DEFINER readers over the SHADOW ledger that
+hyperchat_app may execute and no other role, while hyperchat_app keeps no table privilege on the ledger. The summary
+also reports what would still stop a payout of its balance: 0084's blocks in force and 0090's exclusion (R2).
 Real app, scratch database; every ledger row here is a TEST-ONLY fixture written as the owner, tied to a synthetic
 donation so the suite's cleanup removes it."""
 
+import json
 import random
 import uuid
 from datetime import UTC, date, datetime, timedelta
@@ -13,6 +15,10 @@ import pytest
 
 from tests.integration import DOMAIN, db, fixture_db, make_donation, make_streamer, make_user, new_browser, \
     requires_db, signed_in
+from tests.payments.test_accounting_db import _creator as _accounting_creator, _evidence, _paid, _ref, _settle
+from tests.payments.test_ledger_db import _paid_in, _post
+from tests.payments.test_payout_batches_db import _creator as _payout_creator
+from tests.payments.test_reversals_b_db import _monitor_ran
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env")]
 ROOT = "/api/v1/admin/ledger"
@@ -26,7 +32,8 @@ SIGNATURES = (
 )
 ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
          "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
-         "hyperchat_rates", "hyperchat_invoice_scan", "hyperchat_ledger", "public")
+         "hyperchat_rates", "hyperchat_invoice_scan", "hyperchat_ledger", "hyperchat_ledger_poster", "public")
+NOT_RUNTIME = ("hyperchat_owner", "hyperchat_migrator")  # the functions' owner, and the migrator (NOINHERIT)
 RATE_COLUMNS = ("usd", "eur", "gbp", "aed", "aud", "cad", "php")
 
 
@@ -112,6 +119,20 @@ def test_hyperchat_app_has_no_table_privilege_on_the_ledger_and_only_it_executes
                 assert allowed is (role == "hyperchat_app"), (role, signature)
 
 
+def test_no_role_in_the_cluster_but_hyperchat_app_executes_the_readers_the_ledger_poster_included():
+    """R1: the sweep is over the catalog, not a list, so a runtime role added later is covered too."""
+    with fixture_db() as conn:
+        roles = [r[0] for r in conn.execute(
+            "SELECT rolname::text FROM pg_catalog.pg_roles WHERE rolname LIKE 'hyperchat%%' AND NOT rolsuper "
+            "AND rolname <> ALL(%s) ORDER BY 1", (list(NOT_RUNTIME),))]
+        assert {"hyperchat_ledger_poster", "hyperchat_ledger", "hyperchat_readonly"} <= set(roles)
+        assert set(ROLES) - {"public"} <= set(roles)
+        for signature in SIGNATURES:
+            executes = {r for r in (*roles, "public") if conn.execute(
+                "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (r, signature)).fetchone()[0]}
+            assert executes == {"hyperchat_app"}, (signature, executes)
+
+
 def test_the_readers_are_stable_definers_with_a_pinned_search_path():
     with db() as conn:
         rows = conn.execute(
@@ -195,3 +216,53 @@ def test_the_routes_serve_an_admin_and_refuse_everyone_else(app):
     for path in paths:
         assert creator.get(path).status_code == 403, path
         assert anonymous.get(path).status_code == 401, path
+
+
+
+# ── R2: the summary's balance is BEFORE payout blocks and exclusions; it says what would still stop a payout ──
+
+def _summary(sid: str) -> dict:
+    root = make_user(f"lr-r2-root-{uuid.uuid4().hex[:8]}{DOMAIN}", role="admin")
+    with db() as conn:
+        result, data = conn.execute(SUMMARY, (root, sid)).fetchone()
+    assert result == "ok" and data["mode"] == "shadow"
+    assert data["basis"] == "ledger balance before payout blocks and exclusions"
+    return data
+
+
+@pytest.mark.usefixtures("accounting_active")
+def test_the_summary_shows_a_blocked_donation_without_its_ids():
+    _monitor_ran()
+    sid = _accounting_creator()
+    assert _summary(sid)["payout_blocks"] == []
+    did, pid = _paid(sid)
+    dispute = _ref("dispute")
+    _evidence(did, pid, "dispute", dispute, "open")
+    _settle(did)
+    data = _summary(sid)
+    assert {"scope": "donation", "reason": "chargeback_open", "count": 1} in data["payout_blocks"]
+    text = json.dumps(data)
+    assert did not in text and pid not in text and dispute not in text  # reason and count only
+
+
+@pytest.mark.usefixtures("accounting_active")
+def test_the_summary_shows_the_fx_exclusion_of_a_creator_with_a_non_inr_donation():
+    sid, _ = _payout_creator()  # a verified payout account, so the account checks pass
+    paid_inr, _ = _paid(sid)
+    assert _post(paid_inr) == "recognized"
+    assert _summary(sid)["excluded_reason"] is None
+    did, _ = _paid_in(sid, "1.00", "89.07", "USD")
+    assert _post(did) == "recognized"
+    assert _summary(sid)["excluded_reason"] == "fx_unreconciled"
+
+
+@pytest.mark.usefixtures("accounting_active")
+def test_the_summary_shows_a_missing_or_unverified_payout_account():
+    (missing, _), (pending, _) = _payout_creator(None), _payout_creator("pending")
+    assert _summary(missing)["excluded_reason"] == "account_missing"
+    assert _summary(pending)["excluded_reason"] == "account_unverified"
+    for sid in (missing, pending):  # the first applicable reason, in 0090's order: the account before FX
+        did, _ = _paid_in(sid, "1.00", "89.07", "USD")
+        assert _post(did) == "recognized"
+    assert (_summary(missing)["excluded_reason"], _summary(pending)["excluded_reason"]) == (
+        "account_missing", "account_unverified")

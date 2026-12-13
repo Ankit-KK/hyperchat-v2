@@ -1,7 +1,7 @@
 """Admin reads over the shadow ledger (read only; Partner/Ledger item "admin ledger view").
 
-Revision ID: 9008  (placeholder, number at merge: 9006 is settlement records, 9007 payout PR-B)
-Revises: 0083 (main's head when written; re-pointed to the newest merged migration at each rebase)
+Revision ID: 0093
+Revises: 0092
 
 The admin ledger view needs the API (running as hyperchat_app) to read the ledger. 0067 and 0083 keep the ledger tables
 closed to every runtime role but hyperchat_readonly (CR-02: gross only on creator surfaces), and no ledger reader is
@@ -9,14 +9,24 @@ granted to hyperchat_app. This adds exactly three read-only SECURITY DEFINER fun
 hyperchat_app still has no SELECT on ledger_entries, ledger_fx_provisional or ledger_adjustments.
 
 * ledger_admin_summary(actor, streamer)
-      a creator's shadow balance (0075's ledger_payout_figures, as of now) and the totals of their ledger entries per
-      kind and component in INR paise.
+      a creator's shadow ledger balance BEFORE payout blocks and exclusions (0075's ledger_payout_figures, as of now),
+      the totals of their ledger entries per kind and component in INR paise, and what would still stop a payout of
+      that balance (R2):
+        payout_blocks    0084's payout_blocks_in_force(creator, now), the predicate the payout build calls, counted per
+                         scope and reason (no donation id, no provider reference);
+        excluded_reason  what 0090's batch close would record for the creator's line: account_missing,
+                         account_unverified, fx_unreconciled or null. The CASE is taken from 0090's CLOSE_SQL text at
+                         migration time and run unchanged (never a re-typed copy), over the same
+                         ledger_payout_account_fingerprint lateral.
 * ledger_admin_entries(actor, streamer, kind, from, to, limit, offset)
       the ledger entries, newest first, filtered by creator (optional), kind and posting date; limit 1..200 and offset
       0..100000 are enforced HERE, not only in the route. No payment id is returned.
 * ledger_admin_fx(actor, streamer, limit)
       0083's provisional FX records (Stripe, non-INR), each marked settled or unsettled (L-FX-1), newest unsettled
       first, with the unsettled count and INR total over the whole filter.
+      N1: "settled" means a ledger entry of kind fx_settlement_adjustment exists for the donation. Nothing writes that
+      kind yet (gap A1), so every record reads unsettled today; A1 must keep that kind as the settled marker or change
+      this reader (and the summary's unsettled_fx) in the same change.
 
 Every function: the actor is the authenticated administrator's id, passed by the route and never a client value
 (SEC-09); it must be an active admin (users.role = 'admin' and is_active), else o_result = 'not_authorized' and nothing
@@ -24,33 +34,45 @@ is read. STABLE, SECURITY DEFINER, search_path = pg_catalog, pg_temp, every refe
 from PUBLIC and every runtime role and granted to hyperchat_app only. Nothing is written, no table is created or granted,
 no existing object is replaced. Results: ok, not_authorized, bad_request, not_found (the creator).
 
-The self-check pins EXECUTE on the three functions for every runtime role and PUBLIC, and that hyperchat_app holds no
-SELECT on the three ledger tables.
+The role list is 0088's RUNTIME (every LOGIN runtime role, 0087's hyperchat_ledger_poster included) plus PUBLIC; not
+0091/0092's RUNTIME, which is a two-role pair for their DML revokes. The REVOKE names every one of them, and the
+self-check pins EXECUTE on the three functions for each (hyperchat_app only) and that hyperchat_app holds no SELECT on
+the three ledger tables.
 """
 
 import importlib.util
 import pathlib
+import re
 
 from alembic import op
 
-revision = "9008"
-down_revision = "0083"
+revision = "0093"
+down_revision = "0092"
 branch_labels = None
 depends_on = None
 
 
 def _load(name: str):
     path = pathlib.Path(__file__).with_name(name)
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9008", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_{revision}", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 _LEDGER_83 = _load("0083_ledger_stripe_postings.py")
-EVERYONE = _LEDGER_83.EVERYONE  # every runtime role at the base head (the invoice scanner included), and PUBLIC
-RUNTIME = _load("0082_identity_matching.py").RUNTIME
+RUNTIME = tuple(_load("0088_stripe_monitor_recovery_reconciler.py").RUNTIME)  # every LOGIN runtime role (0087's poster)
+EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
 FX_KIND = _LEDGER_83.FX_KIND
+assert "hyperchat_ledger_poster" in RUNTIME and "hyperchat_app" in RUNTIME
+
+# R2: 0090's batch-close exclusion, verbatim. It reads p.streamer_id, p_as_of and the lateral f (the creator's
+# ledger_payout_account_fingerprint); the summary provides exactly those names, so the text runs unchanged.
+_EXCLUSION = re.search(r"CASE WHEN f\.o_account IS NULL.*? END(?= AS excluded_reason)",
+                       _load("0090_ledger_payout_batches.py").CLOSE_SQL, re.S)
+assert _EXCLUSION, "0090's exclusion CASE not found"
+EXCLUSION = _EXCLUSION.group(0)
+assert all(r in EXCLUSION for r in ("'account_missing'", "'account_unverified'", "'fx_unreconciled'"))
 
 SUMMARY = "public.ledger_admin_summary(uuid, uuid)"
 ENTRIES = (
@@ -76,9 +98,11 @@ SUMMARY_SQL = f"""
     RETURNS TABLE (o_result text, o_data jsonb)
     LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     DECLARE
-        v_now timestamptz := now();
+        p_as_of timestamptz := now();  -- named as in 0090's close, so its exclusion CASE runs unchanged
         v_figures record;
         v_totals jsonb;
+        v_blocks jsonb;
+        v_excluded text;
     BEGIN
         IF NOT {ADMIN} THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::jsonb; RETURN;
@@ -89,7 +113,7 @@ SUMMARY_SQL = f"""
         IF NOT EXISTS (SELECT 1 FROM public.streamers s WHERE s.id = p_streamer) THEN
             RETURN QUERY SELECT 'not_found'::text, NULL::jsonb; RETURN;
         END IF;
-        SELECT * INTO v_figures FROM public.ledger_payout_figures(p_streamer, v_now);
+        SELECT * INTO v_figures FROM public.ledger_payout_figures(p_streamer, p_as_of);
         SELECT COALESCE(jsonb_agg(jsonb_build_object('entry_kind', t.entry_kind, 'component', t.component,
                                                      'entries', t.n, 'amount_inr_paise', t.total)
                                   ORDER BY t.entry_kind, t.component), '[]'::jsonb)
@@ -97,8 +121,19 @@ SUMMARY_SQL = f"""
           FROM (SELECT l.entry_kind, l.component, count(*) AS n, COALESCE(sum(l.amount_inr_paise), 0)::bigint AS total
                   FROM public.ledger_entries l WHERE l.streamer_id = p_streamer
                  GROUP BY l.entry_kind, l.component) t;
+        SELECT COALESCE(jsonb_agg(jsonb_build_object('scope', b.scope, 'reason', b.reason, 'count', b.n)
+                                  ORDER BY b.scope, b.reason), '[]'::jsonb)
+          INTO v_blocks
+          FROM (SELECT i.scope, i.reason, count(*) AS n FROM public.payout_blocks_in_force(p_streamer, p_as_of) i
+                 GROUP BY i.scope, i.reason) b;
+        SELECT {EXCLUSION}
+          INTO v_excluded
+          FROM (SELECT p_streamer AS streamer_id) p
+          LEFT JOIN LATERAL public.ledger_payout_account_fingerprint(p.streamer_id) f ON true;
         RETURN QUERY SELECT 'ok'::text, jsonb_build_object(
-            'mode', 'shadow', 'streamer_id', p_streamer, 'as_of', v_now,
+            'mode', 'shadow', 'streamer_id', p_streamer, 'as_of', p_as_of,
+            'basis', 'ledger balance before payout blocks and exclusions',
+            'payout_blocks', v_blocks, 'excluded_reason', v_excluded,
             'eligible_net_inr_paise', v_figures.o_eligible_net, 'reserved_inr_paise', v_figures.o_reserved,
             'adjustments_inr_paise', v_figures.o_adjustments, 'instructed_before_inr_paise', v_figures.o_instructed_before,
             'balance_inr_paise', v_figures.o_balance, 'retained_platform_inr_paise', v_figures.o_retained_platform,
@@ -195,7 +230,7 @@ SELF_CHECK_SQL = f"""
             END IF;
         END LOOP;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '9008 stopped: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '0093 stopped: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """
