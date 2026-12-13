@@ -209,6 +209,11 @@ class Settings(BaseSettings):
     # The loop checks every poll whether a fetch is due (24 h after the newest one), so a failure retries next poll.
     exchange_rates_enabled: bool = False
     exchange_rates_poll_seconds: int = Field(default=3600, ge=60, le=86400)
+    # Ledger poster (app.ledger.poster, shadow only): its own unit and role hyperchat_ledger_poster. Off by default. One pass
+    # runs each step's pending writer in batches of ledger_poster_batch postings, at most ledger_poster_max_batches.
+    ledger_poster_enabled: bool = False
+    ledger_poster_batch: int = Field(default=100, ge=1, le=1000)
+    ledger_poster_max_batches: int = Field(default=10, ge=1, le=100)
 
     email_backend: Literal["disabled", "resend"] = "disabled"
     # Used only by the opt-in delivery check (tests/e2e/smoke_integrations.py); the API sends per category (below).
@@ -416,6 +421,9 @@ class Settings(BaseSettings):
     # this is true AND the database state is 'active' (read inside each evaluation transaction); with it true the API
     # refuses to start unless the database carries migration 0035 (app/payments/switch.py).
     payment_accounting_enabled: bool = False
+    # W4 B (OD-3 (a), migration 0084): a processed refund at or above this INR amount (in paise, pro rata of the
+    # donation's amount_inr) alerts as an error, below it as info; a full refund is always an error. app.paymonitor.
+    payment_refund_alert_inr_paise: int = Field(500_000, ge=0, le=10**12)
     # Payment authenticity P3 (migration 0052): also check each webhook with the database's signer and integrity
     # parser and alert on any difference (app/payments/shadow.py). OFF by default; switch it on only after the
     # owner has provisioned the webhook secret (etl.razorpay_webhook_secret). The answer is always today's.

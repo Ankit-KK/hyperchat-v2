@@ -14,6 +14,8 @@
 # itself listens only on its systemd socket, root:www-data 0660, and no HyperChat user is in group www-data (NV5-2);
 # alert delivery and the payment monitor (0054, RG-1) each run from their own root-owned tree in their own group only.
 # A systemd credential of alert delivery (its LoadCredential= drop-in) is a root:root 0600 file its user cannot read.
+# DEV only: the DEV website's apps (web, admin, agency), once installed, each run from their own root-owned tree in
+# hyperchat-frontend.slice, read no backend file, socket or database, and their env files name only their settings.
 #
 # HYPERCHAT_CHECK_PREFIX / _OWNER / _ROOTGROUP / _GROUP / _VGROUP / _PGROUP / _MOUNTINFO exist only for tests/test_deploy_isolation.py (a fake
 # root owned by the test user; there, symlinks must be relative: an absolute one leaves the fake root and fails).
@@ -48,7 +50,7 @@ MOUNTINFO="${HYPERCHAT_CHECK_MOUNTINFO:-/proc/self/mountinfo}"
 # The service user's database roles (pg_ident.conf / pg_ident.production.conf) and every login role (roles.sql).
 SVC_ROLES="hyperchat_app hyperchat_auth hyperchat_lifecycle hyperchat_worker"
 LOGIN_ROLES="hyperchat_alertdelivery hyperchat_app hyperchat_auth hyperchat_lifecycle hyperchat_migrator
-             hyperchat_invoice_scan hyperchat_paymonitor hyperchat_payrecovery hyperchat_rates hyperchat_readonly hyperchat_stepup
+             hyperchat_invoice_scan hyperchat_ledger_poster hyperchat_paymonitor hyperchat_payrecovery hyperchat_rates hyperchat_readonly hyperchat_stepup
              hyperchat_worker"
 # The step-up verifier (S1): its environment may hold only these settings (app.stepup.config.ALLOWED_KEYS).
 STEPUP_KEYS="HYPERCHAT_APP_ENV HYPERCHAT_LOG_LEVEL HYPERCHAT_DB_HOST HYPERCHAT_DB_PORT HYPERCHAT_DB_NAME
@@ -240,11 +242,14 @@ if [ -f "$HBA" ] && [ -f "$IDENT" ]; then
   check "only $VSVC maps to hyperchat_stepup, and $VSVC to nothing else"    awk -v v="$VSVC" '$1 == "hyperchat" && (($3 == "hyperchat_stepup") != ($2 == v))' "$IDENT"
   # migration 0054: alert delivery and the payment monitor, each reachable from its own OS user only
   check "only $SVC-alerts maps to hyperchat_alertdelivery, and it to nothing else" awk -v v="$SVC-alerts" '$1 == "hyperchat" && (($3 == "hyperchat_alertdelivery") != ($2 == v))' "$IDENT"
-  check "only $SVC-paymonitor maps to hyperchat_paymonitor, and it to nothing else" awk -v v="$SVC-paymonitor" '$1 == "hyperchat" && (($3 == "hyperchat_paymonitor") != ($2 == v))' "$IDENT"
+  # migration 0088 (W8): the Stripe monitor's own OS user shares the role (OD-S08-1), never another OS user
+  check "only $SVC-paymonitor and $SVC-stripemon map to hyperchat_paymonitor, and they to nothing else" awk -v v="$SVC-paymonitor" -v w="$SVC-stripemon" '$1 == "hyperchat" && (($3 == "hyperchat_paymonitor") != ($2 == v || $2 == w))' "$IDENT"
   # migration 0065 (F-1): the exchange-rate writer, reachable from its own OS user only
   check "only $SVC-rates maps to hyperchat_rates, and it to nothing else" awk -v v="$SVC-rates" '$1 == "hyperchat" && (($3 == "hyperchat_rates") != ($2 == v))' "$IDENT"
   # migration 0077 (D2): the agency invoice PDF scanner, reachable from its own OS user only (its sandbox user: none)
   check "only $SVC-invscan maps to hyperchat_invoice_scan, and it to nothing else" awk -v v="$SVC-invscan" '$1 == "hyperchat" && (($3 == "hyperchat_invoice_scan") != ($2 == v))' "$IDENT"
+  # migration 0087: the ledger poster, reachable from its own OS user only
+  check "only $SVC-ledger maps to hyperchat_ledger_poster, and it to nothing else" awk -v v="$SVC-ledger" '$1 == "hyperchat" && (($3 == "hyperchat_ledger_poster") != ($2 == v))' "$IDENT"
 else
   fail "$PGCONF/pg_hba.conf or pg_ident.conf missing"
 fi
@@ -399,11 +404,15 @@ reach_problems() {  # reach_problems USER: what USER can reach that it must not,
 }
 supplementary_groups() { grep -E '^[[:space:]]*SupplementaryGroups[[:space:]]*=' "$1"; [ "$?" -le 1 ]; }  # a match is output
 own_group_only() { local g; g="$(id -nG "$1")" || return 1; [ "$g" = "$1" ] || echo "$1 is in: $g (want only $1)"; return 0; }
-for PROC in "alerts alert-delivery alert-delivery.env alert_delivery paymonitor paymonitor.env" \
-            "paymonitor paymonitor paymonitor.env paymonitor alerts alert-delivery.env" \
-            "rates rates rates.env public.exchange_rates paymonitor paymonitor.env" \
-            "invscan invscan invscan.env agency.invoice_scan rates rates.env"; do
-  read -r SUFFIX UNITNAME ENVNAME MODULE OSUFFIX OENVNAME <<<"$PROC"
+# Fields: OS user suffix, unit name, env file, the other process (its tree and env file it must not reach), and last
+# the module with its arguments. The Stripe monitor (0088, W8) must not reach the Razorpay monitor's env file.
+for PROC in "alerts alert-delivery alert-delivery.env paymonitor paymonitor.env alert_delivery" \
+            "paymonitor paymonitor paymonitor.env alerts alert-delivery.env paymonitor" \
+            "stripemon paymonitor-stripe stripemon.env paymonitor paymonitor.env paymonitor --provider stripe" \
+            "rates rates rates.env paymonitor paymonitor.env public.exchange_rates" \
+            "invscan invscan invscan.env rates rates.env agency.invoice_scan" \
+            "ledger ledger-poster ledger-poster.env paymonitor paymonitor.env ledger.poster"; do
+  read -r SUFFIX UNITNAME ENVNAME OSUFFIX OENVNAME MODULE <<<"$PROC"
   PU="$SVC-$SUFFIX"; PAPP="/opt/$PU"; PENV="/etc/$PU/$ENVNAME"; OAPP="/opt/$SVC-$OSUFFIX"; OENV="/etc/$SVC-$OSUFFIX/$OENVNAME"
   PUNIT="$P/etc/systemd/system/$SVC-$UNITNAME.service"; PG="${HYPERCHAT_CHECK_PGROUP:-$PU}"
   if [ ! -f "$PUNIT" ] && [ ! -e "$P$PAPP" ]; then ok "$SVC-$UNITNAME not installed (skipped)"; continue; fi
@@ -441,9 +450,10 @@ for PROC in "alerts alert-delivery alert-delivery.env alert_delivery paymonitor 
   if [ -d "$PUNIT.d" ]; then
     check "${PUNIT#"$P"}.d drop-ins owned by $OWNER, not writable by group/other" \
       find "$PUNIT.d" \( ! -user "$OWNER" -o -perm /0022 \) -print
-    CREDS="$(printf '%s\n' "$CREDS" $(cat "$PUNIT.d"/*.conf 2>/dev/null \
-      | sed -n 's/^[[:space:]]*LoadCredential[[:space:]]*=[^:]*://p') | sort -u)"
   fi
+  # credentials of the unit itself (the Stripe monitor's key, 0088) and of its drop-ins
+  CREDS="$(printf '%s\n' "$CREDS" $(cat "$PUNIT" "$PUNIT.d"/*.conf 2>/dev/null \
+    | sed -n 's/^[[:space:]]*LoadCredential[[:space:]]*=[^:]*://p') | sort -u)"
   while IFS= read -r SRC; do
     [ -n "$SRC" ] || continue
     if [ -f "$P$SRC" ] && [ ! -L "$P$SRC" ]; then
@@ -466,5 +476,82 @@ for PROC in "alerts alert-delivery alert-delivery.env alert_delivery paymonitor 
       reach_problems "$PU"
   fi
 done
+
+# 9. The DEV website (deploy/README.md "DEV website on Oracle"), DEV only: web, admin and agency each run as their own
+#    user from their own root-owned tree (audited like the API's code), in hyperchat-frontend.slice, with an env file
+#    naming only that app's settings, no database mapping, and a unit that hides every backend path. On the server the
+#    user is in its own group only, has no login shell, and cannot read api.env or reach the API socket.
+#    Skipped while neither the unit nor the tree of an app is installed.
+FRONTEND_SETTINGS_web="HYPERCHAT_MEDIA_BASE_URL HYPERCHAT_REVALIDATE_SECRET WEB_HOST_MAP"
+FRONTEND_SETTINGS_admin="ADMIN_HOSTS"
+FRONTEND_SETTINGS_agency="AGENCY_HOSTS INVOICE_UPLOAD_ORIGIN"
+frontend_env_extra() {  # frontend_env_extra FILE APP: settings the app may not have
+  local allowed="FRONTEND_SETTINGS_$2"
+  grep -oE '^[[:space:]]*[A-Za-z0-9_]+=' "$1" | tr -d ' \t=' | grep -vxF -f <(printf '%s\n' ${!allowed}); return 0
+}
+frontend_unit_hides() {  # frontend_unit_hides UNIT: backend paths missing from its InaccessiblePaths
+  local want hidden
+  hidden="$(sed -e ':a' -e '/\\$/N; s/\\\n//; ta' "$1" | sed -n 's/^InaccessiblePaths=//p' | tr ' ' '\n' | sed 's/^-//')"
+  for want in /etc/hyperchat /opt/hyperchat /run/hyperchat-api.sock /run/hyperchat-stepup.sock /run/postgresql \
+              /var/lib/postgresql /var/backups; do
+    grep -qxF "$want" <<<"$hidden" || echo "$1 does not hide $want"
+  done
+  return 0
+}
+frontend_reach() {  # frontend_reach USER TREE: backend files and sockets USER can reach outside its sandbox
+  local u="$1" path
+  # the positive control: reading its own release is what makes a broken runuser or a missing user fail here
+  runuser -u "$u" -- /usr/bin/test -r "$2/current/RELEASE" || echo "$u cannot read its own release"
+  for path in "$ETC/api.env" "$APP/current/backend/RELEASE"; do
+    ! runuser -u "$u" -- /usr/bin/test -r "$path" || echo "$u can read $path"
+  done
+  ! runuser -u "$u" -- /usr/bin/test -w /run/hyperchat-api.sock || echo "$u can connect to /run/hyperchat-api.sock"
+  return 0
+}
+if [ "$1" = dev ]; then
+  SLICE="$P/etc/systemd/system/hyperchat-frontend.slice"
+  for FAPP in web admin agency; do
+    FU="hyperchat-$FAPP"; FTREE="/opt/$FU"; FUNIT="$P/etc/systemd/system/$FU.service"; FENV="/etc/$FU/$FAPP.env"
+    if [ ! -f "$FUNIT" ] && [ ! -e "$P$FTREE" ]; then ok "$FU not installed (skipped)"; continue; fi
+    audit_code "$FTREE"
+    if [ -f "$FUNIT" ]; then
+      check "${FUNIT#"$P"} owned by $OWNER, not writable by group/other" find "$FUNIT" \( ! -user "$OWNER" -o -perm /0022 \) -print
+      WANT="$FU $FU hyperchat-frontend.slice $FTREE/current/apps/$FAPP"
+      GOT="$(unit_value "$FUNIT" User) $(unit_value "$FUNIT" Group) $(unit_value "$FUNIT" Slice) $(unit_value "$FUNIT" WorkingDirectory)"
+      [ "$GOT" = "$WANT" ] && ok "$FU runs as $FU in hyperchat-frontend.slice from $FTREE" || fail "$FU unit: '$GOT' (want '$WANT')"
+      OOM="$(unit_value "$FUNIT" OOMScoreAdjust)"
+      [ "${OOM:-0}" -gt 0 ] 2>/dev/null && ok "$FU is ended before the backend under memory pressure (OOMScoreAdjust $OOM)" \
+        || fail "$FU OOMScoreAdjust '${OOM:-unset}' (want > 0)"
+      check "$FU has no supplementary group" supplementary_groups "$FUNIT"
+      check "$FU hides the backend's files, sockets and database" frontend_unit_hides "$FUNIT"
+    else
+      fail "${FUNIT#"$P"} missing"
+    fi
+    if [ -f "$P$FENV" ]; then
+      MODE="$(stat -c '%U:%G %a' "$P$FENV")"
+      case "$MODE" in "$OWNER:${HYPERCHAT_CHECK_FGROUP:-$FU} 640" | "$OWNER:$OWNER 600") ok "$FAPP.env is $MODE" ;; *) fail "$FENV is $MODE (want $OWNER:$FU 640)" ;; esac
+      check "$FAPP.env names only $FAPP's settings (no database setting or backend secret)" frontend_env_extra "$P$FENV" "$FAPP"
+    else
+      ok "$FENV absent (optional)"
+    fi
+    check "pg_ident never maps $FU" awk -v u="$FU" '$1 == "hyperchat" && $2 == u' "$IDENT"
+    if [ -z "$P" ]; then
+      SHELL_="$(getent passwd "$FU" | cut -d: -f7)"
+      case "$SHELL_" in
+        /usr/sbin/nologin | /sbin/nologin | /bin/false | /usr/bin/false) ok "$FU has no login shell" ;;
+        *) fail "$FU login shell is '${SHELL_:-no such user}'" ;;
+      esac
+      check "$FU is in its own group only" own_group_only "$FU"
+      check "$FU cannot read api.env or the API release, or reach the API socket" frontend_reach "$FU" "$FTREE"
+    fi
+  done
+  if [ -f "$SLICE" ]; then
+    for key in MemoryMax MemorySwapMax CPUQuota CPUWeight TasksMax; do
+      [ -n "$(unit_value "$SLICE" "$key")" ] && ok "hyperchat-frontend.slice sets $key" || fail "hyperchat-frontend.slice has no $key"
+    done
+  elif [ -e "$P/etc/systemd/system/hyperchat-web.service" ] || [ -e "$P/opt/hyperchat-web" ]; then
+    fail "hyperchat-frontend.slice missing while a website app is installed"
+  fi
+fi
 
 exit "$FAILED"

@@ -26,12 +26,17 @@ REVERSED_INR = (f"(CASE WHEN COALESCE(dr.applied_reversed_paise, 0) <= 0 OR COAL
                 f"{_CAPTURED}), {_CAPTURED}) / 100 END)::numeric(12,2)")
 NET_INR = f"(d.amount_inr - {REVERSED_INR})"
 
-# PAY-15 stage 5 (D6, D2; S5-D1, S5-D2): the creator's coarse per-donation flag, from the accounting state only (never
-# the evidence tables). A hold wins over an applied reversal, which wins over an open dispute; no hold code, F-BOTH
-# or provider detail is ever exposed. NULL without a reversal row (always while the accounting switch is off).
+# PAY-15 stage 5 (D6, D2; S5-D1, S5-D2): the creator's coarse per-donation flag. A hold wins over an applied reversal,
+# which wins over an open dispute; no hold code, F-BOTH or provider detail is ever exposed. under_review and reversed
+# come from the accounting state; dispute_open (OD-12, W4 B) from the current evidence (payment_integrity_current, which
+# the API role reads; the dashboard repository is the only caller).
 REVERSAL_FLAG = ("(CASE WHEN dr.hold IS NOT NULL THEN 'under_review' "
                  "WHEN COALESCE(dr.applied_reversed_paise, 0) > 0 THEN 'reversed' "
-                 "WHEN 'F-OPEN' = ANY (COALESCE(dr.flags, '{}'::text[])) THEN 'dispute_open' END)")
+                 # OD-12 (W4 B): an open dispute is read from the current evidence of the completing payment, so it
+                 # shows while accounting is off and for a Stripe donation (whose F-OPEN the core never sets)
+                 "WHEN EXISTS (SELECT 1 FROM public.payment_integrity_current ic WHERE ic.donation_id = d.id "
+                 "AND ic.kind = 'dispute' AND ic.provider_payment_id = d.provider_payment_id "
+                 "AND ic.status IN ('open', 'under_review', 'action_required')) THEN 'dispute_open' END)")
 
 # Goal progress (D5: the active goal window only; ended goals are not rewritten): paid and approved donations since
 # the goal was activated. One query for the public page and the realtime / OBS goal-progress event.
