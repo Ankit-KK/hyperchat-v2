@@ -1,4 +1,4 @@
-"""The settlement report parser (migration 9006): pure, fixture files only (never a real report). The column mapping is
+"""The settlement report parser (migration 0094): pure, fixture files only (never a real report). The column mapping is
 PROVISIONAL, so these fixtures follow the documented fields and sample arithmetic; a real export or API response replaces
 them when the mapping is frozen."""
 

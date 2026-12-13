@@ -1,4 +1,4 @@
-"""Settlement report parsing (ledger item 5, migration 9006): PURE, no database and no network.
+"""Settlement report parsing (ledger item 5, migration 0094): PURE, no database and no network.
 
 An administrator uploads the gateway's own report; this module turns it into the whitelisted, normalised rows the
 database definer `ledger_settlement_import` validates again. A file is accepted whole or not at all: any bad row,

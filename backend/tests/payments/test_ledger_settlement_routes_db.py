@@ -1,4 +1,4 @@
-"""Ledger item 5 (migration 9006) over HTTP: the real API, cookies, CSRF and Origin, the real step-up verifier with a
+"""Ledger item 5 (migration 0094) over HTTP: the real API, cookies, CSRF and Origin, the real step-up verifier with a
 software passkey, and PostgreSQL. The report is the raw request body; the SHA-256 is computed by the server; a dry run
 writes nothing and needs no grant; an import needs a grant even in draft and an already-stored file spends none; a bank
 receipt has NO write route (the owner records it with psql); the admins read receipts and reconciliations."""

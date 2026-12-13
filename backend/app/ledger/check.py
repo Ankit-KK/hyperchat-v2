@@ -18,7 +18,7 @@ invariant violation (0 otherwise). A poster that has not caught up yet is report
   L6  no entry for an imported legacy donation (PAY15-D8: its history is the cutover opening balance).
   L7  (0083, NEW-L1) every non-INR Stripe recognition has exactly one provisional FX record, explaining its gross and
       amount_inr at the donation's own rate snapshot; no other donation has one, and no record lacks its recognition.
-  L8  (9006, settlement records) every settlement match that names a ledger entry names the real gross recognition of the
+  L8  (0094, settlement records) every settlement match that names a ledger entry names the real gross recognition of the
       donation it says, in the line's provider and for the line's payment id. Findings list match ids, not donations.
 """
 

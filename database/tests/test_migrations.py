@@ -91,9 +91,9 @@ EXPECTED_TABLES = {
     "ledger_payout_batch_events", "ledger_payout_manifests",  # 0090
     "legal_document_kinds", "legal_documents", "legal_acceptances",  # 0091
     "legal_viewer_terms_switch",  # 0092
-    "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states",  # 9006 (settlement records)
-    "ledger_settlement_lines", "ledger_settlement_line_states", "ledger_settlement_matches",  # 9006
-    "ledger_settlement_receipts", "ledger_settlement_reconciliations", "ledger_settlement_policy",  # 9006
+    "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states",  # 0094 (settlement records)
+    "ledger_settlement_lines", "ledger_settlement_line_states", "ledger_settlement_matches",  # 0094
+    "ledger_settlement_receipts", "ledger_settlement_reconciliations", "ledger_settlement_policy",  # 0094
 }
 
 
@@ -929,7 +929,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # pins them exactly and test_0093 the round trip
                 "ledger_admin_summary(uuid,uuid)", "ledger_admin_fx(uuid,uuid,integer)",
                 "ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)",
-                # 9006 (settlement records): readonly SELECT on the nine tables, app's EXECUTE on the five definers
+                # 0094 (settlement records): readonly SELECT on the nine tables, app's EXECUTE on the five definers
                 # (everything else, the receipt entry included, owner-only); the migration's self-check pins them exactly
                 "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states", "ledger_settlement_lines",
                 "ledger_settlement_line_states", "ledger_settlement_matches", "ledger_settlement_receipts",
@@ -7350,8 +7350,8 @@ def test_0093_round_trip(monkeypatch):
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
-# ── ledger item 5: settlement records (migration 9006, placeholder number) ──
-SETTLEMENT = "9006"
+# ── ledger item 5: settlement records (migration 0094) ──
+SETTLEMENT = "0094"
 SETTLEMENT_FUNCTIONS = ("ledger_settlement_row_ok", "ledger_settlement_validate", "ledger_settlement_diff",
                         "ledger_settlement_ready", "ledger_settlement_classify", "ledger_settlement_rematch",
                         "ledger_settlement_reconcile", "ledger_settlement_status", "ledger_settlement_import",
@@ -7371,7 +7371,7 @@ def _settlement_state() -> tuple:
 
 
 def test_settlement_records_round_trip_and_the_downgrade_refuses_while_a_batch_or_receipt_exists(monkeypatch):
-    """Head-agnostic: down to the revision before 9006 and back to 9006 explicitly. The step-up action CHECK follows the
+    """Head-agnostic: down to the revision before 0094 and back to 0094 explicitly. The step-up action CHECK follows the
     objects, and rolling back a deployed record store is a restore, so the downgrade refuses while a batch or a receipt
     exists (each on its own)."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
@@ -7403,7 +7403,7 @@ def test_settlement_records_round_trip_and_the_downgrade_refuses_while_a_batch_o
                                           (receipt, "ledger_settlement_receipts", "reference", "MIGTEST")):
             with _owner() as conn:
                 conn.execute(sql)
-            with pytest.raises(Exception, match="downgrade of 9006 refused"):
+            with pytest.raises(Exception, match="downgrade of 0094 refused"):
                 command.downgrade(cfg, before)
             assert _settlement_state() == (True, len(SETTLEMENT_FUNCTIONS), True)
             drop(table, column, value)

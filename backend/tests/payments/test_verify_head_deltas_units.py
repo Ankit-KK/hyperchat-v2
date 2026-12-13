@@ -1862,7 +1862,7 @@ def test_the_admin_ledger_reads_head_moves_no_payment_expectation():
         FIXTURE_LEDGER_READS["behaviour_heads"][LEDGER_READS_HEAD]]
     assert snap == snapshot.canonical(after_fields(TERMS_HEAD))
     assert found(at(LEDGER_READS_HEAD), LEDGER_READS_HEAD) == []
-SETTLEMENT_HEAD = "9006"  # shared ledger item 5, settlement records (placeholder number)
+SETTLEMENT_HEAD = "0094"  # shared ledger item 5, settlement records
 FIXTURE_SETTLEMENT = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SETTLEMENT_HEAD}.json"))
                                 .read_text(encoding="utf-8"))
 SETTLEMENT_TABLES = ("ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states",
@@ -1877,7 +1877,7 @@ SETTLEMENT_FNS = SETTLEMENT_DEFINERS | {"ledger_settlement_row_ok", "ledger_sett
 
 
 def test_the_settlement_head_adds_its_functions_tables_and_triggers_and_repins_nothing():
-    """Head 9006: fourteen new functions (six definers for hyperchat_app, eight owner-only), eight append-only tables
+    """Head 0094: fourteen new functions (five definers for hyperchat_app, nine owner-only), eight append-only tables
     with their trigger pairs and the policy table, no runtime right on any; every other expectation is the preceding
     head's (head-agnostic)."""
     heads = list(verify.HEAD_DELTAS)

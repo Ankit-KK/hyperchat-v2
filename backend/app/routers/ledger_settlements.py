@@ -1,4 +1,4 @@
-"""Ledger settlement records (migration 9006, ledger item 5): SHADOW EVIDENCE ONLY, fail-closed.
+"""Ledger settlement records (migration 0094, ledger item 5): SHADOW EVIDENCE ONLY, fail-closed.
 
 Nothing here moves money: no ledger entry, payout rule, instruction or figure is written, no outbound client exists, and
 no payout function reads these tables (a settlement, a receipt or a reconciliation never authorizes a payout).

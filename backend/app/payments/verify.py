@@ -2291,29 +2291,30 @@ HEAD_DELTAS = {
                              "ledger (summary with the payout blocks in force and 0090's exclusion, entries, FX "
                              "records), each refusing a non-admin actor, EXECUTE hyperchat_app only; no table, grant, "
                              "trigger or role changes, no write, and no existing ledger or payment object is replaced"),
-    "9006": _delta(
-        "shared ledger item 5 PR 1, settlement records (placeholder 9006; coordinator-approved design r2 2026-12-09): "
+    "0094": _delta(
+        "shared ledger item 5 PR 1, settlement records (migration 0094; coordinator-approved design r2 2026-12-09): "
         "SHADOW EVIDENCE ONLY. Eight append-only owner-owned tables (0067's ledger_entries_append_only, the owner too) and "
         "the owner's policy row, hyperchat_readonly SELECT only (the verifier reads none of their rows); five "
         "hyperchat_app definers (file import and its dry-run preview, the batch list, the receipt and reconciliation "
         "lists; the import is step-up anchored, a grant required even in draft) and nine owner-only functions (the bank-receipt "
         "entry among them: the owner records a receipt with psql, 0080's convention, and a Stripe hyperchat_control receipt "
         "is refused as arrangement_not_approved). No ledger entry, payout rule, instruction or figure is written; no payout function reads these tables; "
-        "0072's refusing ledger_settlement_record seam and 0075 are untouched; no new role.",
-        functions={"ledger_settlement_row_ok": _fn("e jsonb", "boolean", "plpgsql", _SPT, volatile="s"),
-                   "ledger_settlement_validate": _fn("p_provider text, p_rows jsonb", "text", "plpgsql", _SPT, volatile="s"),
-                   "ledger_settlement_diff": _fn("p_provider text, p_rows jsonb", "record", "sql", _SPT, volatile="s"),
-                   "ledger_settlement_ready": _fn("p_provider text, p_settled boolean, p_on_hold boolean, p_status text", "boolean", "sql", _SPT, volatile="i"),
-                   "ledger_settlement_classify": _fn("p_provider text, p_kind text, p_payment_id text, p_currency text, p_gross bigint, p_ready boolean", "record", "plpgsql", _SPT, volatile="s"),
-                   "ledger_settlement_rematch": _fn("p_batch bigint, p_settlements bigint[]", "integer", "plpgsql", _SPT),
-                   "ledger_settlement_reconcile": _fn("p_provider text, p_ref text", "integer", "plpgsql", _SPT),
-                   "ledger_settlement_status": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record", "sql", _SPT, volatile="s"),
-                   "ledger_settlement_import": _fn("p_provider text, p_label text, p_sha256 text, p_size bigint, p_format text, p_unit text, p_rows jsonb", "jsonb", "plpgsql", _SPT),
-                   "ledger_settlement_preview": _fn("p_actor uuid, p_provider text, p_sha256 text, p_rows jsonb", "jsonb", "plpgsql", _SPT, volatile="s"),
-                   "ledger_settlement_batches_list": _fn("", "record", "sql", _SPT, volatile="s"),
-                   "ledger_settlement_receipt_record": _fn("p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint", "jsonb", "plpgsql", _SPT),
-                   "ledger_settlement_receipts_list": _fn("", "record", "sql", _SPT, volatile="s"),
-                   "ledger_settlement_reconciliations_list": _fn("p_provider text, p_open_only boolean", "record", "sql", _SPT, volatile="s")},
+        "0072's refusing ledger_settlement_record seam and 0075 are untouched; no new role. All fourteen run with "
+        "search_path = pg_catalog, pg_temp, every object schema-qualified; the REVOKEs cover 0088's RUNTIME and PUBLIC.",
+        functions={"ledger_settlement_row_ok": _fn("e jsonb", "boolean", "plpgsql", _SPT_ONLY, volatile="s"),
+                   "ledger_settlement_validate": _fn("p_provider text, p_rows jsonb", "text", "plpgsql", _SPT_ONLY, volatile="s"),
+                   "ledger_settlement_diff": _fn("p_provider text, p_rows jsonb", "record", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_settlement_ready": _fn("p_provider text, p_settled boolean, p_on_hold boolean, p_status text", "boolean", "sql", _SPT_ONLY, volatile="i"),
+                   "ledger_settlement_classify": _fn("p_provider text, p_kind text, p_payment_id text, p_currency text, p_gross bigint, p_ready boolean", "record", "plpgsql", _SPT_ONLY, volatile="s"),
+                   "ledger_settlement_rematch": _fn("p_batch bigint, p_settlements bigint[]", "integer", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_reconcile": _fn("p_provider text, p_ref text", "integer", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_status": _fn("p_streamer uuid, p_as_of timestamp with time zone", "record", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_settlement_import": _fn("p_provider text, p_label text, p_sha256 text, p_size bigint, p_format text, p_unit text, p_rows jsonb", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_preview": _fn("p_actor uuid, p_provider text, p_sha256 text, p_rows jsonb", "jsonb", "plpgsql", _SPT_ONLY, volatile="s"),
+                   "ledger_settlement_batches_list": _fn("", "record", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_settlement_receipt_record": _fn("p_provider text, p_stage text, p_settlement_ref text, p_reference text, p_currency text, p_amount bigint, p_received_on date, p_last4 text, p_note text, p_supersedes bigint", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_receipts_list": _fn("", "record", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_settlement_reconciliations_list": _fn("p_provider text, p_open_only boolean", "record", "sql", _SPT_ONLY, volatile="s")},
         pins={"ledger_settlement_row_ok": "91861d802cc5f77204389319652a8185",
               "ledger_settlement_validate": "11fb855f91d8528f7c5fccb885f39d62",
               "ledger_settlement_diff": "ca8b30970401d6e52af433e61894b3e8",

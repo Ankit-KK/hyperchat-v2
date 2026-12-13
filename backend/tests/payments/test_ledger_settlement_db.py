@@ -1,4 +1,4 @@
-"""Ledger item 5 (migration 9006) on PostgreSQL: settlement records as SHADOW EVIDENCE. A file is accepted whole or not at
+"""Ledger item 5 (migration 0094) on PostgreSQL: settlement records as SHADOW EVIDENCE. A file is accepted whole or not at
 all, with a step-up grant even in draft; lines are matched to the ledger and to 0083's FX rows only once the provider says
 they are settled; matches are append-only and the newest governs; the BANK RECEIPT is a separate record reconciled against
 the provider's net; a dry run writes nothing; nothing in the ledger, the payout rules or the figures changes, and no payout
@@ -180,6 +180,38 @@ def test_other_roles_cannot_import_preview_or_record_a_receipt(role):
     with as_role(role) as conn, pytest.raises(REFUSED):
         conn.execute("SELECT public.ledger_settlement_receipt_record('razorpay', 'bank_credit', NULL, NULL, 'INR', 1, "
                      "current_date, NULL, NULL, NULL)")
+
+
+def test_no_role_in_the_cluster_but_the_intended_ones_holds_a_right_the_ledger_poster_included():
+    """0094's role list is 0088's RUNTIME and PUBLIC; this sweep is over the catalog, not a list, so a role the list
+    missed (or one added later) is caught too: EXECUTE on the five app definers is hyperchat_app's alone, nobody
+    executes the nine owner-only functions, and readonly's SELECT is the only table right."""
+    with fixture_db() as conn:
+        roles = [r[0] for r in conn.execute(
+            "SELECT rolname::text FROM pg_catalog.pg_roles WHERE rolname LIKE 'hyperchat%%' AND NOT rolsuper "
+            "AND rolname <> ALL(%s) ORDER BY 1", (["hyperchat_owner", "hyperchat_migrator"],))]
+        assert {"hyperchat_ledger_poster", "hyperchat_ledger", "hyperchat_readonly", "hyperchat_app"} <= set(roles)
+        assert set(ROLES) - {"public"} <= set(roles)
+        for fn in APP_FUNCTIONS | OWNER_FUNCTIONS:
+            executes = {r for r in (*roles, "public") if conn.execute(
+                "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (r, fn)).fetchone()[0]}
+            assert executes == ({"hyperchat_app"} if fn in APP_FUNCTIONS else set()), (fn, executes)
+        for t in TABLES:
+            for priv in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"):
+                holders = {r for r in (*roles, "public") if conn.execute(
+                    "SELECT has_table_privilege(%s, %s, %s)", (r, f"public.{t}", priv)).fetchone()[0]}
+                assert holders == ({"hyperchat_readonly"} if priv == "SELECT" else set()), (t, priv, holders)
+
+
+def test_every_settlement_function_has_the_standard_search_path_and_only_the_five_are_definers():
+    with fixture_db() as conn:
+        rows = {r[0]: (r[1], r[2]) for r in conn.execute(
+            "SELECT p.oid::regprocedure::text, p.prosecdef, p.proconfig FROM pg_catalog.pg_proc p "
+            "WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'ledger\\_settlement\\_%%' "
+            "AND p.proname <> 'ledger_settlement_record'")}  # 0072's refusing seam is not 0094's
+    expected = {fn.removeprefix("public.").replace(", ", ","): fn in APP_FUNCTIONS for fn in APP_FUNCTIONS | OWNER_FUNCTIONS}
+    assert {k.removeprefix("public.").replace(", ", ","): v[0] for k, v in rows.items()} == expected
+    assert all(config == ["search_path=pg_catalog, pg_temp"] for _, config in rows.values()), rows
 
 
 def test_the_app_cannot_read_or_write_the_tables_only_through_the_definers():

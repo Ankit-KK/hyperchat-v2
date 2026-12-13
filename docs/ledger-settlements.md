@@ -1,4 +1,4 @@
-# Ledger settlement records (migration 9006, ledger item 5)
+# Ledger settlement records (migration 0094, ledger item 5)
 
 **Shadow evidence only. Nothing here moves money, posts to the ledger, changes a payout rule, instruction or figure, or
 calls a gateway. No payout function reads these tables: a settlement, a bank receipt or a reconciliation never authorizes a
@@ -25,7 +25,9 @@ r2). Provider-reported facts and the bank receipt are **separate records, never 
 
 All are owner-owned; all but the policy row are append-only for every role, the owner too (0067's
 `ledger_entries_append_only`). The only runtime access is `hyperchat_readonly` SELECT and, through five definers,
-`hyperchat_app`. No new database role in this PR.
+`hyperchat_app`. No new database role in this PR. The REVOKEs and the migration's self-check cover every LOGIN runtime
+role (0088's list, `hyperchat_ledger_poster` included) and PUBLIC. All fourteen functions run with
+`search_path = pg_catalog, pg_temp` and name every object by its schema.
 
 ## How a line is matched
 By `(provider, provider_payment_id)` against the ledger's `gross_recognized` entry (Razorpay `pay_...`, Stripe the

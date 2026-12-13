@@ -1,7 +1,7 @@
 """Shared ledger item 5, PR 1: settlement records, SHADOW EVIDENCE ONLY (coordinator-approved design r2, 2026-12-09).
 
-Revision ID: 9006  (placeholder; the coordinator renumbers at merge)
-Revises: 0083
+Revision ID: 0094
+Revises: 0093
 
 A settlement record is a gateway's own report of what it paid out and for which payments: a Razorpay settlement
 (`setl_...`) made of reconciliation rows, a Stripe payout (`po_...`) made of balance transactions. PR 1 holds the evidence
@@ -55,9 +55,12 @@ Objects (owner-owned; the append-only tables use 0067's ledger_entries_append_on
       step-up action); a Stripe hyperchat_control receipt is refused as arrangement_not_approved (no arrangement is
       approved; the arrangements PR relaxes it).
 
-No new database role in this PR (the sync worker's hyperchat_settle comes with the Razorpay PR). The step-up action CHECK
-gains the two actions (0082's pattern). A self-check refuses unless the grants are exactly these. Downgrade refuses while
-any batch or receipt exists.
+No new database role in this PR (the sync worker's hyperchat_settle comes with the Razorpay PR). The role list is 0088's
+RUNTIME (every LOGIN runtime role, 0087's hyperchat_ledger_poster included) plus PUBLIC, as 0093: not 0091/0092's RUNTIME,
+a two-role DML pair. Every REVOKE names all of them and the self-check sweeps all of them. Every function, definer or not,
+runs with search_path = pg_catalog, pg_temp and names every object by its schema. The step-up action CHECK gains the
+import action (0082's pattern). A self-check refuses unless the grants are exactly these. Downgrade refuses while any
+batch or receipt exists.
 """
 
 import importlib.util
@@ -65,18 +68,19 @@ import pathlib
 
 from alembic import op
 
-revision = "9006"
-down_revision = "0083"
+revision = "0094"
+down_revision = "0093"
 branch_labels = None
 depends_on = None
 
-OWNER_FN = "SET search_path = pg_catalog, public, pg_temp"
-DEFINER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
+# every function, definer or not: pg_catalog then pg_temp, no public; every object is schema-qualified (0052, 0088)
+OWNER_FN = "SET search_path = pg_catalog, pg_temp"
+DEFINER = f"SECURITY DEFINER {OWNER_FN}"
 
 
 def _load(name: str):
     path = pathlib.Path(__file__).with_name(name)
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9006", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_0094", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -92,7 +96,9 @@ def _previous_actions() -> tuple:
     raise RuntimeError("no earlier step-up action list")
 
 
-EVERYONE = _load("0083_ledger_stripe_postings.py").EVERYONE  # every runtime role at the base head, and PUBLIC
+RUNTIME = tuple(_load("0088_stripe_monitor_recovery_reconciler.py").RUNTIME)  # every LOGIN runtime role (0087's poster)
+EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))  # the REVOKEs and the self-check name every one of them
+assert "hyperchat_ledger_poster" in RUNTIME and "hyperchat_ledger" in RUNTIME and "hyperchat_app" in RUNTIME
 OLD_ACTIONS = _previous_actions()
 ACTION = "ledger.settlement.import"
 ACTIONS = OLD_ACTIONS + (ACTION,)  # app.stepup.canonical.ACTIONS
@@ -861,16 +867,14 @@ SELF_CHECK_SQL = _sql("""
             END LOOP;
         END LOOP;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '9006 stopped: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '0094 stopped: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """, late=("ROLES", "TABLE_NAMES", "FUNCTIONS", "APP_FUNCTIONS"))
 
 
 def _self_check() -> str:
-    roles = [r for r in EVERYONE.split(", ") if r != "PUBLIC"] + ["public"]
-    if "hyperchat_ledger" not in roles:
-        roles.append("hyperchat_ledger")
+    roles = [*RUNTIME, "public"]
     return (SELF_CHECK_SQL.replace("@ROLES@", _Q(roles)).replace("@TABLE_NAMES@", _Q(TABLES))
             .replace("@FUNCTIONS@", _Q(FUNCTIONS)).replace("@APP_FUNCTIONS@", _Q(APP_FUNCTIONS)))
 
@@ -907,10 +911,10 @@ def downgrade() -> None:
         DO $$
         BEGIN
             IF EXISTS (SELECT 1 FROM public.{BATCHES}) OR EXISTS (SELECT 1 FROM public.{RECEIPTS}) THEN
-                RAISE EXCEPTION 'downgrade of 9006 refused: settlement records exist (rollback of a deployed ledger is a restore)';
+                RAISE EXCEPTION 'downgrade of 0094 refused: settlement records exist (rollback of a deployed ledger is a restore)';
             END IF;
             IF EXISTS (SELECT 1 FROM public.stepup_challenges WHERE action = '{ACTION}') THEN
-                RAISE EXCEPTION 'downgrade of 9006 stopped: step-up challenges for settlement records exist';
+                RAISE EXCEPTION 'downgrade of 0094 stopped: step-up challenges for settlement records exist';
             END IF;
         END $$
     """)
