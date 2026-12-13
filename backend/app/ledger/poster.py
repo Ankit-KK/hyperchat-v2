@@ -1,11 +1,15 @@
 """The ledger poster (shadow only): python -m app.ledger.poster, one pass per start (hyperchat-ledger-poster.timer).
 
-It is the only caller of the ledger's writers, as the role hyperchat_ledger_poster (migration 0087: LOGIN, EXECUTE on
-the two pending walkers only, no table access; 0067's hyperchat_ledger stays NOLOGIN). Each step calls a pending walker that finds its own work and posts through the single-donation
-writer under the ledger's advisory lock:
-  1. ledger_post_pending(n)             (0067) recognitions and PAY-15 reversals -> ledger_post_donation
-  2. agency_commission_post_pending(n)  (0073) commission accruals and reversals -> agency_commission_post
-Commission follows the ledger (it accrues only on what the ledger recognized), so the order is fixed.
+It is the only caller of the ledger's writers, as the role hyperchat_ledger_poster (migrations 0087 and 9101: LOGIN,
+EXECUTE on three pending walkers only, no table access; 0067's hyperchat_ledger stays NOLOGIN). Each step calls a pending
+walker that finds its own work and posts through the single-donation writer under the ledger's advisory lock:
+  1. ledger_post_pending(n)              (0067) recognitions and PAY-15 reversals -> ledger_post_donation
+  2. ledger_post_stripe_pending_gated(n) (9101) Stripe recognitions and reversals -> 0083's ledger_post_stripe_pending,
+                                         ONLY when ledger_poster_stripe_enabled is true (gate 2) AND the owner's database
+                                         switch is on (gate 1); while the switch is off it returns {"disabled": 0}
+  3. agency_commission_post_pending(n)   (0073) commission accruals and reversals -> agency_commission_post
+Commission follows every recognition it accrues on (0073's walker reads gross_recognized rows of any provider, Stripe's
+included), so the order is fixed.
 
 Idempotent and resumable: the writers post each fact once and the walkers skip what is posted, so a re-run is a
 no-op and a crash loses at most the open batch (each call is its own transaction on an autocommit connection).
@@ -14,8 +18,8 @@ the role's statement_timeout (roles.sql), or a timeout rolls back the whole batc
 codes and counts only: no donation, creator or payment id.
 
 Not here: the 0075 payout build (ledger_payout_shadow_build) is per creator and this role cannot enumerate creators;
-it stays an operator action for each G5 shadow period. Stripe: W7's posting writers (migration 0083) are appended to
-STEPS in a follow-up once 0083 is merged; nothing Stripe is called before then.
+it stays an operator action for each G5 shadow period. With ledger_poster_stripe_enabled false (the default) no Stripe SQL
+is issued at all.
 """
 
 import logging
@@ -25,16 +29,24 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 log = logging.getLogger("hyperchat.ledger.poster")
-ROLE = "hyperchat_ledger_poster"  # migration 0087: EXECUTE on the two pending walkers only
-# (step, pending walker, the outcome codes that are postings). Stripe seam: W7's 0083 walker is appended here.
+ROLE = "hyperchat_ledger_poster"  # migrations 0087 and 9101: EXECUTE on the three pending walkers only
+_RECOGNITIONS = frozenset({"recognized", "reversed", "recognized_reversed"})
+# (step, pending walker, the outcome codes that are postings)
 STEPS = (
-    ("ledger", "SELECT public.ledger_post_pending(%s)", frozenset({"recognized", "reversed", "recognized_reversed"})),
+    ("ledger", "SELECT public.ledger_post_pending(%s)", _RECOGNITIONS),
     ("agency_commission", "SELECT public.agency_commission_post_pending(%s)",
      frozenset({"accrued", "on_hold", "reversed", "accrued_reversed", "on_hold_reversed"})),
 )
+# 0083's Stripe walker through 9101's gate; "disabled" (the switch is off) is never a posting
+STRIPE_STEP = ("stripe", "SELECT public.ledger_post_stripe_pending_gated(%s)", _RECOGNITIONS)
 
 
-def run_pass(conn: psycopg.Connection, batch: int, max_batches: int) -> dict:
+def steps(stripe: bool) -> tuple:
+    """The steps of a pass: Stripe, when enabled, after the Razorpay ledger and before commission."""
+    return (STEPS[0], STRIPE_STEP, STEPS[1]) if stripe else STEPS
+
+
+def run_pass(conn: psycopg.Connection, batch: int, max_batches: int, stripe: bool = False) -> dict:
     """One pass of every step on `conn` (autocommit, acting as hyperchat_ledger_poster). Returns, per step, the postings,
     the batches run and the last batch's outcome counts (refused or held donations are re-counted by every batch)."""
     if not conn.autocommit:
@@ -42,7 +54,7 @@ def run_pass(conn: psycopg.Connection, batch: int, max_batches: int) -> dict:
     if conn.execute("SELECT current_user").fetchone()[0] != ROLE:  # the live session, not only the setting
         raise PermissionError(f"the poster runs only as {ROLE}")
     out = {}
-    for name, sql, postings in STEPS:
+    for name, sql, postings in steps(stripe):
         posted = batches = 0
         counts: dict = {}
         while batches < max_batches:
@@ -70,7 +82,8 @@ def run_cli(settings) -> int:
     params["application_name"] = "hyperchat-ledger-poster"
     try:
         with psycopg.connect(make_conninfo(**params), autocommit=True) as conn:
-            result = run_pass(conn, settings.ledger_poster_batch, settings.ledger_poster_max_batches)
+            result = run_pass(conn, settings.ledger_poster_batch, settings.ledger_poster_max_batches,
+                              stripe=settings.ledger_poster_stripe_enabled)
     except PermissionError:
         print(f"refused: the session is not {ROLE}", file=sys.stderr)
         return 2

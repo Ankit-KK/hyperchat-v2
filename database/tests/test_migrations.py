@@ -925,7 +925,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0093 (admin ledger reads): app's EXECUTE on its three read-only definers; the migration's self-check
                 # pins them exactly and test_0093 the round trip
                 "ledger_admin_summary(uuid,uuid)", "ledger_admin_fx(uuid,uuid,integer)",
-                "ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)")
+                "ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)",
+                # 9101 (M-LB1, placeholder): the poster's EXECUTE on the gated Stripe walker; the migration's self-check
+                # pins it exactly and test_9101 the round trip
+                "ledger_post_stripe_pending_gated(integer)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7337,5 +7340,56 @@ def test_0093_round_trip(monkeypatch):
         command.upgrade(cfg, "0093")
         assert _ledger_reads_count() == 3
     finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 9101 (placeholder), M-LB1: the Stripe poster behind the owner's switch, default off ──
+def _switch_9101() -> tuple:
+    with _owner() as conn:
+        table = conn.execute("SELECT to_regclass('public.ledger_stripe_posting_switch') IS NOT NULL").fetchone()[0]
+        rows = conn.execute("SELECT count(*) FROM public.ledger_stripe_posting_switch").fetchone()[0] if table else None
+        gated = conn.execute("SELECT to_regprocedure('public.ledger_post_stripe_pending_gated(integer)') IS NOT NULL "
+                             "AND has_function_privilege('hyperchat_ledger_poster', "
+                             "'public.ledger_post_stripe_pending_gated(integer)', 'EXECUTE')").fetchone()[0]
+        disabled = conn.execute("SELECT public.ledger_post_stripe_pending_gated(1)").fetchone()[0] if gated else None
+    return table, rows, bool(gated), disabled
+
+
+def _clear_9101(conn) -> None:
+    conn.execute("ALTER TABLE public.ledger_stripe_posting_switch DISABLE TRIGGER ledger_stripe_posting_switch_append_only")
+    conn.execute("DELETE FROM public.ledger_stripe_posting_switch WHERE operator = 'migtest'")
+    conn.execute("ALTER TABLE public.ledger_stripe_posting_switch ENABLE TRIGGER ledger_stripe_posting_switch_append_only")
+
+
+def test_9101_round_trip_inserts_no_switch_row_and_the_downgrade_refuses_while_a_switch_change_exists(monkeypatch):
+    """9101 adds the switch table (no row: OFF), its writer and the gated walker granted to the poster; the downgrade
+    refuses while a switch change exists and otherwise restores 0093. Head-agnostic."""
+    import importlib.util
+    (path,) = (DATABASE / "migrations" / "versions").glob("9101_*.py")
+    spec = importlib.util.spec_from_file_location("_m9101", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, module.down_revision)
+        assert _switch_9101() == (False, None, False, None)
+        command.upgrade(cfg, "9101")
+        assert _switch_9101() == (True, 0, True, {"disabled": 0})  # deploy alone: no row, so OFF
+        with _owner() as conn:
+            conn.execute("SELECT public.ledger_set_stripe_posting(false, 'migtest', 'migtest', 'migtest switch row')")
+        with pytest.raises(Exception, match="downgrade of 9101 stopped"):
+            command.downgrade(cfg, module.down_revision)
+        assert _version() == "9101"
+        with _owner() as conn:
+            _clear_9101(conn)
+        command.downgrade(cfg, module.down_revision)
+        assert _switch_9101() == (False, None, False, None)
+    finally:
+        with _owner() as conn:
+            if conn.execute("SELECT to_regclass('public.ledger_stripe_posting_switch') IS NOT NULL").fetchone()[0]:
+                _clear_9101(conn)
         command.upgrade(cfg, "head")
     assert _version() == HEAD

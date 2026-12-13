@@ -2291,6 +2291,30 @@ HEAD_DELTAS = {
                              "ledger (summary with the payout blocks in force and 0090's exclusion, entries, FX "
                              "records), each refusing a non-admin actor, EXECUTE hyperchat_app only; no table, grant, "
                              "trigger or role changes, no write, and no existing ledger or payment object is replaced"),
+    "9101": _delta(
+        "M-LB1 (placeholder 9101; owner condition 2026-12-13, activation default OFF): the append-only owner switch "
+        "ledger_stripe_posting_switch (0067's ledger_entries_append_only, the owner too; no row = off, the migration "
+        "inserts none; no runtime role reads it), its only writer ledger_set_stripe_posting (SECURITY DEFINER, EXECUTE "
+        "the owner only; refuses a blank approval reference and switching on without a stripe payout rule) and the "
+        "gated walker ledger_post_stripe_pending_gated (SECURITY DEFINER, EXECUTE hyperchat_ledger_poster only: "
+        "{\"disabled\": 0} while off, 0083's ledger_post_stripe_pending while on). 0083's walker keeps EXECUTE "
+        "hyperchat_ledger only; nothing existing is replaced or re-granted.",
+        functions={"ledger_set_stripe_posting": _fn("p_on boolean, p_operator text, p_approval_reference text, "
+                                                    "p_reason text", "boolean", "plpgsql", _SPT_ONLY),
+                   "ledger_post_stripe_pending_gated": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
+        pins={"ledger_set_stripe_posting": "bd95f54b07944cbcc8bb1ffa8b9b6d33",  # md5(prosrc), PostgreSQL 17
+              "ledger_post_stripe_pending_gated": "877a573b52982eae3427e857a96887fc"},
+        triggers={("ledger_stripe_posting_switch", "ledger_stripe_posting_switch_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_stripe_posting_switch", "ledger_stripe_posting_switch_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset({"ledger_set_stripe_posting", "ledger_post_stripe_pending_gated"}),
+        fn_acls={"ledger_set_stripe_posting": frozenset(),
+                 "ledger_post_stripe_pending_gated": frozenset({"hyperchat_ledger_poster"})},
+        relations={"ledger_stripe_posting_switch": {"data": False}},
+        table_acls={"ledger_stripe_posting_switch": OWNER_ONLY},
+        runtime_rights={"ledger_stripe_posting_switch": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

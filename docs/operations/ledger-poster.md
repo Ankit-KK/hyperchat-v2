@@ -10,8 +10,8 @@ W6 shadow comparison and G5 had nothing to compare. Nothing here pays, settles o
 One pass per start of `hyperchat[-prod]-ledger-poster.service`, every 15 minutes (`.timer`). It runs as the role
 `hyperchat_ledger_poster`, from its own OS user (`hyperchat[-prod]-ledger`).
 
-Migration 0087 creates that role's rights: LOGIN, EXECUTE on the two pending walkers below, and nothing else (no
-table, no single-donation writer, no payout build). 0067's `hyperchat_ledger` stays NOLOGIN as 0067 pins it. The
+Migrations 0087 and 9101 (placeholder number) create that role's rights: LOGIN, EXECUTE on the three pending walkers
+below, and nothing else (no table, no single-donation writer, no payout build, never 0083's ungated Stripe walker). 0067's `hyperchat_ledger` stays NOLOGIN as 0067 pins it. The
 walkers are SECURITY DEFINER and call the writers as the owner, so the poster never needs EXECUTE on the writers
 themselves.
 
@@ -20,9 +20,10 @@ The steps run in a fixed order, each in bounded batches:
 | Step | Walker | Posts through | Postings |
 |---|---|---|---|
 | `ledger` | `ledger_post_pending(n)` (0067) | `ledger_post_donation` | recognition of a settled V2 Razorpay donation, and each PAY-15 reversal step (refund, dispute, revert) |
+| `stripe` (only when enabled, below) | `ledger_post_stripe_pending_gated(n)` (9101) | 0083's `ledger_post_stripe_pending` -> `ledger_post_stripe_donation` | recognition of a paid V2 Stripe attempt with its provisional FX record, and its reversals |
 | `agency_commission` | `agency_commission_post_pending(n)` (0073) | `agency_commission_post` | commission accrual (on hold until G7) and its reversals |
 
-The commission step runs after the ledger step because it accrues only on what the ledger has recognized.
+The commission step runs last because it accrues on every recognized donation, Razorpay's and Stripe's.
 
 - **Off by default.** The poster does nothing unless `HYPERCHAT_LEDGER_POSTER_ENABLED=true`
   (`deploy/ledger-poster.env.example`).
@@ -47,8 +48,29 @@ The commission step runs after the ledger step because it accrues only on what t
 - **Payout build (0075).** `ledger_payout_shadow_build(streamer, as_of)` evaluates one creator. `hyperchat_ledger_poster`
   cannot list creators, so the poster does not call it. It stays an operator action at the end of each G5 shadow
   period. Scheduling it would need an enumerating definer, which means a migration.
-- **Stripe.** W7's posting writers (migration 0083) will be appended to `STEPS` in `app/ledger/poster.py` in a
-  follow-up, after 0083 merges. Until then the poster calls no Stripe writer.
+
+## Stripe postings: two gates, both off by default (M-LB1, migration 9101)
+
+Deploying the release posts nothing Stripe. Both gates must be open:
+
+1. **Gate 1, the owner's database switch (authoritative).** `ledger_stripe_posting_switch` is append-only for every
+   role, the owner too. The newest row is the state, and no row means off; the migration inserts none. Only
+   `ledger_set_stripe_posting(on, operator, approval_reference, reason)` writes it, and only the owner may run it
+   (psql, after the owner's go). It refuses a blank approval reference, and refuses to switch on without a stripe
+   `ledger_payout_rules` row. While it is off, the gated walker returns `{"disabled": 0}` and touches nothing.
+2. **Gate 2, the setting.** With `HYPERCHAT_LEDGER_POSTER_STRIPE_ENABLED=false` (the default) the poster issues no
+   Stripe SQL at all. Changing it is a DEV/production configuration change that needs its own approval.
+
+Activation order: the owner's go, then a switch row with its approval reference, then the setting and a poster
+restart. Deactivation: either gate off (the switch is the one that holds whatever the environment says). Posted rows
+stay: the ledger is append-only and shadow. Until settlement FX (A1/A2) lands, a creator with Stripe postings is held by
+0090's unsettled-FX exclusion, which is a further reason to keep the switch off until then.
+
+```sql
+-- the owner, after the go (example values)
+SELECT public.ledger_set_stripe_posting(true, '<operator>', '<approval reference>', '<why, 10-500 characters>');
+SELECT enabled, changed_at, operator, approval_reference FROM public.ledger_stripe_posting_switch ORDER BY id DESC LIMIT 1;
+```
 
 ## How it feeds W6 and G5
 

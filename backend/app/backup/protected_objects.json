@@ -869,6 +869,12 @@
     "hyperchat_ledger"
    ]
   },
+  "public.ledger_post_stripe_pending_gated(integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger_poster"
+   ]
+  },
   "public.ledger_reversal_state(uuid)": {
    "from": "0001",
    "roles": []
@@ -878,6 +884,10 @@
    "roles": []
   },
   "public.ledger_rule_tds(bigint,integer)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_set_stripe_posting(boolean,text,text,text)": {
    "from": "0001",
    "roles": []
   },
@@ -3461,6 +3471,28 @@
     "roles": []
    }
   },
+  "ledger_stripe_posting_switch": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "legal_acceptances": {
    "DELETE": {
     "from": "0001",
@@ -5518,5 +5550,5 @@
    }
   }
  },
- "through": "0093"
+ "through": "9101"
 }
