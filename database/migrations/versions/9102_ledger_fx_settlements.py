@@ -22,7 +22,7 @@ Revises: 0094  (#345's settlement records, renumbered from 9006)
                           (component fx, amount_minor 0, source_version = the record's id: 0067's ledger_entries_once
                           makes it once). Outcomes: settled, settled_zero, already_settled (a re-record with the same
                           values: no-op), refused_conflict (different values: nothing is overwritten, a critical
-                          ledger_fx_settlement_conflict alert is written), refused_evidence_conflict (two lines disagree;
+                          fx_settlement_conflict alert is written), refused_evidence_conflict (two lines disagree;
                           alerted), awaiting_evidence, awaiting_settlement_record (Stripe: only M-A4's international
                           settlement record will be its evidence, so a Stripe donation stays unsettled), out_of_scope
                           (INR), not_recognized.
@@ -68,7 +68,7 @@ SETTLE = "public.ledger_fx_settle(uuid)"
 PENDING = "public.ledger_fx_settle_pending(integer)"
 UNSETTLED = _W7.UNSETTLED  # public.ledger_fx_unsettled(uuid, timestamp with time zone)
 FX_KIND = _W7.FX_KIND
-ALERT_KIND = "ledger_fx_settlement_conflict"  # app.alerts.DB_ONLY_KINDS
+ALERT_KIND = "fx_settlement_conflict"  # app.alerts.DB_ONLY_KINDS
 EVIDENCE = "razorpay_settlement_line"  # M-A4 adds the Stripe international settlement record's kind
 
 TABLE_SQL = f"""

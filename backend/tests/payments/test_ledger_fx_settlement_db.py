@@ -81,7 +81,7 @@ def _fx_entries(did: str) -> list[tuple]:
 def _alerts(did: str) -> list[str]:
     with fixture_db() as conn:
         return [r[0] for r in conn.execute("SELECT message FROM public.system_alerts WHERE context ->> 'kind' = "
-                                           "'ledger_fx_settlement_conflict' AND context ->> 'donation_id' = %s "
+                                           "'fx_settlement_conflict' AND context ->> 'donation_id' = %s "
                                            "ORDER BY id", (did,))]
 
 

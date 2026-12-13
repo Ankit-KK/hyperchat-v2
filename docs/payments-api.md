@@ -709,7 +709,7 @@ Shadow only: nothing here pays or settles (P-8).
   settlement records' current evidence: the newest `exact`/`fx_difference` match of each INR payment line, at the
   line's GROSS (fees and tax are never FX). Stripe returns `awaiting_settlement_record` until M-A4's evidence exists.
   Re-recording the same values is a no-op (`already_settled`); different values, or two lines that disagree, are
-  refused, nothing is overwritten, and a critical `ledger_fx_settlement_conflict` alert is raised (once per donation
+  refused, nothing is overwritten, and a critical `fx_settlement_conflict` alert is raised (once per donation
   and reason per day). Creator figures are unchanged: no payout figure, share or creator surface reads the records.
 - **L-FX-1:** `ledger_fx_unsettled(streamer, as_of)` (owner-only) lists the provisional conversions that no settlement
   record explains yet: since 9102, every recognized non-INR donation on either gateway without a record (a bare fx
