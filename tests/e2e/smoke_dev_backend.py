@@ -6,7 +6,11 @@ database to seed and remove synthetic rows, systemctl and the logs):
 Environment (defaults = v2 development):
     HYPERCHAT_SMOKE_API       https://api.quicktestspace.site
     HYPERCHAT_SMOKE_DB        hyperchat_dev:5433          (refuses hyperchat and hyperchat_restore_test)
-    HYPERCHAT_SMOKE_ORIGIN    https://app.quicktestspace.site
+    HYPERCHAT_SMOKE_ORIGIN    https://app.quicktestspace.site   session tier: login, invite acceptance, signed-in writes
+    HYPERCHAT_SMOKE_ADMIN_ORIGIN  (= HYPERCHAT_SMOKE_ORIGIN)   admin tier: the admin's sign-in and session, anonymous
+                                                          /api/v1/admin/* and /api/v1/auth/mfa/* probes
+    HYPERCHAT_SMOKE_DONOR_ORIGIN  (= HYPERCHAT_SMOKE_ORIGIN)   donor tier: donor POSTs under /api/v1/public/
+    HYPERCHAT_SMOKE_JOURNAL_DIR   /var/lib/hyperchat-smoke   root-only run journals (0700 dir, 0600 files)
     HYPERCHAT_SMOKE_LOCAL     /run/hyperchat-api.sock     the DEV API's Unix socket (release / environment details;
                                                           root or group www-data, as the suite runs on the server)
     HYPERCHAT_SMOKE_MEDIA_PROTECTED 1 once the bucket is protected (the stored media URL must then be refused)
@@ -22,8 +26,11 @@ operator Discord channel, about 7 per full run (ids and codes only, the syntheti
 (user_updated is_active false and true, soundboard_revoked, email_recovered) and creator_created x3 (admin create,
 application approval, D6 create). They are the off-host record of the action under test, so the suite keeps them;
 nothing else leaves the server. Every synthetic row is recognizable by the run's tag (users
-<TAG>-*@authtest.invalid, creators, orders and partners <TAG>*) and removed at the end, and the cleanup is verified. The login rate-limit counters
-the suite consumes (auth:* rows) are cleared, as smoke_auth.py does. Nothing secret is printed.
+<TAG>-*@authtest.invalid, creators, orders and partners <TAG>*) and removed at the end, and the cleanup is verified. The synthetic accounts'
+own rate-limit counters are cleared by exact key. The host's own ip:<addr> counters are shared with every other client
+on the host, so they are never deleted: between sign-in blocks the two ip sign-in buckets get back only this run's own
+counted hits (smoke_policy.OwnIpHits), the rest expire, and the run refuses (exit 2) right after its probe when the
+address lacks the room the run needs (smoke_policy.ip_headroom). Nothing secret is printed.
 Feature sections (payments-account D6, payment-health D7, admin-email D11, owner-transfer D13, upload-cleanup D9,
 public-config D5, ...) report BLOCKED while the deployed release predates them. upload-cleanup also writes and deletes a few synthetic
 objects in the DEV R2 bucket, so it runs only with HYPERCHAT_SMOKE_R2=1 (an explicit approval) and otherwise reports
@@ -32,6 +39,15 @@ users only; no real creator or account is touched.
 Rehearsal mode: HYPERCHAT_SMOKE_EXPECT_HEAD=0028 (docs/operations/dev-rehearsal-0020-0028.md) requires the database
 at exactly that head and turns every BLOCKED that is not an approved external integration (e.g. "not deployed on DEV
 yet") into a FAIL. Rules: smoke_policy.py (tested in backend/tests/test_smoke_harness.py).
+Origin tiers: each request carries the origin of its tier (smoke_policy.origin_tier); when the tiers differ, the
+suite also checks that the wrong tier is refused (an admin sign-in from the session origin; a donor POST from the
+admin origin, when the session, admin and donor origins are all distinct).
+Run journal: one host lock in the journal directory (both suites and --recover; a second process refuses, exit 2).
+Before its first write the run records itself (tag, start, pid, boot id, process start time, API, database); before
+its first delete the cleanup journals the exact identities it resolved. The record becomes "clean" after a verified
+clean cleanup, otherwise "dirty". A run refuses to start (exit 2) while any journal is "running" (an interrupted run:
+the lock is held), "dirty", or cannot be trusted; `smoke_dev_backend.py --recover` then removes exactly that run's rows
+(smoke_policy.cleanup: exact identities, nothing when anything is ambiguous) and records the result.
 Exit code: 0 = every runnable check passed (only approved external BLOCKED remain), 1 = a check failed, 2 = refused.
 """
 
@@ -50,6 +66,7 @@ import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 from app.auth.passwords import hash_password  # noqa: E402
+from app.auth.service import ADMIN_SITE_ONLY  # noqa: E402
 from app.auth.service import GENERIC_LOGIN_ERROR as GENERIC  # noqa: E402
 from app.auth.tokens import sha256_hex  # noqa: E402
 import smoke_policy  # noqa: E402
@@ -59,12 +76,10 @@ from smoke_policy import (ADMIN_INSERT, FEATURE_HEADS, USER_INSERT, Results, Smo
 
 API = os.environ.get("HYPERCHAT_SMOKE_API", "https://api.quicktestspace.site").rstrip("/")
 LOCAL = os.environ.get("HYPERCHAT_SMOKE_LOCAL", "/run/hyperchat-api.sock")
-FRONT = os.environ.get("HYPERCHAT_SMOKE_ORIGIN", "https://app.quicktestspace.site").rstrip("/")
 DB_NAME, DB_PORT = os.environ.get("HYPERCHAT_SMOKE_DB", "hyperchat_dev:5433").split(":")
 ENV_FILE = os.environ.get("HYPERCHAT_SMOKE_ENV_FILE", "/etc/hyperchat/api.env")
 DSN = f"host=/var/run/postgresql port={DB_PORT} dbname={DB_NAME} user=hyperchat_app"
-ORIGIN = {"origin": FRONT}
-DOMAIN = "@authtest.invalid"
+DOMAIN = smoke_policy.DOMAIN
 TAG = "authtest-sm" + secrets.token_hex(3)  # this run's creators: <TAG>a, <TAG>b, <TAG>c
 SOCKET = "1234.5678"
 STARTED = datetime.now(UTC)
@@ -84,6 +99,16 @@ try:
     EXPECT_HEAD = parse_expect_head(os.environ.get("HYPERCHAT_SMOKE_EXPECT_HEAD"))
 except SmokeError as exc:
     refuse(str(exc))
+try:
+    ORIGINS = smoke_policy.parse_origins(os.environ)
+except SmokeError as exc:
+    refuse(str(exc))
+ORIGIN = {"origin": ORIGINS["session"]}  # login, invite acceptance, signed-in writes
+ADMIN_ORIGIN = {"origin": ORIGINS["admin"]}  # the admin session; anonymous /api/v1/admin/* and /auth/mfa/* probes
+DONOR_ORIGIN = {"origin": ORIGINS["donor"]}  # donor POSTs under /api/v1/public/
+if sys.argv[1:] not in ([], ["--recover"]):
+    refuse("usage: smoke_dev_backend.py [--recover]")
+RECOVER = sys.argv[1:] == ["--recover"]
 R = Results(strict=EXPECT_HEAD is not None, out=lambda line: print(line, flush=True))
 check, blocked = R.check, R.blocked
 
@@ -148,22 +173,36 @@ def make_donation(streamer_id: str, donor: str, amount: int, moderation: str = "
             (streamer_id, f"{TAG}-{secrets.token_hex(6)}", donor, amount, amount, moderation, message)).fetchone()[0]
 
 
+IP_HITS = smoke_policy.OwnIpHits()  # this run's own counted hits on the host's shared ip: sign-in buckets
+
+
+def login_post(body: dict, headers: dict, timeout: float = 15) -> httpx.Response:
+    """Every sign-in of the suite: the answer is counted toward this run's own ip: hits when login() gave it."""
+    r = httpx.post(API + "/api/v1/auth/login", json=body, headers=headers, timeout=timeout)
+    IP_HITS.note(r)
+    return r
+
+
 def reset_login_counters() -> None:
-    """The suite signs in many times from one IP (the VPS); clear the sign-in counters THIS run consumed: its host's
-    IP and its synthetic accounts only (smoke_policy.reset_login_counters). Real users' counters are never touched."""
+    """The suite signs in more often than the IP limit allows (20 per 15 minutes). Clear its synthetic accounts'
+    sign-in counters (exact keys), and give the host's shared ip: buckets back only this run's own counted hits since
+    the last reset (smoke_policy.OwnIpHits): the ip: rows are never deleted, other clients' hits stay."""
     with db() as c:
-        smoke_policy.reset_login_counters(c, rate_limit_keys(EMAILS, SUITE_IP))
+        smoke_policy.reset_login_counters(c, rate_limit_keys(EMAILS))
+        IP_HITS.give_back(c)
 
 
 class Session:
     """One signed-in browser: its own cookie jar, the CSRF header for writes."""
 
-    def __init__(self, who: str, pw: str):
+    def __init__(self, who: str, pw: str, origin: str | None = None):
+        origin = {"origin": origin or ORIGINS["session"]}  # an admin's session lives on the admin origin only
         self.client = httpx.Client(base_url=API, timeout=20)
-        r = self.client.post("/api/v1/auth/login", json={"email": email(who), "password": pw}, headers=ORIGIN)
+        r = self.client.post("/api/v1/auth/login", json={"email": email(who), "password": pw}, headers=origin)
+        IP_HITS.note(r)
         self.status = r.status_code
         self.csrf = r.json().get("csrf_token", "") if r.status_code == 200 else ""
-        self.headers = {**ORIGIN, "x-csrf-token": self.csrf}
+        self.headers = {**origin, "x-csrf-token": self.csrf}
         token = self.client.cookies.get("__Host-hc_session")
         secrets_seen.extend(t for t in (self.csrf, token) if t)
 
@@ -210,11 +249,25 @@ except ValueError as exc:
 with db() as c:
     if c.execute("SELECT current_database()").fetchone()[0] != DB_NAME:
         refuse("connected to an unexpected database")
+try:
+    JOURNALS = smoke_policy.journal_dir(os.environ.get("HYPERCHAT_SMOKE_JOURNAL_DIR") or smoke_policy.JOURNAL_DIR)
+    smoke_policy.acquire_lock(JOURNALS)  # held until exit: both suites and --recover; before any journal is read
+except (SmokeError, OSError) as exc:
+    refuse(f"run journal: {exc}")
+if RECOVER:
+    with db() as c, fixture_db() as owner:
+        sys.exit(smoke_policy.recover(c, owner, JOURNALS, "smoke_dev_backend", DB_NAME,
+                                      out=lambda line: print(line, flush=True)))
+why = smoke_policy.start_refusal(JOURNALS, "smoke_dev_backend")
+if why:
+    refuse(why)
+JOURNAL = smoke_policy.journal_start(JOURNALS, "smoke_dev_backend", TAG, STARTED, API, DB_NAME)  # before any write
 
 print(f"DEV backend smoke suite: run {TAG}, API {API}, release {LOCAL_HEALTH.get('release')}"
       + (f", REHEARSAL: expect head {EXPECT_HEAD}" if EXPECT_HEAD else ""), flush=True)
 ids: dict[str, str] = {}
 sessions: list[Session] = []
+DONOR_PROBE = False  # set in the public section when the three origins are distinct
 try:
     # ── core / platform ─────────────────────────────────────────────────────
     S = "core"
@@ -250,11 +303,17 @@ try:
 
     # ── synthetic fixtures ──────────────────────────────────────────────────
     # one failed sign-in for a synthetic address: its account-at-IP row tells which address the API sees for this host
-    probe = httpx.post(API + "/api/v1/auth/login", json={"email": email("probe"), "password": "not-the-password-1"},
+    probe = login_post({"email": email("probe"), "password": "not-the-password-1"},
                        headers=ORIGIN, timeout=15)
     with db() as c:
         SUITE_IP = suite_ip(c, email("probe"))
-    check(S, "this host's own rate-limit key identified (only its and synthetic counters are ever reset)",
+        why = SUITE_IP and smoke_policy.ip_headroom(c, SUITE_IP)
+        if not why and SUITE_IP:
+            IP_HITS.begin(c, SUITE_IP)  # the probe's own hit came before the address was known: it expires on its own
+    smoke_policy.journal_update(JOURNAL, suite_ip=SUITE_IP)  # for the record only: ip: rows are never deleted
+    if why:
+        refuse(why)  # before any further sign-in; the finally below still removes the probe's rows
+    check(S, "this host's address identified (its shared ip: counters only get this run's own hits back)",
           probe.status_code == 401 and bool(SUITE_IP), f"{probe.status_code} {SUITE_IP}")
     reset_login_counters()
     pw = {k: password() for k in ("owner_a", "owner_b", "linked", "plain", "admin", "throttle", "change",
@@ -281,29 +340,29 @@ try:
     r = owner_a.client.patch(f"/api/v1/dashboard/streamers/{slug_a}/settings", json={"tts_enabled": False},
                              headers=ORIGIN)
     check(S, "write without CSRF token -> 403", r.status_code == 403, r.text)
-    r = httpx.post(API + "/api/v1/auth/login", json={"email": email("deact"), "password": pw["deact"]},
+    r = login_post({"email": email("deact"), "password": pw["deact"]},
                    headers=ORIGIN, timeout=15)
     check(S, "deactivated account -> generic 401", r.status_code == 401 and r.json() == {"error": GENERIC}, r.text)
 
     # account-at-IP throttle (F2): 5 failures, then even the right password is refused, generically
     for _ in range(5):
-        httpx.post(API + "/api/v1/auth/login", json={"email": email("throttle"), "password": "wrong-pass-123"},
+        login_post({"email": email("throttle"), "password": "wrong-pass-123"},
                    headers=ORIGIN, timeout=15)
-    r = httpx.post(API + "/api/v1/auth/login", json={"email": email("throttle"), "password": pw["throttle"]},
+    r = login_post({"email": email("throttle"), "password": pw["throttle"]},
                    headers=ORIGIN, timeout=15)
     check(S, "account throttle: 6th attempt with the right password -> generic 401 (F2)",
           r.status_code == 401 and r.json() == {"error": GENERIC}, r.text)
     reset_login_counters()
     # IP throttle (F2/F9): 20 attempts from this IP, then a valid account is refused too
     for i in range(20):
-        httpx.post(API + "/api/v1/auth/login", json={"email": email(f"nobody{i}"), "password": "x"},
+        login_post({"email": email(f"nobody{i}"), "password": "x"},
                    headers=ORIGIN, timeout=15)
-    r = httpx.post(API + "/api/v1/auth/login", json={"email": email("throttle"), "password": pw["throttle"]},
+    r = login_post({"email": email("throttle"), "password": pw["throttle"]},
                    headers=ORIGIN, timeout=15)
     check(S, "IP throttle: 21st attempt -> generic 401 (F2/F9)",
           r.status_code == 401 and r.json() == {"error": GENERIC}, r.text)
     reset_login_counters()
-    r = httpx.post(API + "/api/v1/auth/login", json={"email": email("throttle"), "password": pw["throttle"]},
+    r = login_post({"email": email("throttle"), "password": pw["throttle"]},
                    headers=ORIGIN, timeout=15)
     check(S, "after the window is cleared the account signs in again", r.status_code == 200, r.text)
 
@@ -325,7 +384,7 @@ try:
     check(S, "the changing session stays signed in", ch1.get("/api/v1/auth/session").status_code == 200)
     check(S, "other sessions are revoked by a password change", ch2.get("/api/v1/auth/session").status_code == 401)
     reset_login_counters()
-    r = httpx.post(API + "/api/v1/auth/login", json={"email": email("change"), "password": pw["change"]},
+    r = login_post({"email": email("change"), "password": pw["change"]},
                    headers=ORIGIN, timeout=15)
     check(S, "old password no longer signs in", r.status_code == 401, r.text)
     r = httpx.post(API + "/api/v1/auth/password/reset", json={"token": burned, "new_password": "Attacker-Pass-42"},
@@ -365,15 +424,22 @@ try:
                    timeout=15)
     check(S, "a used reset link cannot be reused", r.status_code == 400, r.text)
     reset_login_counters()
-    r = httpx.post(API + "/api/v1/auth/login", json={"email": email("reset"), "password": reset_pw},
+    r = login_post({"email": email("reset"), "password": reset_pw},
                    headers=ORIGIN, timeout=15)
     check(S, "the new password signs in", r.status_code == 200, r.text)
 
     # ── admin, invites, onboarding ──────────────────────────────────────────
     S = "admin"
-    admin = Session("admin", pw["admin"])
+    admin = Session("admin", pw["admin"], origin=ORIGINS["admin"])
     sessions.append(admin)
     check(S, "admin signs in", admin.status == 200, str(admin.status))
+    if ORIGINS["admin"] != ORIGINS["session"]:  # the admin tier is enforced: the wrong tier is refused, live
+        r = login_post({"email": email("admin"), "password": pw["admin"]},
+                       headers=ORIGIN, timeout=15)  # wrong tier on purpose
+        check(S, "admin sign-in from the session origin -> 403 (admin_off_admin_origin; reason checked in 'logs')",
+              r.status_code == 403 and r.json() == {"error": ADMIN_SITE_ONLY} and "set-cookie" not in r.headers,
+              f"{r.status_code} {r.text[:200]}")
+        reset_login_counters()
     r = owner_a.get("/api/v1/admin/users")
     check(S, "non-admin -> 403 on /admin/users", r.status_code == 403, r.text)
     r = admin.get("/api/v1/admin/users", params={"limit": 5})
@@ -843,12 +909,19 @@ try:
         r = httpx.get(API + path, timeout=15)
         check(S, f"GET {path}", r.status_code == 200, f"{r.status_code} {r.text[:120]}")
     signup = {"name": "Smoke Signup", "email": email("signup"), "mobile_number": "+91 90000 00000"}
-    a = httpx.post(API + "/api/v1/public/signups", json=signup, headers=ORIGIN, timeout=15)
-    b = httpx.post(API + "/api/v1/public/signups", json=signup, headers=ORIGIN, timeout=15)
+    a = httpx.post(API + "/api/v1/public/signups", json=signup, headers=DONOR_ORIGIN, timeout=15)
+    b = httpx.post(API + "/api/v1/public/signups", json=signup, headers=DONOR_ORIGIN, timeout=15)
     check(S, "signup form: repeated email gets the identical answer (D14)", a.status_code == b.status_code == 201
           and a.json() == b.json(), f"{a.status_code} {b.status_code}")
     r = httpx.post(API + "/api/v1/public/signups", json=signup, headers={"origin": "https://evil.invalid"}, timeout=15)
     check(S, "signup form from a foreign origin -> 403", r.status_code == 403, r.text)
+    # the donor tier is separate: a trusted non-donor origin is refused, live. Only the admin origin is known not to be
+    # donor-tier (the session origin may be: auth. is in both), so the check needs all three origins distinct.
+    DONOR_PROBE = ORIGINS["session"] != ORIGINS["donor"] and ORIGINS["admin"] not in (ORIGINS["session"], ORIGINS["donor"])
+    if DONOR_PROBE:
+        r = httpx.post(API + "/api/v1/public/signups", json=signup, headers=ADMIN_ORIGIN, timeout=15)  # wrong tier on purpose
+        check(S, "signup form from a non-donor origin -> 403 (bad_origin; reason checked in 'logs')",
+              r.status_code == 403 and r.json() == {"error": "Request origin not allowed"}, r.text[:200])
     # ── owner identity verification (KYC PR3, migration 0022): no Didit call is ever made by the smoke ──
     S4 = "kyc"
     me = owner_a.get("/api/v1/me/kyc")
@@ -892,7 +965,7 @@ try:
         check(S, "KYC enforcement draft (generation 0) and MFA enforcement draft", ok, detail)
         endpoints = (("GET", "/status"), ("GET", "/credentials"), ("POST", "/registration/options"),
                      ("POST", "/registration/verify"), ("POST", "/assertion/options"), ("POST", "/assertion/verify"))
-        anon = [(p, httpx.request(m, API + MFA + p, headers=ORIGIN, json={}, timeout=15).status_code)
+        anon = [(p, httpx.request(m, API + MFA + p, headers=ADMIN_ORIGIN, json={}, timeout=15).status_code)
                 for m, p in endpoints]
         check(S, "anonymous -> 401 on every passkey endpoint", all(c == 401 for _, c in anon), str(anon))
         user = [(p, owner_a.write(m, MFA + p, json={}).status_code) for m, p in endpoints]
@@ -902,10 +975,13 @@ try:
         ok, detail = mfa_status_ok(r.status_code, r.json() if r.headers.get("content-type", "").startswith(
             "application/json") else r.text)
         check(S, "admin status: enforcement draft, no assurance, verifier not_configured, no credentials", ok, detail)
-        r = admin.client.post(MFA + "/registration/options", headers=ORIGIN)
+        r = admin.client.post(MFA + "/registration/options", headers=ADMIN_ORIGIN)
         check(S, "passkey registration without the CSRF token -> 403", r.status_code == 403, f"{r.status_code}")
         r = admin.client.post(MFA + "/registration/options", headers={**admin.headers, "origin": "https://evil.invalid"})
-        check(S, "passkey registration from a foreign origin -> 403", r.status_code == 403, f"{r.status_code}")
+        # with the admin tier enforced the session answers only to the admin host (auth/dependencies.py optional_user),
+        # so a foreign Origin sees "signed out" (401); without it the CSRF/origin guard refuses (403): refused either way
+        check(S, "passkey registration from a foreign origin -> refused (401/403)", r.status_code in (401, 403),
+              f"{r.status_code}")
         for path, body in (("/registration/options", None), ("/credentials", None),
                            ("/assertion/options", {"action": "session.aal2", "target": "session", "params": {}})):
             r = admin.get(MFA + path) if path == "/credentials" else admin.write("POST", MFA + path, json=body)
@@ -957,7 +1033,7 @@ try:
         r = admin.write("POST", f"/api/v1/admin/applications/{app_id}/notes", json={"note": "smoke note"})
         check(S3, "internal note recorded in the history", r.is_success
               and [e["action"] for e in r.json()["events"]] == ["approve", "note"], r.text[:200])
-    r = httpx.post(f"{API}/api/v1/public/streamers/{slug_a}/upload-grant", json={"kind": "voice"}, headers=ORIGIN,
+    r = httpx.post(f"{API}/api/v1/public/streamers/{slug_a}/upload-grant", json={"kind": "voice"}, headers=DONOR_ORIGIN,
                    timeout=15)
     grant = r.json() if r.status_code in (200, 201) else {}
     check(S, "upload grant issued (no upload, no R2 write)", r.status_code in (200, 201) and bool(grant), r.text[:150])
@@ -975,7 +1051,7 @@ try:
                   timeout=15)
     check(S, "status: wrong token and unknown order give the same 404", a.status_code == b.status_code == 404
           and a.json() == b.json(), f"{a.status_code} {b.status_code}")
-    r = httpx.post(f"{API}/api/v1/public/donations/{order}/confirm", headers={**ORIGIN, "x-status-token": "0" * 43},
+    r = httpx.post(f"{API}/api/v1/public/donations/{order}/confirm", headers={**DONOR_ORIGIN, "x-status-token": "0" * 43},
                    json={"razorpay_payment_id": "pay_authtest", "razorpay_order_id": order,
                          "razorpay_signature": "0" * 64}, timeout=15)
     check(S, "confirm with a wrong status token -> 4xx before any provider call", 400 <= r.status_code < 500,
@@ -1087,7 +1163,7 @@ try:
     # ── admin email correction (D11): synthetic users only, no email sent ───
     S = "admin-email"
     anon = httpx.put(f"{API}/api/v1/admin/users/{ids['plain']}/email", json={"email": email("d11x")},
-                     headers=ORIGIN, timeout=15)
+                     headers=ADMIN_ORIGIN, timeout=15)
     if anon.status_code in (404, 405):  # the deployed release predates D11
         blocked(S, "Admin email correction (D11)", "not deployed on DEV yet; needs an approved DEV deploy")
     else:
@@ -1136,7 +1212,7 @@ try:
                        timeout=15)
         check(S, "D11 the old reset link is dead", r.status_code == 400, r.text[:200])
         reset_login_counters()
-        r = httpx.post(API + "/api/v1/auth/login", json={"email": email("d11old"), "password": d11_pw},
+        r = login_post({"email": email("d11old"), "password": d11_pw},
                        headers=ORIGIN, timeout=15)
         check(S, "D11 the old email no longer signs in", r.status_code == 401, r.text[:200])
         d11_new = Session("d11new", d11_pw)
@@ -1150,7 +1226,7 @@ try:
 
     # ── creator ownership transfer (D13): synthetic users and creator only, no external call ──
     S = "owner-transfer"
-    anon = httpx.post(f"{API}/api/v1/admin/creators/{ids['a']}/owner/transfer", headers=ORIGIN, timeout=15,
+    anon = httpx.post(f"{API}/api/v1/admin/creators/{ids['a']}/owner/transfer", headers=ADMIN_ORIGIN, timeout=15,
                       json={"user_id": ids["plain"], "expected_owner_id": ids["owner_a"]})
     if anon.status_code in (404, 405):  # the deployed release predates D13
         blocked(S, "Admin creator ownership transfer (D13)", "not deployed on DEV yet; needs an approved DEV deploy")
@@ -1346,9 +1422,9 @@ try:
                          if isinstance(v, SecretStr) and len(v.get_secret_value()) >= 8]
         check(S, "D5 no configured secret in the response", not [v for v in secret_values if v in r.text])
         check(S, "D5 read-only: POST -> 405",
-              httpx.post(API + "/api/v1/public/config", json={}, headers=ORIGIN, timeout=15).status_code == 405)
+              httpx.post(API + "/api/v1/public/config", json={}, headers=DONOR_ORIGIN, timeout=15).status_code == 405)
         check(S, "D5 no contact-form submission route", httpx.post(API + "/api/v1/public/contact", json={},
-                                                                  headers=ORIGIN, timeout=15).status_code == 404)
+                                                                  headers=DONOR_ORIGIN, timeout=15).status_code == 404)
 
     # ── bots: disabled ──────────────────────────────────────────────────────
     S = "bots"
@@ -1373,13 +1449,18 @@ finally:
                           "AND j.status IN ('queued', 'running')", (TAG + "%",)).fetchone()[0]
         return n == 0
     wait_for(_open_jobs, 60)
+    left, problems = None, []
     try:
         with db() as c, fixture_db() as owner:
-            left = cleanup(c, owner, DOMAIN, STARTED, rate_limit_keys(EMAILS, SUITE_IP), tag=TAG)
+            IP_HITS.give_back(c)  # the last segment's own sign-ins
+            left = cleanup(c, owner, DOMAIN, STARTED, tag=TAG, journal=JOURNAL)
         print("cleanup left: " + ", ".join(f"{k}={v}" for k, v in left.items()), flush=True)
         check("cleanup", "no synthetic row left", all(v == 0 for v in left.values()), str(left))
     except Exception as exc:  # noqa: BLE001 - a failed cleanup is a FAIL with what is left, never silent
+        left, problems = getattr(exc, "left", None), getattr(exc, "problems", []) or [f"{type(exc).__name__}: {exc}"]
         check("cleanup", "no synthetic row left", False, f"{type(exc).__name__}: {exc}")
+    state = smoke_policy.journal_finish(JOURNAL, left, problems)
+    print(f"run journal {JOURNAL}: {state}" + ("" if state == "clean" else "; run again with --recover"), flush=True)
 
 # ── logs: no token, CSRF value, OBS token, reset/invite link or password anywhere ──
 since = STARTED.strftime("%Y-%m-%d %H:%M:%S")
@@ -1403,6 +1484,13 @@ if EMAIL_MODE == "guarded":
     ok, detail = smoke_policy.invite_refusal_logged(journal, ids.get("admin"), REFUSED_INVITE)
     check("logs", "the security log records the refusal reason: invite_delivery_unconfirmed (EmailRecipientNotAllowed) "
           "for this invitation, withdrawn, never created", ok, detail)
+if ORIGINS["admin"] != ORIGINS["session"]:
+    n = smoke_policy.logged(journal, security_event="login_rejected", reason="admin_off_admin_origin",
+                            user_id=ids.get("admin"))
+    check("logs", "the admin sign-in from the session origin was refused as admin_off_admin_origin", n >= 1, str(n))
+if DONOR_PROBE:  # two refusals: the foreign origin's and the admin origin's
+    n = smoke_policy.logged(journal, security_event="signup_rejected", reason="bad_origin")
+    check("logs", "the signups from a foreign and from a non-donor origin were refused as bad_origin", n >= 2, str(n))
 
 # ── checks this environment cannot run (credentials / approval) ─────────────
 for name, why in (
