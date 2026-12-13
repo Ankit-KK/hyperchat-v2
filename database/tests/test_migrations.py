@@ -94,6 +94,7 @@ EXPECTED_TABLES = {
     "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states",  # 0094 (settlement records)
     "ledger_settlement_lines", "ledger_settlement_line_states", "ledger_settlement_matches",  # 0094
     "ledger_settlement_receipts", "ledger_settlement_reconciliations", "ledger_settlement_policy",  # 0094
+    "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 9201
 }
 
 
@@ -936,7 +937,17 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_reconciliations", "ledger_settlement_policy",
                 "ledger_settlement_import(text,text,text,bigint,text,text,jsonb)",
                 "ledger_settlement_preview(uuid,text,text,jsonb)", "ledger_settlement_batches_list()",
-                "ledger_settlement_receipts_list()", "ledger_settlement_reconciliations_list(text,boolean)")
+                "ledger_settlement_receipts_list()", "ledger_settlement_reconciliations_list(text,boolean)",
+                # 9201 (A5 settlement sync): readonly SELECT on the three sync records; hyperchat_settle's EXECUTE on
+                # its five writers, the worker's on the stale check, app's on the three admin definers; the
+                # migration's self-check pins them exactly
+                "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",
+                "ledger_settlement_sync_start(text,integer,integer,integer)",
+                "ledger_settlement_sync_apply(uuid,text,text,text,text,bigint,jsonb)",
+                "ledger_settlement_sync_report(uuid,text,text)",
+                "ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)",
+                "ledger_settlement_sync_check_stale()", "ledger_settlement_sync_request(text)",
+                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.

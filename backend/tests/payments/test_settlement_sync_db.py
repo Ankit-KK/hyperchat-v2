@@ -1,0 +1,256 @@
+"""A5 settlement sync (migration 9201) on PostgreSQL, run as hyperchat_settle against the synthetic fake providers
+(settlement_sync_fixtures/; no network): settlements land in 0094's tables as API batches; a duplicate fetch is a no-op;
+a run that fails part-way keeps what it applied and the next run resumes; a total mismatch or a changed line becomes a
+discrepancy row and an alert, never a silent fix; a Stripe payout never writes a bank receipt (no India funds control);
+hyperchat_settle can do nothing but its five writers; the manual request needs a step-up grant even in draft.
+
+Every row here is TEST-ONLY (provider ids ..._TEST...), removed after each test."""
+
+import asyncio
+import copy
+import secrets
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+
+from app.ledger import settlement_sync_clients as clients
+from app.ledger.settlement_sync import SettlementSync
+from tests.integration import PG_HOST, db, fixture_db, requires_db, target
+from tests.payments.settlement_sync_fakes import FakeProvider, Sleeps, load
+from tests.stepup.test_stepup_db import enrolled, grant, verifier  # noqa: F401 (verifier: the fixture)
+
+pytestmark = [requires_db, pytest.mark.usefixtures("env")]
+SETTLE = "hyperchat_settle"
+NOW = datetime(2026, 12, 3, tzinfo=UTC)
+SYNC_TABLES = ("ledger_settlement_discrepancies", "ledger_settlement_sync_runs", "ledger_settlement_sync_requests")
+DELETE_ORDER = SYNC_TABLES + ("ledger_settlement_reconciliations", "ledger_settlement_receipts",
+                              "ledger_settlement_matches", "ledger_settlement_line_states", "ledger_settlement_lines",
+                              "ledger_settlement_states", "ledger_settlements", "ledger_settlement_batches")
+SETTLE_FUNCTIONS = {"ledger_settlement_sync_start(text,integer,integer,integer)",
+                    "ledger_settlement_sync_apply(uuid,text,text,text,text,bigint,jsonb)",
+                    "ledger_settlement_sync_report(uuid,text,text)",
+                    "ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)",
+                    "ledger_settlement_sync_check_stale()"}
+ACTION = "ledger.settlement.sync"
+
+
+@pytest.fixture(autouse=True)
+def _small_pages(monkeypatch):
+    monkeypatch.setattr(clients, "RAZORPAY_PAGE", 2)
+    monkeypatch.setattr(clients, "RAZORPAY_RECON_PAGE", 2)
+    monkeypatch.setattr(clients, "STRIPE_PAGE", 2)
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    yield
+    with fixture_db() as conn, conn.transaction():
+        for t in DELETE_ORDER:
+            conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER {t}_append_only")
+            conn.execute(f"DELETE FROM public.{t}")
+            conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER {t}_append_only")
+        conn.execute("DELETE FROM public.system_alerts WHERE source = 'settlement_sync'")
+
+
+def _settle_factory():
+    name, port = target()
+
+    @asynccontextmanager
+    async def connect():
+        async with await psycopg.AsyncConnection.connect(
+                f"host={PG_HOST} port={port} dbname={name} user={SETTLE}", autocommit=True) as conn:
+            yield conn
+    return connect
+
+
+def _client(provider: str, fake: FakeProvider):
+    kw = {"transport": fake.transport, "sleep": Sleeps()}
+    if provider == "razorpay":
+        return clients.RazorpaySettlementClient("rzp_test_TESTONLY", "TEST-ONLY-secret", **kw)
+    return clients.StripeSettlementClient("rk_test_TESTONLY", **kw)
+
+
+def _sync(provider: str, fake: FakeProvider, interval: int = 6) -> str:
+    return asyncio.run(SettlementSync(_settle_factory(), now=lambda: NOW).run_provider(
+        provider, _client(provider, fake), interval, 7))
+
+
+def _rows(sql: str, args=None) -> list:
+    with fixture_db() as conn:
+        return conn.execute(sql, args).fetchall()
+
+
+def _age_runs(hours: float) -> None:
+    with fixture_db() as conn, conn.transaction():
+        conn.execute("ALTER TABLE public.ledger_settlement_sync_runs DISABLE TRIGGER ledger_settlement_sync_runs_append_only")
+        conn.execute("UPDATE public.ledger_settlement_sync_runs SET at = at - make_interval(secs => %s)", (hours * 3600,))
+        conn.execute("ALTER TABLE public.ledger_settlement_sync_runs ENABLE TRIGGER ledger_settlement_sync_runs_append_only")
+
+
+def test_both_providers_sync_every_page_into_api_batches_and_report_the_mismatch():
+    rzp, stp = FakeProvider("razorpay"), FakeProvider("stripe")
+    assert _sync("razorpay", rzp) == "succeeded"
+    assert _sync("stripe", stp) == "succeeded"
+    batches = _rows("SELECT source, provider, label, imported_by, grant_id, amount_unit FROM public.ledger_settlement_batches "
+                    "ORDER BY id")
+    assert [b[2] for b in batches] == ["api:setl_TEST0000000001", "api:setl_TEST0000000002", "api:setl_TEST0000000003",
+                                       "api:po_TEST000000001", "api:po_TEST000000002"]
+    assert {(b[0], b[1]) for b in batches} == {("razorpay_api", "razorpay"), ("stripe_api", "stripe")}
+    assert all(b[3] is None and b[4] is None and b[5] == "minor" for b in batches)
+    lines = dict(_rows("SELECT line_ref, net_minor FROM public.ledger_settlement_lines"))
+    assert len(lines) == 5 + 5  # three pages of recon rows; two pages of balance transactions, the payout's own left out
+    assert "txn_TESTPO0000001" not in lines and lines["txn_TESTRE0000001"] == -2000
+    assert set(_rows("SELECT currency FROM public.ledger_settlement_lines WHERE line_ref LIKE 'txn_%'")) == {("USD",),
+                                                                                                         ("EUR",)}
+    # the mismatch: setl_TEST0000000003 reports 29000, its line nets 29292
+    assert _rows("SELECT settlement_ref, reported_minor, computed_minor FROM public.ledger_settlement_discrepancies "
+                 "WHERE code = 'total_mismatch'") == [("setl_TEST0000000003", 29000, 29292)]
+    assert _rows("SELECT message, context->>'provider', context->>'settlement_ref' FROM public.system_alerts "
+                 "WHERE source = 'settlement_sync' AND context->>'kind' = 'settlement_discrepancy' "
+                 "AND message = 'total_mismatch'") == [("total_mismatch", "razorpay", "setl_TEST0000000003")]
+    # no donation is posted in this database: the payment and refund lines are reported unmatched, never guessed
+    unmatched = {r[0] for r in _rows("SELECT line_ref FROM public.ledger_settlement_discrepancies WHERE code = 'unmatched'")}
+    assert unmatched == {"pay_TESTPAY0000001", "rfnd_TESTRFD000001", "pay_TESTPAY0000002", "pay_TESTPAY0000003",
+                         "txn_TESTCH0000001", "txn_TESTRE0000001", "txn_TESTCH0000002"}
+    assert _rows("SELECT provider, event, settlements FROM public.ledger_settlement_sync_runs WHERE event <> 'started' "
+                 "ORDER BY id") == [("razorpay", "succeeded", 3), ("stripe", "succeeded", 2)]
+    assert all(m == "GET" for m, _, _ in rzp.requests + stp.requests)
+
+
+def test_a_stripe_settlement_never_writes_a_receipt_or_india_funds_control():
+    assert _sync("stripe", FakeProvider("stripe")) == "succeeded"
+    assert _rows("SELECT count(*) FROM public.ledger_settlement_receipts") == [(0,)]
+    assert _rows("SELECT count(*) FROM public.ledger_settlement_reconciliations WHERE stage = 'hyperchat_control'") == [(0,)]
+    # the non-INR lines are never given an INR settled value (A1/A4 decide that), and the receipt writer is not ours
+    assert _rows("SELECT count(*) FROM public.ledger_settlement_matches WHERE settled_inr_paise IS NOT NULL") == [(0,)]
+    with db(SETTLE) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute("SELECT public.ledger_settlement_receipt_record('stripe', 'hyperchat_control', 'po_TEST000000001', "
+                     "'REF1', 'USD', 2625, current_date, NULL, NULL, NULL)")
+
+
+def test_a_duplicate_fetch_is_a_no_op_and_the_next_run_waits_for_its_interval():
+    assert _sync("razorpay", FakeProvider("razorpay")) == "succeeded"
+    before = _rows("SELECT count(*) FROM public.ledger_settlement_batches")
+    assert _sync("razorpay", FakeProvider("razorpay")) == "not_due"  # within six hours
+    _age_runs(7)
+    again = FakeProvider("razorpay")
+    assert _sync("razorpay", again) == "succeeded"
+    assert again.requests  # it did fetch everything again
+    assert _rows("SELECT count(*) FROM public.ledger_settlement_batches") == before  # already_applied: nothing written
+    assert _rows("SELECT count(*) FROM public.ledger_settlement_discrepancies WHERE code = 'total_mismatch'") == [(1,)]
+    # the second run starts from the first run's watermark less the overlap
+    starts = _rows("SELECT fetch_from FROM public.ledger_settlement_sync_runs WHERE event = 'started' ORDER BY id")
+    assert starts[1][0] == NOW - timedelta(days=3)
+
+
+def test_a_run_that_fails_part_way_keeps_what_it_applied_and_the_next_run_resumes():
+    broken = FakeProvider("stripe", fail={"balance_transactions:po_TEST000000002": [503] * clients.MAX_TRIES})
+    assert _sync("stripe", broken) == "failed"
+    assert _rows("SELECT label FROM public.ledger_settlement_batches") == [("api:po_TEST000000001",)]
+    assert _rows("SELECT event, error_code FROM public.ledger_settlement_sync_runs WHERE event <> 'started'") == [
+        ("failed", "unavailable")]
+    assert _rows("SELECT message, context->>'provider' FROM public.system_alerts WHERE source = 'settlement_sync' "
+                 "AND context->>'kind' = 'settlement_sync_failed'") == [("unavailable", "stripe")]
+    _age_runs(1)  # past the retry pause; the watermark did not move, so the window is the same
+    assert _sync("stripe", FakeProvider("stripe")) == "succeeded"
+    assert [r[0] for r in _rows("SELECT label FROM public.ledger_settlement_batches ORDER BY id")] == [
+        "api:po_TEST000000001", "api:po_TEST000000002"]
+
+
+def test_a_refetch_with_changed_money_facts_is_refused_whole_and_reported():
+    assert _sync("stripe", FakeProvider("stripe")) == "succeeded"
+    data = copy.deepcopy(load("stripe"))
+    txn = data["balance_transactions:po_TEST000000002"][0]["data"][0]
+    txn["fee"], txn["net"] = 118, 2882  # the provider now says a different fee for a stored line
+    _age_runs(7)
+    assert _sync("stripe", FakeProvider("stripe", data)) == "succeeded"
+    assert _rows("SELECT settlement_ref, code FROM public.ledger_settlement_discrepancies WHERE code = 'line_conflict'") == [
+        ("po_TEST000000002", "line_conflict")]
+    assert _rows("SELECT fee_minor FROM public.ledger_settlement_lines WHERE line_ref = 'txn_TESTCH0000002'") == [(117,)]
+
+
+def test_a_client_refusal_is_a_discrepancy_and_an_alert():
+    data = copy.deepcopy(load("razorpay"))
+    data["recon:2026-12-02"][2]["items"][0]["type"] = "dispute_reversal_new"  # a type the mapping does not know
+    assert _sync("razorpay", FakeProvider("razorpay", data)) == "succeeded"
+    assert _rows("SELECT settlement_ref, code FROM public.ledger_settlement_discrepancies WHERE code = 'unknown_type'") == [
+        ("setl_TEST0000000003", "unknown_type")]
+    assert _rows("SELECT count(*) FROM public.ledger_settlements WHERE provider_ref = 'setl_TEST0000000003'") == [(0,)]
+
+
+def test_a_manual_request_needs_a_step_up_grant_and_makes_the_next_pass_due(verifier):  # noqa: F811
+    with db() as conn:  # hyperchat_app without a grant: refused even in draft, nothing written
+        assert conn.execute("SELECT public.ledger_settlement_sync_request('razorpay')").fetchone()[0] == {
+            "result": "step_up_required"}
+    assert _sync("razorpay", FakeProvider("razorpay")) == "succeeded"
+    assert _sync("razorpay", FakeProvider("razorpay")) == "not_due"
+    uid, sid, auth = enrolled(verifier, "s2-" + secrets.token_hex(4))
+    g = grant(verifier, uid, sid, auth, {"action": ACTION, "target": "settlement-sync:razorpay",
+                                         "params": {"provider": "razorpay"}})
+    with db() as conn, conn.transaction():
+        conn.execute("SELECT public.stepup_consume(%s, %s, %s, %s, %s, %s)",
+                     (g["grant_id"], uid, sid, g["action"], g["target"], g["params_hash"]))
+        result = conn.execute("SELECT public.ledger_settlement_sync_request('razorpay')").fetchone()[0]
+    assert result["result"] == "requested" and len(result["request_ids"]) == 1
+    with db() as conn:  # a pending request answers before any step-up is spent
+        assert conn.execute("SELECT public.ledger_settlement_sync_request('razorpay')").fetchone()[0] == {
+            "result": "already_requested"}
+    assert _sync("razorpay", FakeProvider("razorpay")) == "succeeded"  # manual: due at once
+    assert _rows("SELECT trigger, request_id IS NOT NULL FROM public.ledger_settlement_sync_runs "
+                 "WHERE event = 'started' ORDER BY id DESC LIMIT 1") == [("manual", True)]
+    with db() as conn:
+        overview = conn.execute("SELECT o_provider, o_request_pending, o_last_outcome "
+                                "FROM public.ledger_settlement_sync_overview()").fetchall()
+    assert overview == [("razorpay", False, "succeeded"), ("stripe", False, None)]
+
+
+def test_staleness_alerts_only_a_provider_that_has_run():
+    with db("hyperchat_worker") as conn:
+        assert conn.execute("SELECT public.ledger_settlement_sync_check_stale()").fetchone()[0] == 0  # never configured
+    assert _sync("razorpay", FakeProvider("razorpay")) == "succeeded"
+    _age_runs(25)
+    with db("hyperchat_worker") as conn:
+        assert conn.execute("SELECT public.ledger_settlement_sync_check_stale()").fetchone()[0] == 1
+        assert conn.execute("SELECT public.ledger_settlement_sync_check_stale()").fetchone()[0] == 0  # once a day
+    assert _rows("SELECT message, context->>'provider' FROM public.system_alerts WHERE source = 'settlement_sync' "
+                 "AND context->>'kind' = 'settlement_sync_stale'") == [("not_current", "razorpay")]
+
+
+def test_hyperchat_settle_can_do_nothing_but_its_writers():
+    with fixture_db() as conn:
+        tables = conn.execute(
+            "SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace "
+            "AND c.relkind IN ('r','v','m','p','S') AND has_table_privilege('hyperchat_settle', c.oid, "
+            "'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')").fetchall()
+        functions = {r[0] for r in conn.execute(
+            "SELECT p.oid::regprocedure::text FROM pg_proc p "
+            "WHERE p.pronamespace = 'public'::regnamespace AND p.prorettype <> 'trigger'::regtype "
+            "AND has_function_privilege('hyperchat_settle', p.oid, 'EXECUTE') "
+            "AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid "
+            "AND d.deptype = 'e')").fetchall()}
+        member = conn.execute("SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid IN (m.member, m.roleid) "
+                              "WHERE r.rolname = 'hyperchat_settle'").fetchone()[0]
+    assert tables == [] and member == 0
+    assert functions == SETTLE_FUNCTIONS
+    with db(SETTLE) as conn:
+        for sql in ("SELECT 1 FROM public.ledger_settlement_batches", "SELECT 1 FROM public.donations",
+                    "SELECT 1 FROM public.ledger_entries", "SELECT 1 FROM public.system_alerts",
+                    "INSERT INTO public.ledger_settlement_sync_runs (run_id, provider, event) "
+                    "VALUES (gen_random_uuid(), 'stripe', 'failed')",
+                    "SELECT public.ledger_settlement_sync_request('stripe')",
+                    "SELECT public.ledger_settlement_import('stripe', 'x', repeat('a', 64), 1, 'abc', 'minor', '[]')",
+                    "SELECT public.ledger_settlement_sync_alert('settlement_sync_failed', 'x', '{}')"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(sql)
+
+
+def test_apply_refuses_a_closed_or_unknown_run():
+    assert _sync("razorpay", FakeProvider("razorpay")) == "succeeded"
+    run = _rows("SELECT run_id FROM public.ledger_settlement_sync_runs LIMIT 1")[0][0]
+    with db(SETTLE) as conn:
+        for r in (run, "00000000-0000-0000-0000-000000000000"):
+            assert conn.execute("SELECT public.ledger_settlement_sync_apply(%s, 'setl_TESTX', 'processed', NULL, 'INR', "
+                                "0, %s)", (r, Jsonb([]))).fetchone()[0] == {"result": "bad_run"}

@@ -34,6 +34,8 @@ REMOVES = {
     ("POST", "/api/v1/admin/ledger/settlements/import"): "Settlement imports",
 }
 GRANTS_OR_NEUTRAL = {
+    # 9201: records a read-only sync request; a restore loses only the request (the unit syncs again on schedule)
+    ("POST", "/api/v1/admin/ledger/settlements/sync"): "requests a read-only settlement sync",
     ("POST", "/api/v1/admin/creators"): "creates a creator",
     ("POST", "/api/v1/admin/creators/{streamer_id}/owner"): "assigns an owner to an unclaimed creator",
     ("POST", "/api/v1/admin/creators/{streamer_id}/activate"): "grants",

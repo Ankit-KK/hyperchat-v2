@@ -42,6 +42,7 @@ from app.jobs.runner import Worker
 from app.onboarding.auto_activate import AutoActivator
 from app.onboarding.auto_invite import AutoInviter
 from app.payments.accounts import PaymentAccounts
+from app.ledger.settlement_sync import stale_watch as settlement_stale_watch
 from app.public.exchange_rates import stale_watch
 from app.public.revalidate import Revalidator
 from app.realtime.outbox import OutboxQueue
@@ -188,7 +189,8 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
                 publisher.run(stop), build_notifier(settings, db.connection).run(stop),
                 *([inviter.run(stop)] if inviter else []), *([activator.run(stop)] if activator else []),
                 *([revalidator.run(stop)] if revalidator else []),
-                stale_watch(db.connection, stop))  # migration 0065: the database alerts stale rates itself
+                stale_watch(db.connection, stop),  # migration 0065: the database alerts stale rates itself
+                settlement_stale_watch(db.connection, stop))  # migration 9201 (A5): stale settlement syncs
         finally:
             if inviter is not None:
                 await inviter.sender.aclose()
