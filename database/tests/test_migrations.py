@@ -91,6 +91,9 @@ EXPECTED_TABLES = {
     "ledger_payout_batch_events", "ledger_payout_manifests",  # 0090
     "legal_document_kinds", "legal_documents", "legal_acceptances",  # 0091
     "legal_viewer_terms_switch",  # 0092
+    "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states",  # 0094 (settlement records)
+    "ledger_settlement_lines", "ledger_settlement_line_states", "ledger_settlement_matches",  # 0094
+    "ledger_settlement_receipts", "ledger_settlement_reconciliations", "ledger_settlement_policy",  # 0094
 }
 
 
@@ -925,7 +928,15 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0093 (admin ledger reads): app's EXECUTE on its three read-only definers; the migration's self-check
                 # pins them exactly and test_0093 the round trip
                 "ledger_admin_summary(uuid,uuid)", "ledger_admin_fx(uuid,uuid,integer)",
-                "ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)")
+                "ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)",
+                # 0094 (settlement records): readonly SELECT on the nine tables, app's EXECUTE on the five definers
+                # (everything else, the receipt entry included, owner-only); the migration's self-check pins them exactly
+                "ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states", "ledger_settlement_lines",
+                "ledger_settlement_line_states", "ledger_settlement_matches", "ledger_settlement_receipts",
+                "ledger_settlement_reconciliations", "ledger_settlement_policy",
+                "ledger_settlement_import(text,text,text,bigint,text,text,jsonb)",
+                "ledger_settlement_preview(uuid,text,text,jsonb)", "ledger_settlement_batches_list()",
+                "ledger_settlement_receipts_list()", "ledger_settlement_reconciliations_list(text,boolean)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7339,3 +7350,63 @@ def test_0093_round_trip(monkeypatch):
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+# ── ledger item 5: settlement records (migration 0094) ──
+SETTLEMENT = "0094"
+SETTLEMENT_FUNCTIONS = ("ledger_settlement_row_ok", "ledger_settlement_validate", "ledger_settlement_diff",
+                        "ledger_settlement_ready", "ledger_settlement_classify", "ledger_settlement_rematch",
+                        "ledger_settlement_reconcile", "ledger_settlement_status", "ledger_settlement_import",
+                        "ledger_settlement_preview", "ledger_settlement_batches_list",
+                        "ledger_settlement_receipt_record", "ledger_settlement_receipts_list",
+                        "ledger_settlement_reconciliations_list")
+
+
+def _settlement_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.ledger_settlement_batches') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE proname = ANY(%s)",
+                             (list(SETTLEMENT_FUNCTIONS),)).fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%ledger.settlement.import%' AND "
+                             "pg_get_constraintdef(oid) NOT LIKE '%ledger.settlement.receipt%' FROM pg_constraint "
+                             "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0])
+
+
+def test_0094_round_trip(monkeypatch):
+    """Head-agnostic: down to the revision before 0094 and back to 0094 explicitly. The step-up action CHECK follows the
+    objects, and rolling back a deployed record store is a restore, so the downgrade refuses while a batch or a receipt
+    exists (each on its own)."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    before = ScriptDirectory.from_config(cfg).get_revision(SETTLEMENT).down_revision
+    batch = ("INSERT INTO public.ledger_settlement_batches (provider, label, sha256, size_bytes, format_version, "
+             "amount_unit, row_count, imported_by, grant_id) VALUES ('razorpay', 'migtest.csv', repeat('a', 64), 10, "
+             "'razorpay-recon-1', 'minor', 1, gen_random_uuid(), gen_random_uuid())")
+    receipt = ("INSERT INTO public.ledger_settlement_receipts (provider, stage, currency, amount_minor, received_on, "
+               "source, reference) VALUES ('razorpay', 'bank_credit', 'INR', 1, current_date, 'owner_entry', 'MIGTEST')")
+
+    def drop(table: str, column: str, value: str) -> None:
+        with _owner() as conn, conn.transaction():
+            conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+            conn.execute(f"DELETE FROM public.{table} WHERE {column} = %s", (value,))
+            conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
+
+    def clean() -> None:
+        if _settlement_state()[0]:
+            drop("ledger_settlement_receipts", "reference", "MIGTEST")
+            drop("ledger_settlement_batches", "label", "migtest.csv")
+    try:
+        command.downgrade(cfg, before)
+        assert _settlement_state() == (False, 0, False)
+        command.upgrade(cfg, SETTLEMENT)
+        assert _settlement_state() == (True, len(SETTLEMENT_FUNCTIONS), True)
+        for sql, table, column, value in ((batch, "ledger_settlement_batches", "label", "migtest.csv"),
+                                          (receipt, "ledger_settlement_receipts", "reference", "MIGTEST")):
+            with _owner() as conn:
+                conn.execute(sql)
+            with pytest.raises(Exception, match="downgrade of 0094 refused"):
+                command.downgrade(cfg, before)
+            assert _settlement_state() == (True, len(SETTLEMENT_FUNCTIONS), True)
+            drop(table, column, value)
+    finally:
+        clean()
+        command.upgrade(cfg, "head")
