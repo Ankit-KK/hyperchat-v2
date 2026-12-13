@@ -208,7 +208,9 @@ def test_every_settlement_function_has_the_standard_search_path_and_only_the_fiv
         rows = {r[0]: (r[1], r[2]) for r in conn.execute(
             "SELECT p.oid::regprocedure::text, p.prosecdef, p.proconfig FROM pg_catalog.pg_proc p "
             "WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'ledger\\_settlement\\_%%' "
-            "AND p.proname <> 'ledger_settlement_record'")}  # 0072's refusing seam is not 0094's
+            "AND p.proname <> 'ledger_settlement_record' "  # 0072's refusing seam is not 0094's
+            "AND p.proname NOT LIKE 'ledger\\_settlement\\_sync\\_%%' "  # nor 9201's sync functions (their own tests)
+            "AND p.proname <> 'ledger_settlement_discrepancies_list'")}
     expected = {fn.removeprefix("public.").replace(", ", ","): fn in APP_FUNCTIONS for fn in APP_FUNCTIONS | OWNER_FUNCTIONS}
     assert {k.removeprefix("public.").replace(", ", ","): v[0] for k, v in rows.items()} == expected
     assert all(config == ["search_path=pg_catalog, pg_temp"] for _, config in rows.values()), rows
