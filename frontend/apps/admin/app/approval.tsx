@@ -100,6 +100,12 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       };
       return `${what[s("action")] ?? `"${s("action")}" the invoice ${who}.`} No money moves.`;
     }
+    case "payout.batch.approve":
+      return `Approve the SHADOW payout batch ${who} as you reviewed it (digest ${s("digest").slice(0, 12)}…). Only the owner's recorded account may. This approves a record in shadow mode: nothing is paid, no money moves and no payout is sent to any bank.`;
+    case "payout.batch.reject":
+      return `Reject the SHADOW payout batch ${who} (reason: ${s("reason")}): every instruction in it is voided and a new batch has to be built. Nothing is paid either way.`;
+    case "payout.manifest.export":
+      return `Build the SHADOW manifest of the payout batch ${who}: a file listing what would be paid, marked as shadow on its first line. Building it pays nothing and sends nothing anywhere.`;
     case "creator.soundboard":
       return p.enabled === true
         ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`
@@ -211,9 +217,10 @@ export function useGuard(ctx: Ctx) {
     expect: Expected & { target: string },
     preview: Record<string, unknown>,
     send: (grant: string | null) => Promise<ApiResult<T>>,
-    { passkey = true, who }: { passkey?: boolean; who?: string } = {},
+    { passkey = true, who, always = false }: { passkey?: boolean; who?: string; always?: boolean } = {},
   ): Promise<ApiResult<T>> => {
-    if (passkey && ctx.enforcement === "active")
+    // always: a step-up the API requires even while enforcement is draft (payout batches): never the draft shortcut
+    if (always || (passkey && ctx.enforcement === "active"))
       return withStepUp({
         send,
         expect,
