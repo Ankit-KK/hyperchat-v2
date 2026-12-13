@@ -1,8 +1,9 @@
-"""Creator dashboard API (Phase 5): /api/v1/dashboard/streamers/{streamer}/..., /api/v1/me/terms and the
-read-only onboarding checklist /api/v1/me/onboarding (app.onboarding.checklist).
+"""Creator dashboard API (Phase 5): /api/v1/dashboard/streamers/{streamer}/..., /api/v1/me/terms (the legal
+documents, migration 0091) and the read-only onboarding checklist /api/v1/me/onboarding (app.onboarding.checklist).
 
 Creator routes depend on require_streamer_access (owner, linked account or admin; an unclaimed creator
-is admin-only); POST/PATCH/DELETE also pass require_user's Origin + CSRF check. Responses on these
+is admin-only; every account but an administrator needs its legal records, app.legal.access); POST/PATCH/DELETE also
+pass require_user's Origin + CSRF check. Responses on these
 paths are never cached (install_no_store).
 """
 
@@ -33,12 +34,12 @@ from app.dashboard.models import (
     QueuePage,
     SettingsPatch,
     SettingsUpdate,
-    TermsAccept,
-    TermsAccepted,
+    TermsRecord,
     TermsStatus,
     UnbanResult,
 )
 from app.dashboard.service import DashboardService
+from app.legal import access as legal
 from app.soundboard.models import DonationMedia
 from app.onboarding import checklist
 
@@ -180,17 +181,27 @@ async def remove_moderator(moderator_id: str, request: Request,
     return await _service(request).remove_moderator(access, moderator_id)
 
 
-# ── G5 terms (the signed-in user's own acceptance) ──────────────────────────────
+# ── G5 legal documents (the signed-in account's own records, migration 0091; open without acceptance) ─────────
 
 @me_router.get("/terms", response_model=TermsStatus)
 async def terms_status(request: Request, current: CurrentUser = Depends(require_user)) -> TermsStatus:
-    return await _service(request).terms_status(current.user)
+    return await legal.status(request, current.user)
 
 
-@me_router.post("/terms/accept", response_model=TermsAccepted)
-async def accept_terms(body: TermsAccept, request: Request,
-                       current: CurrentUser = Depends(require_user)) -> TermsAccepted:
-    return await _service(request).accept_terms(current.user, body.version, request.headers.get("user-agent"))
+@me_router.post("/terms/accept", response_model=TermsStatus)
+async def accept_terms(body: TermsRecord, request: Request,
+                       current: CurrentUser = Depends(require_user)) -> TermsStatus:
+    """Terms (action 'accepted'): the account's own explicit acceptance of the version and hash it was shown."""
+    return await legal.record(request, current, body.document_key, body.version, body.sha256, "accepted",
+                              request.headers.get("user-agent"))
+
+
+@me_router.post("/terms/acknowledge", response_model=TermsStatus)
+async def acknowledge_notice(body: TermsRecord, request: Request,
+                             current: CurrentUser = Depends(require_user)) -> TermsStatus:
+    """Notices (Privacy Policy, Refund Policy; action 'acknowledged'): presented and reviewed. Never consent."""
+    return await legal.record(request, current, body.document_key, body.version, body.sha256, "acknowledged",
+                              request.headers.get("user-agent"))
 
 
 # ── Onboarding Stage 5 Phase A: the read-only checklist (owner or linked account; nothing activates) ─────────

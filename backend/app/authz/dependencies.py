@@ -3,7 +3,8 @@
 Usage:  @router.get("/api/v1/streamers/{streamer}/...")
         async def handler(access: StreamerAccess = Depends(require_streamer_access)): ...
 The path parameter must be called `streamer` (a UUID or a slug). State-changing methods also get
-the CSRF/Origin check through require_user.
+the CSRF/Origin check through require_user. Every account except an administrator also needs its records of the current
+legal documents (migration 0091, app.legal.access.require_legal_acceptance): 403 legal_acceptance_required otherwise.
 """
 
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from app.auth.dependencies import CurrentUser, require_admin_assurance, require_
 from app.auth.service import AuthError
 from app.authz.access import AccessVia, StreamerRef, access_via, denial_reason, parse_streamer_ref
 from app.authz.repository import AuthzRepository
+from app.legal.access import require_legal_acceptance
 from app.security.audit import security_event
 
 
@@ -46,4 +48,6 @@ async def require_streamer_access(streamer: str, request: Request,
         raise AuthError(403, message, reason)
     if via == "admin":  # an administrator's access is admin authority: the same assurance as the admin routes
         await require_admin_assurance(request, current.session)
+    else:  # owner or linked account: each account needs its own records (rule 6)
+        await require_legal_acceptance(request, current.user)
     return StreamerAccess(current=current, streamer=found, via=via)

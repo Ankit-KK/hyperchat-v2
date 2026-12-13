@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "9008": "67d9622ab129c6d512bdcf77f73e6453491c5d9e075f271304df227db9162aee"
+  "0084": "34a3b77d4f7c8f491a4657bd775a4d8d5ce6ad74d809026a322f23cd2fbb2e42"
  },
  "behaviours": {
-  "67d9622ab129c6d512bdcf77f73e6453491c5d9e075f271304df227db9162aee": {
+  "34a3b77d4f7c8f491a4657bd775a4d8d5ce6ad74d809026a322f23cd2fbb2e42": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -836,6 +836,50 @@
       "table|payment_accounting_state|column_update_granted:c:hyperchat_stepup",
       "table|payment_accounting_state|column_update_granted:c:hyperchat_worker"
      ],
+     "cols:payment_evidence_mismatch_resolutions": [
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_worker"
+     ],
      "cols:payment_integrity_events": [
       "table|payment_integrity_events|column_insert_granted:c:PUBLIC",
       "table|payment_integrity_events|column_insert_granted:c:hyperchat_alertdelivery",
@@ -924,6 +968,50 @@
       "table|payment_monitor_runs|column_update_granted:c:hyperchat_stepup",
       "table|payment_monitor_runs|column_update_granted:c:hyperchat_worker"
      ],
+     "cols:payment_payout_clearances": [
+      "table|payment_payout_clearances|column_insert_granted:c:PUBLIC",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_app",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_auth",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_ledger",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_lifecycle",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_migrator",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_paymonitor",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_payrecovery",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_rates",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_readonly",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_stepup",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_worker",
+      "table|payment_payout_clearances|column_references_granted:c:PUBLIC",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_app",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_auth",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_ledger",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_lifecycle",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_migrator",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_paymonitor",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_payrecovery",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_rates",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_readonly",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_stepup",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_worker",
+      "table|payment_payout_clearances|column_update_granted:c:PUBLIC",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_app",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_auth",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_ledger",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_lifecycle",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_migrator",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_paymonitor",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_payrecovery",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_rates",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_readonly",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_stepup",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_worker"
+     ],
      "cols:payment_recovery_events": [
       "table|payment_recovery_events|column_insert_granted:c:PUBLIC",
       "table|payment_recovery_events|column_insert_granted:c:hyperchat_alertdelivery",
@@ -1011,6 +1099,50 @@
       "table|payment_refund_confirmations|column_update_granted:c:hyperchat_readonly",
       "table|payment_refund_confirmations|column_update_granted:c:hyperchat_stepup",
       "table|payment_refund_confirmations|column_update_granted:c:hyperchat_worker"
+     ],
+     "cols:payment_reversal_monitor_runs": [
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:PUBLIC",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_app",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:PUBLIC",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_app",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:PUBLIC",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_app",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_worker"
      ],
      "cols:payment_security_events": [
       "table|payment_security_events|column_insert_granted:c:PUBLIC",
@@ -2177,6 +2309,21 @@
       "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_stepup:EXECUTE",
       "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_worker:EXECUTE"
      ],
+     "exec:payment_accounting_settle_failed": [
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):PUBLIC:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_auth:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_ledger:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_migrator:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_rates:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_readonly:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_stepup:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_worker:EXECUTE"
+     ],
      "exec:payment_accounting_state_guard": [
       "function|payment_accounting_state_guard|function_acl:payment_accounting_state_guard():PUBLIC:EXECUTE",
       "function|payment_accounting_state_guard|function_acl:payment_accounting_state_guard():hyperchat_alertdelivery:EXECUTE",
@@ -2284,6 +2431,61 @@
       "function|payment_monitor_heartbeat|function_acl:payment_monitor_heartbeat(p_ok boolean, p_checked integer, p_alerted integer, p_error text):hyperchat_stepup:EXECUTE",
       "function|payment_monitor_heartbeat|function_acl:payment_monitor_heartbeat(p_ok boolean, p_checked integer, p_alerted integer, p_error text):hyperchat_worker:EXECUTE"
      ],
+     "exec:payment_payout_block_rows": [
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():PUBLIC:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_alertdelivery:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_auth:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_invoice_scan:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_lifecycle:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_migrator:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_paymonitor:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_payrecovery:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_rates:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_stepup:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_worker:EXECUTE"
+     ],
+     "exec:payment_payout_clearance_check": [
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):PUBLIC:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_app:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_auth:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_migrator:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_rates:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_stepup:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_worker:EXECUTE"
+     ],
+     "exec:payment_payout_clearance_issue": [
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):PUBLIC:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_app:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_auth:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_lifecycle:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_migrator:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_paymonitor:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_payrecovery:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_rates:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_readonly:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_stepup:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_worker:EXECUTE"
+     ],
+     "exec:payment_payout_gate": [
+      "function|payment_payout_gate|function_acl:payment_payout_gate():PUBLIC:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_alertdelivery:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_app:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_auth:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_invoice_scan:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_lifecycle:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_migrator:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_payrecovery:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_rates:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_stepup:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_worker:EXECUTE"
+     ],
      "exec:payment_recover_captured": [
       "function|payment_recover_captured|function_acl:payment_recover_captured(p_order_id text, p_evidence jsonb, p_operator text, p_reason text, p_amount_ack text):PUBLIC:EXECUTE",
       "function|payment_recover_captured|function_acl:payment_recover_captured(p_order_id text, p_evidence jsonb, p_operator text, p_reason text, p_amount_ack text):hyperchat_alertdelivery:EXECUTE",
@@ -2314,6 +2516,36 @@
       "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_stepup:EXECUTE",
       "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_worker:EXECUTE"
      ],
+     "exec:payment_reversal_monitor": [
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):PUBLIC:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_app:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_auth:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_ledger:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_lifecycle:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_migrator:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_payrecovery:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_rates:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_readonly:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_stepup:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_worker:EXECUTE"
+     ],
+     "exec:payment_reversal_monitor_failed": [
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):PUBLIC:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_app:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_auth:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_ledger:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_migrator:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_rates:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_readonly:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_stepup:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_worker:EXECUTE"
+     ],
      "exec:payment_webhook_secrets_audit": [
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():PUBLIC:EXECUTE",
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():hyperchat_alertdelivery:EXECUTE",
@@ -2329,6 +2561,22 @@
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():hyperchat_readonly:EXECUTE",
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():hyperchat_stepup:EXECUTE",
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():hyperchat_worker:EXECUTE"
+     ],
+     "exec:payout_blocks_in_force": [
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):PUBLIC:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_alertdelivery:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_app:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_auth:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_invoice_scan:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_ledger:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_lifecycle:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_migrator:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_paymonitor:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_payrecovery:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_rates:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_readonly:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_stepup:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_worker:EXECUTE"
      ],
      "exec:razorpay_integrity_parse": [
       "function|razorpay_integrity_parse|function_acl:razorpay_integrity_parse(p_raw bytea):PUBLIC:EXECUTE",
@@ -2685,6 +2933,9 @@
      "owner:payment_accounting_state": [
       "relation|payment_accounting_state|ownership:payment_accounting_state"
      ],
+     "owner:payment_evidence_mismatch_resolutions": [
+      "relation|payment_evidence_mismatch_resolutions|ownership:payment_evidence_mismatch_resolutions"
+     ],
      "owner:payment_integrity_current": [
       "relation|payment_integrity_current|ownership:payment_integrity_current"
      ],
@@ -2694,11 +2945,17 @@
      "owner:payment_monitor_runs": [
       "relation|payment_monitor_runs|ownership:payment_monitor_runs"
      ],
+     "owner:payment_payout_clearances": [
+      "relation|payment_payout_clearances|ownership:payment_payout_clearances"
+     ],
      "owner:payment_recovery_events": [
       "relation|payment_recovery_events|ownership:payment_recovery_events"
      ],
      "owner:payment_refund_confirmations": [
       "relation|payment_refund_confirmations|ownership:payment_refund_confirmations"
+     ],
+     "owner:payment_reversal_monitor_runs": [
+      "relation|payment_reversal_monitor_runs|ownership:payment_reversal_monitor_runs"
      ],
      "owner:payment_security_events": [
       "relation|payment_security_events|ownership:payment_security_events"
@@ -2881,6 +3138,9 @@
      "proisstrict:payment_accounting_set_state": [
       "function|payment_accounting_set_state|function_attr:proisstrict"
      ],
+     "proisstrict:payment_accounting_settle_failed": [
+      "function|payment_accounting_settle_failed|function_attr:proisstrict"
+     ],
      "proisstrict:payment_accounting_state_guard": [
       "function|payment_accounting_state_guard|function_attr:proisstrict"
      ],
@@ -2902,14 +3162,35 @@
      "proisstrict:payment_monitor_heartbeat": [
       "function|payment_monitor_heartbeat|function_attr:proisstrict"
      ],
+     "proisstrict:payment_payout_block_rows": [
+      "function|payment_payout_block_rows|function_attr:proisstrict"
+     ],
+     "proisstrict:payment_payout_clearance_check": [
+      "function|payment_payout_clearance_check|function_attr:proisstrict"
+     ],
+     "proisstrict:payment_payout_clearance_issue": [
+      "function|payment_payout_clearance_issue|function_attr:proisstrict"
+     ],
+     "proisstrict:payment_payout_gate": [
+      "function|payment_payout_gate|function_attr:proisstrict"
+     ],
      "proisstrict:payment_recover_captured": [
       "function|payment_recover_captured|function_attr:proisstrict"
      ],
      "proisstrict:payment_refund_confirm": [
       "function|payment_refund_confirm|function_attr:proisstrict"
      ],
+     "proisstrict:payment_reversal_monitor": [
+      "function|payment_reversal_monitor|function_attr:proisstrict"
+     ],
+     "proisstrict:payment_reversal_monitor_failed": [
+      "function|payment_reversal_monitor_failed|function_attr:proisstrict"
+     ],
      "proisstrict:payment_webhook_secrets_audit": [
       "function|payment_webhook_secrets_audit|function_attr:proisstrict"
+     ],
+     "proisstrict:payout_blocks_in_force": [
+      "function|payout_blocks_in_force|function_attr:proisstrict"
      ],
      "proisstrict:razorpay_integrity_parse": [
       "function|razorpay_integrity_parse|function_attr:proisstrict"
@@ -3112,6 +3393,9 @@
      "prosecdef:payment_accounting_set_state": [
       "function|payment_accounting_set_state|security"
      ],
+     "prosecdef:payment_accounting_settle_failed": [
+      "function|payment_accounting_settle_failed|security"
+     ],
      "prosecdef:payment_accounting_state_guard": [
       "function|payment_accounting_state_guard|security"
      ],
@@ -3133,14 +3417,35 @@
      "prosecdef:payment_monitor_heartbeat": [
       "function|payment_monitor_heartbeat|security"
      ],
+     "prosecdef:payment_payout_block_rows": [
+      "function|payment_payout_block_rows|security"
+     ],
+     "prosecdef:payment_payout_clearance_check": [
+      "function|payment_payout_clearance_check|security"
+     ],
+     "prosecdef:payment_payout_clearance_issue": [
+      "function|payment_payout_clearance_issue|security"
+     ],
+     "prosecdef:payment_payout_gate": [
+      "function|payment_payout_gate|security"
+     ],
      "prosecdef:payment_recover_captured": [
       "function|payment_recover_captured|security"
      ],
      "prosecdef:payment_refund_confirm": [
       "function|payment_refund_confirm|security"
      ],
+     "prosecdef:payment_reversal_monitor": [
+      "function|payment_reversal_monitor|security"
+     ],
+     "prosecdef:payment_reversal_monitor_failed": [
+      "function|payment_reversal_monitor_failed|security"
+     ],
      "prosecdef:payment_webhook_secrets_audit": [
       "function|payment_webhook_secrets_audit|security"
+     ],
+     "prosecdef:payout_blocks_in_force": [
+      "function|payout_blocks_in_force|security"
      ],
      "prosecdef:razorpay_integrity_parse": [
       "function|razorpay_integrity_parse|security"
@@ -4814,6 +5119,92 @@
       "table|payment_accounting_state|table_update_granted:hyperchat_stepup",
       "table|payment_accounting_state|table_update_granted:hyperchat_worker"
      ],
+     "rights:payment_evidence_mismatch_resolutions": [
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_worker"
+     ],
      "rights:payment_integrity_events": [
       "table|payment_integrity_events|table_delete_granted:PUBLIC",
       "table|payment_integrity_events|table_delete_granted:hyperchat_alertdelivery",
@@ -4986,6 +5377,92 @@
       "table|payment_monitor_runs|table_update_granted:hyperchat_stepup",
       "table|payment_monitor_runs|table_update_granted:hyperchat_worker"
      ],
+     "rights:payment_payout_clearances": [
+      "table|payment_payout_clearances|table_delete_granted:PUBLIC",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_app",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_auth",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_ledger",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_lifecycle",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_migrator",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_paymonitor",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_payrecovery",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_rates",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_readonly",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_stepup",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_worker",
+      "table|payment_payout_clearances|table_insert_granted:PUBLIC",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_app",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_auth",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_ledger",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_lifecycle",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_migrator",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_paymonitor",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_payrecovery",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_rates",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_readonly",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_stepup",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_worker",
+      "table|payment_payout_clearances|table_references_granted:PUBLIC",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_app",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_auth",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_ledger",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_lifecycle",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_migrator",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_paymonitor",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_payrecovery",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_rates",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_readonly",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_stepup",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_worker",
+      "table|payment_payout_clearances|table_trigger_granted:PUBLIC",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_app",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_auth",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_ledger",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_lifecycle",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_migrator",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_paymonitor",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_payrecovery",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_rates",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_readonly",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_stepup",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_worker",
+      "table|payment_payout_clearances|table_truncate_granted:PUBLIC",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_app",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_auth",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_ledger",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_lifecycle",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_migrator",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_paymonitor",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_payrecovery",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_rates",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_readonly",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_stepup",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_worker",
+      "table|payment_payout_clearances|table_update_granted:PUBLIC",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_app",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_auth",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_ledger",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_lifecycle",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_migrator",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_paymonitor",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_payrecovery",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_rates",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_readonly",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_stepup",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_worker"
+     ],
      "rights:payment_recovery_events": [
       "table|payment_recovery_events|table_delete_granted:PUBLIC",
       "table|payment_recovery_events|table_delete_granted:hyperchat_alertdelivery",
@@ -5157,6 +5634,92 @@
       "table|payment_refund_confirmations|table_update_granted:hyperchat_readonly",
       "table|payment_refund_confirmations|table_update_granted:hyperchat_stepup",
       "table|payment_refund_confirmations|table_update_granted:hyperchat_worker"
+     ],
+     "rights:payment_reversal_monitor_runs": [
+      "table|payment_reversal_monitor_runs|table_delete_granted:PUBLIC",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_app",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|table_insert_granted:PUBLIC",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_app",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|table_references_granted:PUBLIC",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_app",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:PUBLIC",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_app",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:PUBLIC",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_app",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|table_update_granted:PUBLIC",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_app",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_worker"
      ],
      "rights:payment_security_events": [
       "table|payment_security_events|table_delete_granted:PUBLIC",
@@ -6742,6 +7305,59 @@
       "table|payment_accounting_state|table_acl:payment_accounting_state:hyperchat_worker:INSERT",
       "table|payment_accounting_state|table_acl:payment_accounting_state:hyperchat_worker:UPDATE"
      ],
+     "tacl:payment_evidence_mismatch_resolutions": [
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_alertdelivery:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_alertdelivery:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_alertdelivery:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_alertdelivery:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_app:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_app:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_app:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_app:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_auth:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_auth:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_auth:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_auth:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_invoice_scan:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_invoice_scan:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_invoice_scan:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_invoice_scan:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_ledger:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_ledger:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_ledger:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_ledger:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_lifecycle:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_lifecycle:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_lifecycle:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_lifecycle:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_migrator:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_migrator:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_migrator:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_migrator:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_paymonitor:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_paymonitor:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_paymonitor:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_paymonitor:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_payrecovery:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_payrecovery:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_payrecovery:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_payrecovery:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_rates:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_rates:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_rates:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_rates:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_readonly:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_readonly:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_readonly:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_stepup:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_stepup:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_stepup:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_stepup:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_worker:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_worker:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_worker:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_worker:UPDATE"
+     ],
      "tacl:payment_integrity_events": [
       "table|payment_integrity_events|table_acl:payment_integrity_events:hyperchat_alertdelivery:DELETE",
       "table|payment_integrity_events|table_acl:payment_integrity_events:hyperchat_alertdelivery:INSERT",
@@ -6846,6 +7462,59 @@
       "table|payment_monitor_runs|table_acl:payment_monitor_runs:hyperchat_worker:INSERT",
       "table|payment_monitor_runs|table_acl:payment_monitor_runs:hyperchat_worker:SELECT",
       "table|payment_monitor_runs|table_acl:payment_monitor_runs:hyperchat_worker:UPDATE"
+     ],
+     "tacl:payment_payout_clearances": [
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_alertdelivery:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_alertdelivery:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_alertdelivery:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_alertdelivery:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_app:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_app:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_app:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_app:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_auth:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_auth:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_auth:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_auth:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_invoice_scan:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_invoice_scan:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_invoice_scan:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_invoice_scan:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_ledger:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_ledger:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_ledger:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_ledger:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_lifecycle:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_lifecycle:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_lifecycle:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_lifecycle:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_migrator:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_migrator:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_migrator:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_migrator:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_paymonitor:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_paymonitor:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_paymonitor:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_paymonitor:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_payrecovery:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_payrecovery:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_payrecovery:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_payrecovery:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_rates:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_rates:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_rates:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_rates:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_readonly:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_readonly:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_readonly:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_stepup:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_stepup:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_stepup:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_stepup:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_worker:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_worker:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_worker:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_worker:UPDATE"
      ],
      "tacl:payment_recovery_events": [
       "table|payment_recovery_events|table_acl:payment_recovery_events:hyperchat_alertdelivery:DELETE",
@@ -6952,6 +7621,59 @@
       "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:INSERT",
       "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:SELECT",
       "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:UPDATE"
+     ],
+     "tacl:payment_reversal_monitor_runs": [
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_alertdelivery:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_alertdelivery:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_alertdelivery:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_alertdelivery:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_app:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_app:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_app:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_app:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_auth:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_auth:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_auth:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_auth:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_invoice_scan:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_invoice_scan:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_invoice_scan:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_invoice_scan:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_ledger:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_ledger:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_ledger:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_ledger:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_lifecycle:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_lifecycle:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_lifecycle:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_lifecycle:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_migrator:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_migrator:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_migrator:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_migrator:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_paymonitor:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_paymonitor:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_paymonitor:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_paymonitor:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_payrecovery:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_payrecovery:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_payrecovery:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_payrecovery:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_rates:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_rates:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_rates:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_rates:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_readonly:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_readonly:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_readonly:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_stepup:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_stepup:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_stepup:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_stepup:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_worker:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_worker:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_worker:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_worker:UPDATE"
      ],
      "tacl:payment_security_events": [
       "table|payment_security_events|table_acl:payment_security_events:hyperchat_alertdelivery:DELETE",
@@ -8163,6 +8885,50 @@
       "table|payment_accounting_state|column_update_granted:c:hyperchat_stepup",
       "table|payment_accounting_state|column_update_granted:c:hyperchat_worker"
      ],
+     "cols:payment_evidence_mismatch_resolutions": [
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|column_insert_granted:c:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|column_references_granted:c:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|column_update_granted:c:hyperchat_worker"
+     ],
      "cols:payment_integrity_events": [
       "table|payment_integrity_events|column_insert_granted:c:PUBLIC",
       "table|payment_integrity_events|column_insert_granted:c:hyperchat_alertdelivery",
@@ -8251,6 +9017,50 @@
       "table|payment_monitor_runs|column_update_granted:c:hyperchat_stepup",
       "table|payment_monitor_runs|column_update_granted:c:hyperchat_worker"
      ],
+     "cols:payment_payout_clearances": [
+      "table|payment_payout_clearances|column_insert_granted:c:PUBLIC",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_app",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_auth",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_ledger",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_lifecycle",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_migrator",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_paymonitor",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_payrecovery",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_rates",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_readonly",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_stepup",
+      "table|payment_payout_clearances|column_insert_granted:c:hyperchat_worker",
+      "table|payment_payout_clearances|column_references_granted:c:PUBLIC",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_app",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_auth",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_ledger",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_lifecycle",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_migrator",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_paymonitor",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_payrecovery",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_rates",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_readonly",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_stepup",
+      "table|payment_payout_clearances|column_references_granted:c:hyperchat_worker",
+      "table|payment_payout_clearances|column_update_granted:c:PUBLIC",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_app",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_auth",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_ledger",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_lifecycle",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_migrator",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_paymonitor",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_payrecovery",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_rates",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_readonly",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_stepup",
+      "table|payment_payout_clearances|column_update_granted:c:hyperchat_worker"
+     ],
      "cols:payment_recovery_events": [
       "table|payment_recovery_events|column_insert_granted:c:PUBLIC",
       "table|payment_recovery_events|column_insert_granted:c:hyperchat_alertdelivery",
@@ -8338,6 +9148,50 @@
       "table|payment_refund_confirmations|column_update_granted:c:hyperchat_readonly",
       "table|payment_refund_confirmations|column_update_granted:c:hyperchat_stepup",
       "table|payment_refund_confirmations|column_update_granted:c:hyperchat_worker"
+     ],
+     "cols:payment_reversal_monitor_runs": [
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:PUBLIC",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_app",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|column_insert_granted:c:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:PUBLIC",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_app",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|column_references_granted:c:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:PUBLIC",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_app",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|column_update_granted:c:hyperchat_worker"
      ],
      "cols:payment_security_events": [
       "table|payment_security_events|column_insert_granted:c:PUBLIC",
@@ -9504,6 +10358,21 @@
       "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_stepup:EXECUTE",
       "function|payment_accounting_set_state|function_acl:payment_accounting_set_state(p_state text, p_mode text, p_operator text, p_reason text, p_ref text):hyperchat_worker:EXECUTE"
      ],
+     "exec:payment_accounting_settle_failed": [
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):PUBLIC:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_auth:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_ledger:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_migrator:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_rates:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_readonly:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_stepup:EXECUTE",
+      "function|payment_accounting_settle_failed|function_acl:payment_accounting_settle_failed(p_donation uuid, p_sqlstate text):hyperchat_worker:EXECUTE"
+     ],
      "exec:payment_accounting_state_guard": [
       "function|payment_accounting_state_guard|function_acl:payment_accounting_state_guard():PUBLIC:EXECUTE",
       "function|payment_accounting_state_guard|function_acl:payment_accounting_state_guard():hyperchat_alertdelivery:EXECUTE",
@@ -9611,6 +10480,61 @@
       "function|payment_monitor_heartbeat|function_acl:payment_monitor_heartbeat(p_ok boolean, p_checked integer, p_alerted integer, p_error text):hyperchat_stepup:EXECUTE",
       "function|payment_monitor_heartbeat|function_acl:payment_monitor_heartbeat(p_ok boolean, p_checked integer, p_alerted integer, p_error text):hyperchat_worker:EXECUTE"
      ],
+     "exec:payment_payout_block_rows": [
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():PUBLIC:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_alertdelivery:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_auth:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_invoice_scan:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_lifecycle:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_migrator:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_paymonitor:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_payrecovery:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_rates:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_stepup:EXECUTE",
+      "function|payment_payout_block_rows|function_acl:payment_payout_block_rows():hyperchat_worker:EXECUTE"
+     ],
+     "exec:payment_payout_clearance_check": [
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):PUBLIC:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_app:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_auth:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_migrator:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_paymonitor:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_rates:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_stepup:EXECUTE",
+      "function|payment_payout_clearance_check|function_acl:payment_payout_clearance_check(p_id uuid, p_sha256 text):hyperchat_worker:EXECUTE"
+     ],
+     "exec:payment_payout_clearance_issue": [
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):PUBLIC:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_app:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_auth:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_lifecycle:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_migrator:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_paymonitor:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_payrecovery:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_rates:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_readonly:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_stepup:EXECUTE",
+      "function|payment_payout_clearance_issue|function_acl:payment_payout_clearance_issue(p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval):hyperchat_worker:EXECUTE"
+     ],
+     "exec:payment_payout_gate": [
+      "function|payment_payout_gate|function_acl:payment_payout_gate():PUBLIC:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_alertdelivery:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_app:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_auth:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_invoice_scan:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_lifecycle:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_migrator:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_payrecovery:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_rates:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_stepup:EXECUTE",
+      "function|payment_payout_gate|function_acl:payment_payout_gate():hyperchat_worker:EXECUTE"
+     ],
      "exec:payment_recover_captured": [
       "function|payment_recover_captured|function_acl:payment_recover_captured(p_order_id text, p_evidence jsonb, p_operator text, p_reason text, p_amount_ack text):PUBLIC:EXECUTE",
       "function|payment_recover_captured|function_acl:payment_recover_captured(p_order_id text, p_evidence jsonb, p_operator text, p_reason text, p_amount_ack text):hyperchat_alertdelivery:EXECUTE",
@@ -9641,6 +10565,36 @@
       "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_stepup:EXECUTE",
       "function|payment_refund_confirm|function_acl:payment_refund_confirm(p_payment_id text, p_reason text, p_reference text, p_actor uuid):hyperchat_worker:EXECUTE"
      ],
+     "exec:payment_reversal_monitor": [
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):PUBLIC:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_app:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_auth:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_ledger:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_lifecycle:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_migrator:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_payrecovery:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_rates:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_readonly:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_stepup:EXECUTE",
+      "function|payment_reversal_monitor|function_acl:payment_reversal_monitor(p_refund_threshold_inr_paise bigint):hyperchat_worker:EXECUTE"
+     ],
+     "exec:payment_reversal_monitor_failed": [
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):PUBLIC:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_alertdelivery:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_app:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_auth:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_invoice_scan:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_ledger:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_lifecycle:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_migrator:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_payrecovery:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_rates:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_readonly:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_stepup:EXECUTE",
+      "function|payment_reversal_monitor_failed|function_acl:payment_reversal_monitor_failed(p_error text):hyperchat_worker:EXECUTE"
+     ],
      "exec:payment_webhook_secrets_audit": [
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():PUBLIC:EXECUTE",
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():hyperchat_alertdelivery:EXECUTE",
@@ -9656,6 +10610,22 @@
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():hyperchat_readonly:EXECUTE",
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():hyperchat_stepup:EXECUTE",
       "function|payment_webhook_secrets_audit|function_acl:payment_webhook_secrets_audit():hyperchat_worker:EXECUTE"
+     ],
+     "exec:payout_blocks_in_force": [
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):PUBLIC:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_alertdelivery:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_app:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_auth:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_invoice_scan:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_ledger:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_lifecycle:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_migrator:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_paymonitor:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_payrecovery:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_rates:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_readonly:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_stepup:EXECUTE",
+      "function|payout_blocks_in_force|function_acl:payout_blocks_in_force(p_streamer uuid, p_as_of timestamp with time zone):hyperchat_worker:EXECUTE"
      ],
      "exec:razorpay_integrity_parse": [
       "function|razorpay_integrity_parse|function_acl:razorpay_integrity_parse(p_raw bytea):PUBLIC:EXECUTE",
@@ -10012,6 +10982,9 @@
      "owner:payment_accounting_state": [
       "relation|payment_accounting_state|ownership:payment_accounting_state"
      ],
+     "owner:payment_evidence_mismatch_resolutions": [
+      "relation|payment_evidence_mismatch_resolutions|ownership:payment_evidence_mismatch_resolutions"
+     ],
      "owner:payment_integrity_current": [
       "relation|payment_integrity_current|ownership:payment_integrity_current"
      ],
@@ -10021,11 +10994,17 @@
      "owner:payment_monitor_runs": [
       "relation|payment_monitor_runs|ownership:payment_monitor_runs"
      ],
+     "owner:payment_payout_clearances": [
+      "relation|payment_payout_clearances|ownership:payment_payout_clearances"
+     ],
      "owner:payment_recovery_events": [
       "relation|payment_recovery_events|ownership:payment_recovery_events"
      ],
      "owner:payment_refund_confirmations": [
       "relation|payment_refund_confirmations|ownership:payment_refund_confirmations"
+     ],
+     "owner:payment_reversal_monitor_runs": [
+      "relation|payment_reversal_monitor_runs|ownership:payment_reversal_monitor_runs"
      ],
      "owner:payment_security_events": [
       "relation|payment_security_events|ownership:payment_security_events"
@@ -10208,6 +11187,9 @@
      "proisstrict:payment_accounting_set_state": [
       "function|payment_accounting_set_state|function_attr:proisstrict"
      ],
+     "proisstrict:payment_accounting_settle_failed": [
+      "function|payment_accounting_settle_failed|function_attr:proisstrict"
+     ],
      "proisstrict:payment_accounting_state_guard": [
       "function|payment_accounting_state_guard|function_attr:proisstrict"
      ],
@@ -10229,14 +11211,35 @@
      "proisstrict:payment_monitor_heartbeat": [
       "function|payment_monitor_heartbeat|function_attr:proisstrict"
      ],
+     "proisstrict:payment_payout_block_rows": [
+      "function|payment_payout_block_rows|function_attr:proisstrict"
+     ],
+     "proisstrict:payment_payout_clearance_check": [
+      "function|payment_payout_clearance_check|function_attr:proisstrict"
+     ],
+     "proisstrict:payment_payout_clearance_issue": [
+      "function|payment_payout_clearance_issue|function_attr:proisstrict"
+     ],
+     "proisstrict:payment_payout_gate": [
+      "function|payment_payout_gate|function_attr:proisstrict"
+     ],
      "proisstrict:payment_recover_captured": [
       "function|payment_recover_captured|function_attr:proisstrict"
      ],
      "proisstrict:payment_refund_confirm": [
       "function|payment_refund_confirm|function_attr:proisstrict"
      ],
+     "proisstrict:payment_reversal_monitor": [
+      "function|payment_reversal_monitor|function_attr:proisstrict"
+     ],
+     "proisstrict:payment_reversal_monitor_failed": [
+      "function|payment_reversal_monitor_failed|function_attr:proisstrict"
+     ],
      "proisstrict:payment_webhook_secrets_audit": [
       "function|payment_webhook_secrets_audit|function_attr:proisstrict"
+     ],
+     "proisstrict:payout_blocks_in_force": [
+      "function|payout_blocks_in_force|function_attr:proisstrict"
      ],
      "proisstrict:razorpay_integrity_parse": [
       "function|razorpay_integrity_parse|function_attr:proisstrict"
@@ -10439,6 +11442,9 @@
      "prosecdef:payment_accounting_set_state": [
       "function|payment_accounting_set_state|security"
      ],
+     "prosecdef:payment_accounting_settle_failed": [
+      "function|payment_accounting_settle_failed|security"
+     ],
      "prosecdef:payment_accounting_state_guard": [
       "function|payment_accounting_state_guard|security"
      ],
@@ -10460,14 +11466,35 @@
      "prosecdef:payment_monitor_heartbeat": [
       "function|payment_monitor_heartbeat|security"
      ],
+     "prosecdef:payment_payout_block_rows": [
+      "function|payment_payout_block_rows|security"
+     ],
+     "prosecdef:payment_payout_clearance_check": [
+      "function|payment_payout_clearance_check|security"
+     ],
+     "prosecdef:payment_payout_clearance_issue": [
+      "function|payment_payout_clearance_issue|security"
+     ],
+     "prosecdef:payment_payout_gate": [
+      "function|payment_payout_gate|security"
+     ],
      "prosecdef:payment_recover_captured": [
       "function|payment_recover_captured|security"
      ],
      "prosecdef:payment_refund_confirm": [
       "function|payment_refund_confirm|security"
      ],
+     "prosecdef:payment_reversal_monitor": [
+      "function|payment_reversal_monitor|security"
+     ],
+     "prosecdef:payment_reversal_monitor_failed": [
+      "function|payment_reversal_monitor_failed|security"
+     ],
      "prosecdef:payment_webhook_secrets_audit": [
       "function|payment_webhook_secrets_audit|security"
+     ],
+     "prosecdef:payout_blocks_in_force": [
+      "function|payout_blocks_in_force|security"
      ],
      "prosecdef:razorpay_integrity_parse": [
       "function|razorpay_integrity_parse|security"
@@ -12141,6 +13168,92 @@
       "table|payment_accounting_state|table_update_granted:hyperchat_stepup",
       "table|payment_accounting_state|table_update_granted:hyperchat_worker"
      ],
+     "rights:payment_evidence_mismatch_resolutions": [
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|table_delete_granted:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|table_insert_granted:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|table_references_granted:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|table_trigger_granted:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|table_truncate_granted:hyperchat_worker",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:PUBLIC",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_alertdelivery",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_app",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_auth",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_invoice_scan",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_ledger",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_lifecycle",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_migrator",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_paymonitor",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_payrecovery",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_rates",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_readonly",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_stepup",
+      "table|payment_evidence_mismatch_resolutions|table_update_granted:hyperchat_worker"
+     ],
      "rights:payment_integrity_events": [
       "table|payment_integrity_events|table_delete_granted:PUBLIC",
       "table|payment_integrity_events|table_delete_granted:hyperchat_alertdelivery",
@@ -12313,6 +13426,92 @@
       "table|payment_monitor_runs|table_update_granted:hyperchat_stepup",
       "table|payment_monitor_runs|table_update_granted:hyperchat_worker"
      ],
+     "rights:payment_payout_clearances": [
+      "table|payment_payout_clearances|table_delete_granted:PUBLIC",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_app",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_auth",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_ledger",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_lifecycle",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_migrator",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_paymonitor",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_payrecovery",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_rates",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_readonly",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_stepup",
+      "table|payment_payout_clearances|table_delete_granted:hyperchat_worker",
+      "table|payment_payout_clearances|table_insert_granted:PUBLIC",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_app",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_auth",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_ledger",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_lifecycle",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_migrator",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_paymonitor",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_payrecovery",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_rates",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_readonly",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_stepup",
+      "table|payment_payout_clearances|table_insert_granted:hyperchat_worker",
+      "table|payment_payout_clearances|table_references_granted:PUBLIC",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_app",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_auth",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_ledger",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_lifecycle",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_migrator",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_paymonitor",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_payrecovery",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_rates",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_readonly",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_stepup",
+      "table|payment_payout_clearances|table_references_granted:hyperchat_worker",
+      "table|payment_payout_clearances|table_trigger_granted:PUBLIC",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_app",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_auth",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_ledger",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_lifecycle",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_migrator",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_paymonitor",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_payrecovery",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_rates",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_readonly",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_stepup",
+      "table|payment_payout_clearances|table_trigger_granted:hyperchat_worker",
+      "table|payment_payout_clearances|table_truncate_granted:PUBLIC",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_app",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_auth",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_ledger",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_lifecycle",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_migrator",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_paymonitor",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_payrecovery",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_rates",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_readonly",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_stepup",
+      "table|payment_payout_clearances|table_truncate_granted:hyperchat_worker",
+      "table|payment_payout_clearances|table_update_granted:PUBLIC",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_alertdelivery",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_app",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_auth",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_invoice_scan",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_ledger",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_lifecycle",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_migrator",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_paymonitor",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_payrecovery",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_rates",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_readonly",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_stepup",
+      "table|payment_payout_clearances|table_update_granted:hyperchat_worker"
+     ],
      "rights:payment_recovery_events": [
       "table|payment_recovery_events|table_delete_granted:PUBLIC",
       "table|payment_recovery_events|table_delete_granted:hyperchat_alertdelivery",
@@ -12484,6 +13683,92 @@
       "table|payment_refund_confirmations|table_update_granted:hyperchat_readonly",
       "table|payment_refund_confirmations|table_update_granted:hyperchat_stepup",
       "table|payment_refund_confirmations|table_update_granted:hyperchat_worker"
+     ],
+     "rights:payment_reversal_monitor_runs": [
+      "table|payment_reversal_monitor_runs|table_delete_granted:PUBLIC",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_app",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|table_delete_granted:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|table_insert_granted:PUBLIC",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_app",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|table_insert_granted:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|table_references_granted:PUBLIC",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_app",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|table_references_granted:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:PUBLIC",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_app",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|table_trigger_granted:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:PUBLIC",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_app",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|table_truncate_granted:hyperchat_worker",
+      "table|payment_reversal_monitor_runs|table_update_granted:PUBLIC",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_alertdelivery",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_app",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_auth",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_invoice_scan",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_ledger",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_lifecycle",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_migrator",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_paymonitor",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_payrecovery",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_rates",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_readonly",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_stepup",
+      "table|payment_reversal_monitor_runs|table_update_granted:hyperchat_worker"
      ],
      "rights:payment_security_events": [
       "table|payment_security_events|table_delete_granted:PUBLIC",
@@ -14069,6 +15354,59 @@
       "table|payment_accounting_state|table_acl:payment_accounting_state:hyperchat_worker:INSERT",
       "table|payment_accounting_state|table_acl:payment_accounting_state:hyperchat_worker:UPDATE"
      ],
+     "tacl:payment_evidence_mismatch_resolutions": [
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_alertdelivery:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_alertdelivery:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_alertdelivery:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_alertdelivery:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_app:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_app:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_app:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_app:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_auth:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_auth:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_auth:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_auth:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_invoice_scan:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_invoice_scan:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_invoice_scan:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_invoice_scan:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_ledger:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_ledger:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_ledger:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_ledger:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_lifecycle:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_lifecycle:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_lifecycle:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_lifecycle:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_migrator:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_migrator:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_migrator:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_migrator:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_paymonitor:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_paymonitor:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_paymonitor:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_paymonitor:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_payrecovery:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_payrecovery:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_payrecovery:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_payrecovery:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_rates:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_rates:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_rates:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_rates:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_readonly:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_readonly:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_readonly:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_stepup:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_stepup:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_stepup:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_stepup:UPDATE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_worker:DELETE",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_worker:INSERT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_worker:SELECT",
+      "table|payment_evidence_mismatch_resolutions|table_acl:payment_evidence_mismatch_resolutions:hyperchat_worker:UPDATE"
+     ],
      "tacl:payment_integrity_events": [
       "table|payment_integrity_events|table_acl:payment_integrity_events:hyperchat_alertdelivery:DELETE",
       "table|payment_integrity_events|table_acl:payment_integrity_events:hyperchat_alertdelivery:INSERT",
@@ -14173,6 +15511,59 @@
       "table|payment_monitor_runs|table_acl:payment_monitor_runs:hyperchat_worker:INSERT",
       "table|payment_monitor_runs|table_acl:payment_monitor_runs:hyperchat_worker:SELECT",
       "table|payment_monitor_runs|table_acl:payment_monitor_runs:hyperchat_worker:UPDATE"
+     ],
+     "tacl:payment_payout_clearances": [
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_alertdelivery:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_alertdelivery:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_alertdelivery:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_alertdelivery:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_app:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_app:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_app:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_app:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_auth:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_auth:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_auth:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_auth:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_invoice_scan:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_invoice_scan:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_invoice_scan:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_invoice_scan:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_ledger:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_ledger:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_ledger:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_ledger:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_lifecycle:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_lifecycle:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_lifecycle:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_lifecycle:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_migrator:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_migrator:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_migrator:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_migrator:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_paymonitor:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_paymonitor:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_paymonitor:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_paymonitor:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_payrecovery:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_payrecovery:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_payrecovery:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_payrecovery:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_rates:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_rates:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_rates:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_rates:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_readonly:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_readonly:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_readonly:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_stepup:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_stepup:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_stepup:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_stepup:UPDATE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_worker:DELETE",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_worker:INSERT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_worker:SELECT",
+      "table|payment_payout_clearances|table_acl:payment_payout_clearances:hyperchat_worker:UPDATE"
      ],
      "tacl:payment_recovery_events": [
       "table|payment_recovery_events|table_acl:payment_recovery_events:hyperchat_alertdelivery:DELETE",
@@ -14279,6 +15670,59 @@
       "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:INSERT",
       "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:SELECT",
       "table|payment_refund_confirmations|table_acl:payment_refund_confirmations:hyperchat_worker:UPDATE"
+     ],
+     "tacl:payment_reversal_monitor_runs": [
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_alertdelivery:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_alertdelivery:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_alertdelivery:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_alertdelivery:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_app:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_app:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_app:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_app:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_auth:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_auth:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_auth:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_auth:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_invoice_scan:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_invoice_scan:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_invoice_scan:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_invoice_scan:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_ledger:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_ledger:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_ledger:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_ledger:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_lifecycle:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_lifecycle:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_lifecycle:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_lifecycle:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_migrator:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_migrator:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_migrator:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_migrator:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_paymonitor:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_paymonitor:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_paymonitor:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_paymonitor:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_payrecovery:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_payrecovery:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_payrecovery:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_payrecovery:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_rates:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_rates:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_rates:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_rates:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_readonly:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_readonly:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_readonly:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_stepup:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_stepup:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_stepup:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_stepup:UPDATE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_worker:DELETE",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_worker:INSERT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_worker:SELECT",
+      "table|payment_reversal_monitor_runs|table_acl:payment_reversal_monitor_runs:hyperchat_worker:UPDATE"
      ],
      "tacl:payment_security_events": [
       "table|payment_security_events|table_acl:payment_security_events:hyperchat_alertdelivery:DELETE",
@@ -14661,10 +16105,10 @@
   }
  },
  "heads": {
-  "9008": "6821938404f7c85edc45063c73e4add88a53499e970e5ea6a3eac365c46b6d97"
+  "0084": "4d477921737837ef70cfd3664bb57d1240ebde22901be3864e45edd5ac4d2af3"
  },
  "snapshots": {
-  "6821938404f7c85edc45063c73e4add88a53499e970e5ea6a3eac365c46b6d97": {
+  "4d477921737837ef70cfd3664bb57d1240ebde22901be3864e45edd5ac4d2af3": {
    "column_acl": [
     [
      "donations",
@@ -14924,13 +16368,21 @@
     "payment_accounting_reconcile",
     "payment_accounting_revert",
     "payment_accounting_set_state",
+    "payment_accounting_settle_failed",
     "payment_attempt_mark_final",
     "payment_evidence_fp",
     "payment_launch_readiness",
     "payment_monitor_alert",
     "payment_monitor_heartbeat",
+    "payment_payout_block_rows",
+    "payment_payout_clearance_check",
+    "payment_payout_clearance_issue",
+    "payment_payout_gate",
     "payment_recover_captured",
     "payment_refund_confirm",
+    "payment_reversal_monitor",
+    "payment_reversal_monitor_failed",
+    "payout_blocks_in_force",
     "razorpay_webhook_receive",
     "razorpay_webhook_signer",
     "realtime_emit",
@@ -15028,6 +16480,9 @@
     "payment_accounting_revert": [],
     "payment_accounting_scope_covers": [],
     "payment_accounting_set_state": [],
+    "payment_accounting_settle_failed": [
+     "hyperchat_app"
+    ],
     "payment_accounting_state_guard": [],
     "payment_attempt_mark_final": [
      "hyperchat_app"
@@ -15044,13 +16499,37 @@
     "payment_monitor_heartbeat": [
      "hyperchat_paymonitor"
     ],
+    "payment_payout_block_rows": [
+     "hyperchat_app",
+     "hyperchat_ledger",
+     "hyperchat_readonly"
+    ],
+    "payment_payout_clearance_check": [
+     "hyperchat_ledger",
+     "hyperchat_readonly"
+    ],
+    "payment_payout_clearance_issue": [
+     "hyperchat_ledger"
+    ],
+    "payment_payout_gate": [
+     "hyperchat_ledger",
+     "hyperchat_paymonitor",
+     "hyperchat_readonly"
+    ],
     "payment_recover_captured": [
      "hyperchat_payrecovery"
     ],
     "payment_refund_confirm": [
      "hyperchat_app"
     ],
+    "payment_reversal_monitor": [
+     "hyperchat_paymonitor"
+    ],
+    "payment_reversal_monitor_failed": [
+     "hyperchat_paymonitor"
+    ],
     "payment_webhook_secrets_audit": [],
+    "payout_blocks_in_force": [],
     "razorpay_integrity_parse": [
      "hyperchat_app"
     ],
@@ -15613,6 +17092,16 @@
      "returns": "text",
      "strict": false
     },
+    "payment_accounting_settle_failed": {
+     "args": "p_donation uuid, p_sqlstate text",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "boolean",
+     "strict": false
+    },
     "payment_accounting_state_guard": {
      "args": "",
      "lanname": "plpgsql",
@@ -15683,6 +17172,46 @@
      "returns": "bigint",
      "strict": false
     },
+    "payment_payout_block_rows": {
+     "args": "",
+     "lanname": "sql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "s",
+     "returns": "record",
+     "strict": false
+    },
+    "payment_payout_clearance_check": {
+     "args": "p_id uuid, p_sha256 text",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "s",
+     "returns": "record",
+     "strict": false
+    },
+    "payment_payout_clearance_issue": {
+     "args": "p_from timestamp with time zone, p_to timestamp with time zone, p_valid_for interval",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "record",
+     "strict": false
+    },
+    "payment_payout_gate": {
+     "args": "",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "s",
+     "returns": "record",
+     "strict": false
+    },
     "payment_recover_captured": {
      "args": "p_order_id text, p_evidence jsonb, p_operator text, p_reason text, p_amount_ack text",
      "lanname": "plpgsql",
@@ -15703,6 +17232,26 @@
      "returns": "record",
      "strict": false
     },
+    "payment_reversal_monitor": {
+     "args": "p_refund_threshold_inr_paise bigint",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "jsonb",
+     "strict": false
+    },
+    "payment_reversal_monitor_failed": {
+     "args": "p_error text",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "boolean",
+     "strict": false
+    },
     "payment_webhook_secrets_audit": {
      "args": "",
      "lanname": "plpgsql",
@@ -15711,6 +17260,16 @@
      ],
      "provolatile": "v",
      "returns": "trigger",
+     "strict": false
+    },
+    "payout_blocks_in_force": {
+     "args": "p_streamer uuid, p_as_of timestamp with time zone",
+     "lanname": "plpgsql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "s",
+     "returns": "record",
      "strict": false
     },
     "razorpay_integrity_parse": {
@@ -15878,7 +17437,9 @@
     "ledger_review_thresholds",
     "order_lookup",
     "payment_monitor_runs",
+    "payment_payout_clearances",
     "payment_refund_confirmations",
+    "payment_reversal_monitor_runs",
     "payment_webhook_secrets",
     "realtime_outbox",
     "stripe_webhook_secrets",
@@ -15904,11 +17465,14 @@
     "payment_accounting_events",
     "payment_accounting_runs",
     "payment_accounting_state",
+    "payment_evidence_mismatch_resolutions",
     "payment_integrity_current",
     "payment_integrity_events",
     "payment_monitor_runs",
+    "payment_payout_clearances",
     "payment_recovery_events",
     "payment_refund_confirmations",
+    "payment_reversal_monitor_runs",
     "payment_security_events",
     "payment_webhook_events",
     "payment_webhook_secrets",
@@ -15971,6 +17535,7 @@
     "payment_accounting_revert": "3ba0ab91f3b912b742a1fc88ec0d6b5a",
     "payment_accounting_scope_covers": "5a76bcd9e3fa99a913a78e5c0c3683eb",
     "payment_accounting_set_state": "168bbcbe25cb0a5fcc6f15bfd720dde1",
+    "payment_accounting_settle_failed": "f890f38f126c895a3ad371367797cdcd",
     "payment_accounting_state_guard": "d248d1851c140236c3035244075d191f",
     "payment_attempt_mark_final": "98a0c1e5835e6405c02958ab5684e812",
     "payment_evidence_fp": "5b2e29e7a92e9074a40ea9559791b5d1",
@@ -15978,9 +17543,16 @@
     "payment_launch_readiness": "635a411292d7a5cb68de8b4ddde4a99f",
     "payment_monitor_alert": "d205213f42a1c7a448805b473a3f8e41",
     "payment_monitor_heartbeat": "dd70b2098ce65fce2adfd85ebbd22e78",
+    "payment_payout_block_rows": "7854f12f2ab207cfc243783977bd247e",
+    "payment_payout_clearance_check": "993b4790227897b5ea68cc9ff709c2a7",
+    "payment_payout_clearance_issue": "6d3115561ce49e5ec303d7c84b48e893",
+    "payment_payout_gate": "3b58c0ae822bd5ee1c1c4e8645c46e82",
     "payment_recover_captured": "c0e60ef5751916406bacd8a85ca7af2c",
     "payment_refund_confirm": "12ab903027c8a366496db66ddc255017",
+    "payment_reversal_monitor": "5eae5a7cb899b94eaada461503710db3",
+    "payment_reversal_monitor_failed": "e529c363916b870356a36b5ff3b7fb1d",
     "payment_webhook_secrets_audit": "7fc398d569f81166a1ac4a5cf3152b63",
+    "payout_blocks_in_force": "61d732279cea40da692158df23e1bc2f",
     "razorpay_integrity_parse": "ed630ac38aaec84517bb2abc05379a47",
     "razorpay_webhook_receive": "be0b7eb31b3d028e0643d136289edf00",
     "razorpay_webhook_signer": "5764843aa63599b8ec87400ffbd812a7",
@@ -16018,11 +17590,14 @@
     "payment_accounting_events",
     "payment_accounting_runs",
     "payment_accounting_state",
+    "payment_evidence_mismatch_resolutions",
     "payment_integrity_current",
     "payment_integrity_events",
     "payment_monitor_runs",
+    "payment_payout_clearances",
     "payment_recovery_events",
     "payment_refund_confirmations",
+    "payment_reversal_monitor_runs",
     "payment_security_events",
     "payment_webhook_events",
     "payment_webhook_secrets",
@@ -16052,10 +17627,13 @@
     "payment_accounting_events",
     "payment_accounting_runs",
     "payment_accounting_state",
+    "payment_evidence_mismatch_resolutions",
     "payment_integrity_events",
     "payment_monitor_runs",
+    "payment_payout_clearances",
     "payment_recovery_events",
     "payment_refund_confirmations",
+    "payment_reversal_monitor_runs",
     "payment_security_events",
     "payment_webhook_events",
     "payment_webhook_secrets",
@@ -16159,10 +17737,13 @@
     "payment_accounting_events": [],
     "payment_accounting_runs": [],
     "payment_accounting_state": [],
+    "payment_evidence_mismatch_resolutions": [],
     "payment_integrity_events": [],
     "payment_monitor_runs": [],
+    "payment_payout_clearances": [],
     "payment_recovery_events": [],
     "payment_refund_confirmations": [],
+    "payment_reversal_monitor_runs": [],
     "payment_security_events": [],
     "payment_webhook_events": [],
     "payment_webhook_secrets": [],
@@ -17073,6 +18654,46 @@
       "SELECT"
      ],
      [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "DELETE"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "INSERT"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "REFERENCES"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "SELECT"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "TRIGGER"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "TRUNCATE"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "UPDATE"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_readonly",
+      "SELECT"
+     ],
+     [
       "payment_integrity_events",
       "hyperchat_app",
       "SELECT"
@@ -17158,6 +18779,46 @@
       "SELECT"
      ],
      [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "DELETE"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "INSERT"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "REFERENCES"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "SELECT"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "TRIGGER"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "TRUNCATE"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "UPDATE"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_readonly",
+      "SELECT"
+     ],
+     [
       "payment_recovery_events",
       "hyperchat_owner",
       "DELETE"
@@ -17234,6 +18895,46 @@
      ],
      [
       "payment_refund_confirmations",
+      "hyperchat_readonly",
+      "SELECT"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "DELETE"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "INSERT"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "REFERENCES"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "SELECT"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "TRIGGER"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "TRUNCATE"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "UPDATE"
+     ],
+     [
+      "payment_reversal_monitor_runs",
       "hyperchat_readonly",
       "SELECT"
      ],
@@ -18525,6 +20226,51 @@
       "SELECT"
      ],
      [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "DELETE"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "INSERT"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "MAINTAIN"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "REFERENCES"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "SELECT"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "TRIGGER"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "TRUNCATE"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_owner",
+      "UPDATE"
+     ],
+     [
+      "payment_evidence_mismatch_resolutions",
+      "hyperchat_readonly",
+      "SELECT"
+     ],
+     [
       "payment_integrity_events",
       "hyperchat_app",
       "SELECT"
@@ -18620,6 +20366,51 @@
       "SELECT"
      ],
      [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "DELETE"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "INSERT"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "MAINTAIN"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "REFERENCES"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "SELECT"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "TRIGGER"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "TRUNCATE"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_owner",
+      "UPDATE"
+     ],
+     [
+      "payment_payout_clearances",
+      "hyperchat_readonly",
+      "SELECT"
+     ],
+     [
       "payment_recovery_events",
       "hyperchat_owner",
       "DELETE"
@@ -18706,6 +20497,51 @@
      ],
      [
       "payment_refund_confirmations",
+      "hyperchat_readonly",
+      "SELECT"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "DELETE"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "INSERT"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "MAINTAIN"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "REFERENCES"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "SELECT"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "TRIGGER"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "TRUNCATE"
+     ],
+     [
+      "payment_reversal_monitor_runs",
+      "hyperchat_owner",
+      "UPDATE"
+     ],
+     [
+      "payment_reversal_monitor_runs",
       "hyperchat_readonly",
       "SELECT"
      ],
@@ -19071,10 +20907,13 @@
     "payment_accounting_events",
     "payment_accounting_runs",
     "payment_accounting_state",
+    "payment_evidence_mismatch_resolutions",
     "payment_integrity_events",
     "payment_monitor_runs",
+    "payment_payout_clearances",
     "payment_recovery_events",
     "payment_refund_confirmations",
+    "payment_reversal_monitor_runs",
     "payment_security_events",
     "payment_webhook_events",
     "payment_webhook_secrets",
@@ -19456,6 +21295,23 @@
       "TRUNCATE"
      ]
     ],
+    "payment_evidence_mismatch_resolutions.payment_evidence_mismatch_resolutions_guard": [
+     "payment_accounting_append_only",
+     "BEFORE",
+     "ROW",
+     [
+      "DELETE",
+      "UPDATE"
+     ]
+    ],
+    "payment_evidence_mismatch_resolutions.payment_evidence_mismatch_resolutions_guard_truncate": [
+     "payment_accounting_append_only",
+     "BEFORE",
+     "STATEMENT",
+     [
+      "TRUNCATE"
+     ]
+    ],
     "payment_integrity_events.payment_integrity_events_guard": [
      "payment_evidence_guard",
      "BEFORE",
@@ -19467,6 +21323,23 @@
     ],
     "payment_integrity_events.payment_integrity_events_guard_truncate": [
      "payment_evidence_guard",
+     "BEFORE",
+     "STATEMENT",
+     [
+      "TRUNCATE"
+     ]
+    ],
+    "payment_payout_clearances.payment_payout_clearances_guard": [
+     "payment_accounting_append_only",
+     "BEFORE",
+     "ROW",
+     [
+      "DELETE",
+      "UPDATE"
+     ]
+    ],
+    "payment_payout_clearances.payment_payout_clearances_guard_truncate": [
+     "payment_accounting_append_only",
      "BEFORE",
      "STATEMENT",
      [

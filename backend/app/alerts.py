@@ -71,11 +71,28 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          # migration 0075 (W5, OD-7), written only by ledger_payout_shadow_build as the owner (critical): a creator's
          # shadow payout evaluation was blocked (the reason code; the blocked row keeps the evidence), or, with the
          # reason pay15_hold, instructed without a held or disputed donation (OD-4 (a))
-         "ledger_payout_blocked")
+         "ledger_payout_blocked",
+         # migration 0084 (W4 B), written only by the database as the owner (source payments_reversals; context kind
+         # and key, ids, codes and amounts only): payment_reversal_monitor (app.paymonitor, every run, both providers)
+         # and payment_accounting_settle_failed (the API, OD-7)
+         "payment_dispute_opened", "payment_dispute_closed", "payment_dispute_funds_withdrawn",
+         "payment_refund_succeeded", "payment_refund_failed", "payment_reversal_held", "payment_reversal_failed",
+         "payment_accounting_backlog", "payment_evidence_unattributed", "payment_refund_evidence_overdue",
+         "payment_payout_gate_closed",
+         # migration 0085 (W4 C): the monitor's charge-snapshot reconciliation and the Stripe receive's early fraud
+         # warning (ids only; no block, evidence or money from the warning)
+         "payment_reconciliation_mismatch", "payment_early_fraud_warning",
+         # migration 0088 (W8): the Stripe reconciler's unmatched finding and the monitor's unsignaled expiry
+         "stripe_reconciliation_unmatched", "stripe_expiry_unsignaled")
 DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed", "payment_recovered",
                  "payment_recovery_refused", "alert_rearmed", "exchange_rates_recorded_move", "exchange_rates_refused",
                  "exchange_rates_not_current", "exchange_rates_fetch_failing", "exchange_rates_owner_override",
-                 "ledger_payout_blocked")
+                 "ledger_payout_blocked",
+                 "payment_dispute_opened", "payment_dispute_closed", "payment_dispute_funds_withdrawn",
+                 "payment_refund_succeeded", "payment_refund_failed", "payment_reversal_held", "payment_reversal_failed",
+                 "payment_accounting_backlog", "payment_evidence_unattributed", "payment_refund_evidence_overdue",
+                 "payment_payout_gate_closed", "payment_reconciliation_mismatch", "payment_early_fraud_warning",
+                 "stripe_reconciliation_unmatched", "stripe_expiry_unsignaled")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
 # record()'s kinds; the capture kinds have their own methods (one per payment id, a resolution only of an open one)

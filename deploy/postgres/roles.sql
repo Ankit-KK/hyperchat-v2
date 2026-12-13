@@ -21,7 +21,8 @@ BEGIN
       ('hyperchat_alertdelivery', true),
       ('hyperchat_rates', true),
       ('hyperchat_invoice_scan', true),
-      ('hyperchat_ledger', false)) AS t(name, can_login)
+      ('hyperchat_ledger', false),
+      ('hyperchat_ledger_poster', true)) AS t(name, can_login)
   LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) THEN
       EXECUTE format('CREATE ROLE %I %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
@@ -67,6 +68,10 @@ ALTER ROLE hyperchat_invoice_scan SET statement_timeout = '30s';
 -- Shared ledger L1 (shadow): NOLOGIN until a ledger process is deployed (then LOGIN, its own OS user and pg_ident).
 -- EXECUTE on the two ledger writers only, no table access, no memberships in either direction.
 ALTER ROLE hyperchat_ledger NOINHERIT NOLOGIN;
+-- The ledger poster (migration 0087): the process that calls the ledger's pending walkers, one session at a time, its own
+-- OS user (pg_ident.conf); EXECUTE on ledger_post_pending and agency_commission_post_pending only, no table access.
+ALTER ROLE hyperchat_ledger_poster NOINHERIT CONNECTION LIMIT 1;
+ALTER ROLE hyperchat_ledger_poster SET statement_timeout = '60s';
 
 COMMENT ON ROLE hyperchat_owner    IS 'Owns all HyperChat schema objects. NOLOGIN.';
 COMMENT ON ROLE hyperchat_migrator IS 'Runs Alembic migrations (SET ROLE hyperchat_owner).';
@@ -82,6 +87,7 @@ COMMENT ON ROLE hyperchat_ledger IS 'Shared earnings ledger poster (shadow, Razo
 COMMENT ON ROLE hyperchat_stepup IS 'Step-up (passkey) verifier only: records verified WebAuthn ceremonies, challenges, grants and session assurance (migration 0025). Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_rates IS 'Exchange-rate writer (F-1, migration 0065): EXECUTE on exchange_rates_record, exchange_rates_report_failure and exchange_rates_check_stale, SELECT on exchange_rates; no table write and no alert writer. Mapped only to its own OS user.';
 COMMENT ON ROLE hyperchat_invoice_scan IS 'Agency invoice PDF scanner (owner decision D2, migration 0077): EXECUTE on agency_invoice_scan_next and agency_invoice_scan_result only; no table access. Mapped only to its own OS user.';
+COMMENT ON ROLE hyperchat_ledger_poster IS 'Shadow ledger poster (migration 0087): EXECUTE on ledger_post_pending and agency_commission_post_pending only, no table access, no memberships. Mapped only to its own OS user.';
 
 -- Re-assert (Strix run 13): every run puts each role's attributes back as designed and revokes any membership that
 -- touches a HyperChat role in either direction, except hyperchat_owner -> hyperchat_migrator (NOINHERIT, SET only,
@@ -109,7 +115,8 @@ BEGIN
       ('hyperchat_alertdelivery', 'LOGIN',   'NOINHERIT'),
       ('hyperchat_rates',         'LOGIN',   'NOINHERIT'),
       ('hyperchat_invoice_scan',  'LOGIN',   'NOINHERIT'),
-      ('hyperchat_ledger',        'NOLOGIN', 'NOINHERIT')) AS t(name, login, inherit)
+      ('hyperchat_ledger',        'NOLOGIN', 'NOINHERIT'),
+      ('hyperchat_ledger_poster', 'LOGIN',   'NOINHERIT')) AS t(name, login, inherit)
   LOOP
     EXECUTE format('ALTER ROLE %I %s %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS',
                    r.name, r.login, r.inherit);
