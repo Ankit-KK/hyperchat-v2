@@ -1227,7 +1227,8 @@ OWNED_RELATIONS = tuple(r for r in READ_RELATIONS if r != "alembic_version")  # 
 # 6a-2.12 (run-7): the pg_class.relkind a watched relation must have; every other one is a plain table ("r"). A
 # same-named view (or matview, partitioned or foreign table) owned by the owner passes ownership and the rules check
 # (a view's own "_RETURN" is allowed). 0029 creates payment_integrity_current as a view.
-RELATION_KINDS = {"payment_integrity_current": "v", "payment_payout_blocks": "v"}  # 0084's view
+RELATION_KINDS = {"payment_integrity_current": "v", "payment_payout_blocks": "v",  # 0029's and 0084's views
+                  "payment_refund_queue": "v"}  # 0076's view, watched from 0089
 SCHEMA_OWNER_CANDIDATES = frozenset({"pg_database_owner", OWNER})  # the exact one is derived in Phase 2B
 TRIGGER_RELS = (*PROTECTED_TABLES, *APPEND_ONLY_EVIDENCE, "donations")
 # (relation, trigger) -> (function, timing, level, events), from the 0004-0034 DDL; no WHEN, no args, no UPDATE OF
@@ -1390,6 +1391,18 @@ def _with_pg_temp(name: str) -> tuple:
 
 _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustments", "ledger_payout_instructions",
               "ledger_payout_instruction_voids")  # 0075
+_BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
+                 "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
+_PAYOUT_BATCH_PINS = {  # md5(prosrc), read on PG17 and PG15 (identical)
+    "ledger_payout_config_guard": "88b99029f5247314660830730c2ec317",
+    "ledger_payout_account_fingerprint": "852476f13dbcbc611656f98d1b0a6dae",
+    "ledger_payout_walk_prepare": "afa1d3b6e0f047ae1738ed92a64782a0",
+    "ledger_payout_walk_candidates": "8ddefa171000df48d60a4a8a2cc415f5",
+    "ledger_payout_batch_close": "48b9528209aa397949d3800bd7087721",
+    "ledger_payout_batch_problem": "d7fcf776b42ecd412ce077018a9aefd3",
+    "ledger_payout_batch_approve": "1913b057e1f0a1cb466158aba7bb5dd8",
+    "ledger_payout_batch_reject": "8d193c7b574c65005ad5bfe568c4f847",
+    "ledger_payout_manifest_build": "ddf83d03a5a8d190c031e164d5fe0c3d"}
 
 _W8_FNS = ("payment_monitor_alert", "payment_monitor_heartbeat", "payment_stripe_coverage", "payment_reconciler_record",
            "payment_monitor_expiry_alerts", "payment_recover_captured_stripe", "payment_launch_readiness",
@@ -2201,6 +2214,83 @@ HEAD_DELTAS = {
                                                  "stripe_reconciler_findings", "stripe_reconciler_resolutions",
                                                  "payment_recovery_policy")},
     ),
+    "0089": _delta(
+        "B5 (refund-queue admin list): hyperchat_app gains SELECT, and nothing else, on the payment_refund_queue view "
+        "(0076, now watched), so GET /api/v1/admin/payments/refund-queue can read it. The app keeps no privilege on "
+        "payment_refund_confirmations, still written only by payment_refund_confirm (0076).",
+        relations={"payment_refund_queue": {"data": False}},
+        table_acls={"payment_refund_queue": {"hyperchat_app": ("SELECT",), "hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"payment_refund_queue": frozenset({("hyperchat_app", "SELECT")})},
+    ),
+    "0090": _delta(
+        "payout path PR-A, SHADOW ONLY (P-8; audit 12-06 Ledger 9): five append-only tables (0067's "
+        "ledger_entries_append_only, unchanged; readonly SELECT, app SELECT on the four batch tables, the approval "
+        "policy owner-only and shipped empty; the verifier reads none of their rows), the no-backdating guard on the "
+        "0075 rule and threshold tables and the policy, the owner-only account fingerprint and live re-check, the "
+        "walker's three definers (EXECUTE hyperchat_ledger) and the three step-up bound admin definers (EXECUTE "
+        "hyperchat_app; the actor is the claimed grant's user). Nothing of 0075 is replaced.",
+        functions={"ledger_payout_config_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY),
+                   "ledger_payout_account_fingerprint": _fn("p_streamer uuid", "record", "sql", _SPT_ONLY,
+                                                            volatile="s"),
+                   "ledger_payout_walk_prepare": _fn("p_as_of timestamp with time zone", "record", "plpgsql",
+                                                     _SPT_ONLY),
+                   "ledger_payout_walk_candidates": _fn("p_as_of timestamp with time zone", "uuid", "sql", _SPT_ONLY,
+                                                        volatile="s"),  # RETURNS TABLE (one column)
+                   "ledger_payout_batch_close": _fn("p_as_of timestamp with time zone", "record", "plpgsql",
+                                                    _SPT_ONLY),
+                   "ledger_payout_batch_problem": _fn("p_batch bigint", "text", "plpgsql", _SPT_ONLY, volatile="s"),
+                   "ledger_payout_batch_approve": _fn("p_batch bigint, p_digest text", "record", "plpgsql",
+                                                      _SPT_ONLY),
+                   "ledger_payout_batch_reject": _fn("p_batch bigint, p_reason text", "record", "plpgsql", _SPT_ONLY),
+                   "ledger_payout_manifest_build": _fn("p_batch bigint", "record", "plpgsql", _SPT_ONLY)},
+        pins=_PAYOUT_BATCH_PINS,
+        triggers={**{(t, f"{t}_append_only{x}"): ("ledger_entries_append_only", "BEFORE", level, events)
+                     for t in _BATCH_TABLES
+                     for x, level, events in (("", "ROW", frozenset({"UPDATE", "DELETE"})),
+                                              ("_truncate", "STATEMENT", frozenset({"TRUNCATE"})))},
+                  **{(t, f"{t}_config_guard"): ("ledger_payout_config_guard", "BEFORE", "ROW", frozenset({"INSERT"}))
+                     for t in ("ledger_payout_rules", "ledger_review_thresholds", "ledger_payout_approval_policy")}},
+        definers=frozenset({"ledger_payout_walk_prepare", "ledger_payout_walk_candidates", "ledger_payout_batch_close", "ledger_payout_batch_approve",
+                            "ledger_payout_batch_reject", "ledger_payout_manifest_build"}),
+        fn_acls={"ledger_payout_config_guard": frozenset(), "ledger_payout_account_fingerprint": frozenset(),
+                 "ledger_payout_batch_problem": frozenset(),
+                 "ledger_payout_walk_prepare": frozenset({"hyperchat_ledger"}),
+                 "ledger_payout_walk_candidates": frozenset({"hyperchat_ledger"}),
+                 "ledger_payout_batch_close": frozenset({"hyperchat_ledger"}),
+                 "ledger_payout_batch_approve": frozenset({"hyperchat_app"}),
+                 "ledger_payout_batch_reject": frozenset({"hyperchat_app"}),
+                 "ledger_payout_manifest_build": frozenset({"hyperchat_app"})},
+        relations={t: {"data": False} for t in _BATCH_TABLES},
+        table_acls={t: {"hyperchat_readonly": ("SELECT",),
+                        **({"hyperchat_app": ("SELECT",)} if t != "ledger_payout_approval_policy" else {})}
+                    for t in _BATCH_TABLES},
+        runtime_rights={t: (frozenset() if t == "ledger_payout_approval_policy"
+                            else frozenset({("hyperchat_app", "SELECT")})) for t in _BATCH_TABLES},
+    ),
+    "0091": no_payment_delta("legal acceptance L-A: legal_document_kinds, legal_documents and legal_acceptances (new "
+                             "append-only tables, not TRIGGER_RELS), the legal_status / legal_record / "
+                             "legal_activation_block definers (not pinned), the streamers_legal_activation trigger "
+                             "(pending to active only; streamers is not a TRIGGER_RELS relation), "
+                             "onboarding_activation_block re-rendered with one clause, terms_acceptances read-only for "
+                             "the runtime roles with a RESTRICT user key; no payment object"),
+    "0092": _delta(
+        "legal acceptance L-C: the donor's Viewer Interaction Terms confirmation recorded with the donation intent. "
+        "donation_intents gains four nullable columns (all or none; a foreign key to legal_documents) and the "
+        "donation_intents_viewer_terms_guard trigger (BEFORE INSERT OR UPDATE; EXECUTE nobody; no public in its "
+        "search path): a new intent naming a version must name the current effective one (HCL03), the trigger stamps "
+        "the registry row and the server time; without one it is refused only while the operator switch "
+        "legal_viewer_terms_switch is on (HCL02); the four columns never change. No existing function is re-created; "
+        "donations, the receive definers, accounting and the ledger are untouched; data not read.",
+        functions={"donation_intents_viewer_terms_guard": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        pins={"donation_intents_viewer_terms_guard": "f6878d3b830c85e46e0e81bf0b6bfe05"},  # md5(prosrc)
+        triggers={("donation_intents", "donation_intents_viewer_terms_guard"):
+                  ("donation_intents_viewer_terms_guard", "BEFORE", "ROW", frozenset({"INSERT", "UPDATE"}))},
+        fn_acls={"donation_intents_viewer_terms_guard": frozenset()},
+    ),
+    "0093": no_payment_delta("admin ledger reads (read only): three STABLE SECURITY DEFINER readers over the shadow "
+                             "ledger (summary with the payout blocks in force and 0090's exclusion, entries, FX "
+                             "records), each refusing a non-admin actor, EXECUTE hyperchat_app only; no table, grant, "
+                             "trigger or role changes, no write, and no existing ledger or payment object is replaced"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

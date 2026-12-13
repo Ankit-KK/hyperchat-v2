@@ -76,7 +76,8 @@ SEEDED_TABLES = ("alembic_version", "kyc_enforcement", "stepup_enforcement", "pa
                  "agency_commission_policy",  # 0068: the singleton ceiling row the migration seeds (1100 since 0081)
                  "ledger_payout_rules", "ledger_review_thresholds",  # 0075: the default rule and threshold seeds
                  "kyc_identity_matching_policy",  # 0082: the disabled singleton policy row
-                 "payment_recovery_policy")  # 0088: the single enhanced-review threshold row the migration seeds
+                 "payment_recovery_policy",  # 0088: the single enhanced-review threshold row the migration seeds
+                 "legal_document_kinds")  # 0091: the document kinds (never a document or an acceptance)
 
 DONATION_COLUMNS = (
     "id", "streamer_id", "order_id", "payment_provider", "provider_order_id", "donor_name", "amount", "currency",

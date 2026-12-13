@@ -1737,3 +1737,128 @@ def test_data_reads_names_only_an_earlier_registered_relation():
     deltas["9999"] = verify._delta("test", data_reads=frozenset({"no_such_relation"}))
     with pytest.raises(AssertionError):
         verify._check_registry(deltas)
+
+
+REFUND_READ_HEAD = "0089"  # B5: the refund-queue admin list
+FIXTURE_REFUND_READ = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REFUND_READ_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_refund_read_head_adds_only_the_apps_select_on_the_queue_view():
+    """Head 0089 (B5): the queue view becomes watched, hyperchat_app gains SELECT on it and nothing else moves; every
+    other expectation, the confirmations' included, is the preceding head's (whichever precedes 0089)."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(REFUND_READ_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(REFUND_READ_HEAD))
+    assert list(FIXTURE_REFUND_READ["heads"]) == [REFUND_READ_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REFUND_READ["heads"][REFUND_READ_HEAD]
+    assert snap == FIXTURE_REFUND_READ["snapshots"][FIXTURE_REFUND_READ["heads"][REFUND_READ_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REFUND_READ_HEAD) == FIXTURE_REFUND_READ["behaviours"][
+        FIXTURE_REFUND_READ["behaviour_heads"][REFUND_READ_HEAD]]
+    mine = "payment_refund_queue"
+    assert snap["runtime_rights"][mine] == [["hyperchat_app", "SELECT"]]
+    assert snap["runtime_rights"]["payment_refund_confirmations"] == []
+    changed = {k for k in snap if snap[k] != before.get(k)}
+    lists = {"owned_relations", "read_relations", "rights_relations", "trigger_relations", "no_data_relations"}
+    assert changed == {"runtime_rights", "table_acl"} | lists, changed
+    for k in lists:  # the view joins each scope list, nothing else does
+        assert set(snap[k]) - set(before[k]) == {mine} and set(before[k]) <= set(snap[k]), k
+    assert {r: v for r, v in snap["runtime_rights"].items() if r != mine} == {
+        r: v for r, v in before["runtime_rights"].items() if r != mine}
+    for version, rows in snap["table_acl"].items():  # [relation, role, privilege], per server version
+        assert [x for x in rows if x[0] != mine] == [x for x in before["table_acl"][version] if x[0] != mine], version
+    assert found(at(REFUND_READ_HEAD), REFUND_READ_HEAD) == []
+
+
+BATCHES_HEAD = "0090"  # payout path PR-A, shadow payout batches
+FIXTURE_BATCHES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{BATCHES_HEAD}.json")).read_text(
+    encoding="utf-8"))
+BATCH_FNS = {"ledger_payout_config_guard", "ledger_payout_account_fingerprint", "ledger_payout_walk_prepare",
+             "ledger_payout_walk_candidates",
+             "ledger_payout_batch_close", "ledger_payout_batch_problem", "ledger_payout_batch_approve",
+             "ledger_payout_batch_reject", "ledger_payout_manifest_build"}
+BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
+                "ledger_payout_batch_events", "ledger_payout_manifests")
+
+
+def test_the_batches_head_adds_its_tables_guard_and_definers_and_moves_nothing_earlier():
+    """Head 0090: five catalog-only append-only tables, the config guard on the 0075 rule and threshold tables and the
+    policy, six definers (three for the ledger role, three for the app); no earlier function, pin or ACL moves."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(BATCHES_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(BATCHES_HEAD))
+    assert list(FIXTURE_BATCHES["heads"]) == [BATCHES_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_BATCHES["heads"][BATCHES_HEAD]
+    assert snap == FIXTURE_BATCHES["snapshots"][FIXTURE_BATCHES["heads"][BATCHES_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, BATCHES_HEAD) == FIXTURE_BATCHES["behaviours"][
+        FIXTURE_BATCHES["behaviour_heads"][BATCHES_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == BATCH_FNS
+    assert set(snap["definers"]) - set(before["definers"]) == BATCH_FNS - {
+        "ledger_payout_config_guard", "ledger_payout_account_fingerprint", "ledger_payout_batch_problem"}
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        *(f"{t}.{t}_append_only{x}" for t in BATCH_TABLES for x in ("", "_truncate")),
+        *(f"{t}.{t}_config_guard" for t in ("ledger_payout_rules", "ledger_review_thresholds",
+                                             "ledger_payout_approval_policy"))}
+    assert snap["no_data_relations"] == sorted({*before["no_data_relations"], *BATCH_TABLES})
+    for k in ("functions", "pins", "fn_acls"):  # every 0075 / 0076 expectation is unchanged
+        assert {n: v for n, v in snap[k].items() if n not in BATCH_FNS} == before[k], k
+    assert snap["roles"] == before["roles"]
+    assert found(at(BATCHES_HEAD), BATCHES_HEAD) == []
+
+
+LEGAL_HEAD = "0091"  # legal acceptance L-A (after the payout batches head)
+FIXTURE_LEGAL = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{LEGAL_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_legal_acceptance_head_moves_no_payment_expectation():
+    """Head 0091: the legal registry, records and activation trigger add no payment object; its expectations are the
+    payout batches head's (0090) exactly; pinned by its fixture."""
+    snap = snapshot.canonical(after_fields(LEGAL_HEAD))
+    assert list(FIXTURE_LEGAL["heads"]) == [LEGAL_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_LEGAL["heads"][LEGAL_HEAD]
+    assert snap == FIXTURE_LEGAL["snapshots"][FIXTURE_LEGAL["heads"][LEGAL_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, LEGAL_HEAD) == FIXTURE_LEGAL["behaviours"][
+        FIXTURE_LEGAL["behaviour_heads"][LEGAL_HEAD]]
+    assert snap == snapshot.canonical(after_fields(BATCHES_HEAD))
+    assert found(at(LEGAL_HEAD), LEGAL_HEAD) == []
+
+
+
+TERMS_HEAD = "0092"  # legal acceptance L-C
+FIXTURE_TERMS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{TERMS_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_viewer_terms_head_adds_only_its_intent_trigger():
+    """Head 0092: the donation_intents trigger and its function (pinned, EXECUTE nobody) are the only expectations it
+    adds; every other expectation is the legal head's (0091) exactly; pinned by its fixture."""
+    snap = snapshot.canonical(after_fields(TERMS_HEAD))
+    assert list(FIXTURE_TERMS["heads"]) == [TERMS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_TERMS["heads"][TERMS_HEAD]
+    assert snap == FIXTURE_TERMS["snapshots"][FIXTURE_TERMS["heads"][TERMS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, TERMS_HEAD) == FIXTURE_TERMS["behaviours"][
+        FIXTURE_TERMS["behaviour_heads"][TERMS_HEAD]]
+    before = snapshot.canonical(after_fields(LEGAL_HEAD))
+    changed = {k for k in snap if snap[k] != before[k]}
+    assert changed <= {"functions", "pins", "triggers", "fn_acls"}, changed
+    assert set(snap["functions"]) - set(before["functions"]) == {"donation_intents_viewer_terms_guard"}
+    assert found(at(TERMS_HEAD), TERMS_HEAD) == []
+
+
+LEDGER_READS_HEAD = "0093"  # admin ledger reads (read only)
+FIXTURE_LEDGER_READS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{LEDGER_READS_HEAD}.json"))
+                                  .read_text(encoding="utf-8"))
+
+
+def test_the_admin_ledger_reads_head_moves_no_payment_expectation():
+    """Head 0093 (read-only definers over the shadow ledger, EXECUTE hyperchat_app): no table, grant, trigger or
+    payment object changes, so its expectations are the viewer terms head's (0092) exactly; pinned by its fixture."""
+    snap = snapshot.canonical(after_fields(LEDGER_READS_HEAD))
+    assert list(FIXTURE_LEDGER_READS["heads"]) == [LEDGER_READS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_LEDGER_READS["heads"][LEDGER_READS_HEAD]
+    assert snap == FIXTURE_LEDGER_READS["snapshots"][FIXTURE_LEDGER_READS["heads"][LEDGER_READS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, LEDGER_READS_HEAD) == FIXTURE_LEDGER_READS["behaviours"][
+        FIXTURE_LEDGER_READS["behaviour_heads"][LEDGER_READS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(TERMS_HEAD))
+    assert found(at(LEDGER_READS_HEAD), LEDGER_READS_HEAD) == []
