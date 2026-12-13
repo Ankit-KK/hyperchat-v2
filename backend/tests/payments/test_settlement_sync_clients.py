@@ -203,3 +203,41 @@ def test_settings_refuse_a_write_capable_or_wrong_mode_key():
                {"settlement_sync_interval_hours": 0}):
         with pytest.raises(ValidationError):
             Settings(_env_file=None, **kw)
+
+
+# ── the Razorpay recon day: UTC or IST, whichever Razorpay uses ──────────────────────────────────────────────────
+MIDNIGHT_REF = "setl_TESTMIDNIGHT1"
+LATE = 1796254200  # 2026-12-02 23:30 UTC = 2026-12-03 05:00 IST
+
+
+def _midnight(days: dict) -> dict:
+    line = {"entity_id": "pay_TESTMIDNIGHT1", "type": "payment", "debit": 0, "credit": 9764, "amount": 10000,
+            "currency": "INR", "fee": 200, "tax": 36, "settlement_id": MIDNIGHT_REF, "settled_at": LATE}
+    data = {"settlements": [{"entity": "collection", "count": 1, "items": [
+        {"id": MIDNIGHT_REF, "entity": "settlement", "amount": 9764, "status": "processed", "utr": "TESTUTRMIDNIGHT",
+         "created_at": LATE}]}]}
+    for day in days:
+        data[f"recon:{day}"] = [{"entity": "collection", "count": 1, "items": [dict(line)]}]
+    return data
+
+
+def test_the_recon_days_cover_utc_and_ist_and_the_neighbour_near_ist_midnight():
+    from datetime import date
+    at = lambda h, m: datetime(2026, 12, 2, h, m, tzinfo=UTC)  # noqa: E731
+    d2, d3 = date(2026, 12, 2), date(2026, 12, 3)
+    assert clients.recon_days(at(23, 30)) == [d2, d3]  # 05:00 IST on the 3rd
+    assert clients.recon_days(at(5, 30)) == [d2]  # 11:00 IST: both zones agree, far from midnight
+    assert clients.recon_days(at(18, 0)) == [d2, d3]  # 23:30 IST: the next IST day too
+    assert clients.recon_days(at(18, 40)) == [d2, d3]  # 00:10 IST on the 3rd
+    assert clients.recon_days(at(0, 10)) == [d2]  # 05:40 IST
+
+
+@pytest.mark.parametrize("listed_under", [("2026-12-03",), ("2026-12-02",), ("2026-12-02", "2026-12-03")],
+                         ids=["IST day", "UTC day", "both days"])
+def test_a_settlement_created_near_midnight_finds_its_lines_once_whichever_day_lists_them(listed_under):
+    fake = FakeProvider("razorpay", data=_midnight(listed_under))
+    (s,) = _all("razorpay", fake)
+    assert (s.ref, s.refusal) == (MIDNIGHT_REF, None)
+    assert [r["entity_id"] for r in _report(s)] == ["pay_TESTMIDNIGHT1"]  # found, and never doubled
+    days = [(q["year"], q["month"], q["day"]) for _, p, q in fake.requests if p == "/v1/settlements/recon/combined"]
+    assert days == [("2026", "12", "02"), ("2026", "12", "03")]  # each candidate day read once
