@@ -10,7 +10,8 @@ grant on every sensitive administrator write, whatever code issues it.
   the state is `draft`.
 - **Not deployed:** no environment has 0025, 0026 or 0027.
 - **Not activated:** the enforcement state is `draft` everywhere. Activation is a separate, explicitly approved
-  operator step (see "S3: activation prerequisites"); this document gives no command for it.
+  operator step (see "S3: activation prerequisites"); its audited command (P4, migration 0095) is described under
+  "P4: audited activation", and running it needs its own owner go.
 
 ## The trust boundary
 
@@ -410,7 +411,19 @@ applied wherever administrator authority is used, not only under `/api/v1/admin`
   Passkeys, grants, assurance and the audit history are untouched.
 - **Reason storage:** `stepup_enforcement.change_reason` carries the reason given with a change into that change's
   event; the guard stores NULL afterwards, so no later change inherits it.
-- **Not here:** activation stays a separately approved step.
+- **Not here:** activation stays a separately approved step (below).
+
+### P4: audited activation (migration 0095)
+`python -m app.stepup.operator enforcement-activate --reason TEXT --operator NAME --confirm-database DB`
+
+- **Approval:** a separate owner go, after every S3 prerequisite; merging or deploying 0095 activates nothing.
+- **Boundary:** `stepup_enforcement_activate(operator, reason)` is SECURITY INVOKER (search_path `pg_catalog, pg_temp`)
+  and refuses any `current_user` but `hyperchat_owner`; EXECUTE is revoked from 0088's full runtime role list and
+  PUBLIC, and the migration's self-check refuses to finish otherwise.
+- **What it does:** locks the row, `draft` → `active` once, recorded by the `enforcement_changed` event with the operator
+  and reason. Already `active`: changes and records nothing, exit 0. The 0025/0028 guard refuses it (exit 2, nothing
+  recorded, still `draft`) while any active administrator has fewer than two active passkeys or none is active.
+- **Rollback:** `enforcement-draft` (A5).
 
 ## Admin host (PDP v2.0 G4)
 

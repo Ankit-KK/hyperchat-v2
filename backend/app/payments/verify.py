@@ -2396,6 +2396,11 @@ HEAD_DELTAS = {
                         "ledger_settlement_reconciliations": frozenset(),
                         "ledger_settlement_policy": frozenset()},
     ),
+    "0095": no_payment_delta("P4 administrator MFA enforcement activation (owner approval for the mechanism: "
+                             "2026-12-09 P4 scope; migration 0095 on 0094): public.stepup_enforcement_activate, an "
+                             "owner-only SECURITY INVOKER with search_path = pg_catalog, pg_temp, EXECUTE revoked from "
+                             "0088's RUNTIME and PUBLIC (self-checked); it does not activate enforcement. No payment "
+                             "object, no PAY-15 pin and no trigger is touched"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

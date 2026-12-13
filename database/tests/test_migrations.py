@@ -1002,6 +1002,44 @@ def _rollback_function() -> tuple[bool, bool]:
         """).fetchone()
 
 
+def _activate_function() -> tuple[bool, list]:
+    """(stepup_enforcement_activate exists, every role but the owner that holds EXECUTE on it). A catalog sweep over
+    every hyperchat role (superusers aside) plus PUBLIC, not a list, so a missed or later role is caught too."""
+    with _owner() as conn:
+        exists = conn.execute("SELECT to_regprocedure('public.stepup_enforcement_activate(text, text)') IS NOT NULL"
+                              ).fetchone()[0]
+        if not exists:
+            return False, []
+        granted = conn.execute("""
+            SELECT r FROM unnest(ARRAY(SELECT rolname::text FROM pg_roles WHERE rolname LIKE 'hyperchat%%'
+                                       AND NOT rolsuper AND rolname <> 'hyperchat_owner') || ARRAY['public']) AS r
+            WHERE has_function_privilege(r, 'public.stepup_enforcement_activate(text, text)', 'EXECUTE')
+            ORDER BY 1
+        """).fetchall()
+        return True, [row[0] for row in granted]
+
+
+def test_0095_round_trip(monkeypatch):
+    """P4: the audited activation function is owner-only and reversible; downgrading to 0094 drops the function and
+    nothing else (step-up grants and the enforcement state are 0094's), and it comes back owner-only."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    assert _activate_function() == (True, [])  # no role but the owner (migrator, runtime, PUBLIC) may execute it
+    with_function = _stepup_privileges()
+    try:
+        command.downgrade(cfg, "0094")
+        assert _version() == "0094"
+        assert _activate_function() == (False, [])
+        assert _stepup_privileges() == with_function  # 0095 touches no step-up grant nor the enforcement state
+        command.upgrade(cfg, "0095")
+        assert _activate_function() == (True, [])
+        assert _stepup_privileges() == with_function
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
 def test_0028_stepup_enforcement_rollback_round_trip(monkeypatch):
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
