@@ -261,3 +261,89 @@ def test_two_concurrent_passes_post_each_stripe_donation_once():
     assert errors == []
     for did in dids:
         assert _kinds(did) == FOUR, did
+
+
+# ── 8. the owner's requirement: ONE control alone can never post (a, b); both post, once (c) ──
+
+SWITCH_COLUMNS = "id, enabled, changed_at, changed_by, operator, approval_reference, reason"
+
+
+@contextlib.contextmanager
+def _no_switch_row():
+    """The deployed state: an empty switch table. The suite shares the database and the table is append-only, so the
+    rows are set aside (trigger off, as the owner) and restored with their ids afterwards; every suite test leaves the
+    switch off, so the restored newest row is off too."""
+    with fixture_db() as conn, conn.transaction():
+        rows = conn.execute(f"SELECT {SWITCH_COLUMNS} FROM public.ledger_stripe_posting_switch ORDER BY id").fetchall()
+        conn.execute("ALTER TABLE public.ledger_stripe_posting_switch DISABLE TRIGGER USER")
+        conn.execute("DELETE FROM public.ledger_stripe_posting_switch")
+        conn.execute("ALTER TABLE public.ledger_stripe_posting_switch ENABLE TRIGGER USER")
+    try:
+        yield
+    finally:
+        with fixture_db() as conn, conn.transaction():
+            for row in rows:
+                conn.execute(f"INSERT INTO public.ledger_stripe_posting_switch ({SWITCH_COLUMNS}) OVERRIDING SYSTEM "
+                             "VALUE VALUES (%s, %s, %s, %s, %s, %s, %s)", row)
+        assert not _enabled()
+
+
+class _Recorder:
+    """The poster's connection, recording every statement the pass sends."""
+
+    def __init__(self, conn):
+        self.conn, self.sql = conn, []
+        self.autocommit = conn.autocommit
+
+    def execute(self, sql, params=None):
+        self.sql.append(sql)
+        return self.conn.execute(sql, params)
+
+
+@pytest.mark.parametrize("switch", ["no_row", "explicit_off_row"])
+def test_one_control_a_setting_true_with_the_switch_off_posts_no_stripe_entry(switch):
+    """(a) Gate 2 open (the setting True: the poster runs the Stripe step) and gate 1 closed, both ways it can be: no
+    switch row at all (the deployed state) and an explicit OFF row. The gated walker returns disabled and a Stripe
+    donation that is pending gets no ledger entry."""
+    did = _stripe_paid(_creator(), rate_id=_rate())
+    with contextlib.ExitStack() as stack:
+        if switch == "no_row":
+            stack.enter_context(_no_switch_row())
+            with fixture_db() as conn:
+                assert conn.execute("SELECT count(*) FROM public.ledger_stripe_posting_switch").fetchone()[0] == 0
+        else:
+            _set(False)
+            with fixture_db() as conn:
+                assert conn.execute("SELECT enabled FROM public.ledger_stripe_posting_switch ORDER BY id DESC "
+                                    "LIMIT 1").fetchone()[0] is False
+        out = _pass(stripe=True)
+        assert out["stripe"] == {"posted": 0, "batches": 1, "last": {"disabled": 0}}
+        assert _gated() == {"disabled": 0}
+        assert _entries(did) == []
+
+
+def test_one_control_b_switch_on_with_the_setting_false_runs_no_stripe_sql_and_posts_no_stripe_entry():
+    """(b) Gate 1 open (the owner's switch ON) and gate 2 closed (the setting False): poster.py runs no Stripe step and
+    sends no Stripe walker SQL, so a pending Stripe donation gets no ledger entry."""
+    did = _stripe_paid(_creator(), rate_id=_rate())
+    with switched_on():
+        assert _enabled()
+        with db(POSTER) as conn:
+            recorder = _Recorder(conn)
+            out = poster.run_pass(recorder, batch=1000, max_batches=100, stripe=False)
+        assert list(out) == ["ledger", "agency_commission"]
+        assert recorder.sql and not [s for s in recorder.sql if "stripe" in s.lower()], recorder.sql
+        assert _entries(did) == []
+
+
+def test_one_control_c_both_controls_on_post_the_stripe_donation_once():
+    """(c) Both gates open: the pass posts the pending Stripe donation's four entries; a second pass posts nothing
+    more and leaves them untouched."""
+    did = _stripe_paid(_creator(), rate_id=_rate())
+    with switched_on():
+        first = _pass(stripe=True)
+        assert first["stripe"]["posted"] >= 1 and "disabled" not in first["stripe"]["last"]
+        assert _kinds(did) == FOUR
+        rows = _entries(did)
+        again = _pass(stripe=True)
+        assert again["stripe"]["posted"] == 0 and _entries(did) == rows
