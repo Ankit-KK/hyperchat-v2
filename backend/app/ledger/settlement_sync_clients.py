@@ -4,7 +4,7 @@ NOTHING HERE CAN MOVE MONEY. Each client has ONE request method, `_get`. It send
 its `PATHS` allowlist. Those are the providers' read-only settlement endpoints:
 
   Razorpay  GET /v1/settlements                    the settlements (setl_...) created in a time window
-            GET /v1/settlements/recon/combined     the settlement reconciliation rows of one day
+            GET /v1/settlements/recon/combined     the settlement reconciliation rows of one day (UTC and IST)
   Stripe    GET /v1/payouts                        the payouts (po_...) created in a time window
             GET /v1/balance_transactions           a payout's balance transactions (?payout=po_...)
 
@@ -31,7 +31,7 @@ import io
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import httpx
 
@@ -186,16 +186,42 @@ class RazorpaySettlementClient(_ReadOnlyClient):
         """One settlement at a time, oldest first: a failure later in the window leaves the earlier ones applied."""
         listed = await self._collection("/v1/settlements", {"from": int(since.timestamp()),
                                                             "to": int(until.timestamp())}, RAZORPAY_PAGE)
-        days: dict[str, list[dict]] = {}
+        days: dict[date, list[dict]] = {}
         for s in sorted(listed, key=lambda s: (_int(s.get("created_at")), _ref(s.get("id")))):
             ref = _ref(s.get("id"))
-            created = datetime.fromtimestamp(_int(s.get("created_at")), UTC)
-            day = created.strftime("%Y-%m-%d")
-            if day not in days:  # one recon read per settlement day
-                days[day] = await self._collection("/v1/settlements/recon/combined", {
-                    "year": created.year, "month": f"{created.month:02d}", "day": f"{created.day:02d}"},
-                    RAZORPAY_RECON_PAGE)
-            yield normalise_razorpay(s, [r for r in days[day] if r.get("settlement_id") == ref])
+            rows, seen = [], set()
+            for day in recon_days(datetime.fromtimestamp(_int(s.get("created_at")), UTC)):
+                if day not in days:  # each day is read once per pass
+                    days[day] = await self._collection("/v1/settlements/recon/combined", {
+                        "year": day.year, "month": f"{day.month:02d}", "day": f"{day.day:02d}"}, RAZORPAY_RECON_PAGE)
+                for r in days[day]:
+                    if r.get("settlement_id") != ref:
+                        continue
+                    key = (r.get("entity_id"), r.get("type"))
+                    if isinstance(key[0], str) and key in seen:
+                        continue  # the same line listed under two days
+                    seen.add(key)
+                    rows.append(r)
+            yield normalise_razorpay(s, rows)
+
+
+IST = timezone(timedelta(hours=5, minutes=30))
+NEAR_MIDNIGHT = timedelta(hours=1)
+
+
+def recon_days(created: datetime) -> list[date]:
+    """The days whose settlement reconciliation may list a settlement's lines. Razorpay keys recon/combined by a day
+    whose time zone it does not document, so read the UTC day AND the IST day of the settlement's creation, and the
+    neighbouring IST day too when it was created within an hour of IST midnight. Lines are matched by settlement id
+    and deduplicated by their entity id, so reading a day too many never doubles a line."""
+    local = created.astimezone(IST)
+    days = {created.astimezone(UTC).date(), local.date()}
+    into = local - local.replace(hour=0, minute=0, second=0, microsecond=0)
+    if into < NEAR_MIDNIGHT:
+        days.add(local.date() - timedelta(days=1))
+    if into >= timedelta(days=1) - NEAR_MIDNIGHT:
+        days.add(local.date() + timedelta(days=1))
+    return sorted(days)
 
 
 def normalise_razorpay(settlement: dict, recon: list[dict]) -> ProviderSettlement:
