@@ -7370,7 +7370,7 @@ def _settlement_state() -> tuple:
                              "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0])
 
 
-def test_settlement_records_round_trip_and_the_downgrade_refuses_while_a_batch_or_receipt_exists(monkeypatch):
+def test_0094_round_trip(monkeypatch):
     """Head-agnostic: down to the revision before 0094 and back to 0094 explicitly. The step-up action CHECK follows the
     objects, and rolling back a deployed record store is a restore, so the downgrade refuses while a batch or a receipt
     exists (each on its own)."""
