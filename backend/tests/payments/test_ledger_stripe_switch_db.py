@@ -1,4 +1,4 @@
-"""M-LB1 (migration 9101) on PostgreSQL: the Stripe ledger poster behind two gates, both default off.
+"""M-LB1 (migration 0096) on PostgreSQL: the Stripe ledger poster behind two gates, both default off.
 
 Gate 1 is the owner's append-only switch (ledger_stripe_posting_switch; no row = off, written only by
 ledger_set_stripe_posting as the owner). The gated walker ledger_post_stripe_pending_gated returns {"disabled": 0} while it
@@ -7,7 +7,7 @@ Gate 2 is the poster's setting (run_pass(stripe=...)): without it no Stripe SQL 
 
 The suite shares one database and the switch is append-only for the owner too, so every test that switches ON switches
 OFF again in a finally, and "off" is asserted as "the newest row is not enabled". That the migration itself inserts no
-row is pinned by database/tests/test_migrations.py (test_9101_round_trip)."""
+row is pinned by database/tests/test_migrations.py (test_0096_round_trip)."""
 
 import contextlib
 import threading

@@ -10,7 +10,7 @@ W6 shadow comparison and G5 had nothing to compare. Nothing here pays, settles o
 One pass per start of `hyperchat[-prod]-ledger-poster.service`, every 15 minutes (`.timer`). It runs as the role
 `hyperchat_ledger_poster`, from its own OS user (`hyperchat[-prod]-ledger`).
 
-Migrations 0087 and 9101 (placeholder number) create that role's rights: LOGIN, EXECUTE on the three pending walkers
+Migrations 0087 and 0096 create that role's rights: LOGIN, EXECUTE on the three pending walkers
 below, and nothing else (no table, no single-donation writer, no payout build, never 0083's ungated Stripe walker). 0067's `hyperchat_ledger` stays NOLOGIN as 0067 pins it. The
 walkers are SECURITY DEFINER and call the writers as the owner, so the poster never needs EXECUTE on the writers
 themselves.
@@ -20,7 +20,7 @@ The steps run in a fixed order, each in bounded batches:
 | Step | Walker | Posts through | Postings |
 |---|---|---|---|
 | `ledger` | `ledger_post_pending(n)` (0067) | `ledger_post_donation` | recognition of a settled V2 Razorpay donation, and each PAY-15 reversal step (refund, dispute, revert) |
-| `stripe` (only when enabled, below) | `ledger_post_stripe_pending_gated(n)` (9101) | 0083's `ledger_post_stripe_pending` -> `ledger_post_stripe_donation` | recognition of a paid V2 Stripe attempt with its provisional FX record, and its reversals |
+| `stripe` (only when enabled, below) | `ledger_post_stripe_pending_gated(n)` (0096) | 0083's `ledger_post_stripe_pending` -> `ledger_post_stripe_donation` | recognition of a paid V2 Stripe attempt with its provisional FX record, and its reversals |
 | `agency_commission` | `agency_commission_post_pending(n)` (0073) | `agency_commission_post` | commission accrual (on hold until G7) and its reversals |
 
 The commission step runs last because it accrues on every recognized donation, Razorpay's and Stripe's.
@@ -49,7 +49,7 @@ The commission step runs last because it accrues on every recognized donation, R
   cannot list creators, so the poster does not call it. It stays an operator action at the end of each G5 shadow
   period. Scheduling it would need an enumerating definer, which means a migration.
 
-## Stripe postings: two gates, both off by default (M-LB1, migration 9101)
+## Stripe postings: two gates, both off by default (M-LB1, migration 0096)
 
 Deploying the release posts nothing Stripe. Both gates must be open:
 

@@ -10,7 +10,8 @@ grant on every sensitive administrator write, whatever code issues it.
   the state is `draft`.
 - **Not deployed:** no environment has 0025, 0026 or 0027.
 - **Not activated:** the enforcement state is `draft` everywhere. Activation is a separate, explicitly approved
-  operator step (see "S3: activation prerequisites"); this document gives no command for it.
+  operator step (see "S3: activation prerequisites"); its audited command (P4, migration 0095) is described under
+  "P4: audited activation", and running it needs its own owner go.
 
 ## The trust boundary
 
@@ -123,6 +124,7 @@ answer carries the exact `{action, target, params}` to approve.
 | `POST /api/v1/admin/payouts/batches/{id}/approve` | `payout.batch.approve` | `payout-batch:{id}` | `{digest}`: the batch's line digest as reviewed. **Required in `draft` too**, and the approver is the grant's user, which must be the owner account recorded in `ledger_payout_approval_policy` (migration 0090, shadow payout batches) |
 | `POST /api/v1/admin/payouts/batches/{id}/reject` | `payout.batch.reject` | `payout-batch:{id}` | `{reason}`, spaces trimmed as the database trims it. Required in `draft` too (0090) |
 | `POST /api/v1/admin/payouts/batches/{id}/manifest` | `payout.manifest.export` | `payout-batch:{id}` | `{}`. Required in `draft` too (0090) |
+| `POST /api/v1/admin/ledger/settlements/import` (not a dry run) | `ledger.settlement.import` | `settlement-file:{sha256}` | `{provider, rows, sha256}`, all strings: the provider, the row count and the SHA-256 the server computed from the uploaded bytes (migration 0094 adds the action and anchors `ledger_settlement_import`; a grant is required even in draft, and the dry run `?dry_run=true` needs none because it writes nothing) |
 | `POST /api/v1/admin/applications/{id}/invite` | `application.invite` | `application:{id}` | `{}` (the application's own address and creator: the database checks both). Grant optional since onboarding Stage 2 (Q3): the route never asks for one, in either state; without one the invitation is issued by `onboarding_issue_invite` on `hyperchat_lifecycle` (migration 0038, docs/onboarding.md); a presented one is consumed and claimed here |
 | `POST /api/v1/auth/invites` **with `role: admin` or a `streamer_id`** | `admin.invite` | `invite` | `{email, role, streamer_id}` |
 | `PATCH /api/v1/admin/users/{id}` | `admin.user.change` | `user:{id}` | the account's **resulting** `{role, is_active, streamer_id}` |
@@ -409,7 +411,19 @@ applied wherever administrator authority is used, not only under `/api/v1/admin`
   Passkeys, grants, assurance and the audit history are untouched.
 - **Reason storage:** `stepup_enforcement.change_reason` carries the reason given with a change into that change's
   event; the guard stores NULL afterwards, so no later change inherits it.
-- **Not here:** activation stays a separately approved step.
+- **Not here:** activation stays a separately approved step (below).
+
+### P4: audited activation (migration 0095)
+`python -m app.stepup.operator enforcement-activate --reason TEXT --operator NAME --confirm-database DB`
+
+- **Approval:** a separate owner go, after every S3 prerequisite; merging or deploying 0095 activates nothing.
+- **Boundary:** `stepup_enforcement_activate(operator, reason)` is SECURITY INVOKER (search_path `pg_catalog, pg_temp`)
+  and refuses any `current_user` but `hyperchat_owner`; EXECUTE is revoked from 0088's full runtime role list and
+  PUBLIC, and the migration's self-check refuses to finish otherwise.
+- **What it does:** locks the row, `draft` → `active` once, recorded by the `enforcement_changed` event with the operator
+  and reason. Already `active`: changes and records nothing, exit 0. The 0025/0028 guard refuses it (exit 2, nothing
+  recorded, still `draft`) while any active administrator has fewer than two active passkeys or none is active.
+- **Rollback:** `enforcement-draft` (A5).
 
 ## Admin host (PDP v2.0 G4)
 

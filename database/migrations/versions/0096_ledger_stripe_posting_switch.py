@@ -1,8 +1,8 @@
 """M-LB1: the Stripe ledger poster with an explicit owner activation switch, default OFF (launch blocker L-B1; owner
 condition 2026-12-13: "Deployment alone must not automatically activate new Stripe shadow postings").
 
-Revision ID: 9101  (PLACEHOLDER: the coordinator assigns the final number; down_revision is main's head at PR time)
-Revises: 0093
+Revision ID: 0096  (assigned by the owner 2026-12-14)
+Revises: 0095
 
 0083's Stripe walker ledger_post_stripe_pending(integer) is EXECUTE hyperchat_ledger only, and that role is NOLOGIN, so no
 process can post Stripe shadow entries. Granting the walker to 0087's poster role directly would start posting at the
@@ -36,15 +36,15 @@ import types
 
 from alembic import op
 
-revision = "9101"
-down_revision = "0093"
+revision = "0096"
+down_revision = "0095"
 branch_labels = None
 depends_on = None
 
 
 def _load(name: str) -> types.ModuleType:
     path = pathlib.Path(__file__).with_name(name)
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9101", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_0096", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -153,7 +153,7 @@ SELF_CHECK_SQL = f"""
             bad := bad || 'a switch row exists'::text;
         END IF;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '9101 stopped: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '0096 stopped: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """
@@ -179,7 +179,7 @@ def downgrade() -> None:
         DO $$
         BEGIN
             IF EXISTS (SELECT 1 FROM {TABLE}) THEN
-                RAISE EXCEPTION 'downgrade of 9101 stopped: a Stripe posting switch change exists (nothing was '
+                RAISE EXCEPTION 'downgrade of 0096 stopped: a Stripe posting switch change exists (nothing was '
                                 'changed); the operational rollback is switching it off';
             END IF;
         END $$

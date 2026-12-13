@@ -73,7 +73,7 @@ def test_run_cli_is_off_by_default(monkeypatch, capsys):
     assert "disabled" in capsys.readouterr().out
 
 
-# ── M-LB1 (9101) gate 2: the Stripe step exists only when ledger_poster_stripe_enabled is true ──
+# ── M-LB1 (0096) gate 2: the Stripe step exists only when ledger_poster_stripe_enabled is true ──
 STRIPE_SQL = poster.STRIPE_STEP[1]
 
 

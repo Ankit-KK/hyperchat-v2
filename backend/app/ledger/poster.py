@@ -1,10 +1,10 @@
 """The ledger poster (shadow only): python -m app.ledger.poster, one pass per start (hyperchat-ledger-poster.timer).
 
-It is the only caller of the ledger's writers, as the role hyperchat_ledger_poster (migrations 0087 and 9101: LOGIN,
+It is the only caller of the ledger's writers, as the role hyperchat_ledger_poster (migrations 0087 and 0096: LOGIN,
 EXECUTE on three pending walkers only, no table access; 0067's hyperchat_ledger stays NOLOGIN). Each step calls a pending
 walker that finds its own work and posts through the single-donation writer under the ledger's advisory lock:
   1. ledger_post_pending(n)              (0067) recognitions and PAY-15 reversals -> ledger_post_donation
-  2. ledger_post_stripe_pending_gated(n) (9101) Stripe recognitions and reversals -> 0083's ledger_post_stripe_pending,
+  2. ledger_post_stripe_pending_gated(n) (0096) Stripe recognitions and reversals -> 0083's ledger_post_stripe_pending,
                                          ONLY when ledger_poster_stripe_enabled is true (gate 2) AND the owner's database
                                          switch is on (gate 1); while the switch is off it returns {"disabled": 0}
   3. agency_commission_post_pending(n)   (0073) commission accruals and reversals -> agency_commission_post
@@ -29,7 +29,7 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 log = logging.getLogger("hyperchat.ledger.poster")
-ROLE = "hyperchat_ledger_poster"  # migrations 0087 and 9101: EXECUTE on the three pending walkers only
+ROLE = "hyperchat_ledger_poster"  # migrations 0087 and 0096: EXECUTE on the three pending walkers only
 _RECOGNITIONS = frozenset({"recognized", "reversed", "recognized_reversed"})
 # (step, pending walker, the outcome codes that are postings)
 STEPS = (
@@ -37,7 +37,7 @@ STEPS = (
     ("agency_commission", "SELECT public.agency_commission_post_pending(%s)",
      frozenset({"accrued", "on_hold", "reversed", "accrued_reversed", "on_hold_reversed"})),
 )
-# 0083's Stripe walker through 9101's gate; "disabled" (the switch is off) is never a posting
+# 0083's Stripe walker through 0096's gate; "disabled" (the switch is off) is never a posting
 STRIPE_STEP = ("stripe", "SELECT public.ledger_post_stripe_pending_gated(%s)", _RECOGNITIONS)
 
 

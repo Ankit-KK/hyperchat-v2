@@ -1,6 +1,6 @@
 """The ledger poster on PostgreSQL, logged in as hyperchat_ledger_poster (migration 0087): a settled Razorpay donation
 is posted exactly once, a re-run is a no-op, a PAY-15 refund is mirrored by the next pass, and the poster's role reads
-no table and calls nothing but the pending walkers (the Stripe gate, 9101: test_ledger_stripe_switch_db)."""
+no table and calls nothing but the pending walkers (the Stripe gate, 0096: test_ledger_stripe_switch_db)."""
 
 import psycopg
 import pytest
