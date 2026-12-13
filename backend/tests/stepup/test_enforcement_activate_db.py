@@ -14,6 +14,7 @@ What must hold:
 import pytest
 
 from tests.integration import DOMAIN, FIXTURE_ROLE, PG_HOST, db, fixture_db, requires_db, target
+from tests.payments.test_ledger_db import ROLES, as_role
 from tests.stepup.test_stepup_db import (  # noqa: F401  (verifier: the fixture)
     REFUSED,
     admin,
@@ -145,11 +146,11 @@ def test_every_argument_is_required(monkeypatch):
         activate_cli(monkeypatch, "--reason", "x", "--confirm-database", target()[0])
 
 
-@pytest.mark.parametrize("role", ["hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle",
-                                  "hyperchat_stepup", "hyperchat_readonly", "hyperchat_migrator"])
+@pytest.mark.parametrize("role", [r for r in (*ROLES, "hyperchat_migrator") if r != "public"])
 def test_no_api_role_can_activate_enforcement(clean, role):
+    """0088's full runtime list (0087's ledger poster included) and the migrator, each acting as itself."""
     two_passkeys(clean, "p4-e")  # even when the database would otherwise accept it
-    with db(role) as conn:
+    with as_role(role) as conn:
         with pytest.raises(REFUSED):
             conn.execute("SELECT public.stepup_enforcement_activate('x', 'y')")
         if role != "hyperchat_readonly":
@@ -163,3 +164,28 @@ def test_the_activation_function_is_owner_only_even_through_set_role(clean):
         for target_role in ("hyperchat_owner", "hyperchat_migrator"):
             with pytest.raises(REFUSED):
                 conn.execute(f"SET ROLE {target_role}")
+
+
+FN = "public.stepup_enforcement_activate(text, text)"
+
+
+def test_only_the_owner_can_execute_the_activation_function_a_catalog_sweep():
+    """A sweep over every hyperchat role in the cluster (superusers aside) and PUBLIC, not a list, so a role 0095's list
+    missed (or one added later) is caught too: EXECUTE is the owner's alone, the ledger poster included in the refusal."""
+    with fixture_db() as conn:
+        roles = [r[0] for r in conn.execute(
+            "SELECT rolname::text FROM pg_catalog.pg_roles WHERE rolname LIKE 'hyperchat%%' AND NOT rolsuper ORDER BY 1")]
+        assert {"hyperchat_owner", "hyperchat_ledger_poster", "hyperchat_stepup", "hyperchat_app"} <= set(roles)
+        assert set(ROLES) - {"public"} <= set(roles)
+        executes = {r for r in (*roles, "public") if conn.execute(
+            "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (r, FN)).fetchone()[0]}
+        owner, = conn.execute("SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid = %s::regprocedure",
+                              (FN,)).fetchone()
+    assert executes == {"hyperchat_owner"} and owner == "hyperchat_owner", executes
+
+
+def test_the_activation_function_is_an_invoker_with_the_standard_search_path():
+    with fixture_db() as conn:
+        definer, config = conn.execute("SELECT prosecdef, proconfig FROM pg_proc WHERE oid = %s::regprocedure",
+                                       (FN,)).fetchone()
+    assert definer is False and config == ["search_path=pg_catalog, pg_temp"]

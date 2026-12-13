@@ -1898,3 +1898,22 @@ def test_the_settlement_head_adds_its_functions_tables_and_triggers_and_repins_n
         assert {n: v for n, v in snap[k].items() if n not in SETTLEMENT_FNS} == before[k], k
     assert snap["fn_acls"]["ledger_settlement_import"] == ["hyperchat_app"] and snap["roles"] == before["roles"]
     assert found(at(SETTLEMENT_HEAD), SETTLEMENT_HEAD) == []
+
+
+STEPUP_ACTIVATE_HEAD = "0095"  # P4 administrator MFA enforcement activation (owner-only, no payment object)
+FIXTURE_STEPUP_ACTIVATE = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{STEPUP_ACTIVATE_HEAD}.json"))
+                                     .read_text(encoding="utf-8"))
+
+
+def test_the_stepup_activation_head_moves_no_payment_expectation():
+    """Head 0095 (public.stepup_enforcement_activate, owner-only): no payment object, pin, trigger, grant or role
+    changes, so its expectations are the preceding head's exactly (head-agnostic); pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(STEPUP_ACTIVATE_HEAD))
+    assert list(FIXTURE_STEPUP_ACTIVATE["heads"]) == [STEPUP_ACTIVATE_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_STEPUP_ACTIVATE["heads"][STEPUP_ACTIVATE_HEAD]
+    assert snap == FIXTURE_STEPUP_ACTIVATE["snapshots"][FIXTURE_STEPUP_ACTIVATE["heads"][STEPUP_ACTIVATE_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, STEPUP_ACTIVATE_HEAD) == FIXTURE_STEPUP_ACTIVATE["behaviours"][
+        FIXTURE_STEPUP_ACTIVATE["behaviour_heads"][STEPUP_ACTIVATE_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(STEPUP_ACTIVATE_HEAD) - 1]))
+    assert found(at(STEPUP_ACTIVATE_HEAD), STEPUP_ACTIVATE_HEAD) == []
