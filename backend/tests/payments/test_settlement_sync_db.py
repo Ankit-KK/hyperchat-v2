@@ -254,3 +254,31 @@ def test_apply_refuses_a_closed_or_unknown_run():
         for r in (run, "00000000-0000-0000-0000-000000000000"):
             assert conn.execute("SELECT public.ledger_settlement_sync_apply(%s, 'setl_TESTX', 'processed', NULL, 'INR', "
                                 "0, %s)", (r, Jsonb([]))).fetchone()[0] == {"result": "bad_run"}
+
+
+SYNC_EXECUTE = {  # function -> exactly the roles (PUBLIC included) that may EXECUTE it
+    **{fn: {SETTLE} for fn in SETTLE_FUNCTIONS - {"ledger_settlement_sync_check_stale()"}},
+    "ledger_settlement_sync_check_stale()": {SETTLE, "hyperchat_worker"},
+    "ledger_settlement_sync_request(text)": {"hyperchat_app"},
+    "ledger_settlement_sync_overview()": {"hyperchat_app"},
+    "ledger_settlement_discrepancies_list(text)": {"hyperchat_app"},
+    "ledger_settlement_sync_alert(text,text,jsonb)": set(),  # owner-only
+}
+
+
+def test_9201s_functions_are_exactly_these_definers_with_the_standard_search_path_and_exact_execute():
+    """The 9201 half of 0094's definer check (test_ledger_settlement_db excludes 9201's names): the exact function
+    set, every one SECURITY DEFINER with search_path pg_catalog, pg_temp, and exactly the roles above may EXECUTE."""
+    with fixture_db() as conn:
+        rows = {r[0]: (r[1], r[2]) for r in conn.execute(
+            "SELECT p.oid::regprocedure::text, p.prosecdef, p.proconfig FROM pg_catalog.pg_proc p "
+            "WHERE p.pronamespace = 'public'::regnamespace "
+            "AND p.proname ~ '^ledger_settlement_(sync_|discrepancies_list$)'")}
+        assert set(rows) == set(SYNC_EXECUTE)
+        assert all(definer and config == ["search_path=pg_catalog, pg_temp"] for definer, config in rows.values()), rows
+        roles = [r[0] for r in conn.execute("SELECT rolname FROM pg_roles WHERE rolname LIKE 'hyperchat\\_%' "
+                                            "AND rolname <> 'hyperchat_owner'")] + ["public"]
+        for fn, allowed in SYNC_EXECUTE.items():
+            executes = {r for r in roles if conn.execute(
+                "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (r, f"public.{fn}")).fetchone()[0]}
+            assert executes == allowed, (fn, executes)
