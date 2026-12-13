@@ -91,6 +91,7 @@ EXPECTED_TABLES = {
     "ledger_payout_batch_events", "ledger_payout_manifests",  # 0090
     "legal_document_kinds", "legal_documents", "legal_acceptances",  # 0091
     "legal_viewer_terms_switch",  # 0092
+    "ledger_stripe_posting_switch",  # 9101 (placeholder; M-LB1)
 }
 
 
