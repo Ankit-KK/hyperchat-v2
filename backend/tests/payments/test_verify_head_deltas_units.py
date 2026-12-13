@@ -1844,3 +1844,21 @@ def test_the_viewer_terms_head_adds_only_its_intent_trigger():
     assert changed <= {"functions", "pins", "triggers", "fn_acls"}, changed
     assert set(snap["functions"]) - set(before["functions"]) == {"donation_intents_viewer_terms_guard"}
     assert found(at(TERMS_HEAD), TERMS_HEAD) == []
+
+
+LEDGER_READS_HEAD = "0093"  # admin ledger reads (read only)
+FIXTURE_LEDGER_READS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{LEDGER_READS_HEAD}.json"))
+                                  .read_text(encoding="utf-8"))
+
+
+def test_the_admin_ledger_reads_head_moves_no_payment_expectation():
+    """Head 0093 (read-only definers over the shadow ledger, EXECUTE hyperchat_app): no table, grant, trigger or
+    payment object changes, so its expectations are the viewer terms head's (0092) exactly; pinned by its fixture."""
+    snap = snapshot.canonical(after_fields(LEDGER_READS_HEAD))
+    assert list(FIXTURE_LEDGER_READS["heads"]) == [LEDGER_READS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_LEDGER_READS["heads"][LEDGER_READS_HEAD]
+    assert snap == FIXTURE_LEDGER_READS["snapshots"][FIXTURE_LEDGER_READS["heads"][LEDGER_READS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, LEDGER_READS_HEAD) == FIXTURE_LEDGER_READS["behaviours"][
+        FIXTURE_LEDGER_READS["behaviour_heads"][LEDGER_READS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(TERMS_HEAD))
+    assert found(at(LEDGER_READS_HEAD), LEDGER_READS_HEAD) == []

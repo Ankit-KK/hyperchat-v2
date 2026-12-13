@@ -921,7 +921,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "legal_document_kinds", "legal_documents", "legal_acceptances", "legal_status(uuid,text)",
                 "legal_record(uuid,uuid,text,text,text,text,text)", "legal_activation_block(uuid)",
                 # 0092 (L-C): app SELECT on the viewer terms switch; test_0092 pins the round trip
-                "legal_viewer_terms_switch")
+                "legal_viewer_terms_switch",
+                # 0093 (admin ledger reads): app's EXECUTE on its three read-only definers; the migration's self-check
+                # pins them exactly and test_0093 the round trip
+                "ledger_admin_summary(uuid,uuid)", "ledger_admin_fx(uuid,uuid,integer)",
+                "ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7310,5 +7314,28 @@ def test_0092_round_trip_and_the_downgrade_refuses_while_a_switch_change_exists(
                 conn.execute("ALTER TABLE public.legal_documents DISABLE TRIGGER legal_documents_append_only")
                 conn.execute("DELETE FROM public.legal_documents WHERE recorded_by = 'migtest'")
                 conn.execute("ALTER TABLE public.legal_documents ENABLE TRIGGER legal_documents_append_only")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+
+# ── 0093, admin ledger reads: three read-only definers ──
+def _ledger_reads_count() -> int:
+    with _owner() as conn:
+        return conn.execute("SELECT count(*) FROM pg_proc WHERE proname IN ('ledger_admin_summary', "
+                            "'ledger_admin_entries', 'ledger_admin_fx')").fetchone()[0]
+
+
+def test_0093_round_trip(monkeypatch):
+    """0093 adds the three readers and nothing else; the downgrade drops them and restores 0092. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, "0092")
+        assert _ledger_reads_count() == 0
+        command.upgrade(cfg, "0093")
+        assert _ledger_reads_count() == 3
+    finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD

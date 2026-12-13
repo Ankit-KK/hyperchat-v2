@@ -2287,6 +2287,10 @@ HEAD_DELTAS = {
                   ("donation_intents_viewer_terms_guard", "BEFORE", "ROW", frozenset({"INSERT", "UPDATE"}))},
         fn_acls={"donation_intents_viewer_terms_guard": frozenset()},
     ),
+    "0093": no_payment_delta("admin ledger reads (read only): three STABLE SECURITY DEFINER readers over the shadow "
+                             "ledger (summary with the payout blocks in force and 0090's exclusion, entries, FX "
+                             "records), each refusing a non-admin actor, EXECUTE hyperchat_app only; no table, grant, "
+                             "trigger or role changes, no write, and no existing ledger or payment object is replaced"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
