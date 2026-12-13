@@ -19,10 +19,13 @@ hide a payment. Each run:
   5. records the run (payment_monitor_heartbeat). A failed run (a Razorpay error, the page cap, a database error) is
      recorded as failed and raises one payment_monitor_failed alert per hour and reason; payment_launch_readiness
      refuses checkout while the last run failed or is older than 15 minutes.
+W8 (migration 0088): `--provider stripe` runs app.payments.stripe_monitor instead (its own unit, OS user and
+read-only key; the same database role, OD-S08-1). Both record their runs per provider.
 It never completes, credits or records evidence: its role can do none of that. Recovery is the operator's, through
 the audited single-operator recovery (SEC-04). Logs and the summary carry counts, order and payment ids only.
 """
 
+import argparse
 import asyncio
 import logging
 import sys
@@ -57,7 +60,8 @@ class Monitor:
         self.refund_alert_inr_paise = refund_alert_inr_paise
 
     async def _alert(self, cur, order_id: str, payment_id: str, account: str) -> bool:
-        await cur.execute("SELECT public.payment_monitor_alert(%s, %s, %s)", (order_id, payment_id, account))
+        await cur.execute("SELECT public.payment_monitor_alert('razorpay', %s, %s, %s)",
+                          (order_id, payment_id, account))
         return (await cur.fetchone())[0] is not None
 
     async def run_once(self) -> dict:
@@ -71,7 +75,7 @@ class Monitor:
             log.warning("payment monitor run failed", extra={"error": type(exc).__name__})
         summary["reversal_error"] = await self._reversals(summary)
         async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
-            await cur.execute("SELECT public.payment_monitor_heartbeat(%s, %s, %s, %s)",
+            await cur.execute("SELECT public.payment_monitor_heartbeat('razorpay', %s, %s, %s, %s, NULL, NULL)",
                               (summary["error"] is None, summary["checked"], summary["alerted"], summary["error"]))
         log.info("payment monitor run", extra=summary)
         return summary
@@ -129,10 +133,32 @@ class Monitor:
                             summary["alerted"] += 1
 
 
-async def run(settings: Settings) -> int:
+async def run_stripe(settings: Settings, *, key: str | None = None, client=None) -> int:
+    """W8: the Stripe monitor and reconciler with its own read-only restricted key (OD-S2; never an sk_ key)."""
+    from app.cli import connection_factory
+    from app.payments.stripe import StripeClient, credential, expected_mode, restricted_key
+    from app.payments.stripe_monitor import StripeMonitor
+    if client is None:
+        mode = expected_mode(settings.app_env)
+        key = restricted_key(key if key is not None else credential("stripe-monitor-key"), mode)
+        if key is None:  # before any request or heartbeat
+            print(f"refused: the Stripe monitor needs its read-only {mode}-mode rk_ key (credential "
+                  "stripe-monitor-key)", file=sys.stderr)
+            return 2
+        client = StripeClient(key)
+    summary = await StripeMonitor(connection_factory(settings), client).run_once()
+    print(f"stripe monitor: checked {summary['checked']}, alerted {summary['alerted']}, looked up "
+          f"{summary['looked_up']}, expiry alerted {summary['expiry_alerted']}, findings alerted "
+          f"{summary['findings_alerted']}, error {summary['error'] or 'none'}")
+    return 0 if summary["error"] is None else 1
+
+
+async def run(settings: Settings, provider: str = "razorpay") -> int:
     if settings.db_user != ROLE:  # fail closed: never with the API's credential
         print("refused: HYPERCHAT_DB_USER must be hyperchat_paymonitor", file=sys.stderr)
         return 2
+    if provider == "stripe":
+        return await run_stripe(settings)
     from app.cli import connection_factory  # the CLI's one-connection factory
     summary = await Monitor(connection_factory(settings), PaymentAccounts.from_settings(settings),
                             RazorpayClient(),
@@ -143,10 +169,13 @@ async def run(settings: Settings) -> int:
     return 0 if summary["error"] is None and summary["reversal_error"] is None else 1
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m app.paymonitor")
+    parser.add_argument("--provider", choices=("razorpay", "stripe"), default="razorpay")
+    args = parser.parse_args(argv)
     settings = get_settings()
     configure_logging(settings.log_level)
-    return asyncio.run(run(settings))
+    return asyncio.run(run(settings, args.provider))
 
 
 if __name__ == "__main__":

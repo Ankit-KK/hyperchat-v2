@@ -135,7 +135,7 @@ def test_the_runtime_roles_are_every_login_role_of_roles_sql_but_the_migrator():
     """T26: a role added to deploy/postgres/roles.sql is checked by restore_check too (it lacked three roles)."""
     sql = (REPO / "deploy/postgres/roles.sql").read_text(encoding="utf-8")
     declared = set(re.findall(r"\('(hyperchat_[a-z_]+)',\s*(?:true|false)\)", sql))  # 0077: an underscore in a name
-    assert len(declared) == 14  # 0065 (F-1): hyperchat_rates; 0067: hyperchat_ledger (NOLOGIN); 0077 (D2): invoice_scan
+    assert len(declared) == 15  # 0065: rates; 0067: ledger (NOLOGIN); 0077: invoice_scan; 0087: ledger_poster
     assert set(restore_check.RUNTIME_ROLES) == declared - {"hyperchat_owner", "hyperchat_migrator"}
 
 
@@ -159,7 +159,12 @@ def test_the_protected_objects_reach_0059_with_their_from_revisions():
                                                         "public.system_alert_delivered",
                                                         # 0084 (W4 B): the paymonitor's payout gate and reversal monitor
                                                         "public.payment_payout_gate", "public.payment_reversal_monitor",
-                                                        "public.payment_reversal_monitor_failed"} for sig in allowed), allowed
+                                                        "public.payment_reversal_monitor_failed",
+                                                        # 0088 (W8): the Stripe monitor, reconciler and recovery
+                                                        "public.payment_monitor_expiry_alerts",
+                                                        "public.payment_reconciler_record",
+                                                        "public.payment_stripe_coverage",
+                                                        "public.payment_recover_captured_stripe"} for sig in allowed), allowed
         assert any(sig.startswith(prefix) for sig in allowed)
 
 
