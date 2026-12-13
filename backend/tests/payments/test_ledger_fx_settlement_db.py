@@ -9,6 +9,7 @@ refused and alerted, never overwritten. Nothing moves a creator or platform figu
 Settlement lines are TEST-ONLY fixtures imported through #345's real step-up path (its `importer` fixture); its own
 cleanup removes them after each test, and this module's removes the FX records first (they reference the lines)."""
 
+import re
 import threading
 
 import psycopg
@@ -284,3 +285,26 @@ def test_settlement_moves_no_creator_or_platform_figure_and_no_donation_amount(i
                              "WHERE donation_id = %s AND component <> 'fx' GROUP BY component ORDER BY component",
                              (did,)).fetchall()
     assert after == components and _figures(sid) == figures
+
+
+# test_ledger_settlement_db's guard lets these two read settlement evidence because they write FX settlement records
+# only. Pinned on the live bodies, so a later edit that reaches a payout fails here.
+_FX_WRITERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
+_FX_WRITES = {"ledger_fx_settlements", "ledger_entries", "system_alerts"}  # the record, its fx entry, its alert
+
+
+def test_the_fx_settlement_writers_touch_no_payout_table_rule_or_function():
+    with fixture_db() as conn:
+        bodies = {f: conn.execute("SELECT prosrc FROM pg_proc WHERE oid = %s::regprocedure",
+                                  (f"public.{f}",)).fetchone()[0] for f in _FX_WRITERS}
+    for name, body in bodies.items():
+        assert not re.search(r"payout|holdback|carry_forward|ledger_adjust|share", body, re.I), name
+        assert not re.search(r"\b(UPDATE|DELETE|TRUNCATE|MERGE|COPY)\b", body, re.I), name
+        assert not re.search(r"\bEXECUTE\b", body, re.I), name  # no dynamic SQL that could hide a call
+        inserts = re.findall(r"INSERT\s+INTO\s+(\S+)", body, re.I)
+        assert {t.removeprefix("public.") for t in inserts} <= _FX_WRITES, (name, inserts)
+        assert all(t.startswith("public.") for t in inserts), (name, inserts)
+        calls = set(re.findall(r"public\.(\w+)\s*\(", re.sub(r"INSERT\s+INTO\s+public\.\w+", "", body, flags=re.I)))
+        assert calls <= {"ledger_fx_settle"}, (name, calls)  # pg_catalog only, plus the walker's call of settle
+    entry = re.search(r"INSERT\s+INTO\s+public\.ledger_entries.*?;", bodies["ledger_fx_settle(uuid)"], re.S | re.I)
+    assert "'fx_settlement_adjustment'" in entry.group(0) and "'fx'" in entry.group(0)  # its one ledger row: the fx kind

@@ -658,16 +658,23 @@ def test_an_import_and_a_receipt_change_no_ledger_entry_payout_rule_instruction_
         conn.execute("SELECT public.ledger_settlement_record(gen_random_uuid(), 'setl_x')")
 
 
+# 9102 (A1): the only readers outside the family, by exact signature. They write FX settlement records only (and a
+# difference's fx entry and alert); test_ledger_fx_settlement_db pins that they touch no payout table, rule or function.
+FX_SETTLEMENT_READERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
+
+
 def test_no_function_outside_the_settlement_family_reads_the_settlement_tables():
     """A settlement, a receipt or a reconciliation never authorizes a creator or agency payout. Nothing reads them today
     (0075's eligibility is its own rules); a later payout PR may add a BLOCK on them, never an authorization, and edits
-    this guard in the same reviewed change."""
+    this guard in the same reviewed change. 9102 (A1) did so for its two FX settlement writers only: they record the
+    actual settlement rate and authorize nothing. Any other reader still fails here."""
     with fixture_db() as conn:
-        readers = conn.execute("SELECT p.proname FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace "
+        readers = conn.execute("SELECT p.proname || '(' || oidvectortypes(p.proargtypes) || ')' FROM pg_proc p "
+                               "WHERE p.pronamespace = 'public'::regnamespace "
                                "AND p.proname NOT LIKE 'ledger\\_settlement\\_%%' "
                                "AND p.prosrc ~* 'ledger_settlement_(batches|states|lines|line_states|matches|receipts|"
                                "reconciliations|policy)\\M'").fetchall()
-    assert readers == []
+    assert sorted(r[0] for r in readers) == sorted(FX_SETTLEMENT_READERS)
 
 
 def test_checker_l8_catches_a_match_that_names_no_real_recognition(importer):
