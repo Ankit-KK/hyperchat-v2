@@ -262,15 +262,17 @@ def _fx_entry(did: str, minor: int = 0, inr: int = 37, version: int = 1) -> str:
 
 
 @pytest.mark.parametrize("inr", [-37, 37])  # W9 posts the signed INR difference, either way
-def test_unsettled_fx_is_reported_until_a_settlement_adjustment_explains_it(inr):
+def test_unsettled_fx_stays_reported_until_a_settlement_record_not_a_bare_fx_entry(inr):
+    """9102 (A1): the settlement record is the marker, a ZERO difference included; a bare fx entry explains nothing.
+    No Stripe record can exist before A4's evidence, so a Stripe non-INR donation stays unsettled."""
     sid = _creator()
     did = _stripe_paid(sid, rate_id=_rate())
     assert _spost(did) == "recognized"
     unsettled = "SELECT o_donation_id::text, o_currency, o_provisional_inr_paise FROM public.ledger_fx_unsettled(%s, now())"
     with fixture_db() as conn, conn.transaction(force_rollback=True):
         assert conn.execute(unsettled, (sid,)).fetchall() == [(did, "USD", 890740)]
-        conn.execute(_fx_entry(did, inr=inr))  # W9's shape (INR only), rolled back: nothing writes it in 0083
-        assert conn.execute(unsettled, (sid,)).fetchall() == []
+        conn.execute(_fx_entry(did, inr=inr))  # W9's shape (INR only), rolled back
+        assert conn.execute(unsettled, (sid,)).fetchall() == [(did, "USD", 890740)]
         totals = conn.execute("SELECT o_eligible_net, o_held FROM public.ledger_payout_figures(%s, now())",
                               (sid,)).fetchone()
         assert totals == (0, 0)  # an fx row moves no payout figure (and Stripe is not payable)
