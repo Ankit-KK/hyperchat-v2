@@ -100,6 +100,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       };
       return `${what[s("action")] ?? `"${s("action")}" the invoice ${who}.`} No money moves.`;
     }
+    case "payments.refund.confirm":
+      return `Record that the refund of the duplicate payment ${who} was made (Razorpay) or asked of the partner (Stripe), reference ${s("reference")}: "${s("reason")}". The payment then reads "confirmed", not "refunded": a refund counts only with the provider's signed evidence. This only records it: it never refunds anything and moves no money.`;
     case "creator.soundboard":
       return p.enabled === true
         ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`

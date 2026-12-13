@@ -17,16 +17,17 @@ import {
 import { plain } from "../lib/text";
 import { Retry, when } from "./applications";
 import { Pager, useList } from "./paging";
+import { RefundQueue } from "./refund-queue";
 import { useGuard } from "./approval";
 
 /**
  * Operations and payments (phase 5f): donations, jobs, alerts, payment health and integrity are read only. The one
  * change is recording how a captured payment without a donation was settled; it is always asked first and only
  * records (the refund itself is made by hand in the Razorpay dashboard: the API never refunds). Confirming a queued
- * refund is not offered: no route lists the refund queue (B5). Donor names and messages appear on screen only, never
+ * refund is the Refunds view (the queue list, B5/0089). Donor names and messages appear on screen only, never
  * in a URL, a log or browser storage; stored media addresses are private and never loaded.
  */
-type View = "donations" | "jobs" | "alerts" | "payments";
+type View = "donations" | "jobs" | "alerts" | "payments" | "refunds";
 const money = (paise: number | null, currency: string | null) =>
   paise == null ? "" : `${(paise / 100).toFixed(2)} ${currency ?? ""}`.trim();
 
@@ -44,6 +45,7 @@ export function Operations({ ctx }: { ctx: Ctx }) {
             ["jobs", "Jobs"],
             ["alerts", "Alerts"],
             ["payments", "Payments"],
+            ["refunds", "Refunds"],
           ] as const
         ).map(([key, label]) => (
           <Button
@@ -61,6 +63,7 @@ export function Operations({ ctx }: { ctx: Ctx }) {
       {view === "jobs" && <Jobs ctx={ctx} />}
       {view === "alerts" && <Alerts ctx={ctx} />}
       {view === "payments" && <Payments ctx={ctx} />}
+      {view === "refunds" && <RefundQueue ctx={ctx} />}
     </section>
   );
 }
@@ -391,8 +394,8 @@ function Payments({ ctx }: { ctx: Ctx }) {
             </h3>
             <p className="text-muted-foreground">
               Money Razorpay captured for an order HyperChat has no donation for. Refund it by hand in the
-              Razorpay dashboard, then record it here; recording never refunds anything. Confirming a queued
-              refund is not offered here: no route lists the refund queue.
+              Razorpay dashboard, then record it here; recording never refunds anything. Duplicate captures
+              waiting for a refund are in the Refunds view.
             </p>
             <ul className="space-y-3">
               {data.captured_without_donation.map((c) => (
