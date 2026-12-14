@@ -6,10 +6,12 @@
 # settlement, payout or transfer, and never records a bank receipt.
 # Its own OS user (hyperchat-settle) and database role (hyperchat_settle, pg_ident.conf): EXECUTE on its five sync
 # definers only, no table access. Its environment file holds the database settings, HYPERCHAT_DB_USER=hyperchat_settle
-# and the read-only provider credentials (deploy/settlement-sync.env.example). With no credential it refuses (exit 2)
-# and contacts nobody. Outbound HTTPS to api.razorpay.com and api.stripe.com only. SHIPS DISABLED: installing or
-# enabling it is a separate owner go (deploy/README.md); nothing is installed by this change. Code: its own root-owned
-# release tree /opt/hyperchat-settle (root:hyperchat-settle 0750), a copy of the API's release, as the rates unit's.
+# and the provider credentials, used for reads only (deploy/settlement-sync.env.example). With no credential it
+# refuses (exit 2) and contacts nobody. Outbound HTTPS to api.razorpay.com and api.stripe.com only. SHIPS
+# DISABLED until credentials, isolation, provider IP allow-listing and deployment are each approved
+# (deploy/README.md, "Settlement sync");
+# nothing is installed by this change. Code: its own root-owned release tree /opt/hyperchat-settle
+# (root:hyperchat-settle 0750), a copy of the API's release, as the rates unit's.
 [Unit]
 Description=HyperChat v2 settlement sync (A5: read-only Razorpay and Stripe settlements under hyperchat_settle)
 Wants=network-online.target
