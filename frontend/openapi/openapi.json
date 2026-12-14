@@ -8999,6 +8999,47 @@
         ]
       }
     },
+    "/api/v1/admin/payouts/batches/{batch_id}/export": {
+      "post": {
+        "description": "Step-up payout.batch.export on payout-batch:{id} with {}: the NEUTRAL CSV export of a manifested batch, EXPORT\nONLY (nothing is paid, executed or sent anywhere). One export per batch; the first call records it, a later call\ndelivers the identical stored bytes again. Every delivery needs its own fresh grant and is audited. The bytes\nexist only in this response: there is no GET for them. Owner account only.",
+        "operationId": "export_batch_api_v1_admin_payouts_batches__batch_id__export_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Batch",
+        "tags": [
+          "payouts"
+        ]
+      }
+    },
     "/api/v1/admin/payouts/batches/{batch_id}/manifest": {
       "get": {
         "description": "The stored bytes, unchanged, so the file's SHA-256 is the recorded one.",
