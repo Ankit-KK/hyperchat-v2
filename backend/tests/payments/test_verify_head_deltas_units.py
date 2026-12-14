@@ -1998,3 +1998,35 @@ def test_the_export_head_adds_two_tables_one_definer_and_the_fence_and_replaces_
         assert {n: v for n, v in snap[k].items() if n not in names} ==             {n: v for n, v in before[k].items() if n not in names}, k
     assert snap["roles"] == before["roles"]
     assert found(at(EXPORT_HEAD), EXPORT_HEAD) == []
+
+
+FX_SETTLEMENT_HEAD = "0098"  # A1 core, settlement FX records
+FIXTURE_FX_SETTLEMENT = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{FX_SETTLEMENT_HEAD}.json"))
+                                   .read_text(encoding="utf-8"))
+FX_SETTLEMENT_FNS = {"ledger_fx_settle", "ledger_fx_settle_pending"}
+
+
+def test_the_fx_settlement_head_adds_its_two_owner_only_writers_and_record_table_and_repins_only_the_unsettled_reader():
+    """Head 0098 (A1): two owner-only definers (no non-owner EXECUTE), the append-only record table with its trigger
+    pair (readonly SELECT, no runtime right) and ledger_fx_unsettled re-pinned (the K2 re-render, same signature and
+    ACL); every other expectation is the preceding head's (head-agnostic)."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(FX_SETTLEMENT_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(FX_SETTLEMENT_HEAD))
+    assert list(FIXTURE_FX_SETTLEMENT["heads"]) == [FX_SETTLEMENT_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_FX_SETTLEMENT["heads"][FX_SETTLEMENT_HEAD]
+    assert snap == FIXTURE_FX_SETTLEMENT["snapshots"][FIXTURE_FX_SETTLEMENT["heads"][FX_SETTLEMENT_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, FX_SETTLEMENT_HEAD) == FIXTURE_FX_SETTLEMENT["behaviours"][
+        FIXTURE_FX_SETTLEMENT["behaviour_heads"][FX_SETTLEMENT_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == FX_SETTLEMENT_FNS
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == FX_SETTLEMENT_FNS | {
+        "ledger_fx_unsettled"}
+    assert set(snap["definers"]) - set(before["definers"]) == FX_SETTLEMENT_FNS
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        f"ledger_fx_settlements.ledger_fx_settlements_append_only{s}" for s in ("", "_truncate")}
+    assert snap["runtime_rights"]["ledger_fx_settlements"] == []
+    assert all(snap["fn_acls"][n] == [] for n in (*FX_SETTLEMENT_FNS, "ledger_fx_unsettled"))
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in FX_SETTLEMENT_FNS} == before[k], k
+    assert snap["roles"] == before["roles"]
+    assert found(at(FX_SETTLEMENT_HEAD), FX_SETTLEMENT_HEAD) == []
