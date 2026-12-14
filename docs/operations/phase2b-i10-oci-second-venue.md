@@ -42,11 +42,20 @@ Compare those values before comparing any catalog data.
    installs PGDG 17.12 and runs `reference_run.sh` as an unprivileged user. It then writes
    `/root/phase2b-venue-c-<COMMIT>.tar.gz` and prints that file's sha256.
 4. Copy the tarball off the VM and check its sha256 against the printed value.
-5. Compare venue C with venue A. Download the `phase2b-i10-pg17-<COMMIT>` CI artefact, then run:
-   - `sha256sum -c SHA256SUMS` inside each artefact directory;
-   - `diff` the per-head `captures/<head>.json`, `captures/<head>.cat.json` and `captures/<head>.verify.json` files between A and C. They must be byte-identical.
-     Only `environment.json` and the `junit-*.xml` timings may differ;
-   - check that C's `compare-report.json` has an empty `problems` list (and the script exited 0).
+5. Compare venue C with venue A. Inside the extracted `artefacts/` directory:
+   - `sha256sum -c SHA256SUMS`;
+   - check that `compare-report.json` has an empty `problems` list. This is C = B at every head;
+   - the run has already checked its captures against the committed
+     `database/phase2b/evidence/venue-a-github-pg17.manifest.json` (`manifest.py --check`; the run exits non-zero
+     on any mismatch). Its own `manifest.json` is venue C's manifest. Confirm it is identical to the committed
+     venue-A file: `cmp manifest.json <repo>/database/phase2b/evidence/venue-a-github-pg17.manifest.json`.
+     This is A = C, key for key, at every head.
 6. **Terminate the instance** and delete its boot volume. Record the instance OCID, the terminate time and
    the tarball sha256 in the evidence doc, under "Venue C".
 7. If A ≠ C, do not change any pin. Record the difference in the evidence doc and report it to the coordinator.
+8. Closing Phase 2B is a separate, later PR, reviewed on its own, with an individual owner go. That PR:
+   commits venue C's `manifest.json` as `database/phase2b/evidence/venue-c-oci-pg17.manifest.json`, adds the venue C
+   record to the evidence doc, sets `I10_BASELINE_CONFIRMED = True` and empties `SKIPPED_COMPARISONS` in
+   `backend/app/payments/verify.py`, and updates the tests that assert the open state.
+   `backend/tests/payments/test_phase2b_gate.py` (`manifest.gate`) refuses the flip unless the committed venue-C
+   manifest equals venue A's for every registered head.
