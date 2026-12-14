@@ -231,7 +231,9 @@ sleep 2; expect "backup unit is waiting behind the wrapper" start "$(substate hc
 check "the wrapper runs inside the backup unit as hyperchat-dev-pgbackup.service" bash -c "journalctl -u hcmaint-test-pgb.service --no-pager -o cat | grep -q 'hyperchat-dev-pgbackup.service: maintenance holds the lock'"
 kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; pkill -f "^sleep 60$" 2>/dev/null
 wait_for 15 bash -c "[ \"\$(systemctl show -p SubState --value hcmaint-test-pgb.service)\" != start ]" || fail "backup unit did not proceed after the release"
-check "the backup logic ran after the wait (it refuses here: no PostgreSQL tools)" bash -c "journalctl -u hcmaint-test-pgb.service --no-pager -o cat | grep -qE 'backup (refused|FAILED)'"
+wait_for 10 bash -c "journalctl -u hcmaint-test-pgb.service --no-pager -o cat | grep -q 'hyperchat-dev-pgbackup.service: starting job'" \
+  && ok "the wrapper handed over to the backup script after the release (it then refuses here: no PostgreSQL tools)" \
+  || fail "the backup script did not run after the release: $(journalctl -u hcmaint-test-pgb.service --no-pager -o cat | tail -3 | tr '\n' ' ')"
 systemctl reset-failed hcmaint-test-pgb.service 2>/dev/null
 
 echo "# L3. deadlock avoidance through systemctl start from inside the holder"
