@@ -34,7 +34,7 @@ export HYPERCHAT_MAINT_LOCK="$R/lock/hyperchat-maint.lock" HYPERCHAT_MAINT_JOBS_
 export HYPERCHAT_MAINT_RUNDIR="$R/run" HYPERCHAT_MAINT_STATEDIR="$R/state" HYPERCHAT_MAINT_GROUP="$G"
 export HYPERCHAT_MAINT_ALERT_TEMPLATE="hcmaint-test-alert@" HYPERCHAT_MAINT_LIB="$MB/hyperchat-maint-common.sh"
 ENVLINES="Environment=HYPERCHAT_MAINT_LOCK=$HYPERCHAT_MAINT_LOCK HYPERCHAT_MAINT_JOBS_LOCK=$HYPERCHAT_MAINT_JOBS_LOCK HYPERCHAT_MAINT_RUNDIR=$HYPERCHAT_MAINT_RUNDIR HYPERCHAT_MAINT_GROUP=$G HYPERCHAT_MAINT_ALERT_TEMPLATE=hcmaint-test-alert@ HYPERCHAT_MAINT_LIB=$HYPERCHAT_MAINT_LIB"
-UNITS=(hcmaint-test-job.service hcmaint-test-tight.service hcmaint-test-user.service hcmaint-test-userroot.service hcmaint-test-onfailure.service hcmaint-test-alert@.service)
+UNITS=(hcmaint-test-job.service hcmaint-test-tight.service hcmaint-test-user.service hcmaint-test-userroot.service hcmaint-test-onfailure.service hcmaint-test-alert@.service hcmaint-test-pgb.service hyperchat-hcmaint-test-worker-stubborn.service hyperchat-hcmaint-test-worker-nice.service)
 PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); echo "  ok   $*"; }
 fail() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
@@ -57,6 +57,11 @@ cleanup() {
 }
 trap cleanup EXIT
 groupadd "$G" || { echo "cannot create test group"; exit 2; }
+# the scripts also go to their real paths for the duration of the test (the backup script execs /usr/local/sbin/hyperchat-maint-jobwrap; L6 verifies the drop-ins)
+install -d /usr/local/lib/hyperchat-maint
+install -m 0755 "$MAINT/hyperchat-maint-lock" "$MAINT/hyperchat-maint-jobwrap" "$MAINT/hyperchat-maint-drain" "$MAINT/hyperchat-maint-notify" /usr/local/sbin/
+install -m 0644 "$MAINT/hyperchat-maint-common.sh" /usr/local/lib/hyperchat-maint/; INSTALLED=1
+install -m 0755 "$REPO/deploy/backup/hyperchat-pgbackup.sh" "$MB/hyperchat-pgbackup"
 
 common_sandbox="NoNewPrivileges=yes
 ProtectSystem=strict
@@ -126,6 +131,38 @@ ReadWritePaths=$R/marks
 CapabilityBoundingSet=
 $common_sandbox
 EOF
+# the backup unit's own directives around the real backup script (self-wrap; no detail file can be written here)
+cat >/run/systemd/system/hcmaint-test-pgb.service <<UNIT
+[Unit]
+Description=interlock live test: hyperchat-pgbackup.sh under its unit's sandbox, self-wrapped
+[Service]
+Type=oneshot
+$ENVLINES
+Environment=HYPERCHAT_BACKUP_ENV=dev HYPERCHAT_BACKUP_RUN_AS= HYPERCHAT_BACKUP_DIR=$R/marks/pgb HYPERCHAT_BACKUP_WITNESS= HYPERCHAT_BACKUP_PG_BIN=/nonexistent
+ExecStart=/usr/bin/bash $MB/hyperchat-pgbackup
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$R/marks
+PrivateTmp=yes
+ProtectHome=yes
+UNIT
+# workers: Type=exec, Restart=always like hyperchat-worker; one ignores SIGTERM, one honours it
+for w in stubborn nice; do
+  if [ $w = stubborn ]; then cmd="trap '"'"''"'"' TERM; sleep 300"; else cmd="sleep 300"; fi
+  cat >"/run/systemd/system/hyperchat-hcmaint-test-worker-$w.service" <<UNIT
+[Unit]
+Description=interlock live test: a $w worker
+[Service]
+Type=exec
+ExecStart=/usr/bin/bash -c "$cmd"
+Restart=always
+RestartSec=3
+TimeoutStopSec=5
+UNIT
+done
 cat >/run/systemd/system/hcmaint-test-onfailure.service <<EOF
 [Unit]
 Description=interlock live test: records that OnFailure= fired
@@ -186,6 +223,17 @@ kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; pkill -f "^sleep 60$" 2>
 systemctl reset-failed hcmaint-test-job.service; systemctl start hcmaint-test-job.service; expect "started again after the release (the next timer run): success" 0 $?
 expect "...and the job ran" 1 "$(wc -l <"$R/marks/job")"
 
+echo "# L2b. the backup script under its unit's sandbox: self-wrapped, waits for the lock, runs after the release"
+bash "$MB/hyperchat-maint-lock" run --reason "hcmaint-test-holder" -- sleep 60 2>"$R/holder.err" & HOLDER=$!
+wait_for 5 test -s "$HYPERCHAT_MAINT_RUNDIR/holder" || fail "holder never took the lock"
+systemctl reset-failed hcmaint-test-pgb.service 2>/dev/null; systemctl start --no-block hcmaint-test-pgb.service
+sleep 2; expect "backup unit is waiting behind the wrapper" start "$(substate hcmaint-test-pgb.service)"
+check "the wrapper runs inside the backup unit as hyperchat-dev-pgbackup.service" bash -c "journalctl -u hcmaint-test-pgb.service --no-pager -o cat | grep -q 'hyperchat-dev-pgbackup.service: maintenance holds the lock'"
+kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; pkill -f "^sleep 60$" 2>/dev/null
+wait_for 15 bash -c "[ \"\$(systemctl show -p SubState --value hcmaint-test-pgb.service)\" != start ]" || fail "backup unit did not proceed after the release"
+check "the backup logic ran after the wait (it refuses here: no PostgreSQL tools)" bash -c "journalctl -u hcmaint-test-pgb.service --no-pager -o cat | grep -qE 'backup (refused|FAILED)'"
+systemctl reset-failed hcmaint-test-pgb.service 2>/dev/null
+
 echo "# L3. deadlock avoidance through systemctl start from inside the holder"
 : >"$R/marks/job"
 t0=$(date +%s)
@@ -219,14 +267,34 @@ check "service user cannot use the root lock (start exited $rc)" test "$rc" -ne 
 expect "...exit status 73 (refused, retried, never silently skipped)" 73 "$(status_of hcmaint-test-userroot.service)"
 check "...and the job did not run" test ! -e "$R/marks/userroot"
 
-echo "# L6. systemd-analyze verify accepts the drop-ins over the repository's units"
-install -d /usr/local/lib/hyperchat-maint
-install -m 0755 "$MAINT/hyperchat-maint-lock" "$MAINT/hyperchat-maint-jobwrap" "$MAINT/hyperchat-maint-drain" "$MAINT/hyperchat-maint-notify" /usr/local/sbin/
-install -m 0644 "$MAINT/hyperchat-maint-common.sh" /usr/local/lib/hyperchat-maint/; INSTALLED=1
+echo "# L7. pause-and-drain worker step under a real systemd: SIGTERM only, no stop job, Restart=always handled"
+export HYPERCHAT_MAINT_STATEDIR="$R/state"
+systemctl start hyperchat-hcmaint-test-worker-stubborn.service hyperchat-hcmaint-test-worker-nice.service
+spid=$(systemctl show -p MainPID --value hyperchat-hcmaint-test-worker-stubborn.service)
+bash "$MB/hyperchat-maint-drain" pause --name live --timers hcmaint-test-none --timeout 2 --stop-worker hyperchat-hcmaint-test-worker-stubborn --accept-shutdown-grace-cancel --db-idle-cmd "echo 0" --worker-timeout 3 2>"$R/drain.err"; rc=$?
+expect "a worker that ignores SIGTERM: pause refused" 70 "$rc"
+expect "...its main process is still alive (no SIGKILL, no stop job)" "$spid" "$(systemctl show -p MainPID --value hyperchat-hcmaint-test-worker-stubborn.service)"
+expect "...unit still active" active "$(systemctl is-active hyperchat-hcmaint-test-worker-stubborn.service)"
+check "...record kept (worker-stopping) and alert sent" bash -c "grep -q '^phase=worker-stopping' '$R/state/drain-live.state' && grep -q '^kind=paused' '$R/run/alert/drain-live'"
+bash "$MB/hyperchat-maint-drain" resume --name live 2>/dev/null; expect "resume clears the record, worker untouched" 0 $?
+npid=$(systemctl show -p MainPID --value hyperchat-hcmaint-test-worker-nice.service)
+bash "$MB/hyperchat-maint-drain" pause --name live --timers hcmaint-test-none --timeout 2 --stop-worker hyperchat-hcmaint-test-worker-nice --accept-shutdown-grace-cancel --db-idle-cmd "echo 0" --worker-timeout 10 2>"$R/drain.err"; rc=$?
+expect "a worker that honours SIGTERM: paused" 0 "$rc"
+expect "...unit inactive, not restarted (Restart=always cancelled by the stop)" inactive "$(systemctl is-active hyperchat-hcmaint-test-worker-nice.service)"
+check "...it was recorded active" grep -q '^worker hyperchat-hcmaint-test-worker-nice.service [a-z-]* active$' "$R/state/drain-live.state"
+bash "$MB/hyperchat-maint-drain" resume --name live 2>/dev/null; expect "resume starts it again" 0 $?
+expect "...unit active again" active "$(systemctl is-active hyperchat-hcmaint-test-worker-nice.service)"
+check "...with a new main pid (pid $npid is gone)" test "$(systemctl show -p MainPID --value hyperchat-hcmaint-test-worker-nice.service)" != "$npid"
+systemctl stop hyperchat-hcmaint-test-worker-stubborn.service hyperchat-hcmaint-test-worker-nice.service 2>/dev/null
+
+echo "# L6. systemd-analyze verify accepts the drop-ins over the repository's units and the shipped units"
 V="$R/verify"; mkdir -p "$V"
 for f in "$REPO"/deploy/backup/*.service "$REPO"/deploy/backup/*.timer "$REPO"/deploy/systemd/*.service "$REPO"/deploy/systemd/*.timer \
          "$REPO"/deploy/systemd/*.socket "$REPO"/deploy/systemd/*.slice "$REPO"/deploy/pgpolicy/*.service "$REPO"/deploy/pgpolicy/*.timer \
-         "$MAINT/hyperchat-maint-alert@.service"; do [ -e "$f" ] && install -m 0644 "$f" "$V/"; done
+         "$MAINT/hyperchat-maint-alert@.service" "$MAINT/hyperchat-maint-boot-check.service"; do [ -e "$f" ] && install -m 0644 "$f" "$V/"; done
+for u in hyperchat-maint-alert@.service hyperchat-maint-boot-check.service; do
+  if SYSTEMD_UNIT_PATH="$V:" systemd-analyze verify --recursive-errors=no "$V/$u" >"$R/verify.err" 2>&1; then ok "verify $u"; else fail "verify $u: $(head -2 "$R/verify.err" | tr '\n' ' ')"; fi
+done
 mkdir -p "$V/hyperchat-dev-pgbackup.service.d"; install -m 0644 "$REPO"/deploy/backup/hyperchat-dev-pgbackup.service.d/*.conf "$V/hyperchat-dev-pgbackup.service.d/"
 for d in "$MAINT"/dropins/*.service.d; do
   u=$(basename "$d" .d)

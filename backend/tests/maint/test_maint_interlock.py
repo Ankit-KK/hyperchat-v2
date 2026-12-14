@@ -25,18 +25,19 @@ SCRIPTS = ["hyperchat-maint-lock", "hyperchat-maint-jobwrap", "hyperchat-maint-d
 BASE_UNIT_DIRS = [REPO / "deploy/backup", REPO / "deploy/systemd", REPO / "deploy/pgpolicy"]
 LINUX = sys.platform.startswith("linux")
 
-# wait, alert interval, class, alerts-at-exhaustion: the per-job decisions of the analysis (§4 A) as implemented. No drop-in
-# uses a systemd restart: systemd 255 (Ubuntu 24.04, DEV) refuses RestartForceExitStatus= on Type=oneshot units
-# (measured on the CI runner), so the wrapper's bounded wait is the retry and the next scheduled run covers the rest.
+# wait, alert interval, class, must-not-skip: the per-job decisions of the analysis (§4 A) as implemented. The jobs that
+# must never be skipped (backups, off-site, security updates) wait "forever" (until the lock is free, alerting every 30 min):
+# that is the retry. No drop-in uses a systemd restart: systemd 255 (Ubuntu 24.04, DEV) refused RestartForceExitStatus= on
+# the Type=oneshot units (CI run 49206425932).
 EXPECTED = {
-    "hyperchat-dev-offsite.service": ("3h", "30m", "root", True),
-    "hyperchat-offsite.service": ("3h", "30m", "root", True),
-    "hyperchat-cleanup.service": ("1h", None, "user", True),
-    "hyperchat-prod-cleanup.service": ("1h", None, "user", True),
+    "hyperchat-dev-offsite.service": ("forever", "30m", "root", True),
+    "hyperchat-offsite.service": ("forever", "30m", "root", True),
+    "hyperchat-cleanup.service": ("1h", None, "user", False),
+    "hyperchat-prod-cleanup.service": ("1h", None, "user", False),
     "hyperchat-rates.service": ("30m", None, "user", False),
     "hyperchat-prod-rates.service": ("30m", None, "user", False),
-    "hyperchat-dev-pgcheck.service": ("1h", None, "root", True),
-    "apt-daily-upgrade.service": ("1h", "30m", "root", True),
+    "hyperchat-dev-pgcheck.service": ("1h", None, "root", False),
+    "apt-daily-upgrade.service": ("forever", "30m", "root", True),
     "apt-daily.service": ("2h", None, "root", False),
     "certbot.service": ("1h", None, "root", False),
 }
@@ -87,7 +88,7 @@ def test_pgbackup_takes_the_shared_lock_inside_its_script_because_the_monitor_pi
     assert 'HYPERCHAT_BACKUP_ENV:-prod}" != test' in block and 'HYPERCHAT_MAINT_WRAPPED' in block
     assert '-x "$_wrap"' in block and '/usr/local/sbin/hyperchat-maint-jobwrap' in block
     assert 'dev) _unit=hyperchat-dev-pgbackup.service ;; *) _unit=hyperchat-pgbackup.service' in block
-    assert 'exec "$_wrap" --unit "$_unit" --wait 3h --alert-every 30m -- "$0" "$@"' in block
+    assert 'exec "$_wrap" --unit "$_unit" --wait forever --alert-every 30m -- "$0" "$@"' in block
     assert text.index(block) < text.index('flock -n 9'), "the interlock wait comes before the script's own backup-vs-backup lock"
     assert "exit 75" in text  # the script's own overlap refusal is unchanged
 
@@ -103,6 +104,7 @@ def test_dropin_wraps_the_units_own_execstart_with_the_decided_wait(name):
                      r"(?: --class (root|user))?(?: --job-timeout (\d+))? -- (.+)", exec_starts[1])
     assert m, exec_starts[1]
     assert m.group(1) == wait and m.group(2) == alert, name
+    assert (wait == "forever") == retry, f"{name}: must-not-skip jobs wait forever"
     wrapped = m.group(5)
     base = base_unit(name)
     if base is not None:
@@ -135,6 +137,8 @@ def test_dropin_wraps_the_units_own_execstart_with_the_decided_wait(name):
 
 
 def seconds(v: str) -> int:
+    if v == "forever":
+        return 0
     m = re.fullmatch(r"(\d+)(s|m|h|min)?", v)
     assert m, v
     return int(m.group(1)) * {None: 1, "s": 1, "m": 60, "min": 60, "h": 3600}[m.group(2)]
@@ -190,7 +194,8 @@ def test_scripts_are_bash_lf_and_self_describing():
     readme = (MAINT / "README.md").read_text()
     for word in ("Install", "Verification", "Rollback", "daemon-reload", "hyperchat-maint-lock", "hyperchat-maint-jobwrap",
                  "hyperchat-maint-drain", "hyperchat-maint-lock allow", "RestartForceExitStatus", "guard windows", "boot-check",
-                 "SupplementaryGroups", "stdin", "SCRIPT_SHA", "--accept-shutdown-grace-cancel", "pg_stat_activity"):
+                 "SupplementaryGroups", "stdin", "SCRIPT_SHA", "--accept-shutdown-grace-cancel", "pg_stat_activity",
+                 "--wait forever", "systemctl kill", "PENDING"):
         assert word in readme, word
     assert "deploy/maint/README.md" in (REPO / "deploy/README.md").read_text()
 
@@ -199,11 +204,13 @@ def test_drain_never_stops_or_signals_a_financial_service():
     drain = (MAINT / "hyperchat-maint-drain").read_text()
     boot = directives(MAINT / "hyperchat-maint-boot-check.service")
     assert boot["[Service]ExecStart"] == ["/usr/local/sbin/hyperchat-maint-drain boot-check"] and boot["[Install]WantedBy"] == ["multi-user.target"]
-    stops = re.findall(r'sc stop (--no-block )?"([^"]+)"', drain)
-    assert stops == [("", '$t.timer'), ("--no-block ", '$WORKER.service')], stops  # timers; the worker only as the gated step, SIGTERM only
+    stops = re.findall(r'sc stop "([^"]+)"', drain)
+    assert stops == ['$t.timer', '$WORKER.service'], stops  # timers; the worker only after its main pid exited (cancels the auto-restart)
+    assert re.search(r'sc kill --kill-whom=main --signal=SIGTERM "\$WORKER\.service"', drain)  # the one signal the tool sends
     assert "runner.py:172-174" in drain and "pg_stat_activity" in drain and "--accept-shutdown-grace-cancel" in drain
     code = "\n".join(l for l in drain.splitlines() if not l.lstrip().startswith("#"))
-    assert not re.search(r"\b(kill|pkill|killall)\b", code) and "systemctl kill" not in code  # SIGTERM only through the worker's own stop
+    assert not re.search(r"\b(pkill|killall)\b", code) and "SIGKILL" not in code.replace("no SIGKILL", "") and "--no-block" not in code
+    assert code.count("sc kill") == 1
 
 
 CI = bool(os.environ.get("CI"))

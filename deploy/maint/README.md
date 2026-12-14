@@ -9,8 +9,8 @@ The problem it solves: the guard windows block about 6 h a day to protect about 
 cannot stop a job from *starting* mid-operation (apt's random delay, the hourly rates run). The interlock turns the
 question around: a maintenance operation takes one host lock exclusively; every scheduled job takes it shared and
 therefore **waits** for a running maintenance instead of starting under it, and a maintenance **waits** for running
-jobs instead of interrupting them. Jobs never block each other. Nothing is skipped: a job that waited too long alerts
-and is retried by systemd until it has run.
+jobs instead of interrupting them. Jobs never block each other. Nothing is skipped: backups, off-site copies and security
+updates wait until the lock is free, alerting every 30 minutes; the other jobs wait a bounded time and then fail loudly.
 
 ## Files
 
@@ -51,7 +51,7 @@ systemd suite under `sudo -n`, i.e. on the CI runners; shellcheck when installed
   wrapper ever creates the file: `systemd-tmpfiles` does at boot, and `hyperchat-maint-lock run` does (root, mode first).
   A wrapper that finds no lock file at all runs its job and sends a `missing-lock` alert (no maintenance can hold a
   lock that does not exist; the backup matters more than the interlock); a wrapper that finds an **unsafe** file does
-  not run the job, alerts, and exits 73 so systemd retries it.
+  not run the job, alerts, and exits 73 (start it by hand once the file is fixed).
 - `/run/hyperchat-maint/holder` (who holds the exclusive lock: pid, start time, reason, since, command) and
   `/run/hyperchat-maint/allow/<unit>` are written by the root helper into a root-only directory; they are advisory and
   for deadlock avoidance. `/proc/locks` is deliberately **not** used: it hides a lock whose acquiring process has
@@ -100,30 +100,29 @@ ExecStart=/usr/local/sbin/hyperchat-maint-jobwrap --unit %n --wait 3h --alert-ev
 ```
 
 The wrapper takes the shared lock in slices of `--alert-every`; on every slice that passes without the lock it sends
-an alert (`job DELAYED by maintenance`, with the holder's reason) and keeps waiting; when `--wait` is exhausted it
-sends `job NOT RUN, lock held for the whole wait` and exits **73** without having run anything, so the unit fails
-**loudly**: the wrapper's own alert, plus the unit's `OnFailure=` where it has one (off-site: `hyperchat-offsite-alert@`
-says `FAILED status=73`; pgcheck: `check FAILED ... status=73`), and the next scheduled run (`Persistent=` timers)
-covers the job. **The wait is the retry.** No drop-in asks systemd to restart the unit: systemd 255 (Ubuntu 24.04,
-DEV's version) refuses `RestartForceExitStatus=` on `Type=oneshot` units ("isn't allowed for Type=oneshot services.
-Refusing.", measured on the CI runner by `live_systemd.sh`; systemd 259 accepts it), and `Restart=on-failure` would
-retry real failures too. The waits (3 h for backups and off-site) are therefore longer than any maintenance the
-`run --wait 600` refusal rule admits; a maintenance that outlasts them has already been noticed. A job is delayed and
-loud, never silently skipped (requirement 3). Exit 73 is distinct from `hyperchat-pgbackup`'s own 75 (an overlapping
-backup), whose `flock -n` stays exactly as it was: it guards backup against backup, the interlock guards jobs against
-maintenance.
+an alert (`job DELAYED by maintenance`, with the holder's reason; `job OVERDUE` once 3 h have passed) and keeps
+waiting. Jobs that must never be skipped (backups, off-site, `apt-daily-upgrade`) use `--wait forever`: they wait
+**until the lock is free**, which is the moment the maintenance ends or its last process dies; that is the "retry until
+done" of requirement 3, with an alert every 30 minutes meanwhile. The other jobs use a finite `--wait`; when it is
+exhausted the wrapper sends `job NOT RUN, lock held for the whole wait` and exits **73** without having run anything,
+the unit fails **loudly** (the wrapper's alert, plus the unit's `OnFailure=` where it has one: pgcheck says
+`check FAILED ... status=73`) and the next scheduled run (`Persistent=` timers) covers it. No drop-in asks systemd to
+restart a unit: systemd 255 (Ubuntu 24.04, DEV's version) refused `RestartForceExitStatus=` on the `Type=oneshot`
+units ("isn't allowed for Type=oneshot services. Refusing.", CI run 49206425932), and `Restart=on-failure` would retry
+real failures too. Exit 73 is distinct from `hyperchat-pgbackup`'s own 75 (an overlapping backup), whose `flock -n`
+stays exactly as it was: it guards backup against backup, the interlock guards jobs against maintenance.
 
 Once the lock is granted the wrapper `exec`s the job with the lock fd inherited: the shared lock is held for exactly as
 long as any process of the job runs (for `apt-daily-upgrade`, `KillMode=process`, a dpkg child that outlives the main
 process keeps maintenance out until it ends). `--job-timeout` re-applies a unit's own `TimeoutStartSec` to the job
 itself, because the drop-in raises the unit's `TimeoutStartSec` by the wait; without that, a 30-minute wait would be
-killed as "the job took too long".
+killed as "the job took too long". Units without a `TimeoutStartSec` of their own (the oneshot default) can wait until the lock is free.
 
-| Unit | Lock | Wait | Alert | After the wait (73) | Why |
+| Unit | Lock | Wait | Alert | When the wait ends | Why |
 |---|---|---|---|---|---|
-| `hyperchat-dev-pgbackup`, `hyperchat-pgbackup` (inside the script, no drop-in) | root | 3 h | every 30 min (journal + alert unit without details: the sandbox cannot write the detail file) | unit fails; S0-6 monitor freshness alert; next nightly run | a backup is delayed, never skipped; a PostgreSQL restart mid-dump is the real conflict |
-| `hyperchat-dev-offsite`, `hyperchat-offsite` | root | 3 h | every 30 min | unit fails, its `OnFailure=` alert fires; next nightly run | the pre-deploy set must be off-site before migrating; never copy a half-written set |
-| `apt-daily-upgrade` (unattended-upgrades + needrestart's hook) | root | 1 h | every 30 min | unit fails (wrapper alert); next daily run | may upgrade libraries and restart daemons mid-operation; a security update is delayed, never silently skipped |
+| `hyperchat-dev-pgbackup`, `hyperchat-pgbackup` (inside the script, no drop-in) | root | until free | every 30 min (journal + alert unit without details: the sandbox cannot write the detail file) | runs | a backup is delayed, never skipped; a PostgreSQL restart mid-dump is the real conflict; while it waits the S0-6 monitor sees `hyperchat-pgbackup` in a process list and reports PENDING (then PENDING_PROLONGED), as for a running dump |
+| `hyperchat-dev-offsite`, `hyperchat-offsite` | root | until free | every 30 min | runs | the pre-deploy set must be off-site before migrating; never copy a half-written set |
+| `apt-daily-upgrade` (unattended-upgrades + needrestart's hook) | root | until free | every 30 min | runs | may upgrade libraries and restart daemons mid-operation; a security update is delayed, never silently skipped |
 | `apt-daily` (download only) | root | 2 h | no | no (next run ≤ 12 h) | holds the apt list locks the restart kit checks |
 | `hyperchat-dev-pgcheck` | root | 1 h (job 5 min) | at exhaustion | unit fails, its `OnFailure=` alert fires; next daily run | read-only, but reads needrestart/apt state a maintenance restart changes under it |
 | `certbot` | root | 1 h | no | no (twice daily, 30-day margin) | its deploy hook reloads nginx: conflicts only with nginx changes |
@@ -187,14 +186,19 @@ hyperchat-maint-drain status --name deploy-0097
   the worker's role (`--pg-port`/`--pg-db`, query run as `postgres` through `runuser`; `--worker-role`, default
   `hyperchat_app`, which the API shares, so API transactions count too; `--db-idle-cmd` replaces the query), and
   refuses (70) with the worker untouched on timeout; (2) **SIGTERM only**, as the worker's own graceful stop
-  (`systemctl stop --no-block`): `app/worker.py:150-152` sets the stop event, `app/jobs/runner.py:166-178` stops
-  claiming and lets running jobs finish for `shutdown_grace` = 50 s, **then cancels what is still running
-  (`runner.py:172-174`)**. Because of that cancel the stop is not offered by default: `--stop-worker` is refused
-  with that citation unless `--accept-shutdown-grace-cancel` is given (the gate makes a job in flight at the signal
-  unlikely, not impossible: the worker claims every second); (3) **no SIGKILL by this tool**: it waits
-  `--worker-timeout` for `inactive`; a worker still stopping at the bound is left to its own stop, the timers are
-  restored, the record is kept (`phase=worker-stopping`) and an alert goes out; the unit's `TimeoutStopSec=60` SIGKILL
-  is systemd's host-shutdown backstop (PostgreSQL rolls the transaction back), never this tool's path; (4) `resume`
+  (`systemctl kill --kill-whom=main --signal=SIGTERM`): `app/worker.py:150-152` sets the stop event,
+  `app/jobs/runner.py:166-178` stops claiming and lets running jobs finish for `shutdown_grace` = 50 s, **then cancels
+  what is still running (`runner.py:172-174`)**. Because of that cancel the stop is not offered by default:
+  `--stop-worker` is refused with that citation unless `--accept-shutdown-grace-cancel` is given (the gate makes a job
+  in flight at the signal unlikely, not impossible: the worker claims every second); (3) **no SIGKILL by this tool and
+  no stop job**: a `systemctl stop` would let systemd send SIGKILL at `TimeoutStopSec=60`, so the tool only signals, then
+  waits `--worker-timeout` (default 55 s, polling every 0.5 s, faster than `RestartSec=3`) for the main process to exit,
+  and only then runs `systemctl stop`, which cancels the pending `Restart=always` and signals nothing alive. A main
+  process still alive at the bound is left exactly as it is: the timers are restored, the record is kept
+  (`phase=worker-stopping`), an alert goes out. The unit's own `TimeoutStopSec` SIGKILL remains systemd's host-shutdown
+  backstop (PostgreSQL rolls the transaction back), never this tool's path; proven in `live_systemd.sh` L7 with a
+  worker that ignores SIGTERM (still alive after the tool gave up) and one that honours it (stopped, not restarted,
+  started again by `resume`); (4) `resume`
   starts the worker again only if it was active before, and only when the operator runs it after the post-checks.
 - The state file (`/var/lib/hyperchat-maint/drain-<name>.state`, 0600, atomic) is written **first** (`phase=pausing`,
   with the boot id) and completed last (`phase=paused`). An interrupted pause (SIGTERM, SIGINT, a dropped SSH session)
@@ -225,7 +229,7 @@ monitor as before, in addition to the interlock's own alert.
 |---|---|---|
 | 70 | `hyperchat-maint-lock run`, `hyperchat-maint-drain pause` | busy: the lock was not free, or a financial pass did not finish, within the wait; **nothing changed** |
 | 71 | lock, drain | refused: unsafe lock file, not root, already paused, nothing paused |
-| 73 | `hyperchat-maint-jobwrap` | lock wait exhausted (or an unsafe lock file): the job did not run; the drop-in retries it |
+| 73 | `hyperchat-maint-jobwrap` | a finite lock wait exhausted (or an unsafe lock file): the job did not run; the unit fails loudly, the next scheduled run covers it |
 | 64 | all | usage |
 | other | lock | the maintenance command's own exit status |
 
@@ -276,7 +280,8 @@ Run on the host as root, from a checkout at the merged commit. The windows stay;
 
 - `hyperchat-maint-install-check` → `RESULT PASS`.
 - `hyperchat-maint-lock status` → both locks free (or who holds them), no stale holder record.
-- `systemctl cat hyperchat-dev-pgbackup.service` → the drop-in's wrapped command equals the unit's own `ExecStart`.
+- `systemctl cat hyperchat-dev-offsite.service` → the drop-in's wrapped command equals the unit's own `ExecStart`;
+  `systemctl cat hyperchat-dev-pgbackup.service` → exactly the two pinned drop-ins, no interlock drop-in.
 - `stat -c '%U:%G %a' /run/lock/hyperchat-maint.lock /run/lock/hyperchat-maint-jobs.lock` → `root:root 600`,
   `root:hyperchat-maint 640`; `stat -f -c %T /run/lock` → `tmpfs`.
 - `journalctl -u <job>` after a run → `hyperchat-maint-jobwrap: <unit>: starting job` with no wait, or the wait line.
@@ -305,8 +310,10 @@ inert without them.
   `hyperchat-maint-lock status` names the process.
 - A maintenance script that starts a wrapped unit outside `hyperchat-maint-lock allow` blocks for that unit's wait and
   the unit then fails without running (see Nested jobs).
-- There is no systemd-level retry: systemd 255 refuses `RestartForceExitStatus=` on `Type=oneshot` units (measured), so a
-  maintenance longer than a job's wait costs that run; the failure is loud and the next scheduled run covers it.
+- There is no systemd-level retry (systemd 255 refused `RestartForceExitStatus=` on the oneshot units): the must-not-skip
+  jobs wait until the lock is free instead; a finite-wait job that outlasts its wait costs that run, loudly.
+- A backup waiting for the lock shows up as PENDING to the S0-6 monitor (its `pgrep -f hyperchat-pgbackup` matches the
+  waiting wrapper's command line), exactly as a running dump does; PENDING_PROLONGED follows at the next check.
 - The three system-unit drop-ins (`apt-daily`, `apt-daily-upgrade`, `certbot`) wrap the `ExecStart` lines read from the
   DEV host on 2026-12-14 (DEV-SYSTEMD-FACTS-20261214; certbot's carries `--no-random-sleep-on-renew`); the install
   pre-check compares them again before anything is installed. Production's units may differ.

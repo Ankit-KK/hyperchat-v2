@@ -50,6 +50,14 @@ check "refused maintenance did not replace the holder record" grep -q 'reason=lo
 check "refusal names the existing holder" grep -q 'exclusive holder record' "$T/lock.err"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; pkill -x sleep -P 1 2>/dev/null; sleep 0.3
 
+echo "# 5b. --wait forever: retry until done, alerting every interval, running the moment the lock is free"
+"$LOCK" run --reason "short maintenance" -- sleep 3 2>/dev/null & h2=$!
+wait_for 3 bash -c 'test -s "$HYPERCHAT_MAINT_RUNDIR/holder"' || true
+"$WRAP" --unit forever.service --wait forever --alert-every 1 -- touch "$T/forever-ran" 2>"$T/wrap.err"; expect_rc "forever job completed after the holder released" 0 $?
+check "...it ran" test -e "$T/forever-ran"
+check "...after at least one 'waiting' alert" grep -q 'ALERT (waiting)' "$T/wrap.err"
+check "...and logged the unbounded wait" grep -q 'until the lock is free' "$T/wrap.err"
+wait "$h2" 2>/dev/null
 echo "# 6. a crashed holder releases the lock; a child that outlives it keeps it until the child ends"
 "$LOCK" run --reason crash -- sleep 30 2>/dev/null & holder=$!
 wait_for 3 exclusive_held "$HYPERCHAT_MAINT_LOCK" || fail "holder never took the lock"
@@ -125,7 +133,7 @@ echo "# 12. --job-timeout bounds the job, not the wait"
 "$WRAP" --unit "$U" --wait 1 --job-timeout 1 -- sleep 5 2>/dev/null; expect_rc "job killed by timeout" 124 $?
 
 echo "# 13. the notifier renders every kind without sending"
-n=$("$NOTIFY" --dry-run-all | grep -c '\[maintenance interlock\]'); check "dry-run-all prints 9 messages (got $n)" test "$n" = 9
+n=$("$NOTIFY" --dry-run-all | grep -c '\[maintenance interlock\]'); check "dry-run-all prints 10 messages (got $n)" test "$n" = 10
 "$NOTIFY" --dry-run "$HYPERCHAT_MAINT_RUNDIR/alert/$U" | grep -q 'job NOT run, lock file unsafe'; expect_rc "dry-run renders a real detail file" 0 $?
 "$NOTIFY" --dry-run | grep -q '^\[DEV\] \[maintenance interlock\] job DELAYED by maintenance: hyperchat-dev-pgbackup.service'; expect_rc "sample message is labelled DEV" 0 $?
 

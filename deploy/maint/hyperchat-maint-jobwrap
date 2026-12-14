@@ -2,7 +2,7 @@
 # hyperchat-maint-jobwrap: the SHARED side of the host maintenance interlock, put in front of a scheduled job's ExecStart
 # by a systemd drop-in (deploy/maint/dropins, deploy/maint/README.md).
 #
-#   hyperchat-maint-jobwrap --unit %n --wait 3h [--alert-every 30m] [--class root|user] [--job-timeout 300] -- COMMAND...
+#   hyperchat-maint-jobwrap --unit %n --wait 1h|forever [--alert-every 30m] [--class root|user] [--job-timeout 300] -- COMMAND...
 #
 # Takes the shared lock (root jobs: /run/lock/hyperchat-maint.lock; service-user jobs: /run/lock/hyperchat-maint-jobs.lock,
 # --class, default by uid), waiting up to --wait for a maintenance operation that holds it exclusively to finish, then
@@ -10,10 +10,12 @@
 # runs, and maintenance cannot start meanwhile. Jobs never block each other (shared with shared).
 #
 # A job is delayed, never skipped: every --alert-every (root jobs) an alert goes out through
-# hyperchat-maint-alert@<unit>.service and the wait goes on; when --wait is exhausted the wrapper exits 73 (nothing of
-# the job has run), the unit fails loudly (the wrapper's own alert, plus the unit's OnFailure= where it has one) and the
-# next scheduled run (Persistent= timers) covers the job. The wait IS the retry: systemd 255 refuses
-# RestartForceExitStatus= on Type=oneshot units (measured on the CI runner), so no systemd restart is used.
+# hyperchat-maint-alert@<unit>.service and the wait goes on. --wait forever (backups, off-site, security updates) keeps
+# waiting until the lock is granted: retry until done, with an alert every interval (worded OVERDUE after 3 h); the lock is
+# released the moment the maintenance ends or dies. A finite --wait (jobs whose next run covers them) exits 73 when
+# exhausted, nothing of the job having run: the unit fails loudly (the wrapper's alert, plus its own OnFailure= where it
+# has one) and the next scheduled run covers it. No systemd restart is involved: systemd 255 refuses
+# RestartForceExitStatus= on Type=oneshot units (measured on the CI runner).
 #
 # Deadlock avoidance: a maintenance operation that holds the exclusive lock may run this very unit (a deploy's own
 # pre-deploy backup). hyperchat-maint-lock --allow UNIT writes /run/hyperchat-maint/allow/UNIT (root-only directory)
@@ -45,9 +47,13 @@ while [ $# -gt 0 ]; do
 done
 [ $# -gt 0 ] || hcm_die "$EX_USAGE" "no command given"
 [[ $UNIT =~ ^[A-Za-z0-9:_.@\\-]+$ ]] || hcm_die "$EX_USAGE" "--unit is required (use %n in the drop-in)"
-[ -n "$WAIT" ] && [ "$WAIT" -ge 1 ] || hcm_die "$EX_USAGE" "--wait is required (seconds, Nm or Nh)"
-[ -n "$ALERT_EVERY" ] && [ "$ALERT_EVERY" -ge 1 ] || ALERT_EVERY=$WAIT
-[ "$ALERT_EVERY" -le "$WAIT" ] || ALERT_EVERY=$WAIT
+[ -n "$WAIT" ] || hcm_die "$EX_USAGE" "--wait is required (seconds, Nm, Nh or forever)"
+if [ "$WAIT" = 0 ]; then [ -n "$ALERT_EVERY" ] && [ "$ALERT_EVERY" -ge 1 ] || ALERT_EVERY=1800
+else
+  [ -n "$ALERT_EVERY" ] && [ "$ALERT_EVERY" -ge 1 ] || ALERT_EVERY=$WAIT
+  [ "$ALERT_EVERY" -le "$WAIT" ] || ALERT_EVERY=$WAIT
+fi
+wait_text() { if [ "$WAIT" = 0 ]; then echo "until the lock is free"; else echo "up to ${WAIT}s"; fi; }
 case $CLASS in
   root|user) ;;
   "") if [ "$(id -u)" = "$HCM_OWNER_UID" ]; then CLASS=root; else CLASS=user; fi ;;
@@ -99,11 +105,11 @@ fi
 # ── the shared lock, in slices of --alert-every, up to --wait ─────────────────────────────────────────────────────────
 t0=$(date +%s); flock_child=""
 trap '[ -n "$flock_child" ] && kill "$flock_child" 2>/dev/null; exit 143' TERM INT
-if hcm_exclusive_held "$fd"; then hcm_log "$UNIT: maintenance holds the lock ($(hcm_holder_info | tr '\n' ' ')); waiting up to ${WAIT}s"; fi
+if hcm_exclusive_held "$fd"; then hcm_log "$UNIT: maintenance holds the lock ($(hcm_holder_info | tr '\n' ' ')); waiting $(wait_text)"; fi
 while :; do
-  elapsed=$(( $(date +%s) - t0 )); left=$(( WAIT - elapsed ))
-  [ "$left" -ge 1 ] || break
-  slice=$ALERT_EVERY; [ "$slice" -le "$left" ] || slice=$left
+  elapsed=$(( $(date +%s) - t0 ))
+  if [ "$WAIT" = 0 ]; then slice=$ALERT_EVERY
+  else left=$(( WAIT - elapsed )); [ "$left" -ge 1 ] || break; slice=$ALERT_EVERY; [ "$slice" -le "$left" ] || slice=$left; fi
   flock -s -w "$slice" -E 99 "$fd" & flock_child=$!
   frc=0; wait "$flock_child" || frc=$?
   flock_child=""
@@ -111,8 +117,9 @@ while :; do
     0) [ "$elapsed" -gt 0 ] && hcm_log "$UNIT: lock granted after ${elapsed}s"
        trap - TERM INT; run_job "" "$@" ;;
     99) elapsed=$(( $(date +%s) - t0 ))
-        [ "$elapsed" -lt "$WAIT" ] || break
-        alert waiting "$UNIT has waited ${elapsed}s for the host maintenance lock ($(hcm_holder_info | tr '\n' ' ')); it keeps waiting, up to ${WAIT}s, and is not skipped" ;;
+        [ "$WAIT" = 0 ] || [ "$elapsed" -lt "$WAIT" ] || break
+        kind=waiting; [ "$elapsed" -ge 10800 ] && kind=overdue
+        alert "$kind" "$UNIT has waited ${elapsed}s for the host maintenance lock ($(hcm_holder_info | tr '\n' ' ')); it keeps waiting $(wait_text) and is not skipped" ;;
     *) hcm_die "$EX_LOCKWAIT" "$UNIT: flock failed ($frc)" ;;
   esac
 done

@@ -18,14 +18,15 @@
 #   and only with --stop-worker, the worker is stopped, under the coordinator's conditions of 2026-12-14 (reading A):
 #   (1) database-idle gate: wait, bounded by --worker-timeout, until the worker's role has no open transaction in
 #   pg_stat_activity (--pg-port/--pg-db build the query, run as postgres through runuser; --db-idle-cmd replaces it);
-#   on timeout refuse, worker untouched; (2) SIGTERM only: `systemctl stop --no-block`, which is the worker's own
-#   graceful stop (app/worker.py:150-152 sets the stop event; app/jobs/runner.py:166-178 stops claiming and lets running
-#   jobs finish for shutdown_grace=50 s, THEN CANCELS what is still running: runner.py:172-174); because of that cancel the
-#   stop is offered only with --accept-shutdown-grace-cancel, otherwise refused with that citation; (3) no SIGKILL by this
-#   tool: it waits --worker-timeout (default 55 s, under the unit's TimeoutStopSec=60) for inactive; still active ->
-#   refuse, alert, restore the timers, keep the record (phase worker-stopping) for a later resume; the unit's own
-#   TimeoutStopSec SIGKILL is systemd's shutdown backstop, never this tool's path; (4) the worker is started again by
-#   resume only if it was active before. The state file /var/lib/hyperchat-maint/drain-NAME.state
+#   on timeout refuse, worker untouched; (2) SIGTERM only: `systemctl kill --kill-whom=main --signal=SIGTERM`, the
+#   worker's own graceful stop (app/worker.py:150-152 sets the stop event; app/jobs/runner.py:166-178 stops claiming and
+#   lets running jobs finish for shutdown_grace=50 s, THEN CANCELS what is still running: runner.py:172-174); because of
+#   that cancel the stop is offered only with --accept-shutdown-grace-cancel, otherwise refused with that citation;
+#   (3) no SIGKILL by this tool, and no stop job that would let systemd send one at TimeoutStopSec: the tool waits
+#   --worker-timeout (default 55 s) for the main process to exit, polling faster than the unit's RestartSec=3, and only
+#   THEN runs `systemctl stop` (which cancels the pending auto-restart and signals nothing that is still alive); a main
+#   process still alive at the bound is left exactly as it is: refuse, alert, restore the timers, keep the record (phase
+#   worker-stopping) for a later resume; (4) the worker is started again by resume only if it was active before. The state file /var/lib/hyperchat-maint/drain-NAME.state
 #   is written FIRST (phase=pausing, with the boot id) and completed last (phase=paused): an interrupted pause (SIGTERM,
 #   SIGINT, a dropped SSH session) restores the timers and removes the file on its way out, and a killed one leaves a
 #   complete record that status shows and resume restores.
@@ -55,6 +56,7 @@ load_state() { sc show -p LoadState --value "$1" 2>/dev/null || echo not-found; 
 active_state() { sc is-active "$1" 2>/dev/null || true; }                            # active | inactive | failed | ...
 enabled_state() { sc is-enabled "$1" 2>/dev/null || true; }                          # enabled | disabled | static | ...
 is_busy() { local s; s=$(active_state "$1"); case " $BUSY_STATES " in *" $s "*) return 0 ;; *) return 1 ;; esac; }
+main_pid() { sc show -p MainPID --value "$1" 2>/dev/null || echo 0; }
 
 NAME=""; ENV=""; TIMERS=""; TIMEOUT=900; WORKER=""; KIND=""; TEXT=""; ACCEPT_CANCEL=0; PG_PORT=""; PG_DB=""; WORKER_ROLE=hyperchat_app; WORKER_TIMEOUT=55; DB_IDLE_CMD=""
 parse() {
@@ -144,8 +146,12 @@ cmd_pause() {
   abort_pause() {
     [ "$COMPLETED" = 1 ] && return 0
     hcm_log "pause interrupted: restoring the timers exactly as recorded; nothing is left paused"
-    printf '%s\n' "${lines[@]}" | restore_timers || true
-    rm -f "$STATE"
+    if printf '%s\n' "${lines[@]}" | restore_timers; then rm -f "$STATE"
+    else
+      write_state restore-failed "${lines[@]}"
+      hcm_log "some units could not be restored; the record is kept ($STATE), run resume --name $NAME"
+      hcm_alert "drain-$NAME" paused "pause $NAME was interrupted and not every unit could be restored; record kept, run hyperchat-maint-drain resume --name $NAME" || true
+    fi
   }
   trap 'abort_pause; exit 143' TERM INT HUP
   trap abort_pause EXIT
@@ -187,21 +193,24 @@ cmd_pause() {
           fi
           sleep "${HYPERCHAT_MAINT_POLL:-2}"
         done
-        hcm_log "$WORKER.service: no open transaction for role $WORKER_ROLE; sending its graceful stop (SIGTERM via systemctl stop --no-block)"
-        sc stop --no-block "$WORKER.service" >/dev/null 2>&1 || { hcm_log "could not ask $WORKER.service to stop; restoring"; exit 1; }
+        local mpid; mpid=$(main_pid "$WORKER.service")
+        hcm_log "$WORKER.service: no open transaction for role $WORKER_ROLE; sending its graceful stop (SIGTERM to main pid ${mpid:-?} via systemctl kill)"
+        sc kill --kill-whom=main --signal=SIGTERM "$WORKER.service" >/dev/null 2>&1 || { hcm_log "could not signal $WORKER.service; restoring"; exit 1; }
         wdeadline=$(( $(date +%s) + WORKER_TIMEOUT ))
-        while is_busy "$WORKER.service"; do   # (3) bounded wait, no SIGKILL by this tool
+        while [ "$(main_pid "$WORKER.service")" != 0 ] && is_busy "$WORKER.service"; do   # (3) bounded wait, no SIGKILL, no stop job yet
           if [ "$(date +%s)" -ge "$wdeadline" ]; then
-            hcm_log "refused: $WORKER.service is still stopping after ${WORKER_TIMEOUT}s (its own TimeoutStopSec applies to the stop already sent; this tool sends nothing else)"
-            hcm_log "restoring the timers; the record is kept (phase worker-stopping) so 'resume --name $NAME' starts the worker again once it has stopped"
+            hcm_log "refused: $WORKER.service main process is still alive ${WORKER_TIMEOUT}s after SIGTERM; it is left exactly as it is (no stop job, so systemd sends no SIGKILL)"
+            hcm_log "restoring the timers; the record is kept (phase worker-stopping) so 'resume --name $NAME' restores it later"
             write_state worker-stopping "${lines[@]}"; COMPLETED=1; trap - EXIT TERM INT HUP
             printf '%s\n' "${lines[@]}" | grep '^timer ' | restore_timers || true
-            hcm_alert "drain-$NAME" paused "worker stop did not finish within ${WORKER_TIMEOUT}s during pause $NAME; timers restored, worker left to its own stop; run hyperchat-maint-drain resume --name $NAME once it is inactive" || true
+            hcm_alert "drain-$NAME" paused "worker did not finish its graceful stop within ${WORKER_TIMEOUT}s during pause $NAME; it keeps running untouched, timers restored; check it, then hyperchat-maint-drain resume --name $NAME" || true
             exit "$EX_BUSY"
           fi
-          sleep "${HYPERCHAT_MAINT_POLL:-2}"
+          sleep "${HYPERCHAT_MAINT_POLL:-0.5}"
         done
-        hcm_log "stopped $WORKER.service gracefully (was active; finished its own drain)"
+        # the main process is gone: cancel the pending auto-restart (Restart=always) and mark the unit stopped; nothing is alive to signal
+        sc stop "$WORKER.service" >/dev/null 2>&1 || { hcm_log "could not stop $WORKER.service after its main process exited; restoring"; exit 1; }
+        hcm_log "stopped $WORKER.service gracefully (was active; its main process finished its own drain)"
       else hcm_log "$WORKER.service was $a; left alone"; fi
     fi
   fi

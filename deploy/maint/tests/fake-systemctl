@@ -7,7 +7,14 @@ set -u
 D=${FAKE_SYSTEMD_DIR:?}
 prop() { cat "$D/$1.$2" 2>/dev/null; }
 case ${1:-} in
-  show) u=${5:?}; if [ -e "$D/$u.active" ]; then echo loaded; else echo not-found; fi ;;  # show -p LoadState --value UNIT
+  show) u=${5:?}  # show -p PROP --value UNIT
+    case $3 in
+      LoadState) if [ -e "$D/$u.active" ]; then echo loaded; else echo not-found; fi ;;
+      MainPID) if [ "$(prop "$u" active)" = active ] && [ "${u##*.}" = service ]; then echo 4242; else echo 0; fi ;;
+      *) echo "" ;;
+    esac ;;
+  kill) shift; while [ "${1#--}" != "$1" ]; do shift; done; u=${1:?}; echo "kill $u" >>"$D/calls.log"; [ -e "$D/$u.active" ] || exit 5
+    if [ -e "$D/$u.ignoreterm" ]; then :; elif [ -e "$D/$u.slowstop" ]; then ( sleep "$(cat "$D/$u.slowstop")"; echo inactive >"$D/$u.active" ) & else echo inactive >"$D/$u.active"; fi ;;
   is-active) u=${2:?}; s=$(prop "$u" active); echo "${s:-inactive}"; [ "$s" = active ] ;;
   is-enabled) u=${2:?}; [ -e "$D/$u.active" ] || { echo "Failed to get unit file state for $u: No such file or directory" >&2; exit 1; }
     s=$(prop "$u" enabled); echo "${s:-disabled}"; [ "$s" = enabled ] ;;

@@ -36,9 +36,10 @@ EX_LOCKWAIT=73  # job wrapper: the shared lock was not granted within --wait (th
 hcm_log() { printf '%s: %s\n' "${HCM_TAG:-hyperchat-maint}" "$*" >&2; }
 hcm_die() { local rc=$1; shift; hcm_log "$*"; exit "$rc"; }
 
-# hcm_seconds "30m" | "3h" | "90s" | "600" -> seconds. Anything else fails.
+# hcm_seconds "30m" | "3h" | "90s" | "600" | "forever" -> seconds (forever -> 0, which the callers treat as unbounded).
 hcm_seconds() {
   local n unit
+  [ "$1" = forever ] && { echo 0; return 0; }
   [[ $1 =~ ^([0-9]{1,7})(s|m|h|)$ ]] || return 1
   n=${BASH_REMATCH[1]}; unit=${BASH_REMATCH[2]}
   case $unit in h) echo $((n * 3600)) ;; m) echo $((n * 60)) ;; *) echo "$n" ;; esac
