@@ -239,7 +239,9 @@ systemctl reset-failed hcmaint-test-pgb.service 2>/dev/null
 echo "# L2c. a waiting job stopped (as a reboot stops it) is reported by boot-check from the journal, and the alert unit renders it"
 bash "$MB/hyperchat-maint-lock" run --reason "hcmaint-test-holder" -- sleep 60 2>"$R/holder.err" & HOLDER=$!
 wait_for 5 test -s "$HYPERCHAT_MAINT_RUNDIR/holder" || fail "holder never took the lock"
-systemctl reset-failed hcmaint-test-tight.service 2>/dev/null; systemctl start --no-block hcmaint-test-tight.service; sleep 1.5
+systemctl reset-failed hcmaint-test-tight.service 2>/dev/null; since_ts=$(date '+%Y-%m-%d %H:%M:%S'); systemctl start --no-block hcmaint-test-tight.service
+# stop it only once its wrapper is waiting (a busy runner may take seconds to get there)
+wait_for 20 bash -c "journalctl -u hcmaint-test-tight.service --since '$since_ts' --no-pager -o cat | grep -q 'maintenance holds the lock'" || fail "the unit never reached the wait"
 systemctl stop hcmaint-test-tight.service
 expect "stopped while waiting: the wrapper's status" 143 "$(status_of hcmaint-test-tight.service)"
 kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; pkill -f "^sleep 60$" 2>/dev/null
