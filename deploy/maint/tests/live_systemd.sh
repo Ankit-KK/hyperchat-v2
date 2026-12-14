@@ -175,10 +175,13 @@ wait_for 10 bash -c "journalctl -u 'hcmaint-test-alert@hcmaint-test-job.service.
   || fail "alert unit did not render a message (journalctl -u hcmaint-test-alert@...)"
 wait_for 5 test -s "$R/marks/onfailure" && ok "MEASURED: the unit's OnFailure= fired on the exit-73 failure, loudly: $(head -1 "$R/marks/onfailure") (systemd $(systemctl --version | head -1 | cut -d' ' -f2))" \
   || fail "MEASURED: OnFailure= did not fire on the exit-73 failure (systemd $(systemctl --version | head -1 | cut -d' ' -f2))"
-V="$R/vrf"; mkdir -p "$V"; printf '[Service]\nType=oneshot\nExecStart=/bin/true\nRestartForceExitStatus=73\n' >"$V/hcmaint-vrf.service"
-if SYSTEMD_UNIT_PATH="$V:" systemd-analyze verify "$V/hcmaint-vrf.service" 2>&1 | grep -q "isn't allowed for Type=oneshot"; then
-  ok "MEASURED: this systemd refuses RestartForceExitStatus= on Type=oneshot (so the wait is the retry)"
-else echo "  MEASURED: this systemd ($(systemctl --version | head -1 | cut -d' ' -f2)) accepts RestartForceExitStatus= on Type=oneshot; Ubuntu 24.04's 255 does not"; fi
+# The first drop-in design (RestartForceExitStatus=73 + RestartSec + RestartMode=direct, no Restart=) was refused by the
+# runner's systemd 255 ("Service has RestartForceExitStatus= set, which isn't allowed for Type=oneshot services"); the
+# exact combination is re-verified here and the result printed, whatever it is: the design no longer depends on it.
+V="$R/vrf"; mkdir -p "$V"; printf '[Service]\nType=oneshot\nExecStart=/bin/true\nRestartForceExitStatus=73\nRestartSec=30min\nRestartMode=direct\n' >"$V/hcmaint-vrf.service"
+vout=$(SYSTEMD_UNIT_PATH="$V:" systemd-analyze verify "$V/hcmaint-vrf.service" 2>&1 || true)
+if grep -q "isn't allowed for Type=oneshot" <<<"$vout"; then ok "MEASURED: systemd $(systemctl --version | head -1 | cut -d' ' -f2) refuses the old restart lines on Type=oneshot: $(grep -o 'Service has [^,]*' <<<"$vout" | head -1)"
+else ok "MEASURED: systemd $(systemctl --version | head -1 | cut -d' ' -f2) accepts RestartForceExitStatus=73 + RestartMode=direct on Type=oneshot in this probe (the full drop-ins were refused on 255 in CI run 49206425932)"; fi
 kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; pkill -f "^sleep 60$" 2>/dev/null
 systemctl reset-failed hcmaint-test-job.service; systemctl start hcmaint-test-job.service; expect "started again after the release (the next timer run): success" 0 $?
 expect "...and the job ran" 1 "$(wc -l <"$R/marks/job")"
