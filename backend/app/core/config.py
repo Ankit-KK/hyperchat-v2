@@ -214,6 +214,9 @@ class Settings(BaseSettings):
     ledger_poster_enabled: bool = False
     ledger_poster_batch: int = Field(default=100, ge=1, le=1000)
     ledger_poster_max_batches: int = Field(default=10, ge=1, le=100)
+    # M-LB1 gate 2: the poster calls the gated Stripe walker only when true. Gate 1, the owner's switch in the database
+    # (ledger_stripe_posting_switch, no row = off), still decides whether anything is posted.
+    ledger_poster_stripe_enabled: bool = False
 
     email_backend: Literal["disabled", "resend"] = "disabled"
     # Used only by the opt-in delivery check (tests/e2e/smoke_integrations.py); the API sends per category (below).
