@@ -12,6 +12,7 @@
 #   /run/hyperchat-maint/allow/<unit>    the holder lets this unit run inside its lock (deadlock avoidance); root-written
 #   /run/hyperchat-maint/alert/<unit>    details for hyperchat-maint-alert@<unit>.service (a systemd credential)
 #   /var/lib/hyperchat-maint/            pause-and-drain state files (survive a reboot; carry the boot id)
+#   /var/lib/hyperchat-maint/notrun/<unit>  a job stopped while it waited for the lock (a reboot): reported at boot
 # Both lock files live on tmpfs: a reboot releases everything and leaves no stale state. The kernel releases a flock when
 # every process holding an fd to it is gone, so a crashed or killed holder never leaves the lock held.
 # The HYPERCHAT_MAINT_* variables exist for the tests (temporary paths, a fake systemctl, a non-root owner); production
@@ -32,6 +33,15 @@ EX_USAGE=64
 EX_BUSY=70      # maintenance refused: the lock was not free within the wait; nothing was changed
 EX_REFUSED=71   # maintenance refused: unsafe lock file, not root, already paused, ...
 EX_LOCKWAIT=73  # job wrapper: the shared lock was not granted within --wait (the job did not run; loud, never silent)
+
+# hcm_notrun UNIT TEXT: a persistent "this run did not happen" record for hyperchat-maint-boot-check (best effort: a
+# sandbox without /var/lib/hyperchat-maint/notrun in ReadWritePaths cannot write it; the journal line is the fallback).
+hcm_notrun() {
+  local d="$HCM_STATEDIR/notrun" tmp
+  [ -d "$d" ] && [ -w "$d" ] || return 1
+  tmp=$(mktemp "$d/.$1.XXXXXX") || return 1
+  { printf 'unit=%s\nat=%s\ntext=%s\n' "$1" "$(hcm_now)" "$(hcm_safe_text "$2")"; } >"$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$d/$1"
+}
 
 hcm_log() { printf '%s: %s\n' "${HCM_TAG:-hyperchat-maint}" "$*" >&2; }
 hcm_die() { local rc=$1; shift; hcm_log "$*"; exit "$rc"; }

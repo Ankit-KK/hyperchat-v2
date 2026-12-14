@@ -9,7 +9,10 @@
 #   hyperchat-maint-drain status --name NAME
 #   hyperchat-maint-drain alert  --name NAME --kind paused|resumed|test --text TEXT
 #   hyperchat-maint-drain boot-check      (hyperchat-maint-boot-check.service, at boot: alerts for every state file of a
-#                                          previous boot, because enabled timers came back although recorded as paused)
+#                                          previous boot, because enabled timers came back although recorded as paused,
+#                                          and for every job the previous boot stopped while it waited for the lock:
+#                                          /var/lib/hyperchat-maint/notrun/<unit> records and the previous boot's
+#                                          "ALERT (stopped)" journal lines; the records are cleared once reported)
 #
 # pause: records each timer's enabled and active state, stops the timers (so no new run starts), then waits up to
 #   --timeout seconds for every timer's service to be inactive. A service that is still running is a financial pass in
@@ -246,6 +249,23 @@ cmd_boot_check() {  # at boot: every state file of a previous boot means timers 
     hcm_alert "drain-$n" paused-lost "the host rebooted while the financial jobs were paused as $n (since $(sed -n 's/^paused_at=//p' "$f")); enabled timers are running again, the maintenance that paused them did not finish: check it, then hyperchat-maint-drain resume --name $n" || true
   done
   [ "$found" = 1 ] || hcm_log "boot check: nothing was paused across the reboot"
+  # jobs the previous boot stopped while they waited for the lock: their timers already counted the run
+  local u units="" text
+  for f in "$HCM_STATEDIR"/notrun/*; do
+    [ -f "$f" ] || continue
+    u=$(basename "$f"); text=$(sed -n 's/^text=//p' "$f" | head -1); units="$units $u"
+    install -d -m 0755 -o "$HCM_OWNER_UID" "$HCM_RUNDIR" "$HCM_RUNDIR/alert" 2>/dev/null || true
+    hcm_alert "$u" notrun "${text:-$u was stopped while waiting for the host maintenance lock before the reboot}; start it by hand: systemctl start $u" && rm -f "$f"
+  done
+  if [ "${HYPERCHAT_MAINT_NO_SYSTEMD:-0}" != 1 ] && command -v journalctl >/dev/null; then
+    while read -r u; do
+      [ -n "$u" ] || continue
+      case " $units " in *" $u "*) continue ;; esac
+      units="$units $u"
+      hcm_alert "$u" notrun "$u was stopped while waiting for the host maintenance lock in the previous boot (journal); its timer already counted the run, start it by hand: systemctl start $u" || true
+    done < <(journalctl -b "${HYPERCHAT_MAINT_BOOT:--1}" -o cat --no-pager 2>/dev/null | sed -n 's/^hyperchat-maint-jobwrap: ALERT (stopped): \([A-Za-z0-9:_.@-]*\) NOT run:.*/\1/p' | sort -u)
+  fi
+  [ -n "$units" ] && hcm_log "boot check: jobs not run before the reboot:$units"
   exit 0
 }
 

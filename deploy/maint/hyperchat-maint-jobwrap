@@ -105,9 +105,13 @@ fi
 # ── the shared lock, in slices of --alert-every, up to --wait ─────────────────────────────────────────────────────────
 t0=$(date +%s); flock_child=""
 # A stop or reboot while waiting: the Persistent= timer has already counted this run, so say loudly that it did not happen.
+# During a shutdown systemd refuses new start jobs and /run is wiped, so the alert unit may never run: the persistent
+# record (where the sandbox allows it) and this journal line are what hyperchat-maint-boot-check reports at boot.
 stopped_while_waiting() {
   [ -n "$flock_child" ] && kill "$flock_child" 2>/dev/null
-  alert stopped "$UNIT NOT run: stopped (host stop or reboot) after $(( $(date +%s) - t0 ))s waiting for the host maintenance lock; its timer has already counted this run, start the unit by hand after the maintenance"
+  local text="$UNIT NOT run: stopped (host stop or reboot) after $(( $(date +%s) - t0 ))s waiting for the host maintenance lock; its timer has already counted this run, start the unit by hand after the maintenance"
+  hcm_notrun "$UNIT" "$text" || true
+  alert stopped "$text"
   exit 143
 }
 trap stopped_while_waiting TERM INT

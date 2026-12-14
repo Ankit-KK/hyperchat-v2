@@ -23,7 +23,7 @@ updates wait until the lock is free, alerting every 30 minutes; the other jobs w
 | `hyperchat-maint-notify` | `/usr/local/sbin/hyperchat-maint-notify` (0755) | words the Discord alert from the detail file; `--dry-run`, `--dry-run-all` send nothing |
 | `hyperchat-maint-install-check` | `/usr/local/sbin/hyperchat-maint-install-check` (0755) | read-only verification, before (`--repo DIR`) and after installing |
 | `hyperchat-maint-alert@.service` | `/etc/systemd/system/` | the alert unit (DynamicUser sandbox, the same webhook credential as the off-site and pgcheck alerts) |
-| `hyperchat-maint-boot-check.service` | `/etc/systemd/system/`, enabled | once per boot: alerts (`paused-lost`) for every pause-and-drain record of a previous boot, whose timers came back at boot |
+| `hyperchat-maint-boot-check.service` | `/etc/systemd/system/`, enabled | once per boot: alerts (`paused-lost`) for every pause-and-drain record of a previous boot, whose timers came back at boot, and (`notrun`) for every job the previous boot stopped while it waited for the lock |
 | `tmpfiles.d/hyperchat-maint.conf` | `/etc/tmpfiles.d/hyperchat-maint.conf` | recreates the tmpfs files at every boot with the documented owners and modes |
 | `dropins/<unit>.service.d/50-hyperchat-maint.conf` | `/etc/systemd/system/<unit>.service.d/50-hyperchat-maint.conf` | one per job under the lock (table below), except pgbackup |
 | `../backup/hyperchat-pgbackup.sh` (changed) | `/usr/local/sbin/hyperchat-pgbackup` (0750) | re-runs itself through the wrapper (3 h, alert every 30 min): the S0-6 monitor pins the DEV unit's drop-in set, loaded ExecStart and this script's hash, so the lock is taken inside the script and `SCRIPT_SHA` is re-pinned at install |
@@ -219,7 +219,11 @@ hyperchat-maint-drain status --name deploy-0097
 (a systemd credential) with `hyperchat-maint-notify`, through the same `notify.curl` credential as the off-site and
 pgcheck alerts; the off-site and pgcheck notifiers are not touched. Kinds: `waiting` (job DELAYED by maintenance),
 `exhausted` (job NOT RUN, lock held for the whole wait), `stopped` (job NOT RUN: stopped or rebooted while it
-waited; its Persistent= timer has already counted the run, start the unit by hand), `missing-lock`, `refused` (lock file unsafe), `paused` (financial
+waited; its Persistent= timer has already counted the run, start the unit by hand), `notrun` (the same, reported by
+`hyperchat-maint-boot-check` after the reboot: during a shutdown systemd refuses new start jobs and `/run` is wiped, so
+the wrapper also leaves a record under `/var/lib/hyperchat-maint/notrun/<unit>` where its sandbox allows it, offsite and
+pgcheck through `ReadWritePaths`, and its "ALERT (stopped)" journal line is the fallback for pgbackup; the boot check
+reads both for the previous boot, alerts per unit and clears the records), `missing-lock`, `refused` (lock file unsafe), `paused` (financial
 jobs LEFT PAUSED), `paused-lost` (paused financial jobs came BACK AT BOOT), `resumed`, `test`. `hyperchat-maint-notify --dry-run-all` prints every text without sending.
 The S0-6 backup monitor's freshness rules are unchanged: a backup delayed past its freshness limit is reported by the
 monitor as before, in addition to the interlock's own alert.

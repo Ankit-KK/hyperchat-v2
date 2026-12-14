@@ -167,6 +167,12 @@ sed -i 's/^boot_id=.*/boot_id=00000000-0000-0000-0000-000000000000/' "$STATE"
 check "alert kind paused-lost written" grep -q '^kind=paused-lost' "$HYPERCHAT_MAINT_RUNDIR/alert/drain-t"
 check "state file kept for resume" test -e "$STATE"
 "$DRAIN" resume --name t 2>/dev/null
+echo "# 12. boot-check: a job stopped while waiting (not-run record) is reported at boot and the record cleared"
+mkdir -p "$HYPERCHAT_MAINT_STATEDIR/notrun"; printf 'unit=hyperchat-dev-offsite.service\nat=x\ntext=stopped while waiting\n' >"$HYPERCHAT_MAINT_STATEDIR/notrun/hyperchat-dev-offsite.service"
+"$DRAIN" boot-check 2>"$T/err"; expect_rc "boot-check with a not-run record" 0 $?
+check "alert kind notrun for the unit" grep -q '^kind=notrun' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
+check "...naming how to recover" grep -q 'systemctl start hyperchat-dev-offsite.service' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
+check "record cleared once reported" test ! -e "$HYPERCHAT_MAINT_STATEDIR/notrun/hyperchat-dev-offsite.service"
 
 echo "# 8. the production unit set and the custom list"
 reset_units; unit hyperchat-prod-paymonitor.timer active enabled; unit hyperchat-prod-paymonitor.service inactive static

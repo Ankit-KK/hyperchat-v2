@@ -123,7 +123,7 @@ def test_dropin_wraps_the_units_own_execstart_with_the_decided_wait(name):
         else:
             assert m.group(4) is None and "[Service]TimeoutStartSec" not in d, f"{name}: oneshot without a bound stays unbounded"
         if bd.get("[Service]ProtectSystem") == ["strict"] and cls == "root" and (alert or retry):
-            assert d["[Service]ReadWritePaths"] == ["-/run/hyperchat-maint/alert"], f"{name}: the wrapper must be able to write alert details; '-' so a missing directory never fails the unit before the wrapper runs"
+            assert d["[Service]ReadWritePaths"] == ["-/run/hyperchat-maint/alert -/var/lib/hyperchat-maint/notrun"], f"{name}: the wrapper must be able to write alert details and the not-run record; '-' so a missing directory never fails the unit before the wrapper runs"
     else:
         assert name in ("apt-daily-upgrade.service", "apt-daily.service", "certbot.service")
         # as read from the DEV host (DEV-SYSTEMD-FACTS-20261214)
@@ -177,6 +177,7 @@ def test_tmpfiles_creates_root_owned_tmpfs_files_with_the_documented_modes():
         ["f", "/run/lock/hyperchat-maint.lock", "0600", "root", "root", "-"],
         ["f", "/run/lock/hyperchat-maint-jobs.lock", "0640", "root", "hyperchat-maint", "-"],
         ["d", "/var/lib/hyperchat-maint", "0700", "root", "root", "-"],
+        ["d", "/var/lib/hyperchat-maint/notrun", "0755", "root", "root", "-"],
     ]
 
 
@@ -195,7 +196,7 @@ def test_scripts_are_bash_lf_and_self_describing():
     for word in ("Install", "Verification", "Rollback", "daemon-reload", "hyperchat-maint-lock", "hyperchat-maint-jobwrap",
                  "hyperchat-maint-drain", "hyperchat-maint-lock allow", "RestartForceExitStatus", "guard windows", "boot-check",
                  "SupplementaryGroups", "stdin", "SCRIPT_SHA", "--accept-shutdown-grace-cancel", "pg_stat_activity",
-                 "--wait forever", "systemctl kill", "PENDING"):
+                 "--wait forever", "systemctl kill", "PENDING", "notrun"):
         assert word in readme, word
     assert "deploy/maint/README.md" in (REPO / "deploy/README.md").read_text()
 

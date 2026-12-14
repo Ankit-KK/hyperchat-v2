@@ -23,7 +23,7 @@ if [ -e /usr/local/sbin/hyperchat-pgbackup ] || [ -e /etc/hyperchat ] || [ -e /u
   echo "live_systemd.sh: REFUSING: this looks like a HyperChat host or one with the interlock installed"; exit 2
 fi
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); MAINT=$(cd "$HERE/.." && pwd); REPO=$(cd "$MAINT/../.." && pwd)
-R=/run/hcmaint-test.$$; mkdir -p "$R/lock" "$R/run/allow" "$R/run/alert" "$R/state"; install -d -m 1777 "$R/marks"
+R=/run/hcmaint-test.$$; mkdir -p "$R/lock" "$R/run/allow" "$R/run/alert" "$R/state/notrun"; install -d -m 1777 "$R/marks"
 # The scripts are copied onto tmpfs (a checkout under /home is unreadable to a unit with ProtectHome=yes, as on the CI
 # runner) and always run through bash: /run is mounted noexec on Ubuntu hosts and runners.
 MB="$R/bin"; install -d -m 0755 "$MB"
@@ -235,6 +235,20 @@ wait_for 10 bash -c "journalctl -u hcmaint-test-pgb.service --no-pager -o cat | 
   && ok "the wrapper handed over to the backup script after the release (it then refuses here: no PostgreSQL tools)" \
   || fail "the backup script did not run after the release: $(journalctl -u hcmaint-test-pgb.service --no-pager -o cat | tail -3 | tr '\n' ' ')"
 systemctl reset-failed hcmaint-test-pgb.service 2>/dev/null
+
+echo "# L2c. a waiting job stopped (as a reboot stops it) is reported by boot-check from the journal, and the alert unit renders it"
+bash "$MB/hyperchat-maint-lock" run --reason "hcmaint-test-holder" -- sleep 60 2>"$R/holder.err" & HOLDER=$!
+wait_for 5 test -s "$HYPERCHAT_MAINT_RUNDIR/holder" || fail "holder never took the lock"
+systemctl reset-failed hcmaint-test-tight.service 2>/dev/null; systemctl start --no-block hcmaint-test-tight.service; sleep 1.5
+systemctl stop hcmaint-test-tight.service
+expect "stopped while waiting: the wrapper's status" 143 "$(status_of hcmaint-test-tight.service)"
+kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; pkill -f "^sleep 60$" 2>/dev/null
+rm -f "$R/run/alert/hcmaint-test-tight.service"
+HYPERCHAT_MAINT_BOOT=0 HYPERCHAT_MAINT_STATEDIR="$R/state" bash "$MB/hyperchat-maint-drain" boot-check 2>"$R/boot.err"; expect "boot-check (this boot's journal)" 0 $?
+check "boot-check found the stopped job in the journal" grep -q 'hcmaint-test-tight.service' "$R/boot.err"
+check "...and wrote a notrun alert for it" grep -q '^kind=notrun' "$R/run/alert/hcmaint-test-tight.service"
+wait_for 10 bash -c "journalctl -u 'hcmaint-test-alert@hcmaint-test-tight.service.service' --no-pager -o cat | grep -q 'NOT RUN before the reboot'" && ok "alert unit rendered the not-run message" || fail "alert unit did not render the not-run message"
+systemctl reset-failed hcmaint-test-tight.service 2>/dev/null
 
 echo "# L3. deadlock avoidance through systemctl start from inside the holder"
 : >"$R/marks/job"

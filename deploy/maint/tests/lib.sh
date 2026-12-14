@@ -18,7 +18,7 @@ export HYPERCHAT_MAINT_NO_SYSTEMD=1          # hcm_alert writes the detail file 
 export HYPERCHAT_MAINT_SYSTEMCTL="$T/bin/systemctl"
 export HYPERCHAT_MAINT_LIB="$MAINT/hyperchat-maint-common.sh"
 export HYPERCHAT_MAINT_POLL=0.2
-mkdir -p "$T/lock" "$T/bin" "$T/run" "$T/state"
+mkdir -p "$T/lock" "$T/bin" "$T/run" "$T/state/notrun"
 LOCK=$MAINT/hyperchat-maint-lock; WRAP=$MAINT/hyperchat-maint-jobwrap; DRAIN=$MAINT/hyperchat-maint-drain; NOTIFY=$MAINT/hyperchat-maint-notify
 PASS=0; FAIL=0
 cleanup_all() { pkill -P $$ 2>/dev/null || true; rm -rf "$T"; }

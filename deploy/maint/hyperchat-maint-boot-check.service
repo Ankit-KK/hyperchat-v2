@@ -1,7 +1,9 @@
 # Installed as /etc/systemd/system/hyperchat-maint-boot-check.service and enabled (deploy/maint/README.md).
 # A reboot while the financial jobs were paused (hyperchat-maint-drain pause) brings every enabled timer back, although
 # the maintenance that paused them did not finish. This runs once per boot, after the timers are up, and sends an alert
-# (hyperchat-maint-alert@drain-<name>, kind paused-lost) for every state file of a previous boot; it changes nothing.
+# (hyperchat-maint-alert@drain-<name>, kind paused-lost) for every state file of a previous boot, and one (kind notrun)
+# for every job the previous boot stopped while it waited for the lock (records under /var/lib/hyperchat-maint/notrun and
+# the previous boot's journal); it clears the notrun records and changes nothing else.
 [Unit]
 Description=HyperChat maintenance interlock: report financial jobs that came back at boot while recorded as paused
 Documentation=file:///usr/local/sbin/hyperchat-maint-drain
@@ -14,7 +16,7 @@ Nice=10
 UMask=0022
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/run/hyperchat-maint
+ReadWritePaths=/run/hyperchat-maint /var/lib/hyperchat-maint
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

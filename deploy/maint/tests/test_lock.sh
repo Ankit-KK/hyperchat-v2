@@ -48,6 +48,7 @@ sleep 1; kill -TERM "$wj"; wait "$wj" 2>/dev/null; rc=$?
 expect_rc "wrapper exits 143 on SIGTERM while waiting" 143 "$rc"
 check "job did not run" test ! -e "$T/stopped-ran"
 check "a 'stopped' alert was written" grep -q '^kind=stopped' "$HYPERCHAT_MAINT_RUNDIR/alert/$U"
+check "a persistent not-run record was written" grep -q "^unit=$U" "$HYPERCHAT_MAINT_STATEDIR/notrun/$U"
 echo "# 5. busy refusal: maintenance that cannot get the lock in time changes nothing and exits 70"
 "$LOCK" run --wait 1 -- touch "$T/maint-ran" 2>"$T/lock.err"; expect_rc "second maintenance refused" 70 $?
 check "refused maintenance did not run" test ! -e "$T/maint-ran"
@@ -141,7 +142,7 @@ echo "# 12. --job-timeout bounds the job, not the wait"
 "$WRAP" --unit "$U" --wait 1 --job-timeout 1 -- sleep 5 2>/dev/null; expect_rc "job killed by timeout" 124 $?
 
 echo "# 13. the notifier renders every kind without sending"
-n=$("$NOTIFY" --dry-run-all | grep -c '\[maintenance interlock\]'); check "dry-run-all prints 11 messages (got $n)" test "$n" = 11
+n=$("$NOTIFY" --dry-run-all | grep -c '\[maintenance interlock\]'); check "dry-run-all prints 12 messages (got $n)" test "$n" = 12
 echo "# 15. the install pre-check in repository mode agrees with the shipped files"
 bash "$MAINT/hyperchat-maint-install-check" --repo "$MAINT/../.." >"$T/check.out" 2>&1; rc=$?
 grep -v '^INFO\|^PASS\|^==\|^RESULT' "$T/check.out" | sed 's/^/    /'
