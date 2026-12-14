@@ -66,6 +66,29 @@ function show(home: string | null = "https://quicktestspace.site") {
 const row = (name: string) => screen.getByText(name, { selector: "p.font-medium" }).closest("li")!;
 
 describe("legal documents screen (L-B)", () => {
+  it("shows the Account node in every closed state and leaves it to the dashboard once open", async () => {
+    let answer: (r: Result) => void = () => {};
+    answers.status = () => new Promise<Result>((resolve) => (answer = resolve)) as unknown as Result;
+    const gate = () => (
+      <PublicOriginProvider value="https://quicktestspace.site">
+        <LegalGate account={<p>account section</p>}>{<p>the dashboard</p>}</LegalGate>
+      </PublicOriginProvider>
+    );
+    for (const reply of [refuse(503, "legal_registry_unavailable"), ok(status(all()))]) {
+      render(gate());
+      expect(screen.getByText("account section")).toBeTruthy(); // loading
+      await act(async () => answer(reply));
+      expect(screen.getByRole("heading", { name: /legal documents/i })).toBeTruthy();
+      expect(screen.getByText("account section")).toBeTruthy();
+      expect(screen.queryByText("the dashboard")).toBeNull();
+      cleanup();
+    }
+    render(gate());
+    await act(async () => answer(ok(status([], true))));
+    expect(screen.getByText("the dashboard")).toBeTruthy();
+    expect(screen.queryByText("account section")).toBeNull();
+  });
+
   it("lists every outstanding document with its link, version and date; nothing ticked, no accept-all", async () => {
     show();
     await screen.findByText("Review the current legal documents");

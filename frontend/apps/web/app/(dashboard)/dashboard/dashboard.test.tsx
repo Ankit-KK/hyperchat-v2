@@ -71,20 +71,6 @@ describe("dashboard session", () => {
   });
 
   it("keeps sign-out and the password change reachable while the legal screen holds the dashboard", async () => {
-    session.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      data: { user: { email: "a@example.invalid" }, csrf_token: "t" },
-    });
-    render(<DashboardShell />);
-    await screen.findByText("legal documents to review");
-    expect(screen.queryByText("creator home")).toBeNull();
-    expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Sign out everywhere" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Change your password" })).toBeTruthy();
-  });
-
-  it("keeps sign-out and the password change reachable while the legal screen holds the dashboard", async () => {
     gate.closed = true;
     session.mockResolvedValueOnce({
       ok: true,

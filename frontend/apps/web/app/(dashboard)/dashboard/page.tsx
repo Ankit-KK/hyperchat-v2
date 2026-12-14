@@ -7,7 +7,6 @@ import { Field, SubmitButton, failure, text, useSubmit } from "../../../componen
 import { browserApi } from "../../../lib/browser-api";
 import { siblingOrigin } from "../../../lib/hosts";
 import { LegalGate } from "./legal";
-import { LegalGate } from "./legal";
 import { CreatorHome } from "./onboarding";
 
 type State =
