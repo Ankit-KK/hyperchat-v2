@@ -5,7 +5,9 @@
 # the off-site and pgcheck alerts (curl --config from the notify.curl credential, never in argv); those notifiers are not
 # touched. Every message text is built in render() and nowhere else.
 #
-#   hyperchat-maint-notify                       send (uses $CREDENTIALS_DIRECTORY/notify.curl and detail.txt)
+#   hyperchat-maint-notify [INSTANCE]            send (uses $CREDENTIALS_DIRECTORY/notify.curl and detail.txt; INSTANCE, %i
+#                                                from the unit, names the job when no detail file could be written, as
+#                                                from inside hyperchat-pgbackup's sandbox)
 #   hyperchat-maint-notify --dry-run [FILE]      print the message for a detail file (or a sample), send nothing
 #   hyperchat-maint-notify --dry-run-all         print one sample message per kind, send nothing
 set -u
@@ -30,7 +32,10 @@ render() {  # render FILE: the one place where message text is built
   host=$(sed -n 's/^host=//p' "$f" | head -1); at=$(sed -n 's/^at=//p' "$f" | head -1)
   text=$(sed -n 's/^text=//p' "$f" | head -1)
   case $inst in *-dev-*|*dev*) env="[DEV] " ;; *prod*) env="[PRODUCTION] " ;; esac
-  [ -n "$kind" ] || { kind=unknown; text="no details were handed over (credential detail.txt empty), see journalctl -u hyperchat-maint-alert@*"; }
+  if [ -z "$kind" ]; then
+    kind=unknown; inst=${INSTANCE:-}
+    text="maintenance interlock alert from ${inst:-an unnamed unit}, details unavailable (its sandbox cannot write /run/hyperchat-maint/alert): a job waited for or gave up on the host maintenance lock, see journalctl -u ${inst:-<unit>} and hyperchat-maint-lock status"
+  fi
   printf '%s' "${env}[maintenance interlock] $(title "$kind"): ${text:-no text} (${at:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}, ${host:-$(hostname)})" \
     | tr -cd 'A-Za-z0-9 ._:@=()/,+[]-'  # safe characters only, so the JSON needs no escaping
 }
@@ -39,6 +44,7 @@ sample() {  # sample KIND -> a detail file's content
     "hyperchat-dev-pgbackup.service has waited 1800s for the host maintenance lock (pid=4242 reason=library restart); it keeps waiting, up to 10800s, and is not skipped"
 }
 
+INSTANCE=""
 case ${1:-} in
   --dry-run)
     if [ -n "${2:-}" ]; then render "$2"; else tmp=$(mktemp); sample waiting >"$tmp"; render "$tmp"; rm -f "$tmp"; fi; echo; exit 0 ;;
@@ -46,7 +52,8 @@ case ${1:-} in
     tmp=$(mktemp); for k in waiting exhausted missing-lock refused paused paused-lost resumed test unknown; do sample "$k" >"$tmp"; render "$tmp"; echo; done
     rm -f "$tmp"; exit 0 ;;
   "") ;;
-  *) echo "usage: hyperchat-maint-notify [--dry-run [FILE] | --dry-run-all]" >&2; exit 2 ;;
+  -*) echo "usage: hyperchat-maint-notify [INSTANCE | --dry-run [FILE] | --dry-run-all]" >&2; exit 2 ;;
+  *) INSTANCE=$(printf %s "$1" | tr -cd 'A-Za-z0-9._@:-') ;;
 esac
 
 CD=${CREDENTIALS_DIRECTORY:-}; [ -d "$CD" ] || { echo "no credentials directory"; exit 2; }

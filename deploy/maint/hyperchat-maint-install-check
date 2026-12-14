@@ -53,6 +53,14 @@ for d in "$src"/*.service.d; do
 done
 [ "$found" -gt 0 ] || fail "no drop-ins found under $src"
 
+echo "== pgbackup (lock inside the script; the S0-6 monitor pins the unit)"
+pg=/usr/local/sbin/hyperchat-pgbackup; [ -n "$REPO" ] && pg="$REPO/deploy/backup/hyperchat-pgbackup.sh"
+if grep -q 'exec "$_wrap" --unit "$_unit" --wait 3h' "$pg" 2>/dev/null; then pass "$pg re-runs itself through the wrapper"; else fail "$pg has no interlock block"; fi
+for u in hyperchat-dev-pgbackup.service hyperchat-pgbackup.service; do
+  [ -e "/etc/systemd/system/$u.d/50-hyperchat-maint.conf" ] && fail "$u must have NO interlock drop-in (monitor pins DropInPaths)"
+done
+[ -e /usr/local/sbin/hyperchat-dev-backup-monitor ] && info "S0-6 monitor present: its SCRIPT_SHA pin must equal sha256 of /usr/local/sbin/hyperchat-pgbackup ($(sha256sum /usr/local/sbin/hyperchat-pgbackup 2>/dev/null | cut -c1-16)...)"
+
 echo "== files"
 for s in hyperchat-maint-lock hyperchat-maint-jobwrap hyperchat-maint-drain hyperchat-maint-notify hyperchat-maint-install-check; do
   [ -x "/usr/local/sbin/$s" ] && pass "/usr/local/sbin/$s installed" || { [ -n "$REPO" ] && info "/usr/local/sbin/$s not installed yet" || fail "/usr/local/sbin/$s missing or not executable"; }

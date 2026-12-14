@@ -25,7 +25,8 @@ and is retried by systemd until it has run.
 | `hyperchat-maint-alert@.service` | `/etc/systemd/system/` | the alert unit (DynamicUser sandbox, the same webhook credential as the off-site and pgcheck alerts) |
 | `hyperchat-maint-boot-check.service` | `/etc/systemd/system/`, enabled | once per boot: alerts (`paused-lost`) for every pause-and-drain record of a previous boot, whose timers came back at boot |
 | `tmpfiles.d/hyperchat-maint.conf` | `/etc/tmpfiles.d/hyperchat-maint.conf` | recreates the tmpfs files at every boot with the documented owners and modes |
-| `dropins/<unit>.service.d/50-hyperchat-maint.conf` | `/etc/systemd/system/<unit>.service.d/50-hyperchat-maint.conf` | one per job under the lock (table below) |
+| `dropins/<unit>.service.d/50-hyperchat-maint.conf` | `/etc/systemd/system/<unit>.service.d/50-hyperchat-maint.conf` | one per job under the lock (table below), except pgbackup |
+| `../backup/hyperchat-pgbackup.sh` (changed) | `/usr/local/sbin/hyperchat-pgbackup` (0750) | re-runs itself through the wrapper (3 h, alert every 30 min): the S0-6 monitor pins the DEV unit's drop-in set, loaded ExecStart and this script's hash, so the lock is taken inside the script and `SCRIPT_SHA` is re-pinned at install |
 | `tests/` | not installed | `test_lock.sh`, `test_drain.sh` (any Linux user), `live_systemd.sh` (root, throwaway host), `fake-systemctl`, `lib.sh` |
 
 Tests: `backend/tests/maint/test_maint_interlock.py` (static checks everywhere; the bash suites on Linux; the live
@@ -122,7 +123,7 @@ killed as "the job took too long".
 
 | Unit | Lock | Wait | Alert | Retry (73) | Why |
 |---|---|---|---|---|---|
-| `hyperchat-dev-pgbackup`, `hyperchat-pgbackup` | root | 3 h | every 30 min | yes | a backup is delayed, never skipped; a PostgreSQL restart mid-dump is the real conflict |
+| `hyperchat-dev-pgbackup`, `hyperchat-pgbackup` (inside the script, no drop-in) | root | 3 h | every 30 min (journal + alert unit without details: the sandbox cannot write the detail file) | no systemd retry (the 3 h wait is the retry; a drop-in would trip the monitor) | a backup is delayed, never skipped; a PostgreSQL restart mid-dump is the real conflict |
 | `hyperchat-dev-offsite`, `hyperchat-offsite` | root | 3 h | every 30 min | yes | the pre-deploy set must be off-site before migrating; never copy a half-written set |
 | `apt-daily-upgrade` (unattended-upgrades + needrestart's hook) | root | 1 h | every 30 min | yes | may upgrade libraries and restart daemons mid-operation; a security update is delayed at most 1 h plus retries |
 | `apt-daily` (download only) | root | 2 h | no | no (next run ≤ 12 h) | holds the apt list locks the restart kit checks |
@@ -151,6 +152,20 @@ needs the group (otherwise the unit fails with `216/GROUP`), and `ReadWritePaths
 `-` so a missing directory is ignored rather than failing the unit (`226/NAMESPACE`); `hyperchat-maint-install-check`
 checks both.
 
+### The backup monitor's pins (DEV-MONITOR-PINS-20261214)
+
+`/usr/local/sbin/hyperchat-dev-backup-monitor` (S0-6 v2, host-only, not in this repository) pins, for
+`hyperchat-dev-pgbackup`: the sha256 and mode of the script, the unit and the timer; the drop-in directory's exact file
+set (`cluster-17-hyperchat_dev.conf`, `retention.conf`, each hashed); the loaded unit's single `ExecStart` path,
+`DropInPaths`, empty `User` and exact `Environment`; and the absence of any top-level `service.d`/`timer.d`. Any drop-in
+on that unit, or a top-level drop-in, raises `RETENTION_DRIFT`/`CONFIG_CHANGED`. Therefore pgbackup takes its shared
+lock **inside `hyperchat-pgbackup.sh`** (first thing after `set -euo pipefail`: when `/usr/local/sbin/hyperchat-maint-jobwrap`
+is executable and `HYPERCHAT_MAINT_WRAPPED` is unset, it `exec`s the wrapper with itself as the command; test runs and
+hosts without the wrapper run exactly as before). Installing the changed script changes `SCRIPT_SHA`: **the monitor's
+`SCRIPT_SHA` pin is re-pinned in the same install step, between two monitor runs (04:15 / 16:15 UTC)**, as
+docs/backup-recovery.md already requires for any script change. The monitor itself stays outside the lock: it is
+read-only, treats a running dump as PENDING, and its F-1 sandbox cannot see `/run/lock` (`InaccessiblePaths`).
+
 ### Pause-and-drain: `hyperchat-maint-drain` (requirement 6)
 
 The financial jobs run continuously (`OnBootSec`/`OnUnitActiveSec`), so no window and no lock can avoid them. They
@@ -169,9 +184,20 @@ hyperchat-maint-drain status --name deploy-0097
   it is **never** stopped, killed or signalled. When the wait runs out, the timers are started again exactly as
   recorded and `pause` exits 70: the maintenance is refused and nothing has changed.
 - The worker (`hyperchat-worker`, `Type=exec`) is a separate, opt-in step (`--stop-worker`), taken only after the
-  timers have drained: `systemctl stop` is its own graceful drain (jobs finish within the runner's `shutdown_grace`,
-  `TimeoutStopSec=60`). Whether a deploy stops the worker here or in its own kit is the owner's call; the tool does
-  nothing to it unless asked.
+  timers have drained, under the coordinator's conditions of 2026-12-14 (reading A): (1) a **database-idle gate**:
+  the tool waits, bounded by `--worker-timeout` (default 55 s), until `pg_stat_activity` shows no open transaction for
+  the worker's role (`--pg-port`/`--pg-db`, query run as `postgres` through `runuser`; `--worker-role`, default
+  `hyperchat_app`, which the API shares, so API transactions count too; `--db-idle-cmd` replaces the query), and
+  refuses (70) with the worker untouched on timeout; (2) **SIGTERM only**, as the worker's own graceful stop
+  (`systemctl stop --no-block`): `app/worker.py:150-152` sets the stop event, `app/jobs/runner.py:166-178` stops
+  claiming and lets running jobs finish for `shutdown_grace` = 50 s, **then cancels what is still running
+  (`runner.py:172-174`)**. Because of that cancel the stop is not offered by default: `--stop-worker` is refused
+  with that citation unless `--accept-shutdown-grace-cancel` is given (the gate makes a job in flight at the signal
+  unlikely, not impossible: the worker claims every second); (3) **no SIGKILL by this tool**: it waits
+  `--worker-timeout` for `inactive`; a worker still stopping at the bound is left to its own stop, the timers are
+  restored, the record is kept (`phase=worker-stopping`) and an alert goes out; the unit's `TimeoutStopSec=60` SIGKILL
+  is systemd's host-shutdown backstop (PostgreSQL rolls the transaction back), never this tool's path; (4) `resume`
+  starts the worker again only if it was active before, and only when the operator runs it after the post-checks.
 - The state file (`/var/lib/hyperchat-maint/drain-<name>.state`, 0600, atomic) is written **first** (`phase=pausing`,
   with the boot id) and completed last (`phase=paused`). An interrupted pause (SIGTERM, SIGINT, a dropped SSH session)
   restores the timers and removes the file on its way out; a pause killed outright leaves a complete record that
@@ -235,6 +261,9 @@ Run on the host as root, from a checkout at the merged commit. The windows stay;
    `hyperchat-dev-pgbackup.service` is hash-pinned by the S0-6 backup monitor: if the pin covers `systemctl cat`
    output or the drop-in directory, re-pin it in the same step (docs/backup-recovery.md).
 6. Post-check: `hyperchat-maint-install-check` (no `--repo`) must print `RESULT PASS`.
+   `hyperchat-dev-pgbackup` gets no drop-in: install the changed `deploy/backup/hyperchat-pgbackup.sh` as
+   `/usr/local/sbin/hyperchat-pgbackup` (0750) and re-pin the monitor's `SCRIPT_SHA` in the same step, between two
+   monitor runs; `systemctl cat hyperchat-dev-pgbackup.service` must still show exactly the two pinned drop-ins.
 7. Overlap test on DEV (the §7 step 1 of the analysis, in a normal window): hold the lock
    (`hyperchat-maint-lock run --reason "overlap test" -- sleep 900`) and `systemctl start --no-block hyperchat-rates.service`
    in another shell: the unit stays `activating`, `journalctl -u hyperchat-rates` shows the wait, the job runs right
@@ -280,7 +309,11 @@ inert without them.
   (see Nested jobs).
 - `RestartMode=direct` needs systemd ≥ 254 (Ubuntu 24.04: 255; confirm on DEV). On an older systemd the directive is
   ignored with a warning and the unit's own `OnFailure=` also fires on each retry: louder, not quieter.
-- The `certbot.service` drop-in is **UNVERIFIED**: its `ExecStart` is the apt package's usual line, not read from a host
-  unit file; the install pre-check must PASS it first (a snap certbot has another unit and needs its own drop-in).
-- The DEV host's actual timer and service drop-ins were not read for this change (the coordinator collects them
-  read-only); the install pre-check compares the shipped drop-ins with the host units before anything is installed.
+- The three system-unit drop-ins (`apt-daily`, `apt-daily-upgrade`, `certbot`) wrap the `ExecStart` lines read from the
+  DEV host on 2026-12-14 (DEV-SYSTEMD-FACTS-20261214; certbot's carries `--no-random-sleep-on-renew`); the install
+  pre-check compares them again before anything is installed. Production's units may differ.
+- DEV facts read on 2026-12-14 (DEV-SYSTEMD-FACTS-20261214): `hyperchat-dev-offsite` has `alert.conf`
+  (`OnFailure=hyperchat-offsite-alert@%n`, `OnSuccess=hyperchat-offsite-ok@%n`) and a timer drop-in (05:30 + 10 min);
+  `hyperchat-dev-pgbackup` has `cluster-17-hyperchat_dev.conf` and `retention.conf` (pinned); rates, cleanup, pgcheck,
+  apt and certbot have no drop-ins; `/run/lock` is tmpfs 1777 (5 MiB, noexec). The financial timers other than
+  `hyperchat-paymonitor` (disabled) are not installed on DEV yet; the drain tool records them as absent.

@@ -129,4 +129,18 @@ n=$("$NOTIFY" --dry-run-all | grep -c '\[maintenance interlock\]'); check "dry-r
 "$NOTIFY" --dry-run "$HYPERCHAT_MAINT_RUNDIR/alert/$U" | grep -q 'job NOT run, lock file unsafe'; expect_rc "dry-run renders a real detail file" 0 $?
 "$NOTIFY" --dry-run | grep -q '^\[DEV\] \[maintenance interlock\] job DELAYED by maintenance: hyperchat-dev-pgbackup.service'; expect_rc "sample message is labelled DEV" 0 $?
 
+echo "# 14. hyperchat-pgbackup.sh re-runs itself through the wrapper (the monitor pins its unit, so no drop-in)"
+PGB="$MAINT/../backup/hyperchat-pgbackup.sh"
+HYPERCHAT_BACKUP_ENV=dev HYPERCHAT_BACKUP_RUN_AS=nobody HYPERCHAT_MAINT_JOBWRAP="$WRAP" bash "$PGB" 2>"$T/pgb.err"; rc=$?
+check "script went through the wrapper as hyperchat-dev-pgbackup.service (then stopped at its own checks, exit $rc)" grep -q 'hyperchat-dev-pgbackup.service: starting job' "$T/pgb.err"
+check "...and the backup logic itself ran after the wrapper" grep -q 'backup refused' "$T/pgb.err"
+HYPERCHAT_BACKUP_ENV=prod HYPERCHAT_BACKUP_RUN_AS=nobody HYPERCHAT_MAINT_JOBWRAP="$WRAP" bash "$PGB" 2>"$T/pgb.err" || true
+check "production env names hyperchat-pgbackup.service" grep -q 'hyperchat-pgbackup.service: starting job' "$T/pgb.err"
+HYPERCHAT_BACKUP_ENV=dev HYPERCHAT_BACKUP_RUN_AS=nobody HYPERCHAT_MAINT_JOBWRAP="$WRAP" HYPERCHAT_MAINT_WRAPPED=1 bash "$PGB" 2>"$T/pgb.err" || true
+check "already wrapped: no second wrapper" not grep -q 'starting job' "$T/pgb.err"
+HYPERCHAT_BACKUP_ENV=test HYPERCHAT_MAINT_JOBWRAP="$WRAP" bash "$PGB" 2>"$T/pgb.err" || true
+check "test runs never go through the wrapper" not grep -q 'starting job' "$T/pgb.err"
+HYPERCHAT_BACKUP_ENV=dev HYPERCHAT_BACKUP_RUN_AS=nobody HYPERCHAT_MAINT_JOBWRAP="$T/no-such-wrapper" bash "$PGB" 2>"$T/pgb.err" || true
+check "no wrapper installed: the script runs as before" bash -c "! grep -q 'starting job' '$T/pgb.err' && grep -q 'backup refused' '$T/pgb.err'"
+
 summary

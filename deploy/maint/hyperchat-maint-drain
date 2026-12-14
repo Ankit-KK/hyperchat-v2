@@ -2,7 +2,9 @@
 # hyperchat-maint-drain: pause-and-drain for the continuous financial jobs before a deploy, a PostgreSQL restart or any
 # maintenance that must not meet them half-way (MAINTENANCE-INTERLOCKS-ANALYSIS-20261214 §4 C; deploy/maint/README.md).
 #
-#   hyperchat-maint-drain pause  --name NAME [--env dev|prod | --timers T1,T2,...] [--timeout 900] [--stop-worker [UNIT]]
+#   hyperchat-maint-drain pause  --name NAME [--env dev|prod | --timers T1,T2,...] [--timeout 900]
+#                                [--stop-worker [UNIT] --accept-shutdown-grace-cancel --pg-port N --pg-db DB [--worker-role R]
+#                                 [--worker-timeout 55]]
 #   hyperchat-maint-drain resume --name NAME
 #   hyperchat-maint-drain status --name NAME
 #   hyperchat-maint-drain alert  --name NAME --kind paused|resumed|test --text TEXT
@@ -13,8 +15,17 @@
 #   --timeout seconds for every timer's service to be inactive. A service that is still running is a financial pass in
 #   progress: it is NEVER stopped, killed or signalled. When the wait runs out the timers are started again exactly as
 #   recorded and pause exits 70: the maintenance is refused and nothing has changed. Only after the timers have drained,
-#   and only with --stop-worker, the worker (a long-running service whose SIGTERM is its own graceful drain, up to its
-#   TimeoutStopSec) is stopped; its state is recorded too. The state file /var/lib/hyperchat-maint/drain-NAME.state
+#   and only with --stop-worker, the worker is stopped, under the coordinator's conditions of 2026-12-14 (reading A):
+#   (1) database-idle gate: wait, bounded by --worker-timeout, until the worker's role has no open transaction in
+#   pg_stat_activity (--pg-port/--pg-db build the query, run as postgres through runuser; --db-idle-cmd replaces it);
+#   on timeout refuse, worker untouched; (2) SIGTERM only: `systemctl stop --no-block`, which is the worker's own
+#   graceful stop (app/worker.py:150-152 sets the stop event; app/jobs/runner.py:166-178 stops claiming and lets running
+#   jobs finish for shutdown_grace=50 s, THEN CANCELS what is still running: runner.py:172-174); because of that cancel the
+#   stop is offered only with --accept-shutdown-grace-cancel, otherwise refused with that citation; (3) no SIGKILL by this
+#   tool: it waits --worker-timeout (default 55 s, under the unit's TimeoutStopSec=60) for inactive; still active ->
+#   refuse, alert, restore the timers, keep the record (phase worker-stopping) for a later resume; the unit's own
+#   TimeoutStopSec SIGKILL is systemd's shutdown backstop, never this tool's path; (4) the worker is started again by
+#   resume only if it was active before. The state file /var/lib/hyperchat-maint/drain-NAME.state
 #   is written FIRST (phase=pausing, with the boot id) and completed last (phase=paused): an interrupted pause (SIGTERM,
 #   SIGINT, a dropped SSH session) restores the timers and removes the file on its way out, and a killed one leaves a
 #   complete record that status shows and resume restores.
@@ -45,7 +56,7 @@ active_state() { sc is-active "$1" 2>/dev/null || true; }                       
 enabled_state() { sc is-enabled "$1" 2>/dev/null || true; }                          # enabled | disabled | static | ...
 is_busy() { local s; s=$(active_state "$1"); case " $BUSY_STATES " in *" $s "*) return 0 ;; *) return 1 ;; esac; }
 
-NAME=""; ENV=""; TIMERS=""; TIMEOUT=900; WORKER=""; KIND=""; TEXT=""
+NAME=""; ENV=""; TIMERS=""; TIMEOUT=900; WORKER=""; KIND=""; TEXT=""; ACCEPT_CANCEL=0; PG_PORT=""; PG_DB=""; WORKER_ROLE=hyperchat_app; WORKER_TIMEOUT=55; DB_IDLE_CMD=""
 parse() {
   while [ $# -gt 0 ]; do
     case $1 in
@@ -54,6 +65,12 @@ parse() {
       --timers) TIMERS=${2//,/ }; shift 2 ;;
       --timeout) TIMEOUT=$(hcm_seconds "${2:-}") || hcm_die "$EX_USAGE" "bad --timeout"; shift 2 ;;
       --stop-worker) if [[ ${2:-} =~ ^hyperchat[A-Za-z0-9_.-]*$ ]]; then WORKER=$2; shift 2; else WORKER=auto; shift; fi ;;
+      --accept-shutdown-grace-cancel) ACCEPT_CANCEL=1; shift ;;
+      --pg-port) [[ ${2:-} =~ ^[0-9]{2,5}$ ]] || hcm_die "$EX_USAGE" "bad --pg-port"; PG_PORT=$2; shift 2 ;;
+      --pg-db) [[ ${2:-} =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || hcm_die "$EX_USAGE" "bad --pg-db"; PG_DB=$2; shift 2 ;;
+      --worker-role) [[ ${2:-} =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || hcm_die "$EX_USAGE" "bad --worker-role"; WORKER_ROLE=$2; shift 2 ;;
+      --worker-timeout) WORKER_TIMEOUT=$(hcm_seconds "${2:-}") || hcm_die "$EX_USAGE" "bad --worker-timeout"; shift 2 ;;
+      --db-idle-cmd) DB_IDLE_CMD=${2:-}; shift 2 ;;
       --kind) KIND=${2:-}; shift 2 ;;
       --text) TEXT=${2:-}; shift 2 ;;
       -h|--help) usage; exit 0 ;;
@@ -70,7 +87,18 @@ units() {  # resolves --env / --timers / --stop-worker into TIMERS and WORKER
     *) hcm_die "$EX_USAGE" "--env must be dev or prod" ;;
   esac
   for t in $TIMERS; do [[ $t =~ ^[A-Za-z0-9:_.@-]+$ ]] || hcm_die "$EX_USAGE" "bad unit name $t"; done
+  if [ -n "$WORKER" ]; then
+    [ "$ACCEPT_CANCEL" = 1 ] || hcm_die "$EX_REFUSED" "--stop-worker refused: on SIGTERM the worker stops claiming and lets running jobs finish for shutdown_grace=50 s, then CANCELS what still runs (backend/app/jobs/runner.py:172-174); the owner's rule forbids forcible termination, so the stop is offered only with --accept-shutdown-grace-cancel"
+    if [ -z "$DB_IDLE_CMD" ]; then
+      [ -n "$PG_PORT" ] && [ -n "$PG_DB" ] || hcm_die "$EX_USAGE" "--stop-worker needs --pg-port and --pg-db (the database-idle gate), or --db-idle-cmd"
+      DB_IDLE_CMD="runuser -u postgres -- psql -X -q -At -p $PG_PORT -d $PG_DB -c \"SELECT count(*) FROM pg_stat_activity WHERE usename = '$WORKER_ROLE' AND xact_start IS NOT NULL AND state <> 'idle'\""
+    fi
+  fi
   return 0
+}
+open_transactions() {  # prints the count from the database-idle gate command, or "?" when it cannot be read
+  local n; n=$(bash -c "$DB_IDLE_CMD" 2>/dev/null | tr -d '[:space:]') || n="?"
+  [[ $n =~ ^[0-9]+$ ]] && echo "$n" || echo "?"
 }
 need_root() { [ "$(id -u)" = "$HCM_OWNER_UID" ] || hcm_die "$EX_REFUSED" "must run as uid $HCM_OWNER_UID (root)"; }
 
@@ -141,15 +169,39 @@ cmd_pause() {
     sleep "${HYPERCHAT_MAINT_POLL:-2}"
   done
   hcm_log "financial services drained:${TIMERS// /.service }.service inactive"
-  # 3. the worker, only when asked: its SIGTERM is a graceful stop by design (jobs finish within shutdown_grace)
+  # 3. the worker, only when asked, under conditions (1)-(3) of the header
   if [ -n "$WORKER" ]; then
     if [ "$(load_state "$WORKER.service")" = not-found ]; then lines+=("worker $WORKER.service absent absent"); hcm_log "$WORKER.service: not installed, skipped"
     else
       e=$(enabled_state "$WORKER.service"); a=$(active_state "$WORKER.service"); lines+=("worker $WORKER.service ${e:-unknown} ${a:-unknown}")
       write_state pausing "${lines[@]}"   # the worker's record before it is touched
       if [ "$a" = active ]; then
-        sc stop "$WORKER.service" >/dev/null 2>&1 || { hcm_log "could not stop $WORKER.service; restoring"; exit 1; }
-        hcm_log "stopped $WORKER.service gracefully (was active)"
+        local n wdeadline
+        wdeadline=$(( $(date +%s) + WORKER_TIMEOUT ))
+        while :; do   # (1) database-idle gate: no open transaction of the worker's role
+          n=$(open_transactions)
+          [ "$n" = 0 ] && break
+          if [ "$(date +%s)" -ge "$wdeadline" ]; then
+            hcm_log "refused: $WORKER.service still has open transactions ($n for role $WORKER_ROLE) after ${WORKER_TIMEOUT}s; it is left running, untouched"
+            exit "$EX_BUSY"   # the EXIT trap restores the timers and removes the record
+          fi
+          sleep "${HYPERCHAT_MAINT_POLL:-2}"
+        done
+        hcm_log "$WORKER.service: no open transaction for role $WORKER_ROLE; sending its graceful stop (SIGTERM via systemctl stop --no-block)"
+        sc stop --no-block "$WORKER.service" >/dev/null 2>&1 || { hcm_log "could not ask $WORKER.service to stop; restoring"; exit 1; }
+        wdeadline=$(( $(date +%s) + WORKER_TIMEOUT ))
+        while is_busy "$WORKER.service"; do   # (3) bounded wait, no SIGKILL by this tool
+          if [ "$(date +%s)" -ge "$wdeadline" ]; then
+            hcm_log "refused: $WORKER.service is still stopping after ${WORKER_TIMEOUT}s (its own TimeoutStopSec applies to the stop already sent; this tool sends nothing else)"
+            hcm_log "restoring the timers; the record is kept (phase worker-stopping) so 'resume --name $NAME' starts the worker again once it has stopped"
+            write_state worker-stopping "${lines[@]}"; COMPLETED=1; trap - EXIT TERM INT HUP
+            printf '%s\n' "${lines[@]}" | grep '^timer ' | restore_timers || true
+            hcm_alert "drain-$NAME" paused "worker stop did not finish within ${WORKER_TIMEOUT}s during pause $NAME; timers restored, worker left to its own stop; run hyperchat-maint-drain resume --name $NAME once it is inactive" || true
+            exit "$EX_BUSY"
+          fi
+          sleep "${HYPERCHAT_MAINT_POLL:-2}"
+        done
+        hcm_log "stopped $WORKER.service gracefully (was active; finished its own drain)"
       else hcm_log "$WORKER.service was $a; left alone"; fi
     fi
   fi

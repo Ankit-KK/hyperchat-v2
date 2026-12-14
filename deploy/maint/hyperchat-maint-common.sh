@@ -104,6 +104,7 @@ hcm_safe_text() { printf '%s' "$*" | tr -cd 'A-Za-z0-9 ._:@=()/,+[]-'; }
 hcm_alert() {
   local inst=$1 kind=$2 text=$3 f="$HCM_RUNDIR/alert/$1" tmp rc=0
   hcm_log "ALERT ($kind): $text"
+  [ -d "$HCM_RUNDIR/alert" ] || install -d -m 0755 "$HCM_RUNDIR/alert" 2>/dev/null || true
   if [ -d "$HCM_RUNDIR/alert" ] && [ -w "$HCM_RUNDIR/alert" ]; then
     tmp=$(mktemp "$HCM_RUNDIR/alert/.$inst.XXXXXX") || return 1
     { printf 'kind=%s\n' "$kind"; printf 'instance=%s\n' "$inst"; printf 'host=%s\n' "$(hostname)"

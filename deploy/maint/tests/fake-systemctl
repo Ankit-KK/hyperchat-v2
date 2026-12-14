@@ -11,7 +11,8 @@ case ${1:-} in
   is-active) u=${2:?}; s=$(prop "$u" active); echo "${s:-inactive}"; [ "$s" = active ] ;;
   is-enabled) u=${2:?}; [ -e "$D/$u.active" ] || { echo "Failed to get unit file state for $u: No such file or directory" >&2; exit 1; }
     s=$(prop "$u" enabled); echo "${s:-disabled}"; [ "$s" = enabled ] ;;
-  stop) u=${2:?}; echo "stop $u" >>"$D/calls.log"; [ -e "$D/$u.active" ] || exit 5; echo inactive >"$D/$u.active" ;;
+  stop) shift; nb=""; [ "${1:-}" = --no-block ] && { nb=" --no-block"; shift; }; u=${1:?}; echo "stop$nb $u" >>"$D/calls.log"; [ -e "$D/$u.active" ] || exit 5
+    if [ -e "$D/$u.slowstop" ]; then ( sleep "$(cat "$D/$u.slowstop")"; echo inactive >"$D/$u.active" ) & else echo inactive >"$D/$u.active"; fi ;;
   start) u=${2:?}; echo "start $u" >>"$D/calls.log"; [ -e "$D/$u.active" ] || exit 5
     if [ "${u##*.}" = timer ] || [ -e "$D/$u.startable" ]; then echo active >"$D/$u.active"; else exit 1; fi ;;
   *) echo "other $*" >>"$D/calls.log"; exit 1 ;;

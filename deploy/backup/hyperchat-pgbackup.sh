@@ -23,6 +23,21 @@ set -euo pipefail
 umask 077
 export LC_ALL=C
 
+# Host maintenance interlock (deploy/maint/README.md). When the job wrapper is installed and this run is not already
+# behind it, re-run this script through it: the backup then WAITS (up to 3 h, alerting every 30 min) for a maintenance
+# operation that holds the host lock instead of dumping under it, and is never skipped. It is here rather than in a
+# systemd drop-in because the S0-6 backup monitor pins the DEV unit's drop-in set and loaded ExecStart; it pins this
+# script's hash as well, so SCRIPT_SHA is re-pinned with the same change. Test runs and hosts without the wrapper are
+# unchanged. Everything below the wrapper (flock, dump, verify, retention) is exactly as before.
+if [[ -z "${HYPERCHAT_MAINT_WRAPPED:-}" && "${HYPERCHAT_BACKUP_ENV:-prod}" != test ]]; then
+  _wrap="${HYPERCHAT_MAINT_JOBWRAP:-/usr/local/sbin/hyperchat-maint-jobwrap}"
+  if [[ -x "$_wrap" ]]; then
+    case "${HYPERCHAT_BACKUP_ENV:-prod}" in dev) _unit=hyperchat-dev-pgbackup.service ;; *) _unit=hyperchat-pgbackup.service ;; esac
+    export HYPERCHAT_MAINT_WRAPPED=1
+    exec "$_wrap" --unit "$_unit" --wait 3h --alert-every 30m -- "$0" "$@"
+  fi
+fi
+
 die() { echo "backup refused: $*" >&2; exit 2; }
 fail() { echo "backup FAILED: $*" >&2; exit 1; }
 ENV_NAME="${HYPERCHAT_BACKUP_ENV:-prod}"

@@ -10,7 +10,7 @@ Documentation=file:///usr/local/sbin/hyperchat-maint-notify
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/hyperchat-maint-notify
+ExecStart=/usr/local/sbin/hyperchat-maint-notify %i
 LoadCredential=notify.curl:/etc/hyperchat-backup/offsite-notify.curl
 SetCredential=notify.curl:# not configured
 LoadCredential=detail.txt:/run/hyperchat-maint/alert/%i

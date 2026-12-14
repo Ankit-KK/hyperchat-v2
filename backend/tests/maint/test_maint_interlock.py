@@ -27,8 +27,6 @@ LINUX = sys.platform.startswith("linux")
 
 # wait, alert interval, class, retry: the per-job decisions of the analysis (§4 A) as implemented
 EXPECTED = {
-    "hyperchat-dev-pgbackup.service": ("3h", "30m", "root", True),
-    "hyperchat-pgbackup.service": ("3h", "30m", "root", True),
     "hyperchat-dev-offsite.service": ("3h", "30m", "root", True),
     "hyperchat-offsite.service": ("3h", "30m", "root", True),
     "hyperchat-cleanup.service": ("1h", None, "user", True),
@@ -40,7 +38,7 @@ EXPECTED = {
     "apt-daily.service": ("2h", None, "root", False),
     "certbot.service": ("1h", None, "root", False),
 }
-NOT_UNDER_THE_LOCK = ["hyperchat-dev-backup-monitor", "unattended-upgrades", "hyperchat-api", "hyperchat-worker",
+NOT_UNDER_THE_LOCK = ["hyperchat-dev-backup-monitor", "pgbackup", "unattended-upgrades", "hyperchat-api", "hyperchat-worker",
                       "hyperchat-ledger-poster", "hyperchat-paymonitor", "hyperchat-invscan"]
 
 
@@ -75,7 +73,21 @@ def test_every_decided_job_has_exactly_one_dropin_and_nothing_else_is_wrapped():
         assert dropin(name).exists(), name
         assert [p.name for p in (DROPINS / f"{name}.d").iterdir()] == ["50-hyperchat-maint.conf"], name
     for never in NOT_UNDER_THE_LOCK:
-        assert not any(never in s for s in shipped), never  # read-only or continuous: pause-and-drain, not a lock
+        assert not any(never in s for s in shipped), never  # read-only, continuous (pause-and-drain), or pinned (pgbackup)
+
+
+def test_pgbackup_takes_the_shared_lock_inside_its_script_because_the_monitor_pins_its_unit():
+    """DEV-MONITOR-PINS-20261214: the S0-6 monitor pins the DEV backup unit's drop-in set, its loaded ExecStart (one path,
+    the script) and the script's hash. A drop-in would trip it; the script re-runs itself through the wrapper instead
+    (SCRIPT_SHA is re-pinned at install). Test runs and hosts without the wrapper are untouched."""
+    text = (REPO / "deploy/backup/hyperchat-pgbackup.sh").read_text()
+    block = text[text.index("# Host maintenance interlock"):text.index("die() {")]
+    assert 'HYPERCHAT_BACKUP_ENV:-prod}" != test' in block and 'HYPERCHAT_MAINT_WRAPPED' in block
+    assert '-x "$_wrap"' in block and '/usr/local/sbin/hyperchat-maint-jobwrap' in block
+    assert 'dev) _unit=hyperchat-dev-pgbackup.service ;; *) _unit=hyperchat-pgbackup.service' in block
+    assert 'exec "$_wrap" --unit "$_unit" --wait 3h --alert-every 30m -- "$0" "$@"' in block
+    assert text.index(block) < text.index('flock -n 9'), "the interlock wait comes before the script's own backup-vs-backup lock"
+    assert "exit 75" in text  # the script's own overlap refusal is unchanged
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
@@ -110,9 +122,11 @@ def test_dropin_wraps_the_units_own_execstart_with_the_decided_wait(name):
             assert d["[Service]ReadWritePaths"] == ["-/run/hyperchat-maint/alert"], f"{name}: the wrapper must be able to write alert details; '-' so a missing directory never fails the unit before the wrapper runs"
     else:
         assert name in ("apt-daily-upgrade.service", "apt-daily.service", "certbot.service")
-        assert wrapped in ("/usr/lib/apt/apt.systemd.daily install", "/usr/lib/apt/apt.systemd.daily update", "/usr/bin/certbot -q renew")
+        # as read from the DEV host (DEV-SYSTEMD-FACTS-20261214)
+        assert wrapped in ("/usr/lib/apt/apt.systemd.daily install", "/usr/lib/apt/apt.systemd.daily update",
+                           "/usr/bin/certbot -q renew --no-random-sleep-on-renew")
         text = dropin(name).read_text()
-        assert "hyperchat-maint-install-check" in text and ("Verify ExecStart on the host first" in text or "UNVERIFIED" in text)
+        assert "hyperchat-maint-install-check" in text
     if retry:
         assert d["[Service]RestartForceExitStatus"] == ["73"] and d["[Service]RestartSec"] == ["30min"], name
         assert d["[Service]RestartMode"] == ["direct"], f"{name}: without RestartMode=direct the unit's OnFailure= fires on every retry"
@@ -142,7 +156,7 @@ def test_alert_unit_is_sandboxed_like_the_pgcheck_alert_and_reuses_its_credentia
                 "PrivateDevices", "RestrictAddressFamilies", "RestrictNamespaces", "LockPersonality",
                 "SystemCallArchitectures", "UMask", "TimeoutStartSec", "Type"):
         assert alert[f"[Service]{key}"] == pgcheck[f"[Service]{key}"], key
-    assert alert["[Service]ExecStart"] == ["/usr/local/sbin/hyperchat-maint-notify"]
+    assert alert["[Service]ExecStart"] == ["/usr/local/sbin/hyperchat-maint-notify %i"]  # %i: the job's name when no detail file exists
     creds = alert["[Service]LoadCredential"]
     assert "notify.curl:/etc/hyperchat-backup/offsite-notify.curl" in creds  # the same webhook as off-site and pgcheck
     assert "detail.txt:/run/hyperchat-maint/alert/%i" in creds
@@ -178,7 +192,7 @@ def test_scripts_are_bash_lf_and_self_describing():
     readme = (MAINT / "README.md").read_text()
     for word in ("Install", "Verification", "Rollback", "daemon-reload", "hyperchat-maint-lock", "hyperchat-maint-jobwrap",
                  "hyperchat-maint-drain", "hyperchat-maint-lock allow", "RestartMode=direct", "guard windows", "boot-check",
-                 "SupplementaryGroups", "stdin", "UNVERIFIED"):
+                 "SupplementaryGroups", "stdin", "SCRIPT_SHA", "--accept-shutdown-grace-cancel", "pg_stat_activity"):
         assert word in readme, word
     assert "deploy/maint/README.md" in (REPO / "deploy/README.md").read_text()
 
@@ -187,10 +201,11 @@ def test_drain_never_stops_or_signals_a_financial_service():
     drain = (MAINT / "hyperchat-maint-drain").read_text()
     boot = directives(MAINT / "hyperchat-maint-boot-check.service")
     assert boot["[Service]ExecStart"] == ["/usr/local/sbin/hyperchat-maint-drain boot-check"] and boot["[Install]WantedBy"] == ["multi-user.target"]
-    stops = re.findall(r'sc stop "([^"]+)"', drain)
-    assert stops == ['$t.timer', '$WORKER.service'], stops  # timers, and the worker only as the explicit --stop-worker step
+    stops = re.findall(r'sc stop (--no-block )?"([^"]+)"', drain)
+    assert stops == [("", '$t.timer'), ("--no-block ", '$WORKER.service')], stops  # timers; the worker only as the gated step, SIGTERM only
+    assert "runner.py:172-174" in drain and "pg_stat_activity" in drain and "--accept-shutdown-grace-cancel" in drain
     code = "\n".join(l for l in drain.splitlines() if not l.lstrip().startswith("#"))
-    assert not re.search(r"\b(kill|pkill|killall)\b", code) and "systemctl kill" not in code and "SIGTERM" not in code.replace("# ", "")
+    assert not re.search(r"\b(kill|pkill|killall)\b", code) and "systemctl kill" not in code  # SIGTERM only through the worker's own stop
 
 
 CI = bool(os.environ.get("CI"))

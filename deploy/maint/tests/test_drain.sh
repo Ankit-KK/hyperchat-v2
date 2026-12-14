@@ -20,7 +20,7 @@ reset_units() {
   : >"$D/calls.log"
 }
 no_service_stopped() { ! grep -q 'stop .*\.service' "$D/calls.log"; }
-worker_stopped_after_timers() { awk '/stop .*timer/{t=NR} /stop hyperchat-worker.service/{w=NR} END{exit !(w>t)}' "$D/calls.log"; }
+worker_stopped_after_timers() { awk '/stop .*timer/{t=NR} /stop.*hyperchat-worker.service/{w=NR} END{exit !(w>t)}' "$D/calls.log"; }
 STATE="$HYPERCHAT_MAINT_STATEDIR/drain-t.state"
 
 echo "# 1. pause records and stops the timers, resume restores exactly"
@@ -63,14 +63,38 @@ for u in hyperchat-ledger-poster hyperchat-paymonitor hyperchat-invscan; do chec
 check "disabled timer still inactive" test "$(cat "$D/hyperchat-paymonitor-stripe.timer.active")" = inactive
 check "no state file after a refusal" test ! -e "$STATE"
 
-echo "# 4. the worker is an explicit step after the drain, and comes back on resume"
-reset_units
-"$DRAIN" pause --name t --env dev --timeout 2 --stop-worker 2>/dev/null; expect_rc "pause with --stop-worker" 0 $?
+echo "# 4. the worker is an explicit, gated step after the drain, and comes back on resume"
+reset_units; echo 0 >"$T/tx"
+"$DRAIN" pause --name t --env dev --timeout 2 --stop-worker 2>"$T/err"; expect_rc "--stop-worker without accepting the 50 s cancel is refused" 71 $?
+check "...citing the runner" grep -q 'runner.py:172-174' "$T/err"
+check "...nothing stopped" test "$(cat "$D/hyperchat-ledger-poster.timer.active")" = active
+"$DRAIN" pause --name t --env dev --timeout 2 --stop-worker --accept-shutdown-grace-cancel 2>"$T/err"; expect_rc "--stop-worker without the database gate is refused" 64 $?
+W=(--stop-worker --accept-shutdown-grace-cancel --db-idle-cmd "cat $T/tx" --worker-timeout 2)
+"$DRAIN" pause --name t --env dev --timeout 2 "${W[@]}" 2>/dev/null; expect_rc "pause with --stop-worker" 0 $?
+check "worker stopped with --no-block (SIGTERM only)" grep -q '^stop --no-block hyperchat-worker.service$' "$D/calls.log"
 check "worker stopped" test "$(cat "$D/hyperchat-worker.service.active")" = inactive
 check "worker stop came after every timer stop" worker_stopped_after_timers
 check "worker recorded" grep -q '^worker hyperchat-worker.service enabled active$' "$STATE"
 "$DRAIN" resume --name t 2>/dev/null; expect_rc "resume" 0 $?
 check "worker started again" test "$(cat "$D/hyperchat-worker.service.active")" = active
+
+echo "# 4b. the database-idle gate: an open transaction of the worker's role refuses the stop and leaves everything as it was"
+reset_units; echo 1 >"$T/tx"
+"$DRAIN" pause --name t --env dev --timeout 2 "${W[@]}" 2>"$T/err"; expect_rc "refused while a transaction is open" 70 $?
+check "worker untouched" test "$(cat "$D/hyperchat-worker.service.active")" = active
+check "no stop was sent to the worker" not grep -q 'hyperchat-worker' "$D/calls.log"
+check "timers restored" test "$(cat "$D/hyperchat-ledger-poster.timer.active")" = active
+check "no state file" test ! -e "$STATE"
+echo "# 4c. a worker that does not stop within the bound: timers back, record kept, alert, no second signal"
+reset_units; echo 0 >"$T/tx"; echo 4 >"$D/hyperchat-worker.service.slowstop"
+"$DRAIN" pause --name t --env dev --timeout 2 "${W[@]}" 2>"$T/err"; expect_rc "refused when the worker is still stopping" 70 $?
+check "exactly one stop was sent to the worker" test "$(grep -c 'hyperchat-worker' "$D/calls.log")" = 1
+check "timers restored" test "$(cat "$D/hyperchat-ledger-poster.timer.active")" = active
+check "record kept with phase worker-stopping" grep -q '^phase=worker-stopping' "$STATE"
+check "alert written" grep -q '^kind=paused' "$HYPERCHAT_MAINT_RUNDIR/alert/drain-t"
+sleep 4.5
+"$DRAIN" resume --name t 2>/dev/null; expect_rc "resume once it stopped" 0 $?
+check "worker started again by resume" test "$(cat "$D/hyperchat-worker.service.active")" = active
 
 echo "# 5. a reboot between pause and resume: recognised, reconciled, no stale state left"
 reset_units
@@ -99,7 +123,7 @@ check "timers still stopped" test "$(cat "$D/hyperchat-ledger-poster.timer.activ
 
 echo "# 7. a unit that cannot be restored keeps the state file"
 reset_units
-"$DRAIN" pause --name t --env dev --timeout 2 --stop-worker 2>/dev/null
+echo 0 >"$T/tx"; "$DRAIN" pause --name t --env dev --timeout 2 "${W[@]}" 2>/dev/null
 rm -f "$D/hyperchat-worker.service.startable"
 "$DRAIN" resume --name t 2>"$T/err"; expect_rc "resume fails" 1 $?
 check "state file kept" test -e "$STATE"
