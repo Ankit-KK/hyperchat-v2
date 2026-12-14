@@ -21,6 +21,7 @@ CHECK_NAMES = {
     "frontend": "Frontend (lint, typecheck, tests, build, guards)",
     "dependency-audit": "Dependency audit (pip-audit + pnpm audit)",
     "secret-scan": "Secret scan (gitleaks, full history)",
+    "phase2b-pg17": "Phase 2B I10 reference (PostgreSQL 17.12, pristine)",  # owner 2026-12-14: the I10 reference venue
 }
 
 
@@ -46,7 +47,7 @@ def test_check_names_are_stable_and_every_suite_still_runs():
     assert WORKFLOW["jobs"]["integration"]["services"]["postgres"]["image"].endswith("postgres:17")
     assert WORKFLOW["jobs"]["integration"]["env"]["HYPERCHAT_TEST_VERIFY_ADMIN"] == \
         "host=localhost port=5432 user=postgres dbname=postgres"  # 6a-2: the per-test verify template copies need the superuser
-    assert len(WORKFLOW["jobs"]) == 6 and "postgres15" not in WORKFLOW["jobs"]  # the merge gate is these six checks
+    assert len(WORKFLOW["jobs"]) == 7 and "postgres15" not in WORKFLOW["jobs"]  # the merge gate is these seven checks
     assert "nginx_ratelimit_check.sh" in str(WORKFLOW["jobs"]["deploy-config"]["steps"])
     # DEV's own host (Ubuntu 24.04, nginx 1.24): the DEV files are checked on that nginx too
     dev_only = [s for s in WORKFLOW["jobs"]["deploy-config"]["steps"] if "HYPERCHAT_NGINX_DEV_ONLY=1" in str(s.get("run", ""))]
