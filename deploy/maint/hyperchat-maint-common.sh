@@ -26,12 +26,12 @@ HCM_OWNER_UID=${HYPERCHAT_MAINT_OWNER_UID:-0}
 HCM_SYSTEMCTL=${HYPERCHAT_MAINT_SYSTEMCTL:-systemctl}
 HCM_ALERT_TEMPLATE=${HYPERCHAT_MAINT_ALERT_TEMPLATE:-hyperchat-maint-alert@}
 
-# Exit statuses (sysexits.h where one fits). 73 is the job wrapper's "lock wait exhausted": the drop-ins name it in
-# RestartForceExitStatus=, so systemd retries the job; it is distinct from hyperchat-pgbackup's 75 (overlapping backup).
+# Exit statuses (sysexits.h where one fits). 73 is the job wrapper's "lock wait exhausted" (the job did not run; the
+# unit fails loudly and its next scheduled run covers it); distinct from hyperchat-pgbackup's 75 (overlapping backup).
 EX_USAGE=64
 EX_BUSY=70      # maintenance refused: the lock was not free within the wait; nothing was changed
 EX_REFUSED=71   # maintenance refused: unsafe lock file, not root, already paused, ...
-EX_LOCKWAIT=73  # job wrapper: the shared lock was not granted within --wait (the unit retries; it is never skipped)
+EX_LOCKWAIT=73  # job wrapper: the shared lock was not granted within --wait (the job did not run; loud, never silent)
 
 hcm_log() { printf '%s: %s\n' "${HCM_TAG:-hyperchat-maint}" "$*" >&2; }
 hcm_die() { local rc=$1; shift; hcm_log "$*"; exit "$rc"; }

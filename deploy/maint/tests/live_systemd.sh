@@ -6,9 +6,9 @@
 # What it proves (requirements 2-5, 7 of the owner's list):
 #   L1  a job unit runs through the wrapper under ProtectSystem=strict, PrivateTmp, NoNewPrivileges, empty capabilities;
 #   L2  a job due while maintenance holds the lock waits (activating), alerts through the alert template unit, exits 73
-#       when the wait is exhausted, is retried by systemd (RestartForceExitStatus=73, auto-restart), and runs once the
-#       lock is released: delayed, never skipped. With RestartMode=direct the unit's own OnFailure= must NOT fire on
-#       those retries (measured on systemd 259: without it, it fires on every 73; with it, only on a real failure);
+#       when the wait is exhausted so the unit fails LOUDLY (its OnFailure= fires with status 73, measured), and runs
+#       when started again after the lock is released: delayed, never silently skipped. (systemd 255, Ubuntu 24.04,
+#       refuses RestartForceExitStatus= on Type=oneshot units, so the wait itself is the retry: measured on the CI runner.)
 #   L3  deadlock avoidance through `systemctl start`: a holder that allows the unit runs it inside its lock and the start
 #       returns before the wait would (allow marker read from inside the sandbox, holder pid checked, lock probed);
 #   L4  a DynamicUser job in the hyperchat-maint group takes the jobs lock, and cannot open the root lock;
@@ -24,7 +24,8 @@ if [ -e /usr/local/sbin/hyperchat-pgbackup ] || [ -e /etc/hyperchat ] || [ -e /u
 fi
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); MAINT=$(cd "$HERE/.." && pwd); REPO=$(cd "$MAINT/../.." && pwd)
 R=/run/hcmaint-test.$$; mkdir -p "$R/lock" "$R/run/allow" "$R/run/alert" "$R/state"; install -d -m 1777 "$R/marks"
-# The scripts are copied onto tmpfs: a checkout under /home is unreadable to a unit with ProtectHome=yes (the CI runner).
+# The scripts are copied onto tmpfs (a checkout under /home is unreadable to a unit with ProtectHome=yes, as on the CI
+# runner) and always run through bash: /run is mounted noexec on Ubuntu hosts and runners.
 MB="$R/bin"; install -d -m 0755 "$MB"
 install -m 0755 "$MAINT/hyperchat-maint-lock" "$MAINT/hyperchat-maint-jobwrap" "$MAINT/hyperchat-maint-drain" "$MAINT/hyperchat-maint-notify" "$MB/"
 install -m 0644 "$MAINT/hyperchat-maint-common.sh" "$MB/"
@@ -80,9 +81,6 @@ OnFailure=hcmaint-test-onfailure.service
 Type=oneshot
 $ENVLINES
 ExecStart=/usr/bin/bash $MB/hyperchat-maint-jobwrap --unit %n --wait 4 --alert-every 2 -- /usr/bin/bash -c 'date +%%s >>$R/marks/job; sleep 1'
-RestartForceExitStatus=73
-RestartSec=2
-RestartMode=direct
 Nice=10
 ReadWritePaths=$R/marks $R/run/alert
 $common_sandbox
@@ -161,47 +159,51 @@ systemctl start hcmaint-test-tight.service; expect "tightest sandbox: start retu
 check "tight job ran" test -s "$R/marks/tight"
 
 echo "# L2. a job due during maintenance: waits, alerts, exits 73, is retried, runs when the lock is released"
-"$MB/hyperchat-maint-lock" run --reason "hcmaint-test-holder" -- sleep 60 2>"$R/holder.err" & HOLDER=$!
+bash "$MB/hyperchat-maint-lock" run --reason "hcmaint-test-holder" -- sleep 60 2>"$R/holder.err" & HOLDER=$!
 wait_for 5 test -s "$HYPERCHAT_MAINT_RUNDIR/holder" || fail "holder never took the lock"
 : >"$R/marks/job"; rm -f "$R/marks/onfailure"
 systemctl start --no-block hcmaint-test-job.service
 sleep 1.5; expect "job is waiting (activating/start)" "start" "$(substate hcmaint-test-job.service)"
 sleep 3.5   # --wait 4 exhausted by now
-sub=$(substate hcmaint-test-job.service); check "job went to auto-restart after exit 73 (substate $sub)" test "$sub" = auto-restart -o "$sub" = start -o "$sub" = running
+wait_for 10 bash -c "[ \"\$(systemctl show -p SubState --value hcmaint-test-job.service)\" = failed ]" || fail "job did not fail after the wait"
+expect "unit failed with the wrapper's status" 73 "$(status_of hcmaint-test-job.service)"
 expect "job did NOT run while the lock was held" 0 "$(wc -l <"$R/marks/job")"
 wait_for 5 test -s "$R/run/alert/hcmaint-test-job.service" || fail "no alert detail written from inside the sandbox"
 check "alert detail says waiting or exhausted" grep -qE '^kind=(waiting|exhausted)' "$R/run/alert/hcmaint-test-job.service"
 wait_for 10 bash -c "journalctl -u 'hcmaint-test-alert@hcmaint-test-job.service.service' --no-pager -o cat 2>/dev/null | grep -q 'maintenance interlock'" \
   && ok "alert unit rendered the message: $(journalctl -u 'hcmaint-test-alert@hcmaint-test-job.service.service' --no-pager -o cat | grep -m1 'message:' | cut -c1-120)" \
   || fail "alert unit did not render a message (journalctl -u hcmaint-test-alert@...)"
-if [ -s "$R/marks/onfailure" ]; then fail "MEASURED: OnFailure= fired on an exit-73 auto-restart despite RestartMode=direct: $(head -1 "$R/marks/onfailure") (systemd $(systemctl --version | head -1 | cut -d' ' -f2))"
-else ok "MEASURED: with RestartMode=direct OnFailure= did NOT fire while the unit auto-restarts (systemd $(systemctl --version | head -1 | cut -d' ' -f2))"; fi
-sleep 3; n=$(systemctl show -p NRestarts --value hcmaint-test-job.service); check "systemd restarted the job at least once (NRestarts=$n)" test "${n:-0}" -ge 1
+wait_for 5 test -s "$R/marks/onfailure" && ok "MEASURED: the unit's OnFailure= fired on the exit-73 failure, loudly: $(head -1 "$R/marks/onfailure") (systemd $(systemctl --version | head -1 | cut -d' ' -f2))" \
+  || fail "MEASURED: OnFailure= did not fire on the exit-73 failure (systemd $(systemctl --version | head -1 | cut -d' ' -f2))"
+V="$R/vrf"; mkdir -p "$V"; printf '[Service]\nType=oneshot\nExecStart=/bin/true\nRestartForceExitStatus=73\n' >"$V/hcmaint-vrf.service"
+if SYSTEMD_UNIT_PATH="$V:" systemd-analyze verify "$V/hcmaint-vrf.service" 2>&1 | grep -q "isn't allowed for Type=oneshot"; then
+  ok "MEASURED: this systemd refuses RestartForceExitStatus= on Type=oneshot (so the wait is the retry)"
+else echo "  MEASURED: this systemd ($(systemctl --version | head -1 | cut -d' ' -f2)) accepts RestartForceExitStatus= on Type=oneshot; Ubuntu 24.04's 255 does not"; fi
 kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; pkill -f "^sleep 60$" 2>/dev/null
-wait_for 15 test -s "$R/marks/job" && ok "job ran after the lock was released ($(wc -l <"$R/marks/job") run)" || fail "job never ran after the release"
-wait_for 10 bash -c "[ \"\$(systemctl show -p SubState --value hcmaint-test-job.service)\" = dead ]" || fail "job did not settle"
-expect "final Result=success" success "$(result hcmaint-test-job.service)"
+systemctl reset-failed hcmaint-test-job.service; systemctl start hcmaint-test-job.service; expect "started again after the release (the next timer run): success" 0 $?
+expect "...and the job ran" 1 "$(wc -l <"$R/marks/job")"
 
 echo "# L3. deadlock avoidance through systemctl start from inside the holder"
 : >"$R/marks/job"
 t0=$(date +%s)
-"$MB/hyperchat-maint-lock" run -- bash -c "'$MB/hyperchat-maint-lock' allow hcmaint-test-job.service hcmaint-test-tight.service -- bash -c 'systemctl start hcmaint-test-job.service && systemctl start hcmaint-test-tight.service'" 2>"$R/l3.err"
+bash "$MB/hyperchat-maint-lock" run -- bash -c "bash '$MB/hyperchat-maint-lock' allow hcmaint-test-job.service hcmaint-test-tight.service -- bash -c 'systemctl start hcmaint-test-job.service && systemctl start hcmaint-test-tight.service'" 2>"$R/l3.err"
 expect "holder's own units completed inside its lock (scoped allow)" 0 $?
 check "...in under the 4 s wait (took $(( $(date +%s) - t0 )) s)" test $(( $(date +%s) - t0 )) -lt 4
 expect "job ran" 1 "$(wc -l <"$R/marks/job")"
 check "the wrapper saw the allow marker from inside the sandbox" bash -c "journalctl -u hcmaint-test-tight.service --no-pager -o cat | grep -q 'inside the maintenance lock'"
 : >"$R/marks/job"
-# Without --allow the holder blocks on its own unit: the wrapper exits 73 after the wait, systemd retries, the blocking
-# `systemctl start` never returns while the lock is held. That IS the deadlock --allow exists for; bounded here.
-"$MB/hyperchat-maint-lock" run -- bash -c "timeout 7 systemctl start hcmaint-test-job.service; rc=\$?; wc -l <$R/marks/job >$R/marks/l3count; exit \$rc" 2>/dev/null; rc=$?
-expect "a unit NOT allowed never completes inside the holder (bounded start timed out)" 124 "$rc"
+# Outside an allow window the holder's own unit waits for the lock the holder holds: the start blocks for the unit's
+# whole wait, then fails with 73 and nothing has run. That is the deadlock `allow` exists for (bounded by --wait).
+bash "$MB/hyperchat-maint-lock" run -- bash -c "systemctl start hcmaint-test-job.service; rc=\$?; wc -l <$R/marks/job >$R/marks/l3count; exit \$rc" 2>/dev/null; rc=$?
+check "a unit NOT allowed fails inside the holder after its wait (start exited $rc)" test "$rc" -ne 0
+expect "...with the wrapper's status" 73 "$(status_of hcmaint-test-job.service)"
 expect "...and had not run while the lock was still held" 0 "$(cat "$R/marks/l3count")"
 systemctl stop hcmaint-test-job.service 2>/dev/null; systemctl reset-failed hcmaint-test-job.service 2>/dev/null
 wait_for 10 bash -c "[ \"\$(systemctl show -p SubState --value hcmaint-test-job.service)\" = dead ]" || fail "job did not settle after stop"
 : >"$R/marks/job"
 # the allow window is scoped: after the holder's own start returns, a second (timer-fired) start of the same unit waits
-"$MB/hyperchat-maint-lock" run -- bash -c "'$MB/hyperchat-maint-lock' allow hcmaint-test-job.service -- systemctl start hcmaint-test-job.service; timeout 7 systemctl start hcmaint-test-job.service; rc=\$?; wc -l <$R/marks/job >$R/marks/l3count; exit \$rc" 2>/dev/null; rc=$?
-expect "second start of the same unit OUTSIDE its allow window times out" 124 "$rc"
+bash "$MB/hyperchat-maint-lock" run -- bash -c "bash '$MB/hyperchat-maint-lock' allow hcmaint-test-job.service -- systemctl start hcmaint-test-job.service; systemctl start hcmaint-test-job.service; rc=\$?; wc -l <$R/marks/job >$R/marks/l3count; exit \$rc" 2>/dev/null; rc=$?
+check "second start of the same unit OUTSIDE its allow window waits and fails (exited $rc)" test "$rc" -ne 0
 expect "...only the allowed start ran while the lock was held" 1 "$(cat "$R/marks/l3count")"
 systemctl stop hcmaint-test-job.service 2>/dev/null; systemctl reset-failed hcmaint-test-job.service 2>/dev/null
 wait_for 10 bash -c "[ \"\$(systemctl show -p SubState --value hcmaint-test-job.service)\" = dead ]" || fail "job did not settle after stop"

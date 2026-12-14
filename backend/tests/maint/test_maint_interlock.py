@@ -25,7 +25,9 @@ SCRIPTS = ["hyperchat-maint-lock", "hyperchat-maint-jobwrap", "hyperchat-maint-d
 BASE_UNIT_DIRS = [REPO / "deploy/backup", REPO / "deploy/systemd", REPO / "deploy/pgpolicy"]
 LINUX = sys.platform.startswith("linux")
 
-# wait, alert interval, class, retry: the per-job decisions of the analysis (§4 A) as implemented
+# wait, alert interval, class, alerts-at-exhaustion: the per-job decisions of the analysis (§4 A) as implemented. No drop-in
+# uses a systemd restart: systemd 255 (Ubuntu 24.04, DEV) refuses RestartForceExitStatus= on Type=oneshot units
+# (measured on the CI runner), so the wrapper's bounded wait is the retry and the next scheduled run covers the rest.
 EXPECTED = {
     "hyperchat-dev-offsite.service": ("3h", "30m", "root", True),
     "hyperchat-offsite.service": ("3h", "30m", "root", True),
@@ -127,12 +129,8 @@ def test_dropin_wraps_the_units_own_execstart_with_the_decided_wait(name):
                            "/usr/bin/certbot -q renew --no-random-sleep-on-renew")
         text = dropin(name).read_text()
         assert "hyperchat-maint-install-check" in text
-    if retry:
-        assert d["[Service]RestartForceExitStatus"] == ["73"] and d["[Service]RestartSec"] == ["30min"], name
-        assert d["[Service]RestartMode"] == ["direct"], f"{name}: without RestartMode=direct the unit's OnFailure= fires on every retry"
-        assert d["[Unit]StartLimitIntervalSec"] == ["0"], f"{name}: retry until done, never rate-limited"
-    else:
-        assert "[Service]RestartForceExitStatus" not in d and "[Service]Restart" not in d, name
+    for key in d:
+        assert not key.startswith("[Service]Restart") and key != "[Unit]StartLimitIntervalSec", f"{name}: {key} (systemd 255 refuses restarts on oneshot units)"
     assert "Rollback: delete this file" in dropin(name).read_text()
 
 
@@ -191,7 +189,7 @@ def test_scripts_are_bash_lf_and_self_describing():
         assert "hyperchat-maint-common.sh" in (MAINT / name).read_text() or name in ("hyperchat-maint-notify", "hyperchat-maint-install-check")
     readme = (MAINT / "README.md").read_text()
     for word in ("Install", "Verification", "Rollback", "daemon-reload", "hyperchat-maint-lock", "hyperchat-maint-jobwrap",
-                 "hyperchat-maint-drain", "hyperchat-maint-lock allow", "RestartMode=direct", "guard windows", "boot-check",
+                 "hyperchat-maint-drain", "hyperchat-maint-lock allow", "RestartForceExitStatus", "guard windows", "boot-check",
                  "SupplementaryGroups", "stdin", "SCRIPT_SHA", "--accept-shutdown-grace-cancel", "pg_stat_activity"):
         assert word in readme, word
     assert "deploy/maint/README.md" in (REPO / "deploy/README.md").read_text()
@@ -268,4 +266,5 @@ def test_live_systemd_suite():
     if not sudo_systemd_available():
         unavailable("needs passwordless sudo and a running systemd (the CI runners)")
     out = run_suite("live_systemd.sh", sudo=True)
-    assert "MEASURED: with RestartMode=direct OnFailure= did NOT fire" in out
+    assert "MEASURED: the unit's OnFailure= fired on the exit-73 failure" in out
+    assert "MEASURED: this systemd refuses RestartForceExitStatus= on Type=oneshot" in out  # ubuntu-24.04 runner = DEV's 255

@@ -10,8 +10,10 @@
 # runs, and maintenance cannot start meanwhile. Jobs never block each other (shared with shared).
 #
 # A job is delayed, never skipped: every --alert-every (root jobs) an alert goes out through
-# hyperchat-maint-alert@<unit>.service, and when --wait is exhausted the wrapper exits 73, which the drop-in names in
-# RestartForceExitStatus= so systemd runs the unit again after RestartSec=. Nothing of the job itself has run by then.
+# hyperchat-maint-alert@<unit>.service and the wait goes on; when --wait is exhausted the wrapper exits 73 (nothing of
+# the job has run), the unit fails loudly (the wrapper's own alert, plus the unit's OnFailure= where it has one) and the
+# next scheduled run (Persistent= timers) covers the job. The wait IS the retry: systemd 255 refuses
+# RestartForceExitStatus= on Type=oneshot units (measured on the CI runner), so no systemd restart is used.
 #
 # Deadlock avoidance: a maintenance operation that holds the exclusive lock may run this very unit (a deploy's own
 # pre-deploy backup). hyperchat-maint-lock --allow UNIT writes /run/hyperchat-maint/allow/UNIT (root-only directory)
@@ -114,5 +116,5 @@ while :; do
     *) hcm_die "$EX_LOCKWAIT" "$UNIT: flock failed ($frc)" ;;
   esac
 done
-alert exhausted "$UNIT NOT run yet: the host maintenance lock was held for the whole ${WAIT}s wait ($(hcm_holder_info | tr '\n' ' ')); the unit exits 73 and systemd retries it after RestartSec (the job is delayed, not skipped)"
+alert exhausted "$UNIT NOT run: the host maintenance lock was held for the whole ${WAIT}s wait ($(hcm_holder_info | tr '\n' ' ')); the unit fails with 73 and its next scheduled run covers the job; start it by hand once the maintenance is over"
 exit "$EX_LOCKWAIT"
