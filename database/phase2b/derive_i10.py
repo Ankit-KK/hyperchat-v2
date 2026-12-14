@@ -35,7 +35,8 @@ PostgreSQL 17 rules applied (documentation of PostgreSQL 17 unless stated):
   R7  REVOKE on a table also revokes the same privilege on each of its columns (REVOKE, Description).
   R8  pg_get_function_identity_arguments: every argument except TABLE ones, "IN" omitted, OUT / INOUT / VARIADIC
       printed, the name when given, the type by format_type without typmod; defaults omitted.
-  R9  prorettype: SETOF t -> t; RETURNS TABLE / two or more OUT arguments -> record; one OUT argument -> its type.
+  R9  prorettype: SETOF t -> t; RETURNS TABLE with two or more columns / two or more OUT arguments -> record;
+      one TABLE column or one OUT argument -> its type (CREATE FUNCTION: TABLE columns are OUT parameters).
   R10 proconfig entries are "name=value"; a list value is rendered by flatten_set_variable_args: identifiers
       lower-cased, string constants verbatim, search_path elements through quote_identifier, joined with ", ";
       ALTER FUNCTION ... SET replaces an existing entry in place or appends it; RESET removes it.
@@ -816,9 +817,10 @@ def apply_function(m: Model, stmt: str, toks: list[Tok]):
             if p.accept("SETOF"):
                 h["retset"] = True
             if p.accept("TABLE"):
-                for col in parse_args(p.balanced(), m.types):
-                    args.append({**col, "mode": "TABLE"})
-                h["returns"], h["retset"] = "record", True
+                cols = parse_args(p.balanced(), m.types)
+                args.extend({**col, "mode": "TABLE"} for col in cols)
+                # TABLE columns are OUT parameters: one column -> its own type (still SETOF), else record
+                h["returns"], h["retset"] = (cols[0]["type"] if len(cols) == 1 else "record"), True
             else:
                 start = p.i
                 while not p.peek().kw("LANGUAGE", "AS", "IMMUTABLE", "STABLE", "VOLATILE", "STRICT", "CALLED",
