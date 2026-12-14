@@ -28797,10 +28797,10 @@
   }
  },
  "heads": {
-  "0098": "d950472456c7549bef339480c48cffbd3eecdfe30001970e5c3c7a447a6ebac7"
+  "0098": "1abcf8ec372b8ae2fa5e1036f43070297ba2144762c3740a3cfd9b6e65baa072"
  },
  "snapshots": {
-  "d950472456c7549bef339480c48cffbd3eecdfe30001970e5c3c7a447a6ebac7": {
+  "1abcf8ec372b8ae2fa5e1036f43070297ba2144762c3740a3cfd9b6e65baa072": {
    "column_acl": [
     [
      "donations",
@@ -30723,8 +30723,8 @@
     "ledger_creator_rate_set": "576aca92204b880a68fdd8b735b09220",
     "ledger_creator_rates_guard": "68e43dcb41c021cd96135e58a13d28b6",
     "ledger_entries_append_only": "505d4775cc4212b3465dada2ac70fd95",
-    "ledger_fx_settle": "f59d4adfa48d8450904c7b2fe7b2d907",
-    "ledger_fx_settle_pending": "61e8c8f2957cf924c1886917c60de630",
+    "ledger_fx_settle": "5a5811daf146783f7966761ba5752b87",
+    "ledger_fx_settle_pending": "b1aa101e03369182b4b9aeb6fb205bb9",
     "ledger_fx_unsettled": "ac607d5d79095b0d9b523fe902ee8bda",
     "ledger_holdback_apply": "cdafa8b677f907cace378198a1e29081",
     "ledger_payout_account_fingerprint": "852476f13dbcbc611656f98d1b0a6dae",

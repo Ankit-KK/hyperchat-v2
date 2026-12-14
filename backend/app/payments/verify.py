@@ -2494,8 +2494,8 @@ HEAD_DELTAS = {
         "without a record. No payout figure, share, rule, instruction or batch function is written or replaced.",
         functions={"ledger_fx_settle": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
                    "ledger_fx_settle_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
-        pins={"ledger_fx_settle": "f59d4adfa48d8450904c7b2fe7b2d907",  # md5(prosrc), PostgreSQL 17
-              "ledger_fx_settle_pending": "61e8c8f2957cf924c1886917c60de630",
+        pins={"ledger_fx_settle": "5a5811daf146783f7966761ba5752b87",  # md5(prosrc), PostgreSQL 17
+              "ledger_fx_settle_pending": "b1aa101e03369182b4b9aeb6fb205bb9",
               "ledger_fx_unsettled": "ac607d5d79095b0d9b523fe902ee8bda"},  # re-pinned: the A1 re-render (K2)
         triggers={("ledger_fx_settlements", "ledger_fx_settlements_append_only"):
                   ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),

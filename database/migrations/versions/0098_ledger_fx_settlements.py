@@ -15,8 +15,9 @@ Revises: 0097  (payout export; 0094 holds #345's settlement records)
 * ledger_fx_settle(donation)
                           SECURITY DEFINER, EXECUTE the owner only. Under 0067's per-donation ledger lock (never #345's
                           'setl' lock), it reads the donation's gross_recognized row and its current #345 evidence: the
-                          newest match of a Razorpay PAYMENT line in INR, class exact or fx_difference (the provider says
-                          it is settled). Settled INR = that line's GROSS: processing fees and tax are the line's own
+                          newest match of each line ever matched to the donation, kept only while it is still a
+                          Razorpay PAYMENT line in INR matched to this gross row with class exact or fx_difference (the
+                          provider says it is settled); the record cites that exact match. Settled INR = that line's GROSS: processing fees and tax are the line's own
                           columns and are never part of the difference (A1: HyperChat bears them from the 11 %). It
                           writes the record and, only when the difference is not 0, one fx_settlement_adjustment entry
                           (component fx, amount_minor 0, source_version = the record's id: 0067's ledger_entries_once
@@ -27,8 +28,13 @@ Revises: 0097  (payout export; 0094 holds #345's settlement records)
                           settlement record will be its evidence, so a Stripe donation stays unsettled), out_of_scope
                           (INR), not_recognized.
 * ledger_fx_settle_pending(max)
-                          SECURITY DEFINER, EXECUTE the owner only: the batch walker over unsettled Razorpay non-INR
-                          donations that have evidence. (Granting it to the poster is a follow-up once M-LB1 is merged.)
+                          SECURITY DEFINER, EXECUTE the owner only: the batch walker. It reads each line's CURRENT
+                          match, as settle does, and runs two bounded groups of at most max donations each: unsettled
+                          Razorpay non-INR donations whose evidence agrees (settled), and donations whose evidence
+                          disagrees or whose record no longer matches newer evidence (drift after settlement:
+                          refused and alerted, never overwritten). A donation alerted in the last day is skipped, so
+                          a stuck donation never starves the rest. (Granting it to the poster is a follow-up once
+                          M-LB1 is merged.)
 * ledger_fx_unsettled(streamer, as_of)
                           re-rendered (same signature, owner-only as before): EVERY recognized non-INR donation on BOTH
                           gateways (each non-INR gross_recognized row, K2) without a settlement record by as_of. Callers
@@ -109,6 +115,7 @@ SETTLE_SQL = f"""
         v_id bigint;
         v_diff bigint;
         v_gross bigint;
+        v_match bigint;
     BEGIN
         IF p_donation IS NULL THEN
             RAISE EXCEPTION 'a donation is required' USING ERRCODE = 'invalid_parameter_value';
@@ -125,15 +132,19 @@ SETTLE_SQL = f"""
         ELSIF g.provider <> 'razorpay' THEN
             RETURN 'awaiting_settlement_record';  -- Stripe: M-A4's record is its only evidence
         END IF;
-        -- the current evidence: the newest match of each settled INR payment line linked to this gross row
-        SELECT count(*), count(DISTINCT x.gross_minor), min(x.line_id), min(x.gross_minor)
-            INTO v_n, v_values, v_id, v_gross FROM (
-            SELECT DISTINCT ON (m.line_id) m.line_id, m.class, m.ledger_entry_id, m.settled_inr_paise, sl.gross_minor,
+        -- the current evidence: of every line ever matched to this donation, the line's NEWEST match (across all
+        -- donations), kept only when it is still this gross row's settled INR payment match. One statement: the
+        -- record cites exactly the match it settled on (its id is carried out, never looked up again).
+        SELECT count(*), count(DISTINCT x.gross_minor), min(x.line_id), min(x.gross_minor),
+               (array_agg(x.id ORDER BY x.line_id))[1]
+            INTO v_n, v_values, v_id, v_gross, v_match FROM (
+            SELECT DISTINCT ON (m.line_id) m.id, m.line_id, m.donation_id, m.class, m.ledger_entry_id, sl.gross_minor,
                    sl.currency, sl.kind
             FROM public.ledger_settlement_matches m JOIN public.ledger_settlement_lines sl ON sl.id = m.line_id
-            WHERE m.donation_id = p_donation ORDER BY m.line_id, m.id DESC) x
-        WHERE x.kind = 'payment' AND x.currency = 'INR' AND x.class IN ('exact', 'fx_difference')
-          AND x.ledger_entry_id = g.id AND x.settled_inr_paise = x.gross_minor;
+            WHERE m.line_id IN (SELECT o.line_id FROM public.ledger_settlement_matches o WHERE o.donation_id = p_donation)
+            ORDER BY m.line_id, m.id DESC) x
+        WHERE x.donation_id = p_donation AND x.kind = 'payment' AND x.currency = 'INR'
+          AND x.class IN ('exact', 'fx_difference') AND x.ledger_entry_id = g.id;
         SELECT f.id, f.settled_inr_paise, f.provisional_inr_paise, f.amount_minor, f.currency INTO r
             FROM public.ledger_fx_settlements f WHERE f.donation_id = p_donation;
         IF FOUND THEN  -- never overwritten: the same values are a no-op, any different value is refused and alerted
@@ -163,9 +174,7 @@ SETTLE_SQL = f"""
             END IF;
             RETURN 'refused_evidence_conflict';
         END IF;
-        SELECT sl.id AS line_id, sl.gross_minor, s.provider_ref,
-               (SELECT m.id FROM public.ledger_settlement_matches m WHERE m.line_id = sl.id ORDER BY m.id DESC LIMIT 1)
-                   AS match_id INTO e
+        SELECT sl.id AS line_id, sl.gross_minor, s.provider_ref INTO e
             FROM public.ledger_settlement_lines sl JOIN public.ledger_settlements s ON s.id = sl.settlement_id
             WHERE sl.id = v_id;
         v_diff := e.gross_minor - g.amount_inr_paise;  -- settled GROSS minus provisional: fees and tax never enter it
@@ -175,7 +184,7 @@ SETTLE_SQL = f"""
             VALUES (p_donation, g.streamer_id, g.provider, g.currency, g.amount_minor, g.amount_inr_paise,
                     COALESCE(g.exchange_rate_inr, round(g.amount_inr_paise::numeric / g.amount_minor, 6)),
                     e.gross_minor, round(e.gross_minor::numeric / g.amount_minor, 8), v_diff,
-                    g.id, '{EVIDENCE}', e.line_id, e.match_id, e.provider_ref)
+                    g.id, '{EVIDENCE}', e.line_id, v_match, e.provider_ref)
             RETURNING id INTO v_id;
         IF v_diff = 0 THEN
             RETURN 'settled_zero';  -- the record alone is the settled marker (K1)
@@ -200,13 +209,34 @@ PENDING_SQL = f"""
         IF p_max IS NULL OR p_max < 1 OR p_max > 1000 THEN
             RAISE EXCEPTION 'max is between 1 and 1000' USING ERRCODE = 'invalid_parameter_value';
         END IF;
+        -- Candidates come from each line's CURRENT match (as settle reads it), in two bounded groups, so a donation
+        -- that cannot settle never holds back the ones behind it:
+        --   settle:  no record yet and its current evidence agrees on one value (each of these leaves the set);
+        --   alert:   evidence that disagrees, or a record whose current evidence now differs (drift after
+        --            settlement); settle refuses and alerts, never overwrites. A donation alerted in the last day is
+        --            skipped, so the next ones are reached and each is re-alerted daily (settle's own dedupe window).
         FOR d IN
-            SELECT g.donation_id FROM public.ledger_entries g
-            WHERE g.entry_kind = 'gross_recognized' AND g.currency <> 'INR' AND g.provider = 'razorpay'
-              AND NOT EXISTS (SELECT 1 FROM public.ledger_fx_settlements f WHERE f.donation_id = g.donation_id)
-              AND EXISTS (SELECT 1 FROM public.ledger_settlement_matches m WHERE m.ledger_entry_id = g.id
-                          AND m.class IN ('exact', 'fx_difference'))
-            ORDER BY g.id LIMIT p_max
+            WITH cur AS (
+                SELECT DISTINCT ON (m.line_id) m.class, m.ledger_entry_id, sl.gross_minor, sl.currency, sl.kind
+                FROM public.ledger_settlement_matches m JOIN public.ledger_settlement_lines sl ON sl.id = m.line_id
+                ORDER BY m.line_id, m.id DESC),
+            ev AS (
+                SELECT c.ledger_entry_id, count(DISTINCT c.gross_minor) AS n_values, min(c.gross_minor) AS gross
+                FROM cur c WHERE c.kind = 'payment' AND c.currency = 'INR' AND c.class IN ('exact', 'fx_difference')
+                GROUP BY c.ledger_entry_id),
+            cand AS (
+                SELECT g.id, g.donation_id, ev.n_values, ev.gross, f.id AS record_id, f.settled_inr_paise AS recorded
+                FROM ev JOIN public.ledger_entries g ON g.id = ev.ledger_entry_id
+                LEFT JOIN public.ledger_fx_settlements f ON f.donation_id = g.donation_id
+                WHERE g.entry_kind = 'gross_recognized' AND g.currency <> 'INR' AND g.provider = 'razorpay')
+            (SELECT c.donation_id FROM cand c WHERE c.record_id IS NULL AND c.n_values = 1 ORDER BY c.id LIMIT p_max)
+            UNION ALL
+            (SELECT c.donation_id FROM cand c
+             WHERE (c.n_values > 1 OR (c.record_id IS NOT NULL AND c.gross <> c.recorded))
+               AND NOT EXISTS (SELECT 1 FROM public.system_alerts a WHERE a.context ->> 'kind' = '{ALERT_KIND}'
+                               AND a.context ->> 'donation_id' = c.donation_id::text
+                               AND a.created_at > now() - interval '1 day')
+             ORDER BY c.id LIMIT p_max)
         LOOP
             v_out := public.ledger_fx_settle(d);
             v_counts := jsonb_set(v_counts, ARRAY[v_out], to_jsonb(COALESCE((v_counts ->> v_out)::integer, 0) + 1));

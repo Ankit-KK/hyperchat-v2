@@ -84,8 +84,9 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          "payment_reconciliation_mismatch", "payment_early_fraud_warning",
          # migration 0088 (W8): the Stripe reconciler's unmatched finding and the monitor's unsignaled expiry
          "stripe_reconciliation_unmatched", "stripe_expiry_unsignaled",
-         # migration 0098 (A1), written only by its settle definer as the owner (critical): a re-record with
-         # different settlement values, or two evidence lines that disagree (ids only; nothing is overwritten)
+         # migration 0098 (A1), written only by its settle definer as the owner (critical), also on every walker
+         # pass: newer evidence that differs from the record, or two evidence lines that disagree (ids only;
+         # nothing is overwritten)
          "fx_settlement_conflict")
 DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed", "payment_recovered",
                  "payment_recovery_refused", "alert_rearmed", "exchange_rates_recorded_move", "exchange_rates_refused",

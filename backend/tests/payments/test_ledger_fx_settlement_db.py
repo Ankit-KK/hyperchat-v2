@@ -308,3 +308,116 @@ def test_the_fx_settlement_writers_touch_no_payout_table_rule_or_function():
         assert calls <= {"ledger_fx_settle"}, (name, calls)  # pg_catalog only, plus the walker's call of settle
     entry = re.search(r"INSERT\s+INTO\s+public\.ledger_entries.*?;", bodies["ledger_fx_settle(uuid)"], re.S | re.I)
     assert "'fx_settlement_adjustment'" in entry.group(0) and "'fx'" in entry.group(0)  # its one ledger row: the fx kind
+
+
+# ── review round 1: current-match evidence, no starvation, drift alerts, a concurrent reversal ──
+
+def _walk(n: int) -> dict:
+    with fixture_db() as conn:
+        return conn.execute("SELECT public.ledger_fx_settle_pending(%s)", (n,)).fetchone()[0]
+
+
+def _current_match(did: str) -> tuple:
+    """(line, newest match id of that line, its class) for the donation's one settlement line."""
+    with fixture_db() as conn:
+        return conn.execute("SELECT m.line_id, (SELECT max(n.id) FROM public.ledger_settlement_matches n "
+                            "WHERE n.line_id = m.line_id), m.class FROM public.ledger_settlement_matches m "
+                            "WHERE m.donation_id = %s ORDER BY m.id DESC LIMIT 1", (did,)).fetchone()
+
+
+def _rematch(did: str, cls: str) -> int:
+    """A later 0094 rematch of the donation's line, inserted as the owner exactly as ledger_settlement_rematch writes
+    it: 'pending' (the line is no longer settled), 'unmatched' (no donation) or a fresh copy of its settled match."""
+    with fixture_db() as conn:
+        m = conn.execute("SELECT line_id, class, ledger_entry_id, expected_inr_paise, settled_inr_paise, diff_paise "
+                         "FROM public.ledger_settlement_matches WHERE donation_id = %s AND class IN "
+                         "('exact', 'fx_difference') ORDER BY id DESC LIMIT 1", (did,)).fetchone()
+        row = {"pending": (m[0], "pending", did, m[2], m[3], None, None),
+               "unmatched": (m[0], "unmatched", None, None, None, None, None),
+               "settled": (m[0], m[1], did, m[2], m[3], m[4], m[5])}[cls]
+        return conn.execute("INSERT INTO public.ledger_settlement_matches (line_id, class, donation_id, ledger_entry_id, "
+                            "expected_inr_paise, settled_inr_paise, diff_paise) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+                            "RETURNING id", row).fetchone()[0]
+
+
+def _cited(did: str) -> int:
+    with fixture_db() as conn:
+        return conn.execute("SELECT evidence_match_id FROM public.ledger_fx_settlements WHERE donation_id = %s",
+                            (did,)).fetchone()[0]
+
+
+def test_the_walker_is_not_starved_by_donations_that_cannot_settle(importer):  # noqa: F811
+    """Two donations that can never settle sit at the lowest ids: one whose two settled lines disagree
+    (refused_evidence_conflict) and one whose line went back to pending (awaiting_evidence). A walker of max 1 still
+    settles the next donation, and the conflicting one is alerted once and then skipped for the day."""
+    sid = _creator()
+    (stuck, ps), (pending, pp), (ok, po) = _rzp_usd(sid), _rzp_usd(sid), _rzp_usd(sid)
+    _settled_line(importer, ps, 891500)
+    _settled_line(importer, ps, 891000)
+    _settled_line(importer, pp, 891500)
+    _rematch(pending, "pending")
+    _settled_line(importer, po, 891500)
+    assert _walk(1) == {"settled": 1, "refused_evidence_conflict": 1}
+    assert _record(ok) is not None and _record(stuck) is None and _record(pending) is None
+    assert _alerts(stuck) == ["refused_evidence_conflict"] and _alerts(pending) == []
+    assert _walk(1) == {}  # nothing left to settle; the alerted conflict waits for its next day
+    assert sorted(_unsettled(sid)) == sorted([stuck, pending])
+
+
+def test_the_record_cites_the_current_match_it_settled_on_never_an_older_or_another_one(importer):  # noqa: F811
+    """Evidence is the line's NEWEST match, filtered after "newest per line": a line rematched to 'unmatched' is no
+    evidence even though an older exact match for this donation exists; once settled again, the record cites exactly
+    the newest match, the one settle read."""
+    did, pid = _rzp_usd(_creator())
+    _settled_line(importer, pid, 891500)
+    _rematch(did, "unmatched")
+    assert _settle(did) == "awaiting_evidence" and _record(did) is None
+    newest = _rematch(did, "settled")
+    assert _settle(did) == "settled"
+    line, last, cls = _current_match(did)
+    assert _cited(did) == newest == last and cls in ("exact", "fx_difference")
+    with fixture_db() as conn:  # one read of the matches, in one statement: no second lookup of the cited match
+        body = conn.execute("SELECT prosrc FROM pg_proc WHERE oid = 'public.ledger_fx_settle(uuid)'::regprocedure"
+                            ).fetchone()[0]
+    assert len(re.findall(r"public\.ledger_settlement_matches\b", body)) == 2  # the newest-per-line read and its lines
+
+
+def test_drift_after_settlement_is_alerted_by_the_walker_and_never_overwrites(importer):  # noqa: F811
+    did, pid = _rzp_usd(_creator())
+    _settled_line(importer, pid, 891500)
+    assert _walk(1000).get("settled", 0) >= 1
+    before, entries = _record(did), _fx_entries(did)
+    _settled_line(importer, pid, 891000)  # a later settlement file settles the same payment at a different gross
+    assert _walk(1000).get("refused_conflict") == 1
+    assert _alerts(did) == ["refused_conflict"] and _record(did) == before and _fx_entries(did) == entries
+    assert "refused_conflict" not in _walk(1000) and _alerts(did) == ["refused_conflict"]  # once per day
+
+
+def test_settle_and_a_concurrent_poster_reversal_serialise_on_the_ledger_lock(importer):  # noqa: F811
+    """0067's per-donation lock orders the FX settle and the poster's reversal of a USD refund: both complete, the
+    settlement writes one record and one fx entry, the reversal is posted, and neither errors."""
+    from tests.payments.test_ledger_db import _refund
+    did, pid = _rzp_usd(_creator())
+    _settled_line(importer, pid, 891500)
+    _refund(did, pid, 2500, [], currency="USD")
+    start, out, errors = threading.Barrier(2), {}, []
+
+    def run(name, call):
+        try:
+            start.wait(timeout=10)
+            out[name] = call()
+        except Exception as exc:  # noqa: BLE001 (asserted below)
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run, args=("settle", lambda: _settle(did))),
+               threading.Thread(target=run, args=("reverse", lambda: _post(did)))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert errors == [] and out == {"settle": "settled", "reverse": "reversed"}
+    assert _fx_entries(did) == [(0, 760, "fx", True)]
+    with fixture_db() as conn:
+        kinds = {r[0] for r in conn.execute("SELECT entry_kind FROM public.ledger_entries WHERE donation_id = %s",
+                                            (did,))}
+    assert "component_reversal" in kinds
