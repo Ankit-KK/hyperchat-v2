@@ -300,6 +300,16 @@ class Settings(BaseSettings):
     # an attempt can no longer be paid before a gateway switch, and for the card-country risk signal (P-2). The checkout
     # key above should itself be a restricted key with only Checkout Session write. Unset = no switch away from Stripe.
     stripe_readonly_key: SecretStr | None = None
+    # A5 / migration 9201 (app.ledger.settlement_sync, its own unit and role hyperchat_settle): settlement credentials,
+    # used for reads only. Unset (default) = the sync refuses to run and contacts nobody. The Stripe key must be a
+    # restricted key (rk_) with read access to payouts and balance transactions only. A Razorpay key CANNOT be scoped
+    # read-only: the client only sends GETs, but the key itself could write, so it is a dedicated key stored only in
+    # the sync unit's environment file (owner input).
+    settlement_sync_razorpay_key_id: SecretStr | None = None
+    settlement_sync_razorpay_key_secret: SecretStr | None = None
+    settlement_sync_stripe_key: SecretStr | None = None
+    settlement_sync_interval_hours: int = Field(default=6, ge=1, le=168)
+    settlement_sync_lookback_days: int = Field(default=7, ge=1, le=90)  # the first sync's window (no watermark yet)
     # OD-S01-3 (a): the pepper of the routing record's IP hash (HMAC-SHA256); unset = no IP hash is stored
     routing_ip_pepper: SecretStr | None = None
 
@@ -333,6 +343,14 @@ class Settings(BaseSettings):
         pepper = _secret_value(self.routing_ip_pepper)
         if pepper and len(pepper) < 32:
             raise ValueError("Refusing to start: HYPERCHAT_ROUTING_IP_PEPPER needs at least 32 characters")
+        sync = _secret_value(self.settlement_sync_stripe_key)
+        if sync and (not sync.startswith("rk_") or key_mode(sync) != expected):
+            raise ValueError(f"Refusing to start: HYPERCHAT_SETTLEMENT_SYNC_STRIPE_KEY must be a {expected}-mode "
+                             "Stripe restricted key (rk_) here, never a secret key")
+        rzp = _secret_value(self.settlement_sync_razorpay_key_id)
+        if rzp and not rzp.startswith("rzp_live_" if expected == "live" else "rzp_test_"):
+            raise ValueError(f"Refusing to start: HYPERCHAT_SETTLEMENT_SYNC_RAZORPAY_KEY_ID must be a {expected}-mode "
+                             "Razorpay key here")
         return self
 
     # ── Didit identity verification (KYC PR3, app.kyc). Creator OWNERS verify their identity; starting one is
