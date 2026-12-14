@@ -96,7 +96,7 @@ Each drop-in resets `ExecStart=` and re-issues the unit's **own** command behind
 
 ```
 ExecStart=
-ExecStart=/usr/local/sbin/hyperchat-maint-jobwrap --unit %n --wait 3h --alert-every 30m -- /opt/hyperchat/current/venv/bin/python -m app.backup.offsite upload --config /etc/hyperchat-backup/offsite-dev.env --latest
+ExecStart=/usr/local/sbin/hyperchat-maint-jobwrap --unit %n --wait forever --alert-every 30m -- /opt/hyperchat/current/venv/bin/python -m app.backup.offsite upload --config /etc/hyperchat-backup/offsite-dev.env --latest
 ```
 
 The wrapper takes the shared lock in slices of `--alert-every`; on every slice that passes without the lock it sends
@@ -218,7 +218,8 @@ hyperchat-maint-drain status --name deploy-0097
 `hyperchat-maint-alert@<instance>.service` renders a Discord message from `/run/hyperchat-maint/alert/<instance>`
 (a systemd credential) with `hyperchat-maint-notify`, through the same `notify.curl` credential as the off-site and
 pgcheck alerts; the off-site and pgcheck notifiers are not touched. Kinds: `waiting` (job DELAYED by maintenance),
-`exhausted` (job NOT RUN, lock held for the whole wait), `missing-lock`, `refused` (lock file unsafe), `paused` (financial
+`exhausted` (job NOT RUN, lock held for the whole wait), `stopped` (job NOT RUN: stopped or rebooted while it
+waited; its Persistent= timer has already counted the run, start the unit by hand), `missing-lock`, `refused` (lock file unsafe), `paused` (financial
 jobs LEFT PAUSED), `paused-lost` (paused financial jobs came BACK AT BOOT), `resumed`, `test`. `hyperchat-maint-notify --dry-run-all` prints every text without sending.
 The S0-6 backup monitor's freshness rules are unchanged: a backup delayed past its freshness limit is reported by the
 monitor as before, in addition to the interlock's own alert.

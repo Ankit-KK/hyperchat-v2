@@ -82,7 +82,7 @@ case $rc in
      # and say so loudly. No maintenance can hold a lock that does not exist.
      alert missing-lock "$UNIT ran without the maintenance interlock: $LOCK does not exist (check systemd-tmpfiles and the install steps)"
      run_job "no lock file" "$@" ;;
-  *) alert refused "$UNIT NOT run: $LOCK is unsafe (owner, mode or type); the unit retries in RestartSec, fix the file first"
+  *) alert refused "$UNIT NOT run: $LOCK is unsafe (owner, mode or type); fix the file, then start the unit by hand"
      exit "$EX_LOCKWAIT" ;;
 esac
 
@@ -104,7 +104,13 @@ fi
 
 # ── the shared lock, in slices of --alert-every, up to --wait ─────────────────────────────────────────────────────────
 t0=$(date +%s); flock_child=""
-trap '[ -n "$flock_child" ] && kill "$flock_child" 2>/dev/null; exit 143' TERM INT
+# A stop or reboot while waiting: the Persistent= timer has already counted this run, so say loudly that it did not happen.
+stopped_while_waiting() {
+  [ -n "$flock_child" ] && kill "$flock_child" 2>/dev/null
+  alert stopped "$UNIT NOT run: stopped (host stop or reboot) after $(( $(date +%s) - t0 ))s waiting for the host maintenance lock; its timer has already counted this run, start the unit by hand after the maintenance"
+  exit 143
+}
+trap stopped_while_waiting TERM INT
 if hcm_exclusive_held "$fd"; then hcm_log "$UNIT: maintenance holds the lock ($(hcm_holder_info | tr '\n' ' ')); waiting $(wait_text)"; fi
 while :; do
   elapsed=$(( $(date +%s) - t0 ))

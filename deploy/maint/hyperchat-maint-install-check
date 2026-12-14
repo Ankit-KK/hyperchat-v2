@@ -47,15 +47,14 @@ for d in "$src"/*.service.d; do
       if [ -z "$REPO" ]; then fail "$u: $usr is not in group hyperchat-maint (SupplementaryGroups= in the drop-in covers it only if the group exists)"; else info "$u: $usr not in hyperchat-maint yet (the drop-in adds it as a supplementary group)"; fi; fi
   fi
   if [ -z "$REPO" ]; then
-    if systemd-analyze verify --recursive-errors=no "$u" >/tmp/.hcm-verify.$$ 2>&1; then pass "$u: systemd-analyze verify"; else fail "$u: systemd-analyze verify: $(head -1 /tmp/.hcm-verify.$$)"; fi
-    rm -f /tmp/.hcm-verify.$$
+    if vout=$(systemd-analyze verify --recursive-errors=no "$u" 2>&1); then pass "$u: systemd-analyze verify"; else fail "$u: systemd-analyze verify: $(head -1 <<<"$vout")"; fi
   fi
 done
 [ "$found" -gt 0 ] || fail "no drop-ins found under $src"
 
 echo "== pgbackup (lock inside the script; the S0-6 monitor pins the unit)"
 pg=/usr/local/sbin/hyperchat-pgbackup; [ -n "$REPO" ] && pg="$REPO/deploy/backup/hyperchat-pgbackup.sh"
-if grep -q 'exec "$_wrap" --unit "$_unit" --wait 3h' "$pg" 2>/dev/null; then pass "$pg re-runs itself through the wrapper"; else fail "$pg has no interlock block"; fi
+if grep -q 'exec "$_wrap" --unit "$_unit" --wait forever --alert-every 30m' "$pg" 2>/dev/null; then pass "$pg re-runs itself through the wrapper"; else fail "$pg has no interlock block"; fi
 for u in hyperchat-dev-pgbackup.service hyperchat-pgbackup.service; do
   [ -e "/etc/systemd/system/$u.d/50-hyperchat-maint.conf" ] && fail "$u must have NO interlock drop-in (monitor pins DropInPaths)"
 done

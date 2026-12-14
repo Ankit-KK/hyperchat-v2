@@ -42,6 +42,12 @@ check "wrapper logged the wait" grep -q 'waiting up to 2s' "$T/wrap.err"
 "$LOCK" status --quiet; expect_rc "status --quiet held" 1 $?
 "$LOCK" status >"$T/status.out"; grep -q 'EXCLUSIVE held' "$T/status.out"; expect_rc "status names the exclusive holder" 0 $?
 
+echo "# 4c. a waiting job that is stopped (host stop or reboot) says so before it dies"
+"$WRAP" --unit "$U" --wait forever --alert-every 30 -- touch "$T/stopped-ran" 2>"$T/wrap.err" & wj=$!
+sleep 1; kill -TERM "$wj"; wait "$wj" 2>/dev/null; rc=$?
+expect_rc "wrapper exits 143 on SIGTERM while waiting" 143 "$rc"
+check "job did not run" test ! -e "$T/stopped-ran"
+check "a 'stopped' alert was written" grep -q '^kind=stopped' "$HYPERCHAT_MAINT_RUNDIR/alert/$U"
 echo "# 5. busy refusal: maintenance that cannot get the lock in time changes nothing and exits 70"
 "$LOCK" run --wait 1 -- touch "$T/maint-ran" 2>"$T/lock.err"; expect_rc "second maintenance refused" 70 $?
 check "refused maintenance did not run" test ! -e "$T/maint-ran"
@@ -88,6 +94,8 @@ check "...marker removed when the allow window closed" test ! -e "$HYPERCHAT_MAI
 check "...via the environment" grep -q 'environment' "$T/wrap.err"
 "$LOCK" run -- "$LOCK" allow other.service -- "${NOENV[@]}" "$WRAP" --unit "$U" --wait 1 -- true 2>/dev/null; expect_rc "a unit not allowed waits and gives up (73 inside the holder)" 73 $?
 "$LOCK" run -- sh -c "\"$LOCK\" allow $U -- true; env -u HYPERCHAT_MAINT_LOCK_PID -u HYPERCHAT_MAINT_LOCK_START \"$WRAP\" --unit $U --wait 1 -- true" 2>/dev/null; expect_rc "the same unit OUTSIDE the allow window waits again (a timer-fired run mid-maintenance)" 73 $?
+"$LOCK" run -- sh -c "\"$LOCK\" allow $U -- sleep 30 & sleep 0.5; kill -9 \$!; true" 2>/dev/null
+check "a marker left by a killed allow is removed when the run ends" test ! -e "$HYPERCHAT_MAINT_RUNDIR/allow/$U"
 "$LOCK" allow "$U" -- true 2>/dev/null; expect_rc "allow outside a run is refused" 71 $?
 "$LOCK" run -- sh -c "HYPERCHAT_MAINT_LOCK_PID=2147483000 \"$LOCK\" allow $U -- true" 2>/dev/null; expect_rc "allow with a forged holder pid is refused" 71 $?
 mkdir -p "$HYPERCHAT_MAINT_RUNDIR/allow"; printf 'pid=%s\nstart=1\n' 2147483000 >"$HYPERCHAT_MAINT_RUNDIR/allow/$U"
@@ -133,7 +141,12 @@ echo "# 12. --job-timeout bounds the job, not the wait"
 "$WRAP" --unit "$U" --wait 1 --job-timeout 1 -- sleep 5 2>/dev/null; expect_rc "job killed by timeout" 124 $?
 
 echo "# 13. the notifier renders every kind without sending"
-n=$("$NOTIFY" --dry-run-all | grep -c '\[maintenance interlock\]'); check "dry-run-all prints 10 messages (got $n)" test "$n" = 10
+n=$("$NOTIFY" --dry-run-all | grep -c '\[maintenance interlock\]'); check "dry-run-all prints 11 messages (got $n)" test "$n" = 11
+echo "# 15. the install pre-check in repository mode agrees with the shipped files"
+bash "$MAINT/hyperchat-maint-install-check" --repo "$MAINT/../.." >"$T/check.out" 2>&1; rc=$?
+grep -v '^INFO\|^PASS\|^==\|^RESULT' "$T/check.out" | sed 's/^/    /'
+expect_rc "install-check --repo passes (RESULT PASS)" 0 "$rc"
+check "...and it checks the backup script's self-wrap" grep -q 'PASS .*re-runs itself through the wrapper' "$T/check.out"
 "$NOTIFY" --dry-run "$HYPERCHAT_MAINT_RUNDIR/alert/$U" | grep -q 'job NOT run, lock file unsafe'; expect_rc "dry-run renders a real detail file" 0 $?
 "$NOTIFY" --dry-run | grep -q '^\[DEV\] \[maintenance interlock\] job DELAYED by maintenance: hyperchat-dev-pgbackup.service'; expect_rc "sample message is labelled DEV" 0 $?
 

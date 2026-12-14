@@ -18,6 +18,7 @@ title() {  # title KIND -> the fixed heading per kind
     waiting) echo "job DELAYED by maintenance" ;;
     overdue) echo "job OVERDUE: maintenance has held the lock over 3 h" ;;
     exhausted) echo "job NOT RUN, lock held for the whole wait" ;;
+    stopped) echo "job NOT RUN, stopped while waiting" ;;
     missing-lock) echo "lock file missing, job ran unguarded" ;;
     refused) echo "job NOT run, lock file unsafe" ;;
     paused) echo "financial jobs LEFT PAUSED" ;;
@@ -50,7 +51,7 @@ case ${1:-} in
   --dry-run)
     if [ -n "${2:-}" ]; then render "$2"; else tmp=$(mktemp); sample waiting >"$tmp"; render "$tmp"; rm -f "$tmp"; fi; echo; exit 0 ;;
   --dry-run-all)
-    tmp=$(mktemp); for k in waiting overdue exhausted missing-lock refused paused paused-lost resumed test unknown; do sample "$k" >"$tmp"; render "$tmp"; echo; done
+    tmp=$(mktemp); for k in waiting overdue exhausted stopped missing-lock refused paused paused-lost resumed test unknown; do sample "$k" >"$tmp"; render "$tmp"; echo; done
     rm -f "$tmp"; exit 0 ;;
   "") ;;
   -*) echo "usage: hyperchat-maint-notify [INSTANCE | --dry-run [FILE] | --dry-run-all]" >&2; exit 2 ;;

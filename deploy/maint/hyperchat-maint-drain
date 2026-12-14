@@ -145,6 +145,7 @@ cmd_pause() {
   # shellcheck disable=SC2329
   abort_pause() {
     [ "$COMPLETED" = 1 ] && return 0
+    COMPLETED=1   # the TERM trap and the EXIT trap both call this; once
     hcm_log "pause interrupted: restoring the timers exactly as recorded; nothing is left paused"
     if printf '%s\n' "${lines[@]}" | restore_timers; then rm -f "$STATE"
     else

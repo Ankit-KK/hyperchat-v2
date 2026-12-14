@@ -135,6 +135,8 @@ cleanup() {
   local m
   if [ -n "${WROTE_HOLDER:-}" ] && [ -f "$HCM_RUNDIR/holder" ] && grep -qx "pid=$$" "$HCM_RUNDIR/holder"; then rm -f "$HCM_RUNDIR/holder"; fi
   for m in "${WROTE_ALLOW[@]}"; do [ -f "$m" ] && rm -f "$m"; done
+  # markers of an `allow` that was killed outright name this holder's pid: nothing may outlive the run
+  if [ -n "${WROTE_HOLDER:-}" ]; then grep -lx "pid=$$" "$HCM_RUNDIR"/allow/* 2>/dev/null | xargs -r rm -f || true; fi
   return 0
 }
 
