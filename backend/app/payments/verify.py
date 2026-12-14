@@ -2452,7 +2452,7 @@ HEAD_DELTAS = {
         "reads the export body), the one step-up bound export definer (EXECUTE hyperchat_app; the actor is the "
         "claimed grant's user, who must be the recorded owner account), and ledger_payout_batch_problem replaced by "
         "its two-argument form (the one-argument signature is dropped) with approve, manifest, reject and "
-        "walk_prepare re-rendered from 0090 (call site, terminal-event list and expiry clock only); the owner-only "
+        "walk_prepare re-rendered from 0090 (call site, terminal-event list and expiry clock; reject owner-only, owner decision 12-13); the owner-only "
         "ledger_payout_batch_payment_block refuses every step while 0084's gate is closed or a block is in force. "
         "L2 fence (owner 12-13): the statement trigger payout_source_fence (payout lock SHARED) on every block, gate "
         "and figures source table, and the owner-only ledger_payout_lock (EXCLUSIVE, READ COMMITTED only, bounded "

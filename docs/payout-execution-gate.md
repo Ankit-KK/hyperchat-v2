@@ -137,14 +137,20 @@ reconciler findings and ledger rows. So the fence is on the sources.
     inside: the CSV is built in SQL.
   * While an action is queued, new source writes wait behind it for at most the same 5 s.
 
+* **Re-checked after merging 0091-0096 (main 40e5201f).** The new code adds no payout-lock interaction. 0094's
+  settlement import writes only its own tables, none of them fenced, under its own `setl` lock, which payout
+  actions never take, and a test asserts that no payout function reads those tables. 0096's gated walker writes
+  `ledger_entries` as 0083's walker does, so it is an ordinary shared-lock writer (D2). The only new row locks are
+  on `legal_document_kinds` (0091) and `stepup_enforcement` (0095), and no payout action touches either.
+
 ### Not built
 
 The post-export `withdraw_requested` / `withdrawn` states are not built (owner decision 12-13: an exported batch is
 immutable until A3).
 
-* An exported batch keeps its instructions deducted from the creators' balances. There is **no abandon path**. If the
-  file was never used, the owner voids it by hand after confirming that nothing was paid (an owner-run SQL
-  statement, recorded in the owner's own log); until then the balance stays deducted.
+* An exported batch keeps its instructions deducted from the creators' balances until A3 (the result import). There
+  is **no abandon path, manual void or cancellation**: no route, function or documented owner SQL changes an exported
+  batch before A3 decides what happened to it.
 
 ## What the execution step needs (none of it exists, none of it is authorised)
 

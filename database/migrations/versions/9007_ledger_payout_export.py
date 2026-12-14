@@ -32,8 +32,8 @@ Objects:
           0084's payment_payout_gate() and payout_blocks_in_force() for every included creator. Also run on a
           re-delivery. It runs in the action's transaction, after the payout advisory lock and before the step-up
           claim: a refusal writes nothing. W4's source writers take that lock SHARED (the L2 fence below).
-          approve, manifest, reject and walk_prepare are re-rendered from 0090 with only their call site or their
-          terminal-event list changed.
+          approve, manifest, reject and walk_prepare are re-rendered from 0090 with their call site or their
+          terminal-event list changed (and reject made owner-only, below).
 * L2 fence (owner 12-13, MANDATORY; PR353-CANCELLATION-AND-L2-PROPOSAL §2): a payout block is DERIVED from source
           facts (0084: nothing sets or clears one), so every relation the block, gate and figures predicates read
           (FENCED below) carries the statement trigger <table>_payout_fence (payout_source_fence(): the payout lock
