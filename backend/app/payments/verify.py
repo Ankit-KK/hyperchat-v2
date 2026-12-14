@@ -2484,6 +2484,30 @@ HEAD_DELTAS = {
         runtime_rights={"ledger_payout_exports": frozenset(),
                         "ledger_payout_export_deliveries": frozenset({("hyperchat_app", "SELECT")})},
     ),
+    "0098": _delta(
+        "A1 core (0098, assigned by the owner 2026-12-14; owner decision A1 2026-12-13): settlement FX at the actual evidenced rate. The "
+        "append-only ledger_fx_settlements (0067's ledger_entries_append_only, the owner too; readonly SELECT only; the "
+        "verifier reads none of its rows) holds one record per non-INR donation, the settled marker, a zero difference "
+        "included; ledger_fx_settle and its walker ledger_fx_settle_pending (SECURITY DEFINER, EXECUTE the owner only) "
+        "write the record and, only for a non-zero difference, 0083's fx_settlement_adjustment entry. ledger_fx_unsettled "
+        "is re-rendered (same signature and owner-only ACL) over every recognized non-INR donation on both gateways "
+        "without a record. No payout figure, share, rule, instruction or batch function is written or replaced.",
+        functions={"ledger_fx_settle": _fn("p_donation uuid", "text", "plpgsql", _SPT_ONLY),
+                   "ledger_fx_settle_pending": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
+        pins={"ledger_fx_settle": "5a5811daf146783f7966761ba5752b87",  # md5(prosrc), PostgreSQL 17
+              "ledger_fx_settle_pending": "b1aa101e03369182b4b9aeb6fb205bb9",
+              "ledger_fx_unsettled": "ac607d5d79095b0d9b523fe902ee8bda"},  # re-pinned: the A1 re-render (K2)
+        triggers={("ledger_fx_settlements", "ledger_fx_settlements_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_fx_settlements", "ledger_fx_settlements_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset({"ledger_fx_settle", "ledger_fx_settle_pending"}),
+        fn_acls={"ledger_fx_settle": frozenset(), "ledger_fx_settle_pending": frozenset(),
+                 "ledger_fx_unsettled": frozenset()},  # re-revoked by the re-render: still owner-only
+        relations={"ledger_fx_settlements": {"data": False}},
+        table_acls={"ledger_fx_settlements": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"ledger_fx_settlements": frozenset()},
+    ),
     "0099": _delta(
         "A5 automated settlement synchronization (0099 on 0098; owner decision A5 2026-12-13): READ-ONLY "
         "provider settlements written into 0094's tables as API batches (batches.source widened, an API batch has no "
