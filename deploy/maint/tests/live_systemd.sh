@@ -34,7 +34,7 @@ export HYPERCHAT_MAINT_LOCK="$R/lock/hyperchat-maint.lock" HYPERCHAT_MAINT_JOBS_
 export HYPERCHAT_MAINT_RUNDIR="$R/run" HYPERCHAT_MAINT_STATEDIR="$R/state" HYPERCHAT_MAINT_GROUP="$G"
 export HYPERCHAT_MAINT_ALERT_TEMPLATE="hcmaint-test-alert@" HYPERCHAT_MAINT_LIB="$MB/hyperchat-maint-common.sh"
 ENVLINES="Environment=HYPERCHAT_MAINT_LOCK=$HYPERCHAT_MAINT_LOCK HYPERCHAT_MAINT_JOBS_LOCK=$HYPERCHAT_MAINT_JOBS_LOCK HYPERCHAT_MAINT_RUNDIR=$HYPERCHAT_MAINT_RUNDIR HYPERCHAT_MAINT_GROUP=$G HYPERCHAT_MAINT_ALERT_TEMPLATE=hcmaint-test-alert@ HYPERCHAT_MAINT_LIB=$HYPERCHAT_MAINT_LIB"
-UNITS=(hcmaint-test-job.service hcmaint-test-tight.service hcmaint-test-user.service hcmaint-test-userroot.service hcmaint-test-onfailure.service hcmaint-test-alert@.service hcmaint-test-pgb.service hyperchat-hcmaint-test-worker-stubborn.service hyperchat-hcmaint-test-worker-nice.service)
+UNITS=(hcmaint-test-pers.timer hcmaint-test-pers.service hcmaint-test-job.service hcmaint-test-tight.service hcmaint-test-user.service hcmaint-test-userroot.service hcmaint-test-onfailure.service hcmaint-test-alert@.service hcmaint-test-pgb.service hyperchat-hcmaint-test-worker-stubborn.service hyperchat-hcmaint-test-worker-nice.service)
 PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); echo "  ok   $*"; }
 fail() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
@@ -249,6 +249,32 @@ check "boot-check found the stopped job in the journal" grep -q 'hcmaint-test-ti
 check "...and wrote a notrun alert for it" grep -q '^kind=notrun' "$R/run/alert/hcmaint-test-tight.service"
 wait_for 10 bash -c "journalctl -u 'hcmaint-test-alert@hcmaint-test-tight.service.service' --no-pager -o cat | grep -q 'NOT RUN before the reboot'" && ok "alert unit rendered the not-run message" || fail "alert unit did not render the not-run message"
 systemctl reset-failed hcmaint-test-tight.service 2>/dev/null
+
+echo "# L2d. no log at all: boot-check finds a run skipped by the reboot from the holder record and the REAL timer stamp"
+cat >/run/systemd/system/hcmaint-test-pers.service <<UNIT
+[Unit]
+Description=interlock live test: the job of a persistent timer
+[Service]
+Type=oneshot
+ExecStart=/bin/true
+UNIT
+cat >/run/systemd/system/hcmaint-test-pers.timer <<UNIT
+[Unit]
+Description=interlock live test: a persistent timer
+[Timer]
+OnActiveSec=1s
+Persistent=true
+UNIT
+systemctl daemon-reload; systemctl start hcmaint-test-pers.timer
+wait_for 10 bash -c "systemctl show -p LastTriggerUSec --value --timestamp=unix hcmaint-test-pers.timer | grep -q '^@[0-9]'" || fail "the test timer never triggered"
+now=$(date +%s)
+printf 'boot_id=00000000-0000-0000-0000-000000000000\nsince_epoch=%s\npid=1\nstart=1\nreason=live test\n' $((now - 300)) >"$R/state/holder.state"
+rm -f "$R/run/alert/hcmaint-test-pers.service"
+HYPERCHAT_MAINT_FOREVER_TIMERS=hcmaint-test-pers HYPERCHAT_MAINT_BOOT_START=$((now + 5)) HYPERCHAT_MAINT_BOOT=0 HYPERCHAT_MAINT_STATEDIR="$R/state" \
+  bash "$MB/hyperchat-maint-drain" boot-check 2>"$R/boot.err"; expect "boot-check with a previous-boot holder record" 0 $?
+check "the skipped run is reported from systemd's own timer stamp (no log)" grep -q 'no log needed' "$R/run/alert/hcmaint-test-pers.service"
+check "the holder record is consumed" test ! -e "$R/state/holder.state"
+systemctl stop hcmaint-test-pers.timer 2>/dev/null
 
 echo "# L3. deadlock avoidance through systemctl start from inside the holder"
 : >"$R/marks/job"

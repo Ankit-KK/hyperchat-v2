@@ -13,6 +13,8 @@ echo "# 1. a maintenance command runs under both locks, files are created safely
 check "lock file root-only mode" test "$(stat -c %a "$HYPERCHAT_MAINT_LOCK")" = 600
 check "jobs lock root-only without the group" test "$(stat -c %a "$HYPERCHAT_MAINT_JOBS_LOCK")" = 600
 check "holder record removed after the command" test ! -e "$HYPERCHAT_MAINT_RUNDIR/holder"
+check "persistent holder record removed after the command" test ! -e "$HYPERCHAT_MAINT_STATEDIR/holder.state"
+"$LOCK" run -- sh -c 'grep -q "^since_epoch=[0-9]" "$HYPERCHAT_MAINT_STATEDIR/holder.state" && grep -q "^boot_id=" "$HYPERCHAT_MAINT_STATEDIR/holder.state"'; expect_rc "persistent holder record (boot id, since) exists while the lock is held" 0 $?
 check "lock free afterwards" not exclusive_held "$HYPERCHAT_MAINT_LOCK"
 "$LOCK" status --quiet; expect_rc "status --quiet free" 0 $?
 
@@ -142,7 +144,7 @@ echo "# 12. --job-timeout bounds the job, not the wait"
 "$WRAP" --unit "$U" --wait 1 --job-timeout 1 -- sleep 5 2>/dev/null; expect_rc "job killed by timeout" 124 $?
 
 echo "# 13. the notifier renders every kind without sending"
-n=$("$NOTIFY" --dry-run-all | grep -c '\[maintenance interlock\]'); check "dry-run-all prints 12 messages (got $n)" test "$n" = 12
+n=$("$NOTIFY" --dry-run-all | grep -c '\[maintenance interlock\]'); check "dry-run-all prints 13 messages (got $n)" test "$n" = 13
 echo "# 15. the install pre-check in repository mode agrees with the shipped files"
 bash "$MAINT/hyperchat-maint-install-check" --repo "$MAINT/../.." >"$T/check.out" 2>&1; rc=$?
 grep -v '^INFO\|^PASS\|^==\|^RESULT' "$T/check.out" | sed 's/^/    /'

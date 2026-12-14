@@ -131,9 +131,20 @@ holders_report() {  # on a busy refusal: say who holds what
   return 0
 }
 
+persist_holder() {  # /var/lib/hyperchat-maint/holder.state: survives a reboot, so boot-check can tell, without any log, that a
+  # maintenance held the lock when the host went down (and since when); removed when the run ends normally
+  local tmp
+  install -d -m 0700 -o "$HCM_OWNER_UID" "$HCM_STATEDIR"
+  tmp=$(mktemp "$HCM_STATEDIR/.holder.XXXXXX")
+  { echo "boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)"; echo "since_epoch=$1"; echo "pid=$$"
+    echo "start=$2"; echo "reason=$(hcm_safe_text "$REASON")"; } >"$tmp"
+  chmod 0600 "$tmp"; mv -f "$tmp" "$HCM_STATEDIR/holder.state"
+}
+
 cleanup() {
   local m
   if [ -n "${WROTE_HOLDER:-}" ] && [ -f "$HCM_RUNDIR/holder" ] && grep -qx "pid=$$" "$HCM_RUNDIR/holder"; then rm -f "$HCM_RUNDIR/holder"; fi
+  if [ -n "${WROTE_HOLDER:-}" ] && [ -f "$HCM_STATEDIR/holder.state" ] && grep -qx "pid=$$" "$HCM_STATEDIR/holder.state"; then rm -f "$HCM_STATEDIR/holder.state"; fi
   for m in "${WROTE_ALLOW[@]}"; do [ -f "$m" ] && rm -f "$m"; done
   # markers of an `allow` that was killed outright name this holder's pid: nothing may outlive the run
   if [ -n "${WROTE_HOLDER:-}" ]; then grep -lx "pid=$$" "$HCM_RUNDIR"/allow/* 2>/dev/null | xargs -r rm -f || true; fi
@@ -175,6 +186,7 @@ cmd_run() {
   { echo "pid=$$"; echo "start=$start"; echo "since=$(hcm_now)"; echo "reason=$(hcm_safe_text "$REASON")"
     echo "command=$(hcm_safe_text "$*")"; } >"$tmp"
   chmod 0644 "$tmp"; mv -f "$tmp" "$HCM_RUNDIR/holder"; WROTE_HOLDER=1
+  persist_holder "$(date +%s)" "$start"
   hcm_log "lock held (waited $(( $(date +%s) - t0 ))s)${REASON:+: $REASON}; running: $*"
   export HYPERCHAT_MAINT_LOCK_PID=$$ HYPERCHAT_MAINT_LOCK_START=$start HYPERCHAT_MAINT_LOCK_FD=$fd1 HYPERCHAT_MAINT_JOBS_LOCK_FD=$fd2
 

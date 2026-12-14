@@ -51,6 +51,7 @@ HCM_TAG=hyperchat-maint-drain  # read by the library's hcm_log
 DEV_TIMERS="hyperchat-ledger-poster hyperchat-paymonitor hyperchat-paymonitor-stripe hyperchat-invscan hyperchat-settlement-sync"
 PROD_TIMERS="hyperchat-prod-ledger-poster hyperchat-prod-paymonitor hyperchat-prod-paymonitor-stripe hyperchat-prod-invscan hyperchat-prod-settlement-sync"
 BUSY_STATES="active activating deactivating reloading"
+FOREVER_TIMERS=${HYPERCHAT_MAINT_FOREVER_TIMERS:-"hyperchat-dev-pgbackup hyperchat-pgbackup hyperchat-dev-offsite hyperchat-offsite apt-daily-upgrade"}
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 sc() { "$HCM_SYSTEMCTL" "$@"; }
@@ -249,21 +250,55 @@ cmd_boot_check() {  # at boot: every state file of a previous boot means timers 
     hcm_alert "drain-$n" paused-lost "the host rebooted while the financial jobs were paused as $n (since $(sed -n 's/^paused_at=//p' "$f")); enabled timers are running again, the maintenance that paused them did not finish: check it, then hyperchat-maint-drain resume --name $n" || true
   done
   [ "$found" = 1 ] || hcm_log "boot check: nothing was paused across the reboot"
-  # jobs the previous boot stopped while they waited for the lock: their timers already counted the run
-  local u units="" text
+  # Jobs the previous boot did not run because they were waiting for the lock when it ended. Three independent sources,
+  # so a skipped backup is reported even when the journal is gone (owner requirement 2026-12-14):
+  #  (1) the persistent holder record + each forever-job timer's LastTriggerUSec (systemd's Persistent= stamp): a timer that
+  #      fired after the maintenance took the lock and before this boot started was a run that waited and never happened;
+  #      this needs no log and nothing written from the job's sandbox (pgbackup's cannot write);
+  #  (2) /var/lib/hyperchat-maint/notrun/<unit> records the wrapper leaves when it is stopped while waiting;
+  #  (3) the previous boot's journal ("ALERT (stopped)" lines). When that journal is unavailable (volatile, rotated, vacuumed,
+  #      or journalctl -b -1 fails) the check fails closed: it says it could not verify from the journal, with what (1) found.
+  local u units="" text hs="" since="" hb="" bstart last undetermined="" from1=""
+  bstart=${HYPERCHAT_MAINT_BOOT_START:-$(( $(date +%s) - $(cut -d. -f1 /proc/uptime) ))}
+  hs="$HCM_STATEDIR/holder.state"
+  if [ -r "$hs" ] && [ "$(sed -n 's/^boot_id=//p' "$hs")" != "$(boot_id)" ]; then
+    since=$(sed -n 's/^since_epoch=//p' "$hs"); hb=$(sed -n 's/^reason=//p' "$hs")
+    install -d -m 0755 -o "$HCM_OWNER_UID" "$HCM_RUNDIR" "$HCM_RUNDIR/alert" 2>/dev/null || true
+    for u in $FOREVER_TIMERS; do
+      [ "$(load_state "$u.timer")" = not-found ] && continue
+      last=$(sc show -p LastTriggerUSec --value --timestamp=unix "$u.timer" 2>/dev/null); last=${last#@}
+      if ! [[ $last =~ ^[0-9]+$ ]] || ! [[ $since =~ ^[0-9]+$ ]]; then undetermined="$undetermined $u"; continue; fi
+      if [ "$last" -ge "$since" ] && [ "$last" -lt "$bstart" ]; then
+        units="$units $u.service"; from1="$from1 $u.service"
+        hcm_alert "$u.service" notrun "$u.service did NOT run: its timer fired at $(date -u -d "@$last" +%FT%TZ 2>/dev/null || echo "$last") while a maintenance held the host lock (since $(date -u -d "@$since" +%FT%TZ 2>/dev/null || echo "$since"), reason ${hb:-none}) and the host went down before it was released; determined from the holder record and the timer stamp, no log needed; start it by hand: systemctl start $u.service" || true
+      fi
+    done
+    if [ -n "$undetermined" ]; then
+      hcm_alert "boot-undetermined" boot-unverified "a maintenance held the host lock when the previous boot ended (since $since, reason ${hb:-none}) and the last trigger of$undetermined could not be read: whether these runs were skipped could NOT be determined; check them and start them by hand" || true
+    fi
+    rm -f "$hs"
+  fi
   for f in "$HCM_STATEDIR"/notrun/*; do
     [ -f "$f" ] || continue
-    u=$(basename "$f"); text=$(sed -n 's/^text=//p' "$f" | head -1); units="$units $u"
+    u=$(basename "$f"); text=$(sed -n 's/^text=//p' "$f" | head -1)
+    case " $units " in *" $u "*) rm -f "$f"; continue ;; esac
+    units="$units $u"
     install -d -m 0755 -o "$HCM_OWNER_UID" "$HCM_RUNDIR" "$HCM_RUNDIR/alert" 2>/dev/null || true
     hcm_alert "$u" notrun "${text:-$u was stopped while waiting for the host maintenance lock before the reboot}; start it by hand: systemctl start $u" && rm -f "$f"
   done
-  if [ "${HYPERCHAT_MAINT_NO_SYSTEMD:-0}" != 1 ] && command -v journalctl >/dev/null; then
+  local jc=${HYPERCHAT_MAINT_JOURNALCTL:-journalctl} jout jrc=0
+  jout=$("$jc" -b "${HYPERCHAT_MAINT_BOOT:--1}" -o cat --no-pager 2>/dev/null) || jrc=$?
+  if [ "$jrc" != 0 ] || [ -z "$jout" ]; then
+    install -d -m 0755 -o "$HCM_OWNER_UID" "$HCM_RUNDIR" "$HCM_RUNDIR/alert" 2>/dev/null || true
+    hcm_alert "boot-unverified" boot-unverified "the previous boot's journal is unavailable (journalctl -b ${HYPERCHAT_MAINT_BOOT:--1} exited $jrc$([ -z "$jout" ] && echo ', no entries')): whether a backup, off-site copy or security update was skipped by the reboot could NOT be verified from the journal; independent evidence: holder record $([ -n "$since" ] && echo "present, skipped:${from1:- none}${undetermined:+, undetermined:$undetermined}" || echo "absent (no maintenance held the lock at shutdown, so no job was waiting on it)"); the S0-6 monitor's freshness and missed-window checks remain the independent backup check" || true
+    hcm_log "boot check: previous-boot journal unavailable (exit $jrc); reported as boot-unverified"
+  else
     while read -r u; do
       [ -n "$u" ] || continue
       case " $units " in *" $u "*) continue ;; esac
       units="$units $u"
       hcm_alert "$u" notrun "$u was stopped while waiting for the host maintenance lock in the previous boot (journal); its timer already counted the run, start it by hand: systemctl start $u" || true
-    done < <(journalctl -b "${HYPERCHAT_MAINT_BOOT:--1}" -o cat --no-pager 2>/dev/null | sed -n 's/^hyperchat-maint-jobwrap: ALERT (stopped): \([A-Za-z0-9:_.@-]*\) NOT run:.*/\1/p' | sort -u)
+    done < <(sed -n 's/^hyperchat-maint-jobwrap: ALERT (stopped): \([A-Za-z0-9:_.@-]*\) NOT run:.*/\1/p' <<<"$jout" | sort -u)
   fi
   [ -n "$units" ] && hcm_log "boot check: jobs not run before the reboot:$units"
   exit 0

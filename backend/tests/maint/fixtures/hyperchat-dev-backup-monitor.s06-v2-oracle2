@@ -1,0 +1,807 @@
+#!/usr/bin/python3 -IB
+# HyperChat DEV backup monitor (S0-6 v2). READ-ONLY check of the DEV PostgreSQL backups (Oracle VM, hyperchat_dev on 17/hyperchat_dev): judges
+# each scheduled 02:00 UTC window once (systemd journal by invocation x backup-set inventory x timer record), keeps verifying
+# every set it has accepted (ledger), watches the backup configuration, timer and storage,
+# and alerts on state changes through an optional notify channel plus a dead-man heartbeat. Writes only its state directory;
+# never reads dump contents, credentials or database data; never takes the backup lock; never prints journal text; never connects
+# to a database (the cluster check reads systemd state, the postmaster pid file and the cluster configuration only).
+# v2 least privilege: as user hyperchat-devmon, --check (read capability, no network, no secrets) judges and hands its result to
+# --notify (no capability; alert credentials from systemd; network), which applies the delivery policy, alerts and records it.
+# The modes that write the state (--check, --notify, --monitor-failed) run only as hyperchat-devmon, through their units; root
+# runs --init (installer) and the read-only --plan-init and --dry-run (both sides in one process, nothing written or sent). These
+# three operator modes read the clock state from the kernel and so start no service; the units ask systemd-timedated.
+# Exit: 0 OK, 10 WARNING, 11 CRITICAL, 12 PENDING (evaluation done); 2 refused; 70 internal error; 75 alert delivery failed.
+import calendar, fcntl, hashlib, json, os, pwd, re, stat, subprocess, sys, time, urllib.parse
+
+B = "/var/backups/hyperchat-dev"
+STATE = "/var/lib/hyperchat-dev-backup-monitor"
+CONF = "/etc/hyperchat-dev-backup-monitor"
+REC = "/root/dev-relocation/backup-enable.txt"
+SD = "/etc/systemd/system"
+DEVSCRIPT = "/usr/local/sbin/hyperchat-pgbackup"
+ENVFILES = ["/etc/systemd/system.conf", "/etc/environment"]
+ENVDIRS = ["/etc/systemd/system.conf.d"]
+UNITDIRS = ["/etc/systemd/system", "/run/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system", "/usr/local/lib/systemd/system"]
+ROOT_UID = 0
+MON_USER = "hyperchat-devmon"  # the monitor's own system user: owns its state; root may read it for operator checks
+CLUSTER_UNIT = "postgresql@17-hyperchat_dev.service"
+CLUSTER_PIDFILE = "/run/postgresql/17-hyperchat_dev.pid"
+CLUSTER_CONF = "/etc/postgresql/17/hyperchat_dev/postgresql.conf"
+OUTBOX = "outbox.json"  # the judgement --check hands to --notify (state directory)
+U = "hyperchat-dev-pgbackup"
+LABEL = "hyperchat-dev (Oracle)"
+VERSION = "s06-v2-oracle2"
+SCRIPT_SHA = "cee0ba9da0ab0c53864e266eaa6fc763f9e9361a291268a45f3602be4c443893"
+SVC_SHA = "29c5ee8042c2e1846ec7068ee489a287905064b37b62e689e493b7f172b06170"
+TMR_SHA = "9b4a2ba5d88fe8389fbfa7abab7e781ff608128bf35e22350a4ff6e938bbbfa7"
+DROPINS = {"cluster-17-hyperchat_dev.conf": "46ca438cb1ec09142fdc37101374f8d5a5507a1a9ef844cbf7867c2f684bc27e",
+           "retention.conf": "9bbfc8033ff8c7d3089f0c917425ed0272cd890030a16f5d3e703f265c0f370a"}
+KNOWN = []  # the 36 pinned Gate T / S0-2b files stay on the VPS
+GATE_T = []
+PROTECTED_DIGEST = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+DB, MiB, GiB, DAY = "hyperchat_dev", 1 << 20, 1 << 30, 86400
+ID_STARTING, ID_STARTED = "7d4958e842da4a758f6c1cdc7b36dcc5", "39f53479d3a045ac8e11786248231fbf"
+ID_FAIL = {"be02cf6855d2428ba40df7e9d022f03d", "d9b373ed55a64feb8242e02dbe79a49c"}
+CAL_PREFIX = "{ OnCalendar=*-*-* 02:00:00 UTC ; "
+WINDOW_END, GRACE, CATCHUP = 11 * 60 + 30, 30 * 60, 30 * 60  # trigger window 02:00:00-02:11:30; judged 30 min later
+REMIND = {"CRITICAL": DAY, "WARNING": 7 * DAY}
+EXIT = {"OK": 0, "WARNING": 10, "CRITICAL": 11, "PENDING": 12}
+SET_RE = re.compile(r"(hyperchat_dev_([0-9]{8}T[0-9]{6}Z))\.(dump|dump\.sha256|manifest\.json|witness)")
+OK_RE = re.compile(r"backup ok env=dev db=hyperchat_dev set=(hyperchat_dev_[0-9]{8}T[0-9]{6}Z) bytes=([0-9]+) toc_entries=([0-9]+) sha256=([0-9a-f]{64}) alembic=([0-9a-z_]*) witness=(copied|not_configured)")
+RET_RE = re.compile(r"retention verified=([0-9]+) unverified=0 pruned_sets=0 keep_min=3")
+BAD_PREFIX = ("pruned ", "backup FAILED", "backup refused", "backup skipped", "backup WARNING")
+CRIT = {"MISSED_WINDOW", "RUN_FAILED", "DUPLICATE_RUN", "JOURNAL_MISSING", "INCOMPLETE_SET", "SET_INVALID", "SET_DELETED", "SET_CHANGED",
+        "PROTECTED_CHANGED", "UNACCOUNTED_SET", "STRAY_FILE", "RETENTION_DRIFT", "CONFIG_CHANGED", "TIMER_STATE", "CLUSTER_DOWN",
+        "STORAGE_CRITICAL", "FRESHNESS_CRITICAL", "STATE_INVALID"}
+WARN = {"MISSED_RECOVERED", "OFF_SCHEDULE_RUN", "STORAGE_WARNING", "SIZE_ANOMALY", "DISK_TREND", "FRESHNESS_WARNING", "CLOCK_UNSYNCED",
+        "CLOCK_SKEW", "MONITOR_GAP", "PENDING_PROLONGED", "DELIVERY_UNCONFIGURED"}
+PEND = {"BACKUP_RUNNING", "CATCHUP_PENDING"}
+QUIET = PEND | {"DELIVERY_FAILED"}  # never part of the de-duplication key; DELIVERY_FAILED is information carried in the next message
+EVENT = {"MISSED_WINDOW", "MISSED_RECOVERED", "RUN_FAILED", "DUPLICATE_RUN", "JOURNAL_MISSING", "OFF_SCHEDULE_RUN"}  # open until a later clean window
+
+
+class Refused(Exception):
+    pass
+
+
+def now():  # test-seam
+    return int(time.time())
+
+
+def disk():  # test-seam: size, available bytes, inodes total, inodes available of the backup filesystem
+    s = os.statvfs(B)
+    return s.f_frsize * s.f_blocks, s.f_frsize * s.f_bavail, s.f_files, s.f_favail
+
+
+def run(*a, inp=None, timeout=120):
+    r = subprocess.run(list(a), input=inp, capture_output=True, text=True, timeout=timeout)
+    return r.returncode, r.stdout
+
+
+def props(unit, *names):
+    _, out = run("systemctl", "show", "--timestamp=unix", *[x for n in names for x in ("-p", n)], unit)
+    return dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
+
+
+def epoch(v):
+    m = re.fullmatch(r"@([0-9]+)", (v or "").strip())
+    if m:
+        return int(m.group(1))
+    try:
+        return calendar.timegm(time.strptime((v or "").strip(), "%a %Y-%m-%d %H:%M:%S UTC"))
+    except ValueError:
+        return 0
+
+
+def iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for c in iter(lambda: f.read(1 << 20), b""):
+            h.update(c)
+    return h.hexdigest()
+
+
+def plain_ok(p):
+    st = os.lstat(p)
+    return stat.S_ISREG(st.st_mode) and st.st_uid == ROOT_UID and stat.S_IMODE(st.st_mode) == 0o600
+
+
+def stamp_epoch(base):
+    return calendar.timegm(time.strptime(base.rsplit("_", 1)[1], "%Y%m%dT%H%M%SZ"))
+
+
+def verify_set(base):  # the merged backup script's verified() rules + DEV facts; (ok, manifest or None)
+    try:
+        for s in (".dump", ".dump.sha256", ".manifest.json", ".witness"):
+            if not plain_ok(os.path.join(B, base + s)):
+                return False, None
+        m = json.load(open(os.path.join(B, base + ".manifest.json"), encoding="utf-8"))
+        d = m["dump"]
+        ok = m.get("format") == 1 and m.get("database") == DB and base == f"{DB}_{m.get('created_at')}" and d.get("file") == base + ".dump" \
+            and sha(os.path.join(B, base + ".dump")) == d["sha256"] \
+            and open(os.path.join(B, base + ".dump.sha256"), encoding="utf-8").read().split() == [d["sha256"], base + ".dump"] \
+            and m.get("environment") == "dev" and m.get("cluster") == "17/hyperchat_dev" and str(m.get("server_version_num", "")).startswith("17")
+        w, k = m.get("witness"), m.get("kyc_enforcement") or {}
+        if w is not None:
+            ok = ok and w.get("file") == base + ".witness" and sha(os.path.join(B, base + ".witness")) == w.get("sha256")
+        elif k.get("generation", 0) != 0 or k.get("state", "") not in ("", "draft"):
+            ok = False
+        return ok, m
+    except Exception:
+        return False, None
+
+
+def regular(t):  # inside a scheduled trigger window (02:00:00-02:11:30 UTC)?
+    return 7200 <= t % DAY <= 7200 + WINDOW_END
+
+
+def due_windows(start, t):  # scheduled windows starting at or after `start` and judged (window end + grace) by t
+    d0 = start - start % DAY
+    return [(d + 7200, d + 7200 + WINDOW_END) for d in range(d0, t + DAY, DAY) if d + 7200 >= start and d + 7200 + WINDOW_END + GRACE <= t]
+
+
+def first_open_window(t):  # start of the first scheduled window that is not yet judged at time t
+    d = t - t % DAY - DAY
+    while d + 7200 + WINDOW_END + GRACE <= t:
+        d += DAY
+    return d + 7200
+
+
+# ── facts ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+def journal_runs(since):
+    rc, out = run("journalctl", "-u", U + ".service", "-o", "json", "--no-pager", "--since", f"@{since}")
+    if rc != 0:
+        raise RuntimeError(f"journalctl exited {rc}")
+    runs = {}
+    for line in out.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        d = json.loads(line)
+        msg, inv = d.get("MESSAGE"), d.get("_SYSTEMD_INVOCATION_ID") or d.get("INVOCATION_ID")
+        if not isinstance(msg, str) or not inv:
+            continue
+        t, mid = int(d["__REALTIME_TIMESTAMP"]) / 1e6, d.get("MESSAGE_ID")
+        if mid not in ({ID_STARTING, ID_STARTED} | ID_FAIL) and d.get("SYSLOG_IDENTIFIER") != "hyperchat-pgbackup":
+            continue  # other writers in the unit (sudo, resource summaries) never form or change a run
+        r = runs.setdefault(inv, {"start": None, "finished": None, "failed": False, "script": []})
+        if mid == ID_STARTING:
+            r["start"] = t
+        elif mid == ID_STARTED:
+            (r.__setitem__("finished", t) if d.get("JOB_RESULT") == "done" else r.__setitem__("failed", True))
+        elif mid in ID_FAIL:
+            r["failed"] = True
+        elif d.get("SYSLOG_IDENTIFIER") == "hyperchat-pgbackup":
+            r["script"].append(msg)
+    return runs
+
+
+def judge(r, new_ok, accepted):  # (ok, set name or None, reason) for one invocation
+    if r["start"] is None:
+        return False, None, "no start record"
+    if r["failed"] or r["finished"] is None:
+        return False, None, "service failed or did not finish"
+    bad = [s for s in r["script"] if s.startswith(BAD_PREFIX)]
+    oks = [OK_RE.fullmatch(s) for s in r["script"] if s.startswith("backup ok")]
+    rets = [s for s in r["script"] if RET_RE.fullmatch(s)]
+    if bad:
+        return False, None, "script reported: " + bad[0].split(":")[0]
+    if len(oks) != 1 or oks[0] is None or len(rets) != 1:
+        return False, None, "no single complete backup ok + retention record"
+    name, dsha = oks[0].group(1), oks[0].group(4)
+    if name in accepted:
+        return False, name, "the log names an existing (accepted) set"
+    man = new_ok.get(name)
+    if man is None:
+        return False, name, "the named set is missing, incomplete or does not verify"
+    if man["dump"]["sha256"] != dsha:
+        return False, name, "the log's dump SHA-256 differs from the set"
+    if not (r["start"] - 5 <= stamp_epoch(name) <= r["finished"] + 5):
+        return False, name, "the set's timestamp is outside the run"
+    return True, name, "ok"
+
+
+def cluster_online():  # the DEV cluster runs, judged WITHOUT connecting to it: systemd unit state, the postmaster pid file and /proc
+    # agree, and the cluster configuration names port 5433 and its data directory (v1 used pg_lsclusters, which connects to the socket)
+    try:
+        p = props(CLUSTER_UNIT, "ActiveState", "SubState", "MainPID")
+        pid = open(CLUSTER_PIDFILE, encoding="ascii").read().split("\n", 1)[0].strip()
+        conf = {}
+        for l in open(CLUSTER_CONF, encoding="utf-8", errors="replace"):
+            m = re.fullmatch(r"\s*(port|data_directory)\s*=\s*'?([^'#\s]*)'?\s*(#.*)?\n?", l)
+            if m:
+                conf[m.group(1)] = m.group(2)
+        return (p.get("ActiveState") == "active" and p.get("SubState") == "running" and pid.isdigit() and pid != "0" and p.get("MainPID") == pid
+                and os.stat("/proc/" + pid).st_uid == os.stat(CLUSTER_PIDFILE).st_uid
+                and conf.get("port") == "5433" and conf.get("data_directory") == "/var/lib/postgresql/17/hyperchat_dev")
+    except (OSError, ValueError):
+        return False
+
+
+def kernel_clock():  # test-seam: (return value, maximum error in microseconds) of a read-only adjtimex(2)
+    import ctypes  # loaded here only: no unit ever gets here (their sandbox denies this system call and executable memory)
+    if ctypes.sizeof(ctypes.c_long) != 8:
+        raise OSError("the layout of struct timex is not known for this platform")
+    buf = ctypes.create_string_buffer(256)  # a zeroed struct timex: modes = 0 asks and changes nothing
+    r = ctypes.CDLL(None, use_errno=True).adjtimex(buf)
+    return r, int.from_bytes(buf.raw[24:32], sys.byteorder, signed=True)  # maxerror follows modes, offset and freq
+
+
+def clock_synced(operator):
+    """Is the system clock synchronized? Never assumed: any doubt is no.
+    The units ask systemd-timedated through timedatectl, the only way open to them: their sandbox denies adjtimex. An operator mode
+    (--plan-init, --init, --dry-run: run by root outside the units) asks the kernel itself and so starts no service. Its rule is
+    the one systemd-timedated applies for NTPSynchronized: adjtimex succeeds and the maximum error is below 16 seconds."""
+    if operator:
+        try:
+            r, maxerror = kernel_clock()
+        except Exception:
+            return False
+        return r >= 0 and 0 <= maxerror < 16000000
+    _, ntp = run("timedatectl", "show", "-p", "NTPSynchronized", "--value")
+    return ntp.strip() == "yes"
+
+
+def config_checks(add):
+    try:
+        dd = os.path.join(SD, U + ".service.d")
+        inst = [(DEVSCRIPT, SCRIPT_SHA, 0o750), (os.path.join(SD, U + ".service"), SVC_SHA, 0o644), (os.path.join(SD, U + ".timer"), TMR_SHA, 0o644)]
+        inst += [(os.path.join(dd, n), h, 0o644) for n, h in DROPINS.items()]
+        for p, h, mode in inst:
+            st = os.lstat(p)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != ROOT_UID or stat.S_IMODE(st.st_mode) != mode or sha(p) != h:
+                add("CONFIG_CHANGED", os.path.basename(p))
+        if sorted(os.listdir(dd)) != sorted(DROPINS):
+            add("RETENTION_DRIFT", "extra drop-in")
+    except OSError as e:
+        add("CONFIG_CHANGED", f"missing {os.path.basename(e.filename or '?')}")
+    sv = props(U + ".service", "ExecStart", "Environment", "DropInPaths", "User")
+    ex = sv.get("ExecStart", "")
+    if ex.count("path=") != 1 or f"path={DEVSCRIPT} ;" not in ex or sorted(sv.get("DropInPaths", "").split()) != sorted(os.path.join(SD, U + ".service.d", n) for n in DROPINS) or sv.get("User", "") != "":
+        add("CONFIG_CHANGED", "loaded service")
+    if sv.get("Environment", "") != "HYPERCHAT_BACKUP_ENV=dev HYPERCHAT_BACKUP_CLUSTER=17/hyperchat_dev HYPERCHAT_BACKUP_KEEP_DAYS=3650":
+        add("RETENTION_DRIFT", "loaded Environment")
+    _, me = run("systemctl", "show-environment")
+    _, de = run("systemctl", "show", "-p", "DefaultEnvironment", "--value")
+    files = list(ENVFILES) + [os.path.join(d, f) for d in ENVDIRS if os.path.isdir(d) for f in sorted(os.listdir(d))]
+    texts = [me, de] + [open(f, errors="replace").read() for f in files if os.path.isfile(f)]
+    if any("HYPERCHAT_BACKUP_" in x for x in texts):
+        add("RETENTION_DRIFT", "environment override")
+    names = ["service.d", "hyperchat-.service.d", "hyperchat-dev-.service.d", "timer.d", "hyperchat-dev-pgbackup.timer.d"]
+    extra = [os.path.join(d, n) for d in UNITDIRS for n in names if os.path.isdir(os.path.join(d, n))]
+    extra += [p for p in [os.path.join(UNITDIRS[1], U + ".service.d")] if os.path.isdir(p)]
+    if extra:
+        add("RETENTION_DRIFT", "extra drop-in")
+
+
+# ── state ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+def state_owner():  # the uid that must own the state: the monitor's own user; only it or root (operator checks) may read it
+    want = pwd.getpwnam(MON_USER).pw_uid
+    if os.getuid() not in (ROOT_UID, want):
+        raise ValueError("run as root or " + MON_USER)
+    return want
+
+
+def load_state():
+    want = state_owner()
+    for p, mode, kind in ((STATE, 0o700, stat.S_ISDIR), (os.path.join(STATE, "state.json"), 0o600, stat.S_ISREG), (os.path.join(STATE, "ledger.tsv"), 0o600, stat.S_ISREG)):
+        st = os.lstat(p)
+        if not kind(st.st_mode) or st.st_uid != want or stat.S_IMODE(st.st_mode) != mode:
+            raise ValueError(f"{os.path.basename(p)} owner/mode")
+    s = json.load(open(os.path.join(STATE, "state.json"), encoding="utf-8"))
+    assert s["version"] == 1 and all(isinstance(s[k], int) for k in ("judged_until", "last_eval", "created"))
+    assert isinstance(s["seen"], dict) and isinstance(s["events"], list) and isinstance(s["df"], list) and isinstance(s["alert"], dict)
+    led = {}
+    for l in open(os.path.join(STATE, "ledger.tsv"), encoding="utf-8"):
+        m = re.fullmatch(r"(hyperchat_dev_[0-9]{8}T[0-9]{6}Z)\t([0-9a-f]{64})\n?", l)
+        assert m, "ledger line"
+        led[m.group(1)] = m.group(2)
+    return s, led
+
+
+def write_state(s, led, added):
+    if added:
+        with open(os.path.join(STATE, "ledger.tsv"), "a", encoding="utf-8") as f:
+            f.write("".join(f"{n}\t{led[n]}\n" for n in added))
+            f.flush(); os.fsync(f.fileno())
+    tmp = os.path.join(STATE, "state.json.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(s, f, sort_keys=True)
+        f.flush(); os.fsync(f.fileno())
+    os.replace(tmp, os.path.join(STATE, "state.json"))
+
+
+# ── delivery ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+HOST_RE = re.compile(r"([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]")  # a DNS name; never an IP literal
+
+
+def chk_secret(p, mode=0o600):  # an alert-configuration source (operator use): a root-owned 600 regular file
+    st = os.lstat(p)
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != ROOT_UID or stat.S_IMODE(st.st_mode) != mode:
+        raise ValueError(os.path.basename(p) + " is not a root-owned 600 file")
+
+
+def creds():  # the directory of the alert credentials systemd hands to the service (LoadCredential=); None for operator or test use
+    d = os.environ.get("CREDENTIALS_DIRECTORY")
+    if not d:
+        return None
+    st = os.lstat(d)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != ROOT_UID or stat.S_IMODE(st.st_mode) & 0o027:
+        raise ValueError("the credentials directory is not root-owned and closed to others")
+    return d
+
+
+def conf_file(name):  # an alert-configuration file: the systemd credential copy for the service, else the root-only source
+    d = creds()
+    p = os.path.join(d or CONF, name)
+    st = os.lstat(p)
+    if d and (not stat.S_ISREG(st.st_mode) or st.st_uid != ROOT_UID or stat.S_IMODE(st.st_mode) & 0o137 or not os.access(p, os.R_OK)):
+        raise ValueError(name + " is not a protected credential (root-owned, readable only by the owner and this service's group)")
+    if not d:
+        chk_secret(p)
+    return p
+
+
+def conf_lines(p):
+    return [l.strip() for l in open(p, encoding="utf-8") if l.strip() and not l.strip().startswith("#")]
+
+
+def channel(name, allow):  # a curl config: exactly one https url to an allowlisted host (and optional headers); never printed
+    p = conf_file(name + ".curl")
+    lines = conf_lines(p)
+    urls = [l for l in lines if re.fullmatch(r'url\s*=\s*"https://[^"\s]+"', l)]
+    other = [l for l in lines if l not in urls and not re.fullmatch(r'header\s*=\s*"[A-Za-z0-9-]+: [^"]*"', l)]
+    if len(urls) != 1 or other:
+        raise ValueError(name + ".curl must hold exactly one https url line and optional header lines")
+    u = urllib.parse.urlsplit(re.fullmatch(r'url\s*=\s*"(.+)"', urls[0]).group(1))
+    if u.scheme != "https" or u.username is not None or u.password is not None or u.port not in (None, 443) or (u.hostname or "") not in allow:
+        raise ValueError(name + ".curl: the URL must be https, port 443, without user information, to an allow_hosts host")
+    return p
+
+
+def delivery():  # None = not configured; else {"notify": path|None, "json": bool, "hb": path|None, "hbfail": path|None}
+    if creds():
+        dc = conf_file("delivery.conf")  # the unit's fallback, when the owner placed no file, holds only a comment: not configured
+    else:
+        dc = os.path.join(CONF, "delivery.conf")
+        if not os.path.isdir(CONF) or not os.path.exists(dc):
+            return None
+        st = os.lstat(CONF)
+        if st.st_uid != ROOT_UID or stat.S_IMODE(st.st_mode) != 0o700:
+            raise ValueError("configuration directory is not root 700")
+        chk_secret(dc)
+    kv = dict(l.split("=", 1) for l in conf_lines(dc) if "=" in l)
+    if not kv:
+        return None
+    if kv.get("notify") not in ("on", "off") or kv.get("heartbeat") not in ("on", "off") or kv.get("notify_format", "text") not in ("text", "json-text"):
+        raise ValueError("delivery.conf: notify=on|off, heartbeat=on|off, notify_format=text|json-text")
+    allow = {h.strip().lower() for h in kv.get("allow_hosts", "").split(",") if h.strip()}
+    if (kv["notify"] == "on" or kv["heartbeat"] == "on") and (not allow or not all(HOST_RE.fullmatch(h) for h in allow)):
+        raise ValueError("delivery.conf: allow_hosts must list every alert host (DNS names, comma separated)")
+    return {"notify": channel("notify", allow) if kv["notify"] == "on" else None, "json": kv.get("notify_format") == "json-text",
+            "hb": channel("heartbeat", allow) if kv["heartbeat"] == "on" else None, "hbfail": channel("heartbeat-fail", allow) if kv["heartbeat"] == "on" else None}
+
+
+def send(path, text, as_json=False):  # True when delivered; the URL stays in the protected config file, never in argv or output
+    body = json.dumps({"text": text}) if as_json else text
+    args = ["curl", "-q", "--silent", "--show-error", "--fail", "--max-time", "20", "--retry", "2", "--retry-delay", "5", "--proto", "=https",
+            "--proto-redir", "=https", "--config", path, "--data-binary", "@-", "-H", "Content-Type: " + ("application/json" if as_json else "text/plain; charset=utf-8")]
+    try:
+        return run(*args, inp=body, timeout=150)[0] == 0
+    except Exception:
+        return False
+
+
+def message(kind, status, codes, t):
+    parts = [c + (" " + ",".join(x for x in v if x)[:100] if any(v) else "") for c, v in sorted(codes.items())]
+    return (f"[{LABEL} backups] {kind}: {status}" + (" - " + "; ".join(parts) if parts else "") + f" (checked {iso(t)}, {VERSION})")[:900]
+
+
+def decide(delivered, status, names, t):  # which notification, if any, the current state calls for
+    if status == "PENDING":
+        return None
+    sev = {"OK": 0, "WARNING": 1, "CRITICAL": 2}
+    last = delivered["status"] if delivered else "OK"
+    if status == "OK":
+        return "RECOVERED" if last in ("WARNING", "CRITICAL") else None
+    if last == "OK":
+        return "ALERT"
+    if sev[status] != sev[last]:
+        return "ESCALATED" if sev[status] > sev[last] else "IMPROVED"
+    if sorted(names) != sorted(delivered["codes"]):
+        return "CHANGED"
+    return "REMINDER" if t - delivered["at"] >= REMIND[status] - 600 else None
+
+
+# ── evaluation ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+def evaluate(s, led, t, initial=False, operator=False):
+    """Returns (status, codes {code: [details]}, info lines, new state, ledger additions). operator: an operator mode, not a unit."""
+    codes, info = {}, []
+    add = lambda c, d="": codes.setdefault(c, []).append(d)
+    tp = props(U + ".timer", "UnitFileState", "ActiveState", "LastTriggerUSec", "NextElapseUSecRealtime", "TimersCalendar", "Persistent", "RandomizedDelayUSec", "AccuracyUSec", "Unit")
+    svc = props(U + ".service", "ActiveState").get("ActiveState", "")
+    _, procs = run("pgrep", "-fc", r"hyperchat-pgbackup|pg_dump|pg_restore|app\.backup\.restore_check")
+    if svc in ("active", "activating", "deactivating", "reloading") or procs.strip() not in ("", "0"):
+        add("BACKUP_RUNNING")
+        return "PENDING", codes, ["a backup or restore is running: evaluated again at the next run"], None, []
+    skew = bool(s) and s["last_eval"] > t + 300
+    if skew:  # the clock went back: report, judge nothing new, commit nothing
+        add("CLOCK_SKEW", f"previous evaluation {iso(s['last_eval'])} is in the future")
+    config_checks(add)
+    if tp.get("UnitFileState") != "enabled" or tp.get("ActiveState") != "active":
+        add("TIMER_STATE", f"{tp.get('UnitFileState')}/{tp.get('ActiveState')}")
+    if not (tp.get("TimersCalendar", "").startswith(CAL_PREFIX) and tp.get("Persistent") == "yes" and tp.get("RandomizedDelayUSec") == "10min"
+            and tp.get("AccuracyUSec") == "1min" and tp.get("Unit") == U + ".service"):
+        add("TIMER_STATE", "schedule")
+    last, nxt = epoch(tp.get("LastTriggerUSec")), epoch(tp.get("NextElapseUSecRealtime"))
+    if not cluster_online():
+        add("CLUSTER_DOWN")
+    if not clock_synced(operator):
+        add("CLOCK_UNSYNCED")
+    # inventory: 36 pinned files, ledger sets, new sets, strays, unfinished sets
+    known_names = {n for _, n in KNOWN}
+    known_bases = {SET_RE.fullmatch(n).group(1) for n in known_names}
+    bad_known = [n for h, n in KNOWN if not (os.path.exists(os.path.join(B, n)) and plain_ok(os.path.join(B, n)) and sha(os.path.join(B, n)) == h)]
+    prot = "".join(f"{sha(os.path.join(B, n)) if os.path.exists(os.path.join(B, n)) else '-'}  {n}\n" for _, n in KNOWN if SET_RE.fullmatch(n).group(2) in GATE_T)
+    if bad_known or hashlib.sha256(prot.encode()).hexdigest() != PROTECTED_DIGEST:
+        add("PROTECTED_CHANGED", f"{len(bad_known)} of 36 files")
+    files, new_files = set(os.listdir(B)), {}
+    for e in sorted(files):
+        m = SET_RE.fullmatch(e)
+        if e == ".lock" and stat.S_ISREG(os.lstat(os.path.join(B, e)).st_mode):
+            continue
+        if e.startswith(".partial-"):
+            add("INCOMPLETE_SET", "unfinished .partial set")
+        elif m and m.group(1) not in known_bases and m.group(1) not in led:
+            new_files.setdefault(m.group(1), set()).add(e)
+        elif not m or (m.group(1) not in known_bases and m.group(1) not in led) or (m.group(1) in known_bases and e not in known_names):
+            add("STRAY_FILE")
+    for n, msha in sorted(led.items()):
+        present = [os.path.exists(os.path.join(B, n + x)) for x in (".dump", ".dump.sha256", ".manifest.json", ".witness")]
+        if not all(present):
+            add("SET_DELETED", n)
+        elif sha(os.path.join(B, n + ".manifest.json")) != msha:
+            add("SET_CHANGED", n)
+        elif not verify_set(n)[0]:
+            add("SET_INVALID", n)
+    new_ok = {}
+    for base, fs in sorted(new_files.items()):
+        if len(fs) != 4:
+            add("INCOMPLETE_SET", base)
+            continue
+        ok, man = verify_set(base)
+        (new_ok.__setitem__(base, man) if ok else add("SET_INVALID", base))
+    aged = [b for b in sorted(known_bases | set(led) | set(new_ok)) if os.path.exists(os.path.join(B, b + ".manifest.json"))
+            and os.lstat(os.path.join(B, b + ".manifest.json")).st_mtime < t - (3650 - 365) * DAY]
+    if aged:
+        add("RETENTION_DRIFT", "manifest back-dated near the 3650-day retention age")
+    # journal: invocations since the earliest unjudged moment
+    s2 = json.loads(json.dumps(s)) if s else None
+    since = min(s["judged_until"], s["last_eval"]) - 600 if s else t - 3 * DAY
+    since = max(since, s.get("from", 0)) if s else since
+    runs = journal_runs(since)
+    accepted = known_bases | set(led)
+    outcome, new_events, produced = {}, [], {}
+    for inv, r in runs.items():
+        if s and inv in s["seen"]:
+            o = s["seen"][inv]
+            outcome[inv] = (o["t"], o["ok"], o["set"])
+            continue
+        if r["start"] is not None and r["finished"] is None and not r["failed"]:
+            continue  # unfinished and no backup running: judged when its record is complete (or reported by the window check)
+        ok, name, why = judge(r, new_ok, accepted)
+        st0 = int(r["start"] or 0)
+        outcome[inv] = (st0, ok, name or "")
+        info.append(f"run {inv[:8]} start {iso(st0) if st0 else '-'}: {'success' if ok else 'FAILED'} ({why}) set {name or '-'}")
+        if ok:
+            produced[name] = inv
+            if not regular(st0):
+                new_events.append(("OFF_SCHEDULE_RUN", iso(st0)[:16]))
+        else:
+            new_events.append(("RUN_FAILED", (iso(st0)[:16] if st0 else "no start") + " " + why.split(":")[0]))
+    for base in sorted(set(new_ok) - set(produced)) if s else []:  # without state, provenance cannot be judged (STATE_INVALID)
+        add("UNACCOUNTED_SET", base)
+    # each scheduled window judged once, in order; a missed one may be pending a Persistent catch-up
+    clean, judged_until = False, s["judged_until"] if s else first_open_window(t)
+    if s:
+        for ws, we in due_windows(s["judged_until"], t):
+            day = iso(ws)[:10]
+            ok_in = [x for x in outcome.values() if x[1] and ws <= x[0] <= we]
+            bad_in = [x for x in outcome.values() if not x[1] and ws <= x[0] <= we]
+            if len(ok_in) == 1 and not bad_in:
+                clean = True
+            elif len(ok_in) > 1:
+                new_events.append(("DUPLICATE_RUN", day))
+            elif not ok_in and not bad_in:
+                if nxt > t and not regular(nxt) and nxt - t <= CATCHUP:
+                    add("CATCHUP_PENDING", day)
+                    break
+                if any(x[1] and we < x[0] < ws + DAY for x in outcome.values()):
+                    new_events.append(("MISSED_RECOVERED", day))
+                elif any(ws - 5 <= stamp_epoch(b) <= we + 5 for b in set(led) | set(new_ok)):
+                    new_events.append(("JOURNAL_MISSING", day))
+                else:
+                    new_events.append(("MISSED_WINDOW", day))
+            judged_until = ws + DAY
+        if last > s["last_eval"] and not any(abs(x[0] - last) <= 60 for x in outcome.values()) and not ("CATCHUP_PENDING" in codes):
+            new_events.append(("MISSED_WINDOW", "timer fired " + iso(last)[:16] + " without a service start"))
+    if not ("CATCHUP_PENDING" in codes) and not (nxt > t and nxt <= t + 26 * 3600 and regular(nxt)):
+        add("TIMER_STATE", "next trigger")
+    # open events: earlier ones close when a clean window is judged in this run; this run's stay until a later clean window
+    events = [e for e in (s["events"] if s else []) if not clean] + [[c, d, t] for c, d in new_events]
+    for c, d, _ in events:
+        add(c, d)
+    # freshness, storage, growth
+    sets = sorted(known_bases | set(led) | (set(new_ok) & set(produced)))
+    newest = max((stamp_epoch(b) for b in sets), default=0)
+    if "CATCHUP_PENDING" in codes:
+        pass  # the staleness is the pending catch-up's to resolve; judged at the next run
+    elif t - newest > 50 * 3600:
+        add("FRESHNESS_CRITICAL", f"newest set {(t - newest) // 3600} h old")
+    elif t - newest > 26 * 3600:
+        add("FRESHNESS_WARNING", f"newest set {(t - newest) // 3600} h old")
+    fsz, fav, fit, fia = disk()
+    crit_floor, warn_floor = max(5 * GiB, fsz * 8 // 100), max(10 * GiB, fsz * 15 // 100)
+    sizes = [(stamp_epoch(b), sum(os.lstat(os.path.join(B, b + x)).st_size for x in (".dump", ".dump.sha256", ".manifest.json", ".witness")))
+             for b in sets if all(os.path.exists(os.path.join(B, b + x)) for x in (".dump", ".dump.sha256", ".manifest.json", ".witness"))]
+    sizes.sort()
+    recent = sorted(x[1] for x in sizes[-3:])
+    g = recent[len(recent) // 2] if recent else 0
+    days = (fav - crit_floor) // g if g else 0
+    dirb = sum(os.lstat(os.path.join(B, e)).st_size for e in os.listdir(B) if stat.S_ISREG(os.lstat(os.path.join(B, e)).st_mode))
+    info.append(f"storage: free {fav} B of {fsz} B (warning < {warn_floor}, critical < {crit_floor}); inodes free {fia} of {fit}; set growth ~{g} B/day; headroom {days} days; backup dir {dirb} B; sets {len(sets)}")
+    if fav < crit_floor or fia < fit * 5 // 100 or days < 90 or dirb >= 8 * GiB or not g:
+        add("STORAGE_CRITICAL")
+    elif fav < warn_floor or fia < fit * 10 // 100 or days < 365 or dirb >= 2 * GiB:
+        add("STORAGE_WARNING")
+    if len(sizes) >= 4:
+        med = sorted(x[1] for x in sizes[-4:-1])[1]
+        if not (med // 2 <= sizes[-1][1] <= med * 2):
+            add("SIZE_ANOMALY", f"newest set {sizes[-1][1]} B vs median {med} B")
+    df = [x for x in (s["df"] if s else []) if t - x[0] <= 45 * DAY] + [[t, fav]]
+    old = [x for x in df if t - x[0] >= 7 * DAY]
+    if old and old[0][1] > fav:
+        slope = (old[0][1] - fav) / ((t - old[0][0]) / DAY)
+        if (fav - warn_floor) / slope < 90:
+            add("DISK_TREND", f"shared disk: about {int((fav - warn_floor) / slope)} days to the warning floor")
+    if s and t - s["last_eval"] > 36 * 3600:
+        add("MONITOR_GAP", f"previous evaluation {(t - s['last_eval']) // 3600} h ago")
+    if "CATCHUP_PENDING" in codes and not any(c in CRIT | WARN for c in codes):
+        return "PENDING", codes, info + ["a missed window may still be caught up: evaluated again at the next run"], None, []
+    if s and not skew:
+        keep = {inv: {"t": o[0], "ok": o[1], "set": o[2]} for inv, o in outcome.items() if t - o[0] <= 8 * DAY}
+        s2.update(judged_until=judged_until, last_eval=t, seen=keep, events=events, df=df, pending_since=None)
+    elif skew:
+        s2 = None
+    added = [] if skew else sorted(set(new_ok) & set(produced))
+    for n in added:
+        led[n] = sha(os.path.join(B, n + ".manifest.json"))
+    return classify(codes, False), codes, info, s2, added
+
+
+def classify(codes, pending):  # delivery codes never mask PENDING; a prolonged PENDING is a WARNING
+    if any(c in CRIT for c in codes):
+        return "CRITICAL"
+    if pending and "PENDING_PROLONGED" not in codes:
+        return "PENDING"
+    return "WARNING" if any(c in WARN for c in codes) else "PENDING" if pending else "OK"
+
+
+def init_state(t, plan):
+    """Seed the ledger from the sets made since the S0-2c activation, each tied to a successful journal run; refuse anything else.
+    The first backup is started by hand in the relocation window, so an off-schedule run is accepted here."""
+    if not plan and os.path.exists(STATE):
+        raise Refused(f"{STATE} already exists")
+    t0 = int(re.search(r"^enabled_epoch=([0-9]+)$", open(REC).read(), re.M).group(1))
+    seed = {"version": 1, "created": t, "judged_until": t0 - t0 % DAY + 7200 if t0 % DAY < 7200 else t0 - t0 % DAY + DAY + 7200,
+            "last_eval": t0, "from": t0, "seen": {}, "events": [], "df": [], "pending_since": None, "alert": {"delivered": None, "undelivered_since": None, "monitor_failed_at": None}}
+    status, codes, info, s2, added = evaluate(seed, {}, t, operator=True)  # --init and --plan-init
+    bad = sorted(c for c in codes if c not in ("DELIVERY_UNCONFIGURED", "MONITOR_GAP", "OFF_SCHEDULE_RUN"))
+    if status == "PENDING" or bad:
+        raise Refused("the current backup state is not clean: " + ", ".join(bad or ["PENDING"]))
+    s2["judged_until"], s2["last_eval"], s2["events"], s2["created"] = first_open_window(t), t, [], t
+    led = {n: sha(os.path.join(B, n + ".manifest.json")) for n in added}
+    return s2, led, added, info
+
+
+ALL_CODES = CRIT | WARN | PEND | QUIET
+SAFE = re.compile(r"[\x20-\x7e]*")  # printable ASCII: all the judgement may carry to the notifier
+
+
+def check(t, write):  # the read side (as a unit: read capability, no network, no secrets): judge, keep the judgement, hand it over
+    try:
+        s, led = load_state()
+        state_ok, state_err = True, None
+    except Exception as e:
+        s, led, state_ok, state_err = None, {}, False, type(e).__name__
+    status, codes, info, s2, added = evaluate(s, led, t, operator=not write)  # not write: --dry-run; write: the check unit
+    if write and state_ok and s2 is not None:
+        write_state(s2, led, added)
+    return {"v": 2, "t": t, "status": status, "pending": status == "PENDING", "s2": s2 is not None, "codes": codes, "info": info,
+            "state_ok": state_ok, "state_err": state_err}
+
+
+def valid_handover(h, t):  # the notifier trusts only a well-formed, recent judgement: bounded, printable, known codes only
+    ok = (isinstance(h, dict) and h.get("v") == 2 and type(h.get("t")) is int and t - 3600 <= h["t"] <= t + 300 and h.get("status") in EXIT
+          and all(type(h.get(k)) is bool for k in ("pending", "s2", "state_ok"))
+          and (h.get("state_err") is None or (type(h["state_err"]) is str and re.fullmatch(r"[A-Za-z]{1,60}", h["state_err"]) is not None))
+          and type(h.get("codes")) is dict and set(h["codes"]) <= ALL_CODES
+          and all(type(v) is list and len(v) <= 500 and all(type(x) is str and len(x) <= 300 and SAFE.fullmatch(x) for x in v) for v in h["codes"].values())
+          and type(h.get("info")) is list and len(h["info"]) <= 500 and all(type(x) is str and len(x) <= 500 and SAFE.fullmatch(x) for x in h["info"]))
+    if not ok:
+        raise ValueError("the hand-over from the check is malformed")
+    return h
+
+
+def write_handover(h):
+    tmp = os.path.join(STATE, OUTBOX + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(h, f, sort_keys=True)
+        f.flush(); os.fsync(f.fileno())
+    os.replace(tmp, os.path.join(STATE, OUTBOX))
+
+
+def read_handover():  # the judgement the last --check left, or None (none since the last delivery, or the lock was held)
+    p = os.path.join(STATE, OUTBOX)
+    try:
+        st = os.lstat(p)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != state_owner() or stat.S_IMODE(st.st_mode) != 0o600:
+        raise ValueError("the hand-over file owner/mode")
+    return json.load(open(p, encoding="utf-8"))
+
+
+def notify(h, deliver):  # the delivery side (as a unit: no capability, alert credentials, network): policy, alert, heartbeat, state
+    t, info, pending = h["t"], h["info"], h["pending"]
+    codes = {c: list(v) for c, v in h["codes"].items()}
+    try:
+        dlv, dlv_err = delivery(), None
+    except (OSError, ValueError) as e:
+        dlv, dlv_err = None, str(e)
+    state_ok, state_err = h["state_ok"], h["state_err"]
+    try:
+        s, led = load_state()
+    except Exception as e:
+        s, led, state_ok, state_err = None, {}, False, state_err or type(e).__name__
+    if not state_ok:
+        s, led = None, {}
+        codes.setdefault("STATE_INVALID", []).append(state_err)
+    if dlv is None:
+        codes.setdefault("DELIVERY_FAILED" if dlv_err else "DELIVERY_UNCONFIGURED", []).append(dlv_err or "")
+    prev = s["alert"] if state_ok else {"delivered": None, "undelivered_since": None, "monitor_failed_at": None}
+    if state_ok and prev.get("undelivered_since") and dlv is not None:
+        codes.setdefault("DELIVERY_FAILED", []).append("since " + iso(prev["undelivered_since"])[:16])
+    if pending and state_ok and t - (s.get("pending_since") or t) > 12 * 3600:
+        codes.setdefault("PENDING_PROLONGED", []).append(f"pending since {iso(s['pending_since'])[:16]}")
+    status = classify(codes, pending)
+    names = sorted(codes)
+    kind = decide(prev["delivered"], status, [c for c in names if c not in QUIET], t)
+    if prev.get("monitor_failed_at") and kind is None and status in ("OK", "WARNING"):
+        kind = "MONITOR_RESUMED"  # the monitor evaluates again after a reported failure
+    for l in info:
+        print("INFO  " + l)
+    print(f"CODES {' '.join(f'{c}({sev})' for c, sev in ((c, 'C' if c in CRIT else 'W' if c in WARN else 'P' if c in PEND else 'I') for c in names)) or '-'}")
+    for c in names:
+        if any(codes[c]):
+            print(f"FINDING {c} " + ",".join(x for x in codes[c] if x)[:300])
+    print(f"STATUS {status}")
+    print(f"DECISION {kind or 'none'}")
+    if not deliver:
+        return EXIT[status]
+    msg = message(kind or status, status, codes, t)
+    nres = send(dlv["notify"], msg, dlv["json"]) if (dlv and dlv["notify"] and kind) else None
+    hres = send(dlv["hbfail"] if (status == "CRITICAL" or nres is False) else dlv["hb"], msg) if (dlv and dlv["hb"]) else None
+    print(f"DELIVERY notify={'sent' if nres else 'FAILED' if nres is False else 'none'} heartbeat={'sent' if hres else 'FAILED' if hres is False else 'none'}")
+    failed = nres is False or hres is False or bool(dlv_err)
+    if state_ok:
+        base = s
+        if not h["s2"] and status == "PENDING":
+            base["pending_since"] = s.get("pending_since") or t
+        al = dict(prev)
+        if kind and nres:
+            al.update(delivered={"status": status, "codes": [c for c in names if c not in QUIET], "at": t, "kind": kind}, monitor_failed_at=None)
+        if not failed:
+            al["undelivered_since"] = None
+        elif kind or hres is False:
+            al["undelivered_since"] = prev.get("undelivered_since") or t
+        base["alert"] = al
+        write_state(base, led, [])
+    return 75 if failed else EXIT[status]
+
+
+LOCKF = None
+
+
+def main(argv):
+    global LOCKF
+    mode = argv[1] if len(argv) == 2 else ""
+    if mode not in ("--check", "--notify", "--dry-run", "--init", "--plan-init", "--monitor-failed", "--test-notify"):
+        print("usage: hyperchat-dev-backup-monitor --check|--notify|--dry-run|--init|--plan-init|--monitor-failed|--test-notify", file=sys.stderr)
+        return 2
+    if mode in ("--check", "--notify", "--monitor-failed") and os.getuid() != pwd.getpwnam(MON_USER).pw_uid:
+        print(f"REFUSED: {mode} writes the monitor state and runs only as {MON_USER} through its unit (operators use --dry-run)")
+        return 2  # a root-written state file would be root-owned, and the monitor would then refuse its own state
+    t = now()
+    if mode in ("--init", "--plan-init"):
+        try:
+            s2, led, added, info = init_state(t, mode == "--plan-init")
+        except Refused as e:
+            print(f"INIT REFUSED: {e}")
+            return 2
+        for l in info:
+            print("INFO  " + l)
+        print(f"INIT {'PLAN' if mode == '--plan-init' else 'DONE'}: ledger {len(led)} set(s) {added}; first window judged {iso(s2['judged_until'])}")
+        if mode == "--init":
+            os.makedirs(STATE, mode=0o700)
+            open(os.path.join(STATE, "ledger.tsv"), "w").close()
+            os.chmod(os.path.join(STATE, "ledger.tsv"), 0o600)
+            write_state(s2, led, added)
+        return 0
+    if mode != "--dry-run" and os.path.isdir(STATE):
+        LOCKF = open(os.path.join(STATE, ".lock"), "a")
+        try:
+            fcntl.flock(LOCKF, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            if mode == "--notify":
+                print("NOTIFY none: another monitor run holds the lock")
+                return 0
+            print("STATUS PENDING\nINFO  another monitor run holds the lock")
+            return EXIT["PENDING"]
+    if mode == "--check":
+        h = check(t, True)
+        write_handover(valid_handover(h, t))
+        print(f"CHECK {h['status']}: the judgement ({len(h['codes'])} code(s)) is handed to the notifier")
+        return EXIT[h["status"]]
+    if mode == "--notify":
+        h = read_handover()
+        if h is None:
+            print("NOTIFY none: no new judgement to deliver")
+            return 0
+        rc = notify(valid_handover(h, t), True)
+        os.remove(os.path.join(STATE, OUTBOX))
+        return rc
+    if mode in ("--test-notify", "--monitor-failed"):  # delivery side only (as units: no capability)
+        try:
+            dlv, dlv_err = delivery(), None
+        except (OSError, ValueError) as e:
+            dlv, dlv_err = None, str(e)
+        if mode == "--test-notify":
+            if not dlv:
+                print("TEST REFUSED: delivery is not configured" + (f" ({dlv_err})" if dlv_err else ""))
+                return 2
+            msg = f"[{LABEL} backups] TEST: notification path check (sent {iso(t)}, {VERSION})"
+            r1 = send(dlv["notify"], msg, dlv["json"]) if dlv["notify"] else None
+            r2 = send(dlv["hb"], "TEST") if dlv["hb"] else None
+            print(f"TEST notify={r1} heartbeat={r2}")
+            return 0 if r1 is not False and r2 is not False else 75
+        try:
+            s, led = load_state()
+            state_ok = True
+        except Exception:
+            s, led, state_ok = None, {}, False
+        msg = f"[{LABEL} backups] MONITOR_FAILED: CRITICAL - the backup monitor run failed (checked {iso(t)}, {VERSION})"
+        r1 = send(dlv["notify"], msg, dlv["json"]) if dlv and dlv["notify"] else None
+        r2 = send(dlv["hbfail"], "MONITOR_FAILED") if dlv and dlv["hbfail"] else None
+        if state_ok:
+            s["alert"]["monitor_failed_at"] = t
+            write_state(s, led, [])
+        print(f"MONITOR_FAILED notify={r1} heartbeat={r2}")
+        return 75 if False in (r1, r2) else 0
+    return notify(valid_handover(check(t, False), t), False)  # --dry-run: both sides in one process; nothing written or sent
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except SystemExit:
+        raise
+    except BaseException as e:
+        print(f"INTERNAL ERROR {type(e).__name__}: {e}")
+        sys.exit(70)

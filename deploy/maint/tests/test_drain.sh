@@ -174,6 +174,37 @@ check "alert kind notrun for the unit" grep -q '^kind=notrun' "$HYPERCHAT_MAINT_
 check "...naming how to recover" grep -q 'systemctl start hyperchat-dev-offsite.service' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
 check "record cleared once reported" test ! -e "$HYPERCHAT_MAINT_STATEDIR/notrun/hyperchat-dev-offsite.service"
 
+echo "# 13. reboot during maintenance, no log at all: boot-check finds the skipped backup from the holder record + timer stamp"
+reset_units; now=$(date +%s); export HYPERCHAT_MAINT_BOOT_START=$now
+unit hyperchat-dev-pgbackup.timer active enabled; unit hyperchat-dev-offsite.timer active enabled; unit apt-daily-upgrade.timer active enabled
+echo $((now - 3000)) >"$D/hyperchat-dev-pgbackup.timer.lasttrigger"     # fired 3000 s before this boot: during the maintenance
+echo $((now - 90000)) >"$D/hyperchat-dev-offsite.timer.lasttrigger"     # fired the day before: before the maintenance began
+printf 'boot_id=00000000-0000-0000-0000-000000000000\nsince_epoch=%s\npid=1\nstart=1\nreason=library restart\n' $((now - 3600)) >"$HYPERCHAT_MAINT_STATEDIR/holder.state"
+rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*
+FAKE_JOURNAL_FAIL=1 "$DRAIN" boot-check 2>"$T/err"; expect_rc "boot-check with a previous-boot holder record and no journal" 0 $?
+check "the skipped backup is reported (notrun) from the record + stamp" grep -q '^kind=notrun' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-pgbackup.service"
+check "...saying no log was needed" grep -q 'no log needed' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-pgbackup.service"
+check "the off-site copy that fired before the maintenance is not reported" test ! -e "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
+check "apt-daily-upgrade without a readable trigger: could NOT be determined (fail closed)" grep -q 'apt-daily-upgrade could not be read' "$HYPERCHAT_MAINT_RUNDIR/alert/boot-undetermined"
+check "the unavailable journal is reported too (boot-unverified)" grep -q 'journal is unavailable' "$HYPERCHAT_MAINT_RUNDIR/alert/boot-unverified" 2>/dev/null || grep -q 'previous-boot journal unavailable' "$T/err"
+check "the holder record is consumed" test ! -e "$HYPERCHAT_MAINT_STATEDIR/holder.state"
+echo "# 14. no journal and no holder record: fail closed (boot-unverified), stating that no job was waiting on the lock"
+rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*
+FAKE_JOURNAL_FAIL=1 "$DRAIN" boot-check 2>"$T/err"; expect_rc "boot-check with journalctl -b -1 failing" 0 $?
+check "boot-unverified alert written" grep -q '^kind=boot-unverified' "$HYPERCHAT_MAINT_RUNDIR/alert/boot-unverified"
+check "...it says it could NOT verify from the journal" grep -q 'could NOT be verified from the journal' "$HYPERCHAT_MAINT_RUNDIR/alert/boot-unverified"
+check "...and what the holder record shows" grep -q 'holder record absent' "$HYPERCHAT_MAINT_RUNDIR/alert/boot-unverified"
+: >"$T/emptyjournal"; rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*
+FAKE_JOURNAL="$T/emptyjournal" "$DRAIN" boot-check 2>/dev/null
+check "an empty (vacuumed) previous-boot journal is also unavailable" grep -q '^kind=boot-unverified' "$HYPERCHAT_MAINT_RUNDIR/alert/boot-unverified"
+echo "# 15. a persistent previous-boot journal: the stopped job is found there; nothing unverified"
+printf 'systemd[1]: Starting x\nhyperchat-maint-jobwrap: ALERT (stopped): hyperchat-dev-offsite.service NOT run: stopped (host stop or reboot) after 40s\n' >"$T/journal"
+rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*
+FAKE_JOURNAL="$T/journal" "$DRAIN" boot-check 2>/dev/null; expect_rc "boot-check with a persistent journal" 0 $?
+check "the job stopped while waiting is reported from the journal" grep -q '^kind=notrun' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
+check "no boot-unverified alert" test ! -e "$HYPERCHAT_MAINT_RUNDIR/alert/boot-unverified"
+unset HYPERCHAT_MAINT_BOOT_START
+
 echo "# 8. the production unit set and the custom list"
 reset_units; unit hyperchat-prod-paymonitor.timer active enabled; unit hyperchat-prod-paymonitor.service inactive static
 "$DRAIN" pause --name p --env prod --timeout 2 2>/dev/null; expect_rc "prod pause" 0 $?

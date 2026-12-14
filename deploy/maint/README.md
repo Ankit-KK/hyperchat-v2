@@ -220,13 +220,37 @@ hyperchat-maint-drain status --name deploy-0097
 pgcheck alerts; the off-site and pgcheck notifiers are not touched. Kinds: `waiting` (job DELAYED by maintenance),
 `exhausted` (job NOT RUN, lock held for the whole wait), `stopped` (job NOT RUN: stopped or rebooted while it
 waited; its Persistent= timer has already counted the run, start the unit by hand), `notrun` (the same, reported by
-`hyperchat-maint-boot-check` after the reboot: during a shutdown systemd refuses new start jobs and `/run` is wiped, so
-the wrapper also leaves a record under `/var/lib/hyperchat-maint/notrun/<unit>` where its sandbox allows it, offsite and
-pgcheck through `ReadWritePaths`, and its "ALERT (stopped)" journal line is the fallback for pgbackup; the boot check
-reads both for the previous boot, alerts per unit and clears the records), `missing-lock`, `refused` (lock file unsafe), `paused` (financial
-jobs LEFT PAUSED), `paused-lost` (paused financial jobs came BACK AT BOOT), `resumed`, `test`. `hyperchat-maint-notify --dry-run-all` prints every text without sending.
-The S0-6 backup monitor's freshness rules are unchanged: a backup delayed past its freshness limit is reported by the
-monitor as before, in addition to the interlock's own alert.
+`hyperchat-maint-boot-check` after the reboot), `boot-unverified` (the boot check could NOT verify from the journal whether
+a job was skipped), `missing-lock`, `refused` (lock file unsafe), `paused` (financial jobs LEFT PAUSED), `paused-lost`
+(paused financial jobs came BACK AT BOOT), `resumed`, `test`. `hyperchat-maint-notify --dry-run-all` prints every text
+without sending.
+
+### A reboot during maintenance: skipped runs are found without logs
+
+During a shutdown systemd refuses new start jobs and `/run` is wiped, so a `stopped` alert sent by a waiting job may
+never arrive. `hyperchat-maint-boot-check.service` (once per boot) therefore reports every run the previous boot skipped
+from three independent sources (owner requirement 2026-12-14):
+
+1. **No log needed.** `hyperchat-maint-lock run` keeps `/var/lib/hyperchat-maint/holder.state` (boot id, since when,
+   reason) for as long as it holds the lock. If the previous boot ended with that record present, the boot check reads
+   each forever-job timer's `LastTriggerUSec` (systemd's own `Persistent=` stamp under `/var/lib/systemd/timers`): a
+   trigger after the maintenance took the lock and before this boot started is a run that waited and never happened, and
+   is alerted as `notrun`. A timer whose last trigger cannot be read is alerted as could-not-determine. This covers
+   `hyperchat-dev-pgbackup`, whose sandbox cannot write anything outside the backup directory, without touching its
+   pinned unit.
+2. `/var/lib/hyperchat-maint/notrun/<unit>` records the wrapper writes when it is stopped while waiting (off-site and
+   pgcheck have the directory in `ReadWritePaths`).
+3. The previous boot's journal (`journalctl -b -1`, "ALERT (stopped)" lines). When that journal is unavailable
+   (volatile, rotated, vacuumed, or the command fails or returns nothing) the check **fails closed**: a `boot-unverified`
+   alert says the journal could not verify whether a job was skipped and states what source 1 found.
+
+Independently of all of this, the S0-6 backup monitor judges backups from the backup directory itself: the 02:00
+window with no successful run and no set is `MISSED_WINDOW` (CRITICAL), and the newest verified set's age raises
+`FRESHNESS_WARNING` over 26 h and `FRESHNESS_CRITICAL` over 50 h; a failing `journalctl` makes the monitor run fail (exit
+70, `MONITOR_FAILED` through its `OnFailure=`). `backend/tests/maint/test_monitor_freshness.py` runs the installed
+monitor's own `evaluate()` (a byte-identical, sha-pinned copy, `s06-v2-oracle2`) on "backup skipped by a reboot during
+maintenance, journal gone" and asserts those codes; its docstring lists what is and is not covered (the unit wiring and
+delivery are not; off-site copy age is not a monitor rule).
 
 ### Exit statuses
 

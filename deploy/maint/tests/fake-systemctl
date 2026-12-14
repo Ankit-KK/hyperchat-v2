@@ -7,8 +7,9 @@ set -u
 D=${FAKE_SYSTEMD_DIR:?}
 prop() { cat "$D/$1.$2" 2>/dev/null; }
 case ${1:-} in
-  show) u=${5:?}  # show -p PROP --value UNIT
+  show) u=${!#}  # show -p PROP --value [--timestamp=unix] UNIT
     case $3 in
+      LastTriggerUSec) if [ -e "$D/$u.lasttrigger" ]; then echo "@$(cat "$D/$u.lasttrigger")"; else echo "n/a"; fi ;;
       LoadState) if [ -e "$D/$u.active" ]; then echo loaded; else echo not-found; fi ;;
       MainPID) if [ "$(prop "$u" active)" = active ] && [ "${u##*.}" = service ]; then echo 4242; else echo 0; fi ;;
       *) echo "" ;;
