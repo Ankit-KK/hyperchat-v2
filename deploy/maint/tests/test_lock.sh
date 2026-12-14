@@ -51,6 +51,13 @@ expect_rc "wrapper exits 143 on SIGTERM while waiting" 143 "$rc"
 check "job did not run" test ! -e "$T/stopped-ran"
 check "a 'stopped' alert was written" grep -q '^kind=stopped' "$HYPERCHAT_MAINT_RUNDIR/alert/$U"
 check "a persistent not-run record was written" grep -q "^unit=$U" "$HYPERCHAT_MAINT_STATEDIR/notrun/$U"
+echo "# 4d. the same when the stop signal reaches flock first (systemd signals the whole cgroup)"
+rm -f "$HYPERCHAT_MAINT_RUNDIR/alert/$U" "$HYPERCHAT_MAINT_STATEDIR/notrun/$U"
+setsid "$WRAP" --unit "$U" --wait forever --alert-every 30 -- touch "$T/stopped-ran" 2>"$T/wrap.err" & wj=$!
+sleep 1; kill -TERM -- "-$wj" 2>/dev/null || kill -TERM "$wj"; wait "$wj" 2>/dev/null; rc=$?
+expect_rc "wrapper exits 143 when its whole process group is signalled" 143 "$rc"
+check "a 'stopped' alert was written" grep -q '^kind=stopped' "$HYPERCHAT_MAINT_RUNDIR/alert/$U"
+check "a not-run record was written" test -e "$HYPERCHAT_MAINT_STATEDIR/notrun/$U"
 echo "# 5. busy refusal: maintenance that cannot get the lock in time changes nothing and exits 70"
 "$LOCK" run --wait 1 -- touch "$T/maint-ran" 2>"$T/lock.err"; expect_rc "second maintenance refused" 70 $?
 check "refused maintenance did not run" test ! -e "$T/maint-ran"
@@ -70,6 +77,7 @@ wait "$h2" 2>/dev/null
 echo "# 6. a crashed holder releases the lock; a child that outlives it keeps it until the child ends"
 "$LOCK" run --reason crash -- sleep 30 2>/dev/null & holder=$!
 wait_for 3 exclusive_held "$HYPERCHAT_MAINT_LOCK" || fail "holder never took the lock"
+wait_for 3 pgrep -P "$holder" -x sleep >/dev/null || fail "the maintenance child never started"   # the lock is taken before the child exists
 child=$(pgrep -P "$holder" -x sleep | head -1)
 kill -9 "$holder"; wait "$holder" 2>/dev/null
 sleep 0.3

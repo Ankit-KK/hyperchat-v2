@@ -108,7 +108,8 @@ t0=$(date +%s); flock_child=""
 # During a shutdown systemd refuses new start jobs and /run is wiped, so the alert unit may never run: the persistent
 # record (where the sandbox allows it) and this journal line are what hyperchat-maint-boot-check reports at boot.
 stopped_while_waiting() {
-  [ -n "$flock_child" ] && kill "$flock_child" 2>/dev/null
+  # systemd signals the whole cgroup, so flock may already be dead: under set -e a failing kill would end us with status 1
+  if [ -n "$flock_child" ]; then kill "$flock_child" 2>/dev/null || true; fi
   local text="$UNIT NOT run: stopped (host stop or reboot) after $(( $(date +%s) - t0 ))s waiting for the host maintenance lock; its timer has already counted this run, start the unit by hand after the maintenance"
   hcm_notrun "$UNIT" "$text" || true
   alert stopped "$text"
@@ -130,6 +131,7 @@ while :; do
         [ "$WAIT" = 0 ] || [ "$elapsed" -lt "$WAIT" ] || break
         kind=waiting; [ "$elapsed" -ge 10800 ] && kind=overdue
         alert "$kind" "$UNIT has waited ${elapsed}s for the host maintenance lock ($(hcm_holder_info | tr '\n' ' ')); it keeps waiting $(wait_text) and is not skipped" ;;
+    129|130|143) stopped_while_waiting ;;  # flock itself was signalled with the unit (stop or shutdown)
     *) hcm_die "$EX_LOCKWAIT" "$UNIT: flock failed ($frc)" ;;
   esac
 done
