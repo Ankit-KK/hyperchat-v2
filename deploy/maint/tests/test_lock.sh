@@ -17,8 +17,9 @@ check "lock free afterwards" not exclusive_held "$HYPERCHAT_MAINT_LOCK"
 "$LOCK" status --quiet; expect_rc "status --quiet free" 0 $?
 
 echo "# 2. a failed maintenance operation: its exit status is returned, the lock is released, nothing is left behind"
-"$LOCK" run --allow "$U" -- sh -c 'exit 3' 2>/dev/null; expect_rc "command's exit status propagates" 3 $?
+"$LOCK" run -- sh -c "\"$LOCK\" allow $U -- sh -c 'exit 3'" 2>/dev/null; expect_rc "command's exit status propagates (through allow too)" 3 $?
 check "allow marker removed after failure" test ! -e "$HYPERCHAT_MAINT_RUNDIR/allow/$U"
+check "holder record removed after failure" test ! -e "$HYPERCHAT_MAINT_RUNDIR/holder"
 check "lock free after failure" not exclusive_held "$HYPERCHAT_MAINT_LOCK"
 
 echo "# 3. concurrent job starts never block each other"
@@ -42,9 +43,10 @@ check "wrapper logged the wait" grep -q 'waiting up to 2s' "$T/wrap.err"
 "$LOCK" status >"$T/status.out"; grep -q 'EXCLUSIVE held' "$T/status.out"; expect_rc "status names the exclusive holder" 0 $?
 
 echo "# 5. busy refusal: maintenance that cannot get the lock in time changes nothing and exits 70"
-"$LOCK" run --wait 1 --allow "$U" -- touch "$T/maint-ran" 2>"$T/lock.err"; expect_rc "second maintenance refused" 70 $?
+"$LOCK" run --wait 1 -- touch "$T/maint-ran" 2>"$T/lock.err"; expect_rc "second maintenance refused" 70 $?
 check "refused maintenance did not run" test ! -e "$T/maint-ran"
-check "refused maintenance wrote no allow marker" test ! -e "$HYPERCHAT_MAINT_RUNDIR/allow/$U"
+check "refused maintenance did not replace the holder record" grep -q 'reason=long maintenance' "$HYPERCHAT_MAINT_RUNDIR/holder"
+"$LOCK" run --allow "$U" -- true 2>/dev/null; expect_rc "run --allow is gone (scoped allow replaces it)" 64 $?
 check "refusal names the existing holder" grep -q 'exclusive holder record' "$T/lock.err"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; pkill -x sleep -P 1 2>/dev/null; sleep 0.3
 
@@ -69,17 +71,21 @@ check "missing lock is reported as an alert" grep -q 'ALERT (missing-lock)' "$T/
 "$LOCK" run -- true 2>/dev/null; expect_rc "maintenance recreates the files" 0 $?
 check "lock file recreated root-only" test "$(stat -c %a "$HYPERCHAT_MAINT_LOCK")" = 600
 
-echo "# 8. deadlock avoidance: the holder's own units run inside its lock; others wait"
-"$LOCK" run --allow "$U" -- "$WRAP" --unit "$U" --wait 2 -- true 2>"$T/wrap.err"; expect_rc "allowed unit runs inside the lock" 0 $?
+echo "# 8. deadlock avoidance: the holder's own units run inside its lock only while it allows them; others wait"
+NOENV=(env -u HYPERCHAT_MAINT_LOCK_PID -u HYPERCHAT_MAINT_LOCK_START)   # what a systemd-started unit sees: no inherited environment
+"$LOCK" run -- "$LOCK" allow "$U" -- "${NOENV[@]}" "$WRAP" --unit "$U" --wait 2 -- true 2>"$T/wrap.err"; expect_rc "allowed unit runs inside the lock" 0 $?
 check "...via the allow marker" grep -q 'allow marker' "$T/wrap.err"
-"$LOCK" run --allow "$U" -- env -u HYPERCHAT_MAINT_LOCK_PID -u HYPERCHAT_MAINT_LOCK_START "$WRAP" --unit "$U" --wait 2 -- true 2>"$T/wrap.err"; expect_rc "marker alone is enough (no environment)" 0 $?
-"$LOCK" run -- "$WRAP" --unit "$U" --wait 2 -- true 2>"$T/wrap.err"; expect_rc "environment alone is enough (no marker)" 0 $?
+check "...marker removed when the allow window closed" test ! -e "$HYPERCHAT_MAINT_RUNDIR/allow/$U"
+"$LOCK" run -- "$WRAP" --unit "$U" --wait 2 -- true 2>"$T/wrap.err"; expect_rc "a direct child of the holder runs (environment)" 0 $?
 check "...via the environment" grep -q 'environment' "$T/wrap.err"
-"$LOCK" run --allow other.service -- env -u HYPERCHAT_MAINT_LOCK_PID -u HYPERCHAT_MAINT_LOCK_START "$WRAP" --unit "$U" --wait 1 -- true 2>/dev/null; expect_rc "a unit not allowed waits and gives up (73 inside the holder)" 73 $?
+"$LOCK" run -- "$LOCK" allow other.service -- "${NOENV[@]}" "$WRAP" --unit "$U" --wait 1 -- true 2>/dev/null; expect_rc "a unit not allowed waits and gives up (73 inside the holder)" 73 $?
+"$LOCK" run -- sh -c "\"$LOCK\" allow $U -- true; env -u HYPERCHAT_MAINT_LOCK_PID -u HYPERCHAT_MAINT_LOCK_START \"$WRAP\" --unit $U --wait 1 -- true" 2>/dev/null; expect_rc "the same unit OUTSIDE the allow window waits again (a timer-fired run mid-maintenance)" 73 $?
+"$LOCK" allow "$U" -- true 2>/dev/null; expect_rc "allow outside a run is refused" 71 $?
+"$LOCK" run -- sh -c "HYPERCHAT_MAINT_LOCK_PID=2147483000 \"$LOCK\" allow $U -- true" 2>/dev/null; expect_rc "allow with a forged holder pid is refused" 71 $?
 mkdir -p "$HYPERCHAT_MAINT_RUNDIR/allow"; printf 'pid=%s\nstart=1\n' 2147483000 >"$HYPERCHAT_MAINT_RUNDIR/allow/$U"
 "$WRAP" --unit "$U" --wait 2 -- true 2>"$T/wrap.err"; expect_rc "stale marker (dead pid) is ignored, job runs normally" 0 $?
 check "...and said so" grep -q 'stale allow marker' "$T/wrap.err"
-"$LOCK" run -- env -u HYPERCHAT_MAINT_LOCK_PID -u HYPERCHAT_MAINT_LOCK_START "$WRAP" --unit "$U" --wait 1 -- true 2>/dev/null; expect_rc "stale marker gives no bypass under a real holder" 73 $?
+"$LOCK" run -- "${NOENV[@]}" "$WRAP" --unit "$U" --wait 1 -- true 2>/dev/null; expect_rc "stale marker gives no bypass under a real holder" 73 $?
 rm -f "$HYPERCHAT_MAINT_RUNDIR/allow/$U"
 
 echo "# 9. unsafe lock files are refused by both sides"
@@ -102,7 +108,12 @@ check "first lock released after the refusal" not exclusive_held "$HYPERCHAT_MAI
 "$WRAP" --unit root-job.service --class root --wait 1 -- true 2>/dev/null; expect_rc "root jobs are not blocked by a user job" 0 $?
 kill "$uj" 2>/dev/null; pkill -P "$uj" 2>/dev/null; wait "$uj" 2>/dev/null
 
-echo "# 11. signals: SIGTERM to the helper reaches the command; the lock is released"
+echo "# 11. stdin and signals: the command keeps stdin; SIGTERM (and SIGINT, as TERM) reach the command; the lock is released"
+check "stdin reaches the command" test "$(echo hello | "$LOCK" run -- cat 2>/dev/null)" = hello
+# a background job of this test shell would ignore SIGINT itself; timeout delivers it to a foreground helper instead
+timeout --preserve-status -s INT 1 "$LOCK" run -- sleep 31 2>/dev/null; rc=$?
+check "helper exits non-zero after SIGINT (got $rc)" test "$rc" -ne 0
+sleep 0.3; check "no sleep child survives SIGINT" bash -c "! pgrep -xf 'sleep 31' >/dev/null 2>&1"
 "$LOCK" run -- sleep 30 2>/dev/null & holder=$!
 wait_for 3 exclusive_held "$HYPERCHAT_MAINT_LOCK" || fail "holder never took the lock"
 kill -TERM "$holder"; wait "$holder" 2>/dev/null; rc=$?
@@ -114,7 +125,7 @@ echo "# 12. --job-timeout bounds the job, not the wait"
 "$WRAP" --unit "$U" --wait 1 --job-timeout 1 -- sleep 5 2>/dev/null; expect_rc "job killed by timeout" 124 $?
 
 echo "# 13. the notifier renders every kind without sending"
-n=$("$NOTIFY" --dry-run-all | grep -c '\[maintenance interlock\]'); check "dry-run-all prints 8 messages (got $n)" test "$n" = 8
+n=$("$NOTIFY" --dry-run-all | grep -c '\[maintenance interlock\]'); check "dry-run-all prints 9 messages (got $n)" test "$n" = 9
 "$NOTIFY" --dry-run "$HYPERCHAT_MAINT_RUNDIR/alert/$U" | grep -q 'job NOT run, lock file unsafe'; expect_rc "dry-run renders a real detail file" 0 $?
 "$NOTIFY" --dry-run | grep -q '^\[DEV\] \[maintenance interlock\] job DELAYED by maintenance: hyperchat-dev-pgbackup.service'; expect_rc "sample message is labelled DEV" 0 $?
 

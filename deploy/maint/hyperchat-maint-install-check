@@ -60,6 +60,9 @@ done
 [ -r /usr/local/lib/hyperchat-maint/hyperchat-maint-common.sh ] && pass "library installed" || { [ -n "$REPO" ] && info "library not installed yet" || fail "/usr/local/lib/hyperchat-maint/hyperchat-maint-common.sh missing"; }
 [ -f /etc/tmpfiles.d/hyperchat-maint.conf ] && pass "tmpfiles.d/hyperchat-maint.conf installed" || { [ -n "$REPO" ] && info "tmpfiles.d not installed yet" || fail "/etc/tmpfiles.d/hyperchat-maint.conf missing"; }
 have_unit hyperchat-maint-alert@.service 2>/dev/null || systemctl cat hyperchat-maint-alert@.service >/dev/null 2>&1 && pass "hyperchat-maint-alert@.service installed" || { [ -n "$REPO" ] && info "alert unit not installed yet" || fail "hyperchat-maint-alert@.service missing"; }
+if systemctl cat hyperchat-maint-boot-check.service >/dev/null 2>&1; then
+  [ "$(systemctl is-enabled hyperchat-maint-boot-check.service 2>/dev/null)" = enabled ] && pass "hyperchat-maint-boot-check.service installed and enabled" || fail "hyperchat-maint-boot-check.service installed but not enabled"
+else { [ -n "$REPO" ] && info "boot-check unit not installed yet" || fail "hyperchat-maint-boot-check.service missing"; }; fi
 if getent group hyperchat-maint >/dev/null; then pass "group hyperchat-maint exists (members: $(getent group hyperchat-maint | cut -d: -f4))"; else { [ -n "$REPO" ] && info "group hyperchat-maint not created yet" || fail "group hyperchat-maint missing"; }; fi
 [ "$(stat -f -c %T /run/lock 2>/dev/null)" = tmpfs ] && pass "/run/lock is tmpfs" || fail "/run/lock is not tmpfs ($(stat -f -c %T /run/lock 2>/dev/null))"
 if [ -z "$REPO" ]; then

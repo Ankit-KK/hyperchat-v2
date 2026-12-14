@@ -17,12 +17,13 @@ and is retried by systemd until it has run.
 | File | Installed as | Purpose |
 |---|---|---|
 | `hyperchat-maint-common.sh` | `/usr/local/lib/hyperchat-maint/hyperchat-maint-common.sh` (0644) | shared paths, exit statuses, the safe open, the lock probes, the alert hand-over |
-| `hyperchat-maint-lock` | `/usr/local/sbin/hyperchat-maint-lock` (0755) | **exclusive side**: `run [--wait 600] [--reason T] [--allow UNIT]... -- COMMAND`; `status [--quiet]` |
+| `hyperchat-maint-lock` | `/usr/local/sbin/hyperchat-maint-lock` (0755) | **exclusive side**: `run [--wait 600] [--reason T] -- COMMAND`; `allow UNIT... -- COMMAND` (inside a run); `status [--quiet]` |
 | `hyperchat-maint-jobwrap` | `/usr/local/sbin/hyperchat-maint-jobwrap` (0755) | **shared side**, put in front of a job's `ExecStart` by a drop-in: waits, alerts, exits 73 for a retry, never skips |
 | `hyperchat-maint-drain` | `/usr/local/sbin/hyperchat-maint-drain` (0755) | **pause-and-drain** of the continuous financial jobs: `pause`, `resume`, `status`, `alert` |
 | `hyperchat-maint-notify` | `/usr/local/sbin/hyperchat-maint-notify` (0755) | words the Discord alert from the detail file; `--dry-run`, `--dry-run-all` send nothing |
 | `hyperchat-maint-install-check` | `/usr/local/sbin/hyperchat-maint-install-check` (0755) | read-only verification, before (`--repo DIR`) and after installing |
 | `hyperchat-maint-alert@.service` | `/etc/systemd/system/` | the alert unit (DynamicUser sandbox, the same webhook credential as the off-site and pgcheck alerts) |
+| `hyperchat-maint-boot-check.service` | `/etc/systemd/system/`, enabled | once per boot: alerts (`paused-lost`) for every pause-and-drain record of a previous boot, whose timers came back at boot |
 | `tmpfiles.d/hyperchat-maint.conf` | `/etc/tmpfiles.d/hyperchat-maint.conf` | recreates the tmpfs files at every boot with the documented owners and modes |
 | `dropins/<unit>.service.d/50-hyperchat-maint.conf` | `/etc/systemd/system/<unit>.service.d/50-hyperchat-maint.conf` | one per job under the lock (table below) |
 | `tests/` | not installed | `test_lock.sh`, `test_drain.sh` (any Linux user), `live_systemd.sh` (root, throwaway host), `fake-systemctl`, `lib.sh` |
@@ -58,25 +59,31 @@ systemd suite under `sudo -n`, i.e. on the CI runners; shellcheck when installed
 ### The exclusive side: `hyperchat-maint-lock run` (requirement 1, 4)
 
 ```
-hyperchat-maint-lock run --wait 600 --reason "library restart (web13 kit)" \
-    --allow hyperchat-dev-pgbackup.service --allow hyperchat-dev-offsite.service -- /path/to/kit.sh
+hyperchat-maint-lock run --wait 600 --reason "library restart (web13 kit)" -- /path/to/kit.sh
+# inside kit.sh, around its own pre-deploy backup:
+hyperchat-maint-lock allow hyperchat-dev-pgbackup.service -- systemctl start hyperchat-dev-pgbackup.service
 ```
 
 Waits up to `--wait` seconds (default 600) for running jobs to finish, then runs the command with both locks held and
 returns its exit status. A lock that is not free in time → exit **70** and *nothing has changed*; the message names the
-holder and every process that has the file open. The command inherits the lock fds (the lock lives as long as the
-maintenance does) and `HYPERCHAT_MAINT_LOCK_PID` / `_START`. SIGTERM/SIGINT/SIGHUP are forwarded to the command.
+holder and every process that has the file open. The command keeps stdin (a kit may read its "GO" from the terminal)
+and inherits the lock fds (the lock lives as long as the maintenance does) and `HYPERCHAT_MAINT_LOCK_PID` / `_START`.
+SIGTERM and SIGHUP are forwarded to the command; SIGINT is forwarded as SIGTERM (a background child of a
+non-interactive bash ignores SIGINT, so the kit must handle TERM; Ctrl-C therefore still stops it).
 
 **Nested jobs (requirement 4).** A deploy kit holding the lock runs its own pre- and post-deploy backups with
 `systemctl start hyperchat-dev-pgbackup.service`. Without help the wrapper inside that unit would wait for the lock the
 kit holds, and the kit would wait for the unit: a deadlock that only ends when the wrapper's wait runs out, systemd
-retries the unit, and the blocking `systemctl start` never returns. `--allow UNIT` writes
-`/run/hyperchat-maint/allow/UNIT` (holder pid and start time) while the lock is held; the wrapper of that unit, finding
-a marker whose process is alive **and** the exclusive lock held, runs inside the lock instead of waiting. The same
-holds for the exported `HYPERCHAT_MAINT_LOCK_PID` when the wrapper is a direct child. A marker of a dead holder is
-ignored (and a reused pid has another start time). Proven in `test_lock.sh` §8 and, through `systemctl start` under
-the real sandbox directives, in `live_systemd.sh` L3. **Every maintenance script that starts a wrapped unit must name
-it in `--allow`**; `systemctl start` without it blocks until the lock is released.
+retries the unit, and the blocking `systemctl start` never returns. `hyperchat-maint-lock allow UNIT... -- COMMAND`,
+run inside the kit, writes `/run/hyperchat-maint/allow/UNIT` (the holder's pid and start time) **for exactly as long as
+COMMAND runs**; the wrapper of that unit, finding a marker whose process is alive **and** the exclusive lock held, runs
+inside the lock instead of waiting. The window is scoped on purpose: a marker that lasted the whole maintenance would
+also let the 02:00 timer-fired backup run in the middle of a deploy. The same bypass holds for the exported
+`HYPERCHAT_MAINT_LOCK_PID` when the wrapper is a direct child of the kit. A marker of a dead holder is ignored (a reused
+pid has another start time); `allow` refuses (71) outside a `run` or with a holder pid that is not the one on record.
+Proven in `test_lock.sh` §8 and, through `systemctl start` under the real sandbox directives, in `live_systemd.sh` L3,
+including a second start of the same unit outside its window, which waits. **Every maintenance script that starts a
+wrapped unit must do so inside `allow`**; `systemctl start` without it blocks until the lock is released.
 
 `hyperchat-maint-lock status` shows both locks (free, shared by jobs, exclusive), who has them open, the holder record
 (and whether its process is alive), the allow markers and the last alert details. `status --quiet` exits 0 free,
@@ -99,7 +106,8 @@ an alert (`job DELAYED by maintenance`, with the holder's reason) and keeps wait
 sends `job NOT RUN YET, retry scheduled` and exits **73** without having run anything. The drop-in's
 `RestartForceExitStatus=73` (which works with `Type=oneshot` and without `Restart=`) makes systemd run the unit again
 after `RestartSec`, `StartLimitIntervalSec=0` keeps that from ever being rate-limited, and `RestartMode=direct`
-(systemd ≥ 254; DEV has 255) keeps the unit's **own** `OnFailure=` quiet during those retries: measured in
+(systemd ≥ 254; Ubuntu 24.04 ships 255, the DEV host's version is to be confirmed with `systemctl --version` in the
+install pre-check) keeps the unit's **own** `OnFailure=` quiet during those retries: measured in
 `live_systemd.sh` L2, without it `OnFailure=` fires on every 73 (so pgcheck would alert "check FAILED" and the off-site
 alert "FAILED status=73" on each retry); with it, `OnFailure=` still fires on a real failure. A job is therefore delayed
 and loud, never skipped (requirement 3). Exit 73 is distinct from `hyperchat-pgbackup`'s own 75 (an overlapping
@@ -137,7 +145,11 @@ is off). The wrapper is not needed there because a maintenance reboot already ho
 the host's before anything is installed.
 
 Service-user jobs cannot write the alert detail file or start a unit, so their alerts are journal lines only; they are
-the jobs whose next scheduled run covers a delay anyway.
+the jobs whose next scheduled run covers a delay anyway. Two drop-in lines fail a unit **before** the wrapper runs if
+their prerequisite is missing, which is why the install order below creates them first: `SupplementaryGroups=hyperchat-maint`
+needs the group (otherwise the unit fails with `216/GROUP`), and `ReadWritePaths=-/run/hyperchat-maint/alert` carries the
+`-` so a missing directory is ignored rather than failing the unit (`226/NAMESPACE`); `hyperchat-maint-install-check`
+checks both.
 
 ### Pause-and-drain: `hyperchat-maint-drain` (requirement 6)
 
@@ -160,12 +172,15 @@ hyperchat-maint-drain status --name deploy-0097
   timers have drained: `systemctl stop` is its own graceful drain (jobs finish within the runner's `shutdown_grace`,
   `TimeoutStopSec=60`). Whether a deploy stops the worker here or in its own kit is the owner's call; the tool does
   nothing to it unless asked.
-- The state file (`/var/lib/hyperchat-maint/drain-<name>.state`, 0600, written last and atomically) carries the boot
-  id. `resume` restores exactly what was recorded (starts what was active, leaves what was inactive, **never** touches
-  enablement) and removes the file; after a reboot (stop is not disable, so enabled timers come back at boot) it says
-  so and only reconciles. `pause` over a state file from a previous boot proceeds and replaces it; over one from this
-  boot it refuses (already paused). A failed maintenance leaves the jobs paused and should call `alert --kind paused`;
-  `status` exits 1 while paused.
+- The state file (`/var/lib/hyperchat-maint/drain-<name>.state`, 0600, atomic) is written **first** (`phase=pausing`,
+  with the boot id) and completed last (`phase=paused`). An interrupted pause (SIGTERM, SIGINT, a dropped SSH session)
+  restores the timers and removes the file on its way out; a pause killed outright leaves a complete record that
+  `status` shows and `resume` restores. `resume` restores exactly what was recorded (starts what was active, leaves what
+  was inactive, **never** touches enablement) and removes the file; after a reboot (stop is not disable, so enabled
+  timers come back at boot) it says so and only reconciles, and `hyperchat-maint-boot-check.service` has already sent a
+  `paused-lost` alert at boot for every such record. `pause` over a state file from a previous boot proceeds and
+  replaces it; over one from this boot it refuses (already paused). A failed maintenance leaves the jobs paused and
+  should call `alert --kind paused`; `status` exits 1 while paused.
 - Default sets: `--env dev` = `hyperchat-ledger-poster`, `hyperchat-paymonitor`, `hyperchat-paymonitor-stripe`,
   `hyperchat-invscan`, `hyperchat-settlement-sync` (timers) and `hyperchat-worker`; `--env prod` = the
   `hyperchat-prod-*` names; `--timers a,b` for a custom list. A unit not installed is recorded as absent and skipped.
@@ -176,7 +191,7 @@ hyperchat-maint-drain status --name deploy-0097
 (a systemd credential) with `hyperchat-maint-notify`, through the same `notify.curl` credential as the off-site and
 pgcheck alerts; the off-site and pgcheck notifiers are not touched. Kinds: `waiting` (job DELAYED by maintenance),
 `exhausted` (job NOT RUN YET, retry scheduled), `missing-lock`, `refused` (lock file unsafe), `paused` (financial
-jobs LEFT PAUSED), `resumed`, `test`. `hyperchat-maint-notify --dry-run-all` prints every text without sending.
+jobs LEFT PAUSED), `paused-lost` (paused financial jobs came BACK AT BOOT), `resumed`, `test`. `hyperchat-maint-notify --dry-run-all` prints every text without sending.
 The S0-6 backup monitor's freshness rules are unchanged: a backup delayed past its freshness limit is reported by the
 monitor as before, in addition to the interlock's own alert.
 
@@ -204,7 +219,8 @@ Run on the host as root, from a checkout at the merged commit. The windows stay;
    /usr/local/lib/hyperchat-maint/`; `install -m 0755 deploy/maint/hyperchat-maint-{lock,jobwrap,drain,notify,install-check}
    /usr/local/sbin/`; `install -m 0644 deploy/maint/tmpfiles.d/hyperchat-maint.conf /etc/tmpfiles.d/`;
    `systemd-tmpfiles --create /etc/tmpfiles.d/hyperchat-maint.conf`; `install -m 0644
-   deploy/maint/hyperchat-maint-alert@.service /etc/systemd/system/`.
+   deploy/maint/hyperchat-maint-alert@.service deploy/maint/hyperchat-maint-boot-check.service /etc/systemd/system/`;
+   `systemctl daemon-reload && systemctl enable hyperchat-maint-boot-check.service`.
 4. Smoke, before any drop-in: `hyperchat-maint-lock status` (both free), `hyperchat-maint-lock run --reason smoke -- true`
    (exit 0), `hyperchat-maint-notify --dry-run-all`, and one real alert: write a detail file and start the unit
    (`printf 'kind=test\ninstance=TEST\nhost=%s\nat=%s\ntext=installation test\n' "$(hostname)" "$(date -u +%FT%TZ)"
@@ -247,7 +263,8 @@ inert without them.
 1. `rm /etc/systemd/system/<unit>.d/50-hyperchat-maint.conf` for every wrapped unit (keep other drop-ins in those
    directories, e.g. the DEV cluster and timer drop-ins), then `systemctl daemon-reload` and
    `systemctl cat <unit>` to confirm the original `ExecStart`.
-2. Optional, to remove everything: `rm /etc/systemd/system/hyperchat-maint-alert@.service /etc/tmpfiles.d/hyperchat-maint.conf
+2. Optional, to remove everything: `systemctl disable --now hyperchat-maint-boot-check.service`;
+   `rm /etc/systemd/system/hyperchat-maint-alert@.service /etc/systemd/system/hyperchat-maint-boot-check.service /etc/tmpfiles.d/hyperchat-maint.conf
    /usr/local/sbin/hyperchat-maint-{lock,jobwrap,drain,notify,install-check}`, `rm -r /usr/local/lib/hyperchat-maint
    /run/hyperchat-maint /var/lib/hyperchat-maint`, `rm /run/lock/hyperchat-maint.lock /run/lock/hyperchat-maint-jobs.lock`,
    `groupdel hyperchat-maint`, `systemctl daemon-reload`.
@@ -259,8 +276,11 @@ inert without them.
   run for seconds and are spread over the day; `--wait` bounds the exposure (refusal after 10 min by default).
 - A compromised service user in `hyperchat-maint` can hold the jobs lock and delay maintenance (never a root job);
   `hyperchat-maint-lock status` names the process.
-- A maintenance script that starts a wrapped unit without `--allow` blocks until it releases the lock (see Nested jobs).
-- `RestartMode=direct` needs systemd ≥ 254 (DEV: 255). On an older systemd the directive is ignored with a warning and
-  the unit's own `OnFailure=` also fires on each retry: louder, not quieter.
+- A maintenance script that starts a wrapped unit outside `hyperchat-maint-lock allow` blocks until it releases the lock
+  (see Nested jobs).
+- `RestartMode=direct` needs systemd ≥ 254 (Ubuntu 24.04: 255; confirm on DEV). On an older systemd the directive is
+  ignored with a warning and the unit's own `OnFailure=` also fires on each retry: louder, not quieter.
+- The `certbot.service` drop-in is **UNVERIFIED**: its `ExecStart` is the apt package's usual line, not read from a host
+  unit file; the install pre-check must PASS it first (a snap certbot has another unit and needs its own drop-in).
 - The DEV host's actual timer and service drop-ins were not read for this change (the coordinator collects them
   read-only); the install pre-check compares the shipped drop-ins with the host units before anything is installed.

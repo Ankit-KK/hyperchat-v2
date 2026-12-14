@@ -185,8 +185,8 @@ expect "final Result=success" success "$(result hcmaint-test-job.service)"
 echo "# L3. deadlock avoidance through systemctl start from inside the holder"
 : >"$R/marks/job"
 t0=$(date +%s)
-"$MB/hyperchat-maint-lock" run --allow hcmaint-test-job.service --allow hcmaint-test-tight.service -- bash -c 'systemctl start hcmaint-test-job.service && systemctl start hcmaint-test-tight.service' 2>"$R/l3.err"
-expect "holder's own units completed inside its lock" 0 $?
+"$MB/hyperchat-maint-lock" run -- bash -c "'$MB/hyperchat-maint-lock' allow hcmaint-test-job.service hcmaint-test-tight.service -- bash -c 'systemctl start hcmaint-test-job.service && systemctl start hcmaint-test-tight.service'" 2>"$R/l3.err"
+expect "holder's own units completed inside its lock (scoped allow)" 0 $?
 check "...in under the 4 s wait (took $(( $(date +%s) - t0 )) s)" test $(( $(date +%s) - t0 )) -lt 4
 expect "job ran" 1 "$(wc -l <"$R/marks/job")"
 check "the wrapper saw the allow marker from inside the sandbox" bash -c "journalctl -u hcmaint-test-tight.service --no-pager -o cat | grep -q 'inside the maintenance lock'"
@@ -196,6 +196,13 @@ check "the wrapper saw the allow marker from inside the sandbox" bash -c "journa
 "$MB/hyperchat-maint-lock" run -- bash -c "timeout 7 systemctl start hcmaint-test-job.service; rc=\$?; wc -l <$R/marks/job >$R/marks/l3count; exit \$rc" 2>/dev/null; rc=$?
 expect "a unit NOT allowed never completes inside the holder (bounded start timed out)" 124 "$rc"
 expect "...and had not run while the lock was still held" 0 "$(cat "$R/marks/l3count")"
+systemctl stop hcmaint-test-job.service 2>/dev/null; systemctl reset-failed hcmaint-test-job.service 2>/dev/null
+wait_for 10 bash -c "[ \"\$(systemctl show -p SubState --value hcmaint-test-job.service)\" = dead ]" || fail "job did not settle after stop"
+: >"$R/marks/job"
+# the allow window is scoped: after the holder's own start returns, a second (timer-fired) start of the same unit waits
+"$MB/hyperchat-maint-lock" run -- bash -c "'$MB/hyperchat-maint-lock' allow hcmaint-test-job.service -- systemctl start hcmaint-test-job.service; timeout 7 systemctl start hcmaint-test-job.service; rc=\$?; wc -l <$R/marks/job >$R/marks/l3count; exit \$rc" 2>/dev/null; rc=$?
+expect "second start of the same unit OUTSIDE its allow window times out" 124 "$rc"
+expect "...only the allowed start ran while the lock was held" 1 "$(cat "$R/marks/l3count")"
 systemctl stop hcmaint-test-job.service 2>/dev/null; systemctl reset-failed hcmaint-test-job.service 2>/dev/null
 wait_for 10 bash -c "[ \"\$(systemctl show -p SubState --value hcmaint-test-job.service)\" = dead ]" || fail "job did not settle after stop"
 

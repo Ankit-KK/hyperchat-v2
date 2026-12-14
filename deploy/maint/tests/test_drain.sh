@@ -10,7 +10,7 @@ cp "$HERE/fake-systemctl" "$HYPERCHAT_MAINT_SYSTEMCTL"; chmod +x "$HYPERCHAT_MAI
 D=$FAKE_SYSTEMD_DIR
 unit() { echo "$3" >"$D/$1.enabled"; echo "$2" >"$D/$1.active"; }   # unit NAME ACTIVE ENABLED
 reset_units() {
-  rm -f "$D"/* "$HYPERCHAT_MAINT_STATEDIR"/*
+  rm -f "$D"/* "$HYPERCHAT_MAINT_STATEDIR"/* "$HYPERCHAT_MAINT_RUNDIR"/alert/*
   unit hyperchat-ledger-poster.timer active enabled;   unit hyperchat-ledger-poster.service inactive static
   unit hyperchat-paymonitor.timer active enabled;      unit hyperchat-paymonitor.service inactive static
   unit hyperchat-paymonitor-stripe.timer inactive disabled; unit hyperchat-paymonitor-stripe.service inactive static
@@ -104,6 +104,36 @@ rm -f "$D/hyperchat-worker.service.startable"
 "$DRAIN" resume --name t 2>"$T/err"; expect_rc "resume fails" 1 $?
 check "state file kept" test -e "$STATE"
 check "the failure is named" grep -q 'could not start hyperchat-worker.service' "$T/err"
+
+echo "# 9. an interrupted pause (SIGTERM during the wait) restores the timers and leaves no record"
+reset_units; echo active >"$D/hyperchat-paymonitor.service.active"
+"$DRAIN" pause --name t --env dev --timeout 30 2>"$T/err" & pp=$!
+sleep 1; check "record written first (phase pausing)" grep -q '^phase=pausing' "$STATE"
+check "timers stopped meanwhile" test "$(cat "$D/hyperchat-ledger-poster.timer.active")" = inactive
+kill -TERM "$pp"; wait "$pp" 2>/dev/null; rc=$?
+check "pause exited non-zero after SIGTERM (got $rc)" test "$rc" -ne 0
+check "timers restored" test "$(cat "$D/hyperchat-ledger-poster.timer.active")" = active
+check "no state file left" test ! -e "$STATE"
+check "the running service was never stopped" no_service_stopped
+echo "# 10. a pause killed outright (SIGKILL) leaves a complete record that resume restores"
+reset_units; echo active >"$D/hyperchat-paymonitor.service.active"
+"$DRAIN" pause --name t --env dev --timeout 30 2>/dev/null & pp=$!
+sleep 1; kill -KILL "$pp"; wait "$pp" 2>/dev/null
+check "record survives (phase pausing)" grep -q '^phase=pausing' "$STATE"
+"$DRAIN" status --name t >"$T/out"; expect_rc "status shows it paused" 1 $?
+check "status names the phase" grep -q 'phase pausing' "$T/out"
+"$DRAIN" resume --name t 2>"$T/err"; expect_rc "resume restores a never-completed pause" 0 $?
+check "...and said so" grep -q 'never completed' "$T/err"
+check "timers back" test "$(cat "$D/hyperchat-ledger-poster.timer.active")" = active
+echo "# 11. boot-check: a state file from a previous boot alerts; one from this boot does not"
+reset_units; "$DRAIN" pause --name t --env dev --timeout 2 2>/dev/null
+"$DRAIN" boot-check 2>"$T/err"; expect_rc "boot-check with a same-boot record" 0 $?
+check "no alert for a same-boot record" test ! -e "$HYPERCHAT_MAINT_RUNDIR/alert/drain-t"
+sed -i 's/^boot_id=.*/boot_id=00000000-0000-0000-0000-000000000000/' "$STATE"
+"$DRAIN" boot-check 2>"$T/err"; expect_rc "boot-check after a reboot" 0 $?
+check "alert kind paused-lost written" grep -q '^kind=paused-lost' "$HYPERCHAT_MAINT_RUNDIR/alert/drain-t"
+check "state file kept for resume" test -e "$STATE"
+"$DRAIN" resume --name t 2>/dev/null
 
 echo "# 8. the production unit set and the custom list"
 reset_units; unit hyperchat-prod-paymonitor.timer active enabled; unit hyperchat-prod-paymonitor.service inactive static

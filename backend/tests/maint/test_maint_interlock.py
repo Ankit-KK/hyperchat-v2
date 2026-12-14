@@ -7,6 +7,7 @@ static checks always run. Nothing here touches a host: every path is temporary (
 refuses to run on anything that looks like a HyperChat host.
 """
 
+import os
 import re
 import shutil
 import subprocess
@@ -106,11 +107,12 @@ def test_dropin_wraps_the_units_own_execstart_with_the_decided_wait(name):
         else:
             assert m.group(4) is None and "[Service]TimeoutStartSec" not in d, f"{name}: oneshot without a bound stays unbounded"
         if bd.get("[Service]ProtectSystem") == ["strict"] and cls == "root" and (alert or retry):
-            assert d["[Service]ReadWritePaths"] == ["/run/hyperchat-maint/alert"], f"{name}: the wrapper must be able to write alert details"
+            assert d["[Service]ReadWritePaths"] == ["-/run/hyperchat-maint/alert"], f"{name}: the wrapper must be able to write alert details; '-' so a missing directory never fails the unit before the wrapper runs"
     else:
         assert name in ("apt-daily-upgrade.service", "apt-daily.service", "certbot.service")
         assert wrapped in ("/usr/lib/apt/apt.systemd.daily install", "/usr/lib/apt/apt.systemd.daily update", "/usr/bin/certbot -q renew")
-        assert "Verify ExecStart on the host first" in dropin(name).read_text()
+        text = dropin(name).read_text()
+        assert "hyperchat-maint-install-check" in text and ("Verify ExecStart on the host first" in text or "UNVERIFIED" in text)
     if retry:
         assert d["[Service]RestartForceExitStatus"] == ["73"] and d["[Service]RestartSec"] == ["30min"], name
         assert d["[Service]RestartMode"] == ["direct"], f"{name}: without RestartMode=direct the unit's OnFailure= fires on every retry"
@@ -175,21 +177,35 @@ def test_scripts_are_bash_lf_and_self_describing():
         assert "hyperchat-maint-common.sh" in (MAINT / name).read_text() or name in ("hyperchat-maint-notify", "hyperchat-maint-install-check")
     readme = (MAINT / "README.md").read_text()
     for word in ("Install", "Verification", "Rollback", "daemon-reload", "hyperchat-maint-lock", "hyperchat-maint-jobwrap",
-                 "hyperchat-maint-drain", "--allow", "RestartMode=direct", "guard windows"):
+                 "hyperchat-maint-drain", "hyperchat-maint-lock allow", "RestartMode=direct", "guard windows", "boot-check",
+                 "SupplementaryGroups", "stdin", "UNVERIFIED"):
         assert word in readme, word
     assert "deploy/maint/README.md" in (REPO / "deploy/README.md").read_text()
 
 
 def test_drain_never_stops_or_signals_a_financial_service():
     drain = (MAINT / "hyperchat-maint-drain").read_text()
+    boot = directives(MAINT / "hyperchat-maint-boot-check.service")
+    assert boot["[Service]ExecStart"] == ["/usr/local/sbin/hyperchat-maint-drain boot-check"] and boot["[Install]WantedBy"] == ["multi-user.target"]
     stops = re.findall(r'sc stop "([^"]+)"', drain)
     assert stops == ['$t.timer', '$WORKER.service'], stops  # timers, and the worker only as the explicit --stop-worker step
     code = "\n".join(l for l in drain.splitlines() if not l.lstrip().startswith("#"))
     assert not re.search(r"\b(kill|pkill|killall)\b", code) and "systemctl kill" not in code and "SIGTERM" not in code.replace("# ", "")
 
 
-@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck not installed")
+CI = bool(os.environ.get("CI"))
+
+
+def unavailable(reason: str) -> None:
+    """On a developer machine a missing prerequisite skips; on CI it fails, so a green run always means the suite ran."""
+    if CI:
+        pytest.fail(f"CI must run this: {reason}")
+    pytest.skip(reason)
+
+
 def test_shellcheck_passes_at_warning_level():
+    if shutil.which("shellcheck") is None:
+        unavailable("shellcheck not installed")
     files = [str(MAINT / n) for n in SCRIPTS + ["hyperchat-maint-common.sh"]]
     files += [str(p) for p in (MAINT / "tests").iterdir() if p.suffix == ".sh" or p.name == "fake-systemctl"]
     r = subprocess.run(["shellcheck", "-x", "-s", "bash", "-S", "warning", *files], capture_output=True, text=True, cwd=MAINT)
@@ -207,12 +223,14 @@ def run_suite(script: str, *, sudo: bool = False, timeout: int = 600) -> str:
     return r.stdout
 
 
-@pytest.mark.skipif(not LINUX or shutil.which("flock") is None, reason="Linux with flock only")
 @pytest.mark.parametrize("script", ["test_lock.sh", "test_drain.sh"])
 def test_behaviour_suite(script):
     """Concurrent starts, timeouts, holder crash and kill, reboot recovery, failed operation, deadlock avoidance, lock
     order, unsafe files, signals, job timeout, notifier (test_lock.sh); pause-and-drain state restore, running pass,
-    refusal, worker step, reboot, failed operation, unrestorable unit, unit sets (test_drain.sh)."""
+    refusal, worker step, reboot, failed operation, unrestorable unit, interrupted and killed pause, boot-check, unit
+    sets (test_drain.sh)."""
+    if not LINUX or shutil.which("flock") is None:
+        unavailable("Linux with flock only")
     run_suite(script)
 
 
@@ -228,10 +246,11 @@ def sudo_systemd_available() -> bool:
         return False
 
 
-@pytest.mark.skipif(not sudo_systemd_available(), reason="needs passwordless sudo and a running systemd (the CI runners)")
 def test_live_systemd_suite():
     """Real units under the real sandbox directives: wait + alert + exit 73 + auto-restart (RestartMode=direct keeps
     OnFailure= quiet, measured), deadlock avoidance through systemctl start, service-user jobs on the jobs lock and
     locked out of the root lock, tmpfiles modes, systemd-analyze verify of every shipped drop-in."""
+    if not sudo_systemd_available():
+        unavailable("needs passwordless sudo and a running systemd (the CI runners)")
     out = run_suite("live_systemd.sh", sudo=True)
     assert "MEASURED: with RestartMode=direct OnFailure= did NOT fire" in out

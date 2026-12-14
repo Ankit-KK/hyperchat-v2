@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 # hyperchat-maint-lock: the EXCLUSIVE side of the host maintenance interlock (deploy/maint/README.md).
 #
-#   hyperchat-maint-lock run [--wait 600] [--reason TEXT] [--allow UNIT]... -- COMMAND [ARG...]
+#   hyperchat-maint-lock run [--wait 600] [--reason TEXT] -- COMMAND [ARG...]
 #       Takes /run/lock/hyperchat-maint.lock and then /run/lock/hyperchat-maint-jobs.lock exclusively, waiting up to
 #       --wait seconds (default 600) for running scheduled jobs to finish, then runs COMMAND with the locks held. When a
 #       lock is not free in time it exits 70 ("busy") with nothing changed. Every scheduled job that is due meanwhile
-#       waits on its shared lock (hyperchat-maint-jobwrap) instead of starting. --allow UNIT lets that unit (for
-#       example hyperchat-dev-pgbackup.service, started by a deploy's own pre-backup) run INSIDE the held lock instead
-#       of waiting for it, which would never end (the holder waits for the job, the job waits for the holder).
-#       COMMAND's exit status is returned. SIGTERM/SIGINT/SIGHUP are forwarded to COMMAND.
+#       waits on its shared lock (hyperchat-maint-jobwrap) instead of starting. COMMAND keeps stdin and returns its
+#       exit status; SIGTERM and SIGHUP are forwarded to it, SIGINT is forwarded as SIGTERM (a background child of a
+#       non-interactive bash ignores SIGINT).
+#   hyperchat-maint-lock allow UNIT [UNIT...] -- COMMAND [ARG...]
+#       Inside a `run` (a deploy kit holding the lock): lets the named units run INSIDE the held lock for exactly as
+#       long as COMMAND runs, e.g. `hyperchat-maint-lock allow hyperchat-dev-pgbackup.service -- systemctl start
+#       hyperchat-dev-pgbackup.service`. Without it the unit's wrapper would wait for the lock the kit holds while the
+#       kit waits for the unit, which never ends. The marker is removed when COMMAND exits, so a timer-fired run of the
+#       same unit at any other moment of the maintenance still waits. Refused (71) outside a `run`.
 #   hyperchat-maint-lock status [--quiet]
 #       Shows both lock files (owner, mode, file system), who holds them, the holder record and the allow markers.
 #       --quiet prints nothing and exits 0 when both locks are free, 1 when one is held, 2 when a lock file is missing.
@@ -94,6 +99,31 @@ ensure_file() {  # ensure_file PATH MODE GROUP: creates the lock file when missi
   hcm_log "created $path"
 }
 
+cmd_allow() {
+  declare -a WROTE_ALLOW=() ALLOW=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --) shift; break ;;
+      -h|--help) usage; exit 0 ;;
+      *) [[ $1 =~ ^[A-Za-z0-9:_.@\\-]+\.(service|timer)$ ]] || hcm_die "$EX_USAGE" "bad unit name: $1"; ALLOW+=("$1"); shift ;;
+    esac
+  done
+  [ ${#ALLOW[@]} -gt 0 ] && [ $# -gt 0 ] || hcm_die "$EX_USAGE" "usage: hyperchat-maint-lock allow UNIT... -- COMMAND"
+  [ "$(id -u)" = "$HCM_OWNER_UID" ] || hcm_die "$EX_REFUSED" "must run as uid $HCM_OWNER_UID (root)"
+  local hp=${HYPERCHAT_MAINT_LOCK_PID:-} hs=${HYPERCHAT_MAINT_LOCK_START:-} tmp m rc=0
+  [ -n "$hp" ] && hcm_pid_matches "$hp" "$hs" || hcm_die "$EX_REFUSED" "not inside a running 'hyperchat-maint-lock run' (HYPERCHAT_MAINT_LOCK_PID is unset or names a dead process)"
+  grep -qx "pid=$hp" "$HCM_RUNDIR/holder" 2>/dev/null || hcm_die "$EX_REFUSED" "the holder record does not name pid $hp; refusing"
+  WROTE_HOLDER=""; trap cleanup EXIT
+  for m in "${ALLOW[@]}"; do
+    tmp=$(mktemp "$HCM_RUNDIR/allow/.$m.XXXXXX"); { echo "pid=$hp"; echo "start=$hs"; } >"$tmp"
+    chmod 0644 "$tmp"; mv -f "$tmp" "$HCM_RUNDIR/allow/$m"; WROTE_ALLOW+=("$HCM_RUNDIR/allow/$m")
+  done
+  hcm_log "allowing ${ALLOW[*]} inside the lock while running: $*"
+  "$@" || rc=$?
+  hcm_log "allow window closed (command exited $rc)"
+  exit "$rc"
+}
+
 holders_report() {  # on a busy refusal: say who holds what
   hcm_log "refused: $1 was not free within ${WAIT}s; nothing was changed"
   if [ -s "$HCM_RUNDIR/holder" ]; then hcm_log "exclusive holder record: $(tr '\n' ' ' <"$HCM_RUNDIR/holder")"; fi
@@ -104,17 +134,17 @@ holders_report() {  # on a busy refusal: say who holds what
 cleanup() {
   local m
   if [ -n "${WROTE_HOLDER:-}" ] && [ -f "$HCM_RUNDIR/holder" ] && grep -qx "pid=$$" "$HCM_RUNDIR/holder"; then rm -f "$HCM_RUNDIR/holder"; fi
-  for m in "${WROTE_ALLOW[@]}"; do [ -f "$m" ] && grep -qx "pid=$$" "$m" && rm -f "$m"; done
+  for m in "${WROTE_ALLOW[@]}"; do [ -f "$m" ] && rm -f "$m"; done
   return 0
 }
 
 cmd_run() {
-  WAIT=600; REASON=""; declare -a ALLOW=() WROTE_ALLOW=()
+  WAIT=600; REASON=""; declare -a WROTE_ALLOW=()
   while [ $# -gt 0 ]; do
     case $1 in
       --wait) WAIT=$(hcm_seconds "${2:-}") || hcm_die "$EX_USAGE" "bad --wait: ${2:-}"; shift 2 ;;
       --reason) REASON=${2:-}; shift 2 ;;
-      --allow) [[ ${2:-} =~ ^[A-Za-z0-9:_.@\\-]+\.(service|timer)$ ]] || hcm_die "$EX_USAGE" "bad --allow unit: ${2:-}"; ALLOW+=("$2"); shift 2 ;;
+      --allow) hcm_die "$EX_USAGE" "--allow was replaced by 'hyperchat-maint-lock allow UNIT -- COMMAND' inside the run (a marker for the whole maintenance would also let a timer-fired run of the unit in)" ;;
       --) shift; break ;;
       -h|--help) usage; exit 0 ;;
       *) hcm_die "$EX_USAGE" "unknown option $1 (use -- before the command)" ;;
@@ -141,23 +171,21 @@ cmd_run() {
   trap cleanup EXIT
   tmp=$(mktemp "$HCM_RUNDIR/.holder.XXXXXX")
   { echo "pid=$$"; echo "start=$start"; echo "since=$(hcm_now)"; echo "reason=$(hcm_safe_text "$REASON")"
-    echo "allow=${ALLOW[*]:-}"; echo "command=$(hcm_safe_text "$*")"; } >"$tmp"
+    echo "command=$(hcm_safe_text "$*")"; } >"$tmp"
   chmod 0644 "$tmp"; mv -f "$tmp" "$HCM_RUNDIR/holder"; WROTE_HOLDER=1
-  for m in "${ALLOW[@]}"; do
-    tmp=$(mktemp "$HCM_RUNDIR/allow/.$m.XXXXXX"); { echo "pid=$$"; echo "start=$start"; } >"$tmp"
-    chmod 0644 "$tmp"; mv -f "$tmp" "$HCM_RUNDIR/allow/$m"; WROTE_ALLOW+=("$HCM_RUNDIR/allow/$m")
-  done
   hcm_log "lock held (waited $(( $(date +%s) - t0 ))s)${REASON:+: $REASON}; running: $*"
   export HYPERCHAT_MAINT_LOCK_PID=$$ HYPERCHAT_MAINT_LOCK_START=$start HYPERCHAT_MAINT_LOCK_FD=$fd1 HYPERCHAT_MAINT_JOBS_LOCK_FD=$fd2
 
-  # COMMAND runs as a child so the markers are removed afterwards; it inherits both lock fds, so the lock stays held
-  # for as long as any part of the maintenance runs, even if this helper is killed. Signals are forwarded.
+  # COMMAND runs as a child so the holder record is removed afterwards; it inherits both lock fds, so the lock stays
+  # held for as long as any part of the maintenance runs, even if this helper is killed. `<&0` keeps stdin (bash gives
+  # an asynchronous command /dev/null otherwise); the child ignores SIGINT (asynchronous, no job control), so INT is
+  # forwarded as TERM.
   local child rc=0
-  "$@" & child=$!
+  "$@" <&0 & child=$!
   # invoked by the traps below
   # shellcheck disable=SC2329
   forward() { kill -s "$1" "$child" 2>/dev/null || true; }
-  trap 'forward TERM' TERM; trap 'forward INT' INT; trap 'forward HUP' HUP
+  trap 'forward TERM' TERM; trap 'forward TERM' INT; trap 'forward HUP' HUP
   while :; do  # a forwarded signal interrupts wait (status > 128) while the child may still be running: wait again
     rc=0; wait "$child" || rc=$?
     if [ "$rc" -gt 128 ] && kill -0 "$child" 2>/dev/null; then continue; fi
@@ -170,6 +198,7 @@ cmd_run() {
 
 case ${1:-} in
   run) shift; cmd_run "$@" ;;
+  allow) shift; cmd_allow "$@" ;;
   status) shift; cmd_status "$@" ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit "$EX_USAGE" ;;

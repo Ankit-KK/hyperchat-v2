@@ -6,6 +6,8 @@
 #   hyperchat-maint-drain resume --name NAME
 #   hyperchat-maint-drain status --name NAME
 #   hyperchat-maint-drain alert  --name NAME --kind paused|resumed|test --text TEXT
+#   hyperchat-maint-drain boot-check      (hyperchat-maint-boot-check.service, at boot: alerts for every state file of a
+#                                          previous boot, because enabled timers came back although recorded as paused)
 #
 # pause: records each timer's enabled and active state, stops the timers (so no new run starts), then waits up to
 #   --timeout seconds for every timer's service to be inactive. A service that is still running is a financial pass in
@@ -13,7 +15,9 @@
 #   recorded and pause exits 70: the maintenance is refused and nothing has changed. Only after the timers have drained,
 #   and only with --stop-worker, the worker (a long-running service whose SIGTERM is its own graceful drain, up to its
 #   TimeoutStopSec) is stopped; its state is recorded too. The state file /var/lib/hyperchat-maint/drain-NAME.state
-#   is written last, with the boot id, so a reboot in between is recognised.
+#   is written FIRST (phase=pausing, with the boot id) and completed last (phase=paused): an interrupted pause (SIGTERM,
+#   SIGINT, a dropped SSH session) restores the timers and removes the file on its way out, and a killed one leaves a
+#   complete record that status shows and resume restores.
 # resume: restores exactly the recorded states (starts what was active, leaves what was inactive, never changes
 #   enablement) and removes the state file. Run it only after the post-checks pass; a failed operation leaves the jobs
 #   paused and sends `alert --kind paused`. After a reboot the timers are already back (stop is not disable): resume
@@ -84,6 +88,13 @@ restore_timers() {  # restore_timers "<unit> <enabled> <active>" lines: start wh
   return $rc
 }
 
+write_state() {  # write_state PHASE LINES...: the state file, atomically, 0600
+  local phase=$1 tmp; shift
+  tmp=$(mktemp "$HCM_STATEDIR/.drain-$NAME.XXXXXX")
+  { echo "name=$NAME"; echo "phase=$phase"; echo "boot_id=$(boot_id)"; echo "paused_at=${PAUSED_AT:=$(hcm_now)}"; echo "timeout=$TIMEOUT"; printf '%s\n' "$@"; } >"$tmp"
+  chmod 0600 "$tmp"; mv -f "$tmp" "$STATE"
+}
+
 cmd_pause() {
   need_root; units
   install -d -m 0700 -o "$HCM_OWNER_UID" "$HCM_STATEDIR"
@@ -97,10 +108,23 @@ cmd_pause() {
     if [ "$(load_state "$t.timer")" = not-found ]; then lines+=("timer $t.timer absent absent"); hcm_log "$t.timer: not installed, skipped"; continue; fi
     e=$(enabled_state "$t.timer"); a=$(active_state "$t.timer"); lines+=("timer $t.timer ${e:-unknown} ${a:-unknown}")
   done
+  # 0. the record first, so nothing that follows can leave stopped timers without a trace
+  write_state pausing "${lines[@]}"
+  COMPLETED=0
+  # invoked by the traps below
+  # shellcheck disable=SC2329
+  abort_pause() {
+    [ "$COMPLETED" = 1 ] && return 0
+    hcm_log "pause interrupted: restoring the timers exactly as recorded; nothing is left paused"
+    printf '%s\n' "${lines[@]}" | restore_timers || true
+    rm -f "$STATE"
+  }
+  trap 'abort_pause; exit 143' TERM INT HUP
+  trap abort_pause EXIT
   # 1. no new runs: stop the timers (never the services)
   for t in $TIMERS; do
     [ "$(load_state "$t.timer")" = not-found ] && continue
-    sc stop "$t.timer" >/dev/null 2>&1 || { hcm_log "could not stop $t.timer; restoring"; printf '%s\n' "${lines[@]}" | restore_timers || true; exit 1; }
+    sc stop "$t.timer" >/dev/null 2>&1 || { hcm_log "could not stop $t.timer; restoring"; exit 1; }
     hcm_log "stopped $t.timer (was $(printf '%s\n' "${lines[@]}" | awk -v u="$t.timer" '$2==u{print $4}'))"
   done
   # 2. wait, with a bound, for running passes to finish on their own
@@ -112,8 +136,7 @@ cmd_pause() {
     if [ "$(date +%s)" -ge "$deadline" ]; then
       hcm_log "refused: still running after ${TIMEOUT}s:$busy; a running financial pass is never interrupted"
       hcm_log "restoring the timers exactly as recorded; nothing has changed"
-      printf '%s\n' "${lines[@]}" | restore_timers || true
-      exit "$EX_BUSY"
+      exit "$EX_BUSY"   # the EXIT trap restores and removes the record
     fi
     sleep "${HYPERCHAT_MAINT_POLL:-2}"
   done
@@ -123,16 +146,15 @@ cmd_pause() {
     if [ "$(load_state "$WORKER.service")" = not-found ]; then lines+=("worker $WORKER.service absent absent"); hcm_log "$WORKER.service: not installed, skipped"
     else
       e=$(enabled_state "$WORKER.service"); a=$(active_state "$WORKER.service"); lines+=("worker $WORKER.service ${e:-unknown} ${a:-unknown}")
+      write_state pausing "${lines[@]}"   # the worker's record before it is touched
       if [ "$a" = active ]; then
-        sc stop "$WORKER.service" >/dev/null 2>&1 || { hcm_log "could not stop $WORKER.service; restoring timers"; printf '%s\n' "${lines[@]}" | restore_timers || true; exit 1; }
+        sc stop "$WORKER.service" >/dev/null 2>&1 || { hcm_log "could not stop $WORKER.service; restoring"; exit 1; }
         hcm_log "stopped $WORKER.service gracefully (was active)"
       else hcm_log "$WORKER.service was $a; left alone"; fi
     fi
   fi
-  # 4. the state file, last and atomically
-  local tmp; tmp=$(mktemp "$HCM_STATEDIR/.drain-$NAME.XXXXXX")
-  { echo "name=$NAME"; echo "boot_id=$(boot_id)"; echo "paused_at=$(hcm_now)"; echo "timeout=$TIMEOUT"; printf '%s\n' "${lines[@]}"; } >"$tmp"
-  chmod 0600 "$tmp"; mv -f "$tmp" "$STATE"
+  # 4. the record is complete
+  write_state paused "${lines[@]}"; COMPLETED=1; trap - EXIT TERM INT HUP
   hcm_log "paused as $NAME; state in $STATE. Resume ONLY after the post-checks pass: hyperchat-maint-drain resume --name $NAME"
 }
 
@@ -143,17 +165,31 @@ cmd_resume() {
   if [ "$(sed -n 's/^boot_id=//p' "$STATE")" != "$(boot_id)" ]; then
     rebooted=1; hcm_log "the host rebooted since the pause ($(sed -n 's/^paused_at=//p' "$STATE")): enabled timers came back at boot; reconciling against the record"
   fi
+  [ "$(sed -n 's/^phase=//p' "$STATE")" = pausing ] && hcm_log "the pause was never completed (killed mid-way); restoring what it recorded"
   if grep -E '^(timer|worker) ' "$STATE" | restore_timers; then
     rm -f "$STATE"
-    hcm_log "resumed $NAME (recorded states restored${rebooted:+, after a reboot}); state file removed"
+    hcm_log "resumed $NAME (recorded states restored$([ "$rebooted" = 1 ] && echo ", after a reboot")); state file removed"
   else
     hcm_die 1 "some units could not be restored; $STATE kept, fix and run resume again"
   fi
 }
 
+cmd_boot_check() {  # at boot: every state file of a previous boot means timers came back although recorded as paused
+  local f n found=0
+  for f in "$HCM_STATEDIR"/drain-*.state; do
+    [ -r "$f" ] || continue
+    [ "$(sed -n 's/^boot_id=//p' "$f")" = "$(boot_id)" ] && continue
+    found=1; n=$(sed -n 's/^name=//p' "$f")
+    install -d -m 0755 -o "$HCM_OWNER_UID" "$HCM_RUNDIR" "$HCM_RUNDIR/alert" 2>/dev/null || true
+    hcm_alert "drain-$n" paused-lost "the host rebooted while the financial jobs were paused as $n (since $(sed -n 's/^paused_at=//p' "$f")); enabled timers are running again, the maintenance that paused them did not finish: check it, then hyperchat-maint-drain resume --name $n" || true
+  done
+  [ "$found" = 1 ] || hcm_log "boot check: nothing was paused across the reboot"
+  exit 0
+}
+
 cmd_status() {
   if [ -r "$STATE" ]; then
-    echo "paused as $NAME since $(sed -n 's/^paused_at=//p' "$STATE") (state file $STATE)"
+    echo "paused as $NAME since $(sed -n 's/^paused_at=//p' "$STATE") (state file $STATE, phase $(sed -n 's/^phase=//p' "$STATE"))"
     [ "$(sed -n 's/^boot_id=//p' "$STATE")" = "$(boot_id)" ] || echo "  NOTE: the host rebooted since; timers came back at boot"
     grep -E '^(timer|worker) ' "$STATE" | while read -r kind u e a; do
       printf '  %-7s %-45s recorded enabled=%s active=%s   now enabled=%s active=%s\n' "$kind" "$u" "$e" "$a" "$(enabled_state "$u")" "$(active_state "$u")"
@@ -177,6 +213,7 @@ case $cmd in
   resume) parse "$@"; cmd_resume ;;
   status) parse "$@"; cmd_status ;;
   alert) parse "$@"; cmd_alert ;;
+  boot-check) cmd_boot_check ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit "$EX_USAGE" ;;
 esac
