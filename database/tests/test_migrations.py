@@ -7524,7 +7524,10 @@ def _export_state() -> tuple:
                 # L2 fence triggers and LB-0090's construction-time exclusion reasons
                 conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%\\_payout\\_fence'").fetchone()[0],
                 conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%payout_block%' FROM pg_constraint "
-                             "WHERE conname = 'ledger_payout_batch_lines_excluded_reason_check'").fetchone()[0])
+                             "WHERE conname = 'ledger_payout_batch_lines_excluded_reason_check'").fetchone()[0],
+                # the action CHECK keeps every earlier head's actions both ways (0094's settlement import)
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%ledger.settlement.import%' FROM pg_constraint "
+                             "WHERE conname = 'stepup_challenges_action_check'").fetchone()[0])
 
 
 def test_payout_export_round_trip_and_the_downgrade_refuses_while_an_export_exists(monkeypatch):
@@ -7536,9 +7539,9 @@ def test_payout_export_round_trip_and_the_downgrade_refuses_while_an_export_exis
     before = ScriptDirectory.from_config(cfg).get_revision(PAYOUT_EXPORT).down_revision
     try:
         command.downgrade(cfg, before)
-        assert _export_state() == (False, 1, False, False, 0, False)
+        assert _export_state() == (False, 1, False, False, 0, False, True)
         command.upgrade(cfg, PAYOUT_EXPORT)
-        assert _export_state() == (True, 1, True, True, 17, True)
+        assert _export_state() == (True, 1, True, True, 17, True, True)
         with _owner() as conn:  # a minimal batch, shadow manifest and export (the checksum chain is a foreign key)
             conn.execute("INSERT INTO public.ledger_payout_batches (as_of, line_count, total_inr_paise, "
                          "excluded_count, line_digest) VALUES ('2000-01-01T00:00:00Z', 0, 0, 0, repeat('a', 64))")
@@ -7555,7 +7558,7 @@ def test_payout_export_round_trip_and_the_downgrade_refuses_while_an_export_exis
                          "WHERE b.as_of = '2000-01-01T00:00:00Z'")
         with pytest.raises(Exception, match="downgrade of 9007 stopped"):
             command.downgrade(cfg, before)
-        assert _export_state() == (True, 1, True, True, 17, True)
+        assert _export_state() == (True, 1, True, True, 17, True, True)
     finally:
         with _owner() as conn, conn.transaction():
             for table in ("ledger_payout_exports", "ledger_payout_manifests", "ledger_payout_batches"):

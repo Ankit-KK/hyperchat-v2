@@ -81,8 +81,22 @@ def _load(name: str):
 
 M = _load("0090_ledger_payout_batches.py")
 EXPORT_ACTION = "payout.batch.export"
-ACTIONS = tuple(M.ACTIONS) + (EXPORT_ACTION,)  # app.stepup.canonical.ACTIONS
-OLD_ACTIONS = tuple(M.ACTIONS)
+
+
+def _previous_actions() -> tuple:
+    """The step-up action list of the newest earlier migration that defines one (0094 at this head), whatever the
+    chain: 0090's list alone would drop every action added after it (0094's ledger.settlement.import)."""
+    here = pathlib.Path(__file__)
+    for path in sorted(here.parent.glob("[0-9]*_*.py"), reverse=True):
+        if path.name[:4] >= revision[:4] or "ACTIONS = " not in path.read_text(encoding="utf-8"):
+            continue
+        return tuple(_load(path.name).ACTIONS)
+    raise RuntimeError("no earlier step-up action list")
+
+
+OLD_ACTIONS = _previous_actions()
+assert set(M.ACTIONS) <= set(OLD_ACTIONS) and EXPORT_ACTION not in OLD_ACTIONS
+ACTIONS = OLD_ACTIONS + (EXPORT_ACTION,)  # app.stepup.canonical.ACTIONS
 EVERYONE = M.EVERYONE
 DEFINER, LOCK_SPACE, WINDOW, POLICY_NOW = M.DEFINER, M.LOCK_SPACE, M.WINDOW, M.POLICY_NOW
 FORMAT = "export-1"
