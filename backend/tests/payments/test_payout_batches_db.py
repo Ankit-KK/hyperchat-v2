@@ -36,7 +36,7 @@ OWNER_FNS = {"public.ledger_payout_config_guard()", "public.ledger_payout_accoun
 
 @pytest.fixture(autouse=True)
 def gate_open():
-    """Every step reads W4's gate (9007): fresh monitor runs and no unresolved mismatch left by another suite."""
+    """Every step reads W4's gate (0097): fresh monitor runs and no unresolved mismatch left by another suite."""
     _resolve_mismatches()
     _monitor_ran()
 
@@ -420,7 +420,7 @@ def test_a_waiver_is_capped_below_the_agency_commission(portal):  # noqa: F811
     assert _adjust(sid, 'fee_waiver', 600, admin)[0] == 'recorded'
 
 
-# ── payout export (migration 9007, placeholder number): EXPORT ONLY, nothing is paid ──
+# ── payout export (migration 0097): EXPORT ONLY, nothing is paid ──
 
 def _manifested(api, policy, tag: str):  # noqa: F811
     """A creator with one payable line in a batch the recorded owner approved and manifested."""

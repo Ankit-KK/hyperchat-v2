@@ -1,4 +1,4 @@
-"""#353 (migration 9007, placeholder number): the L2 payout fence and LB-0090 construction-time block enforcement.
+"""#353 (migration 0097): the L2 payout fence and LB-0090 construction-time block enforcement.
 
 Owner 12-13: the L2 race fix and LB-0090 are MANDATORY. A payout block is derived from source facts (0084), so every
 relation the block, gate and figures predicates read carries a statement trigger that takes the payout lock SHARED; every

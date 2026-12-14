@@ -1393,7 +1393,7 @@ _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustm
               "ledger_payout_instruction_voids")  # 0075
 _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
                  "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
-_EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")  # 9007 (placeholder number)
+_EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")  # 0097
 _PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 (CI is PG17 only); the replaced 0090 functions (every payout action
     # now takes the payout lock through ledger_payout_lock; the close applies 0084's blocks, LB-0090), the W4 check, the
     # export, and the L2 fence's lock helper and trigger function; reject is owner-only (owner decision 12-13)
@@ -1407,7 +1407,7 @@ _PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 (CI is PG17 only); the repl
     "ledger_payout_export_batch": "e099df8d663badb046ea8ddeea61ae2b",
     "ledger_payout_lock": "fe80fc79d14d4870ad78b721c542ff18",
     "payout_source_fence": "911b4f82a13a5ed0b3b0fe1e614d8e38"}
-# L2 (owner 12-13): every base table the 0084 block / gate predicates and 0075's figures read (9007's FENCED)
+# L2 (owner 12-13): every base table the 0084 block / gate predicates and 0075's figures read (0097's FENCED)
 _PAYOUT_FENCED = ("donation_accounting_evaluations", "donation_reversals", "donations", "ledger_adjustments",
                   "ledger_entries", "ledger_payout_instruction_voids", "ledger_payout_instructions",
                   "ledger_payout_rules", "payment_accounting_state", "payment_evidence_mismatch_resolutions",
@@ -2446,7 +2446,7 @@ HEAD_DELTAS = {
         table_acls={"ledger_stripe_posting_switch": OWNER_ONLY},
         runtime_rights={"ledger_stripe_posting_switch": frozenset()},
     ),
-    "9007": _delta(
+    "0097": _delta(
         "payout path PR-B, EXPORT ONLY (nothing is paid or executed; owner 12-09): two append-only tables "
         "(0067's ledger_entries_append_only; readonly SELECT, app SELECT on the deliveries only: no runtime role "
         "reads the export body), the one step-up bound export definer (EXECUTE hyperchat_app; the actor is the "

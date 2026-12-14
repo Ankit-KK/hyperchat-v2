@@ -32,7 +32,7 @@ REMOVES = {
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/reject"): "Payout batch rejections",
     # 0094: settlement evidence is added, not removed; a restore loses the imports after its point (re-import the files)
     ("POST", "/api/v1/admin/ledger/settlements/import"): "Settlement imports",
-    # 9007: a restore forgets an export, which would let the same batch be exported (and paid from) twice
+    # 0097: a restore forgets an export, which would let the same batch be exported (and paid from) twice
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "Payout exports",
 }
 GRANTS_OR_NEUTRAL = {

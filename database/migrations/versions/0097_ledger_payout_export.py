@@ -1,7 +1,7 @@
 """Payout path PR-B: export of an approved, manifested payout batch as a neutral CSV, single export per batch, audited
 re-delivery of the identical stored bytes. EXPORT ONLY: nothing here pays, calls a payout API or marks anything paid.
 
-Revision ID: 9007  (PLACEHOLDER: the real number is granted by the coordinator; renumber at merge)
+Revision ID: 0097 (assigned by the owner 2026-12-14; was placeholder 9007)
 Revises: 0096 (M-LB1 Stripe poster switch; payout PR-A is 0090)
 
 State machine of a batch (0090 + this): open -> approved (owner) -> manifested -> EXPORTED (terminal).
@@ -44,7 +44,7 @@ Objects:
           raises lock_not_available ('payout_busy'): nothing is written. Lock order and deadlock analysis:
           docs/payout-execution-gate.md.
 * LB-0090 (owner 12-13, MANDATORY launch blocker): ledger_payout_batch_close (re-rendered from 0090) refuses
-          'payout_gate_closed' and writes nothing when no provider's gate is open (9007's stage predicate), and a
+          'payout_gate_closed' and writes nothing when no provider's gate is open (0097's stage predicate), and a
           creator with any row of payout_blocks_in_force(creator, now()) gets an EXCLUDED line, 'payout_gate_closed'
           (that creator's provider gate) or 'payout_block', with its instruction voided at once (0090's account_missing
           pattern): the amount stays owed and the next walk evaluates it again. A block that appears after the build
@@ -65,7 +65,7 @@ import pathlib
 
 from alembic import op
 
-revision = "9007"
+revision = "0097"
 down_revision = "0096"
 branch_labels = None
 depends_on = None
@@ -225,7 +225,7 @@ _PREP = _once(_PREP, "WHERE b.built_at < now() - " + WINDOW,
 _PREP = _once(_PREP, "AND e.event <> 'approved')\n        LOOP", "AND e.event IN ('rejected', 'expired', 'exported'))\n        LOOP")
 PREPARE_SQL = _once(_once(_PREP, "expired unmanifested", "expired before it was exported"), _LOCK, _FENCED_LOCK)
 
-# LB-0090: the build applies 0084's blocks with 9007's stage predicate at the same instant (now(), not as_of: a block on
+# LB-0090: the build applies 0084's blocks with 0097's stage predicate at the same instant (now(), not as_of: a block on
 # a donation newer than as_of would otherwise pass the build and refuse every later stage, holding the whole batch)
 _CLOSE = _once(_replace_fn(M.CLOSE_SQL), _LOCK, _FENCED_LOCK)
 _CLOSE = _once(_CLOSE, """            RETURN QUERY SELECT 'not_after_latest'::text, NULL::bigint; RETURN;  -- periods only move forward
@@ -485,7 +485,7 @@ def downgrade() -> None:
                OR EXISTS (SELECT 1 FROM public.ledger_payout_batch_events e WHERE e.event IN ('rejected', 'expired')
                           AND EXISTS (SELECT 1 FROM public.ledger_payout_batch_events m WHERE m.batch_id = e.batch_id
                                       AND m.event = 'manifested')) THEN
-                RAISE EXCEPTION 'downgrade of 9007 stopped: payout exports exist, a manifested batch was rejected '
+                RAISE EXCEPTION 'downgrade of 0097 stopped: payout exports exist, a manifested batch was rejected '
                                 'or expired, or a line was excluded for a payout block (rollback of a deployed '
                                 'ledger is a restore)';
             END IF;

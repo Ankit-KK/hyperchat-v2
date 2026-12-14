@@ -95,7 +95,7 @@ EXPECTED_TABLES = {
     "ledger_settlement_lines", "ledger_settlement_line_states", "ledger_settlement_matches",  # 0094
     "ledger_settlement_receipts", "ledger_settlement_reconciliations", "ledger_settlement_policy",  # 0094
     "ledger_stripe_posting_switch",  # 0096 (M-LB1)
-    "ledger_payout_exports", "ledger_payout_export_deliveries",  # 9007 (placeholder number)
+    "ledger_payout_exports", "ledger_payout_export_deliveries",  # 0097
 }
 
 
@@ -942,7 +942,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0096 (M-LB1): the poster's EXECUTE on the gated Stripe walker; the migration's self-check
                 # pins it exactly and test_0096 the round trip
                 "ledger_post_stripe_pending_gated(integer)",
-                # 9007 (payout export): readonly SELECT on both, app SELECT on the deliveries (no body), the app's
+                # 0097 (payout export): readonly SELECT on both, app SELECT on the deliveries (no body), the app's
                 # one step-up export definer; the migration's self-check pins them
                 "ledger_payout_exports", "ledger_payout_export_deliveries", "ledger_payout_export_batch(bigint)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
@@ -6039,7 +6039,7 @@ def _ledger_state() -> tuple:
                    to_regprocedure('public.ledger_rule_creator(bigint, integer, integer)') IS NOT NULL
                        AND to_regprocedure('public.ledger_rule_tds(bigint, integer)') IS NOT NULL,
                    (SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'ledger%' AND NOT tgisinternal
-                       AND tgname NOT LIKE '%\\_payout\\_fence'  -- 9007's L2 fence: counted by _export_state
+                       AND tgname NOT LIKE '%\\_payout\\_fence'  -- 0097's L2 fence: counted by _export_state
                        AND tgrelid::regclass::text IN ('ledger_entries', 'ledger_creator_rates')),
                    has_schema_privilege('hyperchat_ledger', 'public', 'USAGE'),
                    to_regprocedure('public.ledger_post_donation(uuid)') IS NOT NULL
@@ -7508,8 +7508,8 @@ def test_0096_round_trip_inserts_no_switch_row_and_the_downgrade_refuses_while_a
                 _clear_0096(conn)
         command.upgrade(cfg, "head")
     assert _version() == HEAD
-# ── Payout path PR-B: export (migration 9007, placeholder number) ──
-PAYOUT_EXPORT = "9007"
+# ── Payout path PR-B: export (migration 0097) ──
+PAYOUT_EXPORT = "0097"
 
 
 def _export_state() -> tuple:
@@ -7531,7 +7531,7 @@ def _export_state() -> tuple:
 
 
 def test_payout_export_round_trip_and_the_downgrade_refuses_while_an_export_exists(monkeypatch):
-    """Head-agnostic: steps to the revision before 9007 and back explicitly. Exactly one overload of the batch check
+    """Head-agnostic: steps to the revision before 0097 and back explicitly. Exactly one overload of the batch check
     exists on both sides, and a recorded export blocks the downgrade (a rollback of a deployed ledger is a restore)."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
@@ -7556,7 +7556,7 @@ def test_payout_export_round_trip_and_the_downgrade_refuses_while_an_export_exis
                          "gen_random_uuid(), gen_random_uuid() FROM public.ledger_payout_batches b "
                          "JOIN public.ledger_payout_manifests m ON m.batch_id = b.id "
                          "WHERE b.as_of = '2000-01-01T00:00:00Z'")
-        with pytest.raises(Exception, match="downgrade of 9007 stopped"):
+        with pytest.raises(Exception, match="downgrade of 0097 stopped"):
             command.downgrade(cfg, before)
         assert _export_state() == (True, 1, True, True, 17, True, True)
     finally:

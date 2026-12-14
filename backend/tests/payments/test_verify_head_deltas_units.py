@@ -1950,7 +1950,7 @@ def test_the_stripe_switch_head_adds_its_switch_writer_and_gated_walker_and_repi
         assert {n: v for n, v in snap[k].items() if n not in STRIPE_SWITCH_FNS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(STRIPE_SWITCH_HEAD), STRIPE_SWITCH_HEAD) == []
-EXPORT_HEAD = "9007"  # payout path PR-B, export only (placeholder number)
+EXPORT_HEAD = "0097"  # payout path PR-B, export only
 FIXTURE_EXPORT = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{EXPORT_HEAD}.json")).read_text(
     encoding="utf-8"))
 EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")
@@ -1967,7 +1967,7 @@ FENCED = ("donation_accounting_evaluations", "donation_reversals", "donations", 
 
 
 def test_the_export_head_adds_two_tables_one_definer_and_the_fence_and_replaces_only_the_six_batch_functions():
-    """Head 9007: two catalog-only append-only tables, one app definer, the batch check in its two-argument form, five
+    """Head 0097: two catalog-only append-only tables, one app definer, the batch check in its two-argument form, five
     0090 functions re-rendered (the payout lock through the helper; the close applies 0084's blocks), and the L2 fence:
     the owner-only lock helper and trigger function, and one statement trigger on each source table. Every other
     function, pin, trigger and ACL is the batches head's exactly."""

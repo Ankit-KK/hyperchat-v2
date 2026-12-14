@@ -1,7 +1,7 @@
 # Payout export and the execution gate
 
 **Status: export only. Payout execution does not exist in HyperChat V2 and must stay impossible until the owner
-separately approves it.** This page records what the export (migration 9007, placeholder number) does, what it
+separately approves it.** This page records what the export (migration 0097) does, what it
 deliberately does not do, and what the later execution step needs before anyone may build it.
 
 ## What exists
@@ -23,6 +23,10 @@ open | approved | manifested --window (3 days max)--> expired
   * Another administrator, even with a valid grant, gets `not_owner` (`403`). With no owner recorded, the reject
     refuses `owner_unset` before it claims the grant.
   * A refusal writes nothing, and the grant stays unspent.
+  * **The owner must be configured before production payout activation (owner decision 12-14).** Until the schema
+    owner records the approver in `ledger_payout_approval_policy`, every owner-only step fails closed with
+    `owner_unset`: approve, reject and export. Nobody can reject a batch then, so an unexported batch can only expire
+    at the end of its window. This stays as it is: there is no fallback approver and no code path around it.
 * **An exported batch is immutable until A3 (owner decision 12-13).** Once a batch is exported, nothing can change
   it: no withdrawal, expiry, cancellation, replacement or time-based retry.
   * `exported` is a terminal event, so a reject answers `not_open`.
@@ -63,7 +67,7 @@ A block is not written by anyone: it is derived from source facts, such as evide
 reconciler findings and ledger rows. So the fence is on the sources.
 
 * **Writers.** Every source table carries the statement trigger `<table>_payout_fence`:
-  * The tables are 9007's `FENCED`. They are every base table read by `payment_payout_block_rows`,
+  * The tables are 0097's `FENCED`. They are every base table read by `payment_payout_block_rows`,
     `payment_payout_gate`, `payout_blocks_in_force`, `payment_stripe_coverage` and `ledger_payout_figures`.
   * Each statement that writes one takes `pg_advisory_xact_lock_shared(1887003233, 0)` (key 'pyba') until commit,
     whoever writes: a definer, app SQL, the ETL or psql.
