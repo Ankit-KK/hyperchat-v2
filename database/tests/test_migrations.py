@@ -96,6 +96,7 @@ EXPECTED_TABLES = {
     "ledger_settlement_receipts", "ledger_settlement_reconciliations", "ledger_settlement_policy",  # 0094
     "ledger_stripe_posting_switch",  # 0096 (M-LB1)
     "ledger_payout_exports", "ledger_payout_export_deliveries",  # 0097
+    "ledger_fx_settlements",  # 0098 (A1 settlement FX)
 }
 
 
@@ -944,7 +945,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_post_stripe_pending_gated(integer)",
                 # 0097 (payout export): readonly SELECT on both, app SELECT on the deliveries (no body), the app's
                 # one step-up export definer; the migration's self-check pins them
-                "ledger_payout_exports", "ledger_payout_export_deliveries", "ledger_payout_export_batch(bigint)")
+                "ledger_payout_exports", "ledger_payout_export_deliveries", "ledger_payout_export_batch(bigint)",
+                # 0098 (A1): readonly SELECT on the FX settlement records (its definers are owner-only);
+                # the migration's self-check pins it and test_0098 the round trip
+                "ledger_fx_settlements")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7571,3 +7575,83 @@ def test_payout_export_round_trip_and_the_downgrade_refuses_while_an_export_exis
             for table in ("ledger_payout_exports", "ledger_payout_manifests", "ledger_payout_batches"):
                 conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
         command.upgrade(cfg, "head")
+
+
+# ── 0098, A1: settlement FX records at the actual evidenced rate ──
+def _fx_0098() -> tuple:
+    with _owner() as conn:
+        table = conn.execute("SELECT to_regclass('public.ledger_fx_settlements') IS NOT NULL").fetchone()[0]
+        fns = conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace "
+                           "AND proname IN ('ledger_fx_settle', 'ledger_fx_settle_pending')").fetchone()[0]
+        unsettled = conn.execute("SELECT md5(prosrc) FROM pg_proc WHERE oid = "
+                                 "'public.ledger_fx_unsettled(uuid, timestamptz)'::regprocedure").fetchone()[0]
+    return table, fns, unsettled
+
+
+_FX_ROWS_0098 = ("ledger_fx_settlements", "ledger_settlement_matches", "ledger_settlement_lines",
+                 "ledger_settlements", "ledger_settlement_batches")
+
+
+def _clear_fx_0098() -> None:
+    with _owner() as conn, conn.transaction():
+        for table in _FX_ROWS_0098:
+            if conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{table}",)).fetchone()[0]:
+                conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER USER")
+                conn.execute(f"DELETE FROM public.{table} WHERE "
+                             + ("evidence_ref = 'MIGTEST0098'" if table == "ledger_fx_settlements" else
+                                "line_id IN (SELECT id FROM public.ledger_settlement_lines WHERE line_ref = 'MIGTEST0098')"
+                                if table == "ledger_settlement_matches" else
+                                "line_ref = 'MIGTEST0098'" if table == "ledger_settlement_lines" else
+                                "provider_ref = 'MIGTEST0098'" if table == "ledger_settlements" else
+                                "label = 'migtest0098.csv'"))
+                conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER USER")
+
+
+def test_0098_round_trip_restores_0083s_unsettled_reader_and_the_downgrade_refuses_while_a_record_exists(monkeypatch):
+    """0098 adds the FX record table and its two owner-only definers and re-renders ledger_fx_unsettled (same
+    signature); the downgrade refuses while a record exists and otherwise restores the previous reader exactly.
+    Head-agnostic."""
+    import importlib.util
+    (path,) = (DATABASE / "migrations" / "versions").glob("0098_*.py")
+    spec = importlib.util.spec_from_file_location("_m0098", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, module.down_revision)
+        before = _fx_0098()
+        assert before[:2] == (False, 0)
+        command.upgrade(cfg, "0098")
+        after = _fx_0098()
+        assert after[:2] == (True, 2) and after[2] != before[2]
+        with _owner() as conn, conn.transaction():  # one raw evidence chain and record (the checks hold; no ledger)
+            batch = conn.execute(
+                "INSERT INTO public.ledger_settlement_batches (provider, label, sha256, size_bytes, format_version, "
+                "amount_unit, row_count, imported_by, grant_id) VALUES ('razorpay', 'migtest0098.csv', repeat('b', 64), "
+                "10, 'razorpay-recon-1', 'minor', 1, gen_random_uuid(), gen_random_uuid()) RETURNING id").fetchone()[0]
+            setl = conn.execute("INSERT INTO public.ledger_settlements (provider, provider_ref, first_batch_id) "
+                                "VALUES ('razorpay', 'MIGTEST0098', %s) RETURNING id", (batch,)).fetchone()[0]
+            line = conn.execute(
+                "INSERT INTO public.ledger_settlement_lines (settlement_id, batch_id, line_ref, kind, provider_payment_id, "
+                "currency, gross_minor, fee_minor, tax_minor, net_minor) VALUES (%s, %s, 'MIGTEST0098', 'payment', "
+                "'pay_MIGTEST0098', 'INR', 1000, 0, 0, 1000) RETURNING id", (setl, batch)).fetchone()[0]
+            match = conn.execute("INSERT INTO public.ledger_settlement_matches (line_id, class) VALUES (%s, 'unmatched') "
+                                 "RETURNING id", (line,)).fetchone()[0]
+            conn.execute(
+                "INSERT INTO public.ledger_fx_settlements (donation_id, streamer_id, provider, currency, amount_minor, "
+                "provisional_inr_paise, provisional_rate, settled_inr_paise, actual_rate, difference_paise, "
+                "gross_entry_id, evidence_kind, evidence_line_id, evidence_match_id, evidence_ref) VALUES "
+                "(gen_random_uuid(), gen_random_uuid(), 'razorpay', 'USD', 10, 900, 90, 1000, 100, 100, -98, "
+                "'razorpay_settlement_line', %s, %s, 'MIGTEST0098')", (line, match))
+        with pytest.raises(Exception, match="downgrade of 0098 refused"):
+            command.downgrade(cfg, module.down_revision)
+        assert _version() == "0098" and _fx_0098() == after
+        _clear_fx_0098()
+        command.downgrade(cfg, module.down_revision)
+        assert _fx_0098() == before
+    finally:
+        _clear_fx_0098()
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
