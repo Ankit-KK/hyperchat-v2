@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Pause-and-drain state handling against a fake systemctl: exact state restore (active, inactive, disabled, absent),
+# a running pass that finishes on its own, the bounded wait that refuses and restores, the worker as an explicit step,
+# "already paused", a reboot between pause and resume, the failed-operation path (left paused, alert), and the proof
+# that no financial service is ever stopped. Run: bash deploy/maint/tests/test_drain.sh
+# shellcheck source=lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+export FAKE_SYSTEMD_DIR="$T/units"; mkdir -p "$FAKE_SYSTEMD_DIR"
+cp "$HERE/fake-systemctl" "$HYPERCHAT_MAINT_SYSTEMCTL"; chmod +x "$HYPERCHAT_MAINT_SYSTEMCTL"
+D=$FAKE_SYSTEMD_DIR
+unit() { echo "$3" >"$D/$1.enabled"; echo "$2" >"$D/$1.active"; }   # unit NAME ACTIVE ENABLED
+reset_units() {
+  rm -f "$D"/* "$HYPERCHAT_MAINT_STATEDIR"/*
+  unit hyperchat-ledger-poster.timer active enabled;   unit hyperchat-ledger-poster.service inactive static
+  unit hyperchat-paymonitor.timer active enabled;      unit hyperchat-paymonitor.service inactive static
+  unit hyperchat-paymonitor-stripe.timer inactive disabled; unit hyperchat-paymonitor-stripe.service inactive static
+  unit hyperchat-invscan.timer active enabled;         unit hyperchat-invscan.service inactive static
+  # hyperchat-settlement-sync: not installed on this host
+  unit hyperchat-worker.service active enabled; touch "$D/hyperchat-worker.service.startable"
+  : >"$D/calls.log"
+}
+no_service_stopped() { ! grep -q 'stop .*\.service' "$D/calls.log"; }
+worker_stopped_after_timers() { awk '/stop .*timer/{t=NR} /stop hyperchat-worker.service/{w=NR} END{exit !(w>t)}' "$D/calls.log"; }
+STATE="$HYPERCHAT_MAINT_STATEDIR/drain-t.state"
+
+echo "# 1. pause records and stops the timers, resume restores exactly"
+reset_units
+"$DRAIN" pause --name t --env dev --timeout 2 2>"$T/err"; expect_rc "pause" 0 $?
+check "state file written" test -s "$STATE"
+check "active enabled timer recorded" grep -q '^timer hyperchat-ledger-poster.timer enabled active$' "$STATE"
+check "inactive disabled timer recorded" grep -q '^timer hyperchat-paymonitor-stripe.timer disabled inactive$' "$STATE"
+check "absent unit recorded as absent" grep -q '^timer hyperchat-settlement-sync.timer absent absent$' "$STATE"
+check "boot id recorded" grep -q "^boot_id=$(cat /proc/sys/kernel/random/boot_id)$" "$STATE"
+check "every installed timer stopped" test "$(grep -c 'stop .*\.timer' "$D/calls.log")" = 4
+check "no service was stopped" no_service_stopped
+check "worker untouched without --stop-worker" test "$(cat "$D/hyperchat-worker.service.active")" = active
+"$DRAIN" status --name t >"$T/out"; expect_rc "status reports paused (exit 1)" 1 $?
+check "status lists recorded and current state" grep -q 'hyperchat-ledger-poster.timer.*recorded enabled=enabled active=active.*now enabled=enabled active=inactive' "$T/out"
+"$DRAIN" pause --name t --env dev 2>/dev/null; expect_rc "pause again is refused" 71 $?
+: >"$D/calls.log"
+"$DRAIN" resume --name t 2>"$T/err"; expect_rc "resume" 0 $?
+check "state file removed" test ! -e "$STATE"
+check "active timers started again" test "$(grep -c 'start .*\.timer' "$D/calls.log")" = 3
+check "the disabled, inactive timer stays inactive" test "$(cat "$D/hyperchat-paymonitor-stripe.timer.active")" = inactive
+check "nothing enabled or disabled" not grep -q "other" "$D/calls.log"
+"$DRAIN" status --name t >/dev/null; expect_rc "status not paused (exit 0)" 0 $?
+"$DRAIN" resume --name t 2>/dev/null; expect_rc "resume with nothing paused is refused" 71 $?
+
+echo "# 2. a running financial pass finishes on its own; pause waits for it"
+reset_units; echo active >"$D/hyperchat-ledger-poster.service.active"
+( sleep 1.2; echo inactive >"$D/hyperchat-ledger-poster.service.active" ) &
+t0=$(date +%s); "$DRAIN" pause --name t --env dev --timeout 10 2>/dev/null; expect_rc "pause waited for the pass" 0 $?
+check "it took at least a second" test $(( $(date +%s) - t0 )) -ge 1
+check "the running service was never stopped" no_service_stopped
+wait; "$DRAIN" resume --name t 2>/dev/null
+
+echo "# 3. a pass that does not finish within the bound: refused, timers back exactly, no state file"
+reset_units; echo active >"$D/hyperchat-paymonitor.service.active"
+"$DRAIN" pause --name t --env dev --timeout 1 2>"$T/err"; expect_rc "pause refused" 70 $?
+check "refusal names the running service" grep -q 'hyperchat-paymonitor.service(active)' "$T/err"
+check "running service still untouched" no_service_stopped
+for u in hyperchat-ledger-poster hyperchat-paymonitor hyperchat-invscan; do check "$u.timer active again" test "$(cat "$D/$u.timer.active")" = active; done
+check "disabled timer still inactive" test "$(cat "$D/hyperchat-paymonitor-stripe.timer.active")" = inactive
+check "no state file after a refusal" test ! -e "$STATE"
+
+echo "# 4. the worker is an explicit step after the drain, and comes back on resume"
+reset_units
+"$DRAIN" pause --name t --env dev --timeout 2 --stop-worker 2>/dev/null; expect_rc "pause with --stop-worker" 0 $?
+check "worker stopped" test "$(cat "$D/hyperchat-worker.service.active")" = inactive
+check "worker stop came after every timer stop" worker_stopped_after_timers
+check "worker recorded" grep -q '^worker hyperchat-worker.service enabled active$' "$STATE"
+"$DRAIN" resume --name t 2>/dev/null; expect_rc "resume" 0 $?
+check "worker started again" test "$(cat "$D/hyperchat-worker.service.active")" = active
+
+echo "# 5. a reboot between pause and resume: recognised, reconciled, no stale state left"
+reset_units
+"$DRAIN" pause --name t --env dev --timeout 2 2>/dev/null
+sed -i 's/^boot_id=.*/boot_id=00000000-0000-0000-0000-000000000000/' "$STATE"
+for u in hyperchat-ledger-poster hyperchat-paymonitor hyperchat-invscan; do echo active >"$D/$u.timer.active"; done   # what boot does
+"$DRAIN" resume --name t 2>"$T/err"; expect_rc "resume after reboot" 0 $?
+check "reboot reported" grep -q 'rebooted since the pause' "$T/err"
+check "state file removed after reboot resume" test ! -e "$STATE"
+"$DRAIN" pause --name t --env dev --timeout 2 2>/dev/null
+sed -i 's/^boot_id=.*/boot_id=00000000-0000-0000-0000-000000000000/' "$STATE"
+"$DRAIN" pause --name t --env dev --timeout 2 2>"$T/err"; expect_rc "pause over a pre-reboot state file proceeds" 0 $?
+check "...and said why" grep -q 'before the last reboot' "$T/err"
+"$DRAIN" resume --name t 2>/dev/null
+
+echo "# 6. a failed operation leaves the jobs paused and alerts"
+reset_units
+"$DRAIN" pause --name t --env dev --timeout 2 2>/dev/null
+false || "$DRAIN" alert --name t --kind paused --text "deploy step 7 failed: financial timers stay paused until an operator resumes" 2>/dev/null
+expect_rc "alert handed over" 0 $?
+check "detail file for the alert unit" grep -q '^kind=paused' "$HYPERCHAT_MAINT_RUNDIR/alert/drain-t"
+check "timers still stopped" test "$(cat "$D/hyperchat-ledger-poster.timer.active")" = inactive
+"$DRAIN" status --name t >/dev/null; expect_rc "status still paused" 1 $?
+"$DRAIN" alert --name t --kind bogus --text x 2>/dev/null; expect_rc "unknown alert kind refused" 64 $?
+"$DRAIN" resume --name t 2>/dev/null
+
+echo "# 7. a unit that cannot be restored keeps the state file"
+reset_units
+"$DRAIN" pause --name t --env dev --timeout 2 --stop-worker 2>/dev/null
+rm -f "$D/hyperchat-worker.service.startable"
+"$DRAIN" resume --name t 2>"$T/err"; expect_rc "resume fails" 1 $?
+check "state file kept" test -e "$STATE"
+check "the failure is named" grep -q 'could not start hyperchat-worker.service' "$T/err"
+
+echo "# 8. the production unit set and the custom list"
+reset_units; unit hyperchat-prod-paymonitor.timer active enabled; unit hyperchat-prod-paymonitor.service inactive static
+"$DRAIN" pause --name p --env prod --timeout 2 2>/dev/null; expect_rc "prod pause" 0 $?
+check "prod timer recorded" grep -q '^timer hyperchat-prod-paymonitor.timer enabled active$' "$HYPERCHAT_MAINT_STATEDIR/drain-p.state"
+check "dev timers not touched by a prod pause" test "$(cat "$D/hyperchat-ledger-poster.timer.active")" = active
+"$DRAIN" resume --name p 2>/dev/null
+"$DRAIN" pause --name c --timers hyperchat-invscan --timeout 2 2>/dev/null; expect_rc "custom list" 0 $?
+check "only the listed timer stopped" test "$(grep -c 'stop ' "$D/calls.log")" = 2
+"$DRAIN" resume --name c 2>/dev/null
+"$DRAIN" pause --name 'bad name' --env dev 2>/dev/null; expect_rc "bad name refused" 64 $?
+
+summary

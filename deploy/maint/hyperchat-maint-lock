@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# hyperchat-maint-lock: the EXCLUSIVE side of the host maintenance interlock (deploy/maint/README.md).
+#
+#   hyperchat-maint-lock run [--wait 600] [--reason TEXT] [--allow UNIT]... -- COMMAND [ARG...]
+#       Takes /run/lock/hyperchat-maint.lock and then /run/lock/hyperchat-maint-jobs.lock exclusively, waiting up to
+#       --wait seconds (default 600) for running scheduled jobs to finish, then runs COMMAND with the locks held. When a
+#       lock is not free in time it exits 70 ("busy") with nothing changed. Every scheduled job that is due meanwhile
+#       waits on its shared lock (hyperchat-maint-jobwrap) instead of starting. --allow UNIT lets that unit (for
+#       example hyperchat-dev-pgbackup.service, started by a deploy's own pre-backup) run INSIDE the held lock instead
+#       of waiting for it, which would never end (the holder waits for the job, the job waits for the holder).
+#       COMMAND's exit status is returned. SIGTERM/SIGINT/SIGHUP are forwarded to COMMAND.
+#   hyperchat-maint-lock status [--quiet]
+#       Shows both lock files (owner, mode, file system), who holds them, the holder record and the allow markers.
+#       --quiet prints nothing and exits 0 when both locks are free, 1 when one is held, 2 when a lock file is missing.
+#
+# Deployments, controlled restarts, PostgreSQL maintenance, nginx changes and reboots run under `run`. The lock is a
+# kernel flock on a tmpfs file: it is released the moment every process holding it has exited, crashed or been killed,
+# and a reboot starts with no lock at all. The holder record under /run/hyperchat-maint is advisory (who, why, since).
+set -euo pipefail
+export LC_ALL=C
+# shellcheck disable=SC2034
+HCM_TAG=hyperchat-maint-lock  # read by the library's hcm_log
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=hyperchat-maint-common.sh
+. "${HYPERCHAT_MAINT_LIB:-$(d=$(dirname "$(readlink -f "$0")"); [ -r "$d/hyperchat-maint-common.sh" ] && echo "$d/hyperchat-maint-common.sh" || echo /usr/local/lib/hyperchat-maint/hyperchat-maint-common.sh)}"
+
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
+
+fd_holders() {  # fd_holders PATH: "pid comm" per process holding an fd to PATH (root sees all; others only their own)
+  local f pid
+  { find /proc/[0-9]*/fd -maxdepth 1 -lname "$1" 2>/dev/null || true; } | while read -r f; do
+    pid=${f#/proc/}; pid=${pid%%/*}
+    [ "$pid" = "$$" ] && continue
+    printf '%s %s\n' "$pid" "$(tr -d '\0' <"/proc/$pid/comm" 2>/dev/null || echo '?')"
+  done | sort -un
+  return 0
+}
+
+describe_lock() {  # describe_lock PATH: human-readable state; returns 0 free, 1 held, 2 missing
+  local path=$1 fd st fs held rc=0
+  if [ ! -e "$path" ]; then echo "$path: MISSING (created by systemd-tmpfiles at boot or by the next 'run')"; return 2; fi
+  st=$(stat -c '%U:%G %a' "$path"); fs=$(stat -f -c %T "$path")
+  if hcm_open_lock fd "$path" r; then
+    held=$(hcm_lock_state "$fd")
+    case $held in
+      exclusive) echo "$path: EXCLUSIVE held by a maintenance operation ($st, $fs)"; rc=1 ;;
+      shared) echo "$path: shared by running job(s) ($st, $fs)"; rc=1 ;;
+      *) echo "$path: free ($st, $fs)" ;;
+    esac
+    exec {fd}>&-
+  else echo "$path: UNSAFE (see the message above; $st, $fs)"; rc=1; fi
+  fd_holders "$path" | sed 's/^/    held open by pid /'
+  return $rc
+}
+
+cmd_status() {
+  local quiet=0 rc=0 r
+  [ "${1:-}" = --quiet ] && quiet=1
+  if [ $quiet = 1 ]; then
+    for p in "$HCM_LOCK" "$HCM_JOBS_LOCK"; do
+      [ -e "$p" ] || { rc=2; continue; }
+      hcm_open_lock fd "$p" r || { rc=1; continue; }
+      out=$(hcm_lock_state "$fd"); exec {fd}>&-
+      [ "$out" != free ] && [ $rc = 0 ] && rc=1
+    done
+    exit $rc
+  fi
+  describe_lock "$HCM_LOCK" || r=$?; rc=${r:-0}
+  r=0; describe_lock "$HCM_JOBS_LOCK" || r=$?; [ "$r" -gt "$rc" ] && rc=$r
+  if [ -s "$HCM_RUNDIR/holder" ]; then
+    echo "holder record:"; sed 's/^/    /' "$HCM_RUNDIR/holder"
+    pid=$(sed -n 's/^pid=//p' "$HCM_RUNDIR/holder"); start=$(sed -n 's/^start=//p' "$HCM_RUNDIR/holder")
+    hcm_pid_matches "$pid" "$start" && echo "    (holder process alive)" || echo "    (STALE: holder process gone; the kernel released the lock)"
+  else echo "holder record: none"; fi
+  if [ -d "$HCM_RUNDIR/allow" ] && [ -n "$(ls -A "$HCM_RUNDIR/allow" 2>/dev/null)" ]; then
+    echo "allow markers:"; for m in "$HCM_RUNDIR"/allow/*; do echo "    $(basename "$m"): $(tr '\n' ' ' <"$m")"; done
+  else echo "allow markers: none"; fi
+  if [ -d "$HCM_RUNDIR/alert" ] && [ -n "$(ls -A "$HCM_RUNDIR/alert" 2>/dev/null)" ]; then
+    echo "last alert details:"; for m in "$HCM_RUNDIR"/alert/*; do echo "    $(basename "$m"): $(sed -n 's/^text=//p' "$m")"; done
+  fi
+  exit "$rc"
+}
+
+ensure_file() {  # ensure_file PATH MODE GROUP: creates the lock file when missing (root only), never touches an existing one
+  local path=$1 mode=$2 group=$3
+  if [ -L "$path" ]; then hcm_die "$EX_REFUSED" "refusing $path: it is a symlink"; fi
+  [ -e "$path" ] && return 0
+  if [ -n "$group" ] && getent group "$group" >/dev/null 2>&1; then
+    install -m "$mode" -o "$HCM_OWNER_UID" -g "$group" /dev/null "$path"
+  else
+    [ -n "$group" ] && hcm_log "group $group does not exist: $path is created root-only; service-user jobs cannot take it until the group exists (install step)"
+    install -m 0600 -o "$HCM_OWNER_UID" /dev/null "$path"
+  fi
+  hcm_log "created $path"
+}
+
+holders_report() {  # on a busy refusal: say who holds what
+  hcm_log "refused: $1 was not free within ${WAIT}s; nothing was changed"
+  if [ -s "$HCM_RUNDIR/holder" ]; then hcm_log "exclusive holder record: $(tr '\n' ' ' <"$HCM_RUNDIR/holder")"; fi
+  fd_holders "$1" | while read -r pid comm; do hcm_log "  held open by pid $pid ($comm)"; done
+  return 0
+}
+
+cleanup() {
+  local m
+  if [ -n "${WROTE_HOLDER:-}" ] && [ -f "$HCM_RUNDIR/holder" ] && grep -qx "pid=$$" "$HCM_RUNDIR/holder"; then rm -f "$HCM_RUNDIR/holder"; fi
+  for m in "${WROTE_ALLOW[@]}"; do [ -f "$m" ] && grep -qx "pid=$$" "$m" && rm -f "$m"; done
+  return 0
+}
+
+cmd_run() {
+  WAIT=600; REASON=""; declare -a ALLOW=() WROTE_ALLOW=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --wait) WAIT=$(hcm_seconds "${2:-}") || hcm_die "$EX_USAGE" "bad --wait: ${2:-}"; shift 2 ;;
+      --reason) REASON=${2:-}; shift 2 ;;
+      --allow) [[ ${2:-} =~ ^[A-Za-z0-9:_.@\\-]+\.(service|timer)$ ]] || hcm_die "$EX_USAGE" "bad --allow unit: ${2:-}"; ALLOW+=("$2"); shift 2 ;;
+      --) shift; break ;;
+      -h|--help) usage; exit 0 ;;
+      *) hcm_die "$EX_USAGE" "unknown option $1 (use -- before the command)" ;;
+    esac
+  done
+  [ $# -gt 0 ] || hcm_die "$EX_USAGE" "no command given (hyperchat-maint-lock run [options] -- COMMAND)"
+  [ "$(id -u)" = "$HCM_OWNER_UID" ] || hcm_die "$EX_REFUSED" "must run as uid $HCM_OWNER_UID (root)"
+  [ "$WAIT" -le 86400 ] || hcm_die "$EX_USAGE" "--wait above 24h makes no sense"
+
+  install -d -m 0755 -o "$HCM_OWNER_UID" "$HCM_RUNDIR" "$HCM_RUNDIR/allow" "$HCM_RUNDIR/alert"
+  ensure_file "$HCM_LOCK" 0600 ""
+  ensure_file "$HCM_JOBS_LOCK" 0640 "$HCM_GROUP"
+  local fd1 fd2 t0 elapsed remaining start tmp m
+  hcm_open_lock fd1 "$HCM_LOCK" rw || hcm_die "$EX_REFUSED" "unsafe lock file $HCM_LOCK"
+  hcm_open_lock fd2 "$HCM_JOBS_LOCK" rw || hcm_die "$EX_REFUSED" "unsafe lock file $HCM_JOBS_LOCK"
+
+  t0=$(date +%s)
+  if hcm_exclusive_held "$fd1"; then hcm_log "another maintenance holds the lock; waiting up to ${WAIT}s ($(hcm_holder_info | tr '\n' ' '))"; fi
+  flock -x -w "$WAIT" "$fd1" || { holders_report "$HCM_LOCK"; exit "$EX_BUSY"; }
+  elapsed=$(( $(date +%s) - t0 )); remaining=$(( WAIT - elapsed )); [ "$remaining" -ge 1 ] || remaining=1
+  flock -x -w "$remaining" "$fd2" || { holders_report "$HCM_JOBS_LOCK"; exit "$EX_BUSY"; }
+  # Both held. From here on every scheduled job that is due waits for us.
+  start=$(hcm_proc_start $$)
+  trap cleanup EXIT
+  tmp=$(mktemp "$HCM_RUNDIR/.holder.XXXXXX")
+  { echo "pid=$$"; echo "start=$start"; echo "since=$(hcm_now)"; echo "reason=$(hcm_safe_text "$REASON")"
+    echo "allow=${ALLOW[*]:-}"; echo "command=$(hcm_safe_text "$*")"; } >"$tmp"
+  chmod 0644 "$tmp"; mv -f "$tmp" "$HCM_RUNDIR/holder"; WROTE_HOLDER=1
+  for m in "${ALLOW[@]}"; do
+    tmp=$(mktemp "$HCM_RUNDIR/allow/.$m.XXXXXX"); { echo "pid=$$"; echo "start=$start"; } >"$tmp"
+    chmod 0644 "$tmp"; mv -f "$tmp" "$HCM_RUNDIR/allow/$m"; WROTE_ALLOW+=("$HCM_RUNDIR/allow/$m")
+  done
+  hcm_log "lock held (waited $(( $(date +%s) - t0 ))s)${REASON:+: $REASON}; running: $*"
+  export HYPERCHAT_MAINT_LOCK_PID=$$ HYPERCHAT_MAINT_LOCK_START=$start HYPERCHAT_MAINT_LOCK_FD=$fd1 HYPERCHAT_MAINT_JOBS_LOCK_FD=$fd2
+
+  # COMMAND runs as a child so the markers are removed afterwards; it inherits both lock fds, so the lock stays held
+  # for as long as any part of the maintenance runs, even if this helper is killed. Signals are forwarded.
+  local child rc=0
+  "$@" & child=$!
+  # invoked by the traps below
+  # shellcheck disable=SC2329
+  forward() { kill -s "$1" "$child" 2>/dev/null || true; }
+  trap 'forward TERM' TERM; trap 'forward INT' INT; trap 'forward HUP' HUP
+  while :; do  # a forwarded signal interrupts wait (status > 128) while the child may still be running: wait again
+    rc=0; wait "$child" || rc=$?
+    if [ "$rc" -gt 128 ] && kill -0 "$child" 2>/dev/null; then continue; fi
+    break
+  done
+  trap - TERM INT HUP
+  hcm_log "command exited $rc; lock released"
+  exit "$rc"
+}
+
+case ${1:-} in
+  run) shift; cmd_run "$@" ;;
+  status) shift; cmd_status "$@" ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit "$EX_USAGE" ;;
+esac

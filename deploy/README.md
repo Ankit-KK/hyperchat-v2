@@ -753,6 +753,22 @@ to, so after a restart both run the same code; never restart one without the oth
 - **Realtime:** at least once. A publish whose `published` write was lost is sent again with the same `event_id`,
   which the overlays deduplicate.
 
+## Host maintenance interlock (deploy/maint; not installed)
+
+One host lock instead of fixed guard windows: a maintenance operation (deploy, controlled restart, PostgreSQL
+maintenance, nginx change, reboot) runs under `hyperchat-maint-lock run --wait 600 --allow <its own units> -- CMD`
+and holds `/run/lock/hyperchat-maint.lock` exclusively; every scheduled job (backups, off-site, pgcheck, apt, certbot
+as root; cleanup and rates as service users on `/run/lock/hyperchat-maint-jobs.lock`) runs behind
+`hyperchat-maint-jobwrap` through a systemd drop-in and takes the lock shared, so a job due during maintenance waits,
+alerts through `hyperchat-maint-alert@`, exits 73 and is retried by systemd until it has run: delayed, never skipped.
+The continuous financial jobs (poster, payment monitors, invscan, settlement sync, worker) are paused and drained with
+`hyperchat-maint-drain pause|resume` (timers stopped, running passes never interrupted, a bounded wait refuses with
+nothing changed, exact state restore, a failed operation leaves them paused and alerts). Files, the per-job table,
+installation, verification and rollback: [deploy/maint/README.md](maint/README.md); tests
+`backend/tests/maint/test_maint_interlock.py` and `deploy/maint/tests/`. **The guard windows of every kit stay until
+the interlock has been installed on DEV, overlap-tested there and the owner has approved replacing them** (analysis
+`MAINTENANCE-INTERLOCKS-ANALYSIS-20261214`, owner approval of the repository work 2026-12-14).
+
 ## Isolation audit and the pg_hba fix (S0)
 `pg_hba.conf` in this repository listed only migrator / app / worker / readonly until S0, and `setup_cluster.sh`
 inserted the HyperChat line only once, so a cluster set up earlier keeps the old line: `hyperchat_lifecycle`

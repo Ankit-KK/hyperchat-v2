@@ -1,0 +1,36 @@
+# Installed as /etc/systemd/system/hyperchat-maint-alert@.service (deploy/maint/README.md).
+# Started by hyperchat-maint-jobwrap (a job delayed or still not run because maintenance holds the host lock, or run
+# without a lock file) and by hyperchat-maint-drain (financial jobs left paused after a failed operation). The instance
+# is the unit name (hyperchat-maint-alert@hyperchat-dev-pgbackup.service.service) or drain-<name>. The details come in
+# as a credential from /run/hyperchat-maint/alert/<instance>, written by the root-run wrapper; the Discord webhook is
+# the same credential as the off-site and pgcheck alerts (never in argv, never printed). Nothing else is touched.
+[Unit]
+Description=HyperChat maintenance interlock alert for %i (Discord; started by hyperchat-maint-jobwrap / hyperchat-maint-drain)
+Documentation=file:///usr/local/sbin/hyperchat-maint-notify
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hyperchat-maint-notify
+LoadCredential=notify.curl:/etc/hyperchat-backup/offsite-notify.curl
+SetCredential=notify.curl:# not configured
+LoadCredential=detail.txt:/run/hyperchat-maint/alert/%i
+SetCredential=detail.txt:# no details
+TimeoutStartSec=3min
+UMask=0077
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+InaccessiblePaths=-/etc/hyperchat -/etc/hyperchat-prod -/etc/hyperchat-backup -/etc/hyperchat-dev-backup-monitor -/var/backups -/var/lib/hyperchat-kyc -/var/lib/hyperchat-offsite -/var/lib/hyperchat-pgcheck -/var/lib/hyperchat-maint -/etc/postgresql

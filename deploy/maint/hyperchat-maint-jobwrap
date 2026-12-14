@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# hyperchat-maint-jobwrap: the SHARED side of the host maintenance interlock, put in front of a scheduled job's ExecStart
+# by a systemd drop-in (deploy/maint/dropins, deploy/maint/README.md).
+#
+#   hyperchat-maint-jobwrap --unit %n --wait 3h [--alert-every 30m] [--class root|user] [--job-timeout 300] -- COMMAND...
+#
+# Takes the shared lock (root jobs: /run/lock/hyperchat-maint.lock; service-user jobs: /run/lock/hyperchat-maint-jobs.lock,
+# --class, default by uid), waiting up to --wait for a maintenance operation that holds it exclusively to finish, then
+# execs COMMAND with the lock fd inherited: the job holds its shared lock for exactly as long as any of its processes
+# runs, and maintenance cannot start meanwhile. Jobs never block each other (shared with shared).
+#
+# A job is delayed, never skipped: every --alert-every (root jobs) an alert goes out through
+# hyperchat-maint-alert@<unit>.service, and when --wait is exhausted the wrapper exits 73, which the drop-in names in
+# RestartForceExitStatus= so systemd runs the unit again after RestartSec=. Nothing of the job itself has run by then.
+#
+# Deadlock avoidance: a maintenance operation that holds the exclusive lock may run this very unit (a deploy's own
+# pre-deploy backup). hyperchat-maint-lock --allow UNIT writes /run/hyperchat-maint/allow/UNIT (root-only directory)
+# and exports HYPERCHAT_MAINT_LOCK_PID/_START; when either names a live holder process and the exclusive lock is held,
+# the job runs inside that lock instead of waiting for it. A marker of a dead holder is ignored.
+#
+# --job-timeout re-applies the unit's original TimeoutStartSec to the job itself (the drop-in raises the unit's value
+# by the wait, so the wait is never counted as the job running too long).
+set -euo pipefail
+export LC_ALL=C
+# shellcheck disable=SC2034
+HCM_TAG=hyperchat-maint-jobwrap  # read by the library's hcm_log
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=hyperchat-maint-common.sh
+. "${HYPERCHAT_MAINT_LIB:-$(d=$(dirname "$(readlink -f "$0")"); [ -r "$d/hyperchat-maint-common.sh" ] && echo "$d/hyperchat-maint-common.sh" || echo /usr/local/lib/hyperchat-maint/hyperchat-maint-common.sh)}"
+
+UNIT=""; WAIT=""; ALERT_EVERY=""; CLASS=""; JOB_TIMEOUT=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --unit) UNIT=${2:-}; shift 2 ;;
+    --wait) WAIT=$(hcm_seconds "${2:-}") || hcm_die "$EX_USAGE" "bad --wait: ${2:-}"; shift 2 ;;
+    --alert-every) ALERT_EVERY=$(hcm_seconds "${2:-}") || hcm_die "$EX_USAGE" "bad --alert-every: ${2:-}"; shift 2 ;;
+    --class) CLASS=${2:-}; shift 2 ;;
+    --job-timeout) JOB_TIMEOUT=$(hcm_seconds "${2:-}") || hcm_die "$EX_USAGE" "bad --job-timeout: ${2:-}"; shift 2 ;;
+    --) shift; break ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) hcm_die "$EX_USAGE" "unknown option $1" ;;
+  esac
+done
+[ $# -gt 0 ] || hcm_die "$EX_USAGE" "no command given"
+[[ $UNIT =~ ^[A-Za-z0-9:_.@\\-]+$ ]] || hcm_die "$EX_USAGE" "--unit is required (use %n in the drop-in)"
+[ -n "$WAIT" ] && [ "$WAIT" -ge 1 ] || hcm_die "$EX_USAGE" "--wait is required (seconds, Nm or Nh)"
+[ -n "$ALERT_EVERY" ] && [ "$ALERT_EVERY" -ge 1 ] || ALERT_EVERY=$WAIT
+[ "$ALERT_EVERY" -le "$WAIT" ] || ALERT_EVERY=$WAIT
+case $CLASS in
+  root|user) ;;
+  "") if [ "$(id -u)" = "$HCM_OWNER_UID" ]; then CLASS=root; else CLASS=user; fi ;;
+  *) hcm_die "$EX_USAGE" "--class must be root or user" ;;
+esac
+if [ "$CLASS" = root ]; then LOCK=$HCM_LOCK; else LOCK=$HCM_JOBS_LOCK; fi
+
+run_job() {  # run_job NOTE COMMAND...: the lock fd (if any) is inherited by the job
+  local note=$1; shift
+  hcm_log "$UNIT: starting job${note:+ ($note)}"
+  if [ -n "$JOB_TIMEOUT" ]; then exec timeout -k 30 "$JOB_TIMEOUT" "$@"; fi
+  exec "$@"
+}
+
+alert() {  # alert KIND TEXT: root jobs alert through the template unit; service-user jobs can only log
+  if [ "$CLASS" = root ]; then hcm_alert "$UNIT" "$1" "$2" || true; else hcm_log "ALERT ($1, journal only): $2"; fi
+}
+
+# ── the lock file ──────────────────────────────────────────────────────────────────────────────────────────────────────
+fd=""
+rc=0; hcm_open_lock fd "$LOCK" r || rc=$?
+case $rc in
+  0) ;;
+  2) # No lock file: the interlock is not installed on this host, or /run was not prepared by systemd-tmpfiles. A
+     # wrapper never creates it (the directory is world-writable). The job matters more than the interlock: run it,
+     # and say so loudly. No maintenance can hold a lock that does not exist.
+     alert missing-lock "$UNIT ran without the maintenance interlock: $LOCK does not exist (check systemd-tmpfiles and the install steps)"
+     run_job "no lock file" "$@" ;;
+  *) alert refused "$UNIT NOT run: $LOCK is unsafe (owner, mode or type); the unit retries in RestartSec, fix the file first"
+     exit "$EX_LOCKWAIT" ;;
+esac
+
+# ── running inside a maintenance that allows this unit (deadlock avoidance) ───────────────────────────────────────────
+holder_pid=""; holder_start=""; via=""
+if [ -r "$HCM_RUNDIR/allow/$UNIT" ]; then
+  holder_pid=$(sed -n 's/^pid=//p' "$HCM_RUNDIR/allow/$UNIT" | head -1); holder_start=$(sed -n 's/^start=//p' "$HCM_RUNDIR/allow/$UNIT" | head -1); via="allow marker"
+elif [ -n "${HYPERCHAT_MAINT_LOCK_PID:-}" ]; then
+  holder_pid=$HYPERCHAT_MAINT_LOCK_PID; holder_start=${HYPERCHAT_MAINT_LOCK_START:-}; via="environment"
+fi
+if [ -n "$holder_pid" ]; then
+  if ! hcm_pid_matches "$holder_pid" "$holder_start"; then
+    hcm_log "$UNIT: ignoring a stale $via (holder pid $holder_pid is gone)"
+  else
+    if hcm_exclusive_held "$fd"; then run_job "inside the maintenance lock held by pid $holder_pid, $via" "$@"
+    else hcm_log "$UNIT: $via names live pid $holder_pid but nobody holds the exclusive lock; taking the shared lock normally"; fi
+  fi
+fi
+
+# ── the shared lock, in slices of --alert-every, up to --wait ─────────────────────────────────────────────────────────
+t0=$(date +%s); flock_child=""
+trap '[ -n "$flock_child" ] && kill "$flock_child" 2>/dev/null; exit 143' TERM INT
+if hcm_exclusive_held "$fd"; then hcm_log "$UNIT: maintenance holds the lock ($(hcm_holder_info | tr '\n' ' ')); waiting up to ${WAIT}s"; fi
+while :; do
+  elapsed=$(( $(date +%s) - t0 )); left=$(( WAIT - elapsed ))
+  [ "$left" -ge 1 ] || break
+  slice=$ALERT_EVERY; [ "$slice" -le "$left" ] || slice=$left
+  flock -s -w "$slice" -E 99 "$fd" & flock_child=$!
+  frc=0; wait "$flock_child" || frc=$?
+  flock_child=""
+  case $frc in
+    0) [ "$elapsed" -gt 0 ] && hcm_log "$UNIT: lock granted after ${elapsed}s"
+       trap - TERM INT; run_job "" "$@" ;;
+    99) elapsed=$(( $(date +%s) - t0 ))
+        [ "$elapsed" -lt "$WAIT" ] || break
+        alert waiting "$UNIT has waited ${elapsed}s for the host maintenance lock ($(hcm_holder_info | tr '\n' ' ')); it keeps waiting, up to ${WAIT}s, and is not skipped" ;;
+    *) hcm_die "$EX_LOCKWAIT" "$UNIT: flock failed ($frc)" ;;
+  esac
+done
+alert exhausted "$UNIT NOT run yet: the host maintenance lock was held for the whole ${WAIT}s wait ($(hcm_holder_info | tr '\n' ' ')); the unit exits 73 and systemd retries it after RestartSec (the job is delayed, not skipped)"
+exit "$EX_LOCKWAIT"

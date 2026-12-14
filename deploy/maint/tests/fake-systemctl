@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# A stand-in for systemctl used by test_drain.sh (HYPERCHAT_MAINT_SYSTEMCTL). Unit state lives in files under
+# $FAKE_SYSTEMD_DIR: <unit>.active (active|inactive|...; the file's existence means the unit is installed) and
+# <unit>.enabled (enabled|disabled|static). Every stop/start is appended to calls.log so a test can prove what was
+# never done (no `stop <financial>.service`).
+set -u
+D=${FAKE_SYSTEMD_DIR:?}
+prop() { cat "$D/$1.$2" 2>/dev/null; }
+case ${1:-} in
+  show) u=${5:?}; if [ -e "$D/$u.active" ]; then echo loaded; else echo not-found; fi ;;  # show -p LoadState --value UNIT
+  is-active) u=${2:?}; s=$(prop "$u" active); echo "${s:-inactive}"; [ "$s" = active ] ;;
+  is-enabled) u=${2:?}; [ -e "$D/$u.active" ] || { echo "Failed to get unit file state for $u: No such file or directory" >&2; exit 1; }
+    s=$(prop "$u" enabled); echo "${s:-disabled}"; [ "$s" = enabled ] ;;
+  stop) u=${2:?}; echo "stop $u" >>"$D/calls.log"; [ -e "$D/$u.active" ] || exit 5; echo inactive >"$D/$u.active" ;;
+  start) u=${2:?}; echo "start $u" >>"$D/calls.log"; [ -e "$D/$u.active" ] || exit 5
+    if [ "${u##*.}" = timer ] || [ -e "$D/$u.startable" ]; then echo active >"$D/$u.active"; else exit 1; fi ;;
+  *) echo "other $*" >>"$D/calls.log"; exit 1 ;;
+esac

@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# The interlock under a REAL systemd, as root, on a throwaway host (a CI runner, a WSL distribution, a container with
+# systemd): never on a HyperChat host. Temporary units under /run/systemd/system carry the real sandbox directives of the
+# backup and off-site units and run the repository's scripts against a temporary tmpfs directory under /run.
+#
+# What it proves (requirements 2-5, 7 of the owner's list):
+#   L1  a job unit runs through the wrapper under ProtectSystem=strict, PrivateTmp, NoNewPrivileges, empty capabilities;
+#   L2  a job due while maintenance holds the lock waits (activating), alerts through the alert template unit, exits 73
+#       when the wait is exhausted, is retried by systemd (RestartForceExitStatus=73, auto-restart), and runs once the
+#       lock is released: delayed, never skipped. With RestartMode=direct the unit's own OnFailure= must NOT fire on
+#       those retries (measured on systemd 259: without it, it fires on every 73; with it, only on a real failure);
+#   L3  deadlock avoidance through `systemctl start`: a holder that allows the unit runs it inside its lock and the start
+#       returns before the wait would (allow marker read from inside the sandbox, holder pid checked, lock probed);
+#   L4  a DynamicUser job in the hyperchat-maint group takes the jobs lock, and cannot open the root lock;
+#   L5  the tmpfiles.d file creates the files with the documented owners and modes; /run/lock is tmpfs;
+#   L6  systemd-analyze verify accepts the shipped drop-ins on top of the repository's units (the scripts are installed
+#       into /usr/local/sbin and /usr/local/lib/hyperchat-maint for the duration of the test, then removed).
+# Run: sudo bash deploy/maint/tests/live_systemd.sh      (backend/tests/maint runs it when sudo -n works)
+set -uo pipefail
+[ "$(id -u)" = 0 ] || { echo "live_systemd.sh: must run as root"; exit 2; }
+[ -d /run/systemd/system ] && systemctl is-system-running >/dev/null 2>&1 || [ "$(systemctl is-system-running 2>/dev/null)" = degraded ] || { echo "live_systemd.sh: systemd is not running here"; exit 2; }
+if [ -e /usr/local/sbin/hyperchat-pgbackup ] || [ -e /etc/hyperchat ] || [ -e /usr/local/sbin/hyperchat-maint-lock ]; then
+  echo "live_systemd.sh: REFUSING: this looks like a HyperChat host or one with the interlock installed"; exit 2
+fi
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); MAINT=$(cd "$HERE/.." && pwd); REPO=$(cd "$MAINT/../.." && pwd)
+R=/run/hcmaint-test.$$; mkdir -p "$R/lock" "$R/run/allow" "$R/run/alert" "$R/state"; install -d -m 1777 "$R/marks"
+# The scripts are copied onto tmpfs: a checkout under /home is unreadable to a unit with ProtectHome=yes (the CI runner).
+MB="$R/bin"; install -d -m 0755 "$MB"
+install -m 0755 "$MAINT/hyperchat-maint-lock" "$MAINT/hyperchat-maint-jobwrap" "$MAINT/hyperchat-maint-drain" "$MAINT/hyperchat-maint-notify" "$MB/"
+install -m 0644 "$MAINT/hyperchat-maint-common.sh" "$MB/"
+G=hcmaint-test-$$
+export HYPERCHAT_MAINT_LOCK="$R/lock/hyperchat-maint.lock" HYPERCHAT_MAINT_JOBS_LOCK="$R/lock/hyperchat-maint-jobs.lock"
+export HYPERCHAT_MAINT_RUNDIR="$R/run" HYPERCHAT_MAINT_STATEDIR="$R/state" HYPERCHAT_MAINT_GROUP="$G"
+export HYPERCHAT_MAINT_ALERT_TEMPLATE="hcmaint-test-alert@" HYPERCHAT_MAINT_LIB="$MB/hyperchat-maint-common.sh"
+ENVLINES="Environment=HYPERCHAT_MAINT_LOCK=$HYPERCHAT_MAINT_LOCK HYPERCHAT_MAINT_JOBS_LOCK=$HYPERCHAT_MAINT_JOBS_LOCK HYPERCHAT_MAINT_RUNDIR=$HYPERCHAT_MAINT_RUNDIR HYPERCHAT_MAINT_GROUP=$G HYPERCHAT_MAINT_ALERT_TEMPLATE=hcmaint-test-alert@ HYPERCHAT_MAINT_LIB=$HYPERCHAT_MAINT_LIB"
+UNITS=(hcmaint-test-job.service hcmaint-test-tight.service hcmaint-test-user.service hcmaint-test-userroot.service hcmaint-test-onfailure.service hcmaint-test-alert@.service)
+PASS=0; FAIL=0
+ok() { PASS=$((PASS + 1)); echo "  ok   $*"; }
+fail() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
+check() { local d=$1; shift; if "$@"; then ok "$d"; else fail "$d"; fi; }
+expect() { if [ "$2" = "$3" ]; then ok "$1 ($3)"; else fail "$1: expected '$2', got '$3'"; fi; }
+wait_for() { local n=$(( $1 * 10 )); shift; while ! "$@"; do n=$((n - 1)); [ "$n" -gt 0 ] || return 1; sleep 0.1; done; }
+substate() { systemctl show -p SubState --value "$1"; }
+result() { systemctl show -p Result --value "$1"; }
+status_of() { systemctl show -p ExecMainStatus --value "$1"; }
+INSTALLED=0
+cleanup() {
+  set +e
+  pkill -f "hcmaint-test-holder" 2>/dev/null
+  for u in "${UNITS[@]}"; do systemctl stop "$u" 2>/dev/null; systemctl reset-failed "$u" 2>/dev/null; done
+  systemctl stop 'hcmaint-test-alert@*' 2>/dev/null
+  rm -f /run/systemd/system/hcmaint-test-*; systemctl daemon-reload
+  if [ "$INSTALLED" = 1 ]; then rm -f /usr/local/sbin/hyperchat-maint-lock /usr/local/sbin/hyperchat-maint-jobwrap /usr/local/sbin/hyperchat-maint-drain /usr/local/sbin/hyperchat-maint-notify; rm -rf /usr/local/lib/hyperchat-maint; fi
+  groupdel "$G" 2>/dev/null
+  rm -rf "$R"
+}
+trap cleanup EXIT
+groupadd "$G" || { echo "cannot create test group"; exit 2; }
+
+common_sandbox="NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077"
+# L1/L2/L3 unit: the backup unit's own directives (root, strict, PrivateTmp) plus the drop-in's additions.
+cat >/run/systemd/system/hcmaint-test-job.service <<EOF
+[Unit]
+Description=interlock live test: a root job behind the wrapper
+StartLimitIntervalSec=0
+OnFailure=hcmaint-test-onfailure.service
+[Service]
+Type=oneshot
+$ENVLINES
+ExecStart=/usr/bin/bash $MB/hyperchat-maint-jobwrap --unit %n --wait 4 --alert-every 2 -- /usr/bin/bash -c 'date +%%s >>$R/marks/job; sleep 1'
+RestartForceExitStatus=73
+RestartSec=2
+RestartMode=direct
+Nice=10
+ReadWritePaths=$R/marks $R/run/alert
+$common_sandbox
+EOF
+# the off-site unit's directives: empty capability set, address families restricted, state directory
+cat >/run/systemd/system/hcmaint-test-tight.service <<EOF
+[Unit]
+Description=interlock live test: the tightest existing sandbox (off-site) behind the wrapper
+[Service]
+Type=oneshot
+$ENVLINES
+ExecStart=/usr/bin/bash $MB/hyperchat-maint-jobwrap --unit %n --wait 4 -- /usr/bin/bash -c 'date +%%s >>$R/marks/tight'
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=$R/marks $R/run/alert
+$common_sandbox
+EOF
+# a service-user job (rates, cleanup): DynamicUser plus the jobs group
+cat >/run/systemd/system/hcmaint-test-user.service <<EOF
+[Unit]
+Description=interlock live test: a service-user job on the jobs lock
+[Service]
+Type=oneshot
+$ENVLINES
+DynamicUser=yes
+SupplementaryGroups=$G
+ExecStart=/usr/bin/bash $MB/hyperchat-maint-jobwrap --unit %n --class user --wait 3 -- /usr/bin/bash -c 'id -u >$R/marks/user'
+ReadWritePaths=$R/marks
+CapabilityBoundingSet=
+$common_sandbox
+EOF
+cat >/run/systemd/system/hcmaint-test-userroot.service <<EOF
+[Unit]
+Description=interlock live test: a service user must not be able to use the root lock
+[Service]
+Type=oneshot
+$ENVLINES
+DynamicUser=yes
+SupplementaryGroups=$G
+ExecStart=/usr/bin/bash $MB/hyperchat-maint-jobwrap --unit %n --class root --wait 3 -- /usr/bin/bash -c 'touch $R/marks/userroot'
+ReadWritePaths=$R/marks
+CapabilityBoundingSet=
+$common_sandbox
+EOF
+cat >/run/systemd/system/hcmaint-test-onfailure.service <<EOF
+[Unit]
+Description=interlock live test: records that OnFailure= fired
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash -c 'echo "\$MONITOR_UNIT \$MONITOR_EXIT_STATUS" >>$R/marks/onfailure'
+EOF
+# the real alert template, pointed at the test paths; the webhook stays "not configured", so the notifier renders
+# the message into the journal and exits 1 ("alert NOT sent"): that line is the proof of the chain.
+sed -e "s|LoadCredential=detail.txt:/run/hyperchat-maint/alert/%i|LoadCredential=detail.txt:$R/run/alert/%i|" \
+    -e "s|ExecStart=/usr/local/sbin/hyperchat-maint-notify|ExecStart=/usr/bin/bash $MB/hyperchat-maint-notify|" \
+    -e "s|^InaccessiblePaths=.*|InaccessiblePaths=-/etc/hyperchat -/etc/hyperchat-backup|" \
+    "$MAINT/hyperchat-maint-alert@.service" >/run/systemd/system/hcmaint-test-alert@.service
+systemctl daemon-reload
+
+echo "# L5. tmpfiles.d creates the files with the documented owners and modes; /run/lock is tmpfs"
+expect "/run/lock is tmpfs" tmpfs "$(stat -f -c %T /run/lock)"
+sed -e "s|/run/hyperchat-maint|$R/run|g" -e "s|/run/lock/|$R/lock/|g" -e "s|/var/lib/hyperchat-maint|$R/state|" -e "s| hyperchat-maint | $G |" \
+    "$MAINT/tmpfiles.d/hyperchat-maint.conf" >"$R/tmpfiles.conf"
+systemd-tmpfiles --create "$R/tmpfiles.conf"; expect "systemd-tmpfiles --create" 0 $?
+expect "root lock root:root 0600" "root root 600" "$(stat -c '%U %G %a' "$HYPERCHAT_MAINT_LOCK")"
+expect "jobs lock root:$G 0640" "root $G 640" "$(stat -c '%U %G %a' "$HYPERCHAT_MAINT_JOBS_LOCK")"
+expect "run dir 0755 root" "root root 755" "$(stat -c '%U %G %a' "$HYPERCHAT_MAINT_RUNDIR")"
+expect "state dir 0700 root" "root root 700" "$(stat -c '%U %G %a' "$HYPERCHAT_MAINT_STATEDIR")"
+
+echo "# L1. a sandboxed root job runs through the wrapper"
+systemctl start hcmaint-test-job.service; expect "start returns success" 0 $?
+expect "job ran once" 1 "$(wc -l <"$R/marks/job" 2>/dev/null || echo 0)"
+expect "Result=success" success "$(result hcmaint-test-job.service)"
+systemctl start hcmaint-test-tight.service; expect "tightest sandbox: start returns success" 0 $?
+check "tight job ran" test -s "$R/marks/tight"
+
+echo "# L2. a job due during maintenance: waits, alerts, exits 73, is retried, runs when the lock is released"
+"$MB/hyperchat-maint-lock" run --reason "hcmaint-test-holder" -- sleep 60 2>"$R/holder.err" & HOLDER=$!
+wait_for 5 test -s "$HYPERCHAT_MAINT_RUNDIR/holder" || fail "holder never took the lock"
+: >"$R/marks/job"; rm -f "$R/marks/onfailure"
+systemctl start --no-block hcmaint-test-job.service
+sleep 1.5; expect "job is waiting (activating/start)" "start" "$(substate hcmaint-test-job.service)"
+sleep 3.5   # --wait 4 exhausted by now
+sub=$(substate hcmaint-test-job.service); check "job went to auto-restart after exit 73 (substate $sub)" test "$sub" = auto-restart -o "$sub" = start -o "$sub" = running
+expect "job did NOT run while the lock was held" 0 "$(wc -l <"$R/marks/job")"
+wait_for 5 test -s "$R/run/alert/hcmaint-test-job.service" || fail "no alert detail written from inside the sandbox"
+check "alert detail says waiting or exhausted" grep -qE '^kind=(waiting|exhausted)' "$R/run/alert/hcmaint-test-job.service"
+wait_for 10 bash -c "journalctl -u 'hcmaint-test-alert@hcmaint-test-job.service.service' --no-pager -o cat 2>/dev/null | grep -q 'maintenance interlock'" \
+  && ok "alert unit rendered the message: $(journalctl -u 'hcmaint-test-alert@hcmaint-test-job.service.service' --no-pager -o cat | grep -m1 'message:' | cut -c1-120)" \
+  || fail "alert unit did not render a message (journalctl -u hcmaint-test-alert@...)"
+if [ -s "$R/marks/onfailure" ]; then fail "MEASURED: OnFailure= fired on an exit-73 auto-restart despite RestartMode=direct: $(head -1 "$R/marks/onfailure") (systemd $(systemctl --version | head -1 | cut -d' ' -f2))"
+else ok "MEASURED: with RestartMode=direct OnFailure= did NOT fire while the unit auto-restarts (systemd $(systemctl --version | head -1 | cut -d' ' -f2))"; fi
+sleep 3; n=$(systemctl show -p NRestarts --value hcmaint-test-job.service); check "systemd restarted the job at least once (NRestarts=$n)" test "${n:-0}" -ge 1
+kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; pkill -f "^sleep 60$" 2>/dev/null
+wait_for 15 test -s "$R/marks/job" && ok "job ran after the lock was released ($(wc -l <"$R/marks/job") run)" || fail "job never ran after the release"
+wait_for 10 bash -c "[ \"\$(systemctl show -p SubState --value hcmaint-test-job.service)\" = dead ]" || fail "job did not settle"
+expect "final Result=success" success "$(result hcmaint-test-job.service)"
+
+echo "# L3. deadlock avoidance through systemctl start from inside the holder"
+: >"$R/marks/job"
+t0=$(date +%s)
+"$MB/hyperchat-maint-lock" run --allow hcmaint-test-job.service --allow hcmaint-test-tight.service -- bash -c 'systemctl start hcmaint-test-job.service && systemctl start hcmaint-test-tight.service' 2>"$R/l3.err"
+expect "holder's own units completed inside its lock" 0 $?
+check "...in under the 4 s wait (took $(( $(date +%s) - t0 )) s)" test $(( $(date +%s) - t0 )) -lt 4
+expect "job ran" 1 "$(wc -l <"$R/marks/job")"
+check "the wrapper saw the allow marker from inside the sandbox" bash -c "journalctl -u hcmaint-test-tight.service --no-pager -o cat | grep -q 'inside the maintenance lock'"
+: >"$R/marks/job"
+# Without --allow the holder blocks on its own unit: the wrapper exits 73 after the wait, systemd retries, the blocking
+# `systemctl start` never returns while the lock is held. That IS the deadlock --allow exists for; bounded here.
+"$MB/hyperchat-maint-lock" run -- bash -c "timeout 7 systemctl start hcmaint-test-job.service; rc=\$?; wc -l <$R/marks/job >$R/marks/l3count; exit \$rc" 2>/dev/null; rc=$?
+expect "a unit NOT allowed never completes inside the holder (bounded start timed out)" 124 "$rc"
+expect "...and had not run while the lock was still held" 0 "$(cat "$R/marks/l3count")"
+systemctl stop hcmaint-test-job.service 2>/dev/null; systemctl reset-failed hcmaint-test-job.service 2>/dev/null
+wait_for 10 bash -c "[ \"\$(systemctl show -p SubState --value hcmaint-test-job.service)\" = dead ]" || fail "job did not settle after stop"
+
+echo "# L4. a service user in the group takes the jobs lock; the root lock is closed to it"
+systemctl start hcmaint-test-user.service; expect "service-user job runs on the jobs lock" 0 $?
+check "...as a non-root uid" test "$(cat "$R/marks/user" 2>/dev/null)" != 0 -a -n "$(cat "$R/marks/user" 2>/dev/null)"
+systemctl start hcmaint-test-userroot.service 2>/dev/null; rc=$?
+check "service user cannot use the root lock (start exited $rc)" test "$rc" -ne 0
+expect "...exit status 73 (refused, retried, never silently skipped)" 73 "$(status_of hcmaint-test-userroot.service)"
+check "...and the job did not run" test ! -e "$R/marks/userroot"
+
+echo "# L6. systemd-analyze verify accepts the drop-ins over the repository's units"
+install -d /usr/local/lib/hyperchat-maint
+install -m 0755 "$MAINT/hyperchat-maint-lock" "$MAINT/hyperchat-maint-jobwrap" "$MAINT/hyperchat-maint-drain" "$MAINT/hyperchat-maint-notify" /usr/local/sbin/
+install -m 0644 "$MAINT/hyperchat-maint-common.sh" /usr/local/lib/hyperchat-maint/; INSTALLED=1
+V="$R/verify"; mkdir -p "$V"
+for f in "$REPO"/deploy/backup/*.service "$REPO"/deploy/backup/*.timer "$REPO"/deploy/systemd/*.service "$REPO"/deploy/systemd/*.timer \
+         "$REPO"/deploy/systemd/*.socket "$REPO"/deploy/systemd/*.slice "$REPO"/deploy/pgpolicy/*.service "$REPO"/deploy/pgpolicy/*.timer \
+         "$MAINT/hyperchat-maint-alert@.service"; do [ -e "$f" ] && install -m 0644 "$f" "$V/"; done
+mkdir -p "$V/hyperchat-dev-pgbackup.service.d"; install -m 0644 "$REPO"/deploy/backup/hyperchat-dev-pgbackup.service.d/*.conf "$V/hyperchat-dev-pgbackup.service.d/"
+for d in "$MAINT"/dropins/*.service.d; do
+  u=$(basename "$d" .d)
+  if [ -e "$V/$u" ]; then upath="$V:"; target="$V/$u"
+  elif [ -e "/lib/systemd/system/$u" ]; then upath="$V:/lib/systemd/system:"; target="$u"
+  else echo "  skip verify $u (base unit not on this host)"; continue; fi
+  mkdir -p "$V/$u.d"; install -m 0644 "$d"/*.conf "$V/$u.d/"
+  if SYSTEMD_UNIT_PATH="$upath" systemd-analyze verify --recursive-errors=no "$target" >"$R/verify.err" 2>&1 && ! grep -qi 'hyperchat-maint' "$R/verify.err"; then ok "verify $u"
+  else fail "verify $u: $(head -2 "$R/verify.err" | tr '\n' ' ')"; fi
+done
+
+echo "live_systemd.sh: $PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]

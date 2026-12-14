@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# hyperchat-maint-drain: pause-and-drain for the continuous financial jobs before a deploy, a PostgreSQL restart or any
+# maintenance that must not meet them half-way (MAINTENANCE-INTERLOCKS-ANALYSIS-20261214 §4 C; deploy/maint/README.md).
+#
+#   hyperchat-maint-drain pause  --name NAME [--env dev|prod | --timers T1,T2,...] [--timeout 900] [--stop-worker [UNIT]]
+#   hyperchat-maint-drain resume --name NAME
+#   hyperchat-maint-drain status --name NAME
+#   hyperchat-maint-drain alert  --name NAME --kind paused|resumed|test --text TEXT
+#
+# pause: records each timer's enabled and active state, stops the timers (so no new run starts), then waits up to
+#   --timeout seconds for every timer's service to be inactive. A service that is still running is a financial pass in
+#   progress: it is NEVER stopped, killed or signalled. When the wait runs out the timers are started again exactly as
+#   recorded and pause exits 70: the maintenance is refused and nothing has changed. Only after the timers have drained,
+#   and only with --stop-worker, the worker (a long-running service whose SIGTERM is its own graceful drain, up to its
+#   TimeoutStopSec) is stopped; its state is recorded too. The state file /var/lib/hyperchat-maint/drain-NAME.state
+#   is written last, with the boot id, so a reboot in between is recognised.
+# resume: restores exactly the recorded states (starts what was active, leaves what was inactive, never changes
+#   enablement) and removes the state file. Run it only after the post-checks pass; a failed operation leaves the jobs
+#   paused and sends `alert --kind paused`. After a reboot the timers are already back (stop is not disable): resume
+#   reports that and only reconciles. status shows the recorded and the current state.
+# Default units (--env dev): hyperchat-ledger-poster, hyperchat-paymonitor, hyperchat-paymonitor-stripe, hyperchat-invscan,
+#   hyperchat-settlement-sync (timers) and hyperchat-worker (--stop-worker). --env prod: the hyperchat-prod-* names.
+#   A unit that is not installed is recorded as absent and skipped. HYPERCHAT_MAINT_SYSTEMCTL swaps systemctl (tests).
+set -euo pipefail
+export LC_ALL=C
+# shellcheck disable=SC2034
+HCM_TAG=hyperchat-maint-drain  # read by the library's hcm_log
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=hyperchat-maint-common.sh
+. "${HYPERCHAT_MAINT_LIB:-$(d=$(dirname "$(readlink -f "$0")"); [ -r "$d/hyperchat-maint-common.sh" ] && echo "$d/hyperchat-maint-common.sh" || echo /usr/local/lib/hyperchat-maint/hyperchat-maint-common.sh)}"
+
+DEV_TIMERS="hyperchat-ledger-poster hyperchat-paymonitor hyperchat-paymonitor-stripe hyperchat-invscan hyperchat-settlement-sync"
+PROD_TIMERS="hyperchat-prod-ledger-poster hyperchat-prod-paymonitor hyperchat-prod-paymonitor-stripe hyperchat-prod-invscan hyperchat-prod-settlement-sync"
+BUSY_STATES="active activating deactivating reloading"
+
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
+sc() { "$HCM_SYSTEMCTL" "$@"; }
+boot_id() { cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown; }
+load_state() { sc show -p LoadState --value "$1" 2>/dev/null || echo not-found; }   # loaded | not-found | ...
+active_state() { sc is-active "$1" 2>/dev/null || true; }                            # active | inactive | failed | ...
+enabled_state() { sc is-enabled "$1" 2>/dev/null || true; }                          # enabled | disabled | static | ...
+is_busy() { local s; s=$(active_state "$1"); case " $BUSY_STATES " in *" $s "*) return 0 ;; *) return 1 ;; esac; }
+
+NAME=""; ENV=""; TIMERS=""; TIMEOUT=900; WORKER=""; KIND=""; TEXT=""
+parse() {
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --name) [[ ${2:-} =~ ^[A-Za-z0-9_.-]{1,64}$ ]] || hcm_die "$EX_USAGE" "bad --name"; NAME=$2; shift 2 ;;
+      --env) ENV=${2:-}; shift 2 ;;
+      --timers) TIMERS=${2//,/ }; shift 2 ;;
+      --timeout) TIMEOUT=$(hcm_seconds "${2:-}") || hcm_die "$EX_USAGE" "bad --timeout"; shift 2 ;;
+      --stop-worker) if [[ ${2:-} =~ ^hyperchat[A-Za-z0-9_.-]*$ ]]; then WORKER=$2; shift 2; else WORKER=auto; shift; fi ;;
+      --kind) KIND=${2:-}; shift 2 ;;
+      --text) TEXT=${2:-}; shift 2 ;;
+      -h|--help) usage; exit 0 ;;
+      *) hcm_die "$EX_USAGE" "unknown option $1" ;;
+    esac
+  done
+  [ -n "$NAME" ] || hcm_die "$EX_USAGE" "--name is required"
+  STATE="$HCM_STATEDIR/drain-$NAME.state"
+}
+units() {  # resolves --env / --timers / --stop-worker into TIMERS and WORKER
+  case $ENV in
+    dev|"") [ -n "$TIMERS" ] || TIMERS=$DEV_TIMERS; [ "$WORKER" = auto ] && WORKER=hyperchat-worker ;;
+    prod) [ -n "$TIMERS" ] || TIMERS=$PROD_TIMERS; [ "$WORKER" = auto ] && WORKER=hyperchat-prod-worker ;;
+    *) hcm_die "$EX_USAGE" "--env must be dev or prod" ;;
+  esac
+  for t in $TIMERS; do [[ $t =~ ^[A-Za-z0-9:_.@-]+$ ]] || hcm_die "$EX_USAGE" "bad unit name $t"; done
+  return 0
+}
+need_root() { [ "$(id -u)" = "$HCM_OWNER_UID" ] || hcm_die "$EX_REFUSED" "must run as uid $HCM_OWNER_UID (root)"; }
+
+restore_timers() {  # restore_timers "<unit> <enabled> <active>" lines: start what was active; never touch enablement
+  local u e a rc=0
+  while read -r kind u e a; do
+    [ -n "$u" ] || continue
+    [ "$kind" = timer ] || [ "$kind" = worker ] || continue
+    [ "$e" = absent ] && continue
+    if [ "$a" = active ] || [ "$a" = activating ]; then
+      if ! is_busy "$u"; then sc start "$u" >/dev/null 2>&1 || { hcm_log "could not start $u"; rc=1; }; fi
+      hcm_log "restored $u: $(active_state "$u") (was $a, enablement $e, now $(enabled_state "$u"))"
+    else hcm_log "left $u as recorded: $a (enablement $e)"; fi
+  done
+  return $rc
+}
+
+cmd_pause() {
+  need_root; units
+  install -d -m 0700 -o "$HCM_OWNER_UID" "$HCM_STATEDIR"
+  if [ -e "$STATE" ]; then
+    if [ "$(sed -n 's/^boot_id=//p' "$STATE")" = "$(boot_id)" ]; then
+      hcm_die "$EX_REFUSED" "already paused as $NAME since $(sed -n 's/^paused_at=//p' "$STATE") ($STATE exists); resume first"
+    else hcm_log "a state file from before the last reboot exists ($STATE); the reboot restored the timers; it is replaced"; fi
+  fi
+  local lines=() t svc deadline busy e a
+  for t in $TIMERS; do
+    if [ "$(load_state "$t.timer")" = not-found ]; then lines+=("timer $t.timer absent absent"); hcm_log "$t.timer: not installed, skipped"; continue; fi
+    e=$(enabled_state "$t.timer"); a=$(active_state "$t.timer"); lines+=("timer $t.timer ${e:-unknown} ${a:-unknown}")
+  done
+  # 1. no new runs: stop the timers (never the services)
+  for t in $TIMERS; do
+    [ "$(load_state "$t.timer")" = not-found ] && continue
+    sc stop "$t.timer" >/dev/null 2>&1 || { hcm_log "could not stop $t.timer; restoring"; printf '%s\n' "${lines[@]}" | restore_timers || true; exit 1; }
+    hcm_log "stopped $t.timer (was $(printf '%s\n' "${lines[@]}" | awk -v u="$t.timer" '$2==u{print $4}'))"
+  done
+  # 2. wait, with a bound, for running passes to finish on their own
+  deadline=$(( $(date +%s) + TIMEOUT ))
+  while :; do
+    busy=""
+    for t in $TIMERS; do svc="$t.service"; [ "$(load_state "$svc")" = not-found ] && continue; is_busy "$svc" && busy="$busy $svc($(active_state "$svc"))"; done
+    [ -z "$busy" ] && break
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      hcm_log "refused: still running after ${TIMEOUT}s:$busy; a running financial pass is never interrupted"
+      hcm_log "restoring the timers exactly as recorded; nothing has changed"
+      printf '%s\n' "${lines[@]}" | restore_timers || true
+      exit "$EX_BUSY"
+    fi
+    sleep "${HYPERCHAT_MAINT_POLL:-2}"
+  done
+  hcm_log "financial services drained:${TIMERS// /.service }.service inactive"
+  # 3. the worker, only when asked: its SIGTERM is a graceful stop by design (jobs finish within shutdown_grace)
+  if [ -n "$WORKER" ]; then
+    if [ "$(load_state "$WORKER.service")" = not-found ]; then lines+=("worker $WORKER.service absent absent"); hcm_log "$WORKER.service: not installed, skipped"
+    else
+      e=$(enabled_state "$WORKER.service"); a=$(active_state "$WORKER.service"); lines+=("worker $WORKER.service ${e:-unknown} ${a:-unknown}")
+      if [ "$a" = active ]; then
+        sc stop "$WORKER.service" >/dev/null 2>&1 || { hcm_log "could not stop $WORKER.service; restoring timers"; printf '%s\n' "${lines[@]}" | restore_timers || true; exit 1; }
+        hcm_log "stopped $WORKER.service gracefully (was active)"
+      else hcm_log "$WORKER.service was $a; left alone"; fi
+    fi
+  fi
+  # 4. the state file, last and atomically
+  local tmp; tmp=$(mktemp "$HCM_STATEDIR/.drain-$NAME.XXXXXX")
+  { echo "name=$NAME"; echo "boot_id=$(boot_id)"; echo "paused_at=$(hcm_now)"; echo "timeout=$TIMEOUT"; printf '%s\n' "${lines[@]}"; } >"$tmp"
+  chmod 0600 "$tmp"; mv -f "$tmp" "$STATE"
+  hcm_log "paused as $NAME; state in $STATE. Resume ONLY after the post-checks pass: hyperchat-maint-drain resume --name $NAME"
+}
+
+cmd_resume() {
+  need_root
+  [ -r "$STATE" ] || hcm_die "$EX_REFUSED" "no state file $STATE: nothing is paused as $NAME"
+  local rebooted=0
+  if [ "$(sed -n 's/^boot_id=//p' "$STATE")" != "$(boot_id)" ]; then
+    rebooted=1; hcm_log "the host rebooted since the pause ($(sed -n 's/^paused_at=//p' "$STATE")): enabled timers came back at boot; reconciling against the record"
+  fi
+  if grep -E '^(timer|worker) ' "$STATE" | restore_timers; then
+    rm -f "$STATE"
+    hcm_log "resumed $NAME (recorded states restored${rebooted:+, after a reboot}); state file removed"
+  else
+    hcm_die 1 "some units could not be restored; $STATE kept, fix and run resume again"
+  fi
+}
+
+cmd_status() {
+  if [ -r "$STATE" ]; then
+    echo "paused as $NAME since $(sed -n 's/^paused_at=//p' "$STATE") (state file $STATE)"
+    [ "$(sed -n 's/^boot_id=//p' "$STATE")" = "$(boot_id)" ] || echo "  NOTE: the host rebooted since; timers came back at boot"
+    grep -E '^(timer|worker) ' "$STATE" | while read -r kind u e a; do
+      printf '  %-7s %-45s recorded enabled=%s active=%s   now enabled=%s active=%s\n' "$kind" "$u" "$e" "$a" "$(enabled_state "$u")" "$(active_state "$u")"
+    done
+    exit 1
+  fi
+  echo "not paused as $NAME (no $STATE)"; exit 0
+}
+
+cmd_alert() {
+  need_root
+  case $KIND in paused|resumed|test) ;; *) hcm_die "$EX_USAGE" "--kind must be paused, resumed or test" ;; esac
+  [ -n "$TEXT" ] || hcm_die "$EX_USAGE" "--text is required"
+  install -d -m 0755 -o "$HCM_OWNER_UID" "$HCM_RUNDIR" "$HCM_RUNDIR/alert"
+  hcm_alert "drain-$NAME" "$KIND" "$TEXT" || hcm_die 1 "alert could not be handed to ${HCM_ALERT_TEMPLATE}drain-$NAME.service (see the journal line above)"
+}
+
+cmd=${1:-}; shift || true
+case $cmd in
+  pause) parse "$@"; cmd_pause ;;
+  resume) parse "$@"; cmd_resume ;;
+  status) parse "$@"; cmd_status ;;
+  alert) parse "$@"; cmd_alert ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit "$EX_USAGE" ;;
+esac

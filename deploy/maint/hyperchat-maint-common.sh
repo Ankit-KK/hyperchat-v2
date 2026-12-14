@@ -1,0 +1,117 @@
+# shellcheck shell=bash
+# The variables below are read by the scripts that source this file.
+# shellcheck disable=SC2034
+# hyperchat-maint-common.sh: shared by hyperchat-maint-lock, hyperchat-maint-jobwrap and hyperchat-maint-drain.
+# Sourced, never run. Installed as /usr/local/lib/hyperchat-maint/hyperchat-maint-common.sh (deploy/maint/README.md).
+#
+# The host maintenance interlock (MAINTENANCE-INTERLOCKS-ANALYSIS-20261214, owner approval 2026-12-14):
+#   /run/lock/hyperchat-maint.lock       root 0600: exclusive for maintenance, shared for the root-run scheduled jobs
+#   /run/lock/hyperchat-maint-jobs.lock  root:hyperchat-maint 0640: shared for the jobs that run as a service user
+#                                        (rates, cleanup); maintenance takes it exclusive AFTER the first lock
+#   /run/hyperchat-maint/holder          who holds the exclusive lock (pid, start time, reason, since); root-written
+#   /run/hyperchat-maint/allow/<unit>    the holder lets this unit run inside its lock (deadlock avoidance); root-written
+#   /run/hyperchat-maint/alert/<unit>    details for hyperchat-maint-alert@<unit>.service (a systemd credential)
+#   /var/lib/hyperchat-maint/            pause-and-drain state files (survive a reboot; carry the boot id)
+# Both lock files live on tmpfs: a reboot releases everything and leaves no stale state. The kernel releases a flock when
+# every process holding an fd to it is gone, so a crashed or killed holder never leaves the lock held.
+# The HYPERCHAT_MAINT_* variables exist for the tests (temporary paths, a fake systemctl, a non-root owner); production
+# never sets them.
+
+HCM_LOCK=${HYPERCHAT_MAINT_LOCK:-/run/lock/hyperchat-maint.lock}
+HCM_JOBS_LOCK=${HYPERCHAT_MAINT_JOBS_LOCK:-/run/lock/hyperchat-maint-jobs.lock}
+HCM_RUNDIR=${HYPERCHAT_MAINT_RUNDIR:-/run/hyperchat-maint}
+HCM_STATEDIR=${HYPERCHAT_MAINT_STATEDIR:-/var/lib/hyperchat-maint}
+HCM_GROUP=${HYPERCHAT_MAINT_GROUP:-hyperchat-maint}
+HCM_OWNER_UID=${HYPERCHAT_MAINT_OWNER_UID:-0}
+HCM_SYSTEMCTL=${HYPERCHAT_MAINT_SYSTEMCTL:-systemctl}
+HCM_ALERT_TEMPLATE=${HYPERCHAT_MAINT_ALERT_TEMPLATE:-hyperchat-maint-alert@}
+
+# Exit statuses (sysexits.h where one fits). 73 is the job wrapper's "lock wait exhausted": the drop-ins name it in
+# RestartForceExitStatus=, so systemd retries the job; it is distinct from hyperchat-pgbackup's 75 (overlapping backup).
+EX_USAGE=64
+EX_BUSY=70      # maintenance refused: the lock was not free within the wait; nothing was changed
+EX_REFUSED=71   # maintenance refused: unsafe lock file, not root, already paused, ...
+EX_LOCKWAIT=73  # job wrapper: the shared lock was not granted within --wait (the unit retries; it is never skipped)
+
+hcm_log() { printf '%s: %s\n' "${HCM_TAG:-hyperchat-maint}" "$*" >&2; }
+hcm_die() { local rc=$1; shift; hcm_log "$*"; exit "$rc"; }
+
+# hcm_seconds "30m" | "3h" | "90s" | "600" -> seconds. Anything else fails.
+hcm_seconds() {
+  local n unit
+  [[ $1 =~ ^([0-9]{1,7})(s|m|h|)$ ]] || return 1
+  n=${BASH_REMATCH[1]}; unit=${BASH_REMATCH[2]}
+  case $unit in h) echo $((n * 3600)) ;; m) echo $((n * 60)) ;; *) echo "$n" ;; esac
+}
+
+hcm_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# hcm_proc_start PID -> the process start time (clock ticks since boot, /proc/PID/stat field 22), or failure when the
+# process is gone. With the pid this identifies one process incarnation: a reused pid has another start time.
+hcm_proc_start() {
+  local stat rest
+  stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+  rest=${stat##*) }                      # everything after the command name, which may contain spaces and ')'
+  # shellcheck disable=SC2086
+  set -- $rest                           # the remaining fields are single tokens
+  [ -n "${20:-}" ] && printf '%s\n' "${20}"  # field 22 of the line = field 20 after the two we cut off
+}
+
+# hcm_pid_matches PID START -> 0 when PID is alive and has start time START.
+hcm_pid_matches() { [ "$(hcm_proc_start "$1" 2>/dev/null)" = "$2" ] && [ -n "$2" ]; }
+
+# hcm_open_lock VAR PATH [rw]: opens PATH read-only (default) or read-write onto a new fd, stored in VAR, after checking
+# that it is a regular file owned by HCM_OWNER_UID (root), not a symlink, not writable by group or other, and still the
+# same inode as the path (nothing was swapped in between). Returns 2 when PATH does not exist, 1 when it is unsafe.
+hcm_open_lock() {  # local names carry a prefix: the caller's VAR may be called "fd"
+  local _hcm_var=$1 _hcm_path=$2 _hcm_mode=${3:-r} _hcm_fd _hcm_st _hcm_ftype _hcm_fuid _hcm_fmode _hcm_finode
+  [ -e "$_hcm_path" ] || [ -L "$_hcm_path" ] || return 2
+  [ -L "$_hcm_path" ] && { hcm_log "refusing $_hcm_path: it is a symlink"; return 1; }
+  if [ "$_hcm_mode" = rw ]; then exec {_hcm_fd}<>"$_hcm_path" || return 1; else exec {_hcm_fd}<"$_hcm_path" || return 1; fi
+  _hcm_st=$(stat -L -c '%F:%u:%a:%i' "/proc/self/fd/$_hcm_fd") || { exec {_hcm_fd}>&-; return 1; }
+  IFS=: read -r _hcm_ftype _hcm_fuid _hcm_fmode _hcm_finode <<<"$_hcm_st"
+  if [ "$_hcm_ftype" != "regular file" ] && [ "$_hcm_ftype" != "regular empty file" ]; then
+    hcm_log "refusing $_hcm_path: not a regular file ($_hcm_ftype)"; exec {_hcm_fd}>&-; return 1
+  fi
+  if [ "$_hcm_fuid" != "$HCM_OWNER_UID" ]; then hcm_log "refusing $_hcm_path: owned by uid $_hcm_fuid, not $HCM_OWNER_UID"; exec {_hcm_fd}>&-; return 1; fi
+  if (( (8#$_hcm_fmode & 8#022) != 0 )); then hcm_log "refusing $_hcm_path: mode $_hcm_fmode is writable by group or other"; exec {_hcm_fd}>&-; return 1; fi
+  if [ "$(stat -c %i "$_hcm_path" 2>/dev/null)" != "$_hcm_finode" ]; then hcm_log "refusing $_hcm_path: it changed while opening"; exec {_hcm_fd}>&-; return 1; fi
+  printf -v "$_hcm_var" '%s' "$_hcm_fd"
+}
+
+# hcm_lock_state FD -> free | shared | exclusive, from two non-blocking probes on FD (a probe that succeeds is released
+# at once). /proc/locks is NOT used: it hides a lock whose acquiring process has exited, and `flock <fd>` acquires
+# through a short-lived child, so every lock of this interlock would be invisible there.
+hcm_lock_state() {
+  if flock -x -n "$1" 2>/dev/null; then flock -u "$1"; echo free
+  elif flock -s -n "$1" 2>/dev/null; then flock -u "$1"; echo shared
+  else echo exclusive; fi
+}
+
+# hcm_exclusive_held FD -> 0 when a maintenance operation holds the exclusive lock on FD's file.
+hcm_exclusive_held() { [ "$(hcm_lock_state "$1")" = exclusive ]; }
+
+# hcm_holder_info -> prints the holder file (pid, start, since, reason) or nothing.
+hcm_holder_info() { [ -r "$HCM_RUNDIR/holder" ] && cat "$HCM_RUNDIR/holder"; return 0; }
+
+# hcm_safe_text TEXT -> TEXT reduced to the characters the notifiers allow, one line.
+hcm_safe_text() { printf '%s' "$*" | tr -cd 'A-Za-z0-9 ._:@=()/,+[]-'; }
+
+# hcm_alert INSTANCE KIND TEXT: writes the detail file for hyperchat-maint-alert@INSTANCE.service and starts that unit
+# (no-block). Both steps are best effort: inside a sandbox without /run/hyperchat-maint/alert in ReadWritePaths the
+# file cannot be written, and a service user cannot start units; the text still goes to the journal (stderr) and the
+# function returns 1. INSTANCE is a systemd instance name (a unit name, or drain-<name>).
+hcm_alert() {
+  local inst=$1 kind=$2 text=$3 f="$HCM_RUNDIR/alert/$1" tmp rc=0
+  hcm_log "ALERT ($kind): $text"
+  if [ -d "$HCM_RUNDIR/alert" ] && [ -w "$HCM_RUNDIR/alert" ]; then
+    tmp=$(mktemp "$HCM_RUNDIR/alert/.$inst.XXXXXX") || return 1
+    { printf 'kind=%s\n' "$kind"; printf 'instance=%s\n' "$inst"; printf 'host=%s\n' "$(hostname)"
+      printf 'at=%s\n' "$(hcm_now)"; printf 'text=%s\n' "$(hcm_safe_text "$text")"; } >"$tmp"
+    if ! { chmod 0644 "$tmp" && mv -f "$tmp" "$f"; }; then rm -f "$tmp"; rc=1; fi
+  else rc=1; fi
+  if [ "${HYPERCHAT_MAINT_NO_SYSTEMD:-0}" != 1 ]; then
+    "$HCM_SYSTEMCTL" start --no-block "${HCM_ALERT_TEMPLATE}${inst}.service" 2>/dev/null || rc=1
+  fi
+  return $rc
+}

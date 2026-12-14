@@ -1,0 +1,51 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2034
+# Shared by the interlock test scripts (deploy/maint/tests/*.sh). Sourced. Linux only (flock, /proc).
+# Every test runs the real scripts against temporary paths through the HYPERCHAT_MAINT_* variables, as the user
+# running the tests (HYPERCHAT_MAINT_OWNER_UID is set to that uid), so no root is needed for the lock semantics; the
+# permission test (perm_test.sh) and the live systemd test (live_systemd.sh) need root and skip without it.
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+MAINT=$(cd "$HERE/.." && pwd)
+T=$(mktemp -d "${TMPDIR:-/tmp}/hcmaint-test.XXXXXX")
+export HYPERCHAT_MAINT_LOCK="$T/lock/hyperchat-maint.lock"
+export HYPERCHAT_MAINT_JOBS_LOCK="$T/lock/hyperchat-maint-jobs.lock"
+export HYPERCHAT_MAINT_RUNDIR="$T/run"
+export HYPERCHAT_MAINT_STATEDIR="$T/state"
+export HYPERCHAT_MAINT_OWNER_UID; HYPERCHAT_MAINT_OWNER_UID=$(id -u)
+export HYPERCHAT_MAINT_GROUP="hcmaint-test-no-such-group"
+export HYPERCHAT_MAINT_NO_SYSTEMD=1          # hcm_alert writes the detail file and does not call systemctl
+export HYPERCHAT_MAINT_SYSTEMCTL="$T/bin/systemctl"
+export HYPERCHAT_MAINT_LIB="$MAINT/hyperchat-maint-common.sh"
+export HYPERCHAT_MAINT_POLL=0.2
+mkdir -p "$T/lock" "$T/bin" "$T/run" "$T/state"
+LOCK=$MAINT/hyperchat-maint-lock; WRAP=$MAINT/hyperchat-maint-jobwrap; DRAIN=$MAINT/hyperchat-maint-drain; NOTIFY=$MAINT/hyperchat-maint-notify
+PASS=0; FAIL=0
+cleanup_all() { pkill -P $$ 2>/dev/null || true; rm -rf "$T"; }
+trap cleanup_all EXIT
+
+ok()   { PASS=$((PASS + 1)); echo "  ok   $*"; }
+fail() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
+check() { # check DESCRIPTION COMMAND...: pass when COMMAND succeeds
+  local d=$1; shift; if "$@"; then ok "$d"; else fail "$d"; fi
+}
+expect_rc() { # expect_rc DESCRIPTION EXPECTED ACTUAL
+  if [ "$2" = "$3" ]; then ok "$1 (exit $3)"; else fail "$1: expected exit $2, got $3"; fi
+}
+wait_for() { # wait_for SECONDS COMMAND...: until COMMAND succeeds
+  local n=$(( $1 * 10 )); shift
+  while ! "$@"; do n=$((n - 1)); [ "$n" -gt 0 ] || return 1; sleep 0.1; done
+}
+lock_state() {  # lock_state LOCKFILE -> free|shared|exclusive, by non-blocking probes, independent of the scripts under test
+  local fd
+  exec {fd}<"$1" || { echo missing; return; }
+  if flock -x -n "$fd"; then echo free; elif flock -s -n "$fd"; then echo shared; else echo exclusive; fi
+  exec {fd}>&-
+}
+exclusive_held() { [ "$(lock_state "$1")" = exclusive ]; }
+shared_count() {  # processes (other than this shell) holding LOCKFILE open: the jobs, which inherit the wrapper's fd
+  find /proc/[0-9]*/fd -maxdepth 1 -lname "$1" 2>/dev/null | grep -vc "^/proc/$$/" || true
+}
+not() { ! "$@"; }
+shared_at_least() { [ "$(shared_count "$1")" -ge "$2" ]; }
+summary() { echo "$(basename "$0"): $PASS passed, $FAIL failed"; [ "$FAIL" = 0 ]; }
