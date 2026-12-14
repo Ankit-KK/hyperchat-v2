@@ -10,8 +10,25 @@ A batch moves through these states (all in `ledger_payout_batch_events`):
 
 ```
 walk -> open --approve (recorded owner)--> approved --manifest (shadow)--> manifested --export (recorded owner)--> exported
-open | approved | manifested --reject--> rejected      open | approved | manifested --window (3 days max)--> expired
+open | approved | manifested --reject (recorded owner)--> rejected
+open | approved | manifested --window (3 days max)--> expired
 ```
+
+* **Reject is owner-only (owner decision 12-13).** Only the recorded owner account may reject a batch, whether it is
+  open, approved or manifested. The reject needs a passkey step-up for `payout.batch.reject` and a reason of 10 to
+  500 characters. It writes an audit row in `ledger_payout_batch_events` with the actor, the grant and the reason,
+  and voids the batch's instructions.
+  * The rule is enforced in the definer `ledger_payout_batch_reject`, on the claimed grant's user, so no route or
+    direct caller can avoid it.
+  * Another administrator, even with a valid grant, gets `not_owner` (`403`). With no owner recorded, the reject
+    refuses `owner_unset` before it claims the grant.
+  * A refusal writes nothing, and the grant stays unspent.
+* **An exported batch is immutable until A3 (owner decision 12-13).** Once a batch is exported, nothing can change
+  it: no withdrawal, expiry, cancellation, replacement or time-based retry.
+  * `exported` is a terminal event, so a reject answers `not_open`.
+  * The expiry sweep never selects an exported batch, however old it is.
+  * A re-delivery returns the identical stored bytes, and it is not a retry.
+  * Tests assert that a reject and an expiry both refuse an exported batch.
 
 * `exported` is the last state. There is no `paid`, `executed`, `settled` or `failed` state, table, column, route, job,
   switch or role in the payout schema, and no code path calls a bank or payment-provider API. A test asserts all of it.
@@ -52,6 +69,10 @@ reconciler findings and ledger rows. So the fence is on the sources.
     whoever writes: a definer, app SQL, the ETL or psql.
   * Shared holders never wait for each other.
   * A test derives the same table set from the catalog (T4), so a new source without the fence fails CI.
+  * **Every writer participates (owner decision 12-13).** A test lists every function and trigger in the catalog
+    that inserts into, updates, deletes from or truncates a table those predicates read. It asserts that each of
+    them writes only fenced tables, that no function switches triggers off, and that no runtime role may set
+    `session_replication_role`. A writer added later without the shared lock therefore fails CI.
 * **Payout actions.** The six actions are walk prepare, close, approve, reject, manifest and export/re-delivery. Each
   calls `ledger_payout_lock()` as its first statement, which:
   * refuses unless the transaction is READ COMMITTED (a REPEATABLE READ snapshot predates the lock);
@@ -60,6 +81,11 @@ reconciler findings and ledger rows. So the fence is on the sources.
   * refuses when the transaction is older than 30 s, because the gate's freshness clocks read `now()`.
 
   A refusal raises `lock_not_available`, so nothing is written. The API answers `503 busy`, and the grant is not spent.
+
+  The 5 s bound applies to every lock wait in the rest of the action, not only to the first one (owner decision
+  12-13, fail closed). A timeout at any point rolls back the whole action, with no partial state, no event, no
+  instruction or void change, and the grant left unspent. Tests time out a reject after it has claimed its grant,
+  and a build after it has started writing.
 * **Guarantee.** A source write committed before the action took the lock is seen by the action's re-check, which runs
   in a later statement. A writer holding the shared lock makes the action wait, then the action sees the write. A
   writer arriving while the action holds the lock, or is queued for it, waits until the action commits. Its block is
@@ -111,10 +137,10 @@ reconciler findings and ledger rows. So the fence is on the sources.
     inside: the CSV is built in SQL.
   * While an action is queued, new source writes wait behind it for at most the same 5 s.
 
-### Not built (owner approval pending)
+### Not built
 
-The proposal's post-export `withdraw_requested` / `withdrawn` states and the owner-only reject are not built. Today's
-reject and expiry are unchanged.
+The post-export `withdraw_requested` / `withdrawn` states are not built (owner decision 12-13: an exported batch is
+immutable until A3).
 
 * An exported batch keeps its instructions deducted from the creators' balances. There is **no abandon path**. If the
   file was never used, the owner voids it by hand after confirming that nothing was paid (an owner-run SQL

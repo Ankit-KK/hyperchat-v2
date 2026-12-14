@@ -39,7 +39,7 @@ _REFUSALS = {
     "owner_inactive": (409, "The recorded payout approver account is missing, disabled or no longer an administrator"),
     "not_approved": (409, "The recorded owner account has not approved this batch"),
     "step_up_required": (403, "Approve this action with your passkey"),
-    "not_owner": (403, "Only the recorded owner account approves payout batches"),
+    "not_owner": (403, "Only the recorded owner account approves, rejects or exports payout batches"),
     "already_approved": (409, "You already approved this batch"),
     "payout_block": (409, "A payment block is in force for a creator in this batch: resolve it, or reject the batch"),
     "payout_gate_closed": (409, "The payout gate is closed: check the payment monitors and evidence, then try again"),

@@ -28307,10 +28307,10 @@
   }
  },
  "heads": {
-  "9007": "f2866db5e511e5721a8e9d4d111129c652f9d527201f2da24c731538ec10c375"
+  "9007": "0dd6a7747bb903639f320826bc1e00490b4367f8d52994abe90d310827773999"
  },
  "snapshots": {
-  "f2866db5e511e5721a8e9d4d111129c652f9d527201f2da24c731538ec10c375": {
+  "0dd6a7747bb903639f320826bc1e00490b4367f8d52994abe90d310827773999": {
    "column_acl": [
     [
      "donations",
@@ -30214,7 +30214,7 @@
     "ledger_payout_batch_close": "9f74bd62255021c4088e12ccea8307aa",
     "ledger_payout_batch_payment_block": "4b6d7010ad95cfd11adf7b63d2218319",
     "ledger_payout_batch_problem": "0b2e6cc8f1fdb01f2640306c2edcd3ae",
-    "ledger_payout_batch_reject": "312c3379e984af27212c607d7f5a4761",
+    "ledger_payout_batch_reject": "8559319fb8fe27abf88ce8b61c9ae365",
     "ledger_payout_config_guard": "88b99029f5247314660830730c2ec317",
     "ledger_payout_export_batch": "e099df8d663badb046ea8ddeea61ae2b",
     "ledger_payout_figures": "ca27ff02290e23530655415f941609c5",

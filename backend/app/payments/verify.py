@@ -1396,11 +1396,11 @@ _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledg
 _EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")  # 9007 (placeholder number)
 _PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 (CI is PG17 only); the replaced 0090 functions (every payout action
     # now takes the payout lock through ledger_payout_lock; the close applies 0084's blocks, LB-0090), the W4 check, the
-    # export, and the L2 fence's lock helper and trigger function
+    # export, and the L2 fence's lock helper and trigger function; reject is owner-only (owner decision 12-13)
     "ledger_payout_batch_problem": "0b2e6cc8f1fdb01f2640306c2edcd3ae",
     "ledger_payout_batch_approve": "c6295e9d28597aec472531df94cee1ac",
     "ledger_payout_manifest_build": "ca9131bfb76983790105b40f447054e3",
-    "ledger_payout_batch_reject": "312c3379e984af27212c607d7f5a4761",
+    "ledger_payout_batch_reject": "8559319fb8fe27abf88ce8b61c9ae365",
     "ledger_payout_walk_prepare": "4a4ffe9282e8faf7ec9d1936969ad14a",
     "ledger_payout_batch_close": "9f74bd62255021c4088e12ccea8307aa",
     "ledger_payout_batch_payment_block": "4b6d7010ad95cfd11adf7b63d2218319",

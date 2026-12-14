@@ -51,6 +51,11 @@ Objects:
           refuses approve, manifest and export for the whole batch; the creator is then excluded only through a NEW
           batch built and approved after the owner rejects this one (lines and manifests are never edited).
 
+* Owner decisions 12-13 (proposal §6): ledger_payout_batch_reject is OWNER-ONLY for every open, approved or manifested
+          batch ('owner_unset' before the claim, 'not_owner' after it, in the definer); an EXPORTED batch is immutable
+          until A3 (no reject, expiry, withdrawal, cancellation, replacement or retry); the 5 s action lock wait and
+          the 30 s skew fail closed (a timeout anywhere in the action rolls all of it back).
+
 Downgrade refuses while any export row or exported event exists, any batch has a manifested and a terminal event, or
 any line was excluded for a payout block.
 """
@@ -178,9 +183,25 @@ APPROVE_SQL = _once(_once(_replace_fn(M.APPROVE_SQL), _CALL, "public.ledger_payo
                     _LOCK, _FENCED_LOCK)
 MANIFEST_SQL = _once(_once(_replace_fn(M.MANIFEST_SQL), _CALL,
                            "public.ledger_payout_batch_problem(p_batch, 'manifest')"), _LOCK, _FENCED_LOCK)
-# a manifested, unexported batch can still be rejected (nothing left the system): only the terminal events block it
-REJECT_SQL = _once(_once(_replace_fn(M.REJECT_SQL), "AND e.event <> 'approved') THEN",
-                         "AND e.event IN ('rejected', 'expired', 'exported')) THEN"), _LOCK, _FENCED_LOCK)
+# a manifested, unexported batch can still be rejected (nothing left the system): only the terminal events block it,
+# so an EXPORTED batch is immutable until A3 (owner 12-13 decision 3). Owner-only (decision 2): the recorded owner
+# account, checked here in the definer on the claimed grant's user, so a route is never the only gate.
+_REJ = _once(_once(_replace_fn(M.REJECT_SQL), "AND e.event <> 'approved') THEN",
+                   "AND e.event IN ('rejected', 'expired', 'exported')) THEN"), _LOCK, _FENCED_LOCK)
+_REJ = _once(_REJ, "RETURN QUERY SELECT 'not_open'::text, NULL::integer; RETURN;  -- a stale batch may still be rejected\n"
+                   "        END IF;",
+             "RETURN QUERY SELECT 'not_open'::text, NULL::integer; RETURN;  -- a stale batch may still be rejected\n"
+             f"        ELSIF NOT EXISTS ({M.POLICY_NOW}) THEN\n"
+             "            RETURN QUERY SELECT 'owner_unset'::text, NULL::integer; RETURN;\n"
+             "        END IF;")
+REJECT_SQL = _once(_REJ, "        INSERT INTO public.ledger_payout_batch_events (batch_id, event, actor_user_id, grant_id, "
+                         "reason)",
+                   "        -- after the claim: the caller rolls back on any result but rejected (the grant unspent)\n"
+                   f"        IF v_actor IS DISTINCT FROM ({M.POLICY_NOW}) THEN\n"
+                   "            RETURN QUERY SELECT 'not_owner'::text, NULL::integer; RETURN;\n"
+                   "        END IF;\n"
+                   "        INSERT INTO public.ledger_payout_batch_events (batch_id, event, actor_user_id, grant_id, "
+                   "reason)")
 # a manifested batch expires WINDOW after its manifest (not after its build); an exported batch never expires
 _PREP = _replace_fn(M.PREPARE_SQL)
 _PREP = _once(_PREP, "WHERE b.built_at < now() - " + WINDOW,

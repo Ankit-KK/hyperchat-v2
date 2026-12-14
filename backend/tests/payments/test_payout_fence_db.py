@@ -21,10 +21,12 @@ from tests.payments.test_ledger_db import LEDGER, as_role
 from tests.payments.test_ledger_payout_db import _admin, _build, _now
 from tests.payments.test_ledger_stripe_db import _stripe_paid
 from tests.payments.test_payout_batches_db import (  # noqa: F401 (policy, api: the fixtures)
-    _admin_session, _approve, _batch, _close, _creator, _digest, _earn, _export, _post_with, _voided, _written,
+    _admin_session, _age_event, _approve, _batch, _close, _creator, _digest, _earn, _events, _export, _post_with,
+    _prepare, _voided, _written,
     gate_open, policy)
 from tests.payments.test_reversals_b_db import _monitor_ran
-from tests.stepup.test_sec_a_f_db import api  # noqa: F401 (the fixture)
+from tests.stepup.test_mfa_api import ceremony
+from tests.stepup.test_sec_a_f_db import GRANT, api  # noqa: F401 (api: the fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 KEY = 1887003233  # 'pyba'
@@ -388,10 +390,9 @@ def test_t3_a_gate_closing_fact_committed_during_an_export_is_not_missed(api, po
 
 # ── T4-T9 ────────────────────────────────────────────────────────────────────────
 
-def test_t4_the_fence_is_on_exactly_the_relations_the_block_gate_and_figures_predicates_read():
-    """Catalog closure over the CURRENT bodies (views through pg_depend, functions through their text): a migration
-    that adds a source without the fence, or leaves the fence on a relation nothing reads, fails here."""
-    seen, tables, todo = set(), set(), list(ROOTS)
+def _closure(roots) -> set[str]:
+    """The base tables `roots` read, over the CURRENT catalog: views through pg_depend, functions through their text."""
+    seen, tables, todo = set(), set(), list(roots)
     with fixture_db() as conn:
         while todo:
             name = todo.pop()
@@ -414,7 +415,12 @@ def test_t4_the_fence_is_on_exactly_the_relations_the_block_gate_and_figures_pre
                 assert bodies, f"public.{name} is neither a relation nor a function"
                 for (body,) in bodies:
                     todo += re.findall(r"public\.([a-z_0-9]+)", body)
-    assert sorted(tables) == _fenced()
+    return tables
+
+
+def test_t4_the_fence_is_on_exactly_the_relations_the_block_gate_and_figures_predicates_read():
+    """A migration that adds a source without the fence, or leaves the fence on a relation nothing reads, fails here."""
+    assert sorted(_closure(ROOTS)) == _fenced()
     with fixture_db() as conn:  # every fence trigger: AFTER, per statement, insert/update/delete/truncate, enabled
         assert conn.execute("SELECT count(*) FROM pg_trigger WHERE tgfoid = %s::regprocedure AND (tgtype <> 60 "
                             "OR tgenabled <> 'O' OR tgattr <> '')", (FENCE,)).fetchone()[0] == 0
@@ -563,3 +569,191 @@ def test_the_helper_and_the_fence_are_owner_only():
                                         (role, fn)).fetchone()[0], (role, fn)
         assert conn.execute("SELECT proconfig FROM pg_proc WHERE oid = 'public.ledger_payout_lock(interval)'"
                             "::regprocedure").fetchone()[0] == ["search_path=pg_catalog, pg_temp"]
+
+
+# ── owner decisions 12-13 (proposal §6): writer coverage, owner-only reject, exported immutability, fail closed ──
+
+RUNTIME = ("hyperchat_app", "hyperchat_worker", "hyperchat_ledger", "hyperchat_readonly", "hyperchat_paymonitor",
+           "hyperchat_payrecovery", "hyperchat_ledger_poster")
+_WRITE = re.compile(r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?|MERGE\s+INTO|COPY)\s+(?:ONLY\s+)?"
+                    r"(?:public\.)?([a-z_0-9]+)", re.I)
+
+
+def test_every_payout_block_writer_takes_the_payout_lock_shared():
+    """Decision 1: every function and trigger in the catalog that writes a relation the block, gate or figures
+    predicates read (payout_blocks_in_force's closure included) writes a FENCED relation, so its statement takes the
+    payout lock SHARED. The fence is a table trigger, so app SQL outside any function participates too. A writer added
+    later on a new source relation, or a function that switches triggers off, fails here."""
+    sources = _closure(ROOTS)
+    assert _closure(("payout_blocks_in_force",)) <= sources
+    with fixture_db() as conn:
+        bodies = conn.execute("SELECT p.proname, pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.pronamespace = "
+                              "'public'::regnamespace AND p.prokind = 'f'").fetchall()
+        bypass = [r[0] for r in conn.execute(
+            "SELECT r FROM unnest(%s::text[]) r WHERE has_parameter_privilege(r, 'session_replication_role', 'SET')",
+            (list(RUNTIME),)).fetchall()]
+    writers: dict[str, set[str]] = {}
+    for name, body in bodies:
+        for target in _WRITE.findall(body):
+            if target in sources:
+                writers.setdefault(name, set()).add(target)
+    # the known writers of each kind of source fact are found (the enumeration itself works)
+    assert {"payment_monitor_heartbeat", "payment_accounting_set_state", "ledger_payout_batch_reject",
+            "ledger_payout_batch_close"} <= set(writers), sorted(writers)
+    fenced = set(_fenced())
+    assert {w: sorted(t - fenced) for w, t in writers.items() if t - fenced} == {}
+    # nothing can skip the fence: no ALL/USER trigger switch-off, no fence trigger disabled by name (0031's backfill
+    # disables two of its own named triggers only), no replica mode
+    skip = r"session_replication_role|DISABLE\s+TRIGGER\s+(?:ALL|USER|[a-z_0-9]*_payout_fence)\b"
+    assert [n for n, body in bodies if re.search(skip, body, re.I)] == []
+    assert bypass == []  # no runtime role may switch triggers off for its session
+
+
+def _grant_row(grant: str) -> tuple:
+    with fixture_db() as conn:
+        return conn.execute("SELECT id, user_id, session_id, action, target, params_hash, consumed_at FROM "
+                            "public.stepup_grants WHERE id = %s", (grant,)).fetchone()
+
+
+def _stage_for_reject(api, policy, stage: str, tag: str):  # noqa: F811
+    """A one-creator batch at `stage` (open, approved or manifested), the owner recorded: (owner session, sid, batch)."""
+    sid, _ = _creator()
+    batch = _batch(sid)
+    a, ha, auth, owner = _admin_session(api, tag)
+    policy(owner)
+    if stage in ("approved", "manifested"):
+        assert _approve(a, ha, auth, batch, _digest(batch)).json()["result"] == "approved"
+    if stage == "manifested":
+        assert _post_with(a, ha, auth, "payout.manifest.export", batch, {}, "manifest", None).status_code == 200
+    return (a, ha, auth, owner), sid, batch
+
+
+@pytest.mark.parametrize("stage", ["open", "approved", "manifested"])
+def test_reject_is_owner_only_at_the_route_for_every_batch_before_export(api, policy, stage):  # noqa: F811
+    """Decision 2: another administrator with a valid payout.batch.reject passkey grant is refused (403 not_owner)
+    for an open, approved or manifested batch; nothing is written and the grant stays unspent. The owner's reject
+    records actor, grant and reason and voids the batch."""
+    (a, ha, auth, owner), sid, batch = _stage_for_reject(api, policy, stage, f"fence-ro-{stage}")
+    b, hb, auth_b, _ = _admin_session(api, f"fence-ro-x-{stage}")
+    reason = "the owner alone rejects payout batches"
+    before = _written(batch)
+    grant = ceremony(b, hb, auth_b, "payout.batch.reject", f"payout-batch:{batch}", {"reason": reason})["grant_id"]
+    r = b.post(f"/api/v1/admin/payouts/batches/{batch}/reject", json={"reason": reason}, headers={**hb, GRANT: grant})
+    assert r.status_code == 403 and r.json()["code"] == "not_owner", r.text
+    assert _written(batch) == before and _voided(sid) == 0 and _grant_row(grant)[6] is None
+    r = _post_with(a, ha, auth, "payout.batch.reject", batch, {"reason": reason}, "reject", {"reason": reason})
+    assert r.status_code == 200 and r.json()["voided"] == 1, r.text
+    with fixture_db() as conn:
+        event = conn.execute("SELECT actor_user_id::text, grant_id IS NOT NULL, reason FROM "
+                             "public.ledger_payout_batch_events WHERE batch_id = %s AND event = 'rejected'",
+                             (batch,)).fetchone()
+    assert event == (owner, True, reason) and _voided(sid) == 1
+
+
+def test_reject_is_owner_only_in_the_definer_for_a_non_owner_admin_with_a_valid_grant(api, policy):  # noqa: F811
+    """Decision 2, enforced in the database: the grant claimed in the definer's transaction belongs to another
+    administrator, so ledger_payout_batch_reject answers not_owner whatever route (or none) called it."""
+    (_, _, _, _), sid, batch = _stage_for_reject(api, policy, "manifested", "fence-rd")
+    b, hb, auth_b, _ = _admin_session(api, "fence-rd-x")
+    reason = "a direct call by another admin"
+    grant = ceremony(b, hb, auth_b, "payout.batch.reject", f"payout-batch:{batch}", {"reason": reason})["grant_id"]
+    gid, uid, session, action, target, params_hash, _ = _grant_row(grant)
+    before = _written(batch)
+    with db("hyperchat_app") as conn:
+        conn.execute("BEGIN")
+        assert conn.execute("SELECT public.stepup_consume(%s, %s, %s, %s, %s, %s)",
+                            (gid, uid, session, action, target, params_hash)).fetchone()[0] == "ok"
+        assert conn.execute("SELECT o_result FROM public.ledger_payout_batch_reject(%s, %s)",
+                            (batch, reason)).fetchone()[0] == "not_owner"
+        conn.execute("ROLLBACK")
+    assert _written(batch) == before and _voided(sid) == 0 and _grant_row(grant)[6] is None
+
+
+def test_reject_refuses_owner_unset_before_claiming_the_grant(api):  # noqa: F811
+    sid, _ = _creator()
+    batch = _batch(sid)
+    a, ha, auth, _ = _admin_session(api, "fence-ru")
+    reason = "no owner recorded for payouts"
+    grant = ceremony(a, ha, auth, "payout.batch.reject", f"payout-batch:{batch}", {"reason": reason})["grant_id"]
+    r = a.post(f"/api/v1/admin/payouts/batches/{batch}/reject", json={"reason": reason}, headers={**ha, GRANT: grant})
+    assert r.status_code == 409 and r.json()["code"] == "owner_unset", r.text
+    assert _events(batch) == 0 and _voided(sid) == 0 and _grant_row(grant)[6] is None
+
+
+def test_an_exported_batch_is_immutable_reject_and_expiry_both_refuse(api, policy):  # noqa: F811
+    """Decision 3: until A3 an exported batch is never rejected, expired, cancelled, replaced or retried: the owner's
+    reject answers not_open, and an expiry sweep long past every window leaves it (no event, no void)."""
+    (a, ha, auth, _), sid, batch = _stage_for_reject(api, policy, "manifested", "fence-im")
+    assert _export(a, ha, auth, batch).status_code == 200
+    reason = "an attempt to reject after export"
+    r = _post_with(a, ha, auth, "payout.batch.reject", batch, {"reason": reason}, "reject", {"reason": reason})
+    assert r.status_code == 409 and r.json()["code"] == "not_open", r.text
+    with fixture_db() as conn, conn.transaction():  # built, approved, manifested and exported long ago
+        conn.execute("ALTER TABLE public.ledger_payout_batches DISABLE TRIGGER ledger_payout_batches_append_only")
+        conn.execute("UPDATE public.ledger_payout_batches SET built_at = now() - interval '30 days' WHERE id = %s",
+                     (batch,))
+        conn.execute("ALTER TABLE public.ledger_payout_batches ENABLE TRIGGER ledger_payout_batches_append_only")
+    for event in ("approved", "manifested", "exported"):
+        _age_event(batch, event, "30 days")
+    before = _written(batch)
+    _prepare(_now())
+    assert _written(batch) == before and _voided(sid) == 0
+    with fixture_db() as conn:
+        assert conn.execute("SELECT array_agg(event ORDER BY id) FROM public.ledger_payout_batch_events WHERE "
+                            "batch_id = %s", (batch,)).fetchone()[0] == ["approved", "manifested", "exported"]
+
+
+def test_a_lock_timeout_mid_reject_rolls_back_everything_and_the_grant_stays_unspent(api, policy):  # noqa: F811
+    """Decision 4: the reject has the payout lock and has claimed its grant when its event INSERT waits on a lock held
+    elsewhere; the 5 s action wait expires, the API answers 503 busy and the whole action rolls back (no event, no
+    void, the grant unspent: the same grant then succeeds)."""
+    (a, ha, auth, _), sid, batch = _stage_for_reject(api, policy, "approved", "fence-lt")
+    reason = "a reject that times out midway"
+    grant = ceremony(a, ha, auth, "payout.batch.reject", f"payout-batch:{batch}", {"reason": reason})["grant_id"]
+    before = _written(batch)
+    with fixture_db() as holder:
+        holder.execute("BEGIN")
+        holder.execute("LOCK TABLE public.ledger_payout_batch_events IN SHARE MODE")
+        started = time.monotonic()
+        r = a.post(f"/api/v1/admin/payouts/batches/{batch}/reject", json={"reason": reason},
+                   headers={**ha, GRANT: grant})
+        waited = time.monotonic() - started
+        holder.execute("ROLLBACK")
+    assert r.status_code == 503 and r.json()["code"] == "busy", r.text
+    assert 4.5 < waited < 15, waited
+    assert _written(batch) == before and _voided(sid) == 0 and _grant_row(grant)[6] is None
+    r = a.post(f"/api/v1/admin/payouts/batches/{batch}/reject", json={"reason": reason}, headers={**ha, GRANT: grant})
+    assert r.status_code == 200 and r.json()["voided"] == 1, r.text
+
+
+def test_a_lock_timeout_mid_build_leaves_no_batch_line_or_void():
+    """Decision 4 for the build: the close has the payout lock and has written its batch row when its line INSERT
+    times out; nothing of the batch, its lines or its voids remains, and the instruction is still draft."""
+    blocked, _ = _creator()
+    _earn(blocked)
+    as_of = _now()
+    assert _build(blocked, as_of)[0] == "instructed"
+    did, pid = _paid(blocked, 100)
+    with fixture_db() as conn:
+        _dispute(conn, did, pid)  # so the build would also void an excluded instruction
+
+    def counts():
+        with fixture_db() as conn:
+            return conn.execute("SELECT (SELECT count(*) FROM public.ledger_payout_batches), "
+                                "(SELECT count(*) FROM public.ledger_payout_batch_lines), "
+                                "(SELECT count(*) FROM public.ledger_payout_instruction_voids)").fetchone()
+    before = counts()
+    with fixture_db() as holder:
+        holder.execute("BEGIN")
+        holder.execute("LOCK TABLE public.ledger_payout_batch_lines IN SHARE MODE")
+        with as_role(LEDGER) as conn:
+            conn.execute("SET lock_timeout = '300ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                conn.execute("SELECT * FROM public.ledger_payout_batch_close(%s)", (as_of,))
+        holder.execute("ROLLBACK")
+    assert counts() == before
+    result, batch = _close(as_of)
+    assert result == "closed"
+    with fixture_db() as conn:
+        assert conn.execute("SELECT excluded_reason FROM public.ledger_payout_batch_lines WHERE batch_id = %s",
+                            (batch,)).fetchall() == [("payout_block",)]
