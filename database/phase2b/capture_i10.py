@@ -37,7 +37,7 @@ Q_FUNCTIONS = f"""SELECT p.proname::text AS name,
     pg_catalog.md5(p.prosrc) AS src_md5,
     ARRAY(SELECT ARRAY[{GRANTEE}, x.privilege_type::text, x.is_grantable::text]
           FROM pg_catalog.aclexplode(COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))) x
-          ORDER BY 1, 2, 3) AS acl
+          ORDER BY 1) AS acl
     FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_catalog.pg_language l ON l.oid = p.prolang
     WHERE n.nspname = 'public' AND p.proname = ANY(%(names)s) ORDER BY 1, 2"""
@@ -45,11 +45,11 @@ Q_RELATIONS = f"""SELECT c.relname::text AS rel, c.relkind::text AS kind,
     pg_catalog.pg_get_userbyid(c.relowner)::text AS owner,
     ARRAY(SELECT ARRAY[{GRANTEE}, x.privilege_type::text, x.is_grantable::text]
           FROM pg_catalog.aclexplode(COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))) x
-          ORDER BY 1, 2, 3) AS acl,
+          ORDER BY 1) AS acl,
     ARRAY(SELECT ARRAY[a.attname::text, {GRANTEE}, x.privilege_type::text, x.is_grantable::text]
           FROM pg_catalog.pg_attribute a CROSS JOIN LATERAL pg_catalog.aclexplode(a.attacl) x
           WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
-          ORDER BY 1, 2, 3, 4) AS column_acl
+          ORDER BY 1) AS column_acl
     FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relname = ANY(%(rels)s) ORDER BY 1"""
 Q_TRIGGERS = """SELECT c.relname::text AS rel, t.tgname::text AS name, p.proname::text AS fn, fn.nspname::text AS fn_schema,
@@ -66,7 +66,7 @@ Q_TRIGGERS = """SELECT c.relname::text AS rel, t.tgname::text AS name, p.proname
 Q_SCHEMA = f"""SELECT pg_catalog.pg_get_userbyid(n.nspowner)::text AS owner,
     ARRAY(SELECT ARRAY[{GRANTEE}, x.privilege_type::text, x.is_grantable::text]
           FROM pg_catalog.aclexplode(COALESCE(n.nspacl, pg_catalog.acldefault('n', n.nspowner))) x
-          ORDER BY 1, 2, 3) AS acl
+          ORDER BY 1) AS acl
     FROM pg_catalog.pg_namespace n WHERE n.nspname = 'public'"""
 Q_EDGE = """SELECT m.admin_option, m.inherit_option, m.set_option FROM pg_catalog.pg_auth_members m
     WHERE m.roleid = 'hyperchat_owner'::regrole AND m.member = 'hyperchat_migrator'::regrole"""
