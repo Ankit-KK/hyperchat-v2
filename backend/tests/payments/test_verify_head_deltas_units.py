@@ -1862,3 +1862,91 @@ def test_the_admin_ledger_reads_head_moves_no_payment_expectation():
         FIXTURE_LEDGER_READS["behaviour_heads"][LEDGER_READS_HEAD]]
     assert snap == snapshot.canonical(after_fields(TERMS_HEAD))
     assert found(at(LEDGER_READS_HEAD), LEDGER_READS_HEAD) == []
+SETTLEMENT_HEAD = "0094"  # shared ledger item 5, settlement records
+FIXTURE_SETTLEMENT = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{SETTLEMENT_HEAD}.json"))
+                                .read_text(encoding="utf-8"))
+SETTLEMENT_TABLES = ("ledger_settlement_batches", "ledger_settlements", "ledger_settlement_states",
+                     "ledger_settlement_lines", "ledger_settlement_line_states", "ledger_settlement_matches",
+                     "ledger_settlement_receipts", "ledger_settlement_reconciliations")
+SETTLEMENT_DEFINERS = {"ledger_settlement_import", "ledger_settlement_preview", "ledger_settlement_batches_list",
+                       "ledger_settlement_receipts_list", "ledger_settlement_reconciliations_list"}
+SETTLEMENT_FNS = SETTLEMENT_DEFINERS | {"ledger_settlement_row_ok", "ledger_settlement_validate", "ledger_settlement_diff",
+                                        "ledger_settlement_ready", "ledger_settlement_classify",
+                                        "ledger_settlement_rematch", "ledger_settlement_reconcile",
+                                        "ledger_settlement_status", "ledger_settlement_receipt_record"}
+
+
+def test_the_settlement_head_adds_its_functions_tables_and_triggers_and_repins_nothing():
+    """Head 0094: fourteen new functions (five definers for hyperchat_app, nine owner-only), eight append-only tables
+    with their trigger pairs and the policy table, no runtime right on any; every other expectation is the preceding
+    head's (head-agnostic)."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(SETTLEMENT_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(SETTLEMENT_HEAD))
+    assert list(FIXTURE_SETTLEMENT["heads"]) == [SETTLEMENT_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_SETTLEMENT["heads"][SETTLEMENT_HEAD]
+    assert snap == FIXTURE_SETTLEMENT["snapshots"][FIXTURE_SETTLEMENT["heads"][SETTLEMENT_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, SETTLEMENT_HEAD) == FIXTURE_SETTLEMENT["behaviours"][
+        FIXTURE_SETTLEMENT["behaviour_heads"][SETTLEMENT_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == SETTLEMENT_FNS
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == SETTLEMENT_FNS
+    assert set(snap["definers"]) - set(before["definers"]) == SETTLEMENT_DEFINERS
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        f"{t}.{t}_append_only{suffix}" for t in SETTLEMENT_TABLES for suffix in ("", "_truncate")}
+    assert all(snap["runtime_rights"][t] == [] for t in (*SETTLEMENT_TABLES, "ledger_settlement_policy"))
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in SETTLEMENT_FNS} == before[k], k
+    assert snap["fn_acls"]["ledger_settlement_import"] == ["hyperchat_app"] and snap["roles"] == before["roles"]
+    assert found(at(SETTLEMENT_HEAD), SETTLEMENT_HEAD) == []
+
+
+STEPUP_ACTIVATE_HEAD = "0095"  # P4 administrator MFA enforcement activation (owner-only, no payment object)
+FIXTURE_STEPUP_ACTIVATE = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{STEPUP_ACTIVATE_HEAD}.json"))
+                                     .read_text(encoding="utf-8"))
+
+
+def test_the_stepup_activation_head_moves_no_payment_expectation():
+    """Head 0095 (public.stepup_enforcement_activate, owner-only): no payment object, pin, trigger, grant or role
+    changes, so its expectations are the preceding head's exactly (head-agnostic); pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(STEPUP_ACTIVATE_HEAD))
+    assert list(FIXTURE_STEPUP_ACTIVATE["heads"]) == [STEPUP_ACTIVATE_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_STEPUP_ACTIVATE["heads"][STEPUP_ACTIVATE_HEAD]
+    assert snap == FIXTURE_STEPUP_ACTIVATE["snapshots"][FIXTURE_STEPUP_ACTIVATE["heads"][STEPUP_ACTIVATE_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, STEPUP_ACTIVATE_HEAD) == FIXTURE_STEPUP_ACTIVATE["behaviours"][
+        FIXTURE_STEPUP_ACTIVATE["behaviour_heads"][STEPUP_ACTIVATE_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(STEPUP_ACTIVATE_HEAD) - 1]))
+    assert found(at(STEPUP_ACTIVATE_HEAD), STEPUP_ACTIVATE_HEAD) == []
+
+
+STRIPE_SWITCH_HEAD = "0096"  # M-LB1, the Stripe poster behind the owner's switch
+FIXTURE_STRIPE_SWITCH = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{STRIPE_SWITCH_HEAD}.json"))
+                                   .read_text(encoding="utf-8"))
+STRIPE_SWITCH_FNS = {"ledger_set_stripe_posting", "ledger_post_stripe_pending_gated"}
+
+
+def test_the_stripe_switch_head_adds_its_switch_writer_and_gated_walker_and_repins_nothing():
+    """Head 0096: two new definers (the owner-only writer and the poster's gated walker), the owner-only append-only
+    switch table with its trigger pair; 0083's walker keeps EXECUTE hyperchat_ledger only and every other expectation is
+    the preceding head's (head-agnostic)."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(STRIPE_SWITCH_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(STRIPE_SWITCH_HEAD))
+    assert list(FIXTURE_STRIPE_SWITCH["heads"]) == [STRIPE_SWITCH_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_STRIPE_SWITCH["heads"][STRIPE_SWITCH_HEAD]
+    assert snap == FIXTURE_STRIPE_SWITCH["snapshots"][FIXTURE_STRIPE_SWITCH["heads"][STRIPE_SWITCH_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, STRIPE_SWITCH_HEAD) == FIXTURE_STRIPE_SWITCH["behaviours"][
+        FIXTURE_STRIPE_SWITCH["behaviour_heads"][STRIPE_SWITCH_HEAD]]
+    assert set(snap["functions"]) - set(before["functions"]) == STRIPE_SWITCH_FNS
+    assert {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)} == STRIPE_SWITCH_FNS
+    assert set(snap["definers"]) - set(before["definers"]) == STRIPE_SWITCH_FNS
+    assert set(snap["triggers"]) - set(before["triggers"]) == {
+        f"ledger_stripe_posting_switch.ledger_stripe_posting_switch_append_only{s}" for s in ("", "_truncate")}
+    assert snap["fn_acls"]["ledger_post_stripe_pending_gated"] == ["hyperchat_ledger_poster"]
+    assert snap["fn_acls"]["ledger_set_stripe_posting"] == []
+    assert snap["fn_acls"]["ledger_post_stripe_pending"] == ["hyperchat_ledger"]  # 0083's ungated walker: unchanged
+    assert snap["runtime_rights"]["ledger_stripe_posting_switch"] == []
+    for k in ("functions", "fn_acls"):
+        assert {n: v for n, v in snap[k].items() if n not in STRIPE_SWITCH_FNS} == before[k], k
+    assert snap["roles"] == before["roles"]
+    assert found(at(STRIPE_SWITCH_HEAD), STRIPE_SWITCH_HEAD) == []
