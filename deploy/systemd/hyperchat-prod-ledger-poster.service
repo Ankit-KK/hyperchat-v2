@@ -1,6 +1,7 @@
 # PRODUCTION ledger poster (shadow only), one pass per start (hyperchat-prod-ledger-poster.timer): python -m app.ledger.poster runs the
-# pending walkers ledger_post_pending (0067) then agency_commission_post_pending (0073), in bounded batches, as the role
-# hyperchat_ledger_poster (migration 0087: EXECUTE on those two walkers, no table access). Its own OS user (hyperchat-prod-ledger, pg_ident.production.conf) and its own
+# pending walkers ledger_post_pending (0067), the gated Stripe walker when enabled (0096, both gates off by default) and
+# agency_commission_post_pending (0073), in bounded batches, as the role
+# hyperchat_ledger_poster (migrations 0087 and 0096: EXECUTE on those walkers only, no table access). Its own OS user (hyperchat-prod-ledger, pg_ident.production.conf) and its own
 # root-owned release tree /opt/hyperchat-prod-ledger (root:hyperchat-prod-ledger 0750; RG-1), a copy of the API's release that
 # deploy/tools/release-trees.sh switches together with the API's. Its environment file holds the database settings,
 # HYPERCHAT_DB_USER=hyperchat_ledger_poster and the poster switch only (deploy/ledger-poster.env.example; no secret). No

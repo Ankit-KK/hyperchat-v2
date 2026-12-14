@@ -76,6 +76,8 @@ ACTIONS = {
     "payout.batch.approve": "action",
     "payout.batch.reject": "action",
     "payout.manifest.export": "action",
+    # migration 0094: an admin imports a gateway settlement report as shadow evidence (no money moves)
+    "ledger.settlement.import": "action",
     "payout.batch.export": "action",  # 9007 (placeholder): the neutral CSV export of a manifested batch
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")

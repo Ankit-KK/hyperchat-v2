@@ -2,7 +2,7 @@
 re-delivery of the identical stored bytes. EXPORT ONLY: nothing here pays, calls a payout API or marks anything paid.
 
 Revision ID: 9007  (PLACEHOLDER: the real number is granted by the coordinator; renumber at merge)
-Revises: 0090 (payout PR-A, shadow payout batches)
+Revises: 0096 (M-LB1 Stripe poster switch; payout PR-A is 0090)
 
 State machine of a batch (0090 + this): open -> approved (owner) -> manifested -> EXPORTED (terminal).
 rejected and expired are the other terminals. There is no paid, executed or settled state anywhere: the later execution
@@ -61,7 +61,7 @@ import pathlib
 from alembic import op
 
 revision = "9007"
-down_revision = "0090"
+down_revision = "0096"
 branch_labels = None
 depends_on = None
 

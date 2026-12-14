@@ -28,6 +28,9 @@ _SIGN_IN_ADMINS = ("SELECT u.id::text FROM public.users u WHERE u.role = 'admin'
                    "(SELECT 1 FROM public.user_identities i WHERE i.user_id = u.id)) FOR UPDATE OF u")
 
 
+LEGAL_ACTIVATION_REFUSED = "HCL01"  # migration 0091: streamers_legal_activation
+
+
 class LastAdminError(Exception):
     """The change would leave no active admin who can sign in."""
 
@@ -262,14 +265,19 @@ class AdminRepository:
             if current is not None and current[0] not in accounts:
                 return "account_not_configured", None
             account = current[0] if current is not None else None
-        async with self._lifecycle() as conn:
-            async with conn.transaction() as tx, conn.cursor() as cur:  # the grant and the transition: one transaction
-                await consume(cur, grant)
-                await cur.execute("SELECT public.kyc_change_creator_status(%s, %s, %s, %s, %s, %s)",
-                                  (streamer_id, action, expected_status, actor_id, reason, account))
-                result = (await cur.fetchone())[0]
-                if grant is not None and result != "ok":
-                    raise psycopg.Rollback(tx)
+        try:
+            async with self._lifecycle() as conn:
+                async with conn.transaction() as tx, conn.cursor() as cur:  # grant and transition: one transaction
+                    await consume(cur, grant)
+                    await cur.execute("SELECT public.kyc_change_creator_status(%s, %s, %s, %s, %s, %s)",
+                                      (streamer_id, action, expected_status, actor_id, reason, account))
+                    result = (await cur.fetchone())[0]
+                    if grant is not None and result != "ok":
+                        raise psycopg.Rollback(tx)
+        except psycopg.Error as exc:  # 0091's streamers_legal_activation: rolled back, the grant is not spent
+            if exc.sqlstate != LEGAL_ACTIVATION_REFUSED:
+                raise
+            return "legal_acceptance_required", None
         if result != "ok":
             return result, None
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:

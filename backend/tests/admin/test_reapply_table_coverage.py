@@ -30,6 +30,8 @@ REMOVES = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "Agency invoice invalidations and threshold raises",
     # 0090: a restore reopens a rejected payout batch and un-voids its instructions
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/reject"): "Payout batch rejections",
+    # 0094: settlement evidence is added, not removed; a restore loses the imports after its point (re-import the files)
+    ("POST", "/api/v1/admin/ledger/settlements/import"): "Settlement imports",
     # 9007: a restore forgets an export, which would let the same batch be exported (and paid from) twice
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "Payout exports",
 }
