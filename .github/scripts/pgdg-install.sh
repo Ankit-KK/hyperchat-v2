@@ -4,6 +4,7 @@
 # of skipping (CI audit: they skipped on every run). Run as root:
 #
 #   sudo bash .github/scripts/pgdg-install.sh 17      (binaries in /usr/lib/postgresql/17/bin)
+#   sudo bash .github/scripts/pgdg-install.sh 17 17.12-1.pgdg24.04+1   (Phase 2B: that exact Debian version only)
 #
 # The signing key is fetched through retry.sh and accepted only with the pinned fingerprint; the repository is
 # limited to that key (Signed-By); signature checking stays on (the repository is never marked trusted). No
@@ -11,7 +12,9 @@
 set -euo pipefail
 
 MAJOR="${1:-}"
+EXACT="${2:-}"  # optional: the exact Debian version of postgresql-$MAJOR and postgresql-client-$MAJOR
 case "$MAJOR" in 15 | 17) ;; *) echo "pgdg-install.sh: major must be 15 or 17" >&2; exit 2 ;; esac
+case "$EXACT" in "" | "$MAJOR".*) ;; *) echo "pgdg-install.sh: version $EXACT is not of major $MAJOR" >&2; exit 2 ;; esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 FPR=B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8  # PostgreSQL Debian Repository signing key (ACCC4CF8)
 KEYRING=/usr/share/keyrings/pgdg.gpg
@@ -41,7 +44,15 @@ clusters() {  # every cluster postgresql-common knows (configuration and data di
 before=$(clusters)
 mkdir -p /etc/postgresql-common
 echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.conf
-bash "$HERE/apt-install.sh" "postgresql-$MAJOR"
+if [ -n "$EXACT" ]; then
+  bash "$HERE/apt-install.sh" "postgresql-$MAJOR=$EXACT" "postgresql-client-$MAJOR=$EXACT"
+  for pkg in "postgresql-$MAJOR" "postgresql-client-$MAJOR"; do
+    v=$(dpkg-query -W -f='${Version}' "$pkg")
+    [ "$v" = "$EXACT" ] || { echo "pgdg-install.sh: $pkg is $v, not the pinned $EXACT" >&2; exit 1; }
+  done
+else
+  bash "$HERE/apt-install.sh" "postgresql-$MAJOR"
+fi
 bin="/usr/lib/postgresql/$MAJOR/bin"
 for tool in pg_dump pg_restore psql initdb pg_ctl; do [ -x "$bin/$tool" ] || { echo "missing $bin/$tool" >&2; exit 1; }; done
 "$bin/pg_dump" --version | grep -q "(PostgreSQL) $MAJOR\." || { echo "pgdg-install.sh: wrong pg_dump major" >&2; exit 1; }
