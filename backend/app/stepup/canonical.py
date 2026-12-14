@@ -78,6 +78,7 @@ ACTIONS = {
     "payout.manifest.export": "action",
     # migration 0094: an admin imports a gateway settlement report as shadow evidence (no money moves)
     "ledger.settlement.import": "action",
+    "payout.batch.export": "action",  # 0097: the neutral CSV export of a manifested batch
     # migration 9201 (A5): an admin asks for a read-only settlement sync now (the sync unit runs it; no money moves)
     "ledger.settlement.sync": "action",
 }

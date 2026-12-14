@@ -11,6 +11,10 @@ Nothing here pays: a batch is approved, rejected and manifested by admins throug
 Not scheduled (no timer): a manual shadow operation until G5 and a separate cutover authorization. The login role it
 runs as is the ledger-poster runtime's (design Q3); hyperchat_ledger itself is NOLOGIN.
 
+Nothing at all is written while W4's payout gate (0084) is closed for every provider: the walk refuses before it starts,
+and ledger_payout_batch_close refuses the same way (LB-0090). A creator with a payout block in force at the close gets an
+excluded line, its instruction voided, so the amount stays owed for a later walk.
+
 Exit codes: 0 closed or empty, 1 a creator's evaluation raised (the rest still ran; no batch closed), 2 refused.
 """
 
@@ -33,6 +37,11 @@ def _as_of(text: str) -> datetime:
 
 def walk(conn: psycopg.Connection, as_of: datetime, out=sys.stdout) -> int:
     """Build every candidate, one transaction each, then close the batch. Returns the exit code."""
+    with conn.transaction():  # the close re-checks it under the payout lock (a gate that closes meanwhile refuses there)
+        gate_open = conn.execute("SELECT COALESCE(bool_or(g.ok), false) FROM public.payment_payout_gate() g").fetchone()[0]
+    if not gate_open:
+        print("refused: the payout gate is closed for every provider; nothing was written", file=out)
+        return 2
     with conn.transaction():
         expired, swept = conn.execute("SELECT o_expired, o_swept FROM public.ledger_payout_walk_prepare(%s)",
                                       (as_of,)).fetchone()

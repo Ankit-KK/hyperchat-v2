@@ -1393,6 +1393,27 @@ _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustm
               "ledger_payout_instruction_voids")  # 0075
 _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
                  "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
+_EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")  # 0097
+_PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 (CI is PG17 only); the replaced 0090 functions (every payout action
+    # now takes the payout lock through ledger_payout_lock; the close applies 0084's blocks, LB-0090), the W4 check, the
+    # export, and the L2 fence's lock helper and trigger function; reject is owner-only (owner decision 12-13)
+    "ledger_payout_batch_problem": "0b2e6cc8f1fdb01f2640306c2edcd3ae",
+    "ledger_payout_batch_approve": "c6295e9d28597aec472531df94cee1ac",
+    "ledger_payout_manifest_build": "ca9131bfb76983790105b40f447054e3",
+    "ledger_payout_batch_reject": "8559319fb8fe27abf88ce8b61c9ae365",
+    "ledger_payout_walk_prepare": "4a4ffe9282e8faf7ec9d1936969ad14a",
+    "ledger_payout_batch_close": "9f74bd62255021c4088e12ccea8307aa",
+    "ledger_payout_batch_payment_block": "4b6d7010ad95cfd11adf7b63d2218319",
+    "ledger_payout_export_batch": "e099df8d663badb046ea8ddeea61ae2b",
+    "ledger_payout_lock": "fe80fc79d14d4870ad78b721c542ff18",
+    "payout_source_fence": "911b4f82a13a5ed0b3b0fe1e614d8e38"}
+# L2 (owner 12-13): every base table the 0084 block / gate predicates and 0075's figures read (0097's FENCED)
+_PAYOUT_FENCED = ("donation_accounting_evaluations", "donation_reversals", "donations", "ledger_adjustments",
+                  "ledger_entries", "ledger_payout_instruction_voids", "ledger_payout_instructions",
+                  "ledger_payout_rules", "payment_accounting_state", "payment_evidence_mismatch_resolutions",
+                  "payment_integrity_events", "payment_monitor_runs", "payment_reversal_monitor_runs",
+                  "payment_webhook_events", "stripe_charge_snapshots", "stripe_reconciler_findings",
+                  "stripe_reconciler_resolutions")
 _PAYOUT_BATCH_PINS = {  # md5(prosrc), read on PG17 and PG15 (identical)
     "ledger_payout_config_guard": "88b99029f5247314660830730c2ec317",
     "ledger_payout_account_fingerprint": "852476f13dbcbc611656f98d1b0a6dae",
@@ -2395,6 +2416,73 @@ HEAD_DELTAS = {
                         "ledger_settlement_receipts": frozenset(),
                         "ledger_settlement_reconciliations": frozenset(),
                         "ledger_settlement_policy": frozenset()},
+    ),
+    "0095": no_payment_delta("P4 administrator MFA enforcement activation (owner approval for the mechanism: "
+                             "2026-12-09 P4 scope; migration 0095 on 0094): public.stepup_enforcement_activate, an "
+                             "owner-only SECURITY INVOKER with search_path = pg_catalog, pg_temp, EXECUTE revoked from "
+                             "0088's RUNTIME and PUBLIC (self-checked); it does not activate enforcement. No payment "
+                             "object, no PAY-15 pin and no trigger is touched"),
+    "0096": _delta(
+        "M-LB1 (0096; owner condition 2026-12-13, activation default OFF): the append-only owner switch "
+        "ledger_stripe_posting_switch (0067's ledger_entries_append_only, the owner too; no row = off, the migration "
+        "inserts none; no runtime role reads it), its only writer ledger_set_stripe_posting (SECURITY DEFINER, EXECUTE "
+        "the owner only; refuses a blank approval reference and switching on without a stripe payout rule) and the "
+        "gated walker ledger_post_stripe_pending_gated (SECURITY DEFINER, EXECUTE hyperchat_ledger_poster only: "
+        "{\"disabled\": 0} while off, 0083's ledger_post_stripe_pending while on). 0083's walker keeps EXECUTE "
+        "hyperchat_ledger only; nothing existing is replaced or re-granted.",
+        functions={"ledger_set_stripe_posting": _fn("p_on boolean, p_operator text, p_approval_reference text, "
+                                                    "p_reason text", "boolean", "plpgsql", _SPT_ONLY),
+                   "ledger_post_stripe_pending_gated": _fn("p_max integer", "jsonb", "plpgsql", _SPT_ONLY)},
+        pins={"ledger_set_stripe_posting": "bd95f54b07944cbcc8bb1ffa8b9b6d33",  # md5(prosrc), PostgreSQL 17
+              "ledger_post_stripe_pending_gated": "877a573b52982eae3427e857a96887fc"},
+        triggers={("ledger_stripe_posting_switch", "ledger_stripe_posting_switch_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_stripe_posting_switch", "ledger_stripe_posting_switch_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset({"ledger_set_stripe_posting", "ledger_post_stripe_pending_gated"}),
+        fn_acls={"ledger_set_stripe_posting": frozenset(),
+                 "ledger_post_stripe_pending_gated": frozenset({"hyperchat_ledger_poster"})},
+        relations={"ledger_stripe_posting_switch": {"data": False}},
+        table_acls={"ledger_stripe_posting_switch": OWNER_ONLY},
+        runtime_rights={"ledger_stripe_posting_switch": frozenset()},
+    ),
+    "0097": _delta(
+        "payout path PR-B, EXPORT ONLY (nothing is paid or executed; owner 12-09): two append-only tables "
+        "(0067's ledger_entries_append_only; readonly SELECT, app SELECT on the deliveries only: no runtime role "
+        "reads the export body), the one step-up bound export definer (EXECUTE hyperchat_app; the actor is the "
+        "claimed grant's user, who must be the recorded owner account), and ledger_payout_batch_problem replaced by "
+        "its two-argument form (the one-argument signature is dropped) with approve, manifest, reject and "
+        "walk_prepare re-rendered from 0090 (call site, terminal-event list and expiry clock; reject owner-only, owner decision 12-13); the owner-only "
+        "ledger_payout_batch_payment_block refuses every step while 0084's gate is closed or a block is in force. "
+        "L2 fence (owner 12-13): the statement trigger payout_source_fence (payout lock SHARED) on every block, gate "
+        "and figures source table, and the owner-only ledger_payout_lock (EXCLUSIVE, READ COMMITTED only, bounded "
+        "wait) that every payout action calls first. LB-0090: ledger_payout_batch_close re-rendered from 0090 refuses "
+        "while no gate is open and excludes a creator with a block in force (its instruction voided).",
+        functions={"ledger_payout_batch_problem": _fn("p_batch bigint, p_for text", "text", "plpgsql", _SPT_ONLY,
+                                                      volatile="s"),
+                   "ledger_payout_batch_payment_block": _fn("p_batch bigint", "text", "plpgsql", _SPT_ONLY,
+                                                            volatile="s"),
+                   "ledger_payout_export_batch": _fn("p_batch bigint", "record", "plpgsql", _SPT_ONLY),
+                   "ledger_payout_lock": _fn("p_max_skew interval", "void", "plpgsql", _SPT_ONLY),
+                   "payout_source_fence": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        pins=_PAYOUT_EXPORT_PINS,
+        triggers={**{(t, f"{t}_append_only{x}"): ("ledger_entries_append_only", "BEFORE", level, events)
+                     for t in _EXPORT_TABLES
+                     for x, level, events in (("", "ROW", frozenset({"UPDATE", "DELETE"})),
+                                              ("_truncate", "STATEMENT", frozenset({"TRUNCATE"})))},
+                  **{(t, f"{t}_payout_fence"): ("payout_source_fence", "AFTER", "STATEMENT",
+                                                frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))
+                     for t in _PAYOUT_FENCED}},
+        definers=frozenset({"ledger_payout_export_batch"}),
+        fn_acls={"ledger_payout_batch_problem": frozenset(), "ledger_payout_batch_payment_block": frozenset(),
+                 "ledger_payout_export_batch": frozenset({"hyperchat_app"}), "ledger_payout_lock": frozenset(),
+                 "payout_source_fence": frozenset()},
+        relations={t: {"data": False} for t in _EXPORT_TABLES},
+        table_acls={"ledger_payout_exports": {"hyperchat_readonly": ("SELECT",)},
+                    "ledger_payout_export_deliveries": {"hyperchat_readonly": ("SELECT",),
+                                                        "hyperchat_app": ("SELECT",)}},
+        runtime_rights={"ledger_payout_exports": frozenset(),
+                        "ledger_payout_export_deliveries": frozenset({("hyperchat_app", "SELECT")})},
     ),
     "9201": _delta(
         "A5 automated settlement synchronization (placeholder 9201, stacked on 0094; owner decision A5 2026-12-13): READ-ONLY "
