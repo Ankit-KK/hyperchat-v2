@@ -12,14 +12,14 @@ vi.mock("./onboarding", () => ({ CreatorHome: ({ account }: { account: unknown }
 // it shows the Account node the shell gives it and never its children.
 const gate = vi.hoisted(() => ({ closed: false }));
 vi.mock("./legal", () => ({
-  LegalGate: ({ children, account }: { children: unknown; account: unknown }) =>
+  LegalGate: ({ children, account }: { children: (creators: never[]) => unknown; account: unknown }) =>
     gate.closed ? (
       <>
         <p>legal documents to review</p>
         {account as string}
       </>
     ) : (
-      (children as string)
+      (children([]) as string)
     ),
 }));
 const { default: DashboardShell } = await import("./page");

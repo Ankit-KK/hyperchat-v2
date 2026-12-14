@@ -78,7 +78,7 @@ export default function DashboardShell() {
           // creator pages load, fail or do not exist; the legal screen shows it while it holds the dashboard), so
           // sign-out is always reachable and never under other sections.
           <LegalGate account={account}>
-            <CreatorHome account={account} />
+            {(creators) => <CreatorHome creators={creators} account={account} />}
           </LegalGate>
         )}
       </div>

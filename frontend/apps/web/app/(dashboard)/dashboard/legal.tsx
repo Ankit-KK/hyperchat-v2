@@ -4,16 +4,26 @@ import { Alert, Button } from "@hyperchat/ui";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { failure } from "../../../components/forms";
 import { usePublicOrigin } from "../../../components/public-origin";
-import { legalApi, onLegalBlock, type LegalDocument, type LegalStatus } from "./creator-api";
+import {
+  creatorApi,
+  legalApi,
+  onLegalBlock,
+  type CreatorRef,
+  type LegalDocument,
+  type LegalStatus,
+} from "./creator-api";
 import { KycCard } from "./onboarding";
 
 /**
- * L-B: the legal documents screen in front of the creator dashboard (docs/legal-acceptance.md). GET /me/terms after
- * sign-in; the dashboard opens only when `complete` is true. Every document needing the account's record is listed
- * and never hidden: terms get their own unticked box and button, each notice its own "I have reviewed" button (never
- * consent), one request per document with exactly the version and hash shown. Anything the screen cannot read or show
- * keeps the dashboard closed ("documents unavailable"), with a retry the creator presses. A creator route's 403 later
- * in the session (creator-api.ts onLegalBlock) brings this screen back. Sign-out, the password change
+ * L-B: the legal documents screen in front of the creator dashboard (docs/legal-acceptance.md). The API asks for the
+ * records only on creator (streamer) routes, so this screen does too: GET /me/streamers (the creators the account owns
+ * or is linked to, whatever their status) decides. None: the dashboard opens. Any: GET /me/terms, and the dashboard
+ * opens only when `complete` is true. Nothing of the dashboard renders before that decision, and it renders only the
+ * creators the decision was made on. A list that cannot be read keeps it closed, never "no creator". Every document
+ * needing the account's record is listed and never hidden: terms get their own unticked box and button, each notice
+ * its own "I have reviewed" button (never consent), one request per document with exactly the version and hash shown.
+ * Anything the screen cannot read or show keeps the dashboard closed, with a retry the creator presses. A creator
+ * route's 403 later in the session (creator-api.ts onLegalBlock) brings this screen back. Sign-out, the password change
  * (`account`) and KYC (KycCard) stay reachable, and nothing here touches donations, overlays or earnings.
  */
 const NAMES: Record<string, string> = {
@@ -25,6 +35,9 @@ const nameOf = (doc: LegalDocument) => NAMES[doc.document_key] ?? doc.document_k
 const UNAVAILABLE =
   "The legal documents are not available right now, so your dashboard cannot open yet. If your page is already " +
   "live, its donations, overlays and earnings are not affected. Please try again later.";
+const NO_CREATORS =
+  "Your creator pages could not be loaded, so your dashboard cannot open yet. If your page is already live, its " +
+  "donations, overlays and earnings are not affected. Please try again.";
 
 type Shown = LegalDocument & { version: string; sha256: string; public_path: string; effective_at: string };
 /** A document this screen can show and record: a current version, a known action and a page on the website. */
@@ -40,42 +53,57 @@ const showable = (doc: LegalDocument, home: string | null): doc is Shown =>
 
 type State =
   | { kind: "loading" }
-  | { kind: "open" }
-  | { kind: "review"; status: LegalStatus }
-  | { kind: "unavailable"; text: string };
+  | { kind: "open"; creators: CreatorRef[] }
+  | { kind: "review"; status: LegalStatus; creators: CreatorRef[] }
+  | { kind: "unavailable"; title: string; text: string };
 
-export function LegalGate({ children, account }: { children: ReactNode; account?: ReactNode }) {
+/** The one read the screen decides on: the creator list, and the legal status only for an account that has one. */
+async function load() {
+  const list = await creatorApi.creators();
+  const terms = list.ok && list.data.streamers.length ? await legalApi.status() : null;
+  return { list, terms };
+}
+
+export function LegalGate({
+  children,
+  account,
+}: {
+  children: (creators: CreatorRef[]) => ReactNode;
+  account?: ReactNode;
+}) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [note, setNote] = useState<string | null>(null);
   const open = useRef(false);
 
-  /** `blocked`: a creator route just refused, so a `complete` answer is not believed until the creator retries. */
-  const apply = useCallback((r: Awaited<ReturnType<typeof legalApi.status>>, blocked: boolean) => {
-    if (!r.ok)
-      return setState({
-        kind: "unavailable",
-        text: r.error.kind === "unauthorized" ? String(failure(r)!.text) : UNAVAILABLE,
-      });
-    if (r.data.complete) {
-      if (blocked) return setState({ kind: "unavailable", text: UNAVAILABLE });
+  /** `blocked`: a creator route just refused, so no answer opens the dashboard until the creator retries. */
+  const apply = useCallback(({ list, terms }: Awaited<ReturnType<typeof load>>, blocked: boolean) => {
+    const closed = (title: string, text: string) => setState({ kind: "unavailable", title, text });
+    const pages = "Your creator pages";
+    if (!list.ok)
+      return closed(pages, list.error.kind === "unauthorized" ? String(failure(list)!.text) : NO_CREATORS);
+    const creators = list.data.streamers;
+    const legal = "Legal documents";
+    if (terms && !terms.ok)
+      return closed(legal, terms.error.kind === "unauthorized" ? String(failure(terms)!.text) : UNAVAILABLE);
+    if (!terms || terms.data.complete) {
+      if (blocked) return closed(legal, UNAVAILABLE);
       open.current = true;
-      return setState({ kind: "open" });
+      return setState({ kind: "open", creators });
     }
-    if (!r.data.documents.some((d) => !d.satisfied))
-      return setState({ kind: "unavailable", text: UNAVAILABLE });
-    setState({ kind: "review", status: r.data });
+    if (!terms.data.documents.some((d) => !d.satisfied)) return closed(legal, UNAVAILABLE);
+    setState({ kind: "review", status: terms.data, creators });
   }, []);
   const read = useCallback(
     async (blocked = false) => {
       open.current = false;
       setState({ kind: "loading" });
-      apply(await legalApi.status(), blocked);
+      apply(await load(), blocked);
     },
     [apply],
   );
 
   useEffect(() => {
-    void legalApi.status().then((r) => apply(r, false)); // the state starts as loading
+    void load().then((r) => apply(r, false)); // the state starts as loading
     return onLegalBlock(() => {
       if (!open.current) return; // already on this screen
       setNote("Please review the current legal documents to keep using your dashboard.");
@@ -83,14 +111,14 @@ export function LegalGate({ children, account }: { children: ReactNode; account?
     });
   }, [apply, read]);
 
-  if (state.kind === "open") return <>{children}</>;
+  if (state.kind === "open") return <>{children(state.creators)}</>;
   return (
     <div className="space-y-8">
-      {state.kind === "loading" && <p className="text-muted-foreground">Checking the legal documents…</p>}
+      {state.kind === "loading" && <p className="text-muted-foreground">Loading your dashboard…</p>}
       {state.kind === "unavailable" && (
         <section aria-labelledby="legal-heading" className="max-w-xl space-y-3">
           <h2 id="legal-heading" className="text-lg font-semibold">
-            Legal documents
+            {state.title}
           </h2>
           <Alert tone="error">{state.text}</Alert>
           <Button type="button" variant="secondary" onClick={() => void read()}>
@@ -106,8 +134,8 @@ export function LegalGate({ children, account }: { children: ReactNode; account?
             setNote(null);
             if (status.complete) {
               open.current = true;
-              setState({ kind: "open" });
-            } else setState({ kind: "review", status });
+              setState({ kind: "open", creators: state.creators });
+            } else setState({ kind: "review", status, creators: state.creators });
           }}
           onReload={(text) => {
             setNote(text);

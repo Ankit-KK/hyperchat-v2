@@ -9,7 +9,16 @@ type Result = { ok: true; status: number; data: unknown } | { ok: false; error: 
 const calls: { name: string; args: unknown[] }[] = [];
 let answers: Record<string, (...args: unknown[]) => Result> = {};
 let block: (() => void) | null = null;
+const PAGE = { id: "c1", slug: "first", name: "First" };
+let creators: () => Result | Promise<Result>;
+let creatorReads = 0;
 vi.mock("./creator-api", () => ({
+  creatorApi: {
+    creators: async () => {
+      creatorReads += 1;
+      return creators();
+    },
+  },
   legalApi: Object.fromEntries(
     ["status", "record"].map((name) => [
       name,
@@ -55,13 +64,15 @@ const names = () => calls.map((c) => c.name);
 beforeEach(() => {
   calls.length = 0;
   block = null;
+  creatorReads = 0;
+  creators = () => ({ ok: true, status: 200, data: { is_admin: false, streamers: [PAGE] } });
   answers = { status: () => ok(status(all())), record: () => ok(status(all())) };
 });
 afterEach(cleanup);
 
 function show(home: string | null = "https://quicktestspace.site") {
   const ui = (node: ReactNode) => <PublicOriginProvider value={home}>{node}</PublicOriginProvider>;
-  render(ui(<LegalGate>{<p>the dashboard</p>}</LegalGate>));
+  render(ui(<LegalGate>{() => <p>the dashboard</p>}</LegalGate>));
 }
 const row = (name: string) => screen.getByText(name, { selector: "p.font-medium" }).closest("li")!;
 
@@ -71,12 +82,13 @@ describe("legal documents screen (L-B)", () => {
     answers.status = () => new Promise<Result>((resolve) => (answer = resolve)) as unknown as Result;
     const gate = () => (
       <PublicOriginProvider value="https://quicktestspace.site">
-        <LegalGate account={<p>account section</p>}>{<p>the dashboard</p>}</LegalGate>
+        <LegalGate account={<p>account section</p>}>{() => <p>the dashboard</p>}</LegalGate>
       </PublicOriginProvider>
     );
     for (const reply of [refuse(503, "legal_registry_unavailable"), ok(status(all()))]) {
       render(gate());
       expect(screen.getByText("account section")).toBeTruthy(); // loading
+      await act(async () => {}); // the creator list is read first, then the status
       await act(async () => answer(reply));
       expect(screen.getByRole("heading", { name: /legal documents/i })).toBeTruthy();
       expect(screen.getByText("account section")).toBeTruthy();
@@ -84,6 +96,7 @@ describe("legal documents screen (L-B)", () => {
       cleanup();
     }
     render(gate());
+    await act(async () => {});
     await act(async () => answer(ok(status([], true))));
     expect(screen.getByText("the dashboard")).toBeTruthy();
     expect(screen.queryByText("account section")).toBeNull();
@@ -227,5 +240,84 @@ describe("legal documents screen (L-B)", () => {
     await act(async () => block!()); // the read still says complete: no loop, a retry instead
     expect(screen.queryByText("the dashboard")).toBeNull();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+});
+
+describe("who the screen asks (the creator list decides, as the API gates only creator routes)", () => {
+  const list = (streamers: object[], is_admin = false) => ok({ is_admin, streamers });
+
+  it("opens with no creator page whatever the legal status would say, and does not read it", async () => {
+    for (const answer of [ok(status(all())), refuse(503, "legal_registry_unavailable")]) {
+      answers.status = () => answer;
+      creators = () => list([]);
+      show();
+      expect(await screen.findByText("the dashboard")).toBeTruthy();
+      cleanup();
+    }
+    expect(names()).toEqual([]);
+  });
+
+  // Owner or linked account; the list carries no status, so a suspended creator's account is one of these too.
+  it("keeps an account with a creator page closed until all three documents are recorded", async () => {
+    const done = new Set<string>();
+    const now = () => all().map((d) => ({ ...d, satisfied: done.has(d.document_key) }));
+    answers.status = () => ok(status(now()));
+    answers.record = (shown) => {
+      done.add((shown as { document_key: string }).document_key);
+      return ok(status(now(), done.size === 3));
+    };
+    show();
+    await screen.findByText("Review the current legal documents");
+    fireEvent.click(within(row("Creator Terms")).getByRole("checkbox"));
+    for (const button of [
+      "Accept the Creator Terms",
+      "I have reviewed the Privacy Policy",
+      "I have reviewed the Cancellation and Refund Policy",
+    ]) {
+      expect(screen.queryByText("the dashboard")).toBeNull();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: button }));
+      });
+    }
+    expect(screen.getByText("the dashboard")).toBeTruthy();
+  });
+
+  it("opens for an administrator, with or without a creator page", async () => {
+    answers.status = () => ok({ is_admin: true, complete: true, documents: all() });
+    for (const pages of [[], [PAGE]]) {
+      creators = () => list(pages, true);
+      show();
+      expect(await screen.findByText("the dashboard")).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it.each([
+    ["no answer", { ok: false as const, error: { kind: "network", error: "unreachable" } }],
+    ["a server error", refuse(500, "internal")],
+    ["a lost session", { ok: false as const, error: { kind: "unauthorized", error: "Not signed in" } }],
+  ])("never opens when the creator list fails (%s), and retries only when asked", async (_name, failed) => {
+    answers.status = () => ok(status([], true));
+    creators = () => failed;
+    show();
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.queryByText("the dashboard")).toBeNull();
+    expect(names()).toEqual([]);
+    creators = () => list([PAGE]);
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(screen.getByText("the dashboard")).toBeTruthy();
+  });
+
+  it("asks an account that was given a creator page once a creator call refuses", async () => {
+    creators = () => list([]);
+    show();
+    await screen.findByText("the dashboard");
+    creators = () => list([PAGE]);
+    await act(async () => block!());
+    expect(screen.queryByText("the dashboard")).toBeNull();
+    expect(screen.getByRole("button", { name: "Accept the Creator Terms" })).toBeTruthy();
+    expect(creatorReads).toBe(2);
   });
 });

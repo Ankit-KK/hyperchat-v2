@@ -524,7 +524,10 @@ stays in memory and goes as `x-csrf-token` with every write.
 The screen in front of the creator dashboard for the legal-acceptance API (migration 0091,
 `docs/legal-acceptance.md`); its types are the generated `schema.d.ts`.
 
-- After sign-in the dashboard reads `GET /api/v1/me/terms` and opens only when `complete` is true. Otherwise it
+- Only accounts with a creator page are asked, as the API gates only creator routes: after sign-in the dashboard reads
+  `GET /api/v1/me/streamers` (owned or linked, any status). With none it opens. A list that cannot be read keeps it
+  closed. It shows only the creators that list named.
+- With a creator page it reads `GET /api/v1/me/terms` and opens only when `complete` is true. Otherwise it
   lists every document: the Creator Terms with their own unticked box and button (`POST .../accept`), each notice
   (Privacy Policy, Cancellation and Refund Policy) with its own "I have reviewed" button (`POST .../acknowledge`,
   never consent). No accept-all, nothing pre-ticked, one request per document with exactly the version and hash

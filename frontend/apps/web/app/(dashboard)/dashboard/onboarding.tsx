@@ -54,14 +54,15 @@ const SECTIONS: [Section, string][] = [
  * shown only when chosen; while the creator pages load, fail or do not exist there is no navigation, so it is shown
  * below that message, and sign-out is always reachable. It does not depend on the chosen creator.
  */
-export function CreatorHome({ account }: { account?: ReactNode }) {
-  const [creators, setCreators] = useState<CreatorRef[] | null>(null);
+export function CreatorHome({ account, creators: given }: { account?: ReactNode; creators?: CreatorRef[] }) {
+  const [creators, setCreators] = useState<CreatorRef[] | null>(given ?? null);
   const [chosen, setChosen] = useState<string | null>(null);
   const [section, setSection] = useState<Section>("setup");
   const [problem, setProblem] = useState<Outcome>(null);
   const switcher = useId();
 
   useEffect(() => {
+    if (given) return; // the legal screen's list: only the creators it decided on are shown
     let live = true;
     void creatorApi.creators().then((r) => {
       if (!live) return;
@@ -71,7 +72,7 @@ export function CreatorHome({ account }: { account?: ReactNode }) {
     return () => {
       live = false;
     };
-  }, []);
+  }, [given]);
 
   const alone = (message: ReactNode) => (
     <div className="space-y-8">
