@@ -1,4 +1,4 @@
-# DEV automated settlement sync (owner decision A5, migration 9201), one pass per start
+# DEV automated settlement sync (owner decision A5, migration 0099), one pass per start
 # (hyperchat-settlement-sync.timer). The database decides whether a provider is DUE: an admin's manual request, or no
 # success within HYPERCHAT_SETTLEMENT_SYNC_INTERVAL_HOURS (default 6). A due provider's settlements are read through
 # the providers' READ-ONLY APIs (GET only: Razorpay settlements and settlement recon, Stripe payouts and balance

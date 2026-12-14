@@ -1,4 +1,4 @@
-"""A5 settlement sync (migration 9201) over HTTP: only a signed-in admin reaches the routes; the manual trigger needs a
+"""A5 settlement sync (migration 0099) over HTTP: only a signed-in admin reaches the routes; the manual trigger needs a
 real passkey grant for exactly this provider even in draft; it only records a request (no provider call); a second
 request while one is pending answers already_requested and spends no grant; the status view lists the request."""
 

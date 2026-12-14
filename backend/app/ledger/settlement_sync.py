@@ -1,4 +1,4 @@
-"""Automated settlement synchronization (owner decision A5, migration 9201): `python -m app.ledger.settlement_sync`.
+"""Automated settlement synchronization (owner decision A5, migration 0099): `python -m app.ledger.settlement_sync`.
 
 One pass per start (deploy/systemd/hyperchat-settlement-sync.timer starts it every 15 minutes). For each provider whose
 read-only credential is set, the database decides whether a sync is DUE (ledger_settlement_sync_start): a pending admin

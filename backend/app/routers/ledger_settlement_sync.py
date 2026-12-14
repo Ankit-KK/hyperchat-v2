@@ -1,4 +1,4 @@
-"""Automated settlement sync (A5, migration 9201): the admin's view and manual trigger. No provider call runs here.
+"""Automated settlement sync (A5, migration 0099): the admin's view and manual trigger. No provider call runs here.
 
   POST /api/v1/admin/ledger/settlements/sync   {"provider": "razorpay" | "stripe" | "all"}
        Step-up ledger.settlement.sync on settlement-sync:{provider}, required even in draft (0082's rule). It only

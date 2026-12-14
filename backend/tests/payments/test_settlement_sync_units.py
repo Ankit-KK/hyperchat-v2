@@ -1,4 +1,4 @@
-"""A5 settlement sync (migration 9201) without a database or network: an API settlement and the file import of the same
+"""A5 settlement sync (migration 0099) without a database or network: an API settlement and the file import of the same
 settlement give identical lines (#345's own parser), a report the parser refuses becomes a refusal code, and the CLI
 refuses to run (no network, no database) without its own role or a credential. The clients' own tests are in
 test_settlement_sync_clients.py."""

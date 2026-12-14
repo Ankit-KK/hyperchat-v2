@@ -250,7 +250,7 @@ if [ -f "$HBA" ] && [ -f "$IDENT" ]; then
   check "only $SVC-invscan maps to hyperchat_invoice_scan, and it to nothing else" awk -v v="$SVC-invscan" '$1 == "hyperchat" && (($3 == "hyperchat_invoice_scan") != ($2 == v))' "$IDENT"
   # migration 0087: the ledger poster, reachable from its own OS user only
   check "only $SVC-ledger maps to hyperchat_ledger_poster, and it to nothing else" awk -v v="$SVC-ledger" '$1 == "hyperchat" && (($3 == "hyperchat_ledger_poster") != ($2 == v))' "$IDENT"
-  # migration 9201 (A5): the read-only settlement sync, reachable from its own OS user only
+  # migration 0099 (A5): the read-only settlement sync, reachable from its own OS user only
   check "only $SVC-settle maps to hyperchat_settle, and it to nothing else" awk -v v="$SVC-settle" '$1 == "hyperchat" && (($3 == "hyperchat_settle") != ($2 == v))' "$IDENT"
 else
   fail "$PGCONF/pg_hba.conf or pg_ident.conf missing"

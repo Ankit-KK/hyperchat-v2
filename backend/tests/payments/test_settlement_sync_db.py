@@ -1,4 +1,4 @@
-"""A5 settlement sync (migration 9201) on PostgreSQL, run as hyperchat_settle against the synthetic fake providers
+"""A5 settlement sync (migration 0099) on PostgreSQL, run as hyperchat_settle against the synthetic fake providers
 (settlement_sync_fixtures/; no network): settlements land in 0094's tables as API batches; a duplicate fetch is a no-op;
 a run that fails part-way keeps what it applied and the next run resumes; a total mismatch or a changed line becomes a
 discrepancy row and an alert, never a silent fix; a Stripe payout never writes a bank receipt (no India funds control);
@@ -266,8 +266,8 @@ SYNC_EXECUTE = {  # function -> exactly the roles (PUBLIC included) that may EXE
 }
 
 
-def test_9201s_functions_are_exactly_these_definers_with_the_standard_search_path_and_exact_execute():
-    """The 9201 half of 0094's definer check (test_ledger_settlement_db excludes 9201's names): the exact function
+def test_0099s_functions_are_exactly_these_definers_with_the_standard_search_path_and_exact_execute():
+    """The 0099 half of 0094's definer check (test_ledger_settlement_db excludes 0099's names): the exact function
     set, every one SECURITY DEFINER with search_path pg_catalog, pg_temp, and exactly the roles above may EXECUTE."""
     with fixture_db() as conn:
         rows = {r[0]: (r[1], r[2]) for r in conn.execute(

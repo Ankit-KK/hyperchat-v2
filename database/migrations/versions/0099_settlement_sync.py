@@ -1,7 +1,7 @@
 """A5: automated settlement synchronization, read-only Razorpay and Stripe (owner decision A5, 2026-12-13).
 
-Revision ID: 9201  (placeholder; the coordinator renumbers at merge)
-Revises: 0094  (#345's settlement records; stacked on its current head)
+Revision ID: 0099
+Revises: 0098  (ledger_fx_settlements; the settlement records it writes into are 0094's)
 
 The sync process (python -m app.ledger.settlement_sync, its own unit and its own LOGIN role hyperchat_settle) reads
 settlements through the providers' read-only APIs and writes them into 0094's tables as API batches, through the
@@ -47,8 +47,8 @@ import re
 
 from alembic import op
 
-revision = "9201"
-down_revision = "0094"
+revision = "0099"
+down_revision = "0098"
 branch_labels = None
 depends_on = None
 
@@ -90,7 +90,7 @@ _Q = lambda xs: ", ".join(f"'{x}'" for x in xs)  # noqa: E731
 
 def _load(name: str):
     path = pathlib.Path(__file__).with_name(name)
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9201", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_0099", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -553,7 +553,7 @@ SELF_CHECK_SQL = f"""
             bad := bad || pg_catalog.format('{SETTLE} may EXECUTE %s', f.sig);
         END LOOP;
         IF pg_catalog.cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '9201 stopped: %', pg_catalog.array_to_string(bad, '; ');
+            RAISE EXCEPTION '0099 stopped: %', pg_catalog.array_to_string(bad, '; ');
         END IF;
     END $$
 """
@@ -570,7 +570,7 @@ def upgrade() -> None:
         DO $$
         BEGIN
             IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '{SETTLE}') THEN
-                RAISE EXCEPTION '9201 stopped: role {SETTLE} is missing (run deploy/postgres/roles.sql first)';
+                RAISE EXCEPTION '0099 stopped: role {SETTLE} is missing (run deploy/postgres/roles.sql first)';
             END IF;
         END $$
     """)
@@ -602,10 +602,10 @@ def downgrade() -> None:
         BEGIN
             IF EXISTS (SELECT 1 FROM public.{RUNS}) OR EXISTS (SELECT 1 FROM public.{REQUESTS})
                OR EXISTS (SELECT 1 FROM public.ledger_settlement_batches WHERE source <> 'file') THEN
-                RAISE EXCEPTION 'downgrade of 9201 refused: settlement sync records exist (rollback of a deployed ledger is a restore)';
+                RAISE EXCEPTION 'downgrade of 0099 refused: settlement sync records exist (rollback of a deployed ledger is a restore)';
             END IF;
             IF EXISTS (SELECT 1 FROM public.stepup_challenges WHERE action = '{ACTION}') THEN
-                RAISE EXCEPTION 'downgrade of 9201 stopped: step-up challenges for settlement syncs exist';
+                RAISE EXCEPTION 'downgrade of 0099 stopped: step-up challenges for settlement syncs exist';
             END IF;
         END $$
     """)

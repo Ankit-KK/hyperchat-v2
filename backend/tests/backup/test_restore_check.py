@@ -136,7 +136,7 @@ def test_the_runtime_roles_are_every_login_role_of_roles_sql_but_the_migrator():
     sql = (REPO / "deploy/postgres/roles.sql").read_text(encoding="utf-8")
     declared = set(re.findall(r"\('(hyperchat_[a-z_]+)',\s*(?:true|false)\)", sql))  # 0077: an underscore in a name
     assert len(declared) == 16  # 0065: rates; 0067: ledger (NOLOGIN); 0077: invoice_scan; 0087: ledger_poster;
-    # 9201 (A5): hyperchat_settle
+    # 0099 (A5): hyperchat_settle
     assert set(restore_check.RUNTIME_ROLES) == declared - {"hyperchat_owner", "hyperchat_migrator"}
 
 

@@ -2484,8 +2484,8 @@ HEAD_DELTAS = {
         runtime_rights={"ledger_payout_exports": frozenset(),
                         "ledger_payout_export_deliveries": frozenset({("hyperchat_app", "SELECT")})},
     ),
-    "9201": _delta(
-        "A5 automated settlement synchronization (placeholder 9201, stacked on 0094; owner decision A5 2026-12-13): READ-ONLY "
+    "0099": _delta(
+        "A5 automated settlement synchronization (0099 on 0098; owner decision A5 2026-12-13): READ-ONLY "
         "provider settlements written into 0094's tables as API batches (batches.source widened, an API batch has no "
         "admin and no grant). Three append-only owner-owned tables (sync runs, manual requests, discrepancies), "
         "hyperchat_readonly SELECT only; the new role hyperchat_settle (LOGIN NOINHERIT, no edges, USAGE on schema "

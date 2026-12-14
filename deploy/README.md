@@ -806,7 +806,7 @@ Install order, prerequisites and the operator tool are in [`docs/admin-stepup.md
 
 Every step needs approval; `check_isolation.sh` audits the verifier once installed.
 
-## Settlement sync (A5, migration 9201; not installed, DISABLED)
+## Settlement sync (A5, migration 0099; not installed, DISABLED)
 
 `hyperchat-settlement-sync.service` and `.timer` (`deploy/systemd/`) run `python -m app.ledger.settlement_sync` under
 its own OS user `hyperchat-settle` and role `hyperchat_settle`. The pass reads settlements through the providers' APIs
@@ -825,7 +825,7 @@ of these is separately approved by the owner (owner requirement 2026-12-14):
 Operator steps (not run; each needs the go above it):
 
 1. Run `deploy/postgres/roles.sql` (creates `hyperchat_settle`) and install the updated `pg_hba.conf` and
-   `pg_ident.conf` (the settle row) **before** the 9201 upgrade: the upgrade refuses without the role, and
+   `pg_ident.conf` (the settle row) **before** the 0099 upgrade: the upgrade refuses without the role, and
    `check_isolation.sh` fails while `pg_hba` lacks it.
 2. Create the user `hyperchat-settle`, the release tree `/opt/hyperchat-settle` (root:hyperchat-settle 0750) and
    `/etc/hyperchat-settle/settlement-sync.env` (0640 root:hyperchat-settle) from `deploy/settlement-sync.env.example`.

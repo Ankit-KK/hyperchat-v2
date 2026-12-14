@@ -190,7 +190,7 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
                 *([inviter.run(stop)] if inviter else []), *([activator.run(stop)] if activator else []),
                 *([revalidator.run(stop)] if revalidator else []),
                 stale_watch(db.connection, stop),  # migration 0065: the database alerts stale rates itself
-                settlement_stale_watch(db.connection, stop))  # migration 9201 (A5): stale settlement syncs
+                settlement_stale_watch(db.connection, stop))  # migration 0099 (A5): stale settlement syncs
         finally:
             if inviter is not None:
                 await inviter.sender.aclose()

@@ -96,7 +96,7 @@ EXPECTED_TABLES = {
     "ledger_settlement_receipts", "ledger_settlement_reconciliations", "ledger_settlement_policy",  # 0094
     "ledger_stripe_posting_switch",  # 0096 (M-LB1)
     "ledger_payout_exports", "ledger_payout_export_deliveries",  # 0097
-    "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 9201
+    "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
 }
 
 
@@ -946,7 +946,7 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 0097 (payout export): readonly SELECT on both, app SELECT on the deliveries (no body), the app's
                 # one step-up export definer; the migration's self-check pins them
                 "ledger_payout_exports", "ledger_payout_export_deliveries", "ledger_payout_export_batch(bigint)",
-                # 9201 (A5 settlement sync): readonly SELECT on the three sync records; hyperchat_settle's EXECUTE on
+                # 0099 (A5 settlement sync): readonly SELECT on the three sync records; hyperchat_settle's EXECUTE on
                 # its five writers, the worker's on the stale check, app's on the three admin definers; the
                 # migration's self-check pins them exactly
                 "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",
