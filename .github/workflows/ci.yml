@@ -239,6 +239,8 @@ jobs:
       PHASE2B_VENUE: github-hosted-runner
     steps:
       - uses: actions/checkout@v4
+        with:  # the PR head itself, not the merge commit: venue C replays exactly this commit
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
@@ -253,7 +255,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: phase2b-i10-pg17-${{ github.sha }}
+          name: phase2b-i10-pg17-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/phase2b/artefacts
           if-no-files-found: error
           retention-days: 90

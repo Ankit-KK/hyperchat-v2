@@ -14,7 +14,8 @@
 #      GRANT CONNECT statements (read from that file, not retyped)
 #   4  alembic upgrade to every registered head 0034..head in turn, as hyperchat_migrator; at each head a read-only
 #      capture (capture_i10.py) and a real verifier run as hyperchat_readonly
-#   5  compare_i10.py: every head, key by key, against the COMMITTED source derivation (derive_i10.py --check first)
+#   5  compare_i10.py: every head, key by key, against the COMMITTED source derivation (derive_i10.py --check first);
+#      manifest.py: the captures must reproduce the committed venue-A manifest (evidence/venue-a-github-pg17)
 #   6  the I10 activation tests (test_verify_db.py test_i10_act_* and test_rev7_c0_db) on E17 in Phase 2B mode, and
 #      the migrator-edge (A2 / I9) tests on the exclusive X17 cluster (127.0.0.1:55457)
 #   7  environment record, SHA256SUMS over every artefact; clusters stopped and their data removed
@@ -87,6 +88,11 @@ set +e
 (cd "$ROOT" && "$PY" database/phase2b/compare_i10.py --derivation database/phase2b/derived/i10-derivation-pg17.json \
    --captures "$OUT/captures" --report "$OUT/compare-report.json")
 compare_rc=$?
+# the committed venue-A manifest (two venues must agree before Phase 2B closes): this run must reproduce it
+(cd "$ROOT" && "$PY" database/phase2b/manifest.py --captures "$OUT/captures" --out "$OUT/manifest.json" \
+   && "$PY" database/phase2b/manifest.py --captures "$OUT/captures" --check database/phase2b/evidence/venue-a-github-pg17.manifest.json)
+manifest_rc=$?
+[ "$compare_rc" = 0 ] && compare_rc=$manifest_rc
 set -e
 
 # 6 ── the activation tests: every I10 component's negative on a real catalog (fail-first rows of plan §6A)
@@ -115,6 +121,7 @@ suite x17 "$X17" HYPERCHAT_TEST_EXCLUSIVE_CLUSTER=1
 
 # 7 ── environment and checksums
 (cd "$ROOT" && "$PY" database/phase2b/environment.py --admin "$ADMIN" --pg-bin "$BIN" --out "$OUT/environment.json")
+stop_all  # the server logs are final before they are summed
 (cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 log "artefacts in $OUT ($(wc -l < "$OUT/SHA256SUMS") files); compare exit $compare_rc"
 exit "$compare_rc"
