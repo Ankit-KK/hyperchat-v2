@@ -31,11 +31,28 @@ Objects:
 * ledger_payout_batch_payment_block(batch)  owner-only: NULL, 'payout_gate_closed' or 'payout_block', read from
           0084's payment_payout_gate() and payout_blocks_in_force() for every included creator. Also run on a
           re-delivery. It runs in the action's transaction, after the payout advisory lock and before the step-up
-          claim: a refusal writes nothing. W4's writers do not take that lock (docs/payout-execution-gate.md).
+          claim: a refusal writes nothing. W4's source writers take that lock SHARED (the L2 fence below).
           approve, manifest, reject and walk_prepare are re-rendered from 0090 with only their call site or their
           terminal-event list changed.
+* L2 fence (owner 12-13, MANDATORY; PR353-CANCELLATION-AND-L2-PROPOSAL §2): a payout block is DERIVED from source
+          facts (0084: nothing sets or clears one), so every relation the block, gate and figures predicates read
+          (FENCED below) carries the statement trigger <table>_payout_fence (payout_source_fence(): the payout lock
+          SHARED, held to commit). Every payout action takes the same key EXCLUSIVE first, through
+          ledger_payout_lock(): READ COMMITTED only, lock_timeout at most 5 s, and a refusal when the wait made the
+          transaction older than 30 s (the gate's freshness clocks read now()). So no source fact commits inside a
+          payout action's decision window, and every block/gate read runs in a statement after the lock. A wait
+          raises lock_not_available ('payout_busy'): nothing is written. Lock order and deadlock analysis:
+          docs/payout-execution-gate.md.
+* LB-0090 (owner 12-13, MANDATORY launch blocker): ledger_payout_batch_close (re-rendered from 0090) refuses
+          'payout_gate_closed' and writes nothing when no provider's gate is open (9007's stage predicate), and a
+          creator with any row of payout_blocks_in_force(creator, now()) gets an EXCLUDED line, 'payout_gate_closed'
+          (that creator's provider gate) or 'payout_block', with its instruction voided at once (0090's account_missing
+          pattern): the amount stays owed and the next walk evaluates it again. A block that appears after the build
+          refuses approve, manifest and export for the whole batch; the creator is then excluded only through a NEW
+          batch built and approved after the owner rejects this one (lines and manifests are never edited).
 
-Downgrade refuses while any export row or exported event exists, or any batch has a manifested and a terminal event.
+Downgrade refuses while any export row or exported event exists, any batch has a manifested and a terminal event, or
+any line was excluded for a payout block.
 """
 
 import importlib.util
@@ -72,7 +89,24 @@ APP_READ = ("ledger_payout_export_deliveries",)  # no body: the bytes come only 
 PROBLEM_NEW = "public.ledger_payout_batch_problem(bigint, text)"
 EXPORT_FN = "public.ledger_payout_export_batch(bigint)"
 BLOCK_FN = "public.ledger_payout_batch_payment_block(bigint)"
-REPLACED = ("APPROVE_SQL", "MANIFEST_SQL", "REJECT_SQL", "PREPARE_SQL")
+REPLACED = ("APPROVE_SQL", "MANIFEST_SQL", "REJECT_SQL", "PREPARE_SQL", "CLOSE_SQL")
+LOCK_FN = "public.ledger_payout_lock(interval)"
+FENCE_FN = "public.payout_source_fence()"
+# Every base table read by payment_payout_block_rows, payment_payout_gate, payout_blocks_in_force,
+# payment_stripe_coverage and ledger_payout_figures (through their views and helper functions) at this head. A write to
+# any of them can create or release a block or change a balance: each takes the payout lock SHARED. The DB test derives
+# the same set from the catalog and fails when a migration adds a source without the fence (T4).
+FENCED = ("donation_accounting_evaluations", "donation_reversals", "donations", "ledger_adjustments", "ledger_entries",
+          "ledger_payout_instruction_voids", "ledger_payout_instructions", "ledger_payout_rules",
+          "payment_accounting_state", "payment_evidence_mismatch_resolutions", "payment_integrity_events",
+          "payment_monitor_runs", "payment_reversal_monitor_runs", "payment_webhook_events", "stripe_charge_snapshots",
+          "stripe_reconciler_findings", "stripe_reconciler_resolutions")
+EXCLUDED_OLD = ("account_missing", "account_unverified", "fx_unreconciled")
+EXCLUDED = EXCLUDED_OLD + ("payout_block", "payout_gate_closed")
+MAX_SKEW = "30 seconds"  # proposal §2.1: the longest a payout action may have waited before it decides
+LOCK_TIMEOUT_MS = 5000  # a payout action waits at most this for writers holding the fence, then refuses (busy)
+_LOCK = f"PERFORM pg_advisory_xact_lock({LOCK_SPACE}, 0);"
+_FENCED_LOCK = "PERFORM public.ledger_payout_lock();"
 
 
 def _action_check(actions, valid: bool = True) -> None:  # this module's own op (the head tests record it)
@@ -140,11 +174,13 @@ BLOCK_SQL = """
 """
 
 _CALL = "public.ledger_payout_batch_problem(p_batch)"
-APPROVE_SQL = _once(_replace_fn(M.APPROVE_SQL), _CALL, "public.ledger_payout_batch_problem(p_batch, 'approve')")
-MANIFEST_SQL = _once(_replace_fn(M.MANIFEST_SQL), _CALL, "public.ledger_payout_batch_problem(p_batch, 'manifest')")
+APPROVE_SQL = _once(_once(_replace_fn(M.APPROVE_SQL), _CALL, "public.ledger_payout_batch_problem(p_batch, 'approve')"),
+                    _LOCK, _FENCED_LOCK)
+MANIFEST_SQL = _once(_once(_replace_fn(M.MANIFEST_SQL), _CALL,
+                           "public.ledger_payout_batch_problem(p_batch, 'manifest')"), _LOCK, _FENCED_LOCK)
 # a manifested, unexported batch can still be rejected (nothing left the system): only the terminal events block it
-REJECT_SQL = _once(_replace_fn(M.REJECT_SQL), "AND e.event <> 'approved') THEN",
-                   "AND e.event IN ('rejected', 'expired', 'exported')) THEN")
+REJECT_SQL = _once(_once(_replace_fn(M.REJECT_SQL), "AND e.event <> 'approved') THEN",
+                         "AND e.event IN ('rejected', 'expired', 'exported')) THEN"), _LOCK, _FENCED_LOCK)
 # a manifested batch expires WINDOW after its manifest (not after its build); an exported batch never expires
 _PREP = _replace_fn(M.PREPARE_SQL)
 _PREP = _once(_PREP, "WHERE b.built_at < now() - " + WINDOW,
@@ -152,7 +188,62 @@ _PREP = _once(_PREP, "WHERE b.built_at < now() - " + WINDOW,
               "                            WHERE m.batch_id = b.id AND m.event = 'manifested'), b.built_at)\n"
               "                  < now() - " + WINDOW)
 _PREP = _once(_PREP, "AND e.event <> 'approved')\n        LOOP", "AND e.event IN ('rejected', 'expired', 'exported'))\n        LOOP")
-PREPARE_SQL = _once(_PREP, "expired unmanifested", "expired before it was exported")
+PREPARE_SQL = _once(_once(_PREP, "expired unmanifested", "expired before it was exported"), _LOCK, _FENCED_LOCK)
+
+# LB-0090: the build applies 0084's blocks with 9007's stage predicate at the same instant (now(), not as_of: a block on
+# a donation newer than as_of would otherwise pass the build and refuse every later stage, holding the whole batch)
+_CLOSE = _once(_replace_fn(M.CLOSE_SQL), _LOCK, _FENCED_LOCK)
+_CLOSE = _once(_CLOSE, """            RETURN QUERY SELECT 'not_after_latest'::text, NULL::bigint; RETURN;  -- periods only move forward
+        END IF;
+""", """            RETURN QUERY SELECT 'not_after_latest'::text, NULL::bigint; RETURN;  -- periods only move forward
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM public.payment_payout_gate() g WHERE g.ok) THEN
+            RETURN QUERY SELECT 'payout_gate_closed'::text, NULL::bigint; RETURN;  -- closed for every provider
+        END IF;
+""")
+_CLOSE = _once(_CLOSE, """                                     AND g.posted_at <= p_as_of) THEN 'fx_unreconciled' END AS excluded_reason""",
+               """                                     AND g.posted_at <= p_as_of) THEN 'fx_unreconciled'
+                        -- LB-0090: excluded, voided below, so the amount stays owed and is never "paid"
+                        WHEN k.gate THEN 'payout_gate_closed'
+                        WHEN k.n > 0 THEN 'payout_block' END AS excluded_reason""")
+CLOSE_SQL = _once(_CLOSE, """            LEFT JOIN LATERAL public.ledger_payout_account_fingerprint(p.streamer_id) f ON true
+""", """            LEFT JOIN LATERAL public.ledger_payout_account_fingerprint(p.streamer_id) f ON true
+            CROSS JOIN LATERAL (SELECT count(*) AS n, COALESCE(bool_or(i.reason = 'gate_closed'), false) AS gate
+                                FROM public.payout_blocks_in_force(p.streamer_id, now()) i) k
+""")
+
+# Fired AFTER each statement on a FENCED table, whoever writes (definer, app SQL, ETL, psql): shared holders never
+# wait for each other; an exclusive payout action waits for them, and they wait for it.
+FENCE_SQL = f"""
+    CREATE FUNCTION public.payout_source_fence() RETURNS trigger LANGUAGE plpgsql
+    SET search_path = pg_catalog, pg_temp AS $$
+    BEGIN
+        PERFORM pg_catalog.pg_advisory_xact_lock_shared({LOCK_SPACE}, 0);
+        RETURN NULL;
+    END $$
+"""
+
+# The first statement of every payout action. p_max_skew may only shorten the bound (the tests call it directly).
+LOCK_SQL = f"""
+    CREATE FUNCTION public.ledger_payout_lock(p_max_skew interval DEFAULT interval '{MAX_SKEW}') RETURNS void
+    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+    BEGIN
+        -- a REPEATABLE READ / SERIALIZABLE snapshot predates the lock, so the re-check would not see a writer it waited for
+        IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+            RAISE EXCEPTION 'payout actions run at READ COMMITTED only' USING ERRCODE = 'invalid_transaction_state';
+        END IF;
+        IF (SELECT s.setting::bigint FROM pg_catalog.pg_settings s WHERE s.name = 'lock_timeout')
+           NOT BETWEEN 1 AND {LOCK_TIMEOUT_MS} THEN
+            PERFORM pg_catalog.set_config('lock_timeout', '{LOCK_TIMEOUT_MS}ms', true);  -- never wait unbounded
+        END IF;
+        PERFORM pg_catalog.pg_advisory_xact_lock({LOCK_SPACE}, 0);
+        -- the gate's freshness conditions read now() (transaction start): refuse when that instant is too old
+        IF pg_catalog.clock_timestamp() - pg_catalog.now() > LEAST(p_max_skew, interval '{MAX_SKEW}') THEN
+            RAISE EXCEPTION 'payout_busy: the payout lock was held too long, try again'
+                USING ERRCODE = 'lock_not_available';
+        END IF;
+    END $$
+"""
 
 TABLES_SQL = """
     CREATE TABLE public.ledger_payout_exports (
@@ -201,7 +292,7 @@ EXPORT_SQL = f"""
         IF p_batch IS NULL THEN
             RETURN QUERY SELECT 'bad_request'::text, NULL::text, NULL::text, NULL::integer; RETURN;
         END IF;
-        PERFORM pg_advisory_xact_lock({LOCK_SPACE}, 0);
+        PERFORM public.ledger_payout_lock();
         v_owner := ({POLICY_NOW});
         IF v_owner IS NULL THEN
             RETURN QUERY SELECT 'owner_unset'::text, NULL::text, NULL::text, NULL::integer; RETURN;
@@ -281,12 +372,22 @@ SELF_CHECK_SQL = f"""
                     END IF;
                 END LOOP;
             END LOOP;
-            FOREACH f IN ARRAY ARRAY['{PROBLEM_NEW}', '{BLOCK_FN}', '{EXPORT_FN}'] LOOP
-                IF has_function_privilege(g, f, 'EXECUTE') <> (g = 'hyperchat_app' AND f = '{EXPORT_FN}') THEN
+            FOREACH f IN ARRAY ARRAY['{PROBLEM_NEW}', '{BLOCK_FN}', '{EXPORT_FN}', '{LOCK_FN}', '{FENCE_FN}', '{M.CLOSE}',
+                                     '{M.PREPARE}', '{M.APPROVE}', '{M.REJECT}', '{M.MANIFEST}'] LOOP
+                IF has_function_privilege(g, f, 'EXECUTE')
+                   <> ((g = 'hyperchat_app' AND f IN ('{EXPORT_FN}', '{M.APPROVE}', '{M.REJECT}', '{M.MANIFEST}'))
+                       OR (g = 'hyperchat_ledger' AND f IN ('{M.CLOSE}', '{M.PREPARE}'))) THEN
                     bad := bad || format('%s EXECUTE %s', g, f);
                 END IF;
             END LOOP;
         END LOOP;
+        -- the L2 fence: every source relation carries the enabled statement trigger, and only those
+        IF (SELECT array_agg(c.relname::text ORDER BY c.relname) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+            WHERE t.tgfoid = '{FENCE_FN}'::regprocedure AND t.tgenabled = 'O'
+              AND t.tgname = c.relname || '_payout_fence') IS DISTINCT FROM ARRAY[{M._q(sorted(FENCED))}]::text[]
+           OR (SELECT count(*) FROM pg_trigger t WHERE t.tgfoid = '{FENCE_FN}'::regprocedure) <> {len(FENCED)} THEN
+            bad := bad || 'the payout source fence is not on exactly the source relations';
+        END IF;
         IF (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
             AND proname = 'ledger_payout_batch_problem') <> 1 THEN
             bad := bad || 'ledger_payout_batch_problem has more than one overload';
@@ -314,9 +415,18 @@ def upgrade() -> None:
                    "FOR EACH ROW EXECUTE FUNCTION public.ledger_entries_append_only()")
         op.execute(f"CREATE TRIGGER {table}_append_only_truncate BEFORE TRUNCATE ON public.{table} "
                    "FOR EACH STATEMENT EXECUTE FUNCTION public.ledger_entries_append_only()")
+    op.execute("ALTER TABLE public.ledger_payout_batch_lines DROP CONSTRAINT "
+               "ledger_payout_batch_lines_excluded_reason_check")
+    op.execute("ALTER TABLE public.ledger_payout_batch_lines ADD CONSTRAINT ledger_payout_batch_lines_excluded_reason_check "
+               f"CHECK (excluded_reason IN ({M._q(EXCLUDED)}))")
+    op.execute(FENCE_SQL)
+    op.execute(LOCK_SQL)
+    for table in FENCED:  # L2: shared payout lock for every writer of a block, gate or balance source
+        op.execute(f"CREATE TRIGGER {table}_payout_fence AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE "
+                   f"ON public.{table} FOR EACH STATEMENT EXECUTE FUNCTION {FENCE_FN}")
     op.execute(BLOCK_SQL)
     op.execute(PROBLEM_SQL)  # the new two-argument function first; its callers are re-rendered next
-    for sql in (APPROVE_SQL, MANIFEST_SQL, REJECT_SQL, PREPARE_SQL, EXPORT_SQL):
+    for sql in (APPROVE_SQL, MANIFEST_SQL, REJECT_SQL, PREPARE_SQL, CLOSE_SQL, EXPORT_SQL):
         op.execute(sql)
     op.execute(f"DROP FUNCTION {M.PROBLEM}")  # exactly one overload remains
     for table in NEW_TABLES:
@@ -324,7 +434,7 @@ def upgrade() -> None:
         op.execute(f"GRANT SELECT ON public.{table} TO hyperchat_readonly")
     for table in APP_READ:
         op.execute(f"GRANT SELECT ON public.{table} TO hyperchat_app")
-    op.execute(f"REVOKE ALL ON FUNCTION {PROBLEM_NEW}, {BLOCK_FN}, {EXPORT_FN} FROM {EVERYONE}")
+    op.execute(f"REVOKE ALL ON FUNCTION {PROBLEM_NEW}, {BLOCK_FN}, {EXPORT_FN}, {LOCK_FN}, {FENCE_FN} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {EXPORT_FN} TO hyperchat_app")
     op.execute(SELF_CHECK_SQL)
 
@@ -335,19 +445,29 @@ def downgrade() -> None:
         BEGIN
             IF EXISTS (SELECT 1 FROM public.ledger_payout_exports)
                OR EXISTS (SELECT 1 FROM public.ledger_payout_batch_events WHERE event = 'exported')
+               OR EXISTS (SELECT 1 FROM public.ledger_payout_batch_lines
+                          WHERE excluded_reason IN ('payout_block', 'payout_gate_closed'))
                OR EXISTS (SELECT 1 FROM public.ledger_payout_batch_events e WHERE e.event IN ('rejected', 'expired')
                           AND EXISTS (SELECT 1 FROM public.ledger_payout_batch_events m WHERE m.batch_id = e.batch_id
                                       AND m.event = 'manifested')) THEN
-                RAISE EXCEPTION 'downgrade of 9007 stopped: payout exports exist, or a manifested batch was rejected '
-                                'or expired (rollback of a deployed ledger is a restore)';
+                RAISE EXCEPTION 'downgrade of 9007 stopped: payout exports exist, a manifested batch was rejected '
+                                'or expired, or a line was excluded for a payout block (rollback of a deployed '
+                                'ledger is a restore)';
             END IF;
         END $$
     """)
     op.execute(f"DROP FUNCTION {EXPORT_FN}")
     op.execute(M.PROBLEM_SQL)  # the one-argument function back, then its callers as 0090 rendered them
-    for sql in (M.APPROVE_SQL, M.MANIFEST_SQL, M.REJECT_SQL, M.PREPARE_SQL):
+    for sql in (M.APPROVE_SQL, M.MANIFEST_SQL, M.REJECT_SQL, M.PREPARE_SQL, M.CLOSE_SQL):
         op.execute(_replace_fn(sql))
     op.execute(f"DROP FUNCTION {PROBLEM_NEW}, {BLOCK_FN}")
+    for table in FENCED:
+        op.execute(f"DROP TRIGGER {table}_payout_fence ON public.{table}")
+    op.execute(f"DROP FUNCTION {FENCE_FN}, {LOCK_FN}")
+    op.execute("ALTER TABLE public.ledger_payout_batch_lines DROP CONSTRAINT "
+               "ledger_payout_batch_lines_excluded_reason_check")
+    op.execute("ALTER TABLE public.ledger_payout_batch_lines ADD CONSTRAINT ledger_payout_batch_lines_excluded_reason_check "
+               f"CHECK (excluded_reason IN ({M._q(EXCLUDED_OLD)}))")
     op.execute(f"REVOKE ALL ON FUNCTION {M.PROBLEM} FROM {EVERYONE}")
     op.execute("DROP TABLE public.ledger_payout_export_deliveries, public.ledger_payout_exports")
     op.execute("DROP INDEX public.ledger_payout_batch_events_manifested")

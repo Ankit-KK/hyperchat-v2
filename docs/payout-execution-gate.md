@@ -27,12 +27,95 @@ open | approved | manifested --reject--> rejected      open | approved | manifes
 * Audit: the `exported` event, the export row, one `ledger_payout_export_deliveries` row per delivery (actor, grant,
   sha256, time; the delivery count and last delivery are derived from them) and a `payout_export_delivered` security
   log line.
-* **W4 blocks and gate.** Approval, the manifest, the export and every re-delivery refuse, writing nothing and leaving
-  the step-up grant unspent, with `payout_gate_closed` (`payment_payout_gate()` is closed for every provider, or for a
-  provider a creator in the batch was paid through) or `payout_block` (`payout_blocks_in_force` reports any row for a
-  creator in the batch). Both are read inside the action's transaction. W4's evidence writers do not take the payout
-  lock, so a block committed while an action is running is not seen by that action. One blocked creator holds the whole
-  batch, and a new walk includes that creator again: the walker does not yet exclude them. Rejection stays allowed.
+* **W4 blocks and gate, at all four points (LB-0090, owner 12-13).** Blocks come from 0084
+  (`payout_blocks_in_force`, `payment_payout_gate()`), and every check below uses the same predicate at `now()`.
+  * **Construction** (`ledger_payout_batch_close`). If no provider's gate is open, the build refuses
+    `payout_gate_closed` and writes nothing. The walker checks the gate first, before anything else, so a refused walk
+    writes nothing either. Otherwise a creator with any block in force gets an **excluded** line, `payout_gate_closed`
+    when that creator's provider gate is closed and `payout_block` otherwise. Its instruction is voided at once, as for
+    `account_missing`, so the amount stays owed, is never treated as paid, and the next walk evaluates it again.
+  * **Approval, manifest, export and every re-delivery** refuse the whole batch with `payout_gate_closed` or
+    `payout_block` if a block appears after the build. They write nothing and leave the step-up grant unspent.
+  * A blocked creator therefore never reaches a manifest or an export. Lines and manifests are never edited. A batch
+    held by a later block is rejected by the owner (allowed until it is exported), which voids its instructions. The
+    next walk builds a **new** batch that excludes the blocked creator, and the owner approves that batch afresh.
+
+## Concurrency: the payout fence (L2, owner 12-13)
+
+A block is not written by anyone: it is derived from source facts, such as evidence, PAY-15 state, monitor runs,
+reconciler findings and ledger rows. So the fence is on the sources.
+
+* **Writers.** Every source table carries the statement trigger `<table>_payout_fence`:
+  * The tables are 9007's `FENCED`. They are every base table read by `payment_payout_block_rows`,
+    `payment_payout_gate`, `payout_blocks_in_force`, `payment_stripe_coverage` and `ledger_payout_figures`.
+  * Each statement that writes one takes `pg_advisory_xact_lock_shared(1887003233, 0)` (key 'pyba') until commit,
+    whoever writes: a definer, app SQL, the ETL or psql.
+  * Shared holders never wait for each other.
+  * A test derives the same table set from the catalog (T4), so a new source without the fence fails CI.
+* **Payout actions.** The six actions are walk prepare, close, approve, reject, manifest and export/re-delivery. Each
+  calls `ledger_payout_lock()` as its first statement, which:
+  * refuses unless the transaction is READ COMMITTED (a REPEATABLE READ snapshot predates the lock);
+  * bounds `lock_timeout` to at most 5 s;
+  * takes the same key EXCLUSIVE;
+  * refuses when the transaction is older than 30 s, because the gate's freshness clocks read `now()`.
+
+  A refusal raises `lock_not_available`, so nothing is written. The API answers `503 busy`, and the grant is not spent.
+* **Guarantee.** A source write committed before the action took the lock is seen by the action's re-check, which runs
+  in a later statement. A writer holding the shared lock makes the action wait, then the action sees the write. A
+  writer arriving while the action holds the lock, or is queued for it, waits until the action commits. Its block is
+  then caught by every later stage. No source fact commits inside an action's decision window.
+
+### Lock order
+
+* **Writers:** `pyba` SHARED is taken at their first source write. This may come after locks they already hold: a
+  donation row lock, `hyperchat:efw:*`, `hyperchat:capture-unfinalized:*`, `hyperchat:payment-recovery`,
+  `hyperchat:reversal-monitor` (0084), `ledg`, or `payment_accounting_state` FOR UPDATE. Their existing mutual order is
+  unchanged.
+* **Payout actions:** `pyba` EXCLUSIVE is outermost: the first lock after the step-up grant row (`stepup_consume`
+  locks only the request's own grant row). After it they take only these locks:
+  * rows of the payout-private tables (batches, lines, events, manifests, voids, exports, deliveries);
+  * their own step-up grant (`stepup_authorize`);
+  * the FOR KEY SHARE that the foreign keys of new lines and voids take on `streamers` and
+    `ledger_payout_instructions`.
+
+  Every read of a block, gate, figure or account is a plain SELECT. T7 checks this statically.
+
+### Deadlock analysis
+
+* **D1, the payout side.** Under the exclusive lock, an action never waits for a lock that a source writer holds, with
+  one exception covered by D3. Reads never wait on row locks. The payout-private rows and the request's own grant are
+  never locked by a source writer.
+* **D2, the writer side.** No source writer locks a payout-private row.
+* **D3, foreign keys.**
+  * Lines and voids take KEY SHARE on `streamers` and `ledger_payout_instructions` rows.
+  * KEY SHARE conflicts only with FOR UPDATE, DELETE or a key change. FOR NO KEY UPDATE and ordinary UPDATEs do not
+    conflict with it.
+  * The FOR UPDATE row locks on `streamers` in the code are in profile, settings, name, owner and image writes. None of
+    those transactions writes a fenced table.
+  * Nothing locks instruction rows FOR UPDATE.
+  * Deleting a creator who is in a batch being built could form a cycle. PostgreSQL's deadlock detector would abort one
+    side (40P01), and nothing would be written or half-written. The creator delete fails on the RESTRICT foreign keys
+    anyway.
+* **D4, queueing.**
+  * A new shared request queues behind a waiting exclusive one, so actions are not starved.
+  * This could form a soft cycle: writer A holds the shared lock and waits for a row that writer B holds, while B
+    queues for the shared lock behind the waiting action.
+  * PostgreSQL's deadlock detector resolves this by reordering the wait queue: B is granted ahead of the action.
+    Nobody is aborted; the delay is at most `deadlock_timeout`.
+  * T8 exercises the webhook shape and asserts zero 40P01.
+* **The lock mode never changes direction.** Writers never take `pyba` exclusive, and actions never take it shared
+  first and then upgrade. T7 asserts that only `ledger_payout_lock` and `payout_source_fence` mention the key.
+* **Liveness.**
+  * An action waits at most 5 s and then refuses `busy`.
+  * A writer waits at most one payout action's transaction. That is milliseconds, because there is no network call
+    inside: the CSV is built in SQL.
+  * While an action is queued, new source writes wait behind it for at most the same 5 s.
+
+### Not built (owner approval pending)
+
+The proposal's post-export `withdraw_requested` / `withdrawn` states and the owner-only reject are not built. Today's
+reject and expiry are unchanged.
+
 * An exported batch keeps its instructions deducted from the creators' balances. There is **no abandon path**. If the
   file was never used, the owner voids it by hand after confirming that nothing was paid (an owner-run SQL
   statement, recorded in the owner's own log); until then the balance stays deducted.

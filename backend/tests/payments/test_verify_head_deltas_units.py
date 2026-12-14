@@ -1813,12 +1813,20 @@ EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")
 EXPORT_FN = "ledger_payout_export_batch"
 BLOCK_FN = "ledger_payout_batch_payment_block"  # owner-only: W4's gate and blocks, read by every step
 EXPORT_REPLACED = {"ledger_payout_batch_problem", "ledger_payout_batch_approve", "ledger_payout_manifest_build",
-                   "ledger_payout_batch_reject", "ledger_payout_walk_prepare"}
+                   "ledger_payout_batch_reject", "ledger_payout_walk_prepare", "ledger_payout_batch_close"}
+FENCE_FNS = {"ledger_payout_lock", "payout_source_fence"}  # L2 (owner 12-13): owner-only, no runtime EXECUTE
+FENCED = ("donation_accounting_evaluations", "donation_reversals", "donations", "ledger_adjustments", "ledger_entries",
+          "ledger_payout_instruction_voids", "ledger_payout_instructions", "ledger_payout_rules",
+          "payment_accounting_state", "payment_evidence_mismatch_resolutions", "payment_integrity_events",
+          "payment_monitor_runs", "payment_reversal_monitor_runs", "payment_webhook_events", "stripe_charge_snapshots",
+          "stripe_reconciler_findings", "stripe_reconciler_resolutions")
 
 
-def test_the_export_head_adds_two_tables_and_one_definer_and_replaces_only_the_five_batch_functions():
-    """Head 9007: two catalog-only append-only tables, one app definer, the batch check in its two-argument form and
-    four 0090 functions re-rendered; every other function, pin and ACL is the batches head's exactly."""
+def test_the_export_head_adds_two_tables_one_definer_and_the_fence_and_replaces_only_the_six_batch_functions():
+    """Head 9007: two catalog-only append-only tables, one app definer, the batch check in its two-argument form, five
+    0090 functions re-rendered (the payout lock through the helper; the close applies 0084's blocks), and the L2 fence:
+    the owner-only lock helper and trigger function, and one statement trigger on each source table. Every other
+    function, pin, trigger and ACL is the batches head's exactly."""
     heads = list(verify.HEAD_DELTAS)
     before = snapshot.canonical(after_fields(heads[heads.index(EXPORT_HEAD) - 1]))
     snap = snapshot.canonical(after_fields(EXPORT_HEAD))
@@ -1827,16 +1835,21 @@ def test_the_export_head_adds_two_tables_and_one_definer_and_replaces_only_the_f
     assert snap == FIXTURE_EXPORT["snapshots"][FIXTURE_EXPORT["heads"][EXPORT_HEAD]]
     assert snapshot.behaviour(i10_problems, snap, EXPORT_HEAD) == FIXTURE_EXPORT["behaviours"][
         FIXTURE_EXPORT["behaviour_heads"][EXPORT_HEAD]]
-    assert set(snap["functions"]) - set(before["functions"]) == {EXPORT_FN, BLOCK_FN}
+    assert set(snap["functions"]) - set(before["functions"]) == {EXPORT_FN, BLOCK_FN} | FENCE_FNS
     assert set(snap["definers"]) - set(before["definers"]) == {EXPORT_FN}
     assert snap["functions"]["ledger_payout_batch_problem"]["args"] == "p_batch bigint, p_for text"
     assert set(snap["triggers"]) - set(before["triggers"]) == {
-        f"{t}.{t}_append_only{x}" for t in EXPORT_TABLES for x in ("", "_truncate")}
+        f"{t}.{t}_append_only{x}" for t in EXPORT_TABLES for x in ("", "_truncate")} | {
+        f"{t}.{t}_payout_fence" for t in FENCED}
+    assert {snap["triggers"][f"{t}.{t}_payout_fence"][0] for t in FENCED} == {"payout_source_fence"}
+    assert set(before["triggers"]) <= set(snap["triggers"])
     assert snap["no_data_relations"] == sorted({*before["no_data_relations"], *EXPORT_TABLES})
     changed = {n for n in snap["pins"] if snap["pins"][n] != before["pins"].get(n)}
-    assert changed == EXPORT_REPLACED | {EXPORT_FN, BLOCK_FN}  # exactly these pins moved
-    moved = {"functions": {"ledger_payout_batch_problem", EXPORT_FN, BLOCK_FN}, "fn_acls": {EXPORT_FN, BLOCK_FN},
-             "pins": EXPORT_REPLACED | {EXPORT_FN, BLOCK_FN}}  # headers and ACLs of the re-rendered four do not move
+    assert changed == EXPORT_REPLACED | {EXPORT_FN, BLOCK_FN} | FENCE_FNS  # exactly these pins moved
+    assert all(not snap["fn_acls"][n] for n in FENCE_FNS)
+    moved = {"functions": {"ledger_payout_batch_problem", EXPORT_FN, BLOCK_FN} | FENCE_FNS,
+             "fn_acls": {EXPORT_FN, BLOCK_FN} | FENCE_FNS,
+             "pins": EXPORT_REPLACED | {EXPORT_FN, BLOCK_FN} | FENCE_FNS}  # re-rendered headers and ACLs do not move
     for k, names in moved.items():
         assert {n: v for n, v in snap[k].items() if n not in names} ==             {n: v for n, v in before[k].items() if n not in names}, k
     assert snap["roles"] == before["roles"]

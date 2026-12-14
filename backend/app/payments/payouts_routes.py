@@ -11,6 +11,7 @@ import uuid
 
 import hashlib
 
+import psycopg
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 from psycopg.rows import dict_row
@@ -42,6 +43,7 @@ _REFUSALS = {
     "already_approved": (409, "You already approved this batch"),
     "payout_block": (409, "A payment block is in force for a creator in this batch: resolve it, or reject the batch"),
     "payout_gate_closed": (409, "The payout gate is closed: check the payment monitors and evidence, then try again"),
+    "busy": (503, "Another payout action or a payment update is in progress: try again in a moment"),
     "balance_changed": (409, "A creator's balance fell since the build (refund, hold or dispute): reject the batch "
                              "and walk again"),
 }
@@ -117,6 +119,8 @@ async def _run(request: Request, stepup: StepUp, target: str, params: dict, sql:
             row = await cur.fetchone()
             if row["o_result"] not in ok:
                 raise _Refused(row["o_result"])  # rolls the consumption back: the grant is not spent
+    except psycopg.errors.LockNotAvailable:  # the payout lock (L2 fence): nothing written, the grant not spent
+        raise AuthError(*_REFUSALS["busy"], "busy", code="busy") from None
     except _Refused as refused:
         status, message = _REFUSALS[str(refused)]
         raise AuthError(status, message, str(refused), code=str(refused)) from None

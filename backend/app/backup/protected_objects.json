@@ -812,6 +812,10 @@
    "from": "0001",
    "roles": []
   },
+  "public.ledger_payout_lock(interval)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.ledger_payout_manifest_build(bigint)": {
    "from": "0001",
    "roles": [
@@ -1109,6 +1113,10 @@
    "roles": []
   },
   "public.payout_blocks_in_force(uuid,timestamp with time zone)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.payout_source_fence()": {
    "from": "0001",
    "roles": []
   },
