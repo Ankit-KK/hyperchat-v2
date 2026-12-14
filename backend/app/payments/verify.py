@@ -1393,6 +1393,27 @@ _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustm
               "ledger_payout_instruction_voids")  # 0075
 _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
                  "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
+_EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")  # 0097
+_PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 (CI is PG17 only); the replaced 0090 functions (every payout action
+    # now takes the payout lock through ledger_payout_lock; the close applies 0084's blocks, LB-0090), the W4 check, the
+    # export, and the L2 fence's lock helper and trigger function; reject is owner-only (owner decision 12-13)
+    "ledger_payout_batch_problem": "0b2e6cc8f1fdb01f2640306c2edcd3ae",
+    "ledger_payout_batch_approve": "c6295e9d28597aec472531df94cee1ac",
+    "ledger_payout_manifest_build": "ca9131bfb76983790105b40f447054e3",
+    "ledger_payout_batch_reject": "8559319fb8fe27abf88ce8b61c9ae365",
+    "ledger_payout_walk_prepare": "4a4ffe9282e8faf7ec9d1936969ad14a",
+    "ledger_payout_batch_close": "9f74bd62255021c4088e12ccea8307aa",
+    "ledger_payout_batch_payment_block": "4b6d7010ad95cfd11adf7b63d2218319",
+    "ledger_payout_export_batch": "e099df8d663badb046ea8ddeea61ae2b",
+    "ledger_payout_lock": "fe80fc79d14d4870ad78b721c542ff18",
+    "payout_source_fence": "911b4f82a13a5ed0b3b0fe1e614d8e38"}
+# L2 (owner 12-13): every base table the 0084 block / gate predicates and 0075's figures read (0097's FENCED)
+_PAYOUT_FENCED = ("donation_accounting_evaluations", "donation_reversals", "donations", "ledger_adjustments",
+                  "ledger_entries", "ledger_payout_instruction_voids", "ledger_payout_instructions",
+                  "ledger_payout_rules", "payment_accounting_state", "payment_evidence_mismatch_resolutions",
+                  "payment_integrity_events", "payment_monitor_runs", "payment_reversal_monitor_runs",
+                  "payment_webhook_events", "stripe_charge_snapshots", "stripe_reconciler_findings",
+                  "stripe_reconciler_resolutions")
 _PAYOUT_BATCH_PINS = {  # md5(prosrc), read on PG17 and PG15 (identical)
     "ledger_payout_config_guard": "88b99029f5247314660830730c2ec317",
     "ledger_payout_account_fingerprint": "852476f13dbcbc611656f98d1b0a6dae",
@@ -2424,6 +2445,44 @@ HEAD_DELTAS = {
         relations={"ledger_stripe_posting_switch": {"data": False}},
         table_acls={"ledger_stripe_posting_switch": OWNER_ONLY},
         runtime_rights={"ledger_stripe_posting_switch": frozenset()},
+    ),
+    "0097": _delta(
+        "payout path PR-B, EXPORT ONLY (nothing is paid or executed; owner 12-09): two append-only tables "
+        "(0067's ledger_entries_append_only; readonly SELECT, app SELECT on the deliveries only: no runtime role "
+        "reads the export body), the one step-up bound export definer (EXECUTE hyperchat_app; the actor is the "
+        "claimed grant's user, who must be the recorded owner account), and ledger_payout_batch_problem replaced by "
+        "its two-argument form (the one-argument signature is dropped) with approve, manifest, reject and "
+        "walk_prepare re-rendered from 0090 (call site, terminal-event list and expiry clock; reject owner-only, owner decision 12-13); the owner-only "
+        "ledger_payout_batch_payment_block refuses every step while 0084's gate is closed or a block is in force. "
+        "L2 fence (owner 12-13): the statement trigger payout_source_fence (payout lock SHARED) on every block, gate "
+        "and figures source table, and the owner-only ledger_payout_lock (EXCLUSIVE, READ COMMITTED only, bounded "
+        "wait) that every payout action calls first. LB-0090: ledger_payout_batch_close re-rendered from 0090 refuses "
+        "while no gate is open and excludes a creator with a block in force (its instruction voided).",
+        functions={"ledger_payout_batch_problem": _fn("p_batch bigint, p_for text", "text", "plpgsql", _SPT_ONLY,
+                                                      volatile="s"),
+                   "ledger_payout_batch_payment_block": _fn("p_batch bigint", "text", "plpgsql", _SPT_ONLY,
+                                                            volatile="s"),
+                   "ledger_payout_export_batch": _fn("p_batch bigint", "record", "plpgsql", _SPT_ONLY),
+                   "ledger_payout_lock": _fn("p_max_skew interval", "void", "plpgsql", _SPT_ONLY),
+                   "payout_source_fence": _fn("", "trigger", "plpgsql", _SPT_ONLY)},
+        pins=_PAYOUT_EXPORT_PINS,
+        triggers={**{(t, f"{t}_append_only{x}"): ("ledger_entries_append_only", "BEFORE", level, events)
+                     for t in _EXPORT_TABLES
+                     for x, level, events in (("", "ROW", frozenset({"UPDATE", "DELETE"})),
+                                              ("_truncate", "STATEMENT", frozenset({"TRUNCATE"})))},
+                  **{(t, f"{t}_payout_fence"): ("payout_source_fence", "AFTER", "STATEMENT",
+                                                frozenset({"INSERT", "UPDATE", "DELETE", "TRUNCATE"}))
+                     for t in _PAYOUT_FENCED}},
+        definers=frozenset({"ledger_payout_export_batch"}),
+        fn_acls={"ledger_payout_batch_problem": frozenset(), "ledger_payout_batch_payment_block": frozenset(),
+                 "ledger_payout_export_batch": frozenset({"hyperchat_app"}), "ledger_payout_lock": frozenset(),
+                 "payout_source_fence": frozenset()},
+        relations={t: {"data": False} for t in _EXPORT_TABLES},
+        table_acls={"ledger_payout_exports": {"hyperchat_readonly": ("SELECT",)},
+                    "ledger_payout_export_deliveries": {"hyperchat_readonly": ("SELECT",),
+                                                        "hyperchat_app": ("SELECT",)}},
+        runtime_rights={"ledger_payout_exports": frozenset(),
+                        "ledger_payout_export_deliveries": frozenset({("hyperchat_app", "SELECT")})},
     ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
