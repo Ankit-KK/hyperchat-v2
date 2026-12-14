@@ -1,4 +1,4 @@
-"""A1 core (migration 9102, placeholder) on PostgreSQL: settlement FX at the actual evidenced rate.
+"""A1 core (migration 0098) on PostgreSQL: settlement FX at the actual evidenced rate.
 
 A recognized non-INR donation is unsettled (ledger_fx_unsettled, both gateways) until its ledger_fx_settlements record
 exists; the record marks it settled, a zero difference included, and an fx_settlement_adjustment entry is written only

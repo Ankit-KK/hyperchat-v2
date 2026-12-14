@@ -263,7 +263,7 @@ def _fx_entry(did: str, minor: int = 0, inr: int = 37, version: int = 1) -> str:
 
 @pytest.mark.parametrize("inr", [-37, 37])  # W9 posts the signed INR difference, either way
 def test_unsettled_fx_stays_reported_until_a_settlement_record_not_a_bare_fx_entry(inr):
-    """9102 (A1): the settlement record is the marker, a ZERO difference included; a bare fx entry explains nothing.
+    """0098 (A1): the settlement record is the marker, a ZERO difference included; a bare fx entry explains nothing.
     No Stripe record can exist before A4's evidence, so a Stripe non-INR donation stays unsettled."""
     sid = _creator()
     did = _stripe_paid(sid, rate_id=_rate())

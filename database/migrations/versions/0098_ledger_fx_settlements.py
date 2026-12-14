@@ -2,8 +2,8 @@
 register K1, K2). SHADOW ONLY: nothing pays, and no creator or platform figure moves (D1, who bears the FX difference,
 is not decided).
 
-Revision ID: 9102  (PLACEHOLDER: the coordinator assigns the final number)
-Revises: 0094  (#345's settlement records, renumbered from 9006)
+Revision ID: 0098  (assigned by the owner 2026-12-14)
+Revises: 0097  (payout export; 0094 holds #345's settlement records)
 
 * ledger_fx_settlements   one append-only record per recognized non-INR donation (UNIQUE donation_id; 0067's
                           ledger_entries_append_only, the owner too; hyperchat_readonly SELECT only). It keeps the
@@ -45,15 +45,15 @@ import types
 
 from alembic import op
 
-revision = "9102"
-down_revision = "0094"
+revision = "0098"
+down_revision = "0097"
 branch_labels = None
 depends_on = None
 
 
 def _load(name: str) -> types.ModuleType:
     (path,) = pathlib.Path(__file__).parent.glob(name)
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.name[:4]}_for_9102", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.name[:4]}_for_0098", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -257,7 +257,7 @@ SELF_CHECK_SQL = f"""
             bad := bad || 'a function without search_path = pg_catalog, pg_temp'::text;
         END IF;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '9102 stopped: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '0098 stopped: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """
@@ -283,7 +283,7 @@ def downgrade() -> None:
         DO $$
         BEGIN
             IF EXISTS (SELECT 1 FROM {TABLE}) THEN
-                RAISE EXCEPTION 'downgrade of 9102 refused: settlement FX records exist (rollback of a deployed ledger '
+                RAISE EXCEPTION 'downgrade of 0098 refused: settlement FX records exist (rollback of a deployed ledger '
                                 'is a restore)';
             END IF;
         END $$

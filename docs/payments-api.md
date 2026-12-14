@@ -699,7 +699,7 @@ Shadow only: nothing here pays or settles (P-8).
 - **Provisional FX:** a non-INR donation is posted at its checkout-time ECB conversion (`amount_inr`). The conversion
   must be proved against `exchange_rates`, else `refused_fx_unverified` and nothing is written. Each posted donation
   gets one append-only `ledger_fx_provisional` row (`hyperchat_readonly` may read it).
-- **Settlement FX (A1, migration 9102, placeholder number):** `ledger_fx_settlements` holds one append-only record per
+- **Settlement FX (A1, migration 0098):** `ledger_fx_settlements` holds one append-only record per
   non-INR donation: provider, original currency and amount, the provisional INR and rate, the actual settled INR and
   rate (`settled / amount`, 8 places), the signed difference and the evidence (its line, match and reference). The
   record is the settled marker, a zero difference included. Only a non-zero difference also writes a
@@ -712,7 +712,7 @@ Shadow only: nothing here pays or settles (P-8).
   refused, nothing is overwritten, and a critical `fx_settlement_conflict` alert is raised (once per donation
   and reason per day). Creator figures are unchanged: no payout figure, share or creator surface reads the records.
 - **L-FX-1:** `ledger_fx_unsettled(streamer, as_of)` (owner-only) lists the provisional conversions that no settlement
-  record explains yet: since 9102, every recognized non-INR donation on either gateway without a record (a bare fx
+  record explains yet: since 0098, every recognized non-INR donation on either gateway without a record (a bare fx
   entry explains nothing). They block those donations' payouts: the payout path (`ledger_payout_figures`, 0075) must block on
   this function. 0083 does not touch 0075; its Stripe rule stays non-payable.
 - **Checker:** `app.ledger.check` L7 requires one matching FX record per non-INR Stripe recognition.
