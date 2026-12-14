@@ -117,13 +117,13 @@ PERTURB = {
                 "UPDATE public.streamers SET user_id = (SELECT id FROM u) WHERE id = %(sid)s",
     "a linked account": "INSERT INTO public.users (email, role, streamer_id) VALUES "
                         "('smokefixture-owner@smokeharness.invalid', 'streamer', %(sid)s)",
-    "an application": "INSERT INTO public.user_signups (name, email, mobile_number, streamer_id, status) VALUES "
+    "an application": "INSERT INTO public.user_signups (name, email, mobile_number, streamer_id, review_status) VALUES "
                       "('Smoke', 'smokefixture-signup@smokeharness.invalid', '+91 99999 00009', %(sid)s, 'approved')",
     "suspended": "UPDATE public.streamers SET status = 'suspended' WHERE id = %(sid)s",
 }
 
 
-REFUSED_BY_DB = {"suspended"}  # 0023: only an active creator is suspended
+REFUSED_BY_DB: dict[str, str] = {}  # case -> the SQLSTATE the database answers (none today: the owner can do all)
 
 
 @requires_db
@@ -133,8 +133,9 @@ def test_the_self_check_refuses_a_perturbed_fixture(fixture, case):
     assert sf.problems(owner, SLUG) == []
     try:
         owner.execute(PERTURB[case], {"sid": sid, "hidden": dons[sf.HIDDEN]})
-    except psycopg.Error:  # the database itself refuses the perturbation: the fixture is unchanged
-        assert sf.problems(owner, SLUG) == [] and case in REFUSED_BY_DB, case
+    except psycopg.Error as exc:  # only a listed refusal counts; any other error (a typo) fails the test
+        assert REFUSED_BY_DB.get(case) == exc.sqlstate, (case, exc.sqlstate, str(exc))
+        assert sf.problems(owner, SLUG) == []
         return
     assert case not in REFUSED_BY_DB and sf.problems(owner, SLUG), case
 
