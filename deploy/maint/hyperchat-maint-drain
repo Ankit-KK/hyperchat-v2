@@ -266,7 +266,10 @@ cmd_boot_check() {  # at boot: every state file of a previous boot means timers 
     install -d -m 0755 -o "$HCM_OWNER_UID" "$HCM_RUNDIR" "$HCM_RUNDIR/alert" 2>/dev/null || true
     for u in $FOREVER_TIMERS; do
       [ "$(load_state "$u.timer")" = not-found ] && continue
-      last=$(sc show -p LastTriggerUSec --value --timestamp=unix "$u.timer" 2>/dev/null); last=${last#@}
+      # systemd 255 (DEV, Ubuntu 24.04) ignores --timestamp=unix with --value and prints "Mon 2026-12-14 13:17:58 UTC";
+      # 259 prints "@1797022667"; both are read, anything else (n/a, empty) is undetermined
+      last=$(sc show -p LastTriggerUSec --value --timestamp=unix "$u.timer" 2>/dev/null)
+      case $last in @*) last=${last#@} ;; ""|n/a) last="" ;; *) last=$(date -u -d "$last" +%s 2>/dev/null || true) ;; esac
       if ! [[ $last =~ ^[0-9]+$ ]] || ! [[ $since =~ ^[0-9]+$ ]]; then undetermined="$undetermined $u"; continue; fi
       if [ "$last" -ge "$since" ] && [ "$last" -lt "$bstart" ]; then
         units="$units $u.service"; from1="$from1 $u.service"

@@ -188,6 +188,13 @@ check "the off-site copy that fired before the maintenance is not reported" test
 check "apt-daily-upgrade without a readable trigger: could NOT be determined (fail closed)" grep -q 'apt-daily-upgrade could not be read' "$HYPERCHAT_MAINT_RUNDIR/alert/boot-undetermined"
 check "the unavailable journal is reported too (boot-unverified)" grep -q 'journal is unavailable' "$HYPERCHAT_MAINT_RUNDIR/alert/boot-unverified" 2>/dev/null || grep -q 'previous-boot journal unavailable' "$T/err"
 check "the holder record is consumed" test ! -e "$HYPERCHAT_MAINT_STATEDIR/holder.state"
+echo "# 13b. the same with systemd 255's calendar-form LastTriggerUSec (it ignores --timestamp=unix with --value)"
+touch "$D/datefmt"; rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*
+printf 'boot_id=00000000-0000-0000-0000-000000000000\nsince_epoch=%s\npid=1\nstart=1\nreason=library restart\n' $((now - 3600)) >"$HYPERCHAT_MAINT_STATEDIR/holder.state"
+FAKE_JOURNAL_FAIL=1 "$DRAIN" boot-check 2>/dev/null
+check "the skipped backup is found from the calendar-form stamp too" grep -q 'no log needed' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-pgbackup.service"
+check "...and the off-site copy before the maintenance is still not reported" test ! -e "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
+rm -f "$D/datefmt"
 echo "# 14. no journal and no holder record: fail closed (boot-unverified), stating that no job was waiting on the lock"
 rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*
 FAKE_JOURNAL_FAIL=1 "$DRAIN" boot-check 2>"$T/err"; expect_rc "boot-check with journalctl -b -1 failing" 0 $?

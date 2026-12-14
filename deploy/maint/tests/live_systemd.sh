@@ -268,7 +268,7 @@ Persistent=true
 UNIT
 systemctl daemon-reload; systemctl start hcmaint-test-pers.timer
 # a calendar (realtime) timer, as the forever jobs' are: its trigger is what Persistent= stamps (a monotonic one may not be)
-wait_for 20 bash -c "systemctl show -p LastTriggerUSec --value --timestamp=unix hcmaint-test-pers.timer | grep -q '^@[0-9]'" \
+wait_for 20 bash -c "systemctl show -p LastTriggerUSec --value --timestamp=unix hcmaint-test-pers.timer | grep -qE '^(@[0-9]|[A-Z][a-z]{2} [0-9]{4}-)'" \
   || fail "the test timer never triggered (LastTriggerUSec=$(systemctl show -p LastTriggerUSec --value --timestamp=unix hcmaint-test-pers.timer))"
 now=$(date +%s)
 printf 'boot_id=00000000-0000-0000-0000-000000000000\nsince_epoch=%s\npid=1\nstart=1\nreason=live test\n' $((now - 300)) >"$R/state/holder.state"

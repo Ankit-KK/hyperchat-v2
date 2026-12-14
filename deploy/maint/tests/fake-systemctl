@@ -9,7 +9,9 @@ prop() { cat "$D/$1.$2" 2>/dev/null; }
 case ${1:-} in
   show) u=${!#}  # show -p PROP --value [--timestamp=unix] UNIT
     case $3 in
-      LastTriggerUSec) if [ -e "$D/$u.lasttrigger" ]; then echo "@$(cat "$D/$u.lasttrigger")"; else echo "n/a"; fi ;;
+      LastTriggerUSec) if [ -e "$D/$u.lasttrigger" ]; then  # systemd 255 prints the calendar form even with --timestamp=unix
+          if [ -e "$D/datefmt" ]; then date -u -d "@$(cat "$D/$u.lasttrigger")" '+%a %Y-%m-%d %H:%M:%S UTC'; else echo "@$(cat "$D/$u.lasttrigger")"; fi
+        else echo "n/a"; fi ;;
       LoadState) if [ -e "$D/$u.active" ]; then echo loaded; else echo not-found; fi ;;
       MainPID) if [ "$(prop "$u" active)" = active ] && [ "${u##*.}" = service ]; then echo 4242; else echo 0; fi ;;
       *) echo "" ;;
