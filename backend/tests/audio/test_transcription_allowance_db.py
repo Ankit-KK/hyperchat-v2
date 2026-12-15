@@ -48,9 +48,23 @@ def ask(did: str, times: int = 1) -> list[str]:
     return sorted(run(all_()))
 
 
+class Answers(FakeSarvam):
+    """A provider that gives `result`, or raises it."""
+
+    def __init__(self, result):
+        super().__init__()
+        self.result = result
+
+    async def transcribe(self, audio):
+        self.calls.append(audio)
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
 def attempt(client, did: str, result) -> int:
     """Runs the donation's job until it ends, every wait over; returns the provider calls."""
-    sarvam = FakeSarvam(result)
+    sarvam = Answers(result)
     w = worker(VoiceTranscriptionHandler(AudioRepository(factory()), client.store, sarvam))
     for _ in range(5):
         with fixture_db() as conn:
