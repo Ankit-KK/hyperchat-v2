@@ -1130,6 +1130,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/ledger/settlements/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sync Status */
+        get: operations["sync_status_api_v1_admin_ledger_settlements_sync_get"];
+        put?: never;
+        /** Request Sync */
+        post: operations["request_sync_api_v1_admin_ledger_settlements_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/onboarding": {
         parameters: {
             query?: never;
@@ -2188,6 +2206,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dashboard/streamers/{streamer}/agency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Creator Agency
+         * @description The creator's own agency and the partnership's status and dates; never a commission figure or a reason.
+         */
+        get: operations["creator_agency_api_v1_dashboard_streamers__streamer__agency_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dashboard/streamers/{streamer}/donations": {
         parameters: {
             query?: never;
@@ -2851,6 +2889,26 @@ export interface paths {
         };
         /** Showcase Metrics */
         get: operations["showcase_metrics_api_v1_metrics_showcase_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/obs/alerts/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current Alert
+         * @description The token's creator's newest alert of the last 30 seconds as its realtime event, or null.
+         */
+        get: operations["current_alert_api_v1_obs_alerts_current_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3839,6 +3897,23 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** AgencyPartnership */
+        AgencyPartnership: {
+            /**
+             * Accepted At
+             * Format: date-time
+             */
+            accepted_at: string;
+            /** Agency Name */
+            agency_name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "active" | "closed" | "terminated";
+            /** Terminated At */
+            terminated_at: string | null;
+        };
         /** AgencyReinstateIn */
         AgencyReinstateIn: {
             /** Note */
@@ -4068,6 +4143,10 @@ export interface components {
             razorpay_payment_id: string;
             /** Razorpay Signature */
             razorpay_signature: string;
+        };
+        /** CreatorAgency */
+        CreatorAgency: {
+            partnership: components["schemas"]["AgencyPartnership"] | null;
         };
         /** CreatorCreate */
         CreatorCreate: {
@@ -5087,6 +5166,14 @@ export interface components {
             /** Swaps Used */
             swaps_used: number;
         };
+        /** SyncRequest */
+        SyncRequest: {
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "razorpay" | "stripe" | "all";
+        };
         /** TerminationIn */
         TerminationIn: {
             /**
@@ -5960,6 +6047,8 @@ export interface operations {
         parameters: {
             query?: {
                 state?: "submitted" | "under_review" | "approved" | "rejected" | "invalidated" | "all";
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -6798,6 +6887,7 @@ export interface operations {
             query?: {
                 status?: string;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -7215,6 +7305,70 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_status_api_v1_admin_ledger_settlements_sync_get: {
+        parameters: {
+            query?: {
+                provider?: ("razorpay" | "stripe") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_sync_api_v1_admin_ledger_settlements_sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -9090,6 +9244,37 @@ export interface operations {
             };
         };
     };
+    creator_agency_api_v1_dashboard_streamers__streamer__agency_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatorAgency"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_donations_api_v1_dashboard_streamers__streamer__donations_get: {
         parameters: {
             query?: {
@@ -10445,6 +10630,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShowcaseMetrics"];
+                };
+            };
+        };
+    };
+    current_alert_api_v1_obs_alerts_current_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

@@ -462,7 +462,7 @@ The overlay host serves three OBS Browser Sources: `/alerts`, `/goal` and `/lead
 `https://overlay.<domain>/<view>#token=<OBS token>` (new tokens and URLs only; nothing legacy is redirected).
 
 - The token is read once from the URL fragment (never the query), kept in memory, and
-  sent only as `x-obs-token` on the token's own calls (`GET /obs/session`, `/obs/overlay-config`, `/obs/leaderboard`,
+  sent only as `x-obs-token` on the token's own calls (`GET /obs/session`, `/obs/overlay-config`, `/obs/leaderboard`, `/obs/alerts/current`,
   `POST /realtime/pusher/auth`). It is never logged or stored. Every overlay request is `credentials: "omit"`. The
   public goal read (`GET /public/streamers/{slug}/goal`) carries no token.
 - In a normal browser the fragment then leaves the address bar. Inside OBS (`window.obsstudio`, which obs-browser
