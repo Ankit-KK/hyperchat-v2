@@ -719,6 +719,10 @@ All 82 routes of `create_app()` (the dependency chain is what FastAPI resolves b
 - **OBS token** (`require_obs_token`): `/api/v1/obs/{session, overlay-config, leaderboard, audio/claim, audio/next}`
   (the creator comes from the token).
 - **Trusted Origin + per-IP limit** (`_guard`): signups, upload grant and uploads, checkout, payment status and confirm.
+  Their origin and rate-limit refusals need no sign-in, so `app/security/refusals.py` bounds their log lines (Q-63; the
+  agency application form too). Per event and reason, each hour and API process: 5 lines per client address for at most
+  100 addresses. Every other refusal is only counted: a line with `count` and no `client_ip` gives the number so far at
+  1, 10, 100, and so on, and the exact total when the next refusal opens a new hour. The answers never change.
 - **Checked inside the handler:** login, password forgot / reset, invite accept (Origin), Google start / callback
   (state), the three webhooks (signatures), Pusher auth (session or OBS token).
 - **Public by design:** `/health`, the donor-page reads under `/api/v1/public/` (profile, pricing, soundboard, goal,
