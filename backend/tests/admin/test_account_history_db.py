@@ -276,6 +276,7 @@ def test_no_runtime_role_writes_the_record_and_the_closed_tables_stay_closed(env
             assert readable is False, table
     for role in set(ROLES.ALL_RUNTIME) - ROLES.NOLOGIN:
         with db(role) as conn:
+            conn.execute("SET default_transaction_read_only = off")  # the missing right refuses, not readonly's default
             for statement in ("INSERT INTO public.admin_account_events (action) VALUES ('recording_started')",
                               "UPDATE public.admin_account_events SET actor_user_id = NULL",
                               "DELETE FROM public.admin_account_events", "TRUNCATE public.admin_account_events"):

@@ -2,9 +2,11 @@
 methods that change accounts write the record of migration 0114. A new route fails here until someone decides."""
 
 import ast
+import importlib.util
 from pathlib import Path
 
 from app.admin import audit_log
+from app.stepup import canonical
 from tests.admin.test_reapply_table_coverage import admin_routes  # noqa: F401 - fixture
 
 APP = Path(__file__).resolve().parents[2] / "app"
@@ -74,3 +76,12 @@ def test_the_methods_behind_the_account_routes_write_the_record():
                     isinstance(n, ast.Call) and getattr(n.func, "id", None) == "record" for n in ast.walk(node)):
                 writers.add(node.name)
     assert writers == set(RECORDED.values())
+
+
+def test_the_passkey_actions_the_record_accepts_exist():
+    path = APP.parents[1] / "database" / "migrations" / "versions" / "0114_admin_account_history.py"
+    spec = importlib.util.spec_from_file_location("_m0114", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    needed = {stepup for _, stepup, _ in module.CHANGES.values() if stepup}
+    assert needed and needed <= canonical.ACTIONS.keys()

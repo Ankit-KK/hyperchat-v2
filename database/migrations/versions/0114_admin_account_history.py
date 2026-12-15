@@ -46,7 +46,7 @@ SEC = "SECURITY DEFINER SET search_path = pg_catalog, pg_temp"
 EVENTS = "public.admin_account_events"
 STARTED = "recording_started"
 # action -> (subject type, the step-up action that may prove it, the grant's target; NULL: no grant exists for it)
-ACTIONS = {
+CHANGES = {
     "account_changed": ("account", "admin.user.change", "'user:' || p_subject"),
     "account_email_changed": ("account", "admin.user.email", "'user:' || p_subject"),
     "sessions_ended": ("account", None, "NULL"),
@@ -74,17 +74,17 @@ def _codes(values) -> str:
 def _case(column: int) -> str:
     return "CASE p_action " + " ".join(
         f"WHEN '{action}' THEN " + (row[column] if column == 2 else f"'{row[column]}'" if row[column] else "NULL")
-        for action, row in ACTIONS.items()) + " END"
+        for action, row in CHANGES.items()) + " END"
 
 
 TABLE_SQL = f"""
     CREATE TABLE {EVENTS} (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        action text NOT NULL CHECK (action IN ({_codes((STARTED, *ACTIONS))})),
+        action text NOT NULL CHECK (action IN ({_codes((STARTED, *CHANGES))})),
         actor_user_id uuid,  -- no FK: the record keeps the administrator after the account is deleted
         proof text CHECK (proof IN ('passkey', 'session')),
         grant_id uuid,
-        subject_type text CHECK (subject_type IN ({_codes(dict.fromkeys(r[0] for r in ACTIONS.values()))})),
+        subject_type text CHECK (subject_type IN ({_codes(dict.fromkeys(r[0] for r in CHANGES.values()))})),
         subject_id uuid,
         related_id uuid,  -- the linked creator, the new or the previous owner
         changed_fields text[] CHECK (changed_fields <@ ARRAY['role', 'is_active', 'streamer_id']
