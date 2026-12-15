@@ -368,6 +368,7 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 | Passwords changed after the set (the old hash is back) | resets: `password_reset_completed`; a successful change logs no event | every admin: `password_hash = NULL` (they reset by email); tell users to change theirs again |
 | Passkey revocations and recoveries | the operator's records | `python -m app.stepup.operator recover` for every admin |
 | OBS-token revocations | none (no event is logged) | revoke every active OBS token; creators issue new overlay URLs |
+| Records of the admin account history (0114; those written after the set are gone) | the security log lists the same actions for that time | keep the gap: never write them back into `admin_account_events`, they would look like original records |
 | Partner-key revocations | `partner_key_revoked` events | revoke every partner key and issue new ones |
 | Invite revocations | `invite_revoked` events | revoke every unaccepted invite (`accepted_at IS NULL`): they can be sent again |
 | Agency affiliation refusals | `agency_affiliation_resolved` events with `reason=refused` (they name the affiliation) | refuse each again: `POST /api/v1/admin/agency-affiliations/{id}/resolve` with `decision: refuse` |

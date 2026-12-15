@@ -1,5 +1,18 @@
 {
  "functions": {
+  "public.admin_account_record(text,uuid,uuid,uuid,uuid,text[],text,text,boolean,boolean,integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_auth"
+   ]
+  },
+  "public.admin_closed_history(timestamp with time zone,timestamp with time zone)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.admin_link_google_identity(text,text,text,text,text,jsonb)": {
    "from": "0001",
    "roles": []
@@ -1643,6 +1656,31 @@
   }
  },
  "tables": {
+  "admin_account_events": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "agencies": {
    "DELETE": {
     "from": "0001",
@@ -6067,5 +6105,5 @@
    }
   }
  },
- "through": "0099"
+ "through": "0114"
 }

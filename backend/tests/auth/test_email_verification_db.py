@@ -10,7 +10,7 @@ import pytest
 
 from app.auth.google import GoogleIdentity
 from app.auth.tokens import sha256_hex
-from tests.integration import DOMAIN, db, fixture_db, login, make_user, new_browser, requires_db
+from tests.integration import DOMAIN, acting_admin, db, fixture_db, login, make_user, new_browser, requires_db
 
 VERIFY = "/api/v1/auth/email/verify"
 RESEND = "/api/v1/auth/email/resend"
@@ -161,7 +161,7 @@ def _d11(uid: str, new_email: str) -> None:
     from app.cli import connection_factory
     from app.core.config import Settings
     repo = AdminRepository(connection_factory(Settings()), auth_factory=connection_factory(Settings(), "auth"))
-    assert asyncio.run(repo.change_email(uid, new_email))[0] == "ok"
+    assert asyncio.run(repo.change_email(acting_admin(), uid, new_email))[0] == "ok"
 
 
 def _stale(app, email: str):

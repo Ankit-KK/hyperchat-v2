@@ -2030,3 +2030,21 @@ def test_the_fx_settlement_head_adds_its_two_owner_only_writers_and_record_table
         assert {n: v for n, v in snap[k].items() if n not in FX_SETTLEMENT_FNS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(FX_SETTLEMENT_HEAD), FX_SETTLEMENT_HEAD) == []
+
+
+ACCOUNT_HISTORY_HEAD = "0114"  # the admin account history
+FIXTURE_ACCOUNT_HISTORY = json.loads((Path(__file__).with_name(
+    f"verify_head_snapshot_{ACCOUNT_HISTORY_HEAD}.json")).read_text(encoding="utf-8"))
+
+
+def test_the_account_history_head_moves_no_payment_expectation():
+    """Head 0114: one table and two definers outside the pins. Its expectations are the preceding head's exactly."""
+    head, fixture = ACCOUNT_HISTORY_HEAD, FIXTURE_ACCOUNT_HISTORY
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(head))
+    assert list(fixture["heads"]) == [head]
+    assert snapshot.digest(snap) == fixture["heads"][head]
+    assert snap == fixture["snapshots"][fixture["heads"][head]]
+    assert snapshot.behaviour(i10_problems, snap, head) == fixture["behaviours"][fixture["behaviour_heads"][head]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(head) - 1]))
+    assert found(at(head), head) == []

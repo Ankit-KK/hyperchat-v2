@@ -566,6 +566,7 @@ export type PaymentHealth = {
   checked_at: string;
 };
 export type AuditEvent = components["schemas"]["AuditEvent"];
+export type AuditPage = { events: AuditEvent[]; total: number; accounts_since: string };
 export type AuditFilters = { area: string; subject: string; from: string; to: string };
 export type Resolution = { reason: "refunded" | "not_charged" | "duplicate"; refund_id?: string };
 
@@ -589,7 +590,7 @@ export const ops = {
       }),
     ),
   audit: async (f: AuditFilters, offset: number) =>
-    cast<{ events: AuditEvent[]; total: number }>(
+    cast<AuditPage>(
       await adminApi.get("/api/v1/admin/audit", {
         query: {
           limit: "50",
