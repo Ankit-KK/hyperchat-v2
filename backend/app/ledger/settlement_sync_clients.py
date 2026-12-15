@@ -45,7 +45,7 @@ BACKOFF = Backoff(base_seconds=1.0, cap_seconds=30.0)
 TIMEOUT = httpx.Timeout(connect=5.0, read=20.0, write=5.0, pool=5.0)
 RAZORPAY_PAGE, RAZORPAY_RECON_PAGE, STRIPE_PAGE = 100, 1000, 100
 _REF = re.compile(r"^[A-Za-z0-9_]{1,80}\Z")
-STATUSES = ("created", "processed", "failed", "pending", "in_transit", "paid", "canceled")  # 9006's settlement states
+STATUSES = ("created", "processed", "failed", "pending", "in_transit", "paid", "canceled")  # 0094's settlement states
 
 
 class SyncError(Exception):

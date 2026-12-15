@@ -5,8 +5,9 @@ read-only credential is set, the database decides whether a sync is DUE (ledger_
 request (POST /api/v1/admin/ledger/settlements/sync, step-up), or no success within
 HYPERCHAT_SETTLEMENT_SYNC_INTERVAL_HOURS (default 6). A due provider's settlements are read through
 app.ledger.settlement_sync_clients (GET only) from its watermark less SYNC_OVERLAP_DAYS, and each one is applied as
-its own batch (ledger_settlement_sync_apply: whole or not at all, idempotent by the digest of its rows), so a failure
-part-way keeps what was applied and the next pass resumes. The watermark only moves on success.
+its own batch (ledger_settlement_sync_apply: whole or not at all; nothing is written when the stored state already says
+the same), so a failure part-way keeps what was applied and the next pass resumes. The watermark only moves on success,
+and a settlement the database neither stored nor reported makes the run a failure.
 
 It never initiates a payment, refund, settlement, payout or transfer, and never records a bank receipt: a Stripe payout
 into the US partner's bank establishes no HyperChat India funds control (A4's manual record governs that).
@@ -28,6 +29,7 @@ from app.ledger.settlement_sync_clients import ProviderSettlement, SyncError, co
 log = logging.getLogger("hyperchat.settlement_sync")
 ROLE = "hyperchat_settle"
 PARSERS = {"razorpay": parse_razorpay, "stripe": parse_stripe}
+ACCOUNTED = {"applied", "already_applied", "conflict", "refused"}  # stored, or reported as a discrepancy
 SYNC_OVERLAP_DAYS = 3  # a settlement's mutable state (status, on hold) is read again for this long
 
 
@@ -67,13 +69,18 @@ class SettlementSync:
             async for settlement in client.settlements(since, until):
                 result = await self._apply(run, settlement)
                 results[result] = results.get(result, 0) + 1
+                if result not in ACCOUNTED:  # the rest still apply; the run fails, alerts and is read again
+                    code = result
         except SyncError as exc:
             code = exc.reason
         except Exception as exc:  # noqa: BLE001 - recorded as a failed run (the database alerts), then the next provider
             log.exception("settlement sync failed", extra={"provider": provider, "error": type(exc).__name__})
             code = "internal_error"
-        await self._call("SELECT public.ledger_settlement_sync_finish(%s, %s, %s, %s, %s)",
-                         (run, code is None, code, until if code is None else None, sum(results.values())))
+        done = await self._call("SELECT public.ledger_settlement_sync_finish(%s, %s, %s, %s, %s)",
+                                (run, code is None, code, until if code is None else None, sum(results.values())))
+        if done["result"] != "finished":  # e.g. a clock ahead of the database's: no success is recorded
+            log.error("settlement sync not recorded", extra={"provider": provider, "outcome": done["result"]})
+            code = code or "not_recorded"
         log.info("settlement sync", extra={"provider": provider, "outcome": code or "succeeded", "results": results,
                                            "pages": client.pages})
         return "failed" if code else "succeeded"

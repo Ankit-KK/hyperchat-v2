@@ -8,6 +8,8 @@ Every row here is TEST-ONLY (provider ids ..._TEST...), removed after each test.
 
 import asyncio
 import copy
+import inspect
+import re
 import secrets
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -16,7 +18,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from app.ledger import settlement_sync_clients as clients
+from app.ledger import settlement_import, settlement_sync, settlement_sync_clients as clients
 from app.ledger.settlement_sync import SettlementSync
 from tests.integration import PG_HOST, db, fixture_db, requires_db, target
 from tests.payments.settlement_sync_fakes import FakeProvider, Sleeps, load
@@ -179,6 +181,121 @@ def test_a_client_refusal_is_a_discrepancy_and_an_alert():
     assert _rows("SELECT settlement_ref, code FROM public.ledger_settlement_discrepancies WHERE code = 'unknown_type'") == [
         ("setl_TEST0000000003", "unknown_type")]
     assert _rows("SELECT count(*) FROM public.ledger_settlements WHERE provider_ref = 'setl_TEST0000000003'") == [(0,)]
+
+
+def _razorpay(change) -> FakeProvider:
+    data = copy.deepcopy(load("razorpay"))
+    change(data)
+    return FakeProvider("razorpay", data)
+
+
+def _discrepancies(ref: str) -> list:
+    return [r[0] for r in _rows("SELECT code FROM public.ledger_settlement_discrepancies WHERE settlement_ref = %s "
+                                "AND line_ref IS NULL ORDER BY id", (ref,))]
+
+
+def _set_hold(value: bool):
+    def change(data):
+        data["recon:2026-12-02"][0]["items"][0]["on_hold"] = value
+    return change
+
+
+def test_a_malformed_row_is_stored_as_a_discrepancy_and_alerted():
+    def change(data):
+        data["recon:2026-12-02"][0]["items"][0]["credit"] += 1  # not amount - fee - tax
+    ref = load("razorpay")["recon:2026-12-02"][0]["items"][0]["settlement_id"]
+    assert _sync("razorpay", _razorpay(change)) == "succeeded"
+    assert _discrepancies(ref) == ["bad_row"]
+    assert _rows("SELECT context->>'settlement_ref' FROM public.system_alerts WHERE source = 'settlement_sync' "
+                 "AND message = 'bad_row'") == [(ref,)]
+
+
+def test_every_code_the_parser_and_the_clients_can_emit_is_stored():
+    """Read from the source, so a new refusal code the definer does not accept fails here."""
+    source = inspect.getsource(settlement_import) + inspect.getsource(clients)
+    codes = set(re.findall(r'SettlementFileError\("([a-z_]+)"', source)) | set(re.findall(r'refusal="([a-z_]+)"', source))
+    codes |= {"payout_not_automatic"}  # passed by position
+    codes -= {"bad_request"}  # parse_report's own arguments; the sync calls the two parsers directly
+    assert {"bad_row", "unknown_type", "no_lines"} <= codes and "parse_report" not in inspect.getsource(settlement_sync)
+    with db(SETTLE) as conn:
+        run = conn.execute("SELECT public.ledger_settlement_sync_start('razorpay', 6, 7, 3)").fetchone()[0]["run_id"]
+        for code in sorted(codes):
+            assert conn.execute("SELECT public.ledger_settlement_sync_report(%s, %s, %s)", (run, f"setl_{code}", code)
+                                ).fetchone()[0] == {"result": "refused", "code": code}
+    assert {r[0] for r in _rows("SELECT code FROM public.ledger_settlement_discrepancies")} == codes
+
+
+def test_a_settlement_the_database_refuses_to_take_fails_the_run_and_keeps_the_watermark():
+    def change(data):
+        data["settlements"][0]["items"][0]["utr"] = "not a utr!"
+    bad = load("razorpay")["settlements"][0]["items"][0]["id"]
+    assert _sync("razorpay", _razorpay(change)) == "failed"
+    assert _rows("SELECT event, error_code, fetched_to FROM public.ledger_settlement_sync_runs "
+                 "WHERE event <> 'started'") == [("failed", "bad_request", None)]
+    assert _rows("SELECT message FROM public.system_alerts WHERE source = 'settlement_sync' "
+                 "AND context->>'kind' = 'settlement_sync_failed'") == [("bad_request",)]
+    stored = {r[0] for r in _rows("SELECT provider_ref FROM public.ledger_settlements")}
+    assert bad not in stored and len(stored) == 2  # the others in the window are still applied
+
+
+def test_a_run_the_database_will_not_close_is_not_a_success():
+    ahead = SettlementSync(_settle_factory(), now=lambda: datetime.now(UTC) + timedelta(hours=1))
+    assert asyncio.run(ahead.run_provider("razorpay", _client("razorpay", FakeProvider("razorpay")), 6, 7)) == "failed"
+    assert _rows("SELECT event FROM public.ledger_settlement_sync_runs") == [("started",)]
+
+
+@pytest.mark.parametrize("states", [(True, False, True), (False, True, False)])
+def test_a_hold_that_returns_to_an_earlier_value_is_stored_as_the_newest(states):
+    line = load("razorpay")["recon:2026-12-02"][0]["items"][0]["entity_id"]
+    for hold in states:
+        assert _sync("razorpay", _razorpay(_set_hold(hold))) == "succeeded"
+        _age_runs(7)
+    held = "SELECT t.on_hold FROM public.ledger_settlement_line_states t JOIN public.ledger_settlement_lines l " \
+           "ON l.id = t.line_id WHERE l.line_ref = %s ORDER BY t.id"
+    assert [r[0] for r in _rows(held, (line,))] == list(states)
+    batches = _rows("SELECT count(*) FROM public.ledger_settlement_batches")
+    assert _sync("razorpay", _razorpay(_set_hold(states[-1]))) == "succeeded"  # unchanged since: nothing is written
+    assert _rows("SELECT count(*) FROM public.ledger_settlement_batches") == batches
+    assert len(_rows(held, (line,))) == 3
+
+
+def test_a_status_that_returns_to_an_earlier_value_is_stored_as_the_newest():
+    ref = load("razorpay")["settlements"][0]["items"][0]["id"]
+    for status in ("processed", "failed", "processed"):
+        def change(data, status=status):
+            data["settlements"][0]["items"][0]["status"] = status
+        assert _sync("razorpay", _razorpay(change)) == "succeeded"
+        _age_runs(7)
+    assert [r[0] for r in _rows("SELECT t.status FROM public.ledger_settlement_states t JOIN public.ledger_settlements s "
+                                "ON s.id = t.settlement_id WHERE s.provider_ref = %s AND t.status IS NOT NULL "
+                                "ORDER BY t.id", (ref,))] == ["processed", "failed", "processed"]
+
+
+def test_a_utr_that_first_appears_on_the_lines_is_stored():
+    def without(data, lines_too):
+        data["settlements"][0]["items"][0]["utr"] = None
+        for page in data["recon:2026-12-02"] if lines_too else []:
+            for row in page["items"]:
+                row["settlement_utr"] = None
+    utrs = ("SELECT t.utr FROM public.ledger_settlement_states t JOIN public.ledger_settlements s "
+            "ON s.id = t.settlement_id WHERE s.provider_ref = 'setl_TEST0000000001' AND t.utr IS NOT NULL")
+    assert _sync("razorpay", _razorpay(lambda d: without(d, True))) == "succeeded"
+    assert _rows(utrs) == []
+    _age_runs(7)
+    assert _sync("razorpay", _razorpay(lambda d: without(d, False))) == "succeeded"
+    assert _rows(utrs) == [("TESTUTR000000001",)]
+
+
+def test_a_changed_provider_total_over_unchanged_lines_is_reported():
+    ref = load("razorpay")["settlements"][0]["items"][0]["id"]
+    assert _sync("razorpay", FakeProvider("razorpay")) == "succeeded"
+    assert _discrepancies(ref) == []
+    _age_runs(7)
+
+    def change(data):
+        data["settlements"][0]["items"][0]["amount"] += 1
+    assert _sync("razorpay", _razorpay(change)) == "succeeded"
+    assert _discrepancies(ref) == ["total_mismatch"]
 
 
 def test_a_manual_request_needs_a_step_up_grant_and_makes_the_next_pass_due(verifier):  # noqa: F811
