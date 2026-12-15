@@ -172,9 +172,11 @@ creator, fee, start and reason. That holds while step-up enforcement is `draft` 
 |---|---|
 | `step_up_required` | no grant was consumed in this transaction (none presented, spent or expired) |
 | `not_authorized` | the actor is not an active administrator, or the grant is another administrator's |
+| `effective_too_far` | the start is more than 366 days (8784 hours) after now; exactly 366 days is allowed |
 | an `insufficient_privilege` error | a grant was consumed, but for another creator, fee, start or reason |
 
 - `GET /api/v1/admin/ledger/creators/{streamer_id}/fee-rates?limit=&offset=` shows an administrator the fee history,
   newest start first, the default fee and the fee in force now. `has_grant` is false only for a fee set before 0102.
+- The 366-day limit is checked only for a new change. A start stored earlier stays, however far away it is.
 - A donation keeps the fee in force at its checkout. Nothing already posted is recalculated.
 - L-FEE-2 (the owner's list of creators with a fee other than the default) is still required before activation.

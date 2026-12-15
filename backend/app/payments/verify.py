@@ -2601,12 +2601,12 @@ HEAD_DELTAS = {
     "0102": _delta(
         "creator fee hardening (row 7.12, 0102 on 0101; assigned by the owner 2026-12-15): ledger_creator_rate_set is "
         "re-rendered (same signature, definer and hyperchat_app-only ACL) and refuses a change without the acting "
-        "administrator's own step-up grant in draft enforcement too; ledger_admin_creator_rates is a new read-only "
-        "definer (an active admin only, EXECUTE hyperchat_app) over one creator's rate history. No table, table grant, "
-        "trigger, role, rate row, ledger entry or rule changes.",
+        "administrator's own step-up grant in draft enforcement too, or with a start more than 366 days ahead; "
+        "ledger_admin_creator_rates is a new read-only definer (an active admin only, EXECUTE hyperchat_app) over one "
+        "creator's rate history. No table, table grant, trigger, role, rate row, ledger entry or rule changes.",
         functions={"ledger_admin_creator_rates": _fn("p_actor uuid, p_streamer uuid, p_limit integer, p_offset integer",
                                                      "record", "plpgsql", _SPT_ONLY, volatile="s")},
-        pins={"ledger_creator_rate_set": "8f7b0d90987ac50eb318694d1c0dc792",  # re-pinned; md5(prosrc), PostgreSQL 17
+        pins={"ledger_creator_rate_set": "4d0503bef56c52b49c6e4bfa7c0ad03a",  # re-pinned; md5(prosrc), PostgreSQL 17
               "ledger_admin_creator_rates": "b9201d5e36aafb4af0e77935223eb936"},
         definers=frozenset({"ledger_admin_creator_rates"}),
         fn_acls={"ledger_admin_creator_rates": frozenset({"hyperchat_app"})},
