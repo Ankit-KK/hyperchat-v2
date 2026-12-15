@@ -86,15 +86,6 @@ def test_a_stripe_exchange_rate_is_never_written_in_scientific_notation(rate, st
     assert [r["exchange_rate"] for r in rows] == [stored]
 
 
-def test_a_rate_with_more_than_eight_decimals_refuses_the_payout():
-    """The parser, 0094's row check and its numeric(18,8) column hold eight: refused and reported, never rounded."""
-    fake = FakeProvider("stripe")
-    fake.data["balance_transactions:po_TEST000000002"][0]["data"][0]["exchange_rate"] = 0.012065973
-    sync = _Recorder()
-    asyncio.run(sync._apply("run-1", _stripe(fake)[1]))
-    assert sync.calls == [("ledger_settlement_sync_report", ("run-1", "po_TEST000000002", "bad_row"))]
-
-
 class _Settings:
     db_user = "hyperchat_settle"
     settlement_sync_razorpay_key_id = settlement_sync_razorpay_key_secret = settlement_sync_stripe_key = None

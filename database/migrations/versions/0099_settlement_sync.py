@@ -11,8 +11,10 @@ partner's bank does not establish HyperChat India funds control; that stays with
 ledger_settlement_receipt_record, which hyperchat_settle cannot execute).
 
 0094 changes (the batches table only): `source` takes 'razorpay_api' / 'stripe_api' besides 'file'. An API batch has no
-importing admin and no step-up grant (imported_by, grant_id NULL exactly when source is not 'file'). Its sha256 is the
-digest of the settlement's normalised rows and status, so a duplicate fetch is `already_applied` and writes nothing.
+importing admin and no step-up grant (imported_by, grant_id NULL exactly when source is not 'file'). A fetch is compared
+with the settlement's CURRENT stored state, never with an older batch: when nothing differs it is `already_applied` and
+writes nothing; a state that returns to an earlier value (a hold set, lifted and set again) is a new batch and the
+newest state. Its sha256 is the digest of the rows, status and the newest batch before it, so that batch is unique too.
 
 New tables (owner-owned, append-only by 0067's ledger_entries_append_only, hyperchat_readonly SELECT only):
 * ledger_settlement_sync_runs           one row per run event: started (trigger, the manual request it consumed, the
@@ -61,11 +63,12 @@ ALERT_KINDS = ("settlement_sync_failed", "settlement_sync_stale", "settlement_di
 ACTION = "ledger.settlement.sync"
 RETRY_MINUTES = 30  # a failed run is retried after this long, not at once
 STALE_HOURS = 24  # stale: no success for max(STALE_HOURS, 3 x the run interval)
-# the discrepancy codes: the database's own, then the client's refusals (app.ledger.settlement_sync_clients)
+# the discrepancy codes: the database's own, then every refusal of the clients and of the file parser
+# (app.ledger.settlement_sync_clients, settlement_import): one missing here would be dropped without a trace
 DB_CODES = ("line_conflict", "total_mismatch", "currency_mismatch", "unmatched", "unexplained", "bad_request", "bad_row",
             "duplicate_line", "utr_conflict")
-CLIENT_CODES = ("no_lines", "unknown_type", "missing_column", "empty", "too_many_rows", "duplicate_column",
-                "bad_encoding", "too_large", "payout_not_automatic")
+CLIENT_CODES = ("no_lines", "unknown_type", "bad_row", "missing_column", "empty", "too_many_rows",
+                "duplicate_column", "bad_encoding", "too_large", "payout_not_automatic")
 CODES = DB_CODES + tuple(c for c in CLIENT_CODES if c not in DB_CODES)
 STATUSES = ("created", "processed", "failed", "pending", "in_transit", "paid", "canceled")
 RUNS, REQUESTS, DISCREPANCIES = ("ledger_settlement_sync_runs", "ledger_settlement_sync_requests",
@@ -243,6 +246,31 @@ _FLAG = f"""
         END IF;
 """
 
+# the fetched rows whose state differs from the newest stored state of their line
+_CHANGED_LINES = """FROM pg_catalog.jsonb_array_elements(p_rows) x (e)
+        JOIN public.ledger_settlement_lines l ON l.settlement_id = v_sid AND l.line_ref = x.e ->> 'line_ref'
+        WHERE (x.e ->> 'settled' IS NOT NULL OR x.e ->> 'on_hold' IS NOT NULL OR x.e ->> 'provider_status' IS NOT NULL
+               OR x.e ->> 'available_on' IS NOT NULL OR x.e ->> 'settled_at' IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM (SELECT t.settled, t.on_hold, t.provider_status, t.available_on, t.settled_at
+                                         FROM public.ledger_settlement_line_states t WHERE t.line_id = l.id
+                                         ORDER BY t.id DESC LIMIT 1) n
+                          WHERE (n.settled, n.on_hold, n.provider_status, n.available_on, n.settled_at)
+                                IS NOT DISTINCT FROM ((x.e ->> 'settled')::boolean, (x.e ->> 'on_hold')::boolean,
+                                                      x.e ->> 'provider_status', (x.e ->> 'available_on')::timestamptz,
+                                                      (x.e ->> 'settled_at')::timestamptz))"""
+
+# the provider's own settlement total against the sum of the stored lines (once per pair of amounts)
+_TOTAL = f"""SELECT CASE WHEN min(l.currency) = max(l.currency) AND min(l.currency) = p_currency THEN sum(l.net_minor) END
+          INTO v_computed FROM public.ledger_settlement_lines l WHERE l.settlement_id = v_sid;
+        v_reported := p_reported;
+        IF v_computed IS NULL THEN
+            v_code := 'currency_mismatch'; v_reported := NULL;
+            {_FLAG}
+        ELSIF v_computed <> p_reported THEN
+            v_code := 'total_mismatch';
+            {_FLAG}
+        END IF;"""
+
 APPLY_SQL = f"""
     CREATE FUNCTION public.ledger_settlement_sync_apply(p_run uuid, p_ref text, p_status text, p_utr text,
                                                         p_currency text, p_reported bigint, p_rows jsonb)
@@ -270,19 +298,32 @@ APPLY_SQL = f"""
             {_FLAG}
             RETURN pg_catalog.jsonb_build_object('result', 'refused', 'code', v_code);
         END IF;
-        v_sha := pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
-            v_provider || ':' || p_ref || ':' || COALESCE(p_status, '') || ':' || COALESCE(p_utr, '') || ':'
-            || p_rows::text, 'UTF8')), 'hex');
-        SELECT b.id INTO v_batch FROM public.ledger_settlement_batches b WHERE b.sha256 = v_sha;
-        IF FOUND THEN  -- the same settlement, rows and status already applied: a duplicate fetch writes nothing
-            RETURN pg_catalog.jsonb_build_object('result', 'already_applied', 'batch_id', v_batch);
-        END IF;
         SELECT * INTO v_diff FROM public.ledger_settlement_diff(v_provider, p_rows);
         IF v_diff.o_conflicts > 0 THEN  -- a stored line's money facts changed: refused whole, reported, never overwritten
             v_code := 'line_conflict'; v_computed := v_diff.o_conflicts;
             {_FLAG}
             RETURN pg_catalog.jsonb_build_object('result', 'conflict', 'conflicts', v_diff.o_conflicts);
         END IF;
+        SELECT s.id INTO v_sid FROM public.ledger_settlements s WHERE s.provider = v_provider AND s.provider_ref = p_ref;
+        SELECT max(b.id) INTO v_batch FROM public.ledger_settlement_batches b
+        WHERE b.source = v_provider || '_api' AND b.label = 'api:' || p_ref;
+        IF v_batch IS NOT NULL AND v_diff.o_new = 0
+           AND (p_status IS NULL OR p_status IS NOT DISTINCT FROM (
+                SELECT t.status FROM public.ledger_settlement_states t WHERE t.settlement_id = v_sid
+                AND t.status IS NOT NULL ORDER BY t.id DESC LIMIT 1))
+           AND (COALESCE(p_utr, (SELECT max(x.e ->> 'utr') FROM pg_catalog.jsonb_array_elements(p_rows) x (e))) IS NULL
+                OR EXISTS (SELECT 1 FROM public.ledger_settlement_states t WHERE t.settlement_id = v_sid
+                           AND t.utr IS NOT NULL))
+           AND NOT EXISTS (SELECT 1 {_CHANGED_LINES}) THEN  -- what is stored now already says this: no new batch
+            {_TOTAL}
+            RETURN pg_catalog.jsonb_build_object('result', 'already_applied', 'batch_id', v_batch,
+                                                 'discrepancies_new', v_new);
+        END IF;
+        -- sha256 is unique: the newest batch before this one tells a returning state from its first time
+        v_sha := pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+            v_provider || ':' || p_ref || ':' || COALESCE(p_status, '') || ':' || COALESCE(p_utr, '') || ':'
+            || COALESCE((SELECT max(b.id) FROM public.ledger_settlement_batches b), 0) || ':' || p_rows::text,
+            'UTF8')), 'hex');
         v_n := pg_catalog.jsonb_array_length(p_rows);
         INSERT INTO public.ledger_settlement_batches (source, provider, label, sha256, size_bytes, format_version,
                                                       amount_unit, row_count, period_from, period_to)
@@ -322,17 +363,7 @@ APPLY_SQL = f"""
                                                           available_on, settled_at)
         SELECT l.id, v_batch, (x.e ->> 'settled')::boolean, (x.e ->> 'on_hold')::boolean, x.e ->> 'provider_status',
                (x.e ->> 'available_on')::timestamptz, (x.e ->> 'settled_at')::timestamptz
-        FROM pg_catalog.jsonb_array_elements(p_rows) x (e)
-        JOIN public.ledger_settlement_lines l ON l.settlement_id = v_sid AND l.line_ref = x.e ->> 'line_ref'
-        WHERE (x.e ->> 'settled' IS NOT NULL OR x.e ->> 'on_hold' IS NOT NULL OR x.e ->> 'provider_status' IS NOT NULL
-               OR x.e ->> 'available_on' IS NOT NULL OR x.e ->> 'settled_at' IS NOT NULL)
-          AND NOT EXISTS (SELECT 1 FROM (SELECT t.settled, t.on_hold, t.provider_status, t.available_on, t.settled_at
-                                         FROM public.ledger_settlement_line_states t WHERE t.line_id = l.id
-                                         ORDER BY t.id DESC LIMIT 1) n
-                          WHERE (n.settled, n.on_hold, n.provider_status, n.available_on, n.settled_at)
-                                IS NOT DISTINCT FROM ((x.e ->> 'settled')::boolean, (x.e ->> 'on_hold')::boolean,
-                                                      x.e ->> 'provider_status', (x.e ->> 'available_on')::timestamptz,
-                                                      (x.e ->> 'settled_at')::timestamptz));
+        {_CHANGED_LINES};
         PERFORM public.ledger_settlement_rematch(v_batch, ARRAY[v_sid]);
         PERFORM public.ledger_settlement_reconcile(v_provider, p_ref);
         -- a compared line that matches no posted donation, or differs without an FX explanation: reported
@@ -353,17 +384,7 @@ APPLY_SQL = f"""
                     pg_catalog.jsonb_build_object('provider', v_provider, 'settlement_ref', p_ref));
             END IF;
         END LOOP;
-        -- the provider's own settlement total against the sum of the stored lines
-        SELECT CASE WHEN min(l.currency) = max(l.currency) AND min(l.currency) = p_currency THEN sum(l.net_minor) END
-          INTO v_computed FROM public.ledger_settlement_lines l WHERE l.settlement_id = v_sid;
-        v_reported := p_reported;
-        IF v_computed IS NULL THEN
-            v_code := 'currency_mismatch'; v_reported := NULL;
-            {_FLAG}
-        ELSIF v_computed <> p_reported THEN
-            v_code := 'total_mismatch';
-            {_FLAG}
-        END IF;
+        {_TOTAL}
         RETURN pg_catalog.jsonb_build_object('result', 'applied', 'batch_id', v_batch, 'lines_new', v_lines,
                                              'lines_existing', v_n - v_lines, 'discrepancies_new', v_new);
     END $$
