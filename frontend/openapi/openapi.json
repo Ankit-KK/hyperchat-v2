@@ -13024,6 +13024,26 @@
         ]
       }
     },
+    "/api/v1/obs/alerts/current": {
+      "get": {
+        "description": "The token's creator's newest alert of the last 30 seconds as its realtime event, or null.",
+        "operationId": "current_alert_api_v1_obs_alerts_current_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Current Alert",
+        "tags": [
+          "obs"
+        ]
+      }
+    },
     "/api/v1/obs/audio/claim": {
       "post": {
         "operationId": "claim_audio_api_v1_obs_audio_claim_post",

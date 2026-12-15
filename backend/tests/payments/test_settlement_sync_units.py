@@ -11,7 +11,7 @@ import pytest
 
 from app.ledger import settlement_sync, settlement_sync_clients as clients
 from app.ledger.settlement_import import parse_stripe
-from tests.payments.settlement_sync_fakes import FakeProvider, Sleeps
+from tests.payments.settlement_sync_fakes import FakeProvider, Sleeps, load
 
 SINCE, UNTIL = datetime(2026, 11, 25, tzinfo=UTC), datetime(2026, 12, 3, tzinfo=UTC)
 
@@ -65,6 +65,25 @@ def test_a_report_the_parser_refuses_is_reported_as_a_refusal_code():
     (name, args), = sync.calls
     assert name == "ledger_settlement_sync_report" and args[0] == "run-1" and args[1] == "po_TEST000000001"
     assert args[2] == "unknown_type" and "mystery" not in repr(args)
+
+
+def test_recorded_stripe_dispute_transactions_become_dispute_lines():
+    """Real (test-mode) balance transactions: a dispute is a positive fee on a negative amount, its reversal has no fee,
+    and both name their payment through the expanded dispute."""
+    settlement, = _stripe(FakeProvider("stripe", load("stripe_recorded")))
+    rows = parse_stripe(settlement.report, "minor").rows
+    assert [(r["kind"], r["gross_minor"], r["fee_minor"], r["net_minor"], r["currency"]) for r in rows] == [
+        ("dispute", -481, 1500, -1981, "USD"), ("dispute", 481, 0, 481, "USD")]
+    assert [r["provider_payment_id"] for r in rows] == ["pi_W3x04aa9242b273", "pi_W3x2f4f24cfde45"]
+    assert sum(r["net_minor"] for r in rows) == settlement.reported_net_minor == -1500
+
+
+@pytest.mark.parametrize(("rate", "stored"), [(0.000061, "0.000061"), (1.234, "1.234"), (83.5, "83.5")])
+def test_a_stripe_exchange_rate_is_never_written_in_scientific_notation(rate, stored):
+    fake = FakeProvider("stripe")
+    fake.data["balance_transactions:po_TEST000000002"][0]["data"][0]["exchange_rate"] = rate
+    rows = parse_stripe(_stripe(fake)[1].report, "minor").rows
+    assert [r["exchange_rate"] for r in rows] == [stored]
 
 
 class _Settings:
