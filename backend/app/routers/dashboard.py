@@ -18,6 +18,7 @@ from app.core.errors import ApiError
 from app.dashboard import csv_export
 from app.dashboard.models import (
     BannedDonorList,
+    CreatorAgency,
     DashboardSettings,
     DisplayNameResult,
     DisplayNameUpdate,
@@ -126,6 +127,15 @@ async def export_donations(request: Request, start: str | None = Query(None, ali
     filename, rows = await _service(request).export_donations(access, start, end)
     return StreamingResponse(csv_export.encode(rows), media_type="text/csv; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+# ── Agency partnership ──────────────────────────────────────────────────────────
+
+@dashboard_router.get("/agency", response_model=CreatorAgency)
+async def creator_agency(request: Request,
+                         access: StreamerAccess = Depends(require_streamer_access)) -> CreatorAgency:
+    """The creator's own agency and the partnership's status and dates; never a commission figure or a reason."""
+    return await _service(request).agency(access)
 
 
 # ── G3 moderation ───────────────────────────────────────────────────────────────

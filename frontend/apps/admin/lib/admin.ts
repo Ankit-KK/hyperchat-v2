@@ -110,9 +110,9 @@ export const admin = {
         init: grantHeaders(grant),
       }),
     ),
-  invites: async (status: "pending" | "all") =>
-    cast<{ invites: Invite[] }>(
-      await adminApi.get("/api/v1/admin/invites", { query: { status, limit: "200" } }),
+  invites: async (status: "pending" | "all", offset: number) =>
+    cast<{ invites: Invite[]; total: number }>(
+      await adminApi.get("/api/v1/admin/invites", page(offset, { status })),
     ),
   revokeInvite: async (inviteId: string) =>
     cast<{ success: boolean }>(
@@ -841,9 +841,9 @@ export type InvoiceBalance = {
 export type Decision = "review" | "approve" | "reject" | "invalidate";
 
 export const invoices = {
-  list: async (state: string) =>
-    cast<{ invoices: AgencyInvoice[] }>(
-      await adminApi.get("/api/v1/admin/agency-invoices", { query: { state } }),
+  list: async (state: string, offset: number) =>
+    cast<{ invoices: AgencyInvoice[]; total: number }>(
+      await adminApi.get("/api/v1/admin/agency-invoices", page(offset, { state })),
     ),
   negative: async () =>
     cast<{

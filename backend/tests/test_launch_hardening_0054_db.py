@@ -320,6 +320,9 @@ def test_replay_goes_through_its_definer_with_the_database_rate(clean):
         conn.execute("INSERT INTO public.moderation_actions (streamer_id, moderator_name, donation_id, action_type, "
                      "action_source, previous_status, new_status) SELECT %s, 'x', %s, 'replay', 'dashboard', "
                      "'approved', 'approved' FROM generate_series(1, 29)", (sid, did))
+        # past the API's per-donation cooldown (REQ-P3), still inside the hour the database counts
+        conn.execute("UPDATE public.moderation_actions SET created_at = created_at - interval '1 minute' "
+                     "WHERE donation_id = %s", (did,))
     with pytest.raises(ReplayRateLimited):
         run(q.replay(sid, did, actor_user_id=None, actor_label="Dashboard"))
 
