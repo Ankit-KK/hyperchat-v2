@@ -183,6 +183,19 @@ Review stages are not visible: an ambiguous match waiting for an admin and a cle
 `pending`, and a refusal is `closed`, so the agency learns nothing about another person. No creator name, KYC detail,
 donation or money figure appears (CR-20); commission figures come with the ledger lane.
 
+## The creator's view
+
+`GET /api/v1/dashboard/streamers/{streamer}/agency` (the creator's owner, a linked account or an administrator, as every
+creator route) returns that creator's own partnership, or `null` when it did not join through an agency:
+
+- `agency_name`;
+- `status`: `pending`, `active`, `closed` (refused) or `terminated`. Review stages are one `pending`, as for the agency;
+- `accepted_at`: when the creator accepted the partnership agreement;
+- `terminated_at`: when an administrator ended the partnership.
+
+It never shows a commission figure, the cause of a refusal or termination, a match result, another creator or anything
+about the agency beyond its name. It is read only: a termination request is not built (11.16).
+
 ## Commission rates (migration 0068, fail-closed)
 
 An admin sets the negotiated commission rate of one affiliation (one agency, one creator):
