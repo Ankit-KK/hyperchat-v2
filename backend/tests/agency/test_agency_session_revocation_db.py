@@ -1,4 +1,4 @@
-"""A revoked agency session stays revoked (migration 0115, Q-82): no statement, concurrent request or other API process
+"""A revoked agency session stays revoked (migration 0115, Q-82): no statement, concurrent request or second app instance
 brings it back, and signing in again makes a new session. Real app, scratch database, two real transactions."""
 
 import asyncio
@@ -129,13 +129,13 @@ def test_a_revocation_that_rolled_back_leaves_the_session_working(portal):  # no
     assert b.get(ME, headers=AGENCY).status_code == 200
 
 
-def test_another_api_process_refuses_it_at_once_and_a_new_sign_in_is_a_new_session(portal):  # noqa: F811
+def test_another_app_instance_refuses_it_at_once_and_a_new_sign_in_is_a_new_session(portal):  # noqa: F811
     from app.main import create_app
     local = "ag-rev-two"
     b, headers, _ = owner(portal, local)
     name = portal.app_state.settings.agency_session_cookie_name
     token = b.cookies.get(name)
-    with TestClient(create_app(), base_url="https://testserver") as other:  # a second app with its own memory
+    with TestClient(create_app(), base_url="https://testserver") as other:  # a second app object, same process
         other.cookies.set(name, token)
         assert other.get(ME, headers=AGENCY).status_code == 200  # it has seen the session alive
         assert b.post("/api/v1/agency/auth/logout", headers=headers).status_code == 200
