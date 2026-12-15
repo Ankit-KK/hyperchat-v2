@@ -117,7 +117,8 @@ class RealtimeRepository:
         """The sessions that may read this creator's dashboard channel right now (NV-4b), by the same rules as a
         request: the session is valid (AuthRepository.active_session: not revoked, within its idle and absolute
         expiry, and an administrator's within the admin limits), its user is active, and the user has access
-        (app.authz.access.access_via: an administrator; else the owner or the linked account of a claimed creator).
+        (app.authz.access.access_via: an administrator; else the owner or the linked account of a claimed creator,
+        holding its records of the current legal documents: app.legal.access, migration 0091).
         An administrator's session also needs passkey assurance while enforcement is not 'draft'
         (require_admin_assurance; a missing enforcement row counts as enforced). Runs as hyperchat_app (the worker's
         role, D6), which may execute stepup_session_aal."""
@@ -133,7 +134,10 @@ class RealtimeRepository:
                         AND s.last_seen_at > now() - make_interval(hours => %(ai)s)
                         AND ((SELECT state FROM public.stepup_enforcement) = 'draft'
                              OR public.stepup_session_aal(s.id) >= 2)
-                      ELSE st.user_id IS NOT NULL AND (st.user_id = u.id OR u.streamer_id = st.id) END
+                      ELSE st.user_id IS NOT NULL AND (st.user_id = u.id OR u.streamer_id = st.id)
+                        AND EXISTS (SELECT 1 FROM public.legal_status(u.id, 'creator'))  -- 0091: the gate
+                        AND NOT EXISTS (SELECT 1 FROM public.legal_status(u.id, 'creator') x
+                                        WHERE NOT x.satisfied) END
                 ORDER BY s.id
             """, {"sid": streamer_id, "ai": admin_idle_hours, "aa": admin_absolute_hours})
             return [row[0] for row in await cur.fetchall()]
@@ -144,11 +148,11 @@ class RealtimeRepository:
                                "WHERE streamer_slug = %s", (slug,))
 
     async def donation(self, donation_id: str, streamer_id: str) -> dict | None:
-        return await self._one("""
+        return await self._one(f"""
             SELECT id::text AS id, donor_name AS name, amount, currency::text AS currency, message, message_visible,
                    moderation_status, payment_status, voice_message_url, tts_audio_url, hypersound_url,
-                   media_url, media_type, ai_kind, created_at
-            FROM public.donations WHERE id = %s AND streamer_id = %s
+                   media_url, media_type, ai_kind, created_at, {figures.FULLY_REVERSED} AS fully_reversed
+            FROM public.donations d WHERE id = %s AND streamer_id = %s
         """, (donation_id, streamer_id))
 
     async def goal_progress_inr(self, streamer_id: str, since) -> float:
@@ -231,35 +235,34 @@ class Renderer:
         facts = {k: event.facts[k] for k in ("action", "previous_status") if k in (event.facts or {})}
         return {**base, **facts, "donation": donation}
 
-    async def _audio_ready(self, event: Event, base: dict) -> dict | Skip:
-        if event.subject_id is None:
-            return Skip("subject_missing")
-        d = await self.repo.donation(event.subject_id, event.streamer_id)
+    async def _on_stream(self, event: Event) -> dict | Skip:
+        """The event's donation while it may still be played or shown on stream: paid, approved, not fully reversed."""
+        d = await self.repo.donation(event.subject_id, event.streamer_id) if event.subject_id else None
         if d is None:
             return Skip("subject_missing")
         if d["payment_status"] != "success" or d["moderation_status"] not in APPROVED:
             return Skip("not_approved")
+        return Skip("reversed") if d["fully_reversed"] else d
+
+    async def _audio_ready(self, event: Event, base: dict) -> dict | Skip:
+        d = await self._on_stream(event)
+        if isinstance(d, Skip):
+            return d
         return {**base, "donation_id": d["id"]}
 
     async def _now_playing(self, event: Event, base: dict) -> dict | Skip:
         kind = (event.facts or {}).get("kind")
-        if event.subject_id is None or kind not in AUDIO_KINDS:
+        if kind not in AUDIO_KINDS:
             return Skip("subject_missing")
-        d = await self.repo.donation(event.subject_id, event.streamer_id)
-        if d is None:
-            return Skip("subject_missing")
-        if d["payment_status"] != "success" or d["moderation_status"] not in APPROVED:
-            return Skip("not_approved")
+        d = await self._on_stream(event)
+        if isinstance(d, Skip):
+            return d
         return {**base, "donation": now_playing(d, kind, audio_url_for(d, kind, self.silence_url))}
 
     async def _vaani(self, event: Event, base: dict) -> dict | Skip:
-        if event.subject_id is None:
-            return Skip("subject_missing")
-        d = await self.repo.donation(event.subject_id, event.streamer_id)
-        if d is None:
-            return Skip("subject_missing")
-        if d["payment_status"] != "success" or d["moderation_status"] not in APPROVED:
-            return Skip("not_approved")
+        d = await self._on_stream(event)
+        if isinstance(d, Skip):
+            return d
         return {**base, "donation_id": d["id"], "name": d["name"], "amount": _number(d["amount"]),
                 "currency": d["currency"], "created_at": _time(d["created_at"])}
 

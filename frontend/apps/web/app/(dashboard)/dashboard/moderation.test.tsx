@@ -442,3 +442,35 @@ describe("bans and moderators", () => {
     ]);
   });
 });
+
+describe("stored donor text", () => {
+  it("is shown decoded, as text only, while the API still gets back exactly what it sent", async () => {
+    answers.queue = () =>
+      ok({
+        donations: [
+          item({
+            donor_name: "Ravi &amp; Co",
+            message: "I &lt;3 &#x27;it&#x27; &amp;lt;b&amp;gt;",
+            ai_kind: "sfx",
+            ai_prompt: "rain &amp; thunder",
+          }),
+        ],
+        pending_count: 1,
+        next_cursor: null,
+        has_more: false,
+      });
+    answers.bans = () =>
+      ok({ banned_donors: [{ ...ban, donor_name: "Sp&amp;m" }], total: 1, truncated: false });
+    render(<Moderation creator={creator} />);
+    expect(await screen.findByText("Ravi & Co")).toBeTruthy();
+    expect(screen.getByText("I <3 'it' &lt;b&gt;")).toBeTruthy(); // &amp; last: never turned into markup
+    expect(screen.getByText("Prompt: rain & thunder")).toBeTruthy();
+    expect(document.querySelector("b")).toBeNull();
+    expect(await screen.findByText("Sp&m")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ban donor…" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Ban Ravi & Co" }));
+    });
+    expect(calls.find((c) => c.name === "moderate")!.args).toEqual(["c1", "d1", "ban_donor", undefined]);
+  });
+});

@@ -4,6 +4,7 @@ import { Alert, Button } from "@hyperchat/ui";
 import { useEffect, useRef, useState } from "react";
 import { failure, type Outcome } from "../../../components/forms";
 import { creatorApi, type CreatorRef, type ObsLinks, type ObsToken } from "./creator-api";
+import { siblingOrigin } from "../../../lib/hosts";
 import { when } from "./interactions";
 
 export const GRACE_SECONDS = 60; // backend/app/obs/tokens.py: a replaced link keeps working this long
@@ -127,6 +128,30 @@ export function ObsLinksView({ creator }: { creator: CreatorRef }) {
   );
 }
 
+const TOKEN = /^obs_[0-9a-f]{64}$|^[A-Za-z0-9_-]{16,200}$/; // the overlay's own check (overlay-api.ts)
+
+/**
+ * The overlay host's three Browser Sources (phase 4), for the new link's token. The token is taken from the player
+ * URL's #fragment, never from the Media Source query, and goes into each overlay URL's fragment the same way. None
+ * when this host has no overlay twin (siblingOrigin) or the player URL carries no well-formed token.
+ */
+export function overlayLinks(playerUrl: string): [string, string, string][] {
+  const overlay = siblingOrigin(window.location.origin, "overlay");
+  let token: string | null = null;
+  try {
+    token = new URLSearchParams(new URL(playerUrl).hash.slice(1)).get("token");
+  } catch {
+    return [];
+  }
+  if (!overlay || !token || !TOKEN.test(token)) return [];
+  const link = (view: string) => `${overlay}/${view}#token=${token}`;
+  return [
+    ["Alerts overlay link", link("alerts"), "A Browser Source that shows each alert while the sound plays."],
+    ["Goal overlay link", link("goal"), "A Browser Source with your goal's progress bar."],
+    ["Leaderboard overlay link", link("leaderboard"), "A Browser Source with your top supporter."],
+  ];
+}
+
 /** The new link, hidden until asked for, copied without ever being shown if the creator prefers. */
 function FreshLinks({ links, onDone }: { links: ObsLinks; onDone: () => void }) {
   const [shown, setShown] = useState(false);
@@ -143,7 +168,12 @@ function FreshLinks({ links, onDone }: { links: ObsLinks; onDone: () => void }) 
   }
 
   const rows: [string, string, string][] = [
-    ["Browser Source link", links.player_url, "In OBS: Sources, +, Browser, and paste it as the URL."],
+    [
+      "Browser Source link",
+      links.player_url,
+      "In OBS: Sources, +, Browser, and paste it as the URL. It plays the sound.",
+    ],
+    ...overlayLinks(links.player_url),
     [
       "Media Source link",
       links.media_source_url,

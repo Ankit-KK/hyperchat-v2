@@ -99,7 +99,8 @@ class ObsService:
         except LookupError:
             raise ApiError(404, "Donation not found", "donation_not_found") from None
         except NotReplayable:
-            raise ApiError(409, "Only approved donations with audio can be replayed", "not_replayable") from None
+            raise ApiError(409, "Only approved donations with audio that were not fully refunded can be replayed",
+                           "not_replayable") from None
         except ReplayRateLimited:  # the database's own count (migration 0054)
             raise ApiError(429, "Too many requests", "rate_limited") from None
         log.info("donation audio replay queued", extra={"streamer_id": access.streamer.id, "donation_id": donation_id})

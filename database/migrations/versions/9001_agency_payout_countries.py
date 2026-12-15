@@ -3,7 +3,7 @@ from launch, payouts enabled by country after verification", §5.3 currency-spec
 Fail-closed: NO COUNTRY IS ENABLED, so no agency can be verified (F2) or paid (F4).
 
 Revision ID: 9001  (placeholder, number at merge)
-Revises: 0082 (the Partner head)
+Revises: 0099
 
 * agency_currency_precision: the currencies agency money may use and their minor-unit digits (0..3). Seeded with the
   two-decimal currencies V2 already handles (app/payments/stripe.py TWO_DECIMAL). A threshold or an invoice in any other
@@ -28,23 +28,23 @@ import pathlib
 from alembic import op
 
 revision = "9001"
-down_revision = "0082"
+down_revision = "0099"
 branch_labels = None
 depends_on = None
 
 DEFINER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
 
 
-def _load(name: str):
-    path = pathlib.Path(__file__).with_name(name)
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9001", path)
+def _load(path: pathlib.Path):
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.stem}_for_9001", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-RUNTIME = _load("0079_agency_password_reset.py").RUNTIME  # every runtime role, the invoice scanner (0077) too
-EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
+_ROLES = _load(pathlib.Path(__file__).parents[1] / "runtime_roles.py")  # the one register of roles (L-R1)
+RUNTIME = _ROLES.ALL_RUNTIME
+EVERYONE = _ROLES.everyone()
 SEED = ("AED", "AUD", "CAD", "EUR", "GBP", "INR", "PHP", "USD")  # app.payments.stripe.TWO_DECIMAL, all 2 digits
 TABLES = ("agency_currency_precision", "agency_payout_countries")
 AVAILABILITY = "public.agency_payout_availability(uuid)"
