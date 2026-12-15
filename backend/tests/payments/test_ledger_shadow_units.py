@@ -9,6 +9,7 @@ import pytest
 
 from app.ledger import shadow
 from app.ledger.check import creator_share
+from tests.payments.test_ledger_units import row
 
 OWNER = {"format": shadow.INPUTS_FORMAT,
          "l_acct_1": {"accounts": [{"label": "A", "key_id": "rzp_live_TESTaaaaaa", "live": True,
@@ -630,6 +631,24 @@ INCOMPLETE = [s for s, complete in shadow.POSTING_STATES.items() if not complete
 
 def _posting(state, creator="beta", donation="d-9"):
     return {"creator": creator, "donation": donation, "state": state}
+
+
+@pytest.mark.parametrize("over, state", [
+    ({}, None), ({"pay15_hold": "H-CONFLICT"}, "held"),
+    ({"pay15_applied": 5000, "pay15_event": 9}, "reversal_behind"),
+    ({"pay15_applied": 5000, "pay15_hold": "H-CONFLICT"}, "held_behind"),
+    ({"pay15_applied": 5000}, "invalid"), ({"c": 8901}, "invalid"), ({"imported": True}, "invalid"),
+    ({"payment_status": "refunded"}, "invalid"), ({"k": 5000}, "invalid"),
+    ({"provider": "stripe", "c": 8901}, None)])  # Stripe is compared by nothing here
+def test_the_posting_state_of_a_ledger_donation(over, state):
+    want = [{"creator": "beta", "donation": "d1", "state": state}] if state else []
+    assert shadow.posting_states([], [row(**over)], {"s1": "beta"}) == want
+
+
+def test_a_donation_without_entries_is_not_posted_or_outside_the_posters_scope():
+    rows = [{"donation": "d1", "streamer_id": "s1", "behind": True}, {"donation": "d2", "streamer_id": "s1", "behind": False}]
+    assert [(p["creator"], p["state"]) for p in shadow.posting_states(rows, [], {"s1": "beta"})] == [
+        ("beta", "not_posted"), ("beta", "outside_poster_scope")]
 
 
 def test_every_state_but_a_hold_that_the_ledger_follows_is_incomplete():
