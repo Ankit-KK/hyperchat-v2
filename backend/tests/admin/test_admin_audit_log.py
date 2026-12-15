@@ -125,6 +125,10 @@ ROWS = [
                                   changed_fields=["role", "is_active", "streamer_id"], old_role="streamer",
                                   new_role="user", old_active=True, new_active=False),
      ("account_changed", "account", False)),
+    ("user_invites", dict(email="leak@example.invalid", role="admin", token_hash="b" * 64, invited_by=ACTOR,
+                          expires_at=NOW + timedelta(days=1)), ("invitation_sent", "account", False)),
+    ("user_invites", dict(email="leak@example.invalid", role="streamer", streamer_id=CREATOR, token_hash="c" * 64,
+                          invited_by=ACTOR, expires_at=NOW + timedelta(days=1), signup_id=APPLICATION), None),
     ("kyc_payout_holds", dict(user_id=ACCOUNT, reason="non_pan_kyc", set_at=NOW, cleared_at=NOW,
                               cleared_reason="admin", cleared_by=ACTOR, clear_note=PII),
      ("payout_hold_cleared", "account", True)),
@@ -240,4 +244,4 @@ def test_an_agency_id_finds_everything_recorded_under_the_agency(every_table):
     assert every_table(subject=AFFILIATION)[1] == 3
     assert every_table(actor=ACTOR, area="kyc")[1] == 2
     # over every area: another alert kind's malformed actor must not fail the list
-    assert every_table(actor=ACTOR)[1] == 11
+    assert every_table(actor=ACTOR)[1] == 12
