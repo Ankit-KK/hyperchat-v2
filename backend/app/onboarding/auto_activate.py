@@ -123,7 +123,7 @@ class AutoActivator:
             async with self._conn() as conn, conn.cursor() as cur:
                 await cur.execute(OWNER_EMAIL, (streamer_id,))
                 (to,) = await cur.fetchone()
-            await self.sender.send(render("creator-activated", to, f"{self.dashboard_url}/dashboard"))
+            await self.sender.send(render("creator-activated", to, f"{self.dashboard_url}/"))  # the host root is the dashboard
         except Exception as exc:  # noqa: BLE001 - a code only, never the address
             log.warning("activation email not sent", extra={"streamer_id": streamer_id, "reason": failure_code(exc)})
 

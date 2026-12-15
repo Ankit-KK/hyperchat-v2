@@ -289,7 +289,7 @@ def test_the_owner_gets_one_activation_email_after_the_commit_and_never_a_second
     switch(True)
     assert (cid, "ok") in asyncio.run(auto.run_once())
     (mail,) = mine(auto.sender)
-    assert mail.template == "creator-activated" and mail.text.split("\n")[3] == "https://app.example.invalid/dashboard"
+    assert mail.template == "creator-activated" and mail.text.split("\n")[3] == "https://app.example.invalid/"  # "/dashboard" answers 404
     assert auto.sender.seen[auto.sender.mail.index(mail)] == "active"  # read on another connection: already committed
     asyncio.run(auto.run_once())
     assert asyncio.run(auto._activate(cid, "primary")) == "status_changed"
