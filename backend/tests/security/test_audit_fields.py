@@ -48,6 +48,7 @@ RECOVERY = {
     "moderator_removed": {"streamer_id"},
     "creator_owner_transferred": {"streamer_id", "previous_user_id", "target_user_id"},
     "creator_status_changed": {"streamer_id", "reason", "status"},
+    "creator_classified": {"streamer_id", "reason"},
 }
 
 
