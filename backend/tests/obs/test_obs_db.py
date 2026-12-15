@@ -23,7 +23,7 @@ from app.realtime.outbox import OutboxQueue
 from app.security.crypto import sha256_hex
 from app.security.pg_stores import PostgresObsTokenStore
 from app.storage.memory import InMemoryObjectStore
-from tests.integration import DOMAIN, ORIGIN, db, fixture_db, login, make_donation, make_streamer, make_user, requires_db, update_streamer
+from tests.integration import DOMAIN, ORIGIN, db, fixture_db, login, make_donation, make_streamer, make_user, requires_db, update_streamer, force_rename_slug
 from tests.jobs.test_jobs_db import factory, run
 
 pytestmark = requires_db
@@ -439,7 +439,8 @@ def test_no_tokens_in_logs(obs):
 
 
 def test_own_soundboard_audio_plays_and_never_follows_a_reused_slug(clean):
-    """A rename (no application path does it) fails closed, and whoever takes the old slug gets nothing of it."""
+    """A rename (refused since 0086; forced here past the guard) fails closed, and whoever takes the old slug gets
+    nothing of it."""
     slug = "authtest-p10-own"
     sound = f"{BASE}/soundboards/{slug}/0f8fad5b-d9cb-469f-a165-70867728950e.mp3"
     sid = make_streamer(slug)
@@ -448,7 +449,7 @@ def test_own_soundboard_audio_plays_and_never_follows_a_reused_slug(clean):
     assert (r.item.donation["id"], r.item.kind, r.item.audio_url) == (first, "hypersound", signed(sound))
 
     later = queued(sid, minutes_ago=8, url="", message=None, hypersound_url=sound)
-    update_streamer(sid, streamer_slug=slug + "-renamed")
+    force_rename_slug(sid, slug + "-renamed")
     heir = make_streamer(slug)
     r = claim(heir, slug)  # the new holder of the slug: the queue is by creator, not by slug
     assert r.item is None and played(later) is None

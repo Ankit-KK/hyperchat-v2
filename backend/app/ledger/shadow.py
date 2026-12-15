@@ -18,18 +18,34 @@ lands in one class:
                         gross_inr and creator_inr recompute exactly from the donation's snapshotted (provisional ECB)
                         rate and the OD-L1 rule; the row carries that evidence (both rates, V2's rate id, the deltas)
   mismatch              any other difference: an INR figure, a foreign difference that does not reconcile (L-FX-1:
-                        unexplained, so blocking), the currency, creator or account, or a payment id that V1 names on
-                        more than one transaction (every copy: duplicate_in_v1)
+                        unexplained, so blocking), the currency, creator or account, the amount reversed (V1's refund
+                        against V2's applied refunds and lost disputes), a payment id that V1 names on more than one
+                        transaction (every copy: duplicate_in_v1), or a donation V1 linked to more than one payout
+                        (paid_twice_in_v1) or to another creator's payout (payout_creator)
   unclassified          what an open decision or missing evidence governs, with its reason: a partial refund V1 has
                         not settled (G5 3.6 item 3), payout deductions (L-ADJ-1), a payout with no linked transaction
-                        (G5 3.6 item 5), a V1 transaction with no payment id (never joined), or a donation on one side only
-A period is a mismatch if any donation is, else unclassified if anything is (or it has no matched donation), else an
-explained difference if any donation is, else an exact match; a creator the owner excludes (L-FEE-2) is "excluded".
+                        (G5 3.6 item 5), a V1 transaction with no payment id (never joined), a donation on one side
+                        only, or one V2 withholds (a payment_payout_blocks row: an open dispute, a pending refund, a
+                        PAY-15 hold, unevaluated evidence), because V1 records no dispute or hold to compare it with
+Each V1 payout's own total is checked as well: net_amount = its linked donations' net_amount_inr less its deductions,
+or the period is a mismatch (payout_total). A total that fits only with the donations refunded since counted in full is
+unclassified: V1 paid money it never recovered (OD-L3). Only 'paid' and 'draft' payouts are known; another status, or a
+link to a transaction the export lacks, is unclassified.
+A period is a mismatch if any donation or its total is, else unclassified if anything is (or it has no matched
+donation), else an explained difference if any donation is, else an exact match; a creator the owner excludes (L-FEE-2)
+is "excluded".
 Every mismatch or unclassified creator-period is listed under "blocked" (it blocks that creator's payout for the
-period); nothing else is. OD-L4 (owner 2026-12-05: two clean shadow periods, subject to G5): the V1 payout periods
+period). "creators" compares what no donation shows, one row per creator: the balance (V2's razorpay creator total,
+summed on its own, against V1's, where a difference no listed donation carries is a mismatch; V2 adjustments are
+unclassified, L-ADJ-1), an unvoided V2 payout instruction (unclassified: V1 still pays this creator, so the same money
+would be instructed twice) and the payout restrictions (V2: creator not active or an open KYC payout hold; V1: creator
+status not 'active'; on one side only is a mismatch, on both is unclassified). A creator that is not clean is listed
+under "blocked" too, with the period "creator". Only differences are printed, never a balance or a payout figure.
+OD-L4 (owner 2026-12-05: two clean shadow periods, subject to G5): the V1 payout periods
 (period_start..period_end) are listed in order with their status, a period is clean when every creator in it is clean
 or excluded and at least one is compared, and "od_l4" counts the trailing run of clean periods that follow each other
-without a gap (start = previous end + 1 day, provisional); it is met only when that run is at least 2 and the whole run
+without a gap (start = previous end + 1 day, provisional; a clean period with a draft payout is not over, so it neither
+counts nor breaks the run); it is met only when that run is at least 2 and the whole run
 is clean (the "unpaid" and "v2_only" pseudo-periods have no dates, so they block through "ok", not the calendar).
 
 The owner's inputs, FILE, are one JSON object; the run is refused while it, or anything in it, is missing or invalid:
@@ -62,15 +78,15 @@ from psycopg.rows import dict_row
 
 from app.ledger.check import ROLE, creator_share, with_digest
 
-COMPARE_VERSION = "S1.1"
+COMPARE_VERSION = "S1.2"
 INPUTS_FORMAT = "hyperchat-shadow-owner-inputs/1"
 # shortcut: provisional V1 column names from G5 (2026-12-03) section F.2, since no V1 payout export or reader exists in
 # the repo; confirm them against the real export when it arrives (G5 3.6 item 1). A missing column refuses the run.
 V1_FILES = {
-    "creators": ("id", "slug", "platform_fee"),
+    "creators": ("id", "slug", "platform_fee", "status"),
     "transactions": ("id", "creator_id", "razorpay_payment_id", "razorpay_account", "currency", "amount", "net_amount",
                      "amount_inr", "net_amount_inr", "platform_fee", "status", "refunded_amount"),
-    "payouts": ("id", "creator_id", "period_start", "period_end"),
+    "payouts": ("id", "creator_id", "period_start", "period_end", "status", "net_amount"),
     "payout_payments": ("payout_id", "transaction_id"),
     "payout_deductions": ("payout_id", "amount"),
     "currency_rates": ("currency", "rate"),
@@ -82,6 +98,7 @@ FIGURES = ("gross", "gross_inr", "creator", "creator_inr")
 CLASSES = ("exact_match", "explained_difference", "mismatch", "unclassified", "excluded")
 CLEAN = ("exact_match", "explained_difference", "excluded")
 OD_L4_REQUIRED = 2
+PAYOUT_STATUSES = ("paid", "draft")  # G5 3.6 item 8; any other is unclassified
 
 
 def _net(column: str, component: str) -> str:
@@ -97,12 +114,31 @@ V2_ROWS = f"""
            min(l.currency::text) AS currency, min(s.streamer_slug) AS slug, count(DISTINCT l.streamer_id) AS streamers,
            {_net('amount_minor', 'gross')} AS gross, {_net('amount_inr_paise', 'gross')} AS gross_inr,
            {_net('amount_minor', 'creator')} AS creator, {_net('amount_inr_paise', 'creator')} AS creator_inr,
+           COALESCE((SELECT r.applied_reversed_paise FROM public.donation_reversals r
+                     WHERE r.donation_id = l.donation_id), 0) AS reversed,
+           ARRAY(SELECT DISTINCT b.reason FROM public.payment_payout_blocks b WHERE b.donation_id = l.donation_id
+                 ORDER BY 1) AS withheld,
            max(l.exchange_rate_inr) AS rate, max(l.exchange_rate_id) AS rate_id, max(l.fee_bp) AS fee_bp,
            max(l.tds_bp) AS tds_bp
     FROM public.ledger_entries l LEFT JOIN public.streamers s ON s.id = l.streamer_id
     WHERE l.component IN ('gross', 'creator')
+      AND l.provider = 'razorpay'  -- 0083: V1 never took Stripe, so a Stripe posting has nothing to compare with
     GROUP BY l.provider_payment_id, l.donation_id
     ORDER BY l.provider_payment_id
+"""
+
+# per V2 creator: the ledger total on its own (not from V2_ROWS, so a donation lost there shows) and what stops a payout
+V2_CREATORS = f"""
+    SELECT s.streamer_slug AS slug, s.status,
+           ARRAY(SELECT h.reason FROM public.kyc_payout_holds h WHERE h.user_id = s.user_id AND h.cleared_at IS NULL
+                 ORDER BY 1) AS kyc_holds,
+           (SELECT {_net('amount_inr_paise', 'creator')} FROM public.ledger_entries l
+            WHERE l.streamer_id = s.id AND l.provider = 'razorpay') AS creator_inr,
+           (SELECT count(*) FROM public.ledger_adjustments a WHERE a.streamer_id = s.id) AS adjustments,
+           (SELECT count(*) FROM public.ledger_payout_instructions i
+            WHERE i.streamer_id = s.id AND i.outcome = 'instructed' AND NOT EXISTS
+                  (SELECT 1 FROM public.ledger_payout_instruction_voids v WHERE v.instruction_id = i.id)) AS instructed
+    FROM public.streamers s ORDER BY s.streamer_slug
 """
 
 
@@ -257,8 +293,11 @@ def _classify(t: dict, v: dict | None, slug: str, accounts: dict, rates: dict) -
         return {**row, "class": "unclassified", "reason": "absent in the V2 ledger"}
     want, got = _v1_figures(t), {k: v[k] for k in FIGURES}
     row.update(donation=v["donation"], v1=want, v2=got)
-    refund = t["refunded_amount"].strip()
-    if refund and minor(refund, f"transactions id {t['id']}") and t["status"].strip() != "refunded":
+    where, full = f"transactions id {t['id']}", t["status"].strip() == "refunded"
+    refunded = minor(t["refunded_amount"].strip() or "0", where) or (minor(t["amount"], where) if full else 0)
+    if refunded != v["reversed"]:
+        return {**row, "class": "mismatch", "differs": ["reversed"], "reversed": {"v1": refunded, "v2": v["reversed"]}}
+    if refunded and not full:
         return {**row, "class": "unclassified", "reason": "partial refund before payout (G5 3.6 item 3)"}
     currency = t["currency"].strip().upper()
     # identity first: an FX explanation never covers a donation on another currency, creator or account
@@ -276,30 +315,79 @@ def _classify(t: dict, v: dict | None, slug: str, accounts: dict, rates: dict) -
     if differs:
         out = {**row, "class": "mismatch", "differs": differs}
         return {**out, "reason": "foreign difference not reconciled (L-FX-1)"} if currency != "INR" and inr else out
+    if v["withheld"]:
+        return {**row, "class": "unclassified", "withheld": v["withheld"],
+                "reason": "V2 withholds this donation; V1 records no dispute or hold"}
     return {**row, "class": "explained_difference", "fx": fx} if fx else {**row, "class": "exact_match"}
+
+
+def _check_total(bucket: dict, payout: dict, linked: list[dict], deducted: int) -> None:
+    """A V1 payout's net_amount against its linked donations: a difference is a mismatch, whatever the donations say."""
+    paid = minor(payout["net_amount"], f"payouts id {payout['id']}")
+    net = sum(_v1_figures(t)["creator_inr"] for t in linked) - deducted
+    if paid == net:
+        return
+    unrecovered = sum(minor(t["net_amount_inr"], f"transactions id {t['id']}") for t in linked
+                      if t["status"].strip() == "refunded")
+    if paid == net + unrecovered:
+        bucket["notes"].append("V1 paid a donation refunded since and never recovered it (OD-L3)")
+    else:
+        bucket["differs"] = ["payout_total"]
+
+
+def _compare_creator(slug: str, v1_status: str | None, v1_total: int, explained: int, listed: int,
+                     v2: dict | None) -> dict:
+    """One creator beyond its donations: the balance control, V2 adjustments and instructions, and restrictions."""
+    if v1_status is None or v2 is None:
+        missing = "V1" if v1_status is None else "V2"
+        return {"creator": slug, "class": "unclassified", "reasons": [f"not a {missing} creator"]}
+    differs, reasons = [], []
+    difference, unattributed = v2["creator_inr"] - v1_total, v2["creator_inr"] - listed
+    if unattributed:
+        differs.append("balance")
+    if v2["adjustments"]:
+        reasons.append("V2 ledger adjustments, awaiting L-ADJ-1")
+    if v2["instructed"]:
+        reasons.append("an unvoided V2 payout instruction for a creator V1 still pays")
+    held = [f"creator {v2['status']}"] if v2["status"] != "active" else []
+    held += [f"kyc: {reason}" for reason in v2["kyc_holds"]]
+    if bool(held) != (v1_status != "active"):
+        differs.append("restriction")
+    elif held:
+        reasons.append("restricted on both sides; the reasons cannot be compared")
+    return {"creator": slug, "differs": differs, "reasons": reasons,
+            "restrictions": {"v1_status": v1_status, "v2": held},
+            "class": "mismatch" if differs else "unclassified" if reasons
+            else "explained_difference" if explained else "exact_match",
+            # creator_inr, V2 minus V1: explained by FX, carried by the blocked donations, and by no listed donation
+            "balance_difference_inr_paise": {"total": difference, "explained": explained, "unattributed": unattributed,
+                                             "blocked_donations": difference - explained - unattributed}}
 
 
 def _od_l4(periods: list[dict], ok: bool) -> dict:
     """The V1 payout periods in order, each clean or not, and the trailing run of adjacent clean periods."""
-    by_range: dict[tuple, list[str]] = {}
+    by_range: dict[tuple, list[dict]] = {}
     for b in periods:
         if b["range"] is not None:
-            by_range.setdefault(b["range"], []).append(b["class"])
+            by_range.setdefault(b["range"], []).append(b)
     calendar, run, prev_end = [], 0, None
-    for (start, end), classes in sorted(by_range.items()):
+    for (start, end), buckets in sorted(by_range.items()):
+        classes = [b["class"] for b in buckets]
+        paid = all(b["status"] == "paid" for b in buckets if b["class"] != "excluded")
         clean = all(c in CLEAN for c in classes) and any(c != "excluded" for c in classes)
         adjacent = prev_end is not None and start == prev_end + datetime.timedelta(days=1)
-        run = (run + 1 if adjacent else 1) if clean else 0
-        prev_end = end
-        calendar.append({"period": f"{start}..{end}", "clean": clean, "creators": len(classes),
+        if paid or not clean:
+            run = (run + 1 if adjacent else 1) if clean else 0
+            prev_end = end
+        calendar.append({"period": f"{start}..{end}", "clean": clean, "paid": paid, "creators": len(classes),
                          "blocked": sum(c not in CLEAN for c in classes)})
     return {"required": OD_L4_REQUIRED, "periods": calendar, "consecutive_clean": run,
             "met": ok and run >= OD_L4_REQUIRED}
 
 
-def compare(v1: dict[str, list[dict]], v2_rows: list[dict], inputs: dict) -> dict:
-    """The report body from the V1 export, V2's rows and the parsed owner inputs (pure: unit-tested without a database
-    or files)."""
+def compare(v1: dict[str, list[dict]], v2_rows: list[dict], v2_creators: list[dict], inputs: dict) -> dict:
+    """The report body from the V1 export, V2's donation and creator rows and the parsed owner inputs (pure: unit-tested
+    without a database or files)."""
     accounts, fees = inputs["accounts"], inputs["fees"]
     unknown = sorted({t["razorpay_account"].strip() for t in v1["transactions"]} - accounts.keys())
     if unknown:
@@ -307,13 +395,22 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], inputs: dict) -> dic
                          "(L-ACCT-1)")
     creators = {c["id"]: c["slug"].strip() for c in v1["creators"]}
     payouts = {p["id"]: p for p in v1["payouts"]}
-    payout_of = {}
+    transactions = {t["id"]: t for t in v1["transactions"]}
+    payouts_of: dict[str, list[str]] = {}
+    linked: dict[str, list[dict]] = {p: [] for p in payouts}
+    unknown_links = set()
     for link in v1["payout_payments"]:
         if link["payout_id"] not in payouts:
             raise InputError(f"payout_payments names payout {link['payout_id']!r} that payouts.csv lacks")
-        payout_of[link["transaction_id"]] = link["payout_id"]
-    deducted = {d["payout_id"] for d in v1["payout_deductions"]
-                if minor(d["amount"], f"payout_deductions payout {d['payout_id']}")}
+        if link["transaction_id"] not in transactions:
+            unknown_links.add(link["payout_id"])
+            continue
+        payouts_of.setdefault(link["transaction_id"], []).append(link["payout_id"])
+        linked[link["payout_id"]].append(transactions[link["transaction_id"]])
+    deductions: dict[str, list[int]] = {}
+    for d in v1["payout_deductions"]:
+        if amount := minor(d["amount"], f"payout_deductions payout {d['payout_id']}"):
+            deductions.setdefault(d["payout_id"], []).append(amount)
     rates: dict[str, set] = {}
     for r in v1["currency_rates"]:
         currency = r["currency"].strip().upper()
@@ -346,27 +443,48 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], inputs: dict) -> dic
                 raise InputError(f"{where}: the period ends before it starts")
             label = f"{span[0]}..{span[1]}"
         return periods.setdefault((slug, key), {"creator": slug, "period": label, "payout": key if key in payouts
-                                                else None, "range": span, "donations": [], "notes": []})
+                                                else None, "status": payouts[key]["status"].strip().lower()
+                                                if key in payouts else None, "range": span, "donations": [],
+                                                "differs": [], "notes": []})
 
     for p in v1["payouts"]:
         bucket = period(slug_of(p["creator_id"]), p["id"])
-        if p["id"] in deducted:
+        if bucket["status"] not in PAYOUT_STATUSES:
+            bucket["notes"].append(f"payout status {bucket['status']!r} is not known (G5 3.6 item 8)")
+        if p["id"] in deductions:
             bucket["notes"].append("payout deductions, awaiting L-ADJ-1")
-        if p["id"] not in payout_of.values():
+        if p["id"] in unknown_links:
+            bucket["notes"].append("payout linked to a transaction the export lacks")
+        elif not linked[p["id"]]:
             bucket["notes"].append("payout with no linked transaction (G5 3.6 item 5)")
+        else:
+            _check_total(bucket, p, linked[p["id"]], sum(deductions.get(p["id"], [])))
+        if any(t["creator_id"] != p["creator_id"] for t in linked[p["id"]]):
+            bucket["differs"].append("payout_creator")
     named = Counter(t["razorpay_payment_id"].strip() for t in v1["transactions"])
+    v1_total, explained, listed = Counter(), Counter(), Counter()
     for t in v1["transactions"]:
         slug = slug_of(t["creator_id"])
         payment = t["razorpay_payment_id"].strip()
-        bucket = period(slug, payout_of.get(t["id"], "unpaid"))
+        paid_by = payouts_of.get(t["id"], [])
+        v1_total[slug] += _v1_figures(t)["creator_inr"]
         if not payment:  # never joined: a blank id would match nothing or, worse, anything
             row = {"payment": "", "v1_transaction": t["id"], "class": "unclassified", "reason": "no payment id in V1"}
         elif named[payment] > 1:  # V1 counted one payment more than once: no copy may pass as a clean match
             row = {"payment": payment, "v1_transaction": t["id"], "class": "mismatch", "differs": ["duplicate_in_v1"]}
         else:
             row = _classify({**t, "razorpay_payment_id": payment}, v2.get(payment), slug, accounts, rates)
-        bucket["donations"].append(row)
+        wrong = ["paid_twice_in_v1"] if len(paid_by) > 1 else []
+        if any(payouts[p]["creator_id"] != t["creator_id"] for p in paid_by):
+            wrong.append("payout_creator")
+        if wrong:
+            row = {**row, "class": "mismatch", "differs": row.get("differs", []) + wrong}
+        if row["class"] == "explained_difference":
+            explained[slug] += row["fx"]["delta_inr"]["creator_inr"]
+        for key in dict.fromkeys(paid_by or ["unpaid"]):
+            period(slug, key)["donations"].append(row)
     for payment, r in v2.items():
+        listed[r["slug"]] += r["creator_inr"]
         if payment not in named:
             period(r["slug"] or "?", "v2_only")["donations"].append(
                 {"payment": payment, "donation": r["donation"], "class": "unclassified",
@@ -376,30 +494,36 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], inputs: dict) -> dic
     for (slug, _), b in sorted(periods.items()):
         classes = {d["class"] for d in b["donations"]}
         b["class"] = ("excluded" if fees.get(slug) == "exclude"
-                      else "mismatch" if "mismatch" in classes
+                      else "mismatch" if b["differs"] or "mismatch" in classes
                       else "unclassified" if b["notes"] or not classes or "unclassified" in classes
                       else "explained_difference" if "explained_difference" in classes else "exact_match")
         b["flags"] = [f"L-FEE-2: {fees[slug]}"] if slug in fees else []
         b["donations"].sort(key=lambda d: d["payment"])
         out.append(b)
     compared = [b for b in out if b["class"] != "excluded"]
-    ok = bool(compared) and all(b["class"] in CLEAN for b in compared)
+    v1_status = {c["slug"].strip(): c["status"].strip().lower() for c in v1["creators"]}
+    v2_by_slug = {c["slug"]: c for c in v2_creators}
+    both = [_compare_creator(s, v1_status.get(s), v1_total[s], explained[s], listed[s], v2_by_slug.get(s))
+            for s in sorted({b["creator"] for b in compared})]
+    blocked = [{k: b[k] for k in ("creator", "period", "payout", "class")} for b in out if b["class"] not in CLEAN]
+    blocked += [{"creator": c["creator"], "period": "creator", "payout": None, "class": c["class"]} for c in both
+                if c["class"] not in CLEAN]
+    ok = bool(compared) and not blocked
     od_l4 = _od_l4(out, ok)
     for b in out:
         del b["range"]
-    return {"compare_version": COMPARE_VERSION, "mode": "shadow, read-only", "periods": out,
+    return {"compare_version": COMPARE_VERSION, "mode": "shadow, read-only", "periods": out, "creators": both,
             "counts": {k: sum(b["class"] == k for b in out) for k in CLASSES},
-            "blocked": [{k: b[k] for k in ("creator", "period", "payout", "class")} for b in out
-                        if b["class"] not in CLEAN],
-            "od_l4": od_l4, "ok": ok}
+            "blocked": blocked, "od_l4": od_l4, "ok": ok}
 
 
 def run(conn: psycopg.Connection, v1: dict, inputs: dict) -> dict:
-    """One read-only V2 read in one REPEATABLE READ snapshot, then the comparison."""
+    """The V2 reads in one REPEATABLE READ, read-only snapshot, then the comparison."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         rows = cur.execute(V2_ROWS).fetchall()
-    return with_digest(compare(v1, rows, inputs))
+        creators = cur.execute(V2_CREATORS).fetchall()
+    return with_digest(compare(v1, rows, creators, inputs))
 
 
 def main(argv=None) -> int:

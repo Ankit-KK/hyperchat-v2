@@ -13,7 +13,7 @@ import logging
 import sys
 
 log = logging.getLogger(__name__)
-ROLE = "hyperchat_ledger"  # 9004 POSTER_ROLE: the only role with EXECUTE on the writer
+ROLE = "hyperchat_ledger_poster"  # 9004 POSTER_ROLE: the only role with EXECUTE on the pending walker
 MAX = 1000
 
 

@@ -66,14 +66,12 @@
   },
   "public.agency_commission_eligibility_post(uuid)": {
    "from": "0001",
-   "roles": [
-    "hyperchat_ledger"
-   ]
+   "roles": []
   },
   "public.agency_commission_eligibility_post_pending(integer,bigint)": {
    "from": "0001",
    "roles": [
-    "hyperchat_ledger"
+    "hyperchat_ledger_poster"
    ]
   },
   "public.agency_commission_held(uuid)": {
@@ -117,7 +115,8 @@
   "public.agency_commission_post_pending(integer)": {
    "from": "0001",
    "roles": [
-    "hyperchat_ledger"
+    "hyperchat_ledger",
+    "hyperchat_ledger_poster"
    ]
   },
   "public.agency_commission_rate_at(uuid,timestamp with time zone)": {
@@ -421,6 +420,10 @@
     "hyperchat_worker"
    ]
   },
+  "public.donation_intents_viewer_terms_guard()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.donations_audio_guard()": {
    "from": "0001",
    "roles": []
@@ -466,11 +469,13 @@
     "hyperchat_auth",
     "hyperchat_invoice_scan",
     "hyperchat_ledger",
+    "hyperchat_ledger_poster",
     "hyperchat_lifecycle",
     "hyperchat_paymonitor",
     "hyperchat_payrecovery",
     "hyperchat_rates",
     "hyperchat_readonly",
+    "hyperchat_settle",
     "hyperchat_stepup",
     "hyperchat_worker"
    ]
@@ -790,6 +795,24 @@
    "from": "0001",
    "roles": []
   },
+  "public.ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_admin_fx(uuid,uuid,integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_admin_summary(uuid,uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.ledger_carry_forward(uuid,bigint)": {
    "from": "0001",
    "roles": []
@@ -808,15 +831,93 @@
    "from": "0001",
    "roles": []
   },
+  "public.ledger_fx_settle(uuid)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_fx_settle_pending(integer)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_fx_unsettled(uuid,timestamp with time zone)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.ledger_holdback_apply(uuid,bigint)": {
    "from": "0001",
    "roles": []
+  },
+  "public.ledger_payout_account_fingerprint(uuid)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_payout_batch_approve(bigint,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_payout_batch_close(timestamp with time zone)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger"
+   ]
+  },
+  "public.ledger_payout_batch_payment_block(bigint)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_payout_batch_problem(bigint)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_payout_batch_problem(bigint,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_payout_batch_reject(bigint,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_payout_config_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_payout_export_batch(bigint)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
   },
   "public.ledger_payout_figures(uuid,timestamp with time zone)": {
    "from": "0001",
    "roles": []
   },
+  "public.ledger_payout_lock(interval)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_payout_manifest_build(bigint)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.ledger_payout_shadow_build(uuid,timestamp with time zone)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger"
+   ]
+  },
+  "public.ledger_payout_walk_candidates(timestamp with time zone)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger"
+   ]
+  },
+  "public.ledger_payout_walk_prepare(timestamp with time zone)": {
    "from": "0001",
    "roles": [
     "hyperchat_ledger"
@@ -831,7 +932,26 @@
   "public.ledger_post_pending(integer)": {
    "from": "0001",
    "roles": [
+    "hyperchat_ledger",
+    "hyperchat_ledger_poster"
+   ]
+  },
+  "public.ledger_post_stripe_donation(uuid)": {
+   "from": "0001",
+   "roles": [
     "hyperchat_ledger"
+   ]
+  },
+  "public.ledger_post_stripe_pending(integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger"
+   ]
+  },
+  "public.ledger_post_stripe_pending_gated(integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger_poster"
    ]
   },
   "public.ledger_reversal_state(uuid)": {
@@ -846,13 +966,170 @@
    "from": "0001",
    "roles": []
   },
+  "public.ledger_set_stripe_posting(boolean,text,text,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_batches_list()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_settlement_classify(text,text,text,text,bigint,boolean)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_diff(text,jsonb)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_discrepancies_list(text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_settlement_import(text,text,text,bigint,text,text,jsonb)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_settlement_preview(uuid,text,text,jsonb)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_settlement_ready(text,boolean,boolean,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_receipt_record(text,text,text,text,text,bigint,date,text,text,bigint)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_receipts_list()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_settlement_reconcile(text,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_reconciliations_list(text,boolean)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.ledger_settlement_record(uuid,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_rematch(bigint,bigint[])": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_row_ok(jsonb)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_status(uuid,timestamp with time zone)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_sync_alert(text,text,jsonb)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_settlement_sync_apply(uuid,text,text,text,text,bigint,jsonb)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_settle"
+   ]
+  },
+  "public.ledger_settlement_sync_check_stale()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_settle",
+    "hyperchat_worker"
+   ]
+  },
+  "public.ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_settle"
+   ]
+  },
+  "public.ledger_settlement_sync_overview()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_settlement_sync_report(uuid,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_settle"
+   ]
+  },
+  "public.ledger_settlement_sync_request(text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.ledger_settlement_sync_start(text,integer,integer,integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_settle"
+   ]
+  },
+  "public.ledger_settlement_validate(text,jsonb)": {
    "from": "0001",
    "roles": []
   },
   "public.ledger_shadow_adjustment_record(uuid,text,bigint,text,text,text,uuid,text)": {
    "from": "0001",
    "roles": []
+  },
+  "public.legal_activation_block(uuid)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.legal_append_only()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.legal_document_publish(text,text,text,text,text,timestamp with time zone,timestamp with time zone,boolean,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.legal_documents_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.legal_record(uuid,uuid,text,text,text,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.legal_set_viewer_terms_required(boolean,text,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.legal_status(uuid,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
   },
   "public.onboarding_activation_block(uuid)": {
    "from": "0001",
@@ -924,6 +1201,10 @@
    "from": "0001",
    "roles": []
   },
+  "public.payment_accounting_resolve_both(uuid,bigint,bigint)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.payment_accounting_revert(uuid,bigint)": {
    "from": "0001",
    "roles": []
@@ -935,6 +1216,16 @@
   "public.payment_accounting_set_state(text,text,text,text,text)": {
    "from": "0001",
    "roles": []
+  },
+  "public.payment_accounting_set_state(text,text,text,text,text,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.payment_accounting_settle_failed(uuid,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
   },
   "public.payment_accounting_state_guard()": {
    "from": "0001",
@@ -967,7 +1258,60 @@
     "hyperchat_paymonitor"
    ]
   },
+  "public.payment_monitor_alert(text,text,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
+  "public.payment_monitor_expiry_alerts()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
   "public.payment_monitor_heartbeat(boolean,integer,integer,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
+  "public.payment_monitor_heartbeat(text,boolean,integer,integer,text,timestamp with time zone,timestamp with time zone)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
+  "public.payment_payout_block_rows()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_ledger",
+    "hyperchat_readonly"
+   ]
+  },
+  "public.payment_payout_clearance_check(uuid,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger",
+    "hyperchat_readonly"
+   ]
+  },
+  "public.payment_payout_clearance_issue(timestamp with time zone,timestamp with time zone,interval)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger"
+   ]
+  },
+  "public.payment_payout_gate()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger",
+    "hyperchat_paymonitor",
+    "hyperchat_readonly"
+   ]
+  },
+  "public.payment_reconciler_record(jsonb)": {
    "from": "0001",
    "roles": [
     "hyperchat_paymonitor"
@@ -979,13 +1323,46 @@
     "hyperchat_payrecovery"
    ]
   },
+  "public.payment_recover_captured_stripe(text,jsonb,text,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_payrecovery"
+   ]
+  },
   "public.payment_refund_confirm(text,text,text,uuid)": {
    "from": "0001",
    "roles": [
     "hyperchat_app"
    ]
   },
+  "public.payment_reversal_monitor(bigint)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
+  "public.payment_reversal_monitor_failed(text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor"
+   ]
+  },
+  "public.payment_stripe_coverage()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_paymonitor",
+    "hyperchat_readonly"
+   ]
+  },
   "public.payment_webhook_secrets_audit()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.payout_blocks_in_force(uuid,timestamp with time zone)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.payout_source_fence()": {
    "from": "0001",
    "roles": []
   },
@@ -1071,6 +1448,10 @@
    "roles": []
   },
   "public.stepup_effect_or_legacy(text,text,jsonb,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.stepup_enforcement_activate(text,text)": {
    "from": "0001",
    "roles": []
   },
@@ -1183,6 +1564,10 @@
    "from": "0001",
    "roles": []
   },
+  "public.streamer_slug_immutable()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.streamer_voice_tiers_check()": {
    "from": "0001",
    "roles": []
@@ -1192,6 +1577,10 @@
    "roles": []
   },
   "public.streamers_guard_activation()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.streamers_legal_activation()": {
    "from": "0001",
    "roles": []
   },
@@ -1208,14 +1597,20 @@
     "hyperchat_auth",
     "hyperchat_invoice_scan",
     "hyperchat_ledger",
+    "hyperchat_ledger_poster",
     "hyperchat_lifecycle",
     "hyperchat_paymonitor",
     "hyperchat_payrecovery",
     "hyperchat_rates",
     "hyperchat_readonly",
+    "hyperchat_settle",
     "hyperchat_stepup",
     "hyperchat_worker"
    ]
+  },
+  "public.stripe_charge_parse(bytea)": {
+   "from": "0001",
+   "roles": []
   },
   "public.stripe_integrity_parse(bytea)": {
    "from": "0001",
@@ -1269,11 +1664,13 @@
     "hyperchat_auth",
     "hyperchat_invoice_scan",
     "hyperchat_ledger",
+    "hyperchat_ledger_poster",
     "hyperchat_lifecycle",
     "hyperchat_paymonitor",
     "hyperchat_payrecovery",
     "hyperchat_rates",
     "hyperchat_readonly",
+    "hyperchat_settle",
     "hyperchat_stepup",
     "hyperchat_worker"
    ]
@@ -3111,6 +3508,202 @@
     "roles": []
    }
   },
+  "ledger_fx_provisional": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_fx_settlements": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_payout_approval_policy": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_payout_batch_events": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_payout_batch_lines": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_payout_batches": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_payout_export_deliveries": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_payout_exports": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "ledger_payout_instruction_voids": {
    "DELETE": {
     "from": "0001",
@@ -3159,6 +3752,31 @@
     "roles": []
    }
   },
+  "ledger_payout_manifests": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "ledger_payout_rules": {
    "DELETE": {
     "from": "0001",
@@ -3195,6 +3813,416 @@
    "SELECT": {
     "from": "0001",
     "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_batches": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_discrepancies": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_line_states": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_lines": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_matches": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_policy": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_receipts": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_reconciliations": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_states": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_sync_requests": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlement_sync_runs": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_settlements": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_stripe_posting_switch": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "legal_acceptances": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "legal_document_kinds": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "legal_documents": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "legal_viewer_terms_switch": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
      "hyperchat_readonly"
     ]
    },
@@ -3595,6 +4623,30 @@
     "roles": []
    }
   },
+  "payment_evidence_mismatch_resolutions": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "payment_integrity_events": {
    "DELETE": {
     "from": "0001",
@@ -3668,6 +4720,30 @@
     "roles": []
    }
   },
+  "payment_payout_clearances": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "payment_recovery_events": {
    "DELETE": {
     "from": "0001",
@@ -3692,7 +4768,55 @@
     "roles": []
    }
   },
+  "payment_recovery_policy": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "payment_refund_confirmations": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "payment_reversal_monitor_runs": {
    "DELETE": {
     "from": "0001",
     "roles": []
@@ -4568,6 +5692,78 @@
     ]
    }
   },
+  "stripe_charge_snapshots": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "stripe_reconciler_findings": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "stripe_reconciler_resolutions": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "stripe_webhook_secrets": {
    "DELETE": {
     "from": "0001",
@@ -4653,18 +5849,12 @@
   },
   "terms_acceptances": {
    "DELETE": {
-    "from": "0001",
-    "roles": [
-     "hyperchat_app",
-     "hyperchat_worker"
-    ]
+    "from": "0091",
+    "roles": []
    },
    "INSERT": {
-    "from": "0001",
-    "roles": [
-     "hyperchat_app",
-     "hyperchat_worker"
-    ]
+    "from": "0091",
+    "roles": []
    },
    "SELECT": {
     "from": "0001",
@@ -4679,11 +5869,8 @@
     "roles": []
    },
    "UPDATE": {
-    "from": "0001",
-    "roles": [
-     "hyperchat_app",
-     "hyperchat_worker"
-    ]
+    "from": "0091",
+    "roles": []
    }
   },
   "tts_moderation_audit": {

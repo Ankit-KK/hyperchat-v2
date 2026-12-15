@@ -1,0 +1,50 @@
+# DEV automated settlement sync (owner decision A5, migration 0099), one pass per start
+# (hyperchat-settlement-sync.timer). The database decides whether a provider is DUE: an admin's manual request, or no
+# success within HYPERCHAT_SETTLEMENT_SYNC_INTERVAL_HOURS (default 6). A due provider's settlements are read through
+# the providers' READ-ONLY APIs (GET only: Razorpay settlements and settlement recon, Stripe payouts and balance
+# transactions) and written into the settlement record tables as API batches. It never initiates a payment, refund,
+# settlement, payout or transfer, and never records a bank receipt.
+# Its own OS user (hyperchat-settle) and database role (hyperchat_settle, pg_ident.conf): EXECUTE on its five sync
+# definers only, no table access. Its environment file holds the database settings, HYPERCHAT_DB_USER=hyperchat_settle
+# and the provider credentials, used for reads only (deploy/settlement-sync.env.example). With no credential it
+# refuses (exit 2) and contacts nobody. Outbound HTTPS to api.razorpay.com and api.stripe.com only. SHIPS
+# DISABLED until credentials, isolation, provider IP allow-listing and deployment are each approved
+# (deploy/README.md, "Settlement sync");
+# nothing is installed by this change. Code: its own root-owned release tree /opt/hyperchat-settle
+# (root:hyperchat-settle 0750), a copy of the API's release, as the rates unit's.
+[Unit]
+Description=HyperChat v2 settlement sync (A5: read-only Razorpay and Stripe settlements under hyperchat_settle)
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=hyperchat-settle
+Group=hyperchat-settle
+WorkingDirectory=/opt/hyperchat-settle/current/backend
+EnvironmentFile=/etc/hyperchat-settle/settlement-sync.env
+ExecStart=/opt/hyperchat-settle/current/venv/bin/python -B -m app.ledger.settlement_sync
+TimeoutStartSec=900
+
+# Hardening (as hyperchat-rates.service)
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+MemoryMax=256M
