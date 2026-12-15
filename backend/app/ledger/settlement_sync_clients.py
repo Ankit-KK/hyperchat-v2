@@ -1,4 +1,4 @@
-"""Read-only settlement clients for automated settlement synchronization (owner decision A5, migration 9201).
+"""Read-only settlement clients for automated settlement synchronization (owner decision A5, migration 0099).
 
 NOTHING HERE CAN MOVE MONEY. Each client has ONE request method, `_get`. It sends only GET, and only to the paths in
 its `PATHS` allowlist. Those are the providers' read-only settlement endpoints:
@@ -16,7 +16,7 @@ Retry-After wins, within the cap) up to MAX_TRIES. Any other 4xx is never retrie
 provider body, key or id (`SyncError.reason`).
 
 Normalisation: a provider settlement becomes a report in the providers' documented settlement-report columns (amounts
-in minor units). The persistence step (migration 9201, stacked on #345) runs it through #345's own file parser
+in minor units). The persistence step (migration 0099) runs it through #345's own file parser
 (app.ledger.settlement_import), so an API batch and a file batch of the same settlement give identical lines, and the
 sign arithmetic and the refusals (unknown type, bad totals) live in one place. Donor-identifying fields (notes,
 description, email, contact, card details) are never copied: only the whitelisted columns below are written.
@@ -45,7 +45,7 @@ BACKOFF = Backoff(base_seconds=1.0, cap_seconds=30.0)
 TIMEOUT = httpx.Timeout(connect=5.0, read=20.0, write=5.0, pool=5.0)
 RAZORPAY_PAGE, RAZORPAY_RECON_PAGE, STRIPE_PAGE = 100, 1000, 100
 _REF = re.compile(r"^[A-Za-z0-9_]{1,80}\Z")
-STATUSES = ("created", "processed", "failed", "pending", "in_transit", "paid", "canceled")  # 9006's settlement states
+STATUSES = ("created", "processed", "failed", "pending", "in_transit", "paid", "canceled")  # 0094's settlement states
 
 
 class SyncError(Exception):
