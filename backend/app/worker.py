@@ -12,7 +12,8 @@ fifth loop activates creators that meet every onboarding condition, only while t
 applications; app.email_delivery, migration 0112): without active onboarding email it only records. The ECB exchange
 rates are no longer fetched here: since migration 0065 (F-1) only hyperchat_rates may record them, so they run as
 their own unit (python -m app.public.exchange_rates, deploy/systemd/hyperchat-rates.*).
-With HYPERCHAT_FRONTEND_REVALIDATE_URL and _SECRET set, a sixth loop asks the Next.js app to revalidate the pages of creators that changed (G7, app.public.revalidate). A last loop asks the
+With HYPERCHAT_FRONTEND_REVALIDATE_URL and _SECRET set, a sixth loop asks the Next.js app to revalidate the pages of
+creators that changed (G7, app.public.revalidate). A last loop asks the
 database hourly whether the rates are stale (exchange_rates_check_stale, 0065), so a stopped rates unit is noticed.
 Paid providers are only constructed when HYPERCHAT_AUDIO_PROVIDERS_ENABLED=true and their key is set (D7);
 otherwise donation audio resolves to the silent fallback and transcription jobs fail as unavailable.

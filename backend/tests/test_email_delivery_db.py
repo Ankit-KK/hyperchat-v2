@@ -404,6 +404,7 @@ def test_no_runtime_role_writes_a_delivery_or_restarts(role):
     with db() as conn:
         conn.execute("SELECT public.email_delivery_collect()")
     with db(role) as conn:
+        conn.execute("SET default_transaction_read_only = off")  # the missing right refuses, not readonly's default
         for sql in ("UPDATE public.email_deliveries SET state = 'waiting'", "DELETE FROM public.email_deliveries",
                     "INSERT INTO public.email_deliveries (kind, subject_id, status_shown, as_of) VALUES "
                     "('application_received', gen_random_uuid(), 'submitted', now())",
