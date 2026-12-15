@@ -464,7 +464,8 @@ async def release_commission(agency_id: str, body: CommissionReleaseIn, request:
     """Release commission held only because the partnership ended normally (0113; step-up agency.commission.release on
     agency:{id} with {count, currency, digest, net_minor, reason}, always required). All or nothing. It only lifts the
     hold: nothing is invoiced or paid. `digest` is the SHA-256 of the lines "donation id:net amount", sorted by id and
-    joined by newlines, so the passkey covers exactly the displayed list."""
+    joined by newlines, so the passkey covers exactly the displayed list. The database writes the operator alert in the
+    same transaction."""
     agency_id, reason = _agency_id(agency_id), body.reason.strip(" ")  # as the definer's btrim
     target = f"agency:{uid(agency_id)}"
     params = {"count": len(body.donations), "currency": body.currency, "digest": body.digest,
@@ -490,8 +491,5 @@ async def release_commission(agency_id: str, body: CommissionReleaseIn, request:
         raise AuthError(*_RELEASE_REFUSALS["changed"], "changed", code="changed") from None
     security_event("agency_commission_released", level=20, user_id=current.user.id, agency_id=agency_id,
                    count=len(body.donations), client_ip=client_ip(request))
-    # after the commit, best effort: a lost notice never undoes or fails the release
-    await request.app.state.admin.authority_alert("agency_commission_released", agency_id=agency_id,
-                                                  count=len(body.donations))
     return {"release_id": str(release), "count": len(body.donations), "net_minor": body.net_minor,
             "currency": body.currency}

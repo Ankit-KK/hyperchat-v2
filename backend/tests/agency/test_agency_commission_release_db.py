@@ -3,6 +3,7 @@ database. agency_affiliation_was_active answers false until the identity work (P
 it TEST-ONLY and puts the original back; accruals are TEST-ONLY rows written as the owner (as in
 test_agency_suspension_holds_db), not through the poster, which cannot accrue for an active partnership yet."""
 
+import asyncio
 import hashlib
 import os
 import secrets
@@ -13,17 +14,22 @@ import uuid
 import psycopg
 import pytest
 
-from app.admin.service import AdminService
-from tests.agency.test_agency_invoicing_db import partner
+from app.alerts import DB_ONLY_KINDS, AlertNotifier, Alerts
+from app.jobs.retry import Permanent
+from app.routers import agency_portal
+from tests.agency.test_agency_invoicing_db import claim, partner, store, submit, threshold, upload  # noqa: F401
 from tests.agency.test_agency_portal_db import portal  # noqa: F401 - fixture
 from tests.agency.test_agency_suspension_holds_db import AFF, AG, _decide, _open_hold, _reason
+from tests.alerts.test_alerts_db import CHANNEL, DELIVERY_ROLE, FakeDiscord
 from tests.integration import DOMAIN, db, fixture_db, make_streamer, new_browser, requires_db, signed_in
+from tests.jobs.test_jobs_db import factory
 from tests.payments.test_accounting_db import _evidence, _paid
 from tests.stepup.test_mfa_api import _verifier, ceremony, enroll
 from tests.stepup.test_sec_a_f_db import GRANT
 
 pytestmark = requires_db
 ACTION = "agency.commission.release"
+KIND = "agency_commission_released"
 SEAM = ("CREATE OR REPLACE FUNCTION public.agency_affiliation_was_active(p_affiliation uuid, p_at timestamptz) "
         "RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp "
         "AS $$ SELECT p_at IS NOT NULL $$")
@@ -60,7 +66,7 @@ class Case:
 
     def __init__(self, app, name: str, *, end: str | None = "admin_decision") -> None:
         self.app, self.name = app, name
-        _, _, self.agency, self.aff = partner(app, name)
+        self.owner, self.owner_headers, self.agency, self.aff = partner(app, name)
         self.streamer = make_streamer(f"authtest-{name}")
         self.b, self.h, self.auth, self.admin = self.administrator("root")
         if end:
@@ -121,6 +127,18 @@ class Case:
                 {"a": self.agency}).fetchone()
 
 
+    def notices(self) -> list[tuple]:
+        with fixture_db() as conn:
+            return conn.execute("SELECT source, severity, message, context - 'release_id', context ->> 'release_id', "
+                                "notified_at FROM public.system_alerts WHERE context ->> 'agency_id' = %s "
+                                "ORDER BY created_at", (self.agency,)).fetchall()
+
+    def releases(self) -> set[str]:
+        with fixture_db() as conn:
+            return {r[0] for r in conn.execute("SELECT lift_id::text FROM public.agency_commission_releases "
+                                               "WHERE agency_id = %s", (self.agency,))}
+
+
 def _consumed(grant: str) -> bool:
     with fixture_db() as conn:
         return conn.execute("SELECT consumed_at IS NOT NULL FROM public.stepup_grants WHERE id = %s",
@@ -142,12 +160,6 @@ def test_a_normal_termination_is_released_once_names_its_administrator_and_pays_
     case = Case(app, "acrl-ok")
     (one, _), (two, _) = case.held(3000), case.held(1500)
     assert case.listed() == {one: None, two: None}
-    alerts = []
-
-    class Recorder:
-        async def record(self, **ids):
-            alerts.append(ids)
-    app.app_state.admin.alerts = Recorder()
     before = _money_rows()
     body = case.body({one: 3000, two: 1500})
     grant = case.grant(body)
@@ -159,8 +171,9 @@ def test_a_normal_termination_is_released_once_names_its_administrator_and_pays_
         assert conn.execute("SELECT lift_id::text, actor_user_id::text, grant_id::text, digest FROM "
                             "public.agency_commission_releases WHERE agency_id = %s", (case.agency,)).fetchone() == (
             r.json()["release_id"], case.admin, grant, body["digest"])
-    assert alerts == [{"kind": "authority_changed", "source": "admin", "code": "agency_commission_released",
-                       "agency_id": case.agency, "count": 2}]  # ids and the count, never an amount
+    notice = [("admin", "error", KIND, {"kind": KIND, "agency_id": case.agency, "count": 2}, r.json()["release_id"],
+               None)]  # ids and the count, never an amount
+    assert case.notices() == notice
     events = case.b.get("/api/v1/admin/audit", params={"subject_id": case.agency, "action": "commission_hold_lifted"},
                         headers=case.h).json()["events"]
     assert [(e["actor_type"], e["actor_id"]) for e in events] == [("account", case.admin)]
@@ -169,7 +182,7 @@ def test_a_normal_termination_is_released_once_names_its_administrator_and_pays_
     again = case.grant(body)
     r = case.post(body, again)
     assert (r.status_code, r.json()["code"]) == (409, "changed") and not _consumed(again)
-    assert case.records() == (1, 2, 1)
+    assert case.records() == (1, 2, 1) and case.notices() == notice  # a repeat leaves no second notice
 
 
 def test_two_administrators_at_once_release_the_commission_once(app, proven):
@@ -185,7 +198,7 @@ def test_two_administrators_at_once_release_the_commission_once(app, proven):
         t.start()
     for t in threads:
         t.join(30)
-    assert sorted(answers) == [200, 409] and case.records() == (1, 1, 1)
+    assert sorted(answers) == [200, 409] and case.records() == (1, 1, 1) and len(case.notices()) == 1
 
 
 @pytest.mark.parametrize("decision", [None, "released", "withheld"])
@@ -359,15 +372,93 @@ def test_a_failure_in_the_last_step_leaves_no_lift_and_an_unspent_grant(app, pro
     assert case.post(body, grant).status_code == 200
 
 
-def test_a_broken_alert_path_does_not_fail_the_release(app, proven):
-    class Broken:
-        async def record(self, **_):
-            raise RuntimeError("alerts are down")
-    case = Case(app, "acrl-alert")
+def test_the_release_and_its_notice_stand_or_fall_together(app, proven):
+    """A notice that cannot be written takes the release back with it: neither exists, and the grant is unspent."""
+    case = Case(app, "acrl-notice")
     did, _ = case.held(1000)
-    app.app_state.admin.alerts = Broken()
-    assert isinstance(app.app_state.admin, AdminService)
-    assert case.release({did: 1000}).status_code == 200 and case.records() == (1, 1, 1)
+    body = case.body({did: 1000})
+    grant = case.grant(body)
+    with fixture_db() as conn:
+        conn.execute(f"ALTER TABLE public.system_alerts ADD CONSTRAINT test_only CHECK (context ->> 'kind' <> '{KIND}') "
+                     "NOT VALID")
+    try:
+        assert case.post(body, grant).status_code == 409
+        assert case.records() == (0, 0, 0) and not _consumed(grant) and case.notices() == []
+    finally:
+        with fixture_db() as conn:
+            conn.execute("ALTER TABLE public.system_alerts DROP CONSTRAINT test_only")
+    assert case.post(body, grant).status_code == 200
+    assert {n[4] for n in case.notices()} == case.releases() and len(case.notices()) == 1
+
+
+def test_a_crash_after_the_commit_still_leaves_the_notice(app, proven, monkeypatch):
+    case = Case(app, "acrl-crash")
+    did, _ = case.held(1000)
+    body = case.body({did: 1000})
+    grant = case.grant(body)
+
+    def crash(event, **_):
+        raise RuntimeError("the process stops here")  # the first statement after the commit
+    monkeypatch.setattr(agency_portal, "security_event", crash)
+    try:
+        assert case.post(body, grant).status_code == 500
+    except RuntimeError as exc:  # the test client passes it on
+        assert str(exc) == "the process stops here"
+    assert case.records() == (1, 1, 1) and {n[4] for n in case.notices()} == case.releases()
+
+
+def test_more_than_sixty_releases_in_an_hour_each_have_their_notice(app, proven):
+    """system_alert_record stops writing a kind after 60 in an hour; a release's notice does not pass through it."""
+    case = Case(app, "acrl-many")
+    for _ in range(62):
+        did, _ = case.held(100)
+        with fixture_db() as conn:  # TEST-ONLY: the verifier's own limit on ceremonies per administrator
+            conn.execute("DELETE FROM public.stepup_rate_limits")
+        r = case.release({did: 100})
+        assert r.status_code == 200, r.text
+    notices = case.notices()
+    assert len(notices) == 62 and {n[4] for n in notices} == case.releases()
+
+
+def test_a_notice_that_cannot_be_delivered_stays_listed_and_the_release_stands(app, proven):
+    case = Case(app, "acrl-undel")
+    did, _ = case.held(1000)
+    assert case.release({did: 1000}).status_code == 200
+    before = case.records(), case.releases(), case.listed()
+    with fixture_db() as conn:  # only this notice is waiting
+        conn.execute("UPDATE public.system_alerts SET notified_at = now() WHERE notified_at IS NULL "
+                     "AND context ->> 'agency_id' IS DISTINCT FROM %s", (case.agency,))
+    discord = FakeDiscord(Permanent("discord_forbidden"))
+    asyncio.run(AlertNotifier(Alerts(factory(DELIVERY_ROLE)), discord=discord, channel_id=CHANNEL,
+                              app_env="development", interval=0.01, batch=1, scan=False).run_once())
+    assert len(discord.sent) == 1 and case.agency in discord.sent[0][1]["content"]
+    (notice,) = case.notices()
+    assert notice[5] is None and (case.records(), case.releases(), case.listed()) == before
+    rows = case.b.get("/api/v1/admin/alerts", params={"kind": KIND, "delivered": "false"},
+                      headers=case.h).json()["alerts"]
+    (row,) = [a for a in rows if a["context"]["agency_id"] == case.agency]
+    assert row["notified_at"] is None and row["context"]["delivery_error"] == "discord_forbidden"
+
+
+def test_only_a_release_writes_its_notice():
+    assert KIND in DB_ONLY_KINDS
+    for role in ("hyperchat_app", "hyperchat_worker"):
+        with db(role) as conn, pytest.raises(psycopg.Error):
+            conn.execute("SELECT public.system_alert_record(%s, 'admin', %s, '{}')", (KIND, KIND))
+
+
+def test_a_release_makes_nothing_payable(app, proven, store):  # noqa: F811
+    """Released commission is no longer held, and that is all: without the funds rules' eligibility record the agency can
+    invoice nothing, so nothing can be approved or paid."""
+    case = Case(app, "acrl-elig", end=None)
+    did, _ = case.held(9000)
+    assert threshold(app, case.agency, 1000).status_code == 201
+    document = upload(app, case.owner, case.owner_headers)  # while the portal is open to it
+    r = case.b.post(f"{AFF}/{case.aff}/terminate", json={"cause": "admin_decision", "note": "ended"}, headers=case.h)
+    assert r.status_code == 200, r.text
+    assert case.release({did: 9000}).status_code == 200
+    r = submit(case.owner, case.owner_headers, claim(document, 9000, "ELIG-1"))
+    assert (r.status_code, r.json()["code"], r.json()["maximum_eligible_minor"]) == (422, "below_threshold", 0), r.text
 
 
 @pytest.mark.parametrize("sql", [

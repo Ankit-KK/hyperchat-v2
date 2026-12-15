@@ -134,6 +134,8 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
     with an open dispute, a pending refund or an accounting hold.
   - `agency_commission_releases` (append-only) names the administrator and the grant. A hold lift without a row there is
     the owner's. A wrong release is stopped by the owner's for-cause hold on the partnership.
+  - The release and its operator alert (`agency_commission_released`, docs/alerting.md) are one transaction: both are
+    recorded, or neither. Delivery to Discord comes later and never changes the release.
   - Until `agency_affiliation_was_active` is redrawn (PR 285) every item is refused as `not_active_at_checkout`.
 - **For the funds work:**
   - `agency_commission_block_reason(donation)`: NULL, or `unknown_accrual` | `for_cause_hold` | `withheld` |

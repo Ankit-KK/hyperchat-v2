@@ -90,7 +90,10 @@ KINDS = ("job_failed", "payment_on_hold", "invite_failed",  # invite_failed: app
          "fx_settlement_conflict",
          # migration 0099 (A5), written only by the settlement sync definers as the owner (source settlement_sync;
          # context provider and settlement reference only): a failed run, a stale provider, a settlement discrepancy
-         "settlement_sync_failed", "settlement_sync_stale", "settlement_discrepancy")
+         "settlement_sync_failed", "settlement_sync_stale", "settlement_discrepancy",
+         # migration 0113, written only by agency_commission_release as the owner, in the release's own transaction
+         # (source admin; agency id, release id and count): one row per release, outside the hourly limit
+         "agency_commission_released")
 DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_monitor_failed", "payment_recovered",
                  "payment_recovery_refused", "alert_rearmed", "exchange_rates_recorded_move", "exchange_rates_refused",
                  "exchange_rates_not_current", "exchange_rates_fetch_failing", "exchange_rates_owner_override",
@@ -100,7 +103,8 @@ DB_ONLY_KINDS = ("alerts_rate_limited", "payment_capture_unfinalized", "payment_
                  "payment_accounting_backlog", "payment_evidence_unattributed", "payment_refund_evidence_overdue",
                  "payment_payout_gate_closed", "payment_reconciliation_mismatch", "payment_early_fraud_warning",
                  "stripe_reconciliation_unmatched", "stripe_expiry_unsignaled", "fx_settlement_conflict",
-                 "settlement_sync_failed", "settlement_sync_stale", "settlement_discrepancy")
+                 "settlement_sync_failed", "settlement_sync_stale", "settlement_discrepancy",
+                 "agency_commission_released")
 CAPTURE_KIND, RESOLVED_KIND = "captured_without_donation", "captured_without_donation_resolved"
 RESOLVE_REASONS = ("refunded", "not_charged", "duplicate")
 # record()'s kinds; the capture kinds have their own methods (one per payment id, a resolution only of an open one)

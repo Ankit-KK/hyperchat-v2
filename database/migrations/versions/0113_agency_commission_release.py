@@ -20,6 +20,10 @@ Invoice approval, agency verification, refund evidence and the funds rules still
   stay; then the history row. One lift per donation is a key of 0080, so a repeat or a second administrator finds nothing.
 * agency_commission_releases: append-only, one row per release: who (no FK: it outlives the account) and the grant.
   Lifts without a row here are the database owner's.
+* every release writes its own operator alert (system_alerts, kind agency_commission_released: ids and the count, never
+  an amount) in the release's transaction: no committed release without its notice, no notice for a release that rolled
+  back. Written directly, not by system_alert_record, whose limit of 60 per kind and hour writes nothing above it.
+  Discord delivery comes later, from the row, and never touches the release.
 
 Digest: SHA-256 over the lines "<donation id>:<net minor>", sorted by id, joined by newlines.
 
@@ -59,6 +63,7 @@ EVERYONE = _load(HERE.parents[1] / "runtime_roles.py").everyone()
 INVOICE_LOCK = _load(HERE.with_name("0074_agency_invoicing.py")).LOCK_SPACE
 OLD_ACTIONS = _previous_actions()
 ACTION = "agency.commission.release"
+ALERT_KIND = "agency_commission_released"  # app.alerts.DB_ONLY_KINDS
 ACTIONS = OLD_ACTIONS + (ACTION,)  # app.stepup.canonical.ACTIONS
 MAX_DONATIONS = 500
 
@@ -148,6 +153,9 @@ RELEASE_SQL = f"""
                                                         v_reason);
         INSERT INTO {RELEASES} (lift_id, agency_id, actor_user_id, grant_id, digest)
         VALUES (o_release, p_agency, v_actor, v_grant, v_digest);
+        INSERT INTO public.system_alerts (source, severity, message, context)
+        VALUES ('admin', 'error', '{ALERT_KIND}', jsonb_build_object('kind', '{ALERT_KIND}', 'agency_id', p_agency,
+                                                                     'release_id', o_release, 'count', n));
         o_result := 'released';
     END $$
 """
