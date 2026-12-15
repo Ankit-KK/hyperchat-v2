@@ -98,6 +98,7 @@ EXPECTED_TABLES = {
     "ledger_payout_exports", "ledger_payout_export_deliveries",  # 0097
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
+    "alert_delivery_state",  # 0107 (ALERT-1)
 }
 
 
@@ -959,7 +960,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_sync_report(uuid,text,text)",
                 "ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)",
                 "ledger_settlement_sync_check_stale()", "ledger_settlement_sync_request(text)",
-                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)")
+                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)",
+                # 0107 (ALERT-1): the delivery role's EXECUTE on the batch pair, app and readonly on the counts;
+                # test_0107 pins the round trip
+                "system_alert_claim_batch()", "system_alert_batch_delivered(uuid[],text,text)", "alert_delivery_health()")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7664,5 +7668,59 @@ def test_0098_round_trip_restores_0083s_unsettled_reader_and_the_downgrade_refus
         assert _fx_0098() == before
     finally:
         _clear_fx_0098()
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0107, ALERT-1: alert delivery reliability ──
+_ALERT_FNS_0107 = ("system_alert_claim", "system_alert_delivered", "system_alert_rearm", "payment_launch_readiness")
+
+
+def _alert_functions_0107() -> dict:
+    with psycopg.connect(_libpq(DSN)) as conn:
+        return dict(conn.execute("SELECT proname, pg_get_functiondef(oid) || coalesce(proacl::text, '') FROM pg_proc WHERE "
+                                 "pronamespace = 'public'::regnamespace AND proname = ANY(%s)", (list(_ALERT_FNS_0107),)))
+
+
+def test_0107_never_resends_a_given_up_alert_and_its_downgrade_keeps_every_alert(monkeypatch):
+    """The upgrade ends only what 0054 had given up (Q-57: not sent again); what still waited is claimable. The
+    downgrade restores the four functions exactly, keeps every alert, gives what waits a fresh 0054 budget and never
+    sends what had ended. Head-agnostic."""
+    (path,) = (DATABASE / "migrations" / "versions").glob("0107_*.py")
+    before_rev = re.search(r'^down_revision = "(\w+)"', path.read_text(encoding="utf-8"), re.M).group(1)
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+
+    def alert(code: str, attempts: int, delivered: bool = False) -> None:
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.system_alerts (source, severity, message, context, notified_at) VALUES "
+                         "('migtest0107', 'critical', %s, jsonb_build_object('kind', 'job_failed', 'delivery_attempts', "
+                         "%s::int), CASE WHEN %s THEN now() END)", (code, attempts, delivered))
+
+    def alerts() -> dict:
+        with _owner() as conn:
+            return {r[0]: r[1:] for r in conn.execute(
+                "SELECT message, context ->> 'delivery_state', (context ->> 'delivery_attempts')::int, "
+                "notified_at IS NULL FROM public.system_alerts WHERE source = 'migtest0107'")}
+
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, before_rev)
+        before = _alert_functions_0107()
+        alert("given_up", 5)
+        alert("waiting", 3)
+        alert("sent", 5, delivered=True)
+        command.upgrade(cfg, "0107")
+        assert alerts() == {"given_up": ("given_up_before_upgrade", 5, True), "waiting": (None, 3, True),
+                            "sent": (None, 5, False)}
+        assert all(v != before[k] for k, v in _alert_functions_0107().items())
+        alert("many_tries", 40)  # 0107 has no budget per alert
+        command.downgrade(cfg, before_rev)
+        assert alerts() == {"given_up": ("given_up_before_upgrade", 5, True), "waiting": (None, 0, True),
+                            "sent": (None, 5, False), "many_tries": (None, 0, True)}
+        assert _alert_functions_0107() == before
+    finally:
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.system_alerts WHERE source = 'migtest0107'")
         command.upgrade(cfg, "head")
     assert _version() == HEAD

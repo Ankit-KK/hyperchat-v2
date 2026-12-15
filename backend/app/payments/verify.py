@@ -2567,6 +2567,41 @@ HEAD_DELTAS = {
         roles={"hyperchat_settle": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_settle"}),
     ),
+    "0107": _delta(
+        "ALERT-1 alert delivery reliability (owner 2026-12-15): the Discord channel carries a delivery fault, never the "
+        "alert. The one-row alert_delivery_state (owner only); system_alert_claim and _delivered replaced (same "
+        "signatures and ACL, the claim now plpgsql); a batch claim and its result for NON-critical summaries and the "
+        "outage notice (EXECUTE hyperchat_alertdelivery); the owner-only channel result and acknowledgement; counts "
+        "for the admin banner (app, readonly). system_alert_rearm and payment_launch_readiness are re-rendered: "
+        "readiness ignores only an acknowledged alert and returns how many there are. No payment, evidence, refund or "
+        "hold object is written.",
+        functions={"system_alert_claim": _fn("p_max integer, p_base_seconds double precision", "jsonb", "plpgsql",
+                                             _SPT_ONLY),
+                   "alert_channel_result": _fn("p_ok boolean, p_reason text", "void", "plpgsql", _SPT_ONLY),
+                   "system_alert_claim_batch": _fn("", "jsonb", "plpgsql", _SPT_ONLY),
+                   "system_alert_batch_delivered": _fn("p_ids uuid[], p_outcome text, p_reason text", "text", "plpgsql",
+                                                       _SPT_ONLY),
+                   "system_alert_acknowledge": _fn("p_alert uuid, p_operator text, p_reason text", "uuid", "plpgsql",
+                                                   _SPT_ONLY),
+                   "alert_delivery_health": _fn("", "jsonb", "sql", _SPT_ONLY, volatile="s")},
+        pins={"alert_channel_result": "5784ee4998c99a2a52ef801ff7b4a1c6",  # md5(prosrc), PostgreSQL 17
+              "alert_delivery_health": "21fa97d441c77ecc61cf8febdd58e679",
+              "payment_launch_readiness": "201f3bacc7dfd7b90415a5d55b4cc1b5",
+              "system_alert_acknowledge": "8f58b9c66864d8dbe240dda8762d5ff3",
+              "system_alert_batch_delivered": "36a8f6c2d6bcd9281e85aed60cf9449b",
+              "system_alert_claim": "5c7f434de6163296e53e9e02fb819a06",
+              "system_alert_claim_batch": "6d78a870be91bf52fa2a6c366dd25c6a",
+              "system_alert_delivered": "b04ab8afea653a674893febb377f5d40",
+              "system_alert_rearm": "c06602c3196a321b3d2de24ed94d854c"},
+        definers=frozenset({"system_alert_claim_batch", "system_alert_batch_delivered", "alert_delivery_health"}),
+        fn_acls={"alert_channel_result": frozenset(), "system_alert_acknowledge": frozenset(),
+                 "system_alert_claim_batch": frozenset({"hyperchat_alertdelivery"}),
+                 "system_alert_batch_delivered": frozenset({"hyperchat_alertdelivery"}),
+                 "alert_delivery_health": frozenset({"hyperchat_app", "hyperchat_readonly"})},
+        relations={"alert_delivery_state": {"data": False}},
+        table_acls={"alert_delivery_state": OWNER_ONLY},
+        runtime_rights={"alert_delivery_state": frozenset()},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

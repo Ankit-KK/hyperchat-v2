@@ -1,5 +1,6 @@
 """Operator failure alerts on PostgreSQL (scratch database): the failed-job hook, the payment-hold scan, Discord
-delivery with a fake client (once, retried, given up after 5), the admin read endpoint, and no donor data anywhere."""
+delivery with a fake client (once, retried; test_alert_reliability_db has the failing channel), the admin read endpoint,
+and no donor data anywhere."""
 
 import asyncio
 import json
@@ -7,7 +8,7 @@ import secrets
 import time
 from decimal import Decimal
 
-from app.alerts import MAX_ATTEMPTS, AlertNotifier, Alerts
+from app.alerts import AlertNotifier, Alerts
 from app.jobs.queue import JobQueue
 from app.jobs.retry import Backoff, Permanent, Retryable
 from app.jobs.runner import Worker
@@ -79,7 +80,14 @@ def notifier(discord=None, channel=CHANNEL, batch=20) -> AlertNotifier:
         return AlertNotifier(Alerts(factory()), discord=None, channel_id=None, app_env="development", interval=0.01,
                              batch=batch, scan=True)
     return AlertNotifier(Alerts(factory(DELIVERY_ROLE)), discord=discord, channel_id=channel, app_env="development",
-                         interval=0.01, batch=batch, scan=False)
+                         interval=0.01, batch=batch, scan=False, pace=0)
+
+
+def channel(**ago: str) -> None:
+    """Fixture: move a time of the channel state into the past ("8 days")."""
+    with fixture_db() as conn:
+        for column, interval in ago.items():
+            conn.execute(f"UPDATE public.alert_delivery_state SET {column} = now() - %s::interval", (interval,))
 
 
 def cycles(n: AlertNotifier, times: int) -> list[dict]:
@@ -163,29 +171,18 @@ def test_each_alert_is_sent_once_and_marked_delivered(alerts_clean):
     assert notified_at is not None and context["delivery_attempts"] == 1 and "delivery_error" not in context
 
 
-def test_a_failing_delivery_is_retried_recorded_and_given_up_after_five(alerts_clean):
+def test_a_failed_delivery_is_recorded_and_the_alert_outlives_any_number_of_tries(alerts_clean):
     aid = run(Alerts(factory()).record(kind="job_failed", source="worker", code="provider_auth", job_id="x"))
     discord = FakeDiscord(Retryable("discord_server_error"))
-    # batch=1: with the 10 ms test backoff, a slow runner could otherwise retry the same alert inside one cycle.
-    n = notifier(discord, batch=1)
-    run(n.run_once())
-    *_, context, notified_at = alert(aid)
-    assert notified_at is None and context["delivery_attempts"] == 1 and context["delivery_error"] == "discord_server_error"
-    for _ in range(40):
-        time.sleep(0.05)
-        if run(n.run_once())["given_up"]:
-            break
-    cycles(n, 3)  # never again
-    assert len(discord.sent) == MAX_ATTEMPTS == 5
-    *_, context, notified_at = alert(aid)
-    assert notified_at is None and context["delivery_attempts"] == 5 and context["delivery_error"] == "discord_server_error"
-
-
-def test_a_permanent_delivery_error_gives_up_at_once(alerts_clean):
-    aid = run(Alerts(factory()).record(kind="job_failed", source="worker", code="provider_auth", job_id="x"))
-    discord = FakeDiscord(Permanent("discord_forbidden"))
-    assert [c["given_up"] for c in cycles(notifier(discord), 3)] == [1, 0, 0] and len(discord.sent) == 1
-    assert alert(aid)[3]["delivery_error"] == "discord_forbidden"
+    n = notifier(discord)
+    for tries in range(1, 8):  # past 0054's five; the shared wait is moved out of the way each time
+        assert run(n.run_once())["retry"] == 1
+        *_, context, notified_at = alert(aid)
+        assert notified_at is None and context["delivery_attempts"] == tries
+        assert context["delivery_error"] == "discord_server_error" and "delivery_state" not in context
+        channel(last_failure_at="1 hour")
+    discord.error = None
+    assert run(n.run_once())["sent"] == 1 and alert(aid)[4] is not None
 
 
 def test_a_retry_waits_for_its_backoff(alerts_clean):
