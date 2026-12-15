@@ -49,7 +49,8 @@ class Worker:
                  poll_seconds: float = 1.0, shutdown_grace: float = 50.0, ident: str | None = None,
                  rng: random.Random | None = None, on_failure=None) -> None:
         # on_failure(job, reason): called after a job's 'failed' write committed (app.alerts); its own errors are logged
-        self.queue, self.handlers, self.on_failure = queue, handlers, on_failure
+        self.queue, self.on_failure = queue, on_failure
+        self.handlers = {h.kind: h for h in handlers.values()}  # the handler names its kind; the caller's key is only a label
         self.concurrency, self.poll_seconds, self.shutdown_grace = concurrency, poll_seconds, shutdown_grace
         self.ident = ident or worker_id()
         self.rng = rng or random.Random()

@@ -219,13 +219,10 @@ def test_job_enqueue_spends_no_quota_twice_and_notifies_once(clean):
         conn.execute("UPDATE public.jobs SET status = 'succeeded', completed_at = now() WHERE id = %s", (first,))
     assert enqueue("moderator_notify", did) is None  # never notified twice
     _, voice = paid(voice_message_url=f"{BASE}/voice-messages/a_1700000000000_{'0' * 32}.webm")
-    with fixture_db() as conn:
-        conn.execute("INSERT INTO public.donation_transcripts (donation_id, streamer_id, transcript, provider, model) "
-                     "SELECT id, streamer_id, 'x', 'sarvam', 'm' FROM public.donations WHERE id = %s", (voice,))
-    assert enqueue("voice_transcription", voice) is None  # transcribed already
+    assert enqueue("voice_transcription", voice) is None  # 0116: only transcription_request, which counts them
     for kind, dedupe, delay in (("donation_audio", "authtest-other", 0.0), ("donation_audio", None, -1.0),
                                 ("donation_audio", None, 3601.0), ("donation_audio", None, float("nan")),
-                                ("cleanup", None, 0.0)):
+                                ("cleanup", None, 0.0), ("transcription", None, 0.0)):
         with pytest.raises(psycopg.errors.InvalidParameterValue):
             enqueue(kind, did, dedupe=dedupe, delay=delay)
 

@@ -50,7 +50,8 @@ class FakeRepo:
     def __init__(self, row: dict | None) -> None:
         self.row, self.commands, self.blocked, self.fail_probe = row, (0, False), 0, False
         self.blocks, self.hashes, self.urls, self.transcripts, self.ai_queries = [], [], {}, {}, []
-        self.save_errors, self.stores, self.owned = [], True, True
+        self.save_errors, self.stores, self.owned = [], "stored", True
+        self.calls, self.refuse, self.outcome_error = [], None, None  # one entry per reserved call: its outcome
         self.ready = []  # Phase 9: audio-ready outbox events written by the completion effects
 
     async def donation_context(self, did):
@@ -76,16 +77,25 @@ class FakeRepo:
         self.ready.append(did)
         return True
 
-    async def owned_context(self, job, did):
-        row = await self.donation_context(did)
-        return row and {**row, "owned": self.owned}
+    async def reserve_call(self, job):
+        """migration 0116's transcription_reserve, as far as the handler needs it."""
+        if self.refuse or not self.owned:
+            return {"result": self.refuse or "lost"}
+        self.calls.append(None)
+        return {"result": "reserved", "call": len(self.calls)}
 
-    async def store_transcript(self, job, **kw):
+    async def call_outcome(self, job, call, outcome):
+        if self.outcome_error:
+            raise self.outcome_error
+        self.calls[call - 1] = outcome
+        return True
+
+    async def store_transcript(self, job, call, transcript, model):
         if not self.owned:
-            raise LeaseLost()
+            return "lost"
         if self.save_errors:
             raise self.save_errors.pop()
-        self.transcripts[kw["donation_id"]] = kw
+        self.transcripts[job.dedupe_key] = {"transcript": transcript, "model": model}
         return self.stores
 
 
@@ -515,7 +525,7 @@ def transcribe(row, store=None, provider="default"):
     store = store or InMemoryObjectStore(BASE)
     sarvam = FakeSarvam() if provider == "default" else provider
     h = VoiceTranscriptionHandler(repo, store, sarvam)
-    job = Job(str(uuid.uuid4()), "voice_transcription", DID, {"donation_id": DID}, 1, 3, "w", False)
+    job = Job(str(uuid.uuid4()), "transcription", DID, {"donation_id": DID}, 1, 3, "w", False)
     done = asyncio.run(h.run(job))
     if done.effects:
         asyncio.run(done.effects(None))
@@ -549,20 +559,54 @@ def test_transcription_skips(row, reason):
     assert done.result["reason"] == reason and sarvam.calls == []
 
 
-@pytest.mark.parametrize("change, reason", [({"fully_reversed": True}, "reversed"), ({"transcribed": True}, "already_transcribed"),
-                                            (None, "donation_missing")])
-def test_transcription_checks_again_after_the_fetch_and_before_the_paid_call(change, reason):
-    repo, store, sarvam = FakeRepo(donation(voice_message_url=f"{BASE}/{VOICE_KEY}")), InMemoryObjectStore(BASE), FakeSarvam()
-    store.objects[VOICE_KEY] = StoredObject(b"OPUS-BYTES", "audio/webm", "", {})
-    fetch = store.get_voice
-
-    async def get_voice(key, **kw):
-        repo.row = {**repo.row, **change} if change else None
-        return await fetch(key, **kw)
-    store.get_voice = get_voice
-    job = Job(str(uuid.uuid4()), "voice_transcription", DID, {"donation_id": DID}, 1, 3, "w", False)
-    done = asyncio.run(VoiceTranscriptionHandler(repo, store, sarvam).run(job))
+@pytest.mark.parametrize("refusal, reason", [("reversed", "reversed"), ("transcribed", "already_transcribed"),
+                                             ("not_eligible", "not_eligible")])
+def test_a_donation_that_changed_during_the_fetch_is_skipped_without_a_call(refusal, reason):
+    handler, job, repo, sarvam = voice_job(refuse=refusal)
+    done = asyncio.run(handler.run(job))
     assert done.result == {"outcome": "skipped", "reason": reason} and sarvam.calls == [] and done.effects is None
+
+
+@pytest.mark.parametrize("refusal, reason", [("unclear", "earlier_attempt_interrupted"), ("too_old", "message_too_old"),
+                                             ("stopped", "transcription_stopped"), ("exhausted", "attempts_exhausted")])
+def test_a_call_the_database_refuses_is_never_made(refusal, reason):
+    handler, job, repo, sarvam = voice_job(refuse=refusal)
+    with pytest.raises(Permanent, match=reason):
+        asyncio.run(handler.run(job))
+    assert sarvam.calls == []
+
+
+def test_the_call_is_reserved_before_the_provider_is_contacted():
+    handler, job, repo, sarvam = voice_job()
+    call, seen = sarvam.transcribe, []
+
+    async def transcribe(audio):
+        seen.append(list(repo.calls))
+        return await call(audio)
+    sarvam.transcribe = transcribe
+    asyncio.run(handler.run(job))
+    assert seen == [[None]]
+
+
+def test_a_database_error_while_reserving_makes_no_call():
+    handler, job, repo, sarvam = voice_job()
+
+    async def down(_):
+        raise psycopg.OperationalError("connection lost during the commit")
+    repo.reserve_call = down
+    with pytest.raises(psycopg.OperationalError):
+        asyncio.run(handler.run(job))
+    assert sarvam.calls == []
+
+
+def test_a_rate_limit_on_the_last_call_or_one_that_was_not_noted_ends_the_job():
+    for state, outcomes in (({"calls": ["rate_limited"] * 2}, ["rate_limited"] * 3),
+                            ({"outcome_error": psycopg.OperationalError("down")}, [None])):
+        handler, job, repo, sarvam = voice_job(**state)
+        sarvam.result = Retryable("provider_rate_limited", 7)
+        with pytest.raises(Permanent, match="provider_rate_limited"):
+            asyncio.run(handler.run(job))
+        assert repo.calls == outcomes
 
 
 def voice_job(*, reclaimed=False, **repo_state):
@@ -572,7 +616,7 @@ def voice_job(*, reclaimed=False, **repo_state):
     store.objects[VOICE_KEY] = StoredObject(b"OPUS-BYTES", "audio/webm", "", {})
     handler = VoiceTranscriptionHandler(repo, store, sarvam)
     handler.save_delays = (0, 0, 0, 0)
-    return handler, Job(str(uuid.uuid4()), "voice_transcription", DID, {"donation_id": DID}, 1, 3, "w", reclaimed), repo, sarvam
+    return handler, Job(str(uuid.uuid4()), "transcription", DID, {"donation_id": DID}, 1, 3, "w", reclaimed), repo, sarvam
 
 
 def test_a_paid_answer_is_saved_again_not_bought_again():
@@ -589,7 +633,7 @@ def test_a_database_that_stays_away_ends_the_attempt_after_one_call():
 
 
 def test_a_transcript_the_database_declines_is_reported_as_not_stored():
-    handler, job, _, _ = voice_job(stores=False)
+    handler, job, _, _ = voice_job(stores="reversed")
     assert asyncio.run(handler.run(job)).result["outcome"] == "not_stored"
 
 
@@ -597,7 +641,7 @@ def test_a_transcript_the_database_declines_is_reported_as_not_stored():
     (e, Permanent) for e in (Retryable("provider_rate_limited", 301), Retryable("provider_timeout"), Retryable("provider_network"), Retryable("provider_unavailable"),
                              Retryable("bad_response"), Permanent("provider_quota"), KeyError("bug"))]])
 def test_only_a_rate_limit_within_the_backoff_is_retried(error, raised):
-    handler, job, _, sarvam = voice_job()
+    handler, job, repo, sarvam = voice_job()
 
     async def transcribe(audio):
         raise error
@@ -605,17 +649,7 @@ def test_only_a_rate_limit_within_the_backoff_is_retried(error, raised):
     with pytest.raises(raised) as exc:
         asyncio.run(handler.run(job))
     assert exc.value.reason == getattr(error, "reason", "internal_error")
-
-
-@pytest.mark.parametrize("reclaimed, raised", [(True, Permanent), (False, asyncio.CancelledError)])
-def test_a_shutdown_before_the_call_queues_a_fresh_job_again_but_not_a_taken_over_one(reclaimed, raised):
-    handler, job, repo, _ = voice_job(reclaimed=reclaimed)
-
-    async def cancelled(_):
-        raise asyncio.CancelledError
-    repo.donation_context = cancelled
-    with pytest.raises(raised):
-        asyncio.run(handler.run(job))
+    assert repo.calls == ["rate_limited" if exc.value.reason == "provider_rate_limited" else "failed"]
 
 
 def timed(left: float, **limits):
@@ -632,7 +666,7 @@ async def forever(*_, **__):
 
 def test_the_limits_fit_into_the_lease():
     h = VoiceTranscriptionHandler
-    assert sum(h.save_delays) + h.FINISH_SECONDS < h.SAVE_SECONDS and h.CALL_SECONDS + h.SAVE_SECONDS < LEASE_SECONDS
+    assert sum(h.save_delays) + h.FINISH_SECONDS < h.SAVE_SECONDS and h.RESERVE_SECONDS + h.CALL_SECONDS + h.SAVE_SECONDS < LEASE_SECONDS
 
 
 def test_a_slow_download_is_given_up_before_a_call_would_be_late():
@@ -643,19 +677,21 @@ def test_a_slow_download_is_given_up_before_a_call_would_be_late():
     assert sarvam.calls == []
 
 
-def test_a_worker_frozen_directly_before_the_call_does_not_start_it():
-    handler, job, repo, sarvam = timed(0.5)
-    read, reads = repo.donation_context, []
+@pytest.mark.parametrize("at, reserved, raised", [("get_voice", [], Retryable), ("reserve_call", ["not_called"], Permanent)])
+def test_a_worker_frozen_before_the_call_does_not_start_it(at, reserved, raised):
+    """Before the reservation nothing is used up; after it the call is lost, never given back."""
+    handler, job, repo, sarvam = timed(0.5, RESERVE_SECONDS=0)
+    owner = handler.store if at == "get_voice" else repo
+    inner = getattr(owner, at)
 
-    async def context(did):
-        reads.append(did)
-        if len(reads) == 2:  # the check directly before the call
-            time.sleep(0.7)  # the whole process stands still
-        return await read(did)
-    repo.donation_context = context
-    with pytest.raises(Retryable, match="too_late_for_call"):
+    async def frozen(*args, **kw):
+        result = await inner(*args, **kw)
+        time.sleep(0.7)  # the whole process stands still
+        return result
+    setattr(owner, at, frozen)
+    with pytest.raises(raised, match="too_late_for_call|storage_unavailable"):
         asyncio.run(handler.run(job))
-    assert len(reads) == 2 and sarvam.calls == []
+    assert repo.calls == reserved and sarvam.calls == []
 
 
 def test_the_whole_call_has_one_time_limit_and_is_not_retried():
@@ -685,14 +721,6 @@ def test_a_worker_that_lost_its_job_neither_calls_nor_saves(at, calls):
     with pytest.raises(LeaseLost):
         asyncio.run(handler.run(job))
     assert len(sarvam.calls) == calls and repo.transcripts == {}
-
-
-def test_a_job_taken_over_from_a_lost_worker_never_calls_the_provider():
-    handler, job, repo, sarvam = voice_job(reclaimed=True)
-    with pytest.raises(Permanent, match="earlier_attempt_interrupted"):
-        asyncio.run(handler.run(job))
-    repo.row = {**repo.row, "transcribed": True}
-    assert asyncio.run(handler.run(job)).result["reason"] == "already_transcribed" and sarvam.calls == []
 
 
 @pytest.mark.parametrize("at", ["transcribe", "store_transcript"])

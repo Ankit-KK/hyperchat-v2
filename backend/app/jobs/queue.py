@@ -2,25 +2,24 @@
 
 Claiming is `FOR UPDATE SKIP LOCKED`: concurrent workers never pick the same row. A claimed job holds a
 lease (locked_by, locked_until). A job whose lease expired (worker crash, kill -9, lost connection) is
-claimed again by any worker, which counts as an attempt. Every later write (finish, retry, release) is
-fenced on this exact claim: status = 'running', locked_by = <this worker> and the started_at that the claim set.
-The slots of one worker share its id, so the id alone would let a slow slot write to a job another slot took
-over; attempts is no key, because release and defer give one back. A worker that lost its lease can never
-complete, retry or release a job another claim now owns.
+claimed again by any worker, which counts as an attempt. Every later write (finish, retry, defer,
+release) is fenced on this exact claim: status = 'running' and the claim_no the database gave it (migration 0116: one
+more at every claim of the job). The worker id is no fence, because the slots of one worker share it, and neither is
+attempts, because release and defer give one back. A worker that lost its lease can never complete, retry or release a
+job another claim now owns.
 """
 
 import math
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.jobs.retry import Effects
 
-KINDS = {"donation_audio": 4, "voice_transcription": 3, "moderator_notify": 5}  # kind -> max attempts
+KINDS = {"donation_audio": 4, "transcription": 3, "moderator_notify": 5}  # kind -> max attempts
 LEASE_SECONDS = 180
 PAYLOAD_KEYS = frozenset({"donation_id"})  # every job kind identifies its subject by database ids only
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
@@ -36,17 +35,8 @@ class Job:
     max_attempts: int
     locked_by: str
     reclaimed: bool  # its previous lease expired while running
-    started_at: datetime | None = None  # set by every claim: with locked_by, the identity of this claim
+    claim_no: int = 0  # the identity of this claim (migration 0116): the database raises it at every claim
     lease_until: float = math.inf  # time.monotonic() at which this lease has surely not ended yet (claim sets it)
-
-
-# this exact claim of the job is still running and inside its lease (parameters: owned(job))
-OWNS_JOB = ("j.id = %s AND j.status = 'running' AND j.locked_by = %s AND j.started_at = %s "
-            "AND j.locked_until > clock_timestamp()")
-
-
-def owned(job: Job) -> tuple:
-    return job.id, job.locked_by, job.started_at
 
 
 class LeaseLost(Exception):
@@ -67,7 +57,8 @@ async def enqueue(cur, kind: str, dedupe_key: str, payload: dict, *, delay_secon
     """Insert a job using the CALLER's cursor (so it commits or rolls back with the caller's transaction).
     Returns the new job id, or None when an active (queued/running) job with this dedupe key exists or the
     donation is not eligible for this kind (migration 0054's job_enqueue: paid; donation_audio approved with no
-    generated audio yet; voice_transcription a voice message not yet transcribed; moderator_notify never before)."""
+    generated audio yet; moderator_notify never before). A transcription is requested through transcription_request
+    (migration 0116), never here."""
     if kind not in KINDS:
         raise ValueError(f"unknown job kind {kind!r}")
     await cur.execute("SELECT public.job_enqueue(%s, %s, %s, %s)::text AS id",
@@ -102,7 +93,7 @@ class JobQueue:
                     last_error = CASE WHEN picked.previous = 'running' THEN 'lease_expired' ELSE j.last_error END
                 FROM picked WHERE j.id = picked.id
                 RETURNING j.id::text AS id, j.kind, j.dedupe_key, j.payload, j.attempts, j.max_attempts,
-                          j.locked_by, j.started_at, picked.previous = 'running' AS reclaimed
+                          j.locked_by, j.claim_no, picked.previous = 'running' AS reclaimed
             """, {"kinds": list(kinds), "worker": worker_id, "lease": self.lease_seconds})
             row = await cur.fetchone()
         return Job(**row, lease_until=asked + self.lease_seconds) if row else None
@@ -117,8 +108,8 @@ class JobQueue:
                 await cur.execute("""
                     UPDATE public.jobs SET status = %s, completed_at = now(), locked_by = NULL, locked_until = NULL,
                         result = %s, last_error = COALESCE(%s, last_error)  -- a success keeps the earlier error
-                    WHERE id = %s AND status = 'running' AND locked_by = %s AND started_at = %s
-                """, (status, Jsonb(result) if result is not None else None, last_error, job.id, job.locked_by, job.started_at))
+                    WHERE id = %s AND status = 'running' AND claim_no = %s
+                """, (status, Jsonb(result) if result is not None else None, last_error, job.id, job.claim_no))
                 if cur.rowcount != 1:
                     raise LeaseLost()
                 if effects is not None:
@@ -132,8 +123,8 @@ class JobQueue:
             await cur.execute("""
                 UPDATE public.jobs SET status = 'queued', available_at = now() + make_interval(secs => %s),
                     locked_by = NULL, locked_until = NULL, last_error = %s
-                WHERE id = %s AND status = 'running' AND locked_by = %s AND started_at = %s
-            """, (delay_seconds, reason, job.id, job.locked_by, job.started_at))
+                WHERE id = %s AND status = 'running' AND claim_no = %s
+            """, (delay_seconds, reason, job.id, job.claim_no))
             return cur.rowcount == 1
 
     async def defer(self, job: Job, delay_seconds: float, reason: str) -> bool:
@@ -142,8 +133,8 @@ class JobQueue:
             await cur.execute("""
                 UPDATE public.jobs SET status = 'queued', available_at = now() + make_interval(secs => %s),
                     locked_by = NULL, locked_until = NULL, last_error = %s, attempts = GREATEST(attempts - 1, 0)
-                WHERE id = %s AND status = 'running' AND locked_by = %s AND started_at = %s
-            """, (delay_seconds, reason, job.id, job.locked_by, job.started_at))
+                WHERE id = %s AND status = 'running' AND claim_no = %s
+            """, (delay_seconds, reason, job.id, job.claim_no))
             return cur.rowcount == 1
 
     async def release(self, job: Job) -> bool:
@@ -152,8 +143,8 @@ class JobQueue:
             await cur.execute("""
                 UPDATE public.jobs SET status = 'queued', available_at = now(), locked_by = NULL,
                     locked_until = NULL, attempts = GREATEST(attempts - 1, 0)
-                WHERE id = %s AND status = 'running' AND locked_by = %s AND started_at = %s
-            """, (job.id, job.locked_by, job.started_at))
+                WHERE id = %s AND status = 'running' AND claim_no = %s
+            """, (job.id, job.claim_no))
             return cur.rowcount == 1
 
     async def list(self, *, status: str, kind: str | None, limit: int, offset: int) -> list[dict]:

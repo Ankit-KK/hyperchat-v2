@@ -36,6 +36,7 @@ from tests.integration import (
     make_donation,
     make_streamer,
     make_user,
+    open_transcription,
     moderate,
     requires_db,
     target,
@@ -184,7 +185,7 @@ def test_an_older_claim_of_the_same_worker_cannot_touch_the_job(clean, write, ki
 
     def row():
         with db() as conn:
-            return conn.execute("SELECT status, attempts, locked_by, started_at, locked_until, last_error, result "
+            return conn.execute("SELECT status, attempts, locked_by, claim_no, locked_until, last_error, result "
                                 "FROM public.jobs WHERE dedupe_key = %s", (k,)).fetchone()
 
     async def scenario():
@@ -193,7 +194,7 @@ def test_an_older_claim_of_the_same_worker_cannot_touch_the_job(clean, write, ki
         expire()
         assert await q.release(await q.claim("w1", [kind]))
         new = await q.claim("w1", [kind])
-        assert new.id == old.id and new.locked_by == old.locked_by and new.started_at > old.started_at
+        assert new.id == old.id and new.locked_by == old.locked_by and new.claim_no > old.claim_no
         stale = replace(old, attempts=new.attempts)  # the number is no proof either
         before = row()
         calls = {"finish": lambda j: q.finish(j, "succeeded", result={}, last_error=None, effects=effect),
@@ -566,6 +567,7 @@ class FakeSarvam:
 
 @pytest.fixture
 def tx_client(app):
+    open_transcription()
     store = InMemoryObjectStore()
     service = app.app_state.transcriptions
     service.available = True
@@ -642,10 +644,11 @@ def test_transcription_job_never_reads_a_foreign_url(clean):
     sid = make_streamer("authtest-p8-ssrf")
     did = paid_donation(sid, message=None, moderation="approved",
                         voice_message_url="http://169.254.169.254/latest/meta-data")
-    run(JobQueue(factory()).enqueue("voice_transcription", did, {"donation_id": did}))
+    open_transcription()
+    assert run(AudioRepository(factory()).request_transcription(did)) == "accepted"
     sarvam = FakeSarvam()
     work(VoiceTranscriptionHandler(AudioRepository(factory()), InMemoryObjectStore(), sarvam), did)
-    assert jobs(did) == [("failed", 1, "voice_invalid", "voice_transcription")] and sarvam.calls == []
+    assert jobs(did) == [("failed", 1, "voice_invalid", "transcription")] and sarvam.calls == []
 
 
 # ── CLI ─────────────────────────────────────────────────────────────────────
