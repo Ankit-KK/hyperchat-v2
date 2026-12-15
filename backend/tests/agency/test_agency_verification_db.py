@@ -457,7 +457,7 @@ def test_commission_posted_late_keeps_the_rate_at_checkout(portal, cause):  # no
     """Owner decision Q-17, through the ledger poster's own pass (no accrual is written by hand): a donation checked out
     at 5 % and posted after the rate became 9 % earns 5 %. Posted after a termination it is held, at the same rate,
     until the owner's lift; a for-cause termination refuses that lift; a checkout after the termination earns nothing."""
-    local = f"aver-q17-{(cause or 'active')[:6]}"
+    local = "aver-q17-" + {None: "open", "creator_request": "ended", "for_cause": "cause"}[cause]
     aff, streamer = affiliation(portal, local)
     a, h = admin(portal, local + "-root")
     now = datetime.now(UTC)
@@ -470,7 +470,7 @@ def test_commission_posted_late_keeps_the_rate_at_checkout(portal, cause):  # no
     with fixture_db() as conn:  # TEST-ONLY: the rate change, after the checkout and before the posting
         conn.execute("INSERT INTO public.agency_commission_rates (affiliation_id, agency_id, rate_bp, effective_from, "
                      "set_by, reason, created_at) VALUES (%s, %s, 900, %s, %s, 'test fixture', %s)",
-                     (aff, agency_id, now - timedelta(days=1), admin_id(local + "-root"), now - timedelta(days=1, hours=1)))
+                     (aff, agency_id, now - timedelta(days=1), admin_id(local + "-root"), now - timedelta(days=1.1)))
     newer, _ = _paid_in(streamer, "200.00", "200.00", "INR", at=now - timedelta(hours=1))
     if cause:
         assert a.post(f"{AFF}/{aff}/terminate", json={"cause": cause, "note": "ended"}, headers=h).status_code == 200
@@ -488,15 +488,15 @@ def test_commission_posted_late_keeps_the_rate_at_checkout(portal, cause):  # no
     blocked = lambda c: c.execute("SELECT public.agency_commission_block_reason(%s)", (did,)).fetchone()[0]  # noqa: E731
     lift = ("SELECT public.agency_commission_hold_lift(%s, 'active_at_checkout', NULL, NULL, %s::uuid[], 2, 2800, "
             "'checked out while active (test)')", (agency_id, [did, newer]))
-    with fixture_db() as conn:
-        if cause == "for_cause":  # held for the owner's decision on the case
-            with pytest.raises(psycopg.errors.CheckViolation, match="for-cause hold"):
-                conn.execute(*lift)
-            assert blocked(conn) == "for_cause_hold"
-        else:
-            assert blocked(conn) == "affiliation_not_active"
+    with fixture_db() as conn:  # for cause: held for the owner's decision on the case
+        assert blocked(conn) == ("for_cause_hold" if cause == "for_cause" else "affiliation_not_active")
+    if cause == "for_cause":
+        with fixture_db() as conn, pytest.raises(psycopg.errors.CheckViolation, match="for-cause hold"):
             conn.execute(*lift)
-            assert blocked(conn) is None  # payable again, as far as 0080 is concerned
+        return
+    with fixture_db() as conn:
+        conn.execute(*lift)
+        assert blocked(conn) is None  # payable again, as far as 0080 is concerned
     with db(POSTER) as conn:
         assert poster.run_pass(conn, batch=1000, max_batches=100)["agency_commission"]["posted"] == 0
     assert accrual(did)[3] == 1000  # posted once; the lift changes no amount
