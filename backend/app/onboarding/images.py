@@ -41,6 +41,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.errors import ApiError
 from app.security.audit import security_event
+from app.security.refusals import creator_image_refusal
 from app.storage.r2 import ObjectStore, StorageError, image_url
 from app.uploads.media import MB, base_type, sniff_image
 
@@ -49,7 +50,6 @@ DECODE_SLOTS = 2         # per process: decodes + R2 write transactions at once 
 DAILY_UPLOADS = 20       # per creator, both kinds together, failed attempts included
 RATE_BUCKET = "upload:creator-image"
 RATE_WINDOW_SECONDS = 24 * 3600
-REFUSAL_LOG_LIMIT = (5, 3600)  # log lines per creator and reason code, window in seconds
 PROFILE_WARNING_PX = 512
 BACKGROUND_MIN = (1920, 1080)
 WEBP_QUALITY = 85
@@ -246,19 +246,8 @@ class CreatorImageService:
     async def check_rate(self, streamer_id: str) -> None:
         if not await self.limiter.hit_rate_limit(f"creator:{streamer_id}", RATE_BUCKET, DAILY_UPLOADS,
                                                  RATE_WINDOW_SECONDS):
-            await self.log_refusal(streamer_id, "rate_limited")
+            creator_image_refusal("rate_limited", streamer_id)
             raise ApiError(429, "Too many image uploads today. Please try again tomorrow.", "image_rate_limited")
-
-    async def log_refusal(self, streamer_id: str, reason: str) -> None:
-        """One security event with the fixed reason code, for the first refusals of each reason in a window only: a
-        signed-in creator can be refused without end. Never raises, so the refusal stays the answer."""
-        try:
-            log_it = await self.limiter.hit_rate_limit(f"creator:{streamer_id}", f"log:creator-image:{reason}",
-                                                       *REFUSAL_LOG_LIMIT)
-        except Exception:  # noqa: BLE001 - not counted means not bounded: no line
-            return
-        if log_it:
-            security_event("creator_image_rejected", reason=reason, streamer_id=streamer_id)
 
     async def current(self, streamer_id: str) -> dict:
         """Each kind's pointer, whether it is validated, and the ready upload's variants (migration 0039)."""
