@@ -11,6 +11,8 @@ import { colour, money, plain, type OverlaySettings } from "../overlay-api";
  * the numbered legacy styles (alert_overlay_id) are not rebuilt here. The event carries identifiers only: when the
  * donation has a picture, the text shows at once and the picture is added when POST /obs/donations/{id}/picture signs
  * it; a refusal or no answer leaves a text-only alert.
+ * An alert that started before this overlay was connected is read once after each subscription and shown like a live one
+ * (docs/obs-alert-recovery.md).
  * shortcut: no end event or duration exists, so an alert shows SHOW_MS or until the next one; use the item's length
  * if the API ever sends it.
  */
@@ -20,6 +22,25 @@ const KIND: Record<string, string> = {
   voice: "Voice message",
   hypersound: "HyperSound",
   silence: "Message", // a message with no audio of its own (backend realtime/payloads.py AUDIO_KINDS)
+};
+
+/** The last alert shown in this OBS source, so a reload does not show it again: a random event id, never the token. */
+const LAST_SHOWN = "hyperchat-last-alert";
+const lastShown = {
+  get: () => {
+    try {
+      return sessionStorage.getItem(LAST_SHOWN);
+    } catch {
+      return null; // storage is blocked: a reload may repeat an alert
+    }
+  },
+  set: (id: string) => {
+    try {
+      sessionStorage.setItem(LAST_SHOWN, id);
+    } catch {
+      // as above
+    }
+  },
 };
 
 export type Alert = {
@@ -56,6 +77,30 @@ export function AlertsOverlay() {
   const [picture, setPicture] = useState<{ id: string; url: string } | null>(null);
   const hide = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(hide.current), []);
+  const shows = useRef(0);
+
+  function show(event: string, data: Record<string, unknown>) {
+    const next = alertFrom(event, data);
+    if (!next) return;
+    shows.current += 1;
+    lastShown.set(String(data.event_id));
+    setAlert(next);
+    if (next.hasPicture && obs.kind === "ready")
+      void obs.api.picture(next.id).then((url) => url && setPicture({ id: next.id, url }));
+    clearTimeout(hide.current);
+    hide.current = setTimeout(() => setAlert(null), SHOW_MS);
+  }
+
+  async function recover() {
+    if (obs.kind !== "ready") return;
+    const before = shows.current;
+    const r = await obs.api.currentAlert();
+    const missed = r.ok ? r.data.alert : null;
+    // A live alert that came in meanwhile is the newer one.
+    if (!missed || shows.current !== before || missed.data.event_id === lastShown.get()) return;
+    const data: unknown = missed.data;
+    if (fresh(data)) show(missed.event, data);
+  }
 
   useLive(
     obs,
@@ -66,19 +111,14 @@ export function AlertsOverlay() {
     () => {
       if (obs.kind !== "ready") return;
       void obs.api.settings().then((r) => r.ok && setSettings(r.data));
+      void recover();
     },
     (_channel, event, data) => {
       if (!fresh(data)) return;
       if (event === "settings-updated")
         return setSettings((s) => ({ ...(s ?? {}), ...data }) as OverlaySettings);
       if (event !== "audio-now-playing" && event !== "vaani-celebration") return;
-      const next = alertFrom(event, data);
-      if (!next) return;
-      setAlert(next);
-      if (next.hasPicture && obs.kind === "ready")
-        void obs.api.picture(next.id).then((url) => url && setPicture({ id: next.id, url }));
-      clearTimeout(hide.current);
-      hide.current = setTimeout(() => setAlert(null), SHOW_MS);
+      show(event, data);
     },
   );
 
