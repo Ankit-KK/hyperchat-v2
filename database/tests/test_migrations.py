@@ -7772,7 +7772,9 @@ def test_0108_classifies_no_agency_by_itself_and_its_downgrade_refuses_while_a_c
         with _owner() as conn:
             assert conn.execute("SELECT classification FROM public.agencies WHERE id = %s", (gid,)).fetchone()[0] is None
             assert conn.execute("SELECT public.agency_classify(%s, %s, 'test', 'migration test')",
-                                (gid, uid)).fetchone()[0] == "classified"
+                                (gid, uid)).fetchone()[0] == "step_up_required"  # draft, and no passkey: refused
+            conn.execute("INSERT INTO public.agency_classification_events (agency_id, classification, actor_user_id, "
+                         "grant_id, reason) VALUES (%s, 'test', %s, gen_random_uuid(), 'migration test')", (gid, uid))
         with pytest.raises(Exception, match="downgrade of 0108 stopped"):
             command.downgrade(cfg, base)
         assert state() == there
