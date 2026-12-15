@@ -30,7 +30,9 @@ log = logging.getLogger("hyperchat.settlement_sync")
 ROLE = "hyperchat_settle"
 PARSERS = {"razorpay": parse_razorpay, "stripe": parse_stripe}
 ACCOUNTED = {"applied", "already_applied", "conflict", "refused"}  # stored, or reported as a discrepancy
-SYNC_OVERLAP_DAYS = 3  # a settlement's mutable state (status, on hold) is read again for this long
+# A settlement's mutable state (status, on hold) is read again for this long after its creation. A Stripe payout takes
+# days to arrive, and one shown as paid can still turn failed within 5 business days.
+SYNC_OVERLAP_DAYS = {"razorpay": 3, "stripe": 14}
 
 
 class SettlementSync:
@@ -58,7 +60,7 @@ class SettlementSync:
 
     async def run_provider(self, provider: str, client, interval_hours: int, lookback_days: int) -> str:
         start = await self._call("SELECT public.ledger_settlement_sync_start(%s, %s, %s, %s)",
-                                 (provider, interval_hours, lookback_days, SYNC_OVERLAP_DAYS))
+                                 (provider, interval_hours, lookback_days, SYNC_OVERLAP_DAYS[provider]))
         if start["result"] != "started":
             return start["result"]  # not_due
         run, until = start["run_id"], self._now()
