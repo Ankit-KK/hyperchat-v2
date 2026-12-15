@@ -101,7 +101,8 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
 ### Real or test (migration 0108; OBS-2)
 
 `POST /api/v1/admin/agencies/{id}/classification` `{classification: real|test, reason}` (step-up `agency.classify`
-`{classification}`), in any status and both ways. The history (`agency_classification_events`) is append-only.
+`{classification}`), in any status and both ways. The passkey is required in every enforcement state, `draft` included
+(0082's rule): the route and the database both refuse without it. The history (`agency_classification_events`) is append-only and keeps the administrator, the approval and the reason.
 
 - An agency is **not classified** until an administrator marks it: no default, no backfill.
 - The public figures (`/api/v1/metrics/*`) leave out the creators of every agency not marked `real`. A refused

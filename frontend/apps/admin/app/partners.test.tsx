@@ -213,7 +213,7 @@ describe("partners and agencies", () => {
     ]);
   });
 
-  it("shows an unmarked agency as such and marks it only after saying what that changes", async () => {
+  it("shows an unmarked agency as such and marks it only with a passkey, also in draft, after saying what changes", async () => {
     await open(draft, "Agencies");
     expect(await screen.findByText(/IN · active · Not classified/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Manage Bright Talent" }));
@@ -227,14 +227,15 @@ describe("partners and agencies", () => {
     expect(
       confirmPanel().getByText(/public statistics leave it and its creators out. Nothing else changes/),
     ).toBeTruthy();
+    expect(stepUps[0]!.expect).toEqual({ action: "agency.classify", target: "agency:g1" });
     expect(names()).not.toContain("classify");
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Confirm and send" }));
+      fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
     });
     expect(calls.find((c) => c.name === "classify")!.args).toEqual([
       "g1",
       { classification: "test", reason: "our demo" },
-      null,
+      "grant-1",
     ]);
   });
 

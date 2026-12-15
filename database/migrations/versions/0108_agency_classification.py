@@ -9,7 +9,8 @@ Revises: 0107  (alert delivery reliability)
   choice makes a figure too low, never too high).
 * agency_classification_events: who set which value over which, why and when. Append-only for every role, the owner too.
 * agency_classify(agency, actor, classification, reason) (SECURITY DEFINER, EXECUTE hyperchat_app): an active admin,
-  step-up agency.classify {classification} on agency:{id}, a reason; the value and its event are one transaction. In
+  step-up agency.classify {classification} on agency:{id}, a reason; the value and its event are one transaction. The
+  passkey grant is required whatever stepup_enforcement says (0082's rule), is the actor's own, and is recorded. In
   any agency status (a closed test agency can still be marked), and both ways.
 
 Read by app.public.repository and the admin agency list alone. Commission, accruals, invoices, holds, affiliations and
@@ -60,6 +61,7 @@ TABLE_SQL = f"""
         previous text CHECK (previous IN ('real', 'test')),  -- NULL: it was not classified
         classification text NOT NULL CHECK (classification IN ('real', 'test')),
         actor_user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+        grant_id uuid NOT NULL,  -- the passkey approval
         reason text NOT NULL CHECK (char_length(btrim(reason)) BETWEEN 1 AND 500),
         created_at timestamptz NOT NULL DEFAULT now(),
         CHECK (previous IS DISTINCT FROM classification)
@@ -70,7 +72,7 @@ TABLE_SQL = f"""
 CLASSIFY_SQL = f"""
     CREATE FUNCTION public.agency_classify(p_agency uuid, p_actor uuid, p_classification text, p_reason text)
     RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-    DECLARE g public.agencies%ROWTYPE; reason text := btrim(p_reason);
+    DECLARE g public.agencies%ROWTYPE; reason text := btrim(p_reason); v_grant uuid;
     BEGIN
         IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_actor AND role = 'admin' AND is_active) THEN
             RETURN 'not_authorized';
@@ -86,11 +88,16 @@ CLASSIFY_SQL = f"""
         ELSIF g.classification = p_classification THEN
             RETURN 'unchanged';
         END IF;
-        PERFORM public.stepup_authorize('{ACTION}', 'agency:' || g.id,
-                                        jsonb_build_object('classification', p_classification), 'agencies.classify');
+        v_grant := public.stepup_authorize('{ACTION}', 'agency:' || g.id,
+                                           jsonb_build_object('classification', p_classification), 'agencies.classify');
+        IF v_grant IS NULL THEN  -- draft, and no grant was presented: refused here all the same
+            RETURN 'step_up_required';
+        ELSIF NOT EXISTS (SELECT 1 FROM public.stepup_grants s WHERE s.id = v_grant AND s.user_id = p_actor) THEN
+            RETURN 'not_authorized';  -- another administrator's approval; the caller rolls back
+        END IF;
         UPDATE public.agencies SET classification = p_classification WHERE id = g.id;
-        INSERT INTO {EVENTS} (agency_id, previous, classification, actor_user_id, reason)
-        VALUES (g.id, g.classification, p_classification, p_actor, reason);
+        INSERT INTO {EVENTS} (agency_id, previous, classification, actor_user_id, grant_id, reason)
+        VALUES (g.id, g.classification, p_classification, p_actor, v_grant, reason);
         RETURN 'classified';
     END $$
 """

@@ -27,7 +27,7 @@ from app.auth.service import AuthError
 from app.auth.tokens import new_hex_token, sha256_hex
 from app.security.audit import security_event
 from app.stepup.actions import StepUp, step_up, uid
-from app.stepup.grants import Grant, consume
+from app.stepup.grants import Grant, StepUpRequired, consume
 
 portal_router = APIRouter(prefix="/api/v1/agency", tags=["agency"])
 admin_agencies_router = APIRouter(prefix="/api/v1/admin/agencies", tags=["agency"])
@@ -406,6 +406,7 @@ _CLASSIFY_REFUSALS = {
     "reason_required": (400, "reason is required (at most 500 characters)"),
     "not_found": (404, "Agency not found"),
     "unchanged": (409, "The agency already has this classification"),
+    "step_up_required": (403, "Approve this action with your passkey"),
 }
 
 
@@ -417,7 +418,10 @@ async def classify_agency(agency_id: str, body: AgencyClassifyIn, request: Reque
     Public statistics count only real agencies and their creators; commission, invoices, holds and payouts never read
     this. The history is kept with the reason."""
     agency_id = _agency_id(agency_id)
-    grant = stepup.bind(f"agency:{uid(agency_id)}", {"classification": body.classification})
+    target, params = f"agency:{uid(agency_id)}", {"classification": body.classification}
+    grant = stepup.bind(target, params)
+    if grant is None:  # a grant is required even while enforcement is draft (as 0082)
+        raise StepUpRequired("agency.classify", target, params)
     await _status_change(request, grant, "SELECT public.agency_classify(%s, %s, %s, %s)",
                          (agency_id, current.user.id, body.classification, body.reason), "classified",
                          _CLASSIFY_REFUSALS)
