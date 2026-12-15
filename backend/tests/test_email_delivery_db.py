@@ -417,6 +417,71 @@ def test_a_claim_that_is_still_open_when_the_limit_passes_is_not_ended_by_anothe
     assert state(cid)[:2] == ("sent", tries + 1)
 
 
+def _claimed(cid: str, age: str) -> tuple[str, int]:
+    """A row in `sending` whose claim and event are `age` old: (id, the try)."""
+    with db() as conn:
+        conn.execute("SELECT public.email_delivery_collect()")
+        did = conn.execute("SELECT id FROM public.email_deliveries WHERE subject_id = %s", (cid,)).fetchone()[0]
+        result, tries = conn.execute("SELECT * FROM public.email_delivery_claim(%s, repeat('a', 64))", (did,)).fetchone()
+    assert result == "claimed"
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.email_deliveries SET claimed_at = claimed_at - %(a)s::interval, "
+                     "as_of = as_of - %(a)s::interval WHERE id = %(i)s", {"a": age, "i": did})
+    return did, tries
+
+
+@pytest.mark.parametrize("other", ["email_delivery_collect", "email_delivery_restart"])
+def test_a_confirmed_delivery_is_never_overwritten_while_its_answer_is_being_stored(other):
+    """The answer is stored but not committed. The other worker (its lease check and expiry) or the owner's restart
+    still sees `sending`, waits for the row, and must leave `sent` alone."""
+    cid, _ = activated()
+    did, tries = _claimed(cid, "8 days")
+
+    def run_other():
+        with (db() if other == "email_delivery_collect" else fixture_db()) as conn:
+            conn.execute(f"SELECT public.{other}()")
+
+    thread = threading.Thread(target=run_other)
+    with db() as conn, conn.transaction():
+        assert conn.execute("SELECT public.email_delivery_settle(%s, %s, 'accepted', NULL, 'msg-1')",
+                            (did, tries)).fetchone()[0] == "sent"
+        thread.start()
+        thread.join(1)
+        assert thread.is_alive()  # it does wait for the row
+    thread.join()
+    run_other()  # and once more, afterwards
+    assert state(cid) == ("sent", 1, None)
+
+
+def test_the_lease_passes_to_one_worker_and_the_old_owner_can_no_longer_end_the_email():
+    cid, _ = activated()
+    did, old = _claimed(cid, "11 minutes")
+    barrier, results = threading.Barrier(2), []
+
+    def take_over():
+        with db() as conn:
+            barrier.wait()
+            conn.execute("SELECT public.email_delivery_collect()")
+            results.append(conn.execute("SELECT o_result, o_try FROM public.email_delivery_claim(%s, repeat('a', 64))",
+                                        (did,)).fetchone())
+
+    threads = [threading.Thread(target=take_over) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(results, key=str) == [("claimed", old + 1), ("not_due", None)]
+    with db() as conn:
+        for answer in (("refused", "http_422", None), ("unclear", "no_answer", None), ("conflict", "http_409", None)):
+            assert conn.execute("SELECT public.email_delivery_settle(%s, %s, %s, %s, %s)",
+                                (did, old, *answer)).fetchone()[0] == "stale"
+        assert conn.execute("SELECT public.email_delivery_settle(%s, %s, 'accepted', NULL, 'msg-1')",
+                            (did, old + 1)).fetchone()[0] == "sent"
+        assert conn.execute("SELECT public.email_delivery_settle(%s, %s, 'refused', 'http_422', NULL)",
+                            (did, old)).fetchone()[0] == "stale"
+    assert state(cid)[:2] == ("sent", old + 1)
+
+
 def test_an_answer_to_a_try_that_was_taken_over_changes_nothing():
     cid, _ = activated()
     with pytest.raises(asyncio.CancelledError):
