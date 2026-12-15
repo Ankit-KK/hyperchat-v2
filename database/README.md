@@ -43,6 +43,12 @@ tests/                     migration round trip, role privileges, ETL mapping ru
 | 0023 | KYC enforcement (KYC PR4; `docs/kyc-rollout.md`): `kyc_enforcement` (one forward-only row: draft -> active -> closed, activation record and policy immutable, `generation` + hash `chain` over the audit for the restore witness; starts draft), `kyc_grace_grants` (finite <= 90 days, bound to creator + owner, one per pair, immutable except one revocation), `kyc_restrictions` (immutable except one lift with a note), append-only `kyc_enforcement_events`; `creator_donation_block` extended (restrictions, valid owner, current KYC, grace while active; PR1 legacy baseline unchanged while draft); `kyc_activation_block`; operator-only `kyc_enforcement_activate` / `_close` / `kyc_grant_grace` / `kyc_lift_restriction` / `kyc_acknowledge_restore`; grace only for owners without any Didit decision; `kyc_change_creator_status` (the only creator status transition: checks + audit in one transaction) and `streamers_guard_activation` (refuses every other runtime-role status write); `creator_status_events` FK becomes RESTRICT. Nothing existing changes; downgrade stops once enforcement left draft or has any history |
 | 0024 | Admin authentication boundary (`docs/admin-auth-boundary.md`): guard triggers refuse the runtime roles every write that creates or changes an administrator's credentials, identities, invites, reset links, privileges or sessions (and, for every session, re-pointing, reviving or extending an expired one); `hyperchat_auth` (roles.sql) gets exactly the authentication flows' table privileges. Downgrade drops the triggers and grants |
 
+## Database roles
+`migrations/runtime_roles.py` is the one list of roles. `tests/test_runtime_roles.py` fails when it differs from
+`deploy/postgres/roles.sql`, when a migration's `EVERYONE` misses a role, or when the functions a role may execute
+differ from `security_definer_grants.json`. A new migration takes its lists from the register; adding a role changes
+`roles.sql`, the register and the migration in one pull request.
+
 ## Databases
 | Database | Cluster | Purpose |
 |---|---|---|
