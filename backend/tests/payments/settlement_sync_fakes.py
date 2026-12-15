@@ -1,4 +1,4 @@
-"""A fake provider for the settlement sync tests (A5, migration 9201): serves the synthetic JSON pages in
+"""A fake provider for the settlement sync tests (A5, migration 0099): serves the synthetic JSON pages in
 settlement_sync_fixtures/ and records every request, so a test can assert that only GETs to read-only paths were sent.
 Nothing here opens a socket: httpx.MockTransport answers in-process."""
 
