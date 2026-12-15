@@ -43,6 +43,7 @@ Creator paths are `/api/v1/dashboard/streamers/{streamer}/…`.
 | D-M3 | `POST …/moderators` | 201 `Moderator` | 409 duplicate, 422 |
 | D-M4 | `DELETE …/moderators/{moderator_id}` | 200 `{result, moderator}` | 404 |
 | D-M7 | `PATCH …/moderators/{moderator_id}` | 200 `{result, changed, moderator}` | 403 CSRF, 404, 409 removed, 422 |
+| D-R9 | `GET …/agency` | 200 `{partnership}`, null without an agency; otherwise `{agency_name, status, accepted_at, terminated_at}` | 401, 403, 404 |
 | D-R7 | `GET /api/v1/me/terms` | 200 `{is_admin, complete, documents}` | 401, 503 |
 | D-M5 | `POST /api/v1/me/terms/accept` | 200 `{is_admin, complete, documents}` | 401, 403 CSRF, 404, 409, 422, 503 |
 | D-M5b | `POST /api/v1/me/terms/acknowledge` | 200 `{is_admin, complete, documents}` | 401, 403 CSRF, 404, 409, 422, 503 |

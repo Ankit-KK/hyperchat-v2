@@ -170,6 +170,25 @@ def test_a_payout_that_is_not_automatic_is_refused_not_guessed():
     assert not any(q.get("payout") == "po_TEST000000001" for _, _, q in fake.requests)
 
 
+def test_a_failed_payout_leaves_out_both_of_its_own_transactions():
+    fake = FakeProvider("stripe")
+    payout, txns = fake.data["payouts"][1]["data"][0], fake.data["balance_transactions:po_TEST000000002"][0]["data"]
+    payout["status"], payout["failure_balance_transaction"] = "failed", "txn_TESTPOFAIL002"
+    txns.append(txns[1] | {"id": "txn_TESTPOFAIL002", "amount": 2883, "net": 2883, "type": "payout_failure",
+                           "reporting_category": "payout_reversal"})
+    failed = _all("stripe", fake)[1]
+    assert failed.status == "failed"
+    assert [r["balance_transaction_id"] for r in _report(failed)] == ["txn_TESTCH0000002"]
+    assert sum(int(r["net"]) for r in _report(failed)) == failed.reported_net_minor  # no false total_mismatch
+
+
+def test_a_line_without_an_id_reaches_the_parser_and_is_never_dropped():
+    fake = FakeProvider("stripe")
+    del fake.data["payouts"][1]["data"][0]["balance_transaction"]
+    del fake.data["balance_transactions:po_TEST000000002"][0]["data"][0]["id"]
+    assert "" in [r["balance_transaction_id"] for r in _report(_all("stripe", fake)[1])]
+
+
 def test_the_clients_never_show_a_credential():
     for client in (_client("razorpay", FakeProvider("razorpay")), _client("stripe", FakeProvider("stripe"))):
         assert "TEST" not in repr(client) and "<redacted>" in repr(client)

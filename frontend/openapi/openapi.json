@@ -481,6 +481,50 @@
         "title": "AgencyLoginIn",
         "type": "object"
       },
+      "AgencyPartnership": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted_at": {
+            "format": "date-time",
+            "title": "Accepted At",
+            "type": "string"
+          },
+          "agency_name": {
+            "title": "Agency Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "active",
+              "closed",
+              "terminated"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "terminated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminated At"
+          }
+        },
+        "required": [
+          "agency_name",
+          "status",
+          "accepted_at",
+          "terminated_at"
+        ],
+        "title": "AgencyPartnership",
+        "type": "object"
+      },
       "AgencyReinstateIn": {
         "additionalProperties": false,
         "properties": {
@@ -1171,6 +1215,26 @@
           "razorpay_signature"
         ],
         "title": "ConfirmRequest",
+        "type": "object"
+      },
+      "CreatorAgency": {
+        "additionalProperties": false,
+        "properties": {
+          "partnership": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgencyPartnership"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "partnership"
+        ],
+        "title": "CreatorAgency",
         "type": "object"
       },
       "CreatorCreate": {
@@ -4645,6 +4709,24 @@
         "title": "Swapped",
         "type": "object"
       },
+      "SyncRequest": {
+        "properties": {
+          "provider": {
+            "enum": [
+              "razorpay",
+              "stripe",
+              "all"
+            ],
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "title": "SyncRequest",
+        "type": "object"
+      },
       "TerminationIn": {
         "additionalProperties": false,
         "properties": {
@@ -6197,6 +6279,30 @@
               "title": "State",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -7536,6 +7642,18 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -8319,6 +8437,94 @@
           }
         },
         "summary": "Settlement Reconciliations",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/sync": {
+      "get": {
+        "operationId": "sync_status_api_v1_admin_ledger_settlements_sync_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "razorpay",
+                    "stripe"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Provider"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Status",
+        "tags": [
+          "ledger"
+        ]
+      },
+      "post": {
+        "operationId": "request_sync_api_v1_admin_ledger_settlements_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Sync",
         "tags": [
           "ledger"
         ]
@@ -10913,6 +11119,49 @@
         ]
       }
     },
+    "/api/v1/dashboard/streamers/{streamer}/agency": {
+      "get": {
+        "description": "The creator's own agency and the partnership's status and dates; never a commission figure or a reason.",
+        "operationId": "creator_agency_api_v1_dashboard_streamers__streamer__agency_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatorAgency"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Agency",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
     "/api/v1/dashboard/streamers/{streamer}/donations": {
       "get": {
         "operationId": "list_donations_api_v1_dashboard_streamers__streamer__donations_get",
@@ -12915,6 +13164,26 @@
         "summary": "Showcase Metrics",
         "tags": [
           "public"
+        ]
+      }
+    },
+    "/api/v1/obs/alerts/current": {
+      "get": {
+        "description": "The token's creator's newest alert of the last 30 seconds as its realtime event, or null.",
+        "operationId": "current_alert_api_v1_obs_alerts_current_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Current Alert",
+        "tags": [
+          "obs"
         ]
       }
     },

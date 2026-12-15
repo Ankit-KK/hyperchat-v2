@@ -520,13 +520,14 @@ def test_every_action_is_bound_to_a_route_or_explained(api):
     assert set(ROUTES.values()) | set(UNBOUND) == actions and not set(ROUTES.values()) & set(UNBOUND)
     from app.payments.payouts_routes import admin_payouts_router
     from app.routers import (admin, agency, agency_invitations, agency_invoices, agency_portal, auth, kyc,
-                             ledger_settlements, partners)
+                             ledger_settlement_sync, ledger_settlements, partners)
     routes = {(m, r.path): r for router in (admin.router, auth.router, partners.admin_router, kyc.admin_router, kyc.enforcement_router,
                                                        agency.admin_router, agency_portal.admin_agencies_router,
                                                        agency_invitations.affiliations_router,
                                                        agency_invoices.admin_invoices_router,
                                                        agency_invoices.admin_agency_invoicing_router,
-                                                       admin_payouts_router, ledger_settlements.router)
+                                                       admin_payouts_router, ledger_settlements.router,
+                                                       ledger_settlement_sync.router)
               for r in router.routes for m in r.methods}
     for (method, path), action in ROUTES.items():
         route = routes[(method, path)]
