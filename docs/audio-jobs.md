@@ -96,6 +96,7 @@ The donation is re-read when the job runs. If it is gone, unpaid, no longer appr
   - **200** `{"status": "completed", "transcript": …}` when it exists.
   - **202** `{"status": "queued"|"running"}` after enqueueing (deduplicated).
   - **404** for an unknown donation or another creator's donation; **409** when there is no voice message.
+  - **409** for a donation that was fully refunded or reversed (Q-69). One reversed after the request is skipped by the job. No provider is called in either case. A transcript made earlier stays readable, and a partly refunded donation can still be transcribed.
   - **429** after 30 requests per creator per hour; **503** when transcription is unavailable.
 - **GET:** `{"status": "none"|"queued"|"running"|"completed"|"failed", "transcript": …|null}`.
 - **The job:**

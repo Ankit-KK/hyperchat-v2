@@ -115,8 +115,9 @@ class AudioRepository:
     # ── dashboard transcription endpoints ───────────────────────────────────
     async def voice_donation(self, streamer_id: str, donation_id: str) -> dict | None:
         """The creator's own donation (scoped by streamer_id) with its transcript, if any."""
-        return await self._one("""
-            SELECT d.id::text AS id, d.payment_status, d.voice_message_url, t.transcript
+        return await self._one(f"""
+            SELECT d.id::text AS id, d.payment_status, d.voice_message_url, t.transcript,
+                   {FULLY_REVERSED} AS fully_reversed
             FROM public.donations d LEFT JOIN public.donation_transcripts t ON t.donation_id = d.id
             WHERE d.id = %s AND d.streamer_id = %s
         """, (donation_id, streamer_id))

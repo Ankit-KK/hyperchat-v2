@@ -46,6 +46,9 @@ class TranscriptionService:
         row = await self._donation(access, donation_id)
         if row["transcript"] is not None:
             return 200, {"status": "completed", "transcript": row["transcript"]}
+        if row["fully_reversed"]:  # Q-69: no provider is paid for it; a transcript made earlier stays readable (above)
+            raise ApiError(409, "This donation was fully refunded or reversed and cannot be transcribed",
+                           "donation_reversed")
         if not self.available:
             raise ApiError(503, "Transcription is not available", "transcription_unavailable")
         bucket, limit, window = RATE

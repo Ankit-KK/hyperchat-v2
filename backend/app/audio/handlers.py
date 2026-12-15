@@ -301,6 +301,8 @@ class VoiceTranscriptionHandler:
             return Done({"outcome": "skipped", "reason": "already_transcribed"})
         if d["payment_status"] != "success" or not d["voice_message_url"]:
             return Done({"outcome": "skipped", "reason": "not_eligible"})
+        if d["fully_reversed"]:  # Q-69: also when it was reversed after the request
+            return Done({"outcome": "skipped", "reason": "reversed"})
         if self.provider is None or self.store is None:
             raise Permanent("providers_disabled")
         try:  # only ever this donation's own Phase 6 voice object in this environment's bucket

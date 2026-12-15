@@ -529,7 +529,8 @@ def test_transcription_never_fetches_other_urls(url):
 
 @pytest.mark.parametrize("row, reason", [(donation(transcribed=True, voice_message_url="x"), "already_transcribed"),
                                          (donation(payment_status="pending", voice_message_url="x"), "not_eligible"),
-                                         (donation(), "not_eligible"), (None, "donation_missing")])
+                                         (donation(), "not_eligible"), (None, "donation_missing"),
+                                         (donation(fully_reversed=True, voice_message_url="x"), "reversed")])
 def test_transcription_skips(row, reason):
     done, _, sarvam = transcribe(row)
     assert done.result["reason"] == reason and sarvam.calls == []
