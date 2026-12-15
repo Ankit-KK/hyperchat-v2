@@ -161,7 +161,7 @@ def test_a_normal_termination_is_released_once_names_its_administrator_and_pays_
             r.json()["release_id"], case.admin, grant, body["digest"])
     assert alerts == [{"kind": "authority_changed", "source": "admin", "code": "agency_commission_released",
                        "agency_id": case.agency, "count": 2}]  # ids and the count, never an amount
-    events = case.b.get("/api/v1/admin/audit-log", params={"subject_id": case.agency, "action": "commission_hold_lifted"},
+    events = case.b.get("/api/v1/admin/audit", params={"subject_id": case.agency, "action": "commission_hold_lifted"},
                         headers=case.h).json()["events"]
     assert [(e["actor_type"], e["actor_id"]) for e in events] == [("account", case.admin)]
     # the same request again: the used grant, then a fresh one, find nothing and add nothing
@@ -227,14 +227,14 @@ def test_suspended_and_closed_agencies_stay_the_owners(app, proven):
     assert case.release({did: 1000}).status_code == 409 and case.records() == (0, 0, 0)
 
 
-@pytest.mark.parametrize(("kind", "status"), [("dispute", "open"), ("refund", "pending")])
-def test_an_open_dispute_or_a_pending_refund_blocks_its_donation(app, proven, kind, status):
-    case = Case(app, f"acrl-{kind}")
+@pytest.mark.parametrize(("prefix", "status"), [("disp", "open"), ("rfnd", "pending")])
+def test_an_open_dispute_or_a_pending_refund_blocks_its_donation(app, proven, prefix, status):
+    case = Case(app, f"acrl-{prefix}")
     (good, _), (bad, pid) = case.held(1000), case.held(700)
     items = {good: 1000, bad: 700}
     body = case.body(items)
     grant = case.grant(body)  # signed before the evidence arrives
-    _evidence(bad, pid, kind, f"{kind}_TEST{secrets.token_hex(4)}", status, phase="chargeback" if kind == "dispute" else None)
+    _evidence(bad, pid, "dispute" if prefix == "disp" else "refund", f"{prefix}_TEST{secrets.token_hex(6)}", status)
     assert case.listed() == {good: None, bad: "payment_blocked"}
     assert case.post(body, grant).status_code == 409 and case.records() == (0, 0, 0)  # one bad item refuses all
     assert case.release({good: 1000}).status_code == 200 and case.records() == (1, 1, 1)
@@ -307,22 +307,39 @@ def test_an_administrator_removed_after_signing_releases_nothing(app, proven, ch
     assert case.post(body, grant).status_code in (401, 403) and case.records() == (0, 0, 0)
 
 
-def test_the_definer_checks_the_administrator_again_after_the_grant_was_spent(app, proven):
-    """Demoted between the consumption and the release, in the same transaction: the route's check cannot see this."""
+def _spend(conn, grant: str) -> None:
+    bound = conn.execute("SELECT id, user_id, session_id, action, target, params_hash FROM public.stepup_grants "
+                         "WHERE id = %s", (grant,)).fetchone()
+    assert conn.execute("SELECT public.stepup_consume(%s, %s, %s, %s, %s, %s)", bound).fetchone()[0] == "ok"
+
+
+def test_the_administrator_cannot_be_removed_between_the_grant_and_the_release(app, proven):
+    """Spending the grant holds the administrator's row until the release commits: a demotion waits."""
     case = Case(app, "acrl-race")
     did, _ = case.held(1000)
     body = case.body({did: 1000})
     grant = case.grant(body)
-    with fixture_db() as conn:
-        bound = conn.execute("SELECT id, user_id, session_id, action, target, params_hash FROM public.stepup_grants "
-                             "WHERE id = %s", (grant,)).fetchone()
-    with db() as conn, conn.transaction(force_rollback=True):
-        assert conn.execute("SELECT public.stepup_consume(%s, %s, %s, %s, %s, %s)", bound).fetchone()[0] == "ok"
-        with fixture_db() as other:
-            other.execute("SET lock_timeout = '5s'")
+    with fixture_db() as conn, conn.transaction(force_rollback=True), fixture_db() as other:
+        _spend(conn, grant)
+        other.execute("SET lock_timeout = '500ms'")
+        with pytest.raises(psycopg.errors.LockNotAvailable):
             other.execute("UPDATE public.users SET role = 'user' WHERE id = %s", (case.admin,))
-        assert conn.execute("SELECT o_result FROM public.agency_commission_release(%s, %s::uuid[], 1000, 'INR', %s, %s)",
-                            (case.agency, [did], body["digest"], body["reason"])).fetchone()[0] == "not_authorized"
+
+
+def test_the_definer_checks_the_administrator_itself(app, proven):
+    """The role changed in the release's own transaction, the one way past that lock: the definer still refuses."""
+    case = Case(app, "acrl-own")
+    did, _ = case.held(1000)
+    body = case.body({did: 1000})
+    grant = case.grant(body)
+    release = "SELECT o_result FROM public.agency_commission_release(%s, %s::uuid[], 1000, 'INR', %s, %s)"
+    args = (case.agency, [did], body["digest"], body["reason"])
+    for demoted, answer in ((True, "not_authorized"), (False, "released")):
+        with fixture_db() as conn, conn.transaction(force_rollback=True):
+            _spend(conn, grant)
+            if demoted:
+                conn.execute("UPDATE public.users SET role = 'user' WHERE id = %s", (case.admin,))
+            assert conn.execute(release, args).fetchone()[0] == answer
     assert case.records() == (0, 0, 0)
 
 
