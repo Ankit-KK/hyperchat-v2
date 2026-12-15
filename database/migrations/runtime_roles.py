@@ -13,7 +13,7 @@ INTRODUCED = {
     "hyperchat_lifecycle": "0023", "hyperchat_auth": "0024", "hyperchat_stepup": "0025",
     "hyperchat_payrecovery": "0053", "hyperchat_paymonitor": "0054", "hyperchat_alertdelivery": "0054",
     "hyperchat_rates": "0065", "hyperchat_ledger": "0067", "hyperchat_invoice_scan": "0077",
-    "hyperchat_ledger_poster": "0087",
+    "hyperchat_ledger_poster": "0087", "hyperchat_settle": "0099",
 }
 NOLOGIN = {"hyperchat_ledger"}  # runtime roles nobody connects as
 ALL_RUNTIME = tuple(INTRODUCED)
