@@ -27,11 +27,13 @@ _R2_ACCOUNT = re.compile(r"^[A-Za-z0-9]{1,64}\Z")  # becomes part of a host name
 _R2_BUCKET = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\Z")
 RAZORPAY_ACCOUNTS = ("primary",)  # values of streamers.razorpay_account (D6: secondary retired)
 PUSHER_GROUPS = (1, 2, 3, 4)  # configurable Pusher apps (streamers.pusher_group 5..10 use group 1)
-# Email category -> its DEV/test sending domain (each verified separately in Resend). Production domains are an
-# owner decision not yet made: until then no category may be activated in production.
+# Email category -> its DEV/test sending domain (each verified separately in Resend). Production takes each category's
+# owner-approved domain from HYPERCHAT_EMAIL_<CATEGORY>_VERIFIED_DOMAIN instead, and none of these.
 EMAIL_DEV_DOMAINS = {"onboarding": "onboarding.quicktestspace.site", "authentication": "auth.quicktestspace.site",
                      "notifications": "notifications.quicktestspace.site",
                      "payments": "payments.quicktestspace.site", "support": "support.quicktestspace.site"}
+_EMAIL_DEV_ZONES = {d.partition(".")[2] for d in EMAIL_DEV_DOMAINS.values()}  # refused in production with every subdomain
+_EMAIL_DOMAIN = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")
 # One plain ASCII address (no display name, list, wildcard or whitespace): an allowlist entry and an allowed recipient.
 EMAIL_ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 _PUSHER_APP_ID = re.compile(r"^[0-9]{1,20}\Z")
@@ -229,6 +231,7 @@ class Settings(BaseSettings):
     email_onboarding_from: str = ""
     email_onboarding_resend_api_key: SecretStr | None = None
     email_onboarding_verified_domain: str = ""  # set by the operator only after Resend shows the domain verified
+    # (in production it must also be the sending domain the owner approved for this category; nothing is built in)
     email_authentication_from: str = ""
     email_authentication_resend_api_key: SecretStr | None = None
     email_authentication_verified_domain: str = ""
@@ -758,24 +761,30 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_email_categories(self) -> "Settings":
-        """Every activated category needs its own key and a sender on its own, operator-verified domain. Variable
-        names only in the refusal, never values."""
+        """Every activated category needs its own key and a sender on its own, operator-verified domain: the category's
+        DEV domain, or in production the configured one, never a DEV domain. Variable names only in the refusal, never
+        values."""
         active = self.email_categories
         unknown = [c for c in active if c not in EMAIL_DEV_DOMAINS]
         if unknown:
             raise ValueError(f"Refusing to start: unknown HYPERCHAT_EMAIL_ACTIVE_CATEGORIES entries: {unknown}")
-        if active and self.app_env == "production":
-            raise ValueError("Refusing to start: no email category is approved for production yet "
-                             "(HYPERCHAT_EMAIL_ACTIVE_CATEGORIES must be empty)")
         keys: dict[str, str] = {}
         for category in active:
             sender, key, verified = self.email_category(category)
             name, domain = f"HYPERCHAT_EMAIL_{category.upper()}", EMAIL_DEV_DOMAINS[category]
+            shown = domain
+            if self.app_env == "production":
+                if not _EMAIL_DOMAIN.fullmatch(verified):
+                    raise ValueError(f"Refusing to start: {name}_VERIFIED_DOMAIN is missing or not a domain name (the "
+                                     "approved production sending domain, verified in Resend)")
+                if any(verified == zone or verified.endswith(f".{zone}") for zone in _EMAIL_DEV_ZONES):
+                    raise ValueError(f"Refusing to start: {name}_VERIFIED_DOMAIN is a DEV domain (production)")
+                domain, shown = verified, f"{name}_VERIFIED_DOMAIN"
             address = parseaddr(sender)[1].strip().lower()
             if verified != domain:
                 raise ValueError(f"Refusing to start: {name}_VERIFIED_DOMAIN must be {domain} (verified in Resend)")
             if address.rpartition("@")[2] != domain or not address.partition("@")[0]:
-                raise ValueError(f"Refusing to start: {name}_FROM must be an address on {domain}")
+                raise ValueError(f"Refusing to start: {name}_FROM must be an address on {shown}")
             if not key.startswith("re_"):
                 raise ValueError(f"Refusing to start: {name}_RESEND_API_KEY is missing or not a Resend key")
             if key in keys:
