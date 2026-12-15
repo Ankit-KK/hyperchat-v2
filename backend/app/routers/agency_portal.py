@@ -464,8 +464,7 @@ async def release_commission(agency_id: str, body: CommissionReleaseIn, request:
     """Release commission held only because the partnership ended normally (0113; step-up agency.commission.release on
     agency:{id} with {count, currency, digest, net_minor, reason}, always required). All or nothing. It only lifts the
     hold: nothing is invoiced or paid. `digest` is the SHA-256 of the lines "donation id:net amount", sorted by id and
-    joined by newlines, so the passkey covers exactly the displayed list. The database writes the operator alert in the
-    same transaction."""
+    joined by newlines, so the passkey covers exactly the displayed list."""
     agency_id, reason = _agency_id(agency_id), body.reason.strip(" ")  # as the definer's btrim
     target = f"agency:{uid(agency_id)}"
     params = {"count": len(body.donations), "currency": body.currency, "digest": body.digest,
@@ -482,6 +481,7 @@ async def release_commission(agency_id: str, body: CommissionReleaseIn, request:
             await cur.execute("SELECT o_result, o_release FROM public.agency_commission_release(%s, %s, %s, %s, %s, %s)",
                               (agency_id, body.donations, body.net_minor, body.currency, body.digest, reason))
             result, release = await cur.fetchone()
+            # 'released' wrote the operator alert too (0113): the release and its notice commit together, or neither
             if result != "released":
                 raise _Refused(result)  # rolls back: the grant stays unspent
     except _Refused as refused:
