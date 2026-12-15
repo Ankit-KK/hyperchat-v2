@@ -172,6 +172,33 @@ def test_a_refetch_with_changed_money_facts_is_refused_whole_and_reported():
     assert _rows("SELECT fee_minor FROM public.ledger_settlement_lines WHERE line_ref = 'txn_TESTCH0000002'") == [(117,)]
 
 
+def test_a_stripe_payout_that_fails_days_after_it_was_paid_is_read_again_and_recorded():
+    assert _sync("stripe", FakeProvider("stripe")) == "succeeded"
+    _age_runs(7)
+    data = copy.deepcopy(load("stripe"))
+    payout = data["payouts"][0]["data"][0]
+    payout["status"], payout["failure_balance_transaction"] = "failed", "txn_TESTPOFAIL001"
+    page = data["balance_transactions:po_TEST000000001"][-1]["data"]
+    page.append(page[-1] | {"id": "txn_TESTPOFAIL001", "amount": 2625, "net": 2625, "reporting_category": "payout_reversal"})
+    assert _sync("stripe", FakeProvider("stripe", data)) == "succeeded"
+    starts = _rows("SELECT fetch_from FROM public.ledger_settlement_sync_runs WHERE event = 'started' ORDER BY id")
+    assert starts[1][0] == NOW - timedelta(days=14)  # 5 business days plus the payout's own travel time
+    assert _rows("SELECT t.status FROM public.ledger_settlement_states t JOIN public.ledger_settlements s "
+                 "ON s.id = t.settlement_id WHERE s.provider_ref = 'po_TEST000000001' AND t.status IS NOT NULL "
+                 "ORDER BY t.id") == [("paid",), ("failed",)]
+    assert _rows("SELECT count(*) FROM public.ledger_settlement_discrepancies WHERE settlement_ref = 'po_TEST000000001' "
+                 "AND code = 'total_mismatch'") == [(0,)]
+
+
+def test_recorded_stripe_disputes_are_stored_and_a_negative_payout_total_agrees():
+    assert _sync("stripe", FakeProvider("stripe", load("stripe_recorded"))) == "succeeded"
+    assert _rows("SELECT line_ref, kind, gross_minor, fee_minor, net_minor FROM public.ledger_settlement_lines "
+                 "ORDER BY id") == [("txn_W3x936f15f420dd", "dispute", -481, 1500, -1981),
+                                    ("txn_W3x7f178139efbe", "dispute", 481, 0, 481)]
+    # the disputed donations are not in this database: unmatched is reported, and the total agrees
+    assert _rows("SELECT code, count(*) FROM public.ledger_settlement_discrepancies GROUP BY code") == [("unmatched", 2)]
+
+
 def test_a_client_refusal_is_a_discrepancy_and_an_alert():
     data = copy.deepcopy(load("razorpay"))
     data["recon:2026-12-02"][2]["items"][0]["type"] = "dispute_reversal_new"  # a type the mapping does not know

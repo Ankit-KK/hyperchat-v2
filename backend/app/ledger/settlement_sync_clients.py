@@ -17,9 +17,10 @@ provider body, key or id (`SyncError.reason`).
 
 Normalisation: a provider settlement becomes a report in the providers' documented settlement-report columns (amounts
 in minor units). The persistence step (migration 0099) runs it through #345's own file parser
-(app.ledger.settlement_import), so an API batch and a file batch of the same settlement give identical lines, and the
-sign arithmetic and the refusals (unknown type, bad totals) live in one place. Donor-identifying fields (notes,
-description, email, contact, card details) are never copied: only the whitelisted columns below are written.
+(app.ledger.settlement_import), so an API batch and a file batch of the same settlement give identical lines (except
+Stripe's customer-facing amount, left empty until a real export settles its sign), and the sign arithmetic and the
+refusals (unknown type, bad totals) live in one place. Donor-identifying fields (notes, description, email, contact,
+card details) are never copied: only the whitelisted columns below are written.
 
 Credentials: `configured_clients` builds a client only for a provider whose read-only credential is set. The settings
 default to unset, and unset means no client and no network call.
@@ -32,6 +33,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, timezone
+from decimal import Decimal
 
 import httpx
 
@@ -45,7 +47,7 @@ BACKOFF = Backoff(base_seconds=1.0, cap_seconds=30.0)
 TIMEOUT = httpx.Timeout(connect=5.0, read=20.0, write=5.0, pool=5.0)
 RAZORPAY_PAGE, RAZORPAY_RECON_PAGE, STRIPE_PAGE = 100, 1000, 100
 _REF = re.compile(r"^[A-Za-z0-9_]{1,80}\Z")
-STATUSES = ("created", "processed", "failed", "pending", "in_transit", "paid", "canceled")  # 9006's settlement states
+STATUSES = ("created", "processed", "failed", "pending", "in_transit", "paid", "canceled")  # 0094's settlement states
 
 
 class SyncError(Exception):
@@ -130,6 +132,8 @@ def _cell(value) -> str:
         return ""
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, float):  # a small exchange rate: 0.000061, never 6.1e-05, which the parser refuses
+        return format(Decimal(repr(value)), "f")
     return str(value)
 
 
@@ -289,15 +293,15 @@ def normalise_stripe(payout: dict, txns: list[dict]) -> ProviderSettlement:
     currency = payout.get("currency")
     base = dict(provider="stripe", ref=ref, status=_status(payout.get("status")), utr=None,
                 currency=currency.upper() if isinstance(currency, str) else "", reported_net_minor=_int(payout.get("amount")))
-    own = payout.get("balance_transaction")
-    own = own.get("id") if isinstance(own, dict) else own
-    # the payout's own balance transaction moves the money out; the itemised report (and the payout total) leave it out
+    # the payout's own balance transactions move the money out, and back in if it failed; they are not its lines
+    own = {t.get("id") if isinstance(t, dict) else t
+           for t in (payout.get("balance_transaction"), payout.get("failure_balance_transaction"))} - {None}  # a line with no id is refused, never dropped
     items = [{"automatic_payout_id": ref, "balance_transaction_id": t.get("id"),
               "reporting_category": t.get("reporting_category"),
               "currency": t.get("currency", "").upper() if isinstance(t.get("currency"), str) else "",
               "gross": t.get("amount"), "fee": t.get("fee"), "net": t.get("net"), "payment_intent_id": _intent(t),
               "exchange_rate": t.get("exchange_rate"), "created": t.get("created"), "available_on": t.get("available_on")}
-             for t in txns if t.get("id") != own]
+             for t in txns if t.get("id") not in own]
     if not items:
         return ProviderSettlement(**base, report=None, refusal="no_lines")
     return ProviderSettlement(**base, report=_csv(STRIPE_COLUMNS, items))
