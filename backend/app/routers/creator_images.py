@@ -7,6 +7,7 @@ body is the raw image; Content-Type is its type. Responses are never cached.
 """
 
 import asyncio
+from contextlib import suppress
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
@@ -18,6 +19,7 @@ from app.routers.uploads import _read_body
 
 router = APIRouter(prefix="/api/v1/streamers/{streamer}/images", tags=["creator-images"])
 NO_STORE = {"Cache-Control": "no-store"}
+LOGGED_REFUSALS = {400, 413, 415, 422}  # refused content; check_rate logs the rate limit (429)
 
 
 def service_for(app: FastAPI) -> CreatorImageService:
@@ -37,15 +39,25 @@ async def list_images(request: Request, access: StreamerAccess = Depends(require
     return JSONResponse(await service_for(request.app).current(access.streamer.id), headers=NO_STORE)
 
 
+async def _log_refusal(request: Request, access: StreamerAccess, exc: ApiError) -> None:
+    if exc.status in LOGGED_REFUSALS:  # the reason is a fixed code: never content, a file name or a header value
+        with suppress(ApiError):  # uploads not configured: the refusal stays the answer
+            await service_for(request.app).log_refusal(access.streamer.id, exc.reason)
+
+
 async def _upload(kind: str, request: Request, access: StreamerAccess, crop=None) -> JSONResponse:
-    service = service_for(request.app)
-    service.ensure_available()
-    content_type = request.headers.get("content-type")
-    limit = check_declared(kind, content_type, request.headers.get("content-length"))
-    await service.check_rate(access.streamer.id)  # before the body: refused attempts count too
-    data = await _read_body(request, limit, too_large(kind))
-    result = await service.upload(access.streamer.id, kind, data, content_type, crop, access.current.user.id)
-    return JSONResponse(result, headers=NO_STORE)
+    try:
+        service = service_for(request.app)
+        service.ensure_available()
+        content_type = request.headers.get("content-type")
+        limit = check_declared(kind, content_type, request.headers.get("content-length"))
+        await service.check_rate(access.streamer.id)  # before the body: refused attempts count too
+        data = await _read_body(request, limit, too_large(kind))
+        result = await service.upload(access.streamer.id, kind, data, content_type, crop, access.current.user.id)
+        return JSONResponse(result, headers=NO_STORE)
+    except ApiError as exc:
+        await _log_refusal(request, access, exc)
+        raise
 
 
 @router.put("/profile")
@@ -59,4 +71,9 @@ async def upload_background(request: Request, crop_x: int | None = Query(None, g
                             crop_y: int | None = Query(None, ge=0), crop_width: int | None = Query(None, gt=0),
                             crop_height: int | None = Query(None, gt=0),
                             access: StreamerAccess = Depends(require_streamer_access)) -> JSONResponse:
-    return await _upload("background", request, access, parse_crop(crop_x, crop_y, crop_width, crop_height))
+    try:
+        crop = parse_crop(crop_x, crop_y, crop_width, crop_height)
+    except ApiError as exc:
+        await _log_refusal(request, access, exc)
+        raise
+    return await _upload("background", request, access, crop)

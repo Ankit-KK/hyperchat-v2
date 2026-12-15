@@ -160,6 +160,19 @@ class DisplayNameResult(_Model):  # D-M8
     changes_remaining: int  # in the rolling window, after this request
 
 
+# ── Agency partnership (Partner Program PDP 4.2) ─────────────────────────────────
+
+class AgencyPartnership(_Model):
+    agency_name: str
+    status: Literal["pending", "active", "closed", "terminated"]  # review stages are one "pending"; never a reason
+    accepted_at: datetime           # when the creator accepted the partnership agreement
+    terminated_at: datetime | None  # when an administrator ended it
+
+
+class CreatorAgency(_Model):  # D-R9
+    partnership: AgencyPartnership | None  # None: this creator did not join through an agency
+
+
 # ── G2 donations ────────────────────────────────────────────────────────────────
 
 class DonationItem(_Model):  # D-R2 row (hidden messages included: the creator moderates them, D8)

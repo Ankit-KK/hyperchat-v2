@@ -1,6 +1,6 @@
 "use client";
 
-import type { ApiResult } from "@hyperchat/api-client";
+import type { ApiResult, components } from "@hyperchat/api-client";
 import { adminApi } from "./api";
 import { grantHeaders } from "./stepup";
 
@@ -110,9 +110,9 @@ export const admin = {
         init: grantHeaders(grant),
       }),
     ),
-  invites: async (status: "pending" | "all") =>
-    cast<{ invites: Invite[] }>(
-      await adminApi.get("/api/v1/admin/invites", { query: { status, limit: "200" } }),
+  invites: async (status: "pending" | "all", offset: number) =>
+    cast<{ invites: Invite[]; total: number }>(
+      await adminApi.get("/api/v1/admin/invites", page(offset, { status })),
     ),
   revokeInvite: async (inviteId: string) =>
     cast<{ success: boolean }>(
@@ -565,6 +565,8 @@ export type PaymentHealth = {
   status: string;
   checked_at: string;
 };
+export type AuditEvent = components["schemas"]["AuditEvent"];
+export type AuditFilters = { area: string; subject: string; from: string; to: string };
 export type Resolution = { reason: "refunded" | "not_charged" | "duplicate"; refund_id?: string };
 
 export const ops = {
@@ -584,6 +586,19 @@ export const ops = {
     cast<{ alerts: SystemAlert[] }>(
       await adminApi.get("/api/v1/admin/alerts", {
         query: { limit: "50", offset: String(offset), ...(kind ? { kind } : {}) },
+      }),
+    ),
+  audit: async (f: AuditFilters, offset: number) =>
+    cast<{ events: AuditEvent[]; total: number }>(
+      await adminApi.get("/api/v1/admin/audit", {
+        query: {
+          limit: "50",
+          offset: String(offset),
+          ...(f.area ? { area: f.area } : {}),
+          ...(f.subject ? { subject_id: f.subject } : {}),
+          ...(f.from ? { date_from: f.from } : {}),
+          ...(f.to ? { date_to: f.to } : {}),
+        },
       }),
     ),
   health: async () => cast<PaymentHealth>(await adminApi.get("/api/v1/admin/payments/health")),
@@ -826,9 +841,9 @@ export type InvoiceBalance = {
 export type Decision = "review" | "approve" | "reject" | "invalidate";
 
 export const invoices = {
-  list: async (state: string) =>
-    cast<{ invoices: AgencyInvoice[] }>(
-      await adminApi.get("/api/v1/admin/agency-invoices", { query: { state } }),
+  list: async (state: string, offset: number) =>
+    cast<{ invoices: AgencyInvoice[]; total: number }>(
+      await adminApi.get("/api/v1/admin/agency-invoices", page(offset, { state })),
     ),
   negative: async () =>
     cast<{

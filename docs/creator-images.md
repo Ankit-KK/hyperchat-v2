@@ -71,6 +71,12 @@ of the whole image is used. A profile upload with a crop is refused (400).
 
 - **Rate limit**: 20 upload attempts per creator per day (both kinds together, refused ones included), in
   `public.rate_limits` (`creator:<uuid>`, bucket `upload:creator-image`, 24 h window). 429 beyond that.
+- **Refusals are logged, within a limit**: a 400, 413, 415 or 422 from the upload itself, an incomplete crop rectangle
+  and the rate limit (`rate_limited`) write a `creator_image_rejected` security event with the fixed reason code and the
+  creator id, never the file or its name. Only the first 5 refusals per creator and reason in an hour are logged,
+  counted in `public.rate_limits` (bucket `log:creator-image:<reason>`), because some checks run before the rate limit and
+  the rate limit itself can be hit without end. The answers and the 20 attempts do not depend on this count. When it cannot
+  be read, nothing is logged. FastAPI's own 422 for an invalid crop number is not logged.
 - **One upload at a time** per creator and kind: 409 `image_upload_in_progress` while another one is writing.
 - **Decode slots**: at most 2 images are processed at once per API process; a third gets 503 `image_busy`
   (try again). Each slot may hold one pooled database connection while it writes.
