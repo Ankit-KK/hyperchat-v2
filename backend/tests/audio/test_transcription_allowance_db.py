@@ -122,6 +122,22 @@ def test_parallel_reservations_of_one_claim_get_one_call(tx_client, voice):  # n
     assert sorted(r["result"] for r in run(all_())) == ["reserved"] + ["unclear"] * 7 and calls(did) == [None]
 
 
+@RUNTIME
+def test_a_direct_caller_that_keeps_reporting_rate_limits_gets_three_calls(tx_client, voice, role):  # noqa: F811
+    """Past the worker's own limit: the database refuses the fourth call, and the table could not hold it."""
+    _, did, *_ = voice
+    ask(did)
+    job = run(JobQueue(factory()).claim("w1", ["transcription"]))
+    repo = AudioRepository(factory(role))
+    for n in (1, 2, 3):
+        assert run(repo.reserve_call(job)) == {"result": "reserved", "call": n}
+        assert run(repo.call_outcome(job, n, "rate_limited"))
+    assert run(repo.reserve_call(job)) == {"result": "exhausted"} and len(calls(did)) == 3
+    with fixture_db() as conn, pytest.raises(psycopg.errors.CheckViolation):
+        conn.execute("INSERT INTO public.transcription_calls (donation_id, call_no, job_id, claim_no) "
+                     "VALUES (%s, 4, %s, %s)", (did, job.id, job.claim_no))
+
+
 def test_requests_that_never_reach_the_provider_are_used_up_too(tx_client, voice):  # noqa: F811
     _, did, *_ = voice
     tx_client.store.objects.clear()  # voice_missing: the job ends before its call
