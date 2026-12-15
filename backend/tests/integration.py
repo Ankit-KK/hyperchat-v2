@@ -136,9 +136,7 @@ def wipe_alerts() -> None:
     """Empty system_alerts and a channel that never failed (migrations 0054, 0107: no runtime role writes either)."""
     with fixture_db() as conn:
         conn.execute("DELETE FROM public.system_alerts")
-        conn.execute("UPDATE public.alert_delivery_state SET failing_since = NULL, failures = 0, last_failure_at = NULL, "
-                     "last_error = NULL, last_success_at = NULL, last_active_at = NULL, outage_since = NULL, "
-                     "outage_until = NULL, not_before = NULL, retry_base_seconds = 30")
+        conn.execute("DELETE FROM public.alert_delivery_state")  # as after the migration: created on first use
 
 
 def moderate(did: str, status: str, role: str = "hyperchat_app") -> None:

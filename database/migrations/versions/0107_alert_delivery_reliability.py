@@ -8,7 +8,8 @@ TEMPORARY down_revision: the final order is 0106 -> 0107 (owner 2026-12-15). The
 snapshots are set once, when 0106 is on main; payment_launch_readiness is then re-derived from its newest body.
 
 Before: an alert had its own budget (0054: five tries in about 7.5 minutes, one try for a 4xx), so every alert raised
-while the channel was broken was given up. From here the CHANNEL carries the fault (alert_delivery_state, one row):
+while the channel was broken was given up. From here the CHANNEL carries the fault (alert_delivery_state, at most
+one row: empty until the first claim or result creates it, so the migration itself writes no row there):
 
   * a failed send starts one shared wait (p_base_seconds * 2^n, at most 15 minutes); while it runs nothing is tried,
     and after it one alert is (critical first, then the least tried, then the oldest);
@@ -109,7 +110,7 @@ NEXT_ATTEMPT_SQL = f"""
 CREATE FUNCTION {NEXT_ATTEMPT} RETURNS timestamptz LANGUAGE sql STABLE {SEC} AS $$
     SELECT GREATEST(now(), s.not_before, CASE WHEN s.failures > 0 THEN s.last_failure_at + make_interval(secs =>
         LEAST({MAX_WAIT_SECONDS}, s.retry_base_seconds * power(2, LEAST(s.failures, 20) - 1))) END)
-    FROM public.alert_delivery_state s
+    FROM (VALUES (1)) one LEFT JOIN public.alert_delivery_state s ON true
 $$
 """
 
@@ -140,6 +141,15 @@ STATE_TABLE = """
     )
 """
 
+# The one row, created on first use. NOT EXISTS first: ON CONFLICT alone would wait for a process that is sending.
+FIRST_USE = """INSERT INTO public.alert_delivery_state (id)
+        SELECT true WHERE NOT EXISTS (SELECT 1 FROM public.alert_delivery_state) ON CONFLICT DO NOTHING;"""
+
+# What a new start would overwrite goes to delivery_history first: an alert's delivery record is never lost.
+HISTORY = """jsonb_build_object('delivery_history', COALESCE(context -> 'delivery_history', '[]')
+            || jsonb_build_array((SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(context) e
+                                  WHERE starts_with(e.key, 'delivery_') AND e.key <> 'delivery_history')))"""
+
 # The one place a send's result reaches the channel state. Owner only: called by the two definers below.
 CHANNEL_SQL = f"""
 CREATE FUNCTION {CHANNEL.replace("(boolean, text)", "(p_ok boolean, p_reason text)")}
@@ -147,6 +157,7 @@ RETURNS void LANGUAGE plpgsql {SP} AS $$
 DECLARE
     v_since timestamptz;
 BEGIN
+    {FIRST_USE}
     IF p_ok THEN
         UPDATE public.alert_delivery_state SET
             outage_since = CASE WHEN failing_since <= now() - {OUTAGE_NOTICE} THEN COALESCE(outage_since, failing_since)
@@ -175,6 +186,7 @@ DECLARE
     v_alert jsonb;
 BEGIN
     -- p_max is 0054's budget per alert: accepted from an earlier release, no longer used
+    {FIRST_USE}
     PERFORM 1 FROM public.alert_delivery_state FOR UPDATE SKIP LOCKED;
     IF NOT FOUND THEN
         RETURN NULL;  -- another delivery process is sending: one message at a time, never the same one twice
@@ -347,7 +359,7 @@ CREATE FUNCTION {HEALTH} RETURNS jsonb LANGUAGE sql STABLE {SEC} AS $$
         'waiting', c.waiting, 'waiting_critical', c.waiting_critical, 'oldest_waiting_at', c.oldest,
         'needs_manual_resolution', c.manual, 'expired', c.expired, 'given_up_before_upgrade', c.given_up,
         'acknowledged', c.acknowledged)
-    FROM public.alert_delivery_state s CROSS JOIN (
+    FROM (
         SELECT count(*) FILTER (WHERE x.state IS NULL) AS waiting,
                count(*) FILTER (WHERE x.state IS NULL AND x.severity = 'critical') AS waiting_critical,
                min(x.created_at) FILTER (WHERE x.state IS NULL) AS oldest,
@@ -358,6 +370,7 @@ CREATE FUNCTION {HEALTH} RETURNS jsonb LANGUAGE sql STABLE {SEC} AS $$
         FROM (SELECT a.severity, a.created_at, CASE {STATUS} WHEN 'manually_resolved' THEN 'acknowledged'
                           WHEN 'manual_resolution_required' THEN a.context ->> 'delivery_state' END AS state
               FROM public.system_alerts a WHERE a.notified_at IS NULL AND a.context ? 'kind') x) c
+    LEFT JOIN public.alert_delivery_state s ON true
 $$
 """
 
@@ -369,7 +382,7 @@ REARM_NEW = _once(REARM_BEFORE, f"""      AND COALESCE((a.context ->> 'delivery_
 """)
 REARM_NEW = _once(REARM_NEW, "(context - 'delivery_attempted_at')",
                   "(context - 'delivery_attempted_at' - 'delivery_first_attempt_at' - 'delivery_state' "
-                  "- 'delivery_state_at')")
+                  f"- 'delivery_state_at') || {HISTORY}")
 REARM_NEW = _once(REARM_NEW, "jsonb_build_object('delivery_attempts', 0,",
                   "jsonb_build_object('delivery_attempts', 0, 'delivery_since', now(),")
 
@@ -386,7 +399,6 @@ READINESS_NEW = _once(READINESS_NEW, "'problems', to_jsonb(problems),\n        '
 
 def upgrade() -> None:
     op.execute(STATE_TABLE)
-    op.execute("INSERT INTO public.alert_delivery_state DEFAULT VALUES")
     op.execute(f"REVOKE ALL ON public.alert_delivery_state FROM {EVERYONE}")
     op.execute(f"""
         UPDATE public.system_alerts SET context = context || jsonb_build_object(
@@ -406,11 +418,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Every alert and its state keys stay. 0054 sends only an alert under its budget: what still waits gets a fresh
-    one, what ended here stays ended (an acknowledged alert counts as undelivered again: 0054 cannot tell)."""
+    """Every alert, its state keys and its earlier count (delivery_history) stay. 0054 sends only an alert under its
+    budget: what still waits gets a fresh one, what ended here stays ended (an acknowledged alert counts as undelivered again: 0054 cannot tell)."""
     op.execute(f"""
-        UPDATE public.system_alerts SET context = context || jsonb_build_object('delivery_attempts',
-            CASE WHEN context ? 'delivery_state' THEN {_M54.ALERT_MAX_ATTEMPTS} ELSE 0 END)
+        UPDATE public.system_alerts SET context = context
+            || CASE WHEN context ? 'delivery_attempts' THEN {HISTORY} ELSE '{{}}' END
+            || jsonb_build_object('delivery_attempts',
+                CASE WHEN context ? 'delivery_state' THEN {_M54.ALERT_MAX_ATTEMPTS} ELSE 0 END)
         WHERE notified_at IS NULL AND context ? 'kind'
     """)
     op.execute(f"DROP FUNCTION {', '.join((CLAIM, DELIVERED, *NEW_FUNCTIONS))}")

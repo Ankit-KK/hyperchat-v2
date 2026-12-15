@@ -85,7 +85,7 @@ HYPERCHAT_ALERT_POLL_SECONDS=30            # loop interval and retry backoff bas
 - **Where it runs:** `python -m app.alert_delivery` (`deploy/systemd/hyperchat-alert-delivery.service`, `hyperchat-prod-alert-delivery.service`), with `HYPERCHAT_DB_USER=hyperchat_alertdelivery` (it refuses any other role) and only the settings in `deploy/alert-delivery.env.example`. It runs as `hyperchat[-prod]-alerts` from its own root-owned copy of the release, `/opt/hyperchat[-prod]-alerts` (RG-1), which `deploy/tools/release-trees.sh` switches together with the API's; it never gets the API's group, `api.env` or the step-up socket (deploy/README.md "Process release trees"). Installing it on DEV or production is a separate owner go; until then alerts are recorded and listed, not sent.
 - **Outside production:** the channel must also be on `HYPERCHAT_BOT_RECIPIENT_ALLOWLIST` (bots D13). Otherwise the process logs `not_allowlisted` and exits: nothing is sent.
 - **The message:** one per alert (summaries: below), holding the environment, kind, source, severity, code, ids, time and alert id. Mentions are never parsed (`allowed_mentions: {parse: []}`).
-- **One message at a time (migration 0107):** a claim locks the one-row `alert_delivery_state`, so two delivery processes never send the same alert. Messages are at least one second apart.
+- **One message at a time (migration 0107):** a claim locks the single row of `alert_delivery_state`, so two delivery processes never send the same alert. Messages are at least one second apart. The migration leaves that table empty; the first claim creates the row.
 
 ### When the channel fails (migration 0107, ALERT-1)
 
@@ -110,7 +110,9 @@ A failed send is the channel's fault, never the alert's. Before 0107 each alert 
 
 **Owner actions** (through the migrator; no role holds EXECUTE; each writes an audit alert with the operator and reason):
 - `SELECT public.system_alert_acknowledge(<alert id>, '<operator>', '<reason, 10-200 characters>')` ends an open alert whose delivery ended: readiness no longer counts it as undelivered and shows it in `alerts_acknowledged`. It changes only the delivery record (`delivery_acknowledged_at`, `_by`, `_reason`). It never closes or hides a refund case, a hold or any other record; those have their own actions.
-- `SELECT public.system_alert_rearm(...)` sends an `expired` or `given_up_before_upgrade` alert again. A `needs_manual_resolution` alert cannot be re-armed.
+- `SELECT public.system_alert_rearm(...)` sends an `expired` or `given_up_before_upgrade` alert again. Its earlier attempts, error and end stay in `delivery_history`. A `needs_manual_resolution` alert cannot be re-armed.
+
+**Nothing removes an alert.** No runtime role may delete one, no function does, and a status change keeps the delivery record: attempts, first and last try, last error, why it ended, and who resolved it.
 
 Delivery is at-least-once: if a message was sent but its result was lost, that one message is sent again.
 

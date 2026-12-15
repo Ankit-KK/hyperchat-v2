@@ -358,9 +358,54 @@ def test_a_resent_alert_is_a_retry_again(app, alerts_clean):
     with fixture_db() as conn:
         conn.execute("SELECT public.system_alert_rearm(%s, 'ops.owner', 'a long enough reason')", (aid,))
     assert delivery(app, aid)["status"] == "scheduled_retry"
+    (record,) = alert(aid)[3]["delivery_history"]  # what ended before stays on the alert
+    assert record == {"delivery_attempts": 5, "delivery_error": "discord_not_found",
+                      "delivery_state": "given_up_before_upgrade"}
+    assert alert(aid)[3]["delivery_attempts"] == 0
+
+
+def test_only_the_owner_could_remove_an_alert_and_no_function_does(alerts_clean):
+    (aid,) = add()
+    for role in ("hyperchat_app", "hyperchat_worker", DELIVERY_ROLE):
+        for sql in ("DELETE FROM public.system_alerts", "TRUNCATE public.system_alerts"):
+            with db(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(sql)
+    with fixture_db() as conn:
+        assert conn.execute("SELECT r.rolname FROM pg_roles r WHERE r.rolname LIKE 'hyperchat%' AND NOT r.rolsuper AND "
+                            "r.rolname NOT IN ('hyperchat_owner', 'hyperchat_migrator') AND "
+                            "has_table_privilege(r.oid, 'public.system_alerts', 'DELETE, TRUNCATE')").fetchall() == []
+        assert conn.execute("SELECT proname FROM pg_proc WHERE prosrc ~* "
+                            "'(delete\\s+from|truncate)\\s+(table\\s+)?(public\\.)?system_alerts'").fetchall() == []
+    assert alert(aid)[4] is None
 
 
 # ── the process ─────────────────────────────────────────────────────────────────
+
+def state_rows() -> int:
+    with fixture_db() as conn:
+        return conn.execute("SELECT count(*) FROM public.alert_delivery_state").fetchone()[0]
+
+
+def test_the_channel_state_is_empty_until_the_first_claim_or_result_creates_it(app, alerts_clean):
+    """The migration writes no row (a fresh-start data load refuses a target with rows): reads work without it."""
+    signed_in(app, "boss107" + DOMAIN, role="admin")
+    (aid,) = add(delivery_error="discord_timeout", delivery_attempts=1)
+    shown = delivery(app, aid)
+    assert shown["status"] == "scheduled_retry" and shown["next_attempt_at"]  # due now
+    with fixture_db() as conn:
+        health = conn.execute("SELECT public.alert_delivery_health()").fetchone()[0]
+    assert (health["waiting_critical"], health["failing_since"], health["last_active_at"]) == (1, None, None)
+    assert state_rows() == 0
+    with db(DELIVERY_ROLE) as conn:  # a result without a claim: the failure is still recorded
+        conn.execute("SELECT public.system_alert_delivered(%s, 'retryable', 'discord_timeout')", (aid,))
+        conn.commit()
+    with fixture_db() as conn:
+        assert conn.execute("SELECT failures, last_error FROM public.alert_delivery_state").fetchall() == [
+            (1, "discord_timeout")]
+        conn.execute("DELETE FROM public.alert_delivery_state")
+    discord = FakeDiscord()
+    assert drain(notifier(discord)) == 1 and ids_sent(discord) == [aid] and state_rows() == 1
+
 
 def test_two_processes_never_send_the_same_alert(alerts_clean):
     ids = add(n=8) + add("error", "1 minute", n=4)

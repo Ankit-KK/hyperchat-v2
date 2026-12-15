@@ -86,6 +86,7 @@ def notifier(discord=None, channel=CHANNEL, batch=20) -> AlertNotifier:
 def channel(**ago: str) -> None:
     """Fixture: move a time of the channel state into the past ("8 days")."""
     with fixture_db() as conn:
+        conn.execute("INSERT INTO public.alert_delivery_state DEFAULT VALUES ON CONFLICT DO NOTHING")
         for column, interval in ago.items():
             conn.execute(f"UPDATE public.alert_delivery_state SET {column} = now() - %s::interval", (interval,))
 

@@ -7716,6 +7716,8 @@ def test_0107_never_resends_a_given_up_alert_and_its_downgrade_keeps_every_alert
         assert alerts() == {"given_up": ("given_up_before_upgrade", 5, True), "waiting": (None, 3, True),
                             "sent": (None, 5, False)}
         assert all(v != before[k] for k, v in _alert_functions_0107().items())
+        with _owner() as conn:  # no row from the migration: the fresh-start data load refuses a target with rows
+            assert conn.execute("SELECT count(*) FROM public.alert_delivery_state").fetchone()[0] == 0
         with _owner() as conn:  # what 0054 gave up comes back as an open item, never hidden
             assert conn.execute("SELECT public.system_alert_delivery_status(notified_at, context) FROM "
                                 "public.system_alerts WHERE source = 'migtest0107' AND message = 'given_up'"
@@ -7724,6 +7726,10 @@ def test_0107_never_resends_a_given_up_alert_and_its_downgrade_keeps_every_alert
         command.downgrade(cfg, before_rev)
         assert alerts() == {"given_up": ("given_up_before_upgrade", 5, True), "waiting": (None, 0, True),
                             "sent": (None, 5, False), "many_tries": (None, 0, True)}
+        with _owner() as conn:  # the count the fresh budget replaced is kept
+            assert conn.execute("SELECT context -> 'delivery_history' -> 0 ->> 'delivery_attempts' FROM "
+                                "public.system_alerts WHERE source = 'migtest0107' AND message = 'many_tries'"
+                                ).fetchone()[0] == "40"
         assert _alert_functions_0107() == before
     finally:
         with _owner() as conn:
