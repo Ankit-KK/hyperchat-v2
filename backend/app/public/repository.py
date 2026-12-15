@@ -121,3 +121,9 @@ class PublicRepository:
                       AND created_at > now() - interval '24 hours') AS alerts_last_24h
         """)
         return rows[0]
+
+    async def active_agencies(self) -> int:
+        """Owner decision A13 B: approved, active agencies. A pending or rejected application has no agency row."""
+        rows = await self._all("SELECT count(*) AS n FROM public.agencies g JOIN public.agency_applications a "
+                               "ON a.agency_id = g.id AND a.review_status = 'approved' WHERE g.status = 'active'")
+        return rows[0]["n"]
