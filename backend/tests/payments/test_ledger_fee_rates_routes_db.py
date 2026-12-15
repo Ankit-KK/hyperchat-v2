@@ -18,7 +18,7 @@ import pytest
 
 from app.ledger import fee_rates
 from app.routers import ledger_fee_rates
-from tests.integration import DOMAIN, ORIGIN, fixture_db, new_browser, requires_db, signed_in
+from tests.integration import DOMAIN, ORIGIN, db, fixture_db, new_browser, requires_db, signed_in
 from tests.payments.test_ledger_db import _alloc, _creator, _entries, _paid, _post
 from tests.stepup.test_mfa_api import admin_browser, api, ceremony, consumed, enroll  # noqa: F401 (api: the fixture)
 
@@ -167,6 +167,20 @@ def _text(old: str, new: str):
     return sql
 
 
+def _guard_text() -> tuple[str, str]:
+    good = migration()._module()._LEDGER.RATE_GUARD_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
+    old = "IF NEW.effective_from < now() THEN"
+    assert good.count(old) == 1
+    return good.replace(old, "IF false THEN"), good
+
+
+def _guard(when: str, condition: str = "") -> str:
+    """The guard's trigger made anew, as 0067 makes it with BEFORE and no condition."""
+    return ("DROP TRIGGER ledger_creator_rates_guard ON public.ledger_creator_rates; CREATE TRIGGER "
+            f"ledger_creator_rates_guard {when} INSERT ON public.ledger_creator_rates FOR EACH ROW {condition} "
+            "EXECUTE FUNCTION public.ledger_creator_rates_guard()")
+
+
 @needs_0102
 @pytest.mark.parametrize("change", [
     pytest.param(_text("IF v_from > now() + interval '8784 hours' THEN", "IF false THEN"), id="no 366-day limit"),
@@ -184,6 +198,11 @@ def _text(old: str, new: str):
     pytest.param(lambda: ("ALTER TABLE public.ledger_creator_rates DISABLE TRIGGER ledger_creator_rates_guard",
                           "ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_guard"),
                  id="guard off"),
+    pytest.param(_guard_text, id="guard text"),
+    pytest.param(lambda: (_guard("AFTER"), _guard("BEFORE")), id="guard after the row"),
+    pytest.param(lambda: (_guard("BEFORE", "WHEN (NEW.fee_bp > 0)"), _guard("BEFORE")), id="guard with a condition"),
+    pytest.param(lambda: (f"ALTER FUNCTION {SETTER} OWNER TO hyperchat_worker",
+                          f"ALTER FUNCTION {SETTER} OWNER TO hyperchat_owner"), id="another owner"),
     pytest.param(lambda: ("GRANT INSERT ON public.ledger_creator_rates TO hyperchat_worker",
                           "REVOKE INSERT ON public.ledger_creator_rates FROM hyperchat_worker"), id="a role may insert"),
     pytest.param(lambda: ("GRANT UPDATE (fee_bp) ON public.ledger_creator_rates TO hyperchat_worker",
@@ -195,7 +214,8 @@ def test_a_changed_or_missing_protection_refuses_every_change(admin, change):
     sid = _creator()
     g = grant(sid, 900)
     broken, repaired = change()
-    with fixture_db() as conn:
+    # only a superuser may give a function to another role
+    with (db("postgres") if " OWNER TO " in broken else fixture_db()) as conn:
         conn.execute(broken)
         try:
             assert answer(post(sid, {"fee_bp": 900, "reason": REASON}, g)) == OFF
