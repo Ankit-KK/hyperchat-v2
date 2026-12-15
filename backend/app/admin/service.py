@@ -67,7 +67,7 @@ class AdminService:
         self.enforcement = None  # app.kyc.enforcement.EnforcementService (set by app.main): records grace revocations
         self.alerts = None  # app.alerts.Alerts (set by app.main): the off-host record of authority changes
 
-    async def _authority_alert(self, code: str, **ids) -> None:
+    async def authority_alert(self, code: str, **ids) -> None:
         """Best effort: an authority_changed alert (ids and codes only) reaches Discord, so the change can be re-applied
         after a restore even when the server and its journal are lost (docs/backup-recovery.md). Never fails the call."""
         if self.alerts is None:
@@ -233,7 +233,7 @@ class AdminService:
             security_event("soundboard_eligibility_changed", level=20, user_id=admin.id, streamer_id=streamer_id,
                            reason="granted" if enabled else "revoked")
             if not enabled:  # run-6 5.2: a restore puts the eligibility back; this is the off-host record of it
-                await self._authority_alert("soundboard_revoked", streamer_id=streamer_id)
+                await self.authority_alert("soundboard_revoked", streamer_id=streamer_id)
         return {"creator_id": streamer_id, "soundboard_enabled": enabled, "changed": changed}
 
     async def list_users(self, *, query: str | None, role: str | None, active: bool | None,
@@ -273,7 +273,7 @@ class AdminService:
         if changed:
             security_event("user_updated", level=20, user_id=admin.id, target_user_id=user_id,
                            reason=",".join(changed), count=revoked)
-            await self._authority_alert("user_updated", target_user_id=user_id, changed="+".join(changed),
+            await self.authority_alert("user_updated", target_user_id=user_id, changed="+".join(changed),
                                         **{k: str(row[k]) for k in ("role", "is_active", "streamer_id") if k in changed})
         return {"user": public_admin_user(row), "changed": changed, "sessions_revoked": revoked}
 
@@ -299,7 +299,7 @@ class AdminService:
         if changed:  # ids and counts only, never either address (audit.py)
             security_event("user_email_changed", level=20, user_id=admin.id, target_user_id=user_id,
                            count=counts["sessions_revoked"], client_ip=ip)
-            await self._authority_alert("email_recovered", target_user_id=user_id)  # never either address
+            await self.authority_alert("email_recovered", target_user_id=user_id)  # never either address
         return {"user": public_admin_user(row), "changed": changed, "sessions_revoked": 0, "reset_tokens_burned": 0,
                 "identities_removed": 0, **counts}
 

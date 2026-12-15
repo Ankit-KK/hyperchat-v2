@@ -94,6 +94,7 @@ ACTOR, CREATOR, ACCOUNT, APPLICATION, AGENCY, AFFILIATION, INVOICE, HOLD, EVENT 
 X = str(uuid.uuid4())  # any other required id
 RESOLVED = "captured_without_donation_resolved"
 # (table, columns, the expected (action, actor_type, has_note), or None when the row must not appear)
+LIFT = str(uuid.uuid4())
 ROWS = [
     ("creator_status_events", dict(id=EVENT, streamer_id=CREATOR, action="activate", from_status="pending",
                                    to_status="active", reason="auto"), ("activate", "automatic", False)),
@@ -143,6 +144,9 @@ ROWS = [
     ("agency_commission_hold_lifts", dict(agency_id=AGENCY, basis="active_at_checkout", currency="INR", net_minor=1,
                                           accrual_count=1, note=PII, recorded_by=PII),
      ("commission_hold_lifted", "operator", True)),
+    ("agency_commission_hold_lifts", dict(id=LIFT, agency_id=AGENCY, basis="active_at_checkout", currency="INR",
+                                          net_minor=1, accrual_count=1, note=PII, recorded_by=PII),
+     ("commission_hold_lifted", "account", True)),  # 0113: an administrator's release names its account
     ("agency_margin_cost_inputs", dict(provider="razorpay", currency="INR", component="gateway", cost_bp=1,
                                        evidence=PII, recorded_by=PII), ("margin_cost_recorded", "operator", True)),
     ("payment_accounting_events", dict(id=1, from_state="a", to_state="b", from_mode="hold", to_mode="hold",
@@ -172,10 +176,13 @@ def every_table(monkeypatch):
                 for table in {t for t, _, _ in ROWS}:
                     await conn.execute(f"CREATE TABLE audit_fixture.{table} "
                                        f"(LIKE public.{table} INCLUDING DEFAULTS INCLUDING CONSTRAINTS)")
-                for table in ("onboarding_activations", "agency_affiliations", "agency_invoices"):  # joined only
+                for table in ("onboarding_activations", "agency_affiliations", "agency_invoices",
+                              "agency_commission_releases"):  # joined only
                     await conn.execute(f"CREATE TABLE audit_fixture.{table} AS TABLE public.{table} WITH NO DATA")
                 await conn.execute("INSERT INTO audit_fixture.onboarding_activations (status_event_id) VALUES (%s)",
                                    (EVENT,))
+                await conn.execute("INSERT INTO audit_fixture.agency_commission_releases (lift_id, actor_user_id) "
+                                   "VALUES (%s, %s)", (LIFT, ACTOR))
                 for table, key in (("agency_affiliations", AFFILIATION), ("agency_invoices", INVOICE)):
                     await conn.execute(f"INSERT INTO audit_fixture.{table} (id, agency_id) VALUES (%s, %s)",
                                        (key, AGENCY))
@@ -211,8 +218,8 @@ def test_every_table_shows_its_events_and_never_a_name_a_note_or_a_payment_id(ev
 
 def test_an_agency_id_finds_everything_recorded_under_the_agency(every_table):
     events, total = every_table(subject=AGENCY)
-    assert total == 9 and {e["subject_type"] for e in events} == {"agency", "affiliation", "invoice"}
+    assert total == 10 and {e["subject_type"] for e in events} == {"agency", "affiliation", "invoice"}
     assert every_table(subject=AFFILIATION)[1] == 3
     assert every_table(actor=ACTOR, area="kyc")[1] == 2
     # over every area: another alert kind's malformed actor must not fail the list
-    assert every_table(actor=ACTOR)[1] == 8
+    assert every_table(actor=ACTOR)[1] == 9

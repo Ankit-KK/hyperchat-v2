@@ -2030,3 +2030,21 @@ def test_the_fx_settlement_head_adds_its_two_owner_only_writers_and_record_table
         assert {n: v for n, v in snap[k].items() if n not in FX_SETTLEMENT_FNS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(FX_SETTLEMENT_HEAD), FX_SETTLEMENT_HEAD) == []
+
+
+COMMISSION_RELEASE_HEAD = "0113"  # administrators' commission releases
+FIXTURE_COMMISSION_RELEASE = json.loads((Path(__file__).with_name(
+    f"verify_head_snapshot_{COMMISSION_RELEASE_HEAD}.json")).read_text(encoding="utf-8"))
+
+
+def test_the_commission_release_head_moves_no_payment_expectation():
+    """Head 0113: one release table and two definers. Its expectations are the preceding head's exactly."""
+    head, fixture = COMMISSION_RELEASE_HEAD, FIXTURE_COMMISSION_RELEASE
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(head))
+    assert list(fixture["heads"]) == [head]
+    assert snapshot.digest(snap) == fixture["heads"][head]
+    assert snap == fixture["snapshots"][fixture["heads"][head]]
+    assert snapshot.behaviour(i10_problems, snap, head) == fixture["behaviours"][fixture["behaviour_heads"][head]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(head) - 1]))
+    assert found(at(head), head) == []

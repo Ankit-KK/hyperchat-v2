@@ -98,6 +98,7 @@ EXPECTED_TABLES = {
     "ledger_payout_exports", "ledger_payout_export_deliveries",  # 0097
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
+    "agency_commission_releases",  # 0113 (administrators' commission releases)
 }
 
 
@@ -959,7 +960,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_sync_report(uuid,text,text)",
                 "ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)",
                 "ledger_settlement_sync_check_stale()", "ledger_settlement_sync_request(text)",
-                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)")
+                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)",
+                # 0113 (commission releases): app and readonly SELECT on the record, app's EXECUTE on its two functions
+                "agency_commission_releases", "agency_commission_releasable(uuid)",
+                "agency_commission_release(uuid,uuid[],bigint,text,text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7664,5 +7668,52 @@ def test_0098_round_trip_restores_0083s_unsettled_reader_and_the_downgrade_refus
         assert _fx_0098() == before
     finally:
         _clear_fx_0098()
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0113_round_trip_and_its_downgrade_refuses_while_a_release_exists(monkeypatch):
+    """Down and back leaves no object and takes the step-up action away and back; the downgrade refuses, changing
+    nothing, while a release is recorded. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0113").down_revision
+
+    def state() -> tuple:
+        with _owner() as conn:
+            return conn.execute(
+                "SELECT to_regclass('public.agency_commission_releases') IS NOT NULL, (SELECT count(*) FROM pg_proc "
+                "WHERE proname IN ('agency_commission_releasable', 'agency_commission_release')), "
+                "(SELECT pg_get_constraintdef(oid) LIKE '%%agency.commission.release%%' FROM pg_constraint "
+                "WHERE conname = 'stepup_challenges_action_check')").fetchone()
+    agency = None
+    try:
+        command.downgrade(cfg, base)
+        assert state() == (False, 0, False)
+        command.upgrade(cfg, "0113")
+        assert state() == (True, 2, True)
+        with _owner() as conn:
+            agency = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Migtest Release', 'IN') "
+                                  "RETURNING id").fetchone()[0]
+            lift = conn.execute("INSERT INTO public.agency_commission_hold_lifts (agency_id, basis, currency, "
+                                "accrual_count, net_minor, note) VALUES (%s, 'active_at_checkout', 'INR', 1, 1, 'm') "
+                                "RETURNING id", (agency,)).fetchone()[0]
+            conn.execute("INSERT INTO public.agency_commission_releases (lift_id, agency_id, actor_user_id, grant_id, "
+                         "digest) VALUES (%s, %s, gen_random_uuid(), gen_random_uuid(), repeat('a', 64))", (lift, agency))
+            with pytest.raises(Exception, match="append-only"), conn.transaction():
+                conn.execute("UPDATE public.agency_commission_releases SET actor_user_id = gen_random_uuid()")
+        with pytest.raises(Exception, match="downgrade of 0113 stopped"):
+            command.downgrade(cfg, base)
+        assert state() == (True, 2, True) and _version() == "0113"
+    finally:
+        command.upgrade(cfg, "0113")
+        if agency:
+            with _owner() as conn:
+                for table in ("agency_commission_releases", "agency_commission_hold_lifts"):
+                    conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+                    conn.execute(f"DELETE FROM public.{table} WHERE agency_id = %s", (agency,))
+                    conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
+                conn.execute("DELETE FROM public.agencies WHERE id = %s", (agency,))
         command.upgrade(cfg, "head")
     assert _version() == HEAD

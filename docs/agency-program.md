@@ -126,6 +126,15 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
     or restricted): a donation checked out while the partnership was active but posted after its termination. That
     basis lifts nothing else, and it too needs the G7 proof, so it is refused today.
   - `agency_commission_held(agency)` lists what is still blocked and why.
+- **Administrators' releases** (0113, owner 2026-12-15): `POST /api/v1/admin/agencies/{id}/held-commission/release`,
+  always with a passkey. It lifts a hold and nothing else; invoices, verification and the funds rules still decide later.
+  - Only commission held as `affiliation_not_active`, of a partnership that ended for another reason than `for_cause` or
+    the agency's closure, and that was active at checkout. All or nothing, at most 500 donations in one currency.
+  - Refused, and left to the owner: any for-cause hold, decided or not; a suspended or closed agency's holds; a donation
+    with an open dispute, a pending refund or an accounting hold.
+  - `agency_commission_releases` (append-only) names the administrator and the grant. A hold lift without a row there is
+    the owner's. A wrong release is stopped by the owner's for-cause hold on the partnership.
+  - Until `agency_affiliation_was_active` is redrawn (PR 285) every item is refused as `not_active_at_checkout`.
 - **For the funds work:**
   - `agency_commission_block_reason(donation)`: NULL, or `unknown_accrual` | `for_cause_hold` | `withheld` |
     `agency_suspended` | `agency_closed` | `affiliation_not_active`. The invoice balance counts only NULL.
