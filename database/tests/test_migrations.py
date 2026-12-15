@@ -7788,7 +7788,9 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
             conn.execute("DELETE FROM public.users WHERE email = 'migtest-who@authtest.invalid'")
             conn.execute("ALTER TABLE public.admin_account_events DISABLE TRIGGER admin_account_events_append_only")
             conn.execute("DELETE FROM public.admin_account_events WHERE action <> 'recording_started'")
+            conn.execute("ALTER TABLE public.stepup_events DISABLE TRIGGER aaa_stepup_guard_events")
             conn.execute("DELETE FROM public.stepup_events WHERE operator = 'migtest-who'")
+            conn.execute("ALTER TABLE public.stepup_events ENABLE TRIGGER aaa_stepup_guard_events")
             conn.execute("ALTER TABLE public.admin_account_events ENABLE TRIGGER admin_account_events_append_only")
         command.upgrade(cfg, "head")
     assert _version() == HEAD
