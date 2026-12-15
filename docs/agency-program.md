@@ -30,6 +30,9 @@ exists.
   while the answer on the site stays the same for everyone. An approval or a rejection sends one more. The email never
   gives the rejection reason, the organisation's name or anything another application or agency could be guessed from.
   All are sent after the response: a failed one is logged (`agency_application_notice_failed`) and not retried.
+  **Unconfirmed addresses** (owner decision Q-59, 2026-12-15): the form may email an address nobody has confirmed yet,
+  for these transactional application emails only, never marketing, and only with the limits above: the Origin check, 5
+  forms per hour per client address and 3 emails per hour per email address.
 
 Admin review (admin session and CSRF, admin tier):
 
