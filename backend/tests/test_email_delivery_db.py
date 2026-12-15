@@ -386,6 +386,35 @@ def test_two_workers_send_one_email():
     assert len(provider.calls) == 1 and state(cid)[:2] == ("sent", 1)
 
 
+@pytest.mark.parametrize(("limit", "column"), [("7 days", "as_of"), ("23 hours", "first_unclear_at")])
+def test_a_claim_that_is_still_open_when_the_limit_passes_is_not_ended_by_another_worker(limit, column):
+    """The claim starts just before the limit, the other worker's collect just after it."""
+    cid, _ = activated()
+    if column == "first_unclear_at":
+        run(Provider(UNCLEAR))
+    with fixture_db() as conn:
+        conn.execute(f"UPDATE public.email_deliveries SET next_try_at = now(), {column} = "
+                     "clock_timestamp() - %s::interval + interval '2 seconds' WHERE subject_id = %s", (limit, cid))
+
+    def collect():
+        with db() as conn:
+            conn.execute("SELECT public.email_delivery_collect()")
+
+    other = threading.Thread(target=collect)
+    with db() as conn, conn.transaction():
+        did, tries = conn.execute("SELECT id, tries FROM public.email_deliveries WHERE subject_id = %s", (cid,)).fetchone()
+        assert conn.execute("SELECT o_result FROM public.email_delivery_claim(%s, COALESCE((SELECT message_hash FROM "
+                            "public.email_deliveries WHERE id = %s), repeat('a', 64)))", (did, did)).fetchone()[0] == "claimed"
+        conn.execute("SELECT pg_sleep(2.5)")
+        other.start()
+        other.join(1)  # without the lock's second look it waits here and then ends the claimed row
+    other.join()
+    with db() as conn:
+        assert conn.execute("SELECT public.email_delivery_settle(%s, %s, 'accepted', NULL, 'msg-1')",
+                            (did, tries + 1)).fetchone()[0] == "sent"
+    assert state(cid)[:2] == ("sent", tries + 1)
+
+
 def test_an_answer_to_a_try_that_was_taken_over_changes_nothing():
     cid, _ = activated()
     with pytest.raises(asyncio.CancelledError):

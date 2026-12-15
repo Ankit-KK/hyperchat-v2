@@ -156,11 +156,14 @@ COLLECT_SQL = f"""
         UPDATE {DELIVERIES} d SET state = 'waiting', reason = 'worker_stopped', next_try_at = pg_catalog.now(),
             first_unclear_at = COALESCE(d.first_unclear_at, d.claimed_at)
         WHERE d.state = 'sending' AND d.claimed_at < pg_catalog.now() - interval '10 minutes';
-        -- also while email is disabled, so switching it on never sends old messages
-        PERFORM public.email_delivery_finish(d.id, 'unknown', 'key_window_over') FROM {DELIVERIES} d
-        WHERE d.state = 'waiting' AND d.first_unclear_at <= pg_catalog.now() - interval '23 hours';
-        PERFORM public.email_delivery_finish(d.id, 'expired', 'too_old') FROM {DELIVERIES} d
-        WHERE d.state = 'waiting' AND d.as_of <= pg_catalog.now() - interval '7 days';
+        -- also while email is disabled, so switching it on never sends old messages. Locked first: another worker may
+        -- be claiming the row, and the lock checks 'waiting' again; a row it holds is left to it
+        PERFORM public.email_delivery_finish(d.id, 'unknown', 'key_window_over') FROM (
+            SELECT x.id FROM {DELIVERIES} x WHERE x.state = 'waiting'
+            AND x.first_unclear_at <= pg_catalog.now() - interval '23 hours' FOR UPDATE SKIP LOCKED) d;
+        PERFORM public.email_delivery_finish(d.id, 'expired', 'too_old') FROM (
+            SELECT x.id FROM {DELIVERIES} x WHERE x.state = 'waiting'
+            AND x.as_of <= pg_catalog.now() - interval '7 days' FOR UPDATE SKIP LOCKED) d;
         RETURN v_activated + v_decided;
     END $$
 """
