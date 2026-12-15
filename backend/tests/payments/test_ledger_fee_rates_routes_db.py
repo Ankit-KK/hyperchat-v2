@@ -132,8 +132,9 @@ def test_an_unreachable_database_refuses(api, admin, monkeypatch):  # noqa: F811
     post, grant = admin
     sid = _creator()
     g = grant(sid, 900)
-    monkeypatch.setattr(api.app.state, "db", Down())  # sign-in and step-up keep their own connection
-    assert answer(post(sid, {"fee_bp": 900, "reason": REASON}, g)) == OFF
+    with monkeypatch.context() as m:  # back before the app shuts down, which closes the real pool
+        m.setattr(api.app.state, "db", Down())  # sign-in and step-up keep their own connection
+        assert answer(post(sid, {"fee_bp": 900, "reason": REASON}, g)) == OFF
     assert not consumed(g) and rates(sid) == []
 
 
