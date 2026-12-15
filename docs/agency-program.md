@@ -307,7 +307,7 @@ payment record and no payout instruction (OD-P7). `approved` is a reviewed claim
   `POST /api/v1/admin/agency-invoices/{id}/decision` `{action: review | approve | reject | invalidate, reason}`.
   `submitted -> under_review -> approved -> invalidated`; `submitted | under_review -> rejected`. Rejection and
   invalidation need a reason and release the reservation exactly once; a guard trigger allows only these transitions
-  and never changes an invoice's amount, currency or document. `GET /api/v1/admin/agency-invoices?state=` lists them;
+  and never changes an invoice's amount, currency or document. `GET /api/v1/admin/agency-invoices?state=&limit=&offset=` lists them with the total;
   `GET /api/v1/admin/agency-invoices/negative-balances` lists agencies a reversal took below zero (computed on read, not a stored flag).
 - **Documents**: a separate private store (`HYPERCHAT_INVOICE_STORE_BUCKET`, `..._ACCESS_KEY_ID`,
   `..._SECRET_ACCESS_KEY`; its own bucket, never the public media bucket, through the `ObjectStore` interface only).

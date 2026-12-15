@@ -131,7 +131,7 @@ beforeEach(() => {
     reopen: () => ok(detail()),
     note: () => ok(detail()),
     invite: () => ok({ invite_id: "i9", expires_at: "2026-12-15T10:00:00Z", replaced_invites: 0 }),
-    invites: () => ok({ invites: [invite] }),
+    invites: () => ok({ invites: [invite], total: 1 }),
     revokeInvite: () => ok({ success: true }),
     createInvite: () => ok({ invite_id: "i2", expires_at: "2026-12-15T10:00:00Z" }),
   };
@@ -305,17 +305,30 @@ describe("paged lists", () => {
     ]);
   });
 
-  it("says when the invitations reach the API's 200 (the route has no offset), and not before", async () => {
-    answers.invites = () =>
-      ok({ invites: Array.from({ length: 200 }, (_, n) => ({ ...invite, id: `i${n}` })) });
+  it("pages invitations past 50 by the API's total, and starts a new filter on its first page", async () => {
+    answers.invites = (_s, offset) =>
+      ok({
+        invites: Array.from({ length: offset === 0 ? 50 : 1 }, (_, n) => ({
+          ...invite,
+          id: `i${Number(offset) + n}`,
+        })),
+        total: 51,
+      });
     render(<Invites ctx={ctx} />);
-    expect(await screen.findByText(/Showing the newest 200 invitations/)).toBeTruthy();
-    cleanup();
-    answers.invites = () =>
-      ok({ invites: Array.from({ length: 199 }, (_, n) => ({ ...invite, id: `i${n}` })) });
-    render(<Invites ctx={ctx} />);
-    await vi.waitFor(() => expect(screen.getAllByRole("listitem").length).toBe(199));
-    expect(screen.queryByText(/Showing the newest 200 invitations/)).toBeNull();
+    expect(await screen.findByText("1-50 of 51")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    });
+    expect(await screen.findByText("51-51 of 51")).toBeTruthy();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("Show"), { target: { value: "all" } });
+    });
+    expect(await screen.findByText("1-50 of 51")).toBeTruthy();
+    expect(calls.filter((c) => c.name === "invites").map((c) => c.args)).toEqual([
+      ["pending", 0],
+      ["pending", 50],
+      ["all", 0],
+    ]);
   });
 });
 
