@@ -245,6 +245,14 @@ function Jobs({ ctx }: { ctx: Ctx }) {
   );
 }
 
+const MAX_DELIVERY_ATTEMPTS = 5; // backend app/alerts.py MAX_ATTEMPTS: then it is never sent again by itself
+
+function deliveryText(a: SystemAlert) {
+  if (a.notified_at) return "sent to Discord";
+  if (Number(a.context?.delivery_attempts ?? 0) < MAX_DELIVERY_ATTEMPTS) return "not delivered yet";
+  return `not delivered: Discord sending stopped (${String(a.context?.delivery_error ?? "unknown")})`;
+}
+
 function Alerts({ ctx }: { ctx: Ctx }) {
   const id = useId();
   const [kind, setKind] = useState("");
@@ -289,7 +297,7 @@ function Alerts({ ctx }: { ctx: Ctx }) {
               {contextText(a.context) && (
                 <span className="block text-muted-foreground">{contextText(a.context)}</span>
               )}
-              {a.notified_at ? " · sent to Discord" : " · not delivered yet"}
+              {` · ${deliveryText(a)}`}
             </li>
           ))}
         </ul>

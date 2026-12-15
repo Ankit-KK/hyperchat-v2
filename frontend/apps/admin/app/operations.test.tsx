@@ -351,6 +351,31 @@ describe("operations review fixes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
     expect(await screen.findByText("streamer id: c1 · donation id: d1")).toBeTruthy();
     expect(screen.queryByText(/delivery/)).toBeNull();
+    expect(screen.getByText(/not delivered yet/)).toBeTruthy(); // 2 of 5 attempts: still retried
+  });
+
+  it("says when delivery of an alert was given up, instead of 'not delivered yet'", async () => {
+    answers.alerts = () =>
+      ok({
+        alerts: [
+          {
+            id: "x3",
+            source: "payments",
+            severity: "critical",
+            code: "refund_required",
+            kind: "captured_without_donation",
+            context: { payment_id: "pay_1", delivery_attempts: 5, delivery_error: "discord_not_found" },
+            created_at: "2026-12-03T10:00:00Z",
+            notified_at: null,
+          },
+        ],
+      });
+    render(<Operations ctx={ctx} />);
+    fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
+    expect(
+      await screen.findByText(/not delivered: Discord sending stopped \(discord_not_found\)/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/not delivered yet/)).toBeNull();
   });
 
   it("records a duplicate only as a duplicate with no refund id, leaving the list", async () => {
