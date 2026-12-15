@@ -7,7 +7,6 @@ body is the raw image; Content-Type is its type. Responses are never cached.
 """
 
 import asyncio
-from contextlib import suppress
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
@@ -16,6 +15,7 @@ from app.authz.dependencies import StreamerAccess, require_streamer_access
 from app.core.errors import ApiError
 from app.onboarding.images import DECODE_SLOTS, CreatorImageService, check_declared, parse_crop, too_large
 from app.routers.uploads import _read_body
+from app.security.refusals import creator_image_refusal
 
 router = APIRouter(prefix="/api/v1/streamers/{streamer}/images", tags=["creator-images"])
 NO_STORE = {"Cache-Control": "no-store"}
@@ -39,10 +39,9 @@ async def list_images(request: Request, access: StreamerAccess = Depends(require
     return JSONResponse(await service_for(request.app).current(access.streamer.id), headers=NO_STORE)
 
 
-async def _log_refusal(request: Request, access: StreamerAccess, exc: ApiError) -> None:
+def _log_refusal(access: StreamerAccess, exc: ApiError) -> None:
     if exc.status in LOGGED_REFUSALS:  # the reason is a fixed code: never content, a file name or a header value
-        with suppress(ApiError):  # uploads not configured: the refusal stays the answer
-            await service_for(request.app).log_refusal(access.streamer.id, exc.reason)
+        creator_image_refusal(exc.reason, access.streamer.id)
 
 
 async def _upload(kind: str, request: Request, access: StreamerAccess, crop=None) -> JSONResponse:
@@ -56,7 +55,7 @@ async def _upload(kind: str, request: Request, access: StreamerAccess, crop=None
         result = await service.upload(access.streamer.id, kind, data, content_type, crop, access.current.user.id)
         return JSONResponse(result, headers=NO_STORE)
     except ApiError as exc:
-        await _log_refusal(request, access, exc)
+        _log_refusal(access, exc)
         raise
 
 
@@ -74,6 +73,6 @@ async def upload_background(request: Request, crop_x: int | None = Query(None, g
     try:
         crop = parse_crop(crop_x, crop_y, crop_width, crop_height)
     except ApiError as exc:
-        await _log_refusal(request, access, exc)
+        _log_refusal(access, exc)
         raise
     return await _upload("background", request, access, crop)
