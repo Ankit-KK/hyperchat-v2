@@ -82,7 +82,8 @@ def test_an_agency_starts_unclassified_and_every_change_is_recorded(portal):  # 
     assert listed[agency_id] == "real"
     for body in ({"classification": "unclassified", "reason": "x"}, {"classification": None, "reason": "x"},
                  {"classification": "test"}, {"classification": "test", "reason": " "}):
-        assert b.post(f"{AG}/{agency_id}/classification", json=body, headers=h).status_code in (400, 422), body
+        assert b.post(f"{AG}/{agency_id}/classification", json=body,
+                      headers=approval(adm, agency_id, "test")).status_code in (400, 422), body
     assert classify(adm, "00000000-0000-4000-8000-000000000000", "real").status_code == 404
     assert len(events(agency_id)) == 2
 
@@ -103,14 +104,15 @@ def test_every_classification_needs_the_administrators_own_passkey_also_in_draft
         set_enforcement(state)
         try:
             r = b.post(route, json=body, headers=h)
-            assert (r.status_code, r.json()["reason"]) == (403, "step_up_required"), state
-            assert r.json()["step_up"] == {"action": "agency.classify", "target": f"agency:{agency_id}",
-                                           "params": {"classification": "real"}}
+            assert r.status_code == 403, state
             if state == "draft":
+                assert (r.json()["reason"], r.json()["step_up"]) == ("step_up_required", {
+                    "action": "agency.classify", "target": f"agency:{agency_id}", "params": {"classification": "real"}})
                 with db() as conn:  # the database refuses on its own, too
                     assert conn.execute(sql, (agency_id, actor)).fetchone()[0] == "step_up_required"
                     assert conn.execute(sql, (agency_id, plain)).fetchone()[0] == "not_authorized"
             else:
+                assert r.json()["reason"] == "mfa_required"  # active asks for a passkey sign-in even before that
                 with pytest.raises(REFUSED), db() as conn:
                     conn.execute(sql, (agency_id, actor))
         finally:

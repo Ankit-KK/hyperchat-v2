@@ -1,9 +1,9 @@
 {
  "behaviour_heads": {
-  "0108": "e028d686ae0d343d42b89f61ba71fe9625b3ccf794f4f4887219c03f1aba4910"
+  "0108": "d456e4254853b58f846f2d363b068d15ff0d10589dca4645458d904db6f59130"
  },
  "behaviours": {
-  "e028d686ae0d343d42b89f61ba71fe9625b3ccf794f4f4887219c03f1aba4910": {
+  "d456e4254853b58f846f2d363b068d15ff0d10589dca4645458d904db6f59130": {
    "150000": {
     "probes": {
      "cols:agency_commission_accruals": [
@@ -3217,6 +3217,22 @@
       "function|alert_delivery_health|function_acl:alert_delivery_health():hyperchat_stepup:EXECUTE",
       "function|alert_delivery_health|function_acl:alert_delivery_health():hyperchat_worker:EXECUTE"
      ],
+     "exec:alert_next_attempt_at": [
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():PUBLIC:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_alertdelivery:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_auth:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_invoice_scan:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_ledger:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_ledger_poster:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_lifecycle:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_migrator:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_paymonitor:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_payrecovery:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_rates:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_settle:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_stepup:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_worker:EXECUTE"
+     ],
      "exec:donation_accounting_apply": [
       "function|donation_accounting_apply|function_acl:donation_accounting_apply(p_donation uuid, p_reversed bigint, p_hold text, p_flags text[], p_refs text[]):PUBLIC:EXECUTE",
       "function|donation_accounting_apply|function_acl:donation_accounting_apply(p_donation uuid, p_reversed bigint, p_hold text, p_flags text[], p_refs text[]):hyperchat_alertdelivery:EXECUTE",
@@ -5445,6 +5461,23 @@
       "function|system_alert_batch_delivered|function_acl:system_alert_batch_delivered(p_ids uuid[], p_outcome text, p_reason text):hyperchat_stepup:EXECUTE",
       "function|system_alert_batch_delivered|function_acl:system_alert_batch_delivered(p_ids uuid[], p_outcome text, p_reason text):hyperchat_worker:EXECUTE"
      ],
+     "exec:system_alert_channel_wait": [
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):PUBLIC:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_app:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_auth:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_invoice_scan:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_ledger:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_ledger_poster:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_lifecycle:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_migrator:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_paymonitor:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_payrecovery:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_rates:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_readonly:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_settle:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_stepup:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_worker:EXECUTE"
+     ],
      "exec:system_alert_claim": [
       "function|system_alert_claim|function_acl:system_alert_claim(p_max integer, p_base_seconds double precision):PUBLIC:EXECUTE",
       "function|system_alert_claim|function_acl:system_alert_claim(p_max integer, p_base_seconds double precision):hyperchat_app:EXECUTE",
@@ -5495,6 +5528,22 @@
       "function|system_alert_delivered|function_acl:system_alert_delivered(p_id uuid, p_outcome text, p_reason text):hyperchat_settle:EXECUTE",
       "function|system_alert_delivered|function_acl:system_alert_delivered(p_id uuid, p_outcome text, p_reason text):hyperchat_stepup:EXECUTE",
       "function|system_alert_delivered|function_acl:system_alert_delivered(p_id uuid, p_outcome text, p_reason text):hyperchat_worker:EXECUTE"
+     ],
+     "exec:system_alert_delivery_status": [
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):PUBLIC:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_alertdelivery:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_auth:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_invoice_scan:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_ledger:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_ledger_poster:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_lifecycle:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_migrator:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_paymonitor:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_payrecovery:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_rates:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_settle:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_stepup:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_worker:EXECUTE"
      ],
      "exec:system_alert_rearm": [
       "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):PUBLIC:EXECUTE",
@@ -5819,6 +5868,9 @@
      ],
      "proisstrict:alert_delivery_health": [
       "function|alert_delivery_health|function_attr:proisstrict"
+     ],
+     "proisstrict:alert_next_attempt_at": [
+      "function|alert_next_attempt_at|function_attr:proisstrict"
      ],
      "proisstrict:donation_accounting_apply": [
       "function|donation_accounting_apply|function_attr:proisstrict"
@@ -6204,6 +6256,9 @@
      "proisstrict:system_alert_batch_delivered": [
       "function|system_alert_batch_delivered|function_attr:proisstrict"
      ],
+     "proisstrict:system_alert_channel_wait": [
+      "function|system_alert_channel_wait|function_attr:proisstrict"
+     ],
      "proisstrict:system_alert_claim": [
       "function|system_alert_claim|function_attr:proisstrict"
      ],
@@ -6212,6 +6267,9 @@
      ],
      "proisstrict:system_alert_delivered": [
       "function|system_alert_delivered|function_attr:proisstrict"
+     ],
+     "proisstrict:system_alert_delivery_status": [
+      "function|system_alert_delivery_status|function_attr:proisstrict"
      ],
      "proisstrict:system_alert_rearm": [
       "function|system_alert_rearm|function_attr:proisstrict"
@@ -6230,6 +6288,9 @@
      ],
      "prosecdef:alert_delivery_health": [
       "function|alert_delivery_health|security"
+     ],
+     "prosecdef:alert_next_attempt_at": [
+      "function|alert_next_attempt_at|security"
      ],
      "prosecdef:donation_accounting_apply": [
       "function|donation_accounting_apply|security"
@@ -6615,6 +6676,9 @@
      "prosecdef:system_alert_batch_delivered": [
       "function|system_alert_batch_delivered|security"
      ],
+     "prosecdef:system_alert_channel_wait": [
+      "function|system_alert_channel_wait|security"
+     ],
      "prosecdef:system_alert_claim": [
       "function|system_alert_claim|security"
      ],
@@ -6623,6 +6687,9 @@
      ],
      "prosecdef:system_alert_delivered": [
       "function|system_alert_delivered|security"
+     ],
+     "prosecdef:system_alert_delivery_status": [
+      "function|system_alert_delivery_status|security"
      ],
      "prosecdef:system_alert_rearm": [
       "function|system_alert_rearm|security"
@@ -19670,6 +19737,22 @@
       "function|alert_delivery_health|function_acl:alert_delivery_health():hyperchat_stepup:EXECUTE",
       "function|alert_delivery_health|function_acl:alert_delivery_health():hyperchat_worker:EXECUTE"
      ],
+     "exec:alert_next_attempt_at": [
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():PUBLIC:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_alertdelivery:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_auth:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_invoice_scan:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_ledger:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_ledger_poster:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_lifecycle:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_migrator:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_paymonitor:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_payrecovery:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_rates:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_settle:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_stepup:EXECUTE",
+      "function|alert_next_attempt_at|function_acl:alert_next_attempt_at():hyperchat_worker:EXECUTE"
+     ],
      "exec:donation_accounting_apply": [
       "function|donation_accounting_apply|function_acl:donation_accounting_apply(p_donation uuid, p_reversed bigint, p_hold text, p_flags text[], p_refs text[]):PUBLIC:EXECUTE",
       "function|donation_accounting_apply|function_acl:donation_accounting_apply(p_donation uuid, p_reversed bigint, p_hold text, p_flags text[], p_refs text[]):hyperchat_alertdelivery:EXECUTE",
@@ -21898,6 +21981,23 @@
       "function|system_alert_batch_delivered|function_acl:system_alert_batch_delivered(p_ids uuid[], p_outcome text, p_reason text):hyperchat_stepup:EXECUTE",
       "function|system_alert_batch_delivered|function_acl:system_alert_batch_delivered(p_ids uuid[], p_outcome text, p_reason text):hyperchat_worker:EXECUTE"
      ],
+     "exec:system_alert_channel_wait": [
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):PUBLIC:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_app:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_auth:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_invoice_scan:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_ledger:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_ledger_poster:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_lifecycle:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_migrator:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_paymonitor:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_payrecovery:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_rates:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_readonly:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_settle:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_stepup:EXECUTE",
+      "function|system_alert_channel_wait|function_acl:system_alert_channel_wait(p_seconds double precision):hyperchat_worker:EXECUTE"
+     ],
      "exec:system_alert_claim": [
       "function|system_alert_claim|function_acl:system_alert_claim(p_max integer, p_base_seconds double precision):PUBLIC:EXECUTE",
       "function|system_alert_claim|function_acl:system_alert_claim(p_max integer, p_base_seconds double precision):hyperchat_app:EXECUTE",
@@ -21948,6 +22048,22 @@
       "function|system_alert_delivered|function_acl:system_alert_delivered(p_id uuid, p_outcome text, p_reason text):hyperchat_settle:EXECUTE",
       "function|system_alert_delivered|function_acl:system_alert_delivered(p_id uuid, p_outcome text, p_reason text):hyperchat_stepup:EXECUTE",
       "function|system_alert_delivered|function_acl:system_alert_delivered(p_id uuid, p_outcome text, p_reason text):hyperchat_worker:EXECUTE"
+     ],
+     "exec:system_alert_delivery_status": [
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):PUBLIC:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_alertdelivery:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_auth:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_invoice_scan:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_ledger:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_ledger_poster:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_lifecycle:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_migrator:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_paymonitor:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_payrecovery:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_rates:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_settle:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_stepup:EXECUTE",
+      "function|system_alert_delivery_status|function_acl:system_alert_delivery_status(p_notified_at timestamp with time zone, p_context jsonb):hyperchat_worker:EXECUTE"
      ],
      "exec:system_alert_rearm": [
       "function|system_alert_rearm|function_acl:system_alert_rearm(p_alert uuid, p_operator text, p_reason text):PUBLIC:EXECUTE",
@@ -22272,6 +22388,9 @@
      ],
      "proisstrict:alert_delivery_health": [
       "function|alert_delivery_health|function_attr:proisstrict"
+     ],
+     "proisstrict:alert_next_attempt_at": [
+      "function|alert_next_attempt_at|function_attr:proisstrict"
      ],
      "proisstrict:donation_accounting_apply": [
       "function|donation_accounting_apply|function_attr:proisstrict"
@@ -22657,6 +22776,9 @@
      "proisstrict:system_alert_batch_delivered": [
       "function|system_alert_batch_delivered|function_attr:proisstrict"
      ],
+     "proisstrict:system_alert_channel_wait": [
+      "function|system_alert_channel_wait|function_attr:proisstrict"
+     ],
      "proisstrict:system_alert_claim": [
       "function|system_alert_claim|function_attr:proisstrict"
      ],
@@ -22665,6 +22787,9 @@
      ],
      "proisstrict:system_alert_delivered": [
       "function|system_alert_delivered|function_attr:proisstrict"
+     ],
+     "proisstrict:system_alert_delivery_status": [
+      "function|system_alert_delivery_status|function_attr:proisstrict"
      ],
      "proisstrict:system_alert_rearm": [
       "function|system_alert_rearm|function_attr:proisstrict"
@@ -22683,6 +22808,9 @@
      ],
      "prosecdef:alert_delivery_health": [
       "function|alert_delivery_health|security"
+     ],
+     "prosecdef:alert_next_attempt_at": [
+      "function|alert_next_attempt_at|security"
      ],
      "prosecdef:donation_accounting_apply": [
       "function|donation_accounting_apply|security"
@@ -23068,6 +23196,9 @@
      "prosecdef:system_alert_batch_delivered": [
       "function|system_alert_batch_delivered|security"
      ],
+     "prosecdef:system_alert_channel_wait": [
+      "function|system_alert_channel_wait|security"
+     ],
      "prosecdef:system_alert_claim": [
       "function|system_alert_claim|security"
      ],
@@ -23076,6 +23207,9 @@
      ],
      "prosecdef:system_alert_delivered": [
       "function|system_alert_delivered|security"
+     ],
+     "prosecdef:system_alert_delivery_status": [
+      "function|system_alert_delivery_status|security"
      ],
      "prosecdef:system_alert_rearm": [
       "function|system_alert_rearm|security"
@@ -32913,10 +33047,10 @@
   }
  },
  "heads": {
-  "0108": "059d3f1d3b07169bb7e02d7a0fa1cd373dc2f93daa573c3f893aa8cb8fb3df2d"
+  "0108": "da368232dfc72810f12a075969104e35641c61bbfca067846d54cf17a7dbd3c8"
  },
  "snapshots": {
-  "059d3f1d3b07169bb7e02d7a0fa1cd373dc2f93daa573c3f893aa8cb8fb3df2d": {
+  "da368232dfc72810f12a075969104e35641c61bbfca067846d54cf17a7dbd3c8": {
    "column_acl": [
     [
      "donations",
@@ -33157,6 +33291,7 @@
     "agency_commission_post",
     "agency_commission_post_pending",
     "alert_delivery_health",
+    "alert_next_attempt_at",
     "donation_accounting_apply",
     "donation_accounting_core",
     "donation_audio_replay",
@@ -33229,6 +33364,7 @@
     "stripe_webhook_receive",
     "stripe_webhook_signer",
     "system_alert_batch_delivered",
+    "system_alert_channel_wait",
     "system_alert_claim",
     "system_alert_claim_batch",
     "system_alert_delivered",
@@ -33244,6 +33380,10 @@
     ],
     "alert_channel_result": [],
     "alert_delivery_health": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ],
+    "alert_next_attempt_at": [
      "hyperchat_app",
      "hyperchat_readonly"
     ],
@@ -33511,6 +33651,9 @@
     "system_alert_batch_delivered": [
      "hyperchat_alertdelivery"
     ],
+    "system_alert_channel_wait": [
+     "hyperchat_alertdelivery"
+    ],
     "system_alert_claim": [
      "hyperchat_alertdelivery"
     ],
@@ -33519,6 +33662,10 @@
     ],
     "system_alert_delivered": [
      "hyperchat_alertdelivery"
+    ],
+    "system_alert_delivery_status": [
+     "hyperchat_app",
+     "hyperchat_readonly"
     ],
     "system_alert_rearm": [],
     "system_alert_record": [
@@ -33565,6 +33712,16 @@
      ],
      "provolatile": "s",
      "returns": "jsonb",
+     "strict": false
+    },
+    "alert_next_attempt_at": {
+     "args": "",
+     "lanname": "sql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "s",
+     "returns": "timestamp with time zone",
      "strict": false
     },
     "donation_accounting_apply": {
@@ -34846,6 +35003,16 @@
      "returns": "text",
      "strict": false
     },
+    "system_alert_channel_wait": {
+     "args": "p_seconds double precision",
+     "lanname": "sql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "v",
+     "returns": "void",
+     "strict": false
+    },
     "system_alert_claim": {
      "args": "p_max integer, p_base_seconds double precision",
      "lanname": "plpgsql",
@@ -34873,6 +35040,16 @@
       "search_path=pg_catalog, pg_temp"
      ],
      "provolatile": "v",
+     "returns": "text",
+     "strict": false
+    },
+    "system_alert_delivery_status": {
+     "args": "p_notified_at timestamp with time zone, p_context jsonb",
+     "lanname": "sql",
+     "proconfig": [
+      "search_path=pg_catalog, pg_temp"
+     ],
+     "provolatile": "i",
      "returns": "text",
      "strict": false
     },
@@ -35011,8 +35188,9 @@
    "pins": {
     "agency_commission_post": "a23d63a524eec4b1a8ff75a83956d4a3",
     "agency_commission_post_pending": "9595d4f6b87bd45c0abb176f6398bfbb",
-    "alert_channel_result": "5784ee4998c99a2a52ef801ff7b4a1c6",
-    "alert_delivery_health": "21fa97d441c77ecc61cf8febdd58e679",
+    "alert_channel_result": "359270e77f80f1dcace4f418fb7ebc93",
+    "alert_delivery_health": "4c5bca132eb1fcbff705e280c564a29e",
+    "alert_next_attempt_at": "daca2b63ed2772e4a6bdc00ec87d4189",
     "donation_accounting_apply": "5193c012c6ae5531d75200b5b60e8f2f",
     "donation_accounting_core": "e19f875a2e38ba98b0ae3d94b186a45e",
     "donation_audio_replay": "e81609626e8ff018d956da48b93bcd9c",
@@ -35109,7 +35287,7 @@
     "payment_attempt_mark_final": "98a0c1e5835e6405c02958ab5684e812",
     "payment_evidence_fp": "b77b0165a8bb101cd87d8d1d68ea87dd",
     "payment_evidence_guard": "c3612b809be594eec6a03f210ca2aee2",
-    "payment_launch_readiness": "201f3bacc7dfd7b90415a5d55b4cc1b5",
+    "payment_launch_readiness": "3a82ba51710a7e3f946229ecaf405cb6",
     "payment_monitor_alert": "4e4ea2facf1c1a55198b17d14a92f079",
     "payment_monitor_expiry_alerts": "fce2bf28e7d28f35e9ac9a1218bf7b8b",
     "payment_monitor_heartbeat": "4f91e7f72902171dec0f9bf477932dfa",
@@ -35139,11 +35317,13 @@
     "stripe_webhook_receive": "70d2df004489e71b60f85093ce15fee7",
     "stripe_webhook_secrets_audit": "8289418c64224b89761f6d464290a431",
     "stripe_webhook_signer": "7f07c71ef76ceb9c6bd8d45581750467",
-    "system_alert_acknowledge": "8f58b9c66864d8dbe240dda8762d5ff3",
-    "system_alert_batch_delivered": "36a8f6c2d6bcd9281e85aed60cf9449b",
-    "system_alert_claim": "5c7f434de6163296e53e9e02fb819a06",
-    "system_alert_claim_batch": "6d78a870be91bf52fa2a6c366dd25c6a",
-    "system_alert_delivered": "b04ab8afea653a674893febb377f5d40",
+    "system_alert_acknowledge": "27c73dc3c9820eb400af99f4a9b5a14c",
+    "system_alert_batch_delivered": "2b736dbc1b1b2afdc222e482da5a2f1e",
+    "system_alert_channel_wait": "01b1972307bf8d317428f0521597b97b",
+    "system_alert_claim": "66518e71572ae598205c1ad48452c3cc",
+    "system_alert_claim_batch": "23612043d1c904ed6932269dec27a8b2",
+    "system_alert_delivered": "3f4ccc40bbc69cbee2b9e26c814f7337",
+    "system_alert_delivery_status": "0dac4ee63f7b221ac607b0f924bdf15f",
     "system_alert_rearm": "c06602c3196a321b3d2de24ed94d854c",
     "system_alert_record": "f3a5ac94b82b570851dd8cfc1955d573"
    },
