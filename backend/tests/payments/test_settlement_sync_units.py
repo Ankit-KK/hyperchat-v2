@@ -86,14 +86,13 @@ def test_a_stripe_exchange_rate_is_never_written_in_scientific_notation(rate, st
     assert [r["exchange_rate"] for r in rows] == [stored]
 
 
-def test_a_failed_refunds_returned_money_refuses_the_payout_and_is_reported():
-    """No kind can hold it yet (a refund line must be negative): the payout is refused whole, never guessed."""
+def test_a_rate_with_more_than_eight_decimals_refuses_the_payout():
+    """The parser, 0094's row check and its numeric(18,8) column hold eight: refused and reported, never rounded."""
     fake = FakeProvider("stripe")
-    txn = fake.data["balance_transactions:po_TEST000000001"][0]["data"][1]
-    txn |= {"amount": 2000, "net": 2000, "type": "refund_failure", "reporting_category": "refund_failure"}
+    fake.data["balance_transactions:po_TEST000000002"][0]["data"][0]["exchange_rate"] = 0.012065973
     sync = _Recorder()
-    asyncio.run(sync._apply("run-1", _stripe(fake)[0]))
-    assert sync.calls == [("ledger_settlement_sync_report", ("run-1", "po_TEST000000001", "unknown_type"))]
+    asyncio.run(sync._apply("run-1", _stripe(fake)[1]))
+    assert sync.calls == [("ledger_settlement_sync_report", ("run-1", "po_TEST000000002", "bad_row"))]
 
 
 class _Settings:

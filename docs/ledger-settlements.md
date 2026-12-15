@@ -114,7 +114,8 @@ any non-draft use**; until then a result is evidence for review, not for any dec
   `exchange_rate`. `net` must equal gross - fee. A row with no payout id refuses the file. A row in a payout report is
   recorded `available` (provisional). An unknown category refuses the file. That includes a **failed refund**'s returned
   money: a `refund` line must be negative (0094's row check), so it has no kind yet. The automated sync (0099) refuses such
-  a payout whole and reports `unknown_type`. The sync leaves `customer_facing_amount` empty: its sign for refunds and
+  a payout whole and reports it (`unknown_type` or `bad_row`, by the category Stripe gives it, not confirmed yet). An
+  `exchange_rate` with more than 8 decimals is refused the same way (`bad_row`). The sync leaves `customer_facing_amount` empty: its sign for refunds and
   disputes is not documented, so a file import after a sync of the same payout can report a conflict.
 
 ## Custody of the original file (owner)

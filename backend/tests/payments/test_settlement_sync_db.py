@@ -199,6 +199,18 @@ def test_recorded_stripe_disputes_are_stored_and_a_negative_payout_total_agrees(
     assert _rows("SELECT code, count(*) FROM public.ledger_settlement_discrepancies GROUP BY code") == [("unmatched", 2)]
 
 
+@pytest.mark.parametrize(("category", "code"), [("refund_failure", "unknown_type"), ("refund", "bad_row")])
+def test_a_failed_refunds_returned_money_refuses_the_payout_whatever_stripe_calls_it(category, code):
+    """No kind can hold it yet (a refund line must be negative). Stripe's category for it is not confirmed: both refuse."""
+    data = copy.deepcopy(load("stripe"))
+    data["balance_transactions:po_TEST000000001"][0]["data"][1] |= {"amount": 2000, "net": 2000,
+                                                                    "reporting_category": category}
+    assert _sync("stripe", FakeProvider("stripe", data)) == "succeeded"
+    assert _rows("SELECT code FROM public.ledger_settlement_discrepancies WHERE settlement_ref = 'po_TEST000000001'") == [
+        (code,)]
+    assert _rows("SELECT count(*) FROM public.ledger_settlements WHERE provider_ref = 'po_TEST000000001'") == [(0,)]
+
+
 def test_a_client_refusal_is_a_discrepancy_and_an_alert():
     data = copy.deepcopy(load("razorpay"))
     data["recon:2026-12-02"][2]["items"][0]["type"] = "dispute_reversal_new"  # a type the mapping does not know

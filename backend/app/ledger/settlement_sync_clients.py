@@ -293,9 +293,10 @@ def normalise_stripe(payout: dict, txns: list[dict]) -> ProviderSettlement:
     currency = payout.get("currency")
     base = dict(provider="stripe", ref=ref, status=_status(payout.get("status")), utr=None,
                 currency=currency.upper() if isinstance(currency, str) else "", reported_net_minor=_int(payout.get("amount")))
-    # the payout's own balance transactions move the money out, and back in if it failed; they are not its lines
+    # the payout's own balance transactions move the money out, and back in if it failed; they are not its lines.
+    # Without None: a line with no id must reach the parser and be refused, never dropped
     own = {t.get("id") if isinstance(t, dict) else t
-           for t in (payout.get("balance_transaction"), payout.get("failure_balance_transaction"))} - {None}  # a line with no id is refused, never dropped
+           for t in (payout.get("balance_transaction"), payout.get("failure_balance_transaction"))} - {None}
     items = [{"automatic_payout_id": ref, "balance_transaction_id": t.get("id"),
               "reporting_category": t.get("reporting_category"),
               "currency": t.get("currency", "").upper() if isinstance(t.get("currency"), str) else "",
