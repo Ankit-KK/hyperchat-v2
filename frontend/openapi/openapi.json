@@ -1494,6 +1494,42 @@
         "title": "CreatorStatusChange",
         "type": "object"
       },
+      "CreatorsClassify": {
+        "additionalProperties": false,
+        "properties": {
+          "classification": {
+            "enum": [
+              "real",
+              "test"
+            ],
+            "title": "Classification",
+            "type": "string"
+          },
+          "creator_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Creator Ids",
+            "type": "array"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "creator_ids",
+          "classification",
+          "reason"
+        ],
+        "title": "CreatorsClassify",
+        "type": "object"
+      },
       "DashboardRealtime": {
         "properties": {
           "auth_endpoint": {
@@ -7352,7 +7388,7 @@
     },
     "/api/v1/admin/creators": {
       "get": {
-        "description": "Creators by slug; `q` matches the slug or name.",
+        "description": "Creators by slug; `q` matches the slug or name. `classification` (0110): real, test or null (not classified).",
         "operationId": "list_creators_api_v1_admin_creators_get",
         "parameters": [
           {
@@ -7392,6 +7428,27 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "classification",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "real",
+                    "test",
+                    "unclassified"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Classification"
             }
           },
           {
@@ -7485,6 +7542,50 @@
           }
         },
         "summary": "Create Creator",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/creators/classification": {
+      "post": {
+        "description": "Mark 1 to 100 named creators real or test, all or none (migration 0110). Public statistics count only creators\nmarked real; nothing else reads it. Step-up creator.classify, required even in draft, on creators:{SHA-256 of the\nids, sorted and joined by ','} with {classification, creators: how many}: another list or value needs another one.",
+        "operationId": "classify_creators_api_v1_admin_creators_classification_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatorsClassify"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Classify Creators Api V1 Admin Creators Classification Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Classify Creators",
         "tags": [
           "admin"
         ]

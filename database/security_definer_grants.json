@@ -33,6 +33,7 @@
     "agency_suspend(uuid,uuid,text,text)": ["hyperchat_app"],
     "alert_delivery_health()": ["hyperchat_app", "hyperchat_readonly"],
     "alert_next_attempt_at()": ["hyperchat_app", "hyperchat_readonly"],
+    "creator_classify(uuid[],uuid,text,text)": ["hyperchat_app"],
     "creator_donation_block(uuid)": ["hyperchat_app", "hyperchat_worker"],
     "donation_accounting_apply(uuid,bigint,text,text[],text[])": ["hyperchat_app"],
     "donation_audio_replay(uuid,uuid,uuid,text)": ["hyperchat_app", "hyperchat_worker"],

@@ -16,7 +16,7 @@ Operations, "Audit log". It only reads, over history tables that already exist (
 
 | Area | Tables |
 |---|---|
-| `creators` | `creator_status_events` (`onboarding_activations` only marks the automatic ones) |
+| `creators` | `creator_status_events` (`onboarding_activations` only marks the automatic ones), `creator_classification_events` |
 | `applications` | `application_events` |
 | `kyc` | `kyc_enforcement_events`; `kyc_events`, only administrator refreshes; `kyc_payout_holds`, only those an administrator cleared |
 | `moderation` | `moderation_actions` |

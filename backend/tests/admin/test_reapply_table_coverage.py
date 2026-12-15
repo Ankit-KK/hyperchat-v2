@@ -26,6 +26,7 @@ REMOVES = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/close"): "Agency closures",
     ("POST", "/api/v1/admin/agencies/{agency_id}/suspend"): "Agency suspensions",  # 0080
     ("POST", "/api/v1/admin/agencies/{agency_id}/classification"): "Agency classifications",  # 0108
+    ("POST", "/api/v1/admin/creators/classification"): "Creator classifications",  # 0110
     # 0074: a restore makes an invalidated invoice approved again and a raised threshold lower again
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "Agency invoice invalidations and threshold raises",
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "Agency invoice invalidations and threshold raises",

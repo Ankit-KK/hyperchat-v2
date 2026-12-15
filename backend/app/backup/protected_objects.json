@@ -349,6 +349,12 @@
    "from": "0001",
    "roles": []
   },
+  "public.creator_classify(uuid[],uuid,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.creator_donation_block(uuid)": {
    "from": "0023",
    "roles": [
@@ -2585,6 +2591,31 @@
      "hyperchat_app",
      "hyperchat_worker"
     ]
+   }
+  },
+  "creator_classification_events": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
    }
   },
   "creator_image_uploads": {
@@ -6167,5 +6198,5 @@
    }
   }
  },
- "through": "0108"
+ "through": "0110"
 }

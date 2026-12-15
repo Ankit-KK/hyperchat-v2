@@ -2621,6 +2621,10 @@ HEAD_DELTAS = {
                              "test; public statistics only), its append-only history (not TRIGGER_RELS) and the app "
                              "definer agency_classify; the step-up action CHECK widened; no existing definer redrawn, "
                              "no commission, invoice, hold, payout, ledger or payment object changed"),
+    "0110": no_payment_delta("Q-65 creator classification (owner 2026-12-15): the append-only history (not TRIGGER_RELS) "
+                             "whose newest row marks a creator real or test for the public statistics only, and the app "
+                             "definer creator_classify; the step-up action CHECK widened; no existing definer redrawn, "
+                             "no checkout, fee, commission, payout, ledger or payment object changed"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

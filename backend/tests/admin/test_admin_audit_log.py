@@ -99,6 +99,8 @@ ROWS = [
                                    to_status="active", reason="auto"), ("activate", "automatic", False)),
     ("creator_status_events", dict(id=X, streamer_id=CREATOR, action="suspend", from_status="active",
                                    to_status="suspended", reason=PII), ("suspend", "unknown", True)),
+    ("creator_classification_events", dict(id=1, streamer_id=CREATOR, classification="real", actor_user_id=ACTOR,
+                                           grant_id=X, reason=PII), ("creator_classified", "account", True)),
     ("application_events", dict(signup_id=APPLICATION, action="invite", note="auto"), ("invite", "automatic", False)),
     ("application_events", dict(signup_id=APPLICATION, action="reject", note="agency invitation: existing creator (x)"),
      ("reject", "automatic", True)),
@@ -217,4 +219,4 @@ def test_an_agency_id_finds_everything_recorded_under_the_agency(every_table):
     assert every_table(subject=AFFILIATION)[1] == 3
     assert every_table(actor=ACTOR, area="kyc")[1] == 2
     # over every area: another alert kind's malformed actor must not fail the list
-    assert every_table(actor=ACTOR)[1] == 9
+    assert every_table(actor=ACTOR)[1] == 10

@@ -29,12 +29,16 @@ _PUBLIC_STREAMER_COLS = f"""id::text AS id, streamer_slug, streamer_name, brand_
 
 APPROVED = ("approved", "auto_approved")
 VISIBLE = "status = 'active'"  # D3: the one rule for which creators are public (single lookup and the list)
-# Public figures leave out the creators of an agency not marked real (0108: a test agency, or one nobody marked yet).
-# A refused partnership never began; an ended one still counts as that agency's.
-_COUNTED = """NOT EXISTS (
-        SELECT 1 FROM public.user_signups u JOIN public.agency_affiliations f ON f.signup_id = u.id
-        JOIN public.agencies g ON g.id = f.agency_id
-        WHERE u.streamer_id = {streamer} AND f.state <> 'refused' AND g.classification IS DISTINCT FROM 'real')"""
+# The one rule for which creators the public figures count: marked real by an administrator (0110: the newest event; none
+# is not classified), and every agency of theirs marked real too (0108). A refused partnership never began; an ended one
+# still counts as that agency's.
+_COUNTED = """(SELECT s.id FROM public.streamers s
+        WHERE (SELECT e.classification FROM public.creator_classification_events e
+               WHERE e.streamer_id = s.id ORDER BY e.id DESC LIMIT 1) = 'real'
+          AND NOT EXISTS (
+              SELECT 1 FROM public.user_signups u JOIN public.agency_affiliations f ON f.signup_id = u.id
+              JOIN public.agencies g ON g.id = f.agency_id
+              WHERE u.streamer_id = s.id AND f.state <> 'refused' AND g.classification IS DISTINCT FROM 'real'))"""
 _LIST_COLS = "streamer_slug AS slug, streamer_name AS name, brand_logo_url, background_url, brand_color"
 
 
@@ -115,17 +119,17 @@ class PublicRepository:
                    count(*) FILTER (WHERE payment_status = 'success'
                                     AND moderation_status IN ('approved', 'auto_approved')) AS total_alerts,
                    count(DISTINCT streamer_id) FILTER (WHERE payment_status = 'success') AS active_streams
-            FROM public.donations d WHERE {_COUNTED.format(streamer="d.streamer_id")}
+            FROM public.donations WHERE streamer_id IN {_COUNTED}
         """)
         return rows[0]
 
     async def showcase_metrics(self) -> dict:
         rows = await self._all(f"""
-            SELECT (SELECT count(*) FROM public.streamers s
-                    WHERE {VISIBLE} AND {_COUNTED.format(streamer="s.id")}) AS streamers_live,
-                   (SELECT count(*) FROM public.donations d
+            SELECT (SELECT count(*) FROM public.streamers
+                    WHERE {VISIBLE} AND id IN {_COUNTED}) AS streamers_live,
+                   (SELECT count(*) FROM public.donations
                     WHERE payment_status = 'success' AND moderation_status IN ('approved', 'auto_approved')
                       AND created_at > now() - interval '24 hours'
-                      AND {_COUNTED.format(streamer="d.streamer_id")}) AS alerts_last_24h
+                      AND streamer_id IN {_COUNTED}) AS alerts_last_24h
         """)
         return rows[0]

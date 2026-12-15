@@ -46,11 +46,12 @@ class AdminDonationPage(DonationPage):
 @router.get("/creators")
 async def list_creators(request: Request, q: str | None = Query(None, max_length=200),
                         status: Literal["pending", "active", "rejected", "suspended"] | None = None,
+                        classification: Literal["real", "test", "unclassified"] | None = None,
                         limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
                         current: CurrentUser = Depends(require_admin)) -> dict:
-    """Creators by slug; `q` matches the slug or name."""
+    """Creators by slug; `q` matches the slug or name. `classification` (0110): real, test or null (not classified)."""
     rows, total = await admin_service(request).repo.list_creators(
-        query=(q or "").strip() or None, status=status, limit=limit, offset=offset)
+        query=(q or "").strip() or None, status=status, classification=classification, limit=limit, offset=offset)
     return {"total": total, "limit": limit, "offset": offset, "creators": rows}
 
 

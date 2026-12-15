@@ -100,6 +100,7 @@ EXPECTED_TABLES = {
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
     "alert_delivery_state",  # 0107 (ALERT-1)
     "agency_classification_events",  # 0108 (OBS-2)
+    "creator_classification_events",  # 0110 (Q-65)
 }
 
 
@@ -968,7 +969,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "system_alert_delivery_status(timestamp with time zone,jsonb)", "alert_next_attempt_at()",
                 "system_alert_channel_wait(double precision)",
                 # 0108 (OBS-2): app and readonly SELECT on the history, app's EXECUTE on the one writer
-                "agency_classification_events", "agency_classify(uuid,uuid,text,text)")
+                "agency_classification_events", "agency_classify(uuid,uuid,text,text)",
+                # 0110 (Q-65): the same for creators
+                "creator_classification_events", "creator_classify(uuid[],uuid,text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7787,6 +7790,55 @@ def test_0108_classifies_no_agency_by_itself_and_its_downgrade_refuses_while_a_c
             conn.execute("ALTER TABLE public.agency_classification_events ENABLE TRIGGER "
                          "agency_classification_events_append_only")
             conn.execute("DELETE FROM public.agencies WHERE id = %s", (gid,))
+            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0110_classifies_no_creator_by_itself_and_its_downgrade_refuses_while_a_classification_exists(monkeypatch):
+    """No default and no backfill: a creator from before has no row. The downgrade refuses, changing nothing, while an
+    event exists; without one it leaves the previous schema. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0110").down_revision
+
+    def state() -> tuple:
+        with _owner() as conn:
+            return (conn.execute("SELECT to_regclass('public.creator_classification_events')::text, "
+                                 "to_regproc('public.creator_classify')::text").fetchone(),
+                    "creator.classify" in conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE "
+                                                       "conname = 'stepup_challenges_action_check'").fetchone()[0])
+    sid = uid = None
+    try:
+        command.downgrade(cfg, base)
+        assert state() == ((None, None), False)
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest0110', "
+                               "'Migtest 0110') RETURNING id").fetchone()[0]
+            uid = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest110@example.invalid', 'admin') "
+                               "RETURNING id").fetchone()[0]
+        command.upgrade(cfg, "0110")
+        there = state()
+        assert there == (("creator_classification_events", "creator_classify"), True)
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*) FROM public.creator_classification_events").fetchone()[0] == 0
+            assert conn.execute("SELECT public.creator_classify(ARRAY[%s::uuid], %s, 'test', 'migration test')",
+                                (sid, uid)).fetchone()[0] == "step_up_required"  # draft, and no passkey: refused
+            conn.execute("INSERT INTO public.creator_classification_events (streamer_id, classification, actor_user_id, "
+                         "grant_id, reason) VALUES (%s, 'test', %s, gen_random_uuid(), 'migration test')", (sid, uid))
+        with pytest.raises(Exception, match="downgrade of 0110 stopped"):
+            command.downgrade(cfg, base)
+        assert state() == there
+    finally:
+        command.upgrade(cfg, "0110")
+        with _owner() as conn:
+            conn.execute("ALTER TABLE public.creator_classification_events DISABLE TRIGGER "
+                         "creator_classification_events_append_only")
+            conn.execute("DELETE FROM public.creator_classification_events WHERE streamer_id = %s", (sid,))
+            conn.execute("ALTER TABLE public.creator_classification_events ENABLE TRIGGER "
+                         "creator_classification_events_append_only")
+            conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
             conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
         command.upgrade(cfg, "head")
     assert _version() == HEAD
