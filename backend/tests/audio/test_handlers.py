@@ -2,9 +2,11 @@
 tests/jobs/test_jobs_db.py repeats the important flows through PostgreSQL and the real worker."""
 
 import asyncio
+import dataclasses
 import logging
 import random
 import re
+import time
 import uuid
 from decimal import Decimal
 
@@ -19,7 +21,7 @@ from app.audio.handlers import (
     route_speech,
 )
 from app.audio.silence import silent_mp3
-from app.jobs.queue import Job
+from app.jobs.queue import LEASE_SECONDS, Job
 from app.jobs.retry import Permanent, Retryable, Waiting
 from app.storage.memory import InMemoryObjectStore, StoredObject
 from app.storage.r2 import SILENCE_KEY
@@ -608,6 +610,61 @@ def test_a_shutdown_before_the_call_queues_a_fresh_job_again_but_not_a_taken_ove
     repo.donation_context = cancelled
     with pytest.raises(raised):
         asyncio.run(handler.run(job))
+
+
+def timed(left: float, **limits):
+    """voice_job with `left` seconds until a call may no longer start, and shorter limits."""
+    handler, job, repo, sarvam = voice_job()
+    vars(handler).update(limits)
+    until = time.monotonic() + left + handler.SAVE_SECONDS + handler.CALL_SECONDS
+    return handler, dataclasses.replace(job, lease_until=until), repo, sarvam
+
+
+async def forever(*_, **__):
+    await asyncio.Event().wait()
+
+
+def test_the_limits_fit_into_the_lease():
+    h = VoiceTranscriptionHandler
+    assert sum(h.save_delays) + h.FINISH_SECONDS < h.SAVE_SECONDS and h.CALL_SECONDS + h.SAVE_SECONDS < LEASE_SECONDS
+
+
+def test_a_slow_download_is_given_up_before_a_call_would_be_late():
+    handler, job, _, sarvam = timed(0.05)
+    handler.store.get_voice = forever
+    with pytest.raises(Retryable, match="storage_unavailable"):
+        asyncio.run(handler.run(job))
+    assert sarvam.calls == []
+
+
+def test_a_worker_frozen_directly_before_the_call_does_not_start_it():
+    handler, job, repo, sarvam = timed(0.5)
+    read, reads = repo.donation_context, []
+
+    async def context(did):
+        reads.append(did)
+        if len(reads) == 2:  # the check directly before the call
+            time.sleep(0.7)  # the whole process stands still
+        return await read(did)
+    repo.donation_context = context
+    with pytest.raises(Retryable, match="too_late_for_call"):
+        asyncio.run(handler.run(job))
+    assert len(reads) == 2 and sarvam.calls == []
+
+
+def test_the_whole_call_has_one_time_limit_and_is_not_retried():
+    handler, job, _, sarvam = timed(5, CALL_SECONDS=0.05)
+    sarvam.transcribe = forever
+    with pytest.raises(Permanent, match="provider_timeout"):
+        asyncio.run(handler.run(job))
+
+
+def test_saving_ends_before_the_lease_does():
+    handler, job, repo, sarvam = timed(0.2, CALL_SECONDS=0.1, SAVE_SECONDS=0.2, FINISH_SECONDS=0.1)
+    repo.store_transcript = forever
+    with pytest.raises(Permanent, match="save_timeout"):
+        asyncio.run(handler.run(job))
+    assert time.monotonic() < job.lease_until and len(sarvam.calls) == 1
 
 
 def test_a_job_taken_over_from_a_lost_worker_never_calls_the_provider():

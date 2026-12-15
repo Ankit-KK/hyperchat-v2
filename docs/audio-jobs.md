@@ -112,14 +112,17 @@ The donation is re-read when the job runs. If it is gone, unpaid, no longer appr
 
   | What happens | Result |
   |---|---|
-  | The provider answered and saving fails | The save is tried 5 times in about 15 seconds. If the database stays away, the answer is lost and the job fails later without a new call |
+  | The provider answered and saving fails | The save is tried 5 times in about 15 seconds. If the database stays away or the time is up, the answer is lost and the job fails without a new call |
   | Timeout, lost connection, 5xx, unreadable answer or an unexpected error | The job fails without a retry, because the provider may have charged. Only a 429 (rate limited) is retried, at most 3 attempts in all |
   | The worker stops during the call or before the save (shutdown) | The job fails as `interrupted`. It is not put back in the queue |
   | The worker is killed, or its lease runs out | The worker that takes the job over makes no call: it fails as `earlier_attempt_interrupted`, or is skipped when a transcript exists. A slow first worker still stores its answer |
 
   - A failed job shows as `failed`, and the creator can ask again. That is a new request, so it can be a second paid call.
   - A job taken over after its worker died **before** the paid call also fails. The job row does not record whether the call had started.
-  - **Not excluded:** when a slow first worker loses its lease but is still in its call, the job shows as `failed`, and the creator can send a new request. That makes a second paid call; only one transcript is stored. Excluding it needs a stored record of each started call.
+  - **Not excluded:** a call that has started may be charged although a refund arrives during it, and although we got no answer. A second deliberate request can pay again. Sarvam documents no idempotency key and does not say which failed calls it charges.
+- **Time limit:** download, call and all tries to save end before the job's lease (180 s) does, counted from the claim.
+  - The call gets at most 60 seconds in all and starts at most 75 seconds after the claim. This is checked again directly before sending, so a worker that was frozen does not start a late call. Nothing was paid then, so the job is retried (`too_late_for_call`).
+  - So the first call has been given up before another worker can take the job over and before the creator can ask again. The exception is a machine that is suspended as a whole during the call, because its clock may stand still too.
 
 ## Configuration (`/etc/hyperchat/api.env`, names only)
 `HYPERCHAT_AUDIO_PROVIDERS_ENABLED` (default `false`), `HYPERCHAT_MINIMAX_API_KEY`, `HYPERCHAT_ELEVENLABS_API_KEY`,

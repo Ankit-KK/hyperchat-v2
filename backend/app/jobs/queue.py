@@ -7,7 +7,9 @@ fenced on `locked_by = <this worker>` AND status = 'running': a worker that lost
 complete, retry or release a job another worker now owns.
 """
 
+import math
 import re
+import time
 from dataclasses import dataclass
 
 from psycopg.rows import dict_row
@@ -31,6 +33,7 @@ class Job:
     max_attempts: int
     locked_by: str
     reclaimed: bool  # its previous lease expired while running
+    lease_until: float = math.inf  # time.monotonic() at which this lease has surely not ended yet (claim sets it)
 
 
 class LeaseLost(Exception):
@@ -69,6 +72,7 @@ class JobQueue:
             return await enqueue(cur, kind, dedupe_key, payload)
 
     async def claim(self, worker_id: str, kinds: list[str]) -> Job | None:
+        asked = time.monotonic()  # before the database starts the lease, so lease_until is never too late
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("""
                 WITH picked AS (
@@ -88,7 +92,7 @@ class JobQueue:
                           j.locked_by, picked.previous = 'running' AS reclaimed
             """, {"kinds": list(kinds), "worker": worker_id, "lease": self.lease_seconds})
             row = await cur.fetchone()
-        return Job(**row) if row else None
+        return Job(**row, lease_until=asked + self.lease_seconds) if row else None
 
     async def finish(self, job: Job, status: str, *, result: dict | None, last_error: str | None,
                      effects: Effects | None = None) -> bool:

@@ -36,6 +36,7 @@ import hmac
 import logging
 import random
 import re
+import time
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -293,7 +294,12 @@ class DonationAudioHandler:
 class VoiceTranscriptionHandler:
     kind = "voice_transcription"
     backoff = Backoff(base_seconds=30, cap_seconds=300, jitter=0.2)
-    save_delays = (1, 2, 4, 8)  # seconds between tries to store a paid answer; well inside the job's lease
+    # everything ends inside the job's lease (180 s), counted from the claim: no call starts later than
+    # lease - SAVE - CALL, so a worker that was frozen or had a slow download never starts one too late
+    CALL_SECONDS = 60.0  # the whole paid call (the HTTP client's own limit is per network step)
+    SAVE_SECONDS = 45.0  # kept free after it for storing the answer, with all its tries
+    FINISH_SECONDS = 5.0  # the part of those kept for finishing the job itself
+    save_delays = (1, 2, 4, 8)  # seconds between tries to store a paid answer
 
     def __init__(self, repo: AudioRepository, store: ObjectStore | None,
                  provider: TranscriptionProvider | None) -> None:
@@ -327,8 +333,12 @@ class VoiceTranscriptionHandler:
                                            "voice")
         except ApiError:
             raise Permanent("voice_invalid") from None
+        latest_start = job.lease_until - self.SAVE_SECONDS - self.CALL_SECONDS
         try:
-            audio = await self.store.get_voice(key, max_bytes=VOICE_MAX_BYTES)
+            async with asyncio.timeout_at(latest_start):
+                audio = await self.store.get_voice(key, max_bytes=VOICE_MAX_BYTES)
+        except TimeoutError:
+            raise Retryable("storage_unavailable") from None
         except StorageError as exc:
             if str(exc) == "too_large":
                 raise Permanent("voice_too_large") from None
@@ -337,9 +347,19 @@ class VoiceTranscriptionHandler:
             raise Retryable("storage_unavailable") from None
         if skip := self._skip(await self.repo.donation_context(did)):  # it may have changed while the file was fetched
             return skip
+        if time.monotonic() > latest_start:  # nothing is paid yet, so another attempt may follow
+            raise Retryable("too_late_for_call")
         try:
-            transcript = await self.provider.transcribe(audio)
-            stored = await self._save(did, d["streamer_id"], transcript)
+            try:
+                async with asyncio.timeout(self.CALL_SECONDS):
+                    transcript = await self.provider.transcribe(audio)
+            except TimeoutError:
+                raise Permanent("provider_timeout") from None
+            try:
+                async with asyncio.timeout_at(job.lease_until - self.FINISH_SECONDS):
+                    stored = await self._save(did, d["streamer_id"], transcript)
+            except TimeoutError:
+                raise Permanent("save_timeout") from None
         except asyncio.CancelledError:  # shutdown: a released job would be run, and paid for, again
             raise Permanent("interrupted") from None
         except Retryable as exc:

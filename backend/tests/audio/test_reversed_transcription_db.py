@@ -270,6 +270,16 @@ def test_a_slow_job_whose_lease_ran_out_is_not_paid_for_again(tx_client, voice):
     assert tx_client.get(path).json()["status"] == "completed"
 
 
+def test_the_claim_never_overestimates_its_lease(tx_client, voice):  # noqa: F811
+    path, did, _, headers = voice
+    tx_client.post(path, headers=headers)
+    job = run(JobQueue(factory()).claim("w1", ["voice_transcription"]))
+    with db() as conn:
+        left = conn.execute("SELECT extract(epoch FROM locked_until - clock_timestamp())::float8 FROM public.jobs "
+                            "WHERE id = %s", (job.id,)).fetchone()[0]
+    assert job.dedupe_key == did and left - 5 < job.lease_until - time.monotonic() <= left + 0.05
+
+
 def test_a_save_that_fails_is_repeated_and_never_paid_for_again(tx_client, voice):  # noqa: F811
     """The real save fails (no permission) twice, then works: one call, one transcript."""
     path, did, _, headers = voice
