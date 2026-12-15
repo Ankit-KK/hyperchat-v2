@@ -63,7 +63,7 @@
 ### 2.1 Categories, senders, routing
 | Category | Domain (DEV) | Sender | Templates (today → later) |
 |---|---|---|---|
-| `onboarding` | `onboarding.quicktestspace.site` (verified) | `HyperChat <no-reply@onboarding.quicktestspace.site>` | `invite` (T2, T3); `creator-activated` (automatic activation, sent by the worker) |
+| `onboarding` | `onboarding.quicktestspace.site` (verified) | `HyperChat <no-reply@onboarding.quicktestspace.site>` | `invite` (T2, T3); `creator-activated` (automatic activation, sent by the worker); `agency-application-status` (Partner Program applications) |
 | `authentication` | `auth.quicktestspace.site` (verified) | `HyperChat Security <no-reply@auth.quicktestspace.site>` | `reset-password` (T1); later security alerts |
 | `notifications` | `notifications.quicktestspace.site` (verified) | `HyperChat <no-reply@notifications.quicktestspace.site>` | none yet |
 | `payments` | `payments.quicktestspace.site` (verified) | `HyperChat Payments <no-reply@payments.quicktestspace.site>` | none yet (needs a donor-email decision) |

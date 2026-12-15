@@ -103,5 +103,10 @@ def test_the_agency_confirmation_names_the_agency_escaped_and_the_notice_names_n
     notice = render("agency-invitation-not-eligible", TO, SITE)
     assert "{{" not in notice.html and notice.text.splitlines()[3] == SITE
     assert "not eligible" in notice.html and "agency" in notice.html
+    status = render("agency-application-status", TO, SITE, Status="It's <waiting>.", AsOf="15 December 2026")
+    assert "{{" not in status.html and status.text.splitlines()[3] == SITE
+    assert "&lt;waiting&gt;" in status.html and "It's <waiting>." in status.text
+    for part in (status.html, status.text):
+        assert "15 December 2026" in part and "If you didn't apply, ignore this email" in part
     with pytest.raises(ValueError, match="unfilled placeholder"):
         render("confirm-application-agency", TO, URL)  # never sent without the agency's name
