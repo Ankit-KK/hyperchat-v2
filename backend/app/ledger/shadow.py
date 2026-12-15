@@ -47,10 +47,11 @@ adjustment, an instruction or a restriction, else "one_system_idle", which is re
 that is not clean is listed under "blocked" too, with the period "creator". Only differences are printed, never a
 balance or a payout figure.
 "v2_ledger" separates a genuine zero from missing data: every paid V2 donation, Razorpay or Stripe, whose ledger
-entries are missing, behind PAY-15, held or invalid is listed by creator, state and donation id (POSTING_STATES says
-which states are incomplete). "zero_creators" are only those with nothing missing and no net balance of either
-provider. Stripe amounts are not compared (V1 never took Stripe). ANY incomplete donation, also of a creator the owner
-excluded or V1 does not know, makes the whole run not ok (exit 1), and no period counts toward OD-L4.
+entries are missing, behind PAY-15, held or invalid is listed by creator, provider, state and donation id
+(POSTING_STATES says which states are incomplete). "zero_creators" are only those with nothing missing and no net
+balance of either provider. Stripe amounts are not compared (V1 never took Stripe). ANY incomplete donation, also of a
+creator the owner excluded or V1 does not know, makes the whole run not ok (exit 1), and no period counts toward
+OD-L4.
 OD-L4 (owner 2026-12-05: two clean shadow periods, subject to G5): the V1 payout periods
 (period_start..period_end) are listed in order with their status, a period is clean when every creator in it is clean
 or excluded and at least one is compared, and "od_l4" counts the trailing run of clean periods that follow each other
@@ -159,7 +160,7 @@ V2_CREATORS = f"""
 # every paid V2 donation, of any provider, with no recognition in the ledger. behind: app.ledger.check's own rule (its
 # poster has not posted it, or refused it); otherwise no poster takes it (wrong account, no order, payment or intent id)
 V2_NOT_POSTED = f"""
-    SELECT d.id::text AS donation, d.streamer_id::text AS streamer_id,
+    SELECT d.id::text AS donation, d.streamer_id::text AS streamer_id, d.payment_provider AS provider,
            d.id IN (SELECT d.id {check.UNRECOGNIZED_DONATIONS}) AS behind
     FROM public.donations d
     WHERE d.payment_status = 'success' AND d.legacy_source_table IS NULL
@@ -180,8 +181,8 @@ POSTING_STATES = {
 
 
 def posting_states(not_posted: list[dict], ledger_rows: list[dict], slugs: dict[str, str]) -> list[dict]:
-    """[{creator, donation, state}] of every V2 donation, of any provider, that is incomplete or held in the ledger."""
-    out = [(r["streamer_id"], r["donation"], "not_posted" if r["behind"] else "outside_poster_scope")
+    """[{creator, provider, donation, state}] of every V2 donation, of any provider, that is incomplete or held in the ledger."""
+    out = [(r["streamer_id"], r["provider"], r["donation"], "not_posted" if r["behind"] else "outside_poster_scope")
            for r in not_posted]
     for r in ledger_rows:
         l3 = check._l3(r)
@@ -190,8 +191,8 @@ def posting_states(not_posted: list[dict], ledger_rows: list[dict], slugs: dict[
                  else {"behind": "reversal_behind", "held": "held_behind"}[l3] if l3
                  else "held" if r["pay15_hold"] is not None else None)
         if state:
-            out.append((r["streamer_id"], str(r["donation_id"]), state))
-    return [{"creator": slugs.get(s, "?"), "donation": d, "state": state} for s, d, state in out]
+            out.append((r["streamer_id"], r["provider"], str(r["donation_id"]), state))
+    return [{"creator": slugs.get(s, "?"), "provider": p, "donation": d, "state": state} for s, p, d, state in out]
 
 
 class InputError(Exception):
@@ -393,7 +394,8 @@ def _compare_creator(slug: str, v1_status: str | None, v1_total: int, explained:
     instructions, and restrictions."""
     differs, reasons, held = [], [], []
     if v2 is not None:
-        reasons += [f"incomplete V2 ledger data: {n} donation(s) {state}" for state, n in sorted(incomplete.items())]
+        reasons += [f"incomplete V2 ledger data: {n} {provider} donation(s) {state}"
+                    for (provider, state), n in sorted(incomplete.items())]
         if v2["adjustments"]:
             reasons.append("V2 ledger adjustments, awaiting L-ADJ-1")
         if v2["instructed"]:
@@ -571,13 +573,13 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], v2_creators: list[di
     v1_status = {c["slug"].strip(): c["status"].strip().lower() for c in v1["creators"]}
     v2_by_slug = {c["slug"]: c for c in v2_creators}
     has_periods = {b["creator"] for b in out}
-    states: dict[tuple[str, str], list[str]] = {}
+    states: dict[tuple[str, str, str], list[str]] = {}
     for p in postings:
-        states.setdefault((p["creator"], p["state"]), []).append(p["donation"])
+        states.setdefault((p["creator"], p["provider"], p["state"]), []).append(p["donation"])
     incomplete: dict[str, Counter] = {}
-    for (slug, state), ids in states.items():
+    for (slug, provider, state), ids in states.items():
         if not POSTING_STATES[state]:
-            incomplete.setdefault(slug, Counter())[state] = len(ids)
+            incomplete.setdefault(slug, Counter())[provider, state] = len(ids)
     every = [_compare_creator(s, v1_status.get(s), v1_total[s], explained[s], listed[s], v2_by_slug.get(s),
                               s in has_periods, incomplete.get(s, Counter()))
              for s in sorted(has_periods | v1_status.keys() | v2_by_slug.keys()) if fees.get(s) != "exclude"]
@@ -599,8 +601,9 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], v2_creators: list[di
                 "zero_creators": sorted(c["slug"] for c in v2_creators
                                         if not (c["creator_inr"] or c["other_inr"] or c["adjustments"])
                                         and c["slug"] not in incomplete),
-                "postings": [{"creator": slug, "state": state, "complete": POSTING_STATES[state], "count": len(ids),
-                              "donations": sorted(ids)} for (slug, state), ids in sorted(states.items())]},
+                "postings": [{"creator": slug, "provider": provider, "state": state,
+                              "complete": POSTING_STATES[state], "count": len(ids), "donations": sorted(ids)}
+                             for (slug, provider, state), ids in sorted(states.items())]},
             "counts": {k: sum(b["class"] == k for b in out) for k in CLASSES},
             "blocked": blocked, "od_l4": od_l4, "ok": ok}
 

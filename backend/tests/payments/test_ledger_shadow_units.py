@@ -629,8 +629,8 @@ def test_a_creator_slug_v1_lists_twice_refuses():
 INCOMPLETE = [s for s, complete in shadow.POSTING_STATES.items() if not complete]
 
 
-def _posting(state, creator="beta", donation="d-9"):
-    return {"creator": creator, "donation": donation, "state": state}
+def _posting(state, creator="beta", donation="d-9", provider="razorpay"):
+    return {"creator": creator, "provider": provider, "donation": donation, "state": state}
 
 
 @pytest.mark.parametrize("over, state", [
@@ -642,7 +642,7 @@ def _posting(state, creator="beta", donation="d-9"):
     ({"d_gross": 1}, "invalid")])
 @pytest.mark.parametrize("make", [row, stripe_row])
 def test_the_posting_state_of_a_ledger_donation(make, over, state):
-    want = [{"creator": "beta", "donation": "d1", "state": state}] if state else []
+    want = [{"creator": "beta", "provider": make()["provider"], "donation": "d1", "state": state}] if state else []
     assert shadow.posting_states([], [make(**over)], {"s1": "beta"}) == want
 
 
@@ -651,9 +651,10 @@ def test_a_stripe_donation_with_a_wrong_fx_record_is_invalid():
 
 
 def test_a_donation_without_entries_is_not_posted_or_outside_the_posters_scope():
-    rows = [{"donation": "d1", "streamer_id": "s1", "behind": True}, {"donation": "d2", "streamer_id": "s1", "behind": False}]
-    assert [(p["creator"], p["state"]) for p in shadow.posting_states(rows, [], {"s1": "beta"})] == [
-        ("beta", "not_posted"), ("beta", "outside_poster_scope")]
+    rows = [{"donation": "d1", "streamer_id": "s1", "provider": "stripe", "behind": True},
+            {"donation": "d2", "streamer_id": "s1", "provider": "razorpay", "behind": False}]
+    assert [(p["creator"], p["provider"], p["state"]) for p in shadow.posting_states(rows, [], {"s1": "beta"})] == [
+        ("beta", "stripe", "not_posted"), ("beta", "razorpay", "outside_poster_scope")]
 
 
 def test_every_state_but_a_hold_that_the_ledger_follows_is_incomplete():
@@ -665,12 +666,22 @@ def test_every_state_but_a_hold_that_the_ledger_follows_is_incomplete():
 def test_an_incomplete_donation_blocks_and_is_named_with_its_creator(state, v1_status, v2):
     report = _beside_a_clean_creator(v1_status, v2, postings=[_posting(state), _posting(state, donation="d-8")])
     row = _creator_row(report, "beta")
-    assert row["class"] == "unclassified" and f"incomplete V2 ledger data: 2 donation(s) {state}" in row["reasons"]
+    assert row["class"] == "unclassified" and f"incomplete V2 ledger data: 2 razorpay donation(s) {state}" in row["reasons"]
     assert not report["ok"] and {"creator": "beta", "period": "creator", "payout": None,
                                  "class": "unclassified"} in report["blocked"]
     assert report["v2_ledger"] == {
         "complete": False, "incomplete_creators": ["beta"], "zero_creators": [],
-        "postings": [{"creator": "beta", "state": state, "complete": False, "count": 2, "donations": ["d-8", "d-9"]}]}
+        "postings": [{"creator": "beta", "provider": "razorpay", "state": state, "complete": False, "count": 2,
+                      "donations": ["d-8", "d-9"]}]}
+
+
+def test_each_provider_has_its_own_row_and_reason():
+    report = _beside_a_clean_creator(None, {}, postings=[_posting("not_posted"),
+                                                         _posting("not_posted", donation="d-1", provider="stripe")])
+    assert [(p["provider"], p["count"], p["donations"]) for p in report["v2_ledger"]["postings"]] == [
+        ("razorpay", 1, ["d-9"]), ("stripe", 1, ["d-1"])]
+    assert {f"incomplete V2 ledger data: 1 {p} donation(s) not_posted" for p in ("razorpay", "stripe")} <= set(
+        _creator_row(report, "beta")["reasons"])
 
 
 def test_a_genuine_zero_is_reported_apart_and_stays_clean():

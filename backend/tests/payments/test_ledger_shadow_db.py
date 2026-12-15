@@ -116,6 +116,23 @@ def test_an_unposted_stripe_donation_blocks_and_a_posted_one_is_no_zero(clean):
     assert report["ok"] and report["v2_ledger"]["complete"] and slug not in report["v2_ledger"]["zero_creators"]
 
 
+@pytest.mark.parametrize("posted", [("stripe", "razorpay"), ("razorpay",), ("stripe",), ()])
+def test_a_creator_with_both_gateways_reports_exactly_the_missing_one(clean, posted):
+    sid = _creator()
+    slug, (razorpay, pid), stripe_did = _slug(sid), _paid(sid), _stripe_paid(sid, rate_id=_rate())
+    missing = {"razorpay": razorpay, "stripe": stripe_did}
+    for provider in posted:
+        assert {"razorpay": _post, "stripe": _spost}[provider](missing.pop(provider)) == "recognized"
+    report = _run(_v1({clean[0]: [clean[1]], slug: [pid]}))
+    assert [(p["provider"], p["state"], p["complete"], p["count"], p["donations"])
+            for p in report["v2_ledger"]["postings"] if p["creator"] == slug] == [
+        (provider, "not_posted", False, 1, [did]) for provider, did in sorted(missing.items())]
+    assert report["ok"] is report["v2_ledger"]["complete"] is (not missing)
+    assert {f"incomplete V2 ledger data: 1 {provider} donation(s) not_posted" for provider in missing} == {
+        reason for reason in _row(report, slug)["reasons"] if reason.startswith("incomplete")}
+    assert slug not in report["v2_ledger"]["zero_creators"]
+
+
 def test_a_stripe_donation_no_poster_takes_blocks(clean):
     sid = _creator()
     did = _stripe_paid(sid, rate_id=_rate(), intent=False)

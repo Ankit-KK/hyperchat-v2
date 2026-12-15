@@ -86,7 +86,7 @@ Every `mismatch` or `unclassified` creator-period is listed under `blocked`, bec
 
 ## Zero balance or missing data
 
-No ledger entry is a zero balance only when nothing is missing. `v2_ledger` lists every paid V2 donation, Razorpay or Stripe, that is not plainly posted, by creator, state, count and donation id (no donor data):
+No ledger entry is a zero balance only when nothing is missing. `v2_ledger` lists every paid V2 donation, Razorpay or Stripe, that is not plainly posted, by creator, provider (`razorpay` or `stripe`), state, count and donation id (no donor data):
 
 | State | Figures | Meaning |
 |---|---|---|
