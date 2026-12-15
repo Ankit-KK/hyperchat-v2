@@ -1,6 +1,6 @@
 "use client";
 
-import type { ApiResult } from "@hyperchat/api-client";
+import type { ApiResult, components } from "@hyperchat/api-client";
 import { adminApi } from "./api";
 import { grantHeaders } from "./stepup";
 
@@ -565,6 +565,8 @@ export type PaymentHealth = {
   status: string;
   checked_at: string;
 };
+export type AuditEvent = components["schemas"]["AuditEvent"];
+export type AuditFilters = { area: string; subject: string; from: string; to: string };
 export type Resolution = { reason: "refunded" | "not_charged" | "duplicate"; refund_id?: string };
 
 export const ops = {
@@ -584,6 +586,19 @@ export const ops = {
     cast<{ alerts: SystemAlert[] }>(
       await adminApi.get("/api/v1/admin/alerts", {
         query: { limit: "50", offset: String(offset), ...(kind ? { kind } : {}) },
+      }),
+    ),
+  audit: async (f: AuditFilters, offset: number) =>
+    cast<{ events: AuditEvent[]; total: number }>(
+      await adminApi.get("/api/v1/admin/audit", {
+        query: {
+          limit: "50",
+          offset: String(offset),
+          ...(f.area ? { area: f.area } : {}),
+          ...(f.subject ? { subject_id: f.subject } : {}),
+          ...(f.from ? { date_from: f.from } : {}),
+          ...(f.to ? { date_to: f.to } : {}),
+        },
       }),
     ),
   health: async () => cast<PaymentHealth>(await adminApi.get("/api/v1/admin/payments/health")),

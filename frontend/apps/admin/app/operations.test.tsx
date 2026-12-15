@@ -10,7 +10,7 @@ let answers: Record<string, (...args: unknown[]) => Result>;
 vi.mock("../lib/admin", async (original) => ({
   ...(await original<typeof import("../lib/admin")>()),
   ops: Object.fromEntries(
-    ["donations", "jobs", "alerts", "health", "integrity", "captures", "resolve"].map((name) => [
+    ["donations", "jobs", "alerts", "health", "integrity", "captures", "resolve", "audit"].map((name) => [
       name,
       async (...args: unknown[]) => {
         calls.push({ name, args });
@@ -368,5 +368,51 @@ describe("operations review fixes", () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByText(/needs no refund/)).toBeNull();
+  });
+
+  it("shows the audit log by area, subject and date, pages it, and says who without naming anyone", async () => {
+    const event = {
+      created_at: "2026-12-01T10:00:00Z",
+      area: "creators",
+      action: "suspend",
+      actor_type: "account",
+      actor_id: "admin-1",
+      subject_type: "creator",
+      subject_id: "c1",
+      from_status: "active",
+      to_status: "suspended",
+      has_note: true,
+    };
+    const unknown = {
+      ...event,
+      action: "kyc_refreshed",
+      actor_type: "unknown",
+      actor_id: null,
+      has_note: false,
+    };
+    answers.audit = () => ok({ events: [event, unknown], total: 51 });
+    render(<Operations ctx={ctx} />);
+    fireEvent.click(screen.getByRole("button", { name: "Audit log" }));
+    expect(await screen.findByText("creator c1 · by account admin-1 · has a note")).toBeTruthy();
+    expect(screen.getAllByText(/active → suspended/)).toHaveLength(2);
+    expect(screen.getByText("creator c1 · by not recorded")).toBeTruthy();
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    });
+    fireEvent.change(screen.getByLabelText("Area"), { target: { value: "creators" } });
+    fireEvent.change(screen.getByLabelText(/^ID of the creator/), { target: { value: " c1 " } });
+    fireEvent.change(screen.getByLabelText("From (UTC)"), { target: { value: "2026-11-01" } });
+    expect(calls.filter((c) => c.name === "audit")).toHaveLength(2); // typing asks nothing
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    });
+    const none = { area: "", subject: "", from: "", to: "" };
+    expect(calls.filter((c) => c.name === "audit").map((c) => c.args)).toEqual([
+      [none, 0],
+      [none, 50],
+      [{ area: "creators", subject: "c1", from: "2026-11-01", to: "" }, 0],
+    ]);
   });
 });

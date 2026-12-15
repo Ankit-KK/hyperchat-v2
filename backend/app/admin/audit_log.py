@@ -1,0 +1,114 @@
+"""The admin audit log (18.11): one read-only list over the history tables hyperchat_app can already read.
+
+Every arm names the same columns, so a new table column never appears by itself. Never selected: notes and reasons (free
+text; only whether one exists), names, email addresses, KYC results and provider payment ids. What no history table
+records (docs/admin-audit-log.md) is not here.
+"""
+
+from datetime import datetime
+
+from psycopg.rows import dict_row
+
+FIELDS = ("created_at", "area", "action", "actor_type", "actor_id", "subject_type", "subject_id", "from_status",
+          "to_status", "has_note")
+AREAS = ("creators", "applications", "kyc", "moderation", "agencies", "payments")
+
+
+def _arm(area: str, table: str, *, action: str, subject: str, subject_id: str, at: str = "t.created_at",
+         actor_id: str = "NULL::uuid", actor: str = "", agency: str = "NULL::uuid", before: str = "NULL",
+         after: str = "NULL", note: str = "false", where: str = "true", join: str = "") -> str:
+    """One table. `actor`: how a row without an account id is labelled. It defaults to 'unknown', because deleting an
+    account also empties the column: only what the row itself proves is called automatic."""
+    label = f"CASE WHEN {actor_id} IS NOT NULL THEN 'account' {actor} ELSE 'unknown' END"
+    return (f"SELECT t.id::text AS row_id, {at} AS created_at, '{area}' AS area, {action} AS action, "
+            f"{label} AS actor_type, {actor_id} AS actor_id, '{subject}' AS subject_type, {subject_id} AS subject_id, "
+            f"{before}::text AS from_status, {after}::text AS to_status, {note} AS has_note, {agency} AS agency_id "
+            f"FROM public.{table} t {join} WHERE {where}")
+
+
+_OPERATOR = "WHEN true THEN 'operator'"
+_HAS_NOTE = "t.note IS NOT NULL"
+_AFFILIATION = "JOIN public.agency_affiliations f ON f.id = t.affiliation_id"
+_AUTO_ACTIVATED = "EXISTS (SELECT 1 FROM public.onboarding_activations o WHERE o.status_event_id = t.id)"
+
+_ARMS = (
+    _arm("creators", "creator_status_events", action="t.action", subject="creator", subject_id="t.streamer_id",
+         actor_id="t.actor_user_id", actor=f"WHEN {_AUTO_ACTIVATED} THEN 'automatic'", before="t.from_status",
+         after="t.to_status", note=f"(t.reason IS NOT NULL AND NOT {_AUTO_ACTIVATED})"),
+    # 0038 writes the note 'auto' on an automatic invitation; 0078 refuses an agency invitation by itself
+    _arm("applications", "application_events", action="t.action", subject="application", subject_id="t.signup_id",
+         actor_id="t.actor_user_id", note=f"({_HAS_NOTE} AND t.note <> 'auto')",
+         actor="WHEN t.note = 'auto' OR t.note LIKE 'agency invitation: %%' THEN 'automatic'"),
+    _arm("kyc", "kyc_enforcement_events", action="t.action", subject="creator", subject_id="t.streamer_id",
+         actor_id="t.actor_user_id", note="t.detail IS NOT NULL",  # no foreign key on the actor: empty means none
+         actor="WHEN t.operator IS NOT NULL THEN 'operator' WHEN true THEN 'automatic'"),
+    _arm("kyc", "kyc_events", action="'kyc_refreshed'", subject="account", subject_id="t.user_id",
+         actor_id="t.actor_user_id", where="t.action = 'admin_refresh'"),  # never the KYC status it found
+    _arm("kyc", "kyc_payout_holds", action="'payout_hold_cleared'", subject="account", subject_id="t.user_id",
+         at="t.cleared_at", actor_id="t.cleared_by", note="t.clear_note IS NOT NULL",
+         where="t.cleared_reason = 'admin'"),
+    _arm("moderation", "moderation_actions", action="t.action_type", subject="creator", subject_id="t.streamer_id",
+         actor_id="t.actor_user_id", before="t.previous_status", after="t.new_status", note="t.notes IS NOT NULL",
+         actor="WHEN t.action_source IN ('telegram', 'discord') THEN 'moderator' "
+               "WHEN t.action_source = 'system' THEN 'automatic'"),
+    _arm("agencies", "agency_application_events", action="'application_' || t.action", subject="agency_application",
+         subject_id="t.application_id", actor_id="t.actor_user_id", agency="t.agency_id", note=_HAS_NOTE),
+    _arm("agencies", "agency_status_events", action="'agency_' || t.action", subject="agency",
+         subject_id="t.agency_id", actor_id="t.actor_user_id", agency="t.agency_id", before="t.previous_status",
+         note=_HAS_NOTE),
+    _arm("agencies", "agency_affiliation_events", action="'affiliation_' || t.action", subject="affiliation",
+         subject_id="t.affiliation_id", actor_id="t.actor_user_id", agency="f.agency_id", join=_AFFILIATION,
+         actor="WHEN t.action = 'created' THEN 'automatic'",  # its note is the identity check's verdict: not shown
+         note=f"({_HAS_NOTE} AND t.action <> 'created')"),
+    _arm("agencies", "agency_invoice_events", action="'invoice_' || t.action", subject="invoice",
+         subject_id="t.invoice_id", actor_id="t.actor_user_id", agency="i.agency_id", before="t.from_state",
+         after="t.to_state", note=_HAS_NOTE, actor="WHEN t.actor_account_id IS NOT NULL THEN 'agency'",
+         join="JOIN public.agency_invoices i ON i.id = t.invoice_id"),
+    _arm("agencies", "agency_invoice_thresholds", action="'invoice_threshold_set'", subject="agency",
+         subject_id="t.agency_id", actor_id="t.set_by", agency="t.agency_id", note="t.reason IS NOT NULL"),
+    _arm("agencies", "agency_commission_rates", action="'commission_rate_set'", subject="affiliation",
+         subject_id="t.affiliation_id", actor_id="t.set_by", agency="t.agency_id", note="t.reason IS NOT NULL"),
+    _arm("agencies", "agency_for_cause_holds", action="'for_cause_hold_opened'", subject="agency",
+         subject_id="t.agency_id", agency="t.agency_id", note=_HAS_NOTE,
+         actor="WHEN t.opened_by = 'owner' THEN 'operator' WHEN true THEN 'automatic'"),
+    _arm("agencies", "agency_for_cause_decisions", action="'for_cause_' || t.decision", subject="agency",
+         subject_id="h.agency_id", agency="h.agency_id", actor=_OPERATOR, note=_HAS_NOTE,
+         join="JOIN public.agency_for_cause_holds h ON h.id = t.hold_id"),
+    _arm("agencies", "agency_commission_loss_approvals", action="'commission_loss_approved'", subject="affiliation",
+         subject_id="t.affiliation_id", agency="f.agency_id", actor=_OPERATOR, note=_HAS_NOTE, join=_AFFILIATION),
+    _arm("agencies", "agency_commission_hold_lifts", action="'commission_hold_lifted'", subject="agency",
+         subject_id="t.agency_id", agency="t.agency_id", actor=_OPERATOR, note=_HAS_NOTE),
+    _arm("agencies", "agency_margin_cost_inputs", action="'margin_cost_recorded'", subject="platform",
+         subject_id="NULL::uuid", actor=_OPERATOR, note="t.evidence IS NOT NULL"),
+    _arm("payments", "payment_accounting_events", action="'accounting_changed'", subject="platform",
+         subject_id="NULL::uuid", actor=_OPERATOR, note="t.reason IS NOT NULL",
+         before="concat_ws('/', t.from_state, t.from_mode, t.from_stripe_mode)",
+         after="concat_ws('/', t.to_state, t.to_mode, t.to_stripe_mode)"),
+    # the payment id stays out; the context is written by system_alert_record, the actor always an account id
+    _arm("payments", "system_alerts", action="'capture_resolved'", subject="payment", subject_id="NULL::uuid",
+         actor_id="(t.context->>'actor_user_id')::uuid",
+         where="t.context->>'kind' = 'captured_without_donation_resolved'"),
+)
+_EVENTS = "(" + " UNION ALL ".join(_ARMS) + ") e"
+
+
+async def search(connection_factory, *, since: datetime, until: datetime, area: str | None, action: str | None,
+                 actor: str | None, subject: str | None, limit: int, offset: int) -> tuple[list[dict], int]:
+    """Events from `since` up to (not including) `until`, newest first. `subject` is the row's own subject or, for an
+    agency, everything recorded under that agency."""
+    where = ["e.created_at >= %(since)s", "e.created_at < %(until)s"]
+    for value, condition in ((area, "e.area = %(area)s"), (action, "e.action = %(action)s"),
+                             (actor, "e.actor_id = %(actor)s"),
+                             (subject, "(e.subject_id = %(subject)s OR e.agency_id = %(subject)s)")):
+        if value is not None:
+            where.append(condition)
+    params = {"since": since, "until": until, "area": area, "action": action, "actor": actor, "subject": subject,
+              "limit": limit, "offset": offset}
+    source = f"FROM {_EVENTS} WHERE {' AND '.join(where)}"
+    async with connection_factory() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(f"SELECT count(*) AS n {source}", params)
+        total = (await cur.fetchone())["n"]
+        await cur.execute(f"SELECT {', '.join('e.' + f for f in FIELDS)} {source} "
+                          "ORDER BY e.created_at DESC, e.area, e.action, e.row_id LIMIT %(limit)s OFFSET %(offset)s",
+                          params)
+        return await cur.fetchall(), total
