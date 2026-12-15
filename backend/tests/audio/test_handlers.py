@@ -8,6 +8,7 @@ import re
 import uuid
 from decimal import Decimal
 
+import psycopg
 import pytest
 
 from app.audio.handlers import (
@@ -47,6 +48,7 @@ class FakeRepo:
     def __init__(self, row: dict | None) -> None:
         self.row, self.commands, self.blocked, self.fail_probe = row, (0, False), 0, False
         self.blocks, self.hashes, self.urls, self.transcripts, self.ai_queries = [], [], {}, {}, []
+        self.save_errors, self.stores = [], True
         self.ready = []  # Phase 9: audio-ready outbox events written by the completion effects
 
     async def donation_context(self, did):
@@ -72,9 +74,11 @@ class FakeRepo:
         self.ready.append(did)
         return True
 
-    async def insert_transcript(self, cur, **kw):
+    async def store_transcript(self, **kw):
+        if self.save_errors:
+            raise self.save_errors.pop()
         self.transcripts[kw["donation_id"]] = kw
-        return True
+        return self.stores
 
 
 class FakeSpeech:
@@ -551,6 +555,61 @@ def test_transcription_checks_again_after_the_fetch_and_before_the_paid_call(cha
     job = Job(str(uuid.uuid4()), "voice_transcription", DID, {"donation_id": DID}, 1, 3, "w", False)
     done = asyncio.run(VoiceTranscriptionHandler(repo, store, sarvam).run(job))
     assert done.result == {"outcome": "skipped", "reason": reason} and sarvam.calls == [] and done.effects is None
+
+
+def voice_job(*, reclaimed=False, **repo_state):
+    """(handler, job, repo, provider) of a voice donation whose file is there; saves are retried without waiting."""
+    repo, store, sarvam = FakeRepo(donation(voice_message_url=f"{BASE}/{VOICE_KEY}")), InMemoryObjectStore(BASE), FakeSarvam()
+    vars(repo).update(repo_state)
+    store.objects[VOICE_KEY] = StoredObject(b"OPUS-BYTES", "audio/webm", "", {})
+    handler = VoiceTranscriptionHandler(repo, store, sarvam)
+    handler.save_delays = (0, 0, 0, 0)
+    return handler, Job(str(uuid.uuid4()), "voice_transcription", DID, {"donation_id": DID}, 1, 3, "w", reclaimed), repo, sarvam
+
+
+def test_a_paid_answer_is_saved_again_not_bought_again():
+    handler, job, repo, sarvam = voice_job(save_errors=[psycopg.OperationalError("down") for _ in range(4)])
+    assert asyncio.run(handler.run(job)).result["outcome"] == "transcribed"
+    assert len(sarvam.calls) == 1 and repo.transcripts[DID]["transcript"] == "namaste"
+
+
+def test_a_database_that_stays_away_ends_the_attempt_after_one_call():
+    handler, job, repo, sarvam = voice_job(save_errors=[psycopg.OperationalError("down") for _ in range(9)])
+    with pytest.raises(psycopg.OperationalError):
+        asyncio.run(handler.run(job))
+    assert len(sarvam.calls) == 1 and repo.transcripts == {}
+
+
+def test_a_transcript_the_database_declines_is_reported_as_not_stored():
+    handler, job, _, _ = voice_job(stores=False)
+    assert asyncio.run(handler.run(job)).result["outcome"] == "not_stored"
+
+
+def test_a_job_taken_over_from_a_lost_worker_never_calls_the_provider():
+    handler, job, repo, sarvam = voice_job(reclaimed=True)
+    with pytest.raises(Permanent, match="earlier_attempt_interrupted"):
+        asyncio.run(handler.run(job))
+    repo.row = {**repo.row, "transcribed": True}
+    assert asyncio.run(handler.run(job)).result["reason"] == "already_transcribed" and sarvam.calls == []
+
+
+@pytest.mark.parametrize("at", ["transcribe", "store_transcript"])
+def test_a_shutdown_during_the_call_or_the_save_is_final(at):
+    handler, job, repo, sarvam = voice_job()
+
+    async def scenario():
+        reached = asyncio.Event()
+
+        async def hang(*_, **__):
+            reached.set()
+            await asyncio.Event().wait()
+        setattr(sarvam if at == "transcribe" else repo, at, hang)
+        task = asyncio.create_task(handler.run(job))
+        await asyncio.wait_for(reached.wait(), 5)
+        task.cancel()
+        with pytest.raises(Permanent, match="interrupted"):
+            await task
+    asyncio.run(scenario())
 
 
 def test_transcription_failures():

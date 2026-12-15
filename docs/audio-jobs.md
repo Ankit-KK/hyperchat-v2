@@ -98,7 +98,7 @@ The donation is re-read when the job runs. If it is gone, unpaid, no longer appr
   - **404** for an unknown donation or another creator's donation; **409** when there is no voice message.
   - **409** for a donation that was fully refunded or reversed (Q-69). One reversed after the request is skipped by the job. No provider is called in either case. A transcript made earlier stays readable, and a partly refunded donation can still be transcribed.
     - The job reads the donation again after fetching the voice file, directly before the paid call. A reversal applied by then means no call.
-    - A reversal that arrives **during** the provider call cannot undo the call, so that one call is paid. Its transcript is not stored: storing locks the donation row and checks again, and it waits for a reversal that is being applied at that moment. The job then ends as `succeeded` with the outcome `transcribed`, and the worker logs `transcript not stored`.
+    - A reversal that arrives **during** the provider call cannot undo the call, so that one call is paid. Its transcript is not stored: storing locks the donation row and checks again, and it waits for a reversal that is being applied at that moment. The job then ends as `succeeded` with the outcome `not_stored`. The owner accepts that such a call can cost money.
     - A reversal applied after the transcript was stored leaves it readable.
     - "Fully reversed" means the same as for playback (REQ-P1): accounting has **applied** refunds or lost disputes for the whole captured amount. A refund that accounting has not applied (accounting off or frozen, a hold, an open dispute, an imported donation) does not count.
   - **429** after 30 requests per creator per hour; **503** when transcription is unavailable.
@@ -107,6 +107,18 @@ The donation is re-read when the job runs. If it is gone, unpaid, no longer appr
   - Reads only that donation's own Phase 6 voice object: validated key, size-capped read (5 MB) from this environment's bucket. Never a URL from the request.
   - Sends it to Sarvam `speech-to-text-translate` (`saaras:v3`, mode `transcribe`).
   - Stores the transcript once in `donation_transcripts`. It is never re-run per dashboard view.
+- **Why a reversal and the write cannot miss each other:** every function that applies or undoes a reversal locks the donation row (`FOR UPDATE`). Storing first takes `FOR SHARE` on the same row, then inserts in a new statement that checks the reversal, in one `READ COMMITTED` transaction. So the reversal is either committed and seen, or it waits until the transcript is stored.
+- **No second paid call on a retry:**
+
+  | What happens | Result |
+  |---|---|
+  | The provider answered and saving fails | The save is tried 5 times in about 15 seconds. If the database stays away, the answer is lost and the job fails later without a new call |
+  | The worker stops during the call or before the save (shutdown) | The job fails as `interrupted`. It is not put back in the queue |
+  | The worker is killed, or its lease runs out | The worker that takes the job over makes no call: it fails as `earlier_attempt_interrupted`, or is skipped when a transcript exists. A slow first worker still stores its answer |
+
+  - A failed job shows as `failed`, and the creator can ask again. That is a new request, so it can be a second paid call.
+  - A job taken over after its worker died **before** the paid call also fails. The job row does not record whether the call had started.
+  - **Not excluded:** a timeout, a lost connection or an unreadable answer is retried (at most 3 attempts in all), and the provider may have charged for the attempt that failed. The same holds for a new request made while a slow first worker is still in its call. Excluding these needs a stored record of each started call, or an idempotency key at the provider.
 
 ## Configuration (`/etc/hyperchat/api.env`, names only)
 `HYPERCHAT_AUDIO_PROVIDERS_ENABLED` (default `false`), `HYPERCHAT_MINIMAX_API_KEY`, `HYPERCHAT_ELEVENLABS_API_KEY`,

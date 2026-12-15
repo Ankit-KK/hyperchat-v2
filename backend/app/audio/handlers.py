@@ -25,9 +25,12 @@ same completion transaction writes the realtime 'audio-ready' event (app.realtim
 
 voice_transcription (requested from the dashboard). Reads only the donation's own voice object (validated
 key, size-capped read), sends it to Sarvam and stores the transcript once. The donation is read again directly before
-the paid call, and the transcript is stored only if the donation is not fully reversed at that moment (Q-69).
+the paid call, and the transcript is stored only if the donation is not fully reversed at that moment (Q-69). At most one
+paid call per request once the provider has answered: the answer is stored at once, not in the job's completion, and an
+attempt that was cut off during or after the call is never repeated automatically (docs/audio-jobs.md).
 """
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -35,6 +38,8 @@ import random
 import re
 from dataclasses import dataclass
 from decimal import Decimal
+
+import psycopg
 
 from app.audio import text as tts_text
 from app.audio.moderation import Decision, moderate_for_tts
@@ -288,6 +293,7 @@ class DonationAudioHandler:
 class VoiceTranscriptionHandler:
     kind = "voice_transcription"
     backoff = Backoff(base_seconds=30, cap_seconds=300, jitter=0.2)
+    save_delays = (1, 2, 4, 8)  # seconds between tries to store a paid answer; well inside the job's lease
 
     def __init__(self, repo: AudioRepository, store: ObjectStore | None,
                  provider: TranscriptionProvider | None) -> None:
@@ -307,6 +313,8 @@ class VoiceTranscriptionHandler:
         d = await self.repo.donation_context(did)
         if skip := self._skip(d):
             return skip
+        if job.reclaimed:  # the worker that lost it may have paid already; the creator can ask again
+            raise Permanent("earlier_attempt_interrupted")
         if self.provider is None or self.store is None:
             raise Permanent("providers_disabled")
         try:  # only ever this donation's own Phase 6 voice object in this environment's bucket
@@ -324,13 +332,26 @@ class VoiceTranscriptionHandler:
             raise Retryable("storage_unavailable") from None
         if skip := self._skip(await self.repo.donation_context(did)):  # it may have changed while the file was fetched
             return skip
-        transcript = await self.provider.transcribe(audio)
+        try:
+            transcript = await self.provider.transcribe(audio)
+            stored = await self._save(did, d["streamer_id"], transcript)
+        except asyncio.CancelledError:  # shutdown: a released job would be run, and paid for, again
+            raise Permanent("interrupted") from None
+        return Done({"outcome": "transcribed" if stored else "not_stored", "chars": len(transcript)})
 
-        async def effects(cur) -> None:
-            if not await self.repo.insert_transcript(cur, donation_id=did, streamer_id=d["streamer_id"],
-                                                     transcript=transcript, model=self.provider.model):
-                log.info("transcript not stored", extra={"reason": "reversed_or_already_transcribed"})
-        return Done({"outcome": "transcribed", "chars": len(transcript)}, effects)
+    async def _save(self, did: str, streamer_id: str, transcript: str) -> bool:
+        """False when the donation is fully reversed by now or another worker stored one. After the last try the
+        database error ends the attempt; the lease expires and the job fails without another call (above)."""
+        for delay in (*self.save_delays, None):
+            try:
+                return await self.repo.store_transcript(donation_id=did, streamer_id=streamer_id,
+                                                        transcript=transcript, model=self.provider.model)
+            except psycopg.Error as exc:
+                if delay is None:
+                    raise
+                log.warning("transcript not saved yet", extra={"reason": "database_unavailable",
+                                                               "error": type(exc).__name__})
+                await asyncio.sleep(delay)
 
     async def fallback(self, job: Job, reason: str) -> Effects | None:
         return None

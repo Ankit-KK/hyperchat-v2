@@ -6,7 +6,8 @@
   audio_ready        Phase 9: the realtime 'audio-ready' event, only while the donation is paid + approved and
                      its audio is resolved (app.realtime.outbox.emit_audio_ready)
 
-All run inside the job's completion transaction (app.jobs.queue.finish), fenced by the job lease.
+All run inside the job's completion transaction (app.jobs.queue.finish), fenced by the job lease, except the transcript:
+it is paid for, so it is stored on its own as soon as it arrives (store_transcript).
 """
 
 import hashlib
@@ -108,8 +109,8 @@ class AudioRepository:
     @staticmethod
     async def insert_transcript(cur, *, donation_id: str, streamer_id: str, transcript: str, model: str) -> bool:
         """Whether it was stored. Every writer of a reversal holds the donation row FOR UPDATE, so after this lock a
-        reversal is either committed (the INSERT, a new statement, sees it) or starts after this transaction. No
-        deadlock: this transaction holds only its own job row, which accounting never touches."""
+        reversal is either committed (READ COMMITTED: the INSERT, a new statement, sees it) or starts after this
+        transaction. No deadlock: the donation row is the only lock this transaction waits for."""
         await cur.execute("SELECT 1 FROM public.donations WHERE id = %s FOR SHARE", (donation_id,))
         await cur.execute(f"""
             INSERT INTO public.donation_transcripts (donation_id, streamer_id, transcript, provider, model)
@@ -117,6 +118,10 @@ class AudioRepository:
             ON CONFLICT (donation_id) DO NOTHING
         """, (streamer_id, transcript, model, donation_id))
         return cur.rowcount == 1
+
+    async def store_transcript(self, **kw) -> bool:
+        async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+            return await self.insert_transcript(cur, **kw)
 
     # ── dashboard transcription endpoints ───────────────────────────────────
     async def voice_donation(self, streamer_id: str, donation_id: str) -> dict | None:
