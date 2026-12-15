@@ -634,6 +634,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audit
+         * @description Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`
+         *     (naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,
+         *     affiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never
+         *     returned, only whether one exists.
+         */
+        get: operations["audit_api_v1_admin_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/creators": {
         parameters: {
             query?: never;
@@ -2221,6 +2244,26 @@ export interface paths {
         };
         /** Session */
         get: operations["session_api_v1_auth_session_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dashboard/streamers/{streamer}/agency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Creator Agency
+         * @description The creator's own agency and the partnership's status and dates; never a commission figure or a reason.
+         */
+        get: operations["creator_agency_api_v1_dashboard_streamers__streamer__agency_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3900,6 +3943,23 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** AgencyPartnership */
+        AgencyPartnership: {
+            /**
+             * Accepted At
+             * Format: date-time
+             */
+            accepted_at: string;
+            /** Agency Name */
+            agency_name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "active" | "closed" | "terminated";
+            /** Terminated At */
+            terminated_at: string | null;
+        };
         /** AgencyReinstateIn */
         AgencyReinstateIn: {
             /** Note */
@@ -3991,6 +4051,62 @@ export interface components {
         AudioReplace: {
             /** Audio Key */
             audio_key: string;
+        };
+        /**
+         * AuditEvent
+         * @description The fixed field list of the audit log: an extra column fails the request instead of reaching the answer.
+         */
+        AuditEvent: {
+            /** Action */
+            action: string;
+            /** Actor Id */
+            actor_id: string | null;
+            /**
+             * Actor Type
+             * @enum {string}
+             */
+            actor_type: "account" | "agency" | "moderator" | "operator" | "automatic" | "unknown";
+            /**
+             * Area
+             * @enum {string}
+             */
+            area: "creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** From Status */
+            from_status: string | null;
+            /** Has Note */
+            has_note: boolean;
+            /** Subject Id */
+            subject_id: string | null;
+            /** Subject Type */
+            subject_type: string;
+            /** To Status */
+            to_status: string | null;
+        };
+        /** AuditPage */
+        AuditPage: {
+            /**
+             * Date From
+             * Format: date-time
+             */
+            date_from: string;
+            /**
+             * Date To
+             * Format: date-time
+             */
+            date_to: string;
+            /** Events */
+            events: components["schemas"]["AuditEvent"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
         };
         /** BannedDonor */
         BannedDonor: {
@@ -4129,6 +4245,10 @@ export interface components {
             razorpay_payment_id: string;
             /** Razorpay Signature */
             razorpay_signature: string;
+        };
+        /** CreatorAgency */
+        CreatorAgency: {
+            partnership: components["schemas"]["AgencyPartnership"] | null;
         };
         /** CreatorCreate */
         CreatorCreate: {
@@ -6029,6 +6149,8 @@ export interface operations {
         parameters: {
             query?: {
                 state?: "submitted" | "under_review" | "approved" | "rejected" | "invalidated" | "all";
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -6422,6 +6544,44 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    audit_api_v1_admin_audit_get: {
+        parameters: {
+            query?: {
+                area?: ("creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments") | null;
+                action?: string | null;
+                actor_id?: string | null;
+                subject_id?: string | null;
+                date_from?: string | null;
+                date_to?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
                 };
             };
             /** @description Validation Error */
@@ -6867,6 +7027,7 @@ export interface operations {
             query?: {
                 status?: string;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -9255,6 +9416,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignedIn"];
+                };
+            };
+        };
+    };
+    creator_agency_api_v1_dashboard_streamers__streamer__agency_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatorAgency"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

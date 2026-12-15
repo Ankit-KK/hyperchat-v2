@@ -352,6 +352,12 @@ On a VPS loss the journal is gone too: re-apply from the Discord alerts and the 
 complete record" column for anything they do not cover (for example changes made before `authority_changed`
 existed, or an alert that was never delivered: `GET /api/v1/admin/alerts?delivered=false` on the damaged database).
 
+Agency, payout-batch, payout-export and settlement-import events written by a release before the security-log fix
+(`backend/app/security/audit.py`, `_CHECKED`) carry the admin and the time but NOT the agency, affiliation, invoice,
+batch, file hash or row count: for those lines read the damaged database's remains or the off-site copies, and treat
+an old `payout_export_delivered` line with no batch as "some batch was exported": export nothing until the owner names
+it. A line with `refused_fields` had a value the logger refused; only the field's name is kept.
+
 | Undone by the restore | Re-apply from | With no complete record |
 |---|---|---|
 | Sessions | (the sessions step: every restored session is ended) | same |

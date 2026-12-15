@@ -4,9 +4,12 @@ writes nothing and needs no grant; an import needs a grant even in draft and an 
 receipt has NO write route (the owner records it with psql); the admins read receipts and reconciliations."""
 
 import hashlib
+import json
+import logging
 import uuid
 import pytest
 
+from app.core.logging import JsonFormatter
 from tests.integration import DOMAIN, ORIGIN, new_browser, requires_db, signed_in
 from tests.payments.test_accounting_db import _creator
 from tests.payments.test_ledger_settlement_db import (  # noqa: F401 (_clean: the autouse fixture)
@@ -109,7 +112,8 @@ def test_an_import_needs_a_grant_even_in_draft_and_a_forged_grant_is_refused(api
     assert _counts() == (0, 0, 0, 0)
 
 
-def test_a_real_grant_imports_the_file_once_and_a_stored_file_spends_no_grant(api):
+def test_a_real_grant_imports_the_file_once_and_a_stored_file_spends_no_grant(api, caplog):
+    caplog.set_level(logging.INFO, "hyperchat.security")
     pid, body = _donation_and_csv()
     sha = hashlib.sha256(body).hexdigest()
     b, headers = admin_browser(api, "stl-import")
@@ -136,6 +140,9 @@ def test_a_real_grant_imports_the_file_once_and_a_stored_file_spends_no_grant(ap
     r = _post(b, headers, body, _url(), grant=again)  # the same bytes: answered without spending the grant
     assert r.status_code == 200 and r.json()["result"] == "already_imported" and not consumed(again)
     assert _counts() == (1, 1, 1, 1)
+    [line] = [json.loads(JsonFormatter().format(r)) for r in caplog.records
+              if r.getMessage() == "ledger_settlement_imported"]  # docs/backup-recovery.md reads these
+    assert (line["provider"], line["sha256"], line["rows"], line["batch_id"]) == ("razorpay", sha, 1, listed[0]["id"])
 
 
 def test_the_custody_name_must_equal_the_computed_hash_and_a_conflicting_file_spends_no_grant(api):

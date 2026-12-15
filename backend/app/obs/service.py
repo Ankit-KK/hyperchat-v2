@@ -14,7 +14,7 @@ from app.authz.dependencies import StreamerAccess
 from app.core.errors import ApiError
 from app.obs.media import SILENCE_PATH
 from app.dashboard.moderation import actor_label
-from app.obs.queue import AudioQueue, ClaimResult, NotReplayable, ReplayRateLimited
+from app.obs.queue import AudioQueue, ClaimResult, NotReplayable, ReplayedJustNow, ReplayRateLimited
 from app.obs.tokens import TokenRepository, obs_urls
 from app.realtime.auth import AUTH_ENDPOINT
 from app.realtime.channels import OBS_SUFFIXES, channel_name, obs_channel_name, token_tag
@@ -103,6 +103,9 @@ class ObsService:
                            "not_replayable") from None
         except ReplayRateLimited:  # the database's own count (migration 0054)
             raise ApiError(429, "Too many requests", "rate_limited") from None
+        except ReplayedJustNow:
+            raise ApiError(409, "This alert was replayed a moment ago. Wait a few seconds to replay it again",
+                           "replayed_just_now") from None
         log.info("donation audio replay queued", extra={"streamer_id": access.streamer.id, "donation_id": donation_id})
         return {"result": "queued", "donation_id": donation_id}
 

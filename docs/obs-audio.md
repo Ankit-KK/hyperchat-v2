@@ -140,7 +140,8 @@ The `Origin` must be absent, allow-listed, or the API's own origin (the player i
   - claim / next: 120 per minute per token
   - session: 30 per minute per token
   - donor picture: 30 per minute per token
-  - replay: 30 per hour per creator
+  - replay: 30 per hour per creator, and one per donation every 10 seconds (REQ-P3): a repeated or simultaneous request
+    gets 409 and changes nothing; it still counts towards the API's 30 requests
 
 ## Player
 
