@@ -455,7 +455,7 @@ def test_a_confirmed_delivery_is_never_overwritten_while_its_answer_is_being_sto
 
 def test_two_workers_expiring_the_same_emails_end_each_one_once():
     """One worker's expiry is open while the other's starts and finishes; then both at the same moment."""
-    cids = [activated()[0] for _ in range(4)]
+    cids = [activated(f"expire{n}")[0] for n in range(4)]
 
     def row(cid):
         with db() as conn:
