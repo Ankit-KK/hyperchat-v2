@@ -1394,6 +1394,7 @@ _W5_TABLES = ("ledger_payout_rules", "ledger_review_thresholds", "ledger_adjustm
 _BATCH_TABLES = ("ledger_payout_approval_policy", "ledger_payout_batches", "ledger_payout_batch_lines",
                  "ledger_payout_batch_events", "ledger_payout_manifests")  # 0090
 _EXPORT_TABLES = ("ledger_payout_exports", "ledger_payout_export_deliveries")  # 0097
+_RESERVE_TABLES = ("ledger_platform_reserve_limits", "ledger_platform_reserve_movements")  # 0101
 _PAYOUT_EXPORT_PINS = {  # md5(prosrc), read on PG17 (CI is PG17 only); the replaced 0090 functions (every payout action
     # now takes the payout lock through ledger_payout_lock; the close applies 0084's blocks, LB-0090), the W4 check, the
     # export, and the L2 fence's lock helper and trigger function; reject is owner-only (owner decision 12-13)
@@ -2571,6 +2572,32 @@ HEAD_DELTAS = {
                              "hyperchat_app only): ledger_admin_summary names the batch close's own exclusion (0097's "
                              "text) and 0084's gate per provider, and both readers take 0098's settlement record as the "
                              "settled marker; no table, grant, trigger or role changes and no write"),
+    "0101": _delta(
+        "platform reserve records (row 7.8, 0101 on 0100; owner decision A8 C 2026-12-13): RECORDS ONLY. Two append-only "
+        "owner-owned tables (0067's ledger_entries_append_only, the owner too; hyperchat_readonly SELECT only; the "
+        "verifier reads none of their rows) and three functions only the owner may execute (set the limits, record a "
+        "movement, read the position; none is SECURITY DEFINER). The limits ship empty, so every movement is refused. "
+        "No payout, creator or agency figure reads them and no existing object is replaced.",
+        functions={"ledger_platform_reserve_limits_set": _fn(
+                       "p_min_balance_inr_paise bigint, p_max_balance_inr_paise bigint, p_max_movement_inr_paise bigint, "
+                       "p_effective_from timestamp with time zone, p_reason text", "bigint", "plpgsql", _SPT_ONLY),
+                   "ledger_platform_reserve_record": _fn(
+                       "p_kind text, p_amount_inr_paise bigint, p_reason text, p_evidence_ref text, "
+                       "p_evidence_sha256 text, p_approval_ref text", "record", "plpgsql", _SPT_ONLY),
+                   "ledger_platform_reserve_position": _fn("p_as_of timestamp with time zone", "record", "plpgsql",
+                                                           _SPT_ONLY, volatile="s")},
+        pins={"ledger_platform_reserve_limits_set": "937ea2679b00142f5c3f81d0cd4fbafe",  # md5(prosrc), PostgreSQL 17
+              "ledger_platform_reserve_record": "5cb2a6c2fd85cb789de50065ea160eee",
+              "ledger_platform_reserve_position": "63ad862d9bdf8e0d19db2308cb55b303"},
+        triggers={(t, f"{t}_append_only{suffix}"): ("ledger_entries_append_only", "BEFORE", level, frozenset(events))
+                  for t in _RESERVE_TABLES
+                  for suffix, level, events in (("", "ROW", ("UPDATE", "DELETE")), ("_truncate", "STATEMENT", ("TRUNCATE",)))},
+        fn_acls={"ledger_platform_reserve_limits_set": frozenset(), "ledger_platform_reserve_record": frozenset(),
+                 "ledger_platform_reserve_position": frozenset()},
+        relations={t: {"data": False} for t in _RESERVE_TABLES},
+        table_acls={t: {"hyperchat_readonly": ("SELECT",)} for t in _RESERVE_TABLES},
+        runtime_rights={t: frozenset() for t in _RESERVE_TABLES},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
