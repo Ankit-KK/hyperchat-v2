@@ -23,11 +23,18 @@ Repository-side backup, verification and recovery for HyperChat V2 (A3).
 | Production backup tools | `app/backup/{sets,offsite}.py` of a merged commit and a venv with the boto3 closure, for production's off-site unit only | `/opt/hyperchat-backup-tools/releases/<commit>`, `current` link ([below](#production-tools-tree)) |
 
 ### Environments
+PostgreSQL 17 is the only application version. PostgreSQL 15 is used only to restore retained historical sets (every set taken
+before 2026-12-07 is a PostgreSQL 15 dump, and `restore_check` refuses any `pg_restore` of another major): CI keeps that path
+tested (`backend/tests/backup/test_pg15_historical_restore.py` restores a real PG15-format set with the PG15 tools and shows the
+17 tools refuse it; the job fails, never skips, when the PG15 tools are missing). That test builds its PG15 set at the current
+migration head; if a migration ever needs PostgreSQL 16 or later, pin the test to the retained sets' revision (0077) instead of
+dropping it.
+
 | | Production | DEV |
 |---|---|---|
 | Database | `hyperchat` | `hyperchat_dev` |
 | Cluster | `17/hyperchat`, port 5432 | `17/hyperchat_dev`, port 5433 (DEV's own host, PostgreSQL 17, since 2026-12-07); before that `15/restoretest`, port 5433, on the shared VPS |
-| Tools | `/usr/lib/postgresql/17/bin` | the cluster's major: `/usr/lib/postgresql/15/bin` or `/usr/lib/postgresql/17/bin` |
+| Tools | `/usr/lib/postgresql/17/bin` | `/usr/lib/postgresql/17/bin`; `/usr/lib/postgresql/15/bin` **only** to check and restore the retained historical sets taken on `15/restoretest` |
 | Local directory | `/var/backups/hyperchat` (root 0700) | `/var/backups/hyperchat-dev` (root 0700) |
 | KYC witness | `/var/lib/hyperchat-kyc/prod.witness` | `/var/lib/hyperchat-kyc/dev.witness` |
 | Off-site prefix | `prod/` | `dev/` |
@@ -362,6 +369,10 @@ existed, or an alert that was never delivered: `GET /api/v1/admin/alerts?deliver
 | Agency closures | `agency_closed` events (they name the agency and the cause) | close each again: `POST /api/v1/admin/agencies/{id}/close` with the recorded cause (the event names it; it re-terminates partnerships and re-revokes invitations and sessions) |
 | Agency suspensions (0080; a for-cause suspension or closure also opens a for-cause hold, and the owner's for-cause decisions and hold releases are database records a restore can undo) | `agency_suspended` and `agency_closed` events (they name the agency and the cause) | suspend each again: `POST /api/v1/admin/agencies/{id}/suspend` with the recorded cause; the owner re-records any for-cause decision or hold release made after the backup from the owner's own records |
 | Agency invoice invalidations and threshold raises (an invalidated invoice is `approved` again, a raised threshold is lower again) | `agency_invoice_decided` events with `action=invalidate` and `agency_invoice_threshold_set` events (they name the invoice or agency) | invalidate each again and re-set each threshold from the owner's records; invoice PDFs live in the private invoice bucket, outside the database backup |
+| Payout batch rejections (shadow, migration 0090: a rejected batch is open again and its voided instructions count as paid again) | `payout_batch_rejected` events (they name the batch) | reject each batch again that is still open: `POST /api/v1/admin/payouts/batches/{id}/reject` with a reason; a batch past its approval window is expired by the next walk anyway. Also re-record the payout approver row if the owner changed it after the backup (schema owner, owner-run SQL in PR #282) |
+| Settlement imports (0094; shadow evidence: a restore drops the batches imported after its point, and their matches and reconciliations with them) | `ledger_settlement_imported` log lines (provider, sha256, rows) and the custody store: the owner's encrypted originals, each named by its SHA-256 (`docs/ledger-settlements.md`) | re-import each lost file from the custody store with `expected_sha256` = its name: a file that does not hash to its name, or whose name is not a SHA-256 the custody store holds, is never imported (`sha256_mismatch`); then, as the owner, `SELECT public.ledger_settlement_rematch(NULL, NULL)` and `SELECT public.ledger_settlement_reconcile('razorpay', NULL)` (and `'stripe'`). Until then those payments read as unsettled and every payout stays blocked (L-FX-1) |
+| Settlement receipts (0094; the owner's bank-receipt entries have no file: a restore drops those entered after its point) | `ledger_settlement_receipt_recorded` log lines no longer exist (there is no app route); the bank statements are the record | re-enter each from the statement **as the owner, with psql** (`SELECT public.ledger_settlement_receipt_record(...)`, see `docs/ledger-settlements.md`); a bank reference is unique, so a repeat is refused rather than doubled; until then the settlement reads `no_receipt` or `late`, a status with no payout effect |
+| Payout exports (migration 0097: a restore forgets that a batch was exported, so a second export of the same batch becomes possible) | `payout_export_delivered` security log lines (they name the batch and its sha256) and the off-site copies of `ledger_payout_exports` | before ANY export after a restore, check the log: a batch with a recorded export is never exported again from the restored database; reject it (`POST /api/v1/admin/payouts/batches/{id}/reject`) only after the owner confirms nothing was paid from the earlier file |
 | Agency verification revocations (a revoked verification is current again; approvals and payments would pass) | `agency_verification_revoked` events (they name the agency) | revoke each again: `POST /api/v1/admin/agencies/{id}/verification` with `action=revoke` and the recorded reason |
 | Moderator removals | `moderator_removed` events | review each creator's moderators with the creator |
 | Owner transfers | `creator_owner_transferred` events | transfer again from the owner's records |
@@ -401,7 +412,7 @@ existed, or an alert that was never delivered: `GET /api/v1/admin/alerts?deliver
 
 ### VPS failure / restoration to a new VPS
 1. **Provision [APPROVAL]:**
-   - A new Ubuntu VPS, PostgreSQL 17 (production) / 15 (DEV) clusters.
+   - A new Ubuntu VPS, PostgreSQL 17 clusters (production and DEV; PostgreSQL 17 is the only application version).
    - `deploy/postgres/setup_cluster.sh`, `roles.sql`, pg_hba / pg_ident (`deploy/README.md`).
    - OS users `hyperchat`, `hyperchat-prod`, `hyperchat-[prod-]stepup`.
 2. **Releases:** deploy the same commit the old server ran; never an unreviewed one.

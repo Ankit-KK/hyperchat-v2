@@ -7,10 +7,15 @@ import type { Creator, Goal, Pricing } from "./creator";
 // The typed client is replaced per test: each API path answers from `answers`.
 type Answer = { ok: true; status: number; data: unknown } | { ok: false; error: unknown };
 const answers = new Map<string, Answer>();
+const reads: { path: string; tags?: string[] }[] = [];
 vi.mock("../../../lib/api", () => ({
-  serverApi: () => ({
+  creatorTag: (slug: string) => `creator:${slug}`,
+  serverApi: ({ tags }: { tags?: string[] } = {}) => ({
     get: async (path: string) =>
-      answers.get(path) ?? { ok: false, error: { kind: "network", error: "down" } },
+      (reads.push({ path, tags }) && answers.get(path)) ?? {
+        ok: false,
+        error: { kind: "network", error: "down" },
+      },
   }),
 }));
 
@@ -149,6 +154,21 @@ describe("creator page", () => {
     const { container } = render(await CreatorPage(params()));
     expect(container.querySelectorAll("img")).toHaveLength(0);
     expect(screen.getByTestId("background-placeholder")).toBeTruthy();
+  });
+
+  it("tags the creator, pricing and goal reads with the creator, so POST /api/revalidate can expire them", async () => {
+    serve(creator);
+    reads.length = 0;
+    render(await CreatorPage(params()));
+    const paths = reads.map((r) => r.path);
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "/api/v1/public/streamers/{slug}",
+        "/api/v1/public/streamers/{slug}/pricing",
+        "/api/v1/public/streamers/{slug}/goal",
+      ]),
+    );
+    expect(reads.every((r) => r.tags?.length === 1 && r.tags[0] === "creator:tsukii")).toBe(true);
   });
 
   it("hides the goal when none is active, and pricing when its call fails", async () => {

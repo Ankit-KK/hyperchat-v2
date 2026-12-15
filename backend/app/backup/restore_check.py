@@ -52,7 +52,9 @@ RUNTIME_ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperch
                  "hyperchat_stepup", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
                  "hyperchat_rates",  # hyperchat_rates: migration 0065 (F-1)
                  "hyperchat_invoice_scan",  # migration 0077 (D2): the agency invoice PDF scanner
-                 "hyperchat_ledger")  # 0067: NOLOGIN, but its EXECUTE grants are checked like every roles.sql role
+                 "hyperchat_ledger_poster",  # migration 0087: the ledger poster
+                 "hyperchat_ledger",  # 0067: NOLOGIN, but its EXECUTE grants are checked like every roles.sql role
+                 "hyperchat_settle")  # migration 0099 (A5): the read-only settlement sync
 # T26: what each runtime role may do on every public function and table (per privilege) that existed at any revision
 # up to PROTECTED_THROUGH, and the revision from which that holds (an older set legitimately
 # shows a wider grant: FU-3). Generated from a clean step-by-step migration (tests/backup/protected_objects_gen.py),

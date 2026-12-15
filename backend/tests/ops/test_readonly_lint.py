@@ -78,6 +78,33 @@ def test_a_reviewed_exception_is_reported_as_allowed_and_passes(tmp_path):
     assert "check.sh:1: allowed: redirect `>`" in r.stdout
 
 
+@pytest.mark.parametrize("line, construct", [
+    # INC-1 (2026-12-09): a "read-only" `lxc list` on Oracle DEV ran the lxd-installer wrapper and installed LXD.
+    ("lxc list", "lxc (installs on first use)"), ("sudo -n lxc list", "lxc (installs on first use)"),
+    ("/usr/sbin/lxc info", "lxc (installs on first use)"), ("x=$(lxc list --format csv)", "lxc (installs on first use)"),
+    ("timeout 5 lxd --version", "lxd (installs on first use)"), ("sudo -u ubuntu lxc list", "lxc (installs on first use)"),
+    ("env LANG=C lxc list", "lxc (installs on first use)"), ("command lxc list", "lxc (installs on first use)"),
+    ("true && lxc list", "lxc (installs on first use)"),
+    ("npx prettier --check x", "npx (installs on first use)"), ("uvx ruff check", "uvx (installs on first use)"),
+    ("npm exec foo", "npm exec (installs on first use)"), ("pnpm dlx foo", "pnpm dlx (installs on first use)"),
+    ("yarn dlx foo", "yarn dlx (installs on first use)"), ("pipx run foo", "pipx run (installs on first use)"),
+])
+def test_commands_that_install_on_first_use_fail(tmp_path, line, construct):
+    r = lint(tmp_path, "# header\n" + line + "\n")
+    assert r.returncode == 1, r.stdout
+    assert f"check.sh:2: {construct}" in r.stdout
+
+
+@pytest.mark.parametrize("line", [
+    "getent group lxd", "command -v lxc", "command -V lxd", "type -a lxc lxd", "which lxc",
+    "ls /var/snap/lxd/common", "systemctl status lxd-installer.socket", "readlink /snap/lxd/current",
+    "nft list table inet lxd", "echo 'lxc list'", "npm ls", "pnpm list", "pipx list",
+])
+def test_reads_that_only_name_lxd_pass(tmp_path, line):
+    r = lint(tmp_path, line + "\n")
+    assert r.returncode == 0, r.stdout
+
+
 def test_an_allow_marker_covers_only_its_own_line(tmp_path):
     r = lint(tmp_path, "true  # ro-lint: allow\nrm x\n")
     assert r.returncode == 1 and "check.sh:2: rm" in r.stdout

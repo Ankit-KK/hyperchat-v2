@@ -12,7 +12,7 @@
     "format:check": "prettier --check .",
     "typecheck": "pnpm -r --parallel typecheck",
     "test": "pnpm -r test && node --test scripts/guard-prod-api.test.mjs scripts/release-age-exclude.test.mjs",
-    "build": "pnpm --filter @hyperchat/web --filter @hyperchat/admin build",
+    "build": "pnpm --filter @hyperchat/web --filter @hyperchat/admin --filter @hyperchat/agency build",
     "guard": "node scripts/guard-prod-api.mjs",
     "generate:api": "pnpm --filter @hyperchat/api-client generate",
     "check:api": "pnpm --filter @hyperchat/api-client generate && git diff --exit-code -- packages/api-client/src/schema.d.ts"

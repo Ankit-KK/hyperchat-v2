@@ -10,8 +10,8 @@ from tests.payments.test_payments_api import checkout, client, world  # noqa: F4
 def gate(answer):
     calls = []
 
-    async def ready():
-        calls.append(1)
+    async def ready(gateway="razorpay"):
+        calls.append(1 if gateway == "razorpay" else gateway)  # W8: the gateway is passed (Razorpay: 1, as before)
         return answer
     ready.calls = calls
     return ready
@@ -39,5 +39,64 @@ def test_main_wires_the_gate_in_production_only():
 
     import app.main
     src = inspect.getsource(app.main)
-    assert 'launch_gate=(lambda: checkout_readiness(app.state.db.connection))' in src
+    assert ('launch_gate=(lambda gateway="razorpay": launch_readiness(app.state.db.connection, gateway))'
+            in src)
     assert 'if settings.app_env == "production" else None' in src
+
+
+
+def test_w8_readiness_is_read_per_gateway_and_stripe_fails_closed_without_its_entry():
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    from app.launch_gate import checkout_readiness
+
+    def factory(answer):
+        @asynccontextmanager
+        async def conn():
+            class Cur:
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *exc):
+                    return False
+
+                async def execute(self, sql):
+                    return None
+
+                async def fetchone(self):
+                    return (answer,)
+
+            class Conn:
+                def cursor(self):
+                    return Cur()
+            yield Conn()
+        return conn
+    both = {"ready": True, "problems": [], "providers": {
+        "razorpay": {"ready": True, "problems": []},
+        "stripe": {"ready": False, "problems": ["stripe_monitor_missing"]}}}
+    assert asyncio.run(checkout_readiness(factory(both))) == (True, [])  # top-level ready, exactly as before
+    assert asyncio.run(checkout_readiness(factory(both), "stripe")) == (False, ["stripe_monitor_missing"])
+    old = {"ready": True, "problems": []}  # 0054's answer (0088 not applied): never ready for Stripe
+    assert asyncio.run(checkout_readiness(factory(old), "stripe")) == (False, ["readiness_malformed"])
+
+
+@pytest.mark.parametrize("gateway", ["razorpay", "stripe"])
+def test_launch_readiness_forwards_the_gateway(monkeypatch, gateway):
+    import asyncio
+
+    import app.launch_gate as gate
+
+    seen = []
+
+    async def checkout(connection_factory, gateway="razorpay"):
+        seen.append(gateway)
+        return True, []
+
+    async def current(connection_factory):
+        return {"viewer_version": "2026-10-24", "required": True}
+
+    monkeypatch.setattr(gate, "checkout_readiness", checkout)
+    monkeypatch.setattr(gate.viewer, "current", current)
+    assert asyncio.run(gate.launch_readiness(None, gateway)) == (True, [])
+    assert seen == [gateway]

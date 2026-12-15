@@ -19,6 +19,7 @@ from app.db.pool import single_connection_factory
 from app.jobs.queue import KINDS, JobQueue
 from app.onboarding import auto_activate, checklist
 from app.payments import integrity
+from app.payments.attempts import AttemptStore
 from app.payments.repository import PaymentRepository
 from app.routers.admin import admin_service
 
@@ -84,6 +85,26 @@ async def captured_without_donation(request: Request, current: CurrentUser = Dep
     dashboard, then resolved with POST .../{payment_id}/resolve."""
     admin_service(request)  # 503 without a database
     return {"captured_without_donation": await alerts.Alerts(request.app.state.db.connection).open_captures()}
+
+
+REFUND_QUEUE_VIEWS = {"open": ("queued", "operator_confirmed", "refund_partial"), "queued": ("queued",),
+                      "operator_confirmed": ("operator_confirmed",), "refund_partial": ("refund_partial",),
+                      "refunded": ("refunded",), "resolved": ("resolved",), "all": None}
+
+
+RefundQueueView = Literal["open", "queued", "operator_confirmed", "refund_partial", "refunded", "resolved", "all"]
+
+
+@router.get("/payments/refund-queue")
+async def refund_queue(request: Request, state: RefundQueueView = "open",
+                       limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
+                       current: CurrentUser = Depends(require_admin)) -> dict:
+    """B5 (OD-A3 a): refunds queued for duplicate captures, oldest first. Default `open`: queued, operator_confirmed
+    (asked of the partner, no signed refund yet: it stays listed, with evidence_overdue after 7 days) and
+    refund_partial. Confirm one with POST .../{payment_id}/confirm."""
+    admin_service(request)  # 503 without a database
+    rows = await AttemptStore(request.app.state.db.connection).refund_queue(REFUND_QUEUE_VIEWS[state], limit, offset)
+    return {"state": state, "limit": limit, "offset": offset, "refunds": rows}
 
 
 @router.get("/jobs")

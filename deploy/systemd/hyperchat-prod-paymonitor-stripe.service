@@ -1,0 +1,45 @@
+# PRODUCTION W8 Stripe payment monitor and reconciler (migration 0088), one run per start (hyperchat-prod-paymonitor-stripe.timer).
+# NOT INSTALLED: installing or enabling it is a separate owner go (deploy/README.md, "Stripe monitor (W8)").
+# Its own OS user hyperchat-prod-stripemon, release tree /opt/hyperchat-prod-stripemon and environment file (no Razorpay value), and the
+# database role hyperchat_paymonitor (OD-S08-1, one pg_ident line), as its own process: python -m app.paymonitor
+# --provider stripe. It cannot read the Razorpay monitor's environment file. Its Stripe key is its own read-only restricted (rk_) key (OD-S2), delivered ONLY as the systemd credential
+# stripe-monitor-key (app.payments.stripe.credential reads $CREDENTIALS_DIRECTORY): never in an environment file,
+# argv or a log; a full sk_ key, or a key of the wrong mode (rk_live_ only in production), is refused. The key file is root:root 0600 and is typed by the owner only.
+# Outbound HTTPS to Stripe only. It never completes, credits, records evidence or calls a write endpoint.
+[Unit]
+Description=HyperChat v2 Stripe payment monitor and reconciler (W8) - PRODUCTION
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=hyperchat-prod-stripemon
+Group=hyperchat-prod-stripemon
+WorkingDirectory=/opt/hyperchat-prod-stripemon/current/backend
+EnvironmentFile=/etc/hyperchat-prod-stripemon/stripemon.env
+LoadCredential=stripe-monitor-key:/etc/hyperchat-prod-stripemon/stripe-monitor.key
+ExecStart=/opt/hyperchat-prod-stripemon/current/venv/bin/python -m app.paymonitor --provider stripe
+TimeoutStartSec=240
+
+# Hardening (as hyperchat-prod-paymonitor.service)
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+MemoryMax=256M
