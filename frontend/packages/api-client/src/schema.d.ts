@@ -6047,6 +6047,8 @@ export interface operations {
         parameters: {
             query?: {
                 state?: "submitted" | "under_review" | "approved" | "rejected" | "invalidated" | "all";
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -6885,6 +6887,7 @@ export interface operations {
             query?: {
                 status?: string;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
