@@ -7769,8 +7769,8 @@ def _fee_functions() -> dict:
 
 def test_0102_round_trip_changes_one_body_adds_one_reader_and_restores_0067s(monkeypatch):
     """0102 changes the body of ledger_creator_rate_set and nothing else about it, and adds the history reader with the
-    same owner and settings; the downgrade restores 0067's body exactly. A rate stored without a grant survives both
-    ways unchanged. (Entries and figures: backend/tests/payments/test_ledger_creator_fee_db.py.) Head-agnostic."""
+    same owner and settings; the downgrade restores 0067's body exactly. A rate stored without a grant and one that
+    starts after more than 366 days (0102's limit for new changes) survive both ways unchanged. (Entries and figures: backend/tests/payments/test_ledger_creator_fee_db.py.) Head-agnostic."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
@@ -7787,10 +7787,11 @@ def test_0102_round_trip_changes_one_body_adds_one_reader_and_restores_0067s(mon
                 conn.execute("SELECT set_config('hyperchat.ledger_rate_writer', 'ledger_creator_rate_set', true)")
                 conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, "
                              "previous_fee_bp, previous_tds_bp, actor_user_id, actor_email, reason) VALUES (%s, 1000, "
-                             "0, now(), 1100, 0, gen_random_uuid(), 'mig@authtest.invalid', 'test: no grant recorded')",
-                             (sid,))
+                             "0, now(), 1100, 0, gen_random_uuid(), 'mig@authtest.invalid', 'test: no grant recorded'), "
+                             "(%s, 900, 0, now() + interval '800 days', 1000, 0, gen_random_uuid(), "
+                             "'mig@authtest.invalid', 'test: far beyond the later limit')", (sid, sid))
             stored = conn.execute(rows, (sid,)).fetchall()
-        assert len(stored) == 1
+        assert len(stored) == 2
         command.upgrade(cfg, "0102")
         after = _fee_functions()
         old, new = before["ledger_creator_rate_set"], after["ledger_creator_rate_set"]

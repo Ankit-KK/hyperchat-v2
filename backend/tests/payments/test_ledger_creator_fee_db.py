@@ -1,12 +1,13 @@
 """Creator fee hardening (migration 0102) on PostgreSQL: the database itself refuses a fee change without the acting
 administrator's own passkey grant for exactly this creator, fee, start and reason, while step-up enforcement is draft
-too; a grant is spent once, also by two callers at the same time; the rate history is for active administrators only;
-and nothing calculated before the migration changes. Real ceremonies (a software authenticator), synthetic accounts."""
+too; a grant is spent once, also by two callers at the same time; a start is at most 366 days ahead; the rate history
+is for active administrators only; and nothing calculated before the migration changes. Real ceremonies (a software
+authenticator), synthetic accounts."""
 
 import importlib.util
 import threading
 import uuid
-from datetime import timedelta
+from datetime import UTC, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -136,14 +137,102 @@ def test_two_calls_with_one_grant_at_the_same_time_make_one_change(first_commits
     assert [(r["fee_bp"], r["stepup_grant_id"]) for r in _rows(sid)] == [(1000, g["grant_id"])]
 
 
+# ── a start is at most 366 days ahead (owner, Q-85) ─────────────────────────────
+
+# No grant is presented: the limit answers before the grant is asked for, so 'step_up_required' means "admitted".
+ADMITTED = ("step_up_required", None)
+TOO_FAR = ("effective_too_far", None)
+
+
+@pytest.mark.parametrize("zone", ["UTC", "Asia/Kolkata", "America/New_York"])
+def test_a_start_is_at_most_exactly_366_days_ahead_to_the_microsecond(zone):
+    """One transaction, so now() stands still: the limit itself is admitted, one microsecond later is not."""
+    sid, admin = _creator(), _admin()
+    with db() as conn, conn.transaction():
+        conn.execute("SELECT set_config('TimeZone', %s, true)", (zone,))
+        now, limit = (t.astimezone(UTC) for t in conn.execute("SELECT now(), now() + interval '8784 hours'").fetchone())
+        assert limit - now == timedelta(days=366)  # the same 366 days as the API's timedelta
+        for ahead, expected in ((timedelta(0), ADMITTED), (timedelta(microseconds=1), TOO_FAR),
+                                (timedelta(hours=1), TOO_FAR), (timedelta(days=1), TOO_FAR),
+                                (timedelta(microseconds=-1), ADMITTED)):
+            assert conn.execute(SET_RATE, (sid, 1000, limit + ahead, REASON, admin)).fetchone() == expected, ahead
+        for start, expected in ((None, ADMITTED), ("infinity", TOO_FAR), ("-infinity", ("effective_in_past", None))):
+            assert conn.execute(SET_RATE, (sid, 1000, start, REASON, admin)).fetchone() == expected, start
+    assert _rows(sid) == []
+
+
+def test_the_limit_is_the_same_instant_across_a_clock_change():
+    """The function's own text with a fixed clock: 2037-03-09 12:00 UTC is summer time in New York, the same day a year
+    and a day later is not. Calendar days would move the limit there by an hour; hours do not."""
+    clock = "timestamptz '2037-03-09 12:00:00+00'"
+    frozen = _module().SET_SQL.replace("now()", clock)
+    sid, admin = _creator(), _admin()
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        conn.execute(frozen)
+        for zone, calendar in (("UTC", 12), ("America/New_York", 13)):
+            conn.execute("SELECT set_config('TimeZone', %s, true)", (zone,))
+            assert conn.execute(f"SELECT extract(hour FROM ({clock} + interval '366 days') AT TIME ZONE 'UTC')"
+                                ).fetchone()[0] == calendar  # the trap is real in this zone
+            for start, expected in (("2038-03-10 12:00:00+00", ADMITTED), ("2038-03-10 17:30:00+05:30", ADMITTED),
+                                    ("2038-03-10 12:00:00.000001+00", TOO_FAR), ("2038-03-10 12:59:59+00", TOO_FAR)):
+                assert conn.execute(SET_RATE, (sid, 1000, start, REASON, admin)).fetchone() == expected, (zone, start)
+
+
+def test_an_approved_change_at_the_limit_is_stored_and_one_beyond_it_is_refused_with_its_grant_unspent():
+    sid, admin, at = _creator(), _admin(), _in(366)
+    far = at + timedelta(days=1)
+    g = _minted(admin, sid, 900, far)
+    with db() as conn, conn.transaction(force_rollback=True):  # the caller rolls back on any answer but 'set'
+        assert spend(conn, admin, g) == "ok"
+        assert conn.execute(SET_RATE, (sid, 900, far, REASON, admin)).fetchone() == TOO_FAR
+    with fixture_db() as conn:
+        assert conn.execute("SELECT consumed_at, claimed_anchor FROM public.stepup_grants WHERE id = %s",
+                            (g["grant_id"],)).fetchone() == (None, None)
+    assert _rate_set(sid, 1000, admin, at=at, reason=REASON)[0] == "set"
+    with fixture_db() as conn:
+        assert conn.execute("SELECT fee_bp, effective_from FROM public.ledger_creator_rates WHERE streamer_id = %s",
+                            (sid,)).fetchall() == [(1000, at)]
+
+
+def test_no_other_function_or_role_can_schedule_a_creator_fee():
+    """Every function in the database, whatever its schema: one writes the table, one (and the guard that checks it)
+    knows the writer marker without which the guard refuses the owner too, and there is one version of it. No role but
+    the owner may write the table, and only the API's role may run the function."""
+    table = "public.ledger_creator_rates"
+    with fixture_db() as conn:
+        def functions(pattern: str) -> list[str]:
+            return [r[0] for r in conn.execute("SELECT oid::regprocedure::text FROM pg_proc WHERE prosrc ~* %s "
+                                               "ORDER BY 1", (pattern,))]
+        setter = "ledger_creator_rate_set(uuid,integer,timestamp with time zone,text,uuid)"
+        assert functions(r"(insert\s+into|update|merge\s+into|copy)\s+(only\s+)?(public\.)?ledger_creator_rates\M") == [
+            setter]
+        assert functions(r"ledger_rate_writer") == [setter, "ledger_creator_rates_guard()"]
+        assert conn.execute("SELECT count(*) FROM pg_proc WHERE proname = 'ledger_creator_rate_set'").fetchone()[0] == 1
+        assert conn.execute("SELECT tgenabled::text FROM pg_trigger WHERE tgrelid = %s::regclass AND tgname = "
+                            "'ledger_creator_rates_guard'", (table,)).fetchone()[0] == "O"
+        roles = conn.execute(
+            "SELECT r.rolname, has_table_privilege(r.oid, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE') "
+            "OR has_any_column_privilege(r.oid, c.oid, 'INSERT, UPDATE'), "
+            "has_function_privilege(r.oid, %s::regprocedure, 'EXECUTE') FROM pg_roles r, pg_class c "
+            "WHERE c.oid = %s::regclass AND r.rolname LIKE 'hyperchat%%' AND r.oid <> c.relowner AND NOT r.rolsuper",
+            (f"public.{setter}", table)).fetchall()
+    assert len(roles) > 5 and [r[0] for r in roles if r[1]] == []
+    assert [r[0] for r in roles if r[2]] == ["hyperchat_app"]
+
+
 # ── nothing calculated before the migration changes ─────────────────────────────
 
-def _run(step: str) -> None:
-    """The migration's own upgrade() or downgrade(), as the owner, in one transaction."""
+def _module():
     (path,) = (Path(__file__).resolve().parents[3] / "database" / "migrations" / "versions").glob("0102_*.py")
     spec = importlib.util.spec_from_file_location("_m0102", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+def _run(step: str) -> None:
+    """The migration's own upgrade() or downgrade(), as the owner, in one transaction."""
+    module = _module()
     with fixture_db() as conn, conn.transaction():
         module.op = SimpleNamespace(execute=lambda sql: conn.execute(sql))
         getattr(module, step)()
@@ -151,7 +240,8 @@ def _run(step: str) -> None:
 
 def test_rates_entries_and_figures_from_before_the_migration_are_equal_after_it():
     """On the functions of 0101: a default-fee creator and one with a 10 % rate stored without a grant, each with a
-    posted, a partly refunded and a paid but not yet posted donation. After 0102 every stored row and figure is the
+    posted, a partly refunded and a paid but not yet posted donation (99.95: 90 % of it ends on a half paisa, so a
+    changed rounding shows). After 0102 every stored row and figure is the
     same; the waiting donation is posted with the fee of its own checkout, exactly as its twin was before."""
     def state(sids, as_of):
         with fixture_db() as conn:
@@ -168,12 +258,12 @@ def test_rates_entries_and_figures_from_before_the_migration_are_equal_after_it(
         at = _in(1 / 86400)
         waiting = {}
         for sid in (plain, custom):
-            posted, _ = _paid_in(sid, "99.99", "99.99", "INR", at=at)
+            posted, _ = _paid_in(sid, "99.95", "99.95", "INR", at=at)
             refunded, pid = _paid_in(sid, "100.01", "100.01", "INR", at=at)
             assert _post(posted) == "recognized" and _post(refunded) == "recognized"
             _refund(refunded, pid, 5000, [])
             assert _post(refunded) == "reversed"
-            waiting[sid] = (_paid_in(sid, "99.99", "99.99", "INR", at=at)[0], posted)
+            waiting[sid] = (_paid_in(sid, "99.95", "99.95", "INR", at=at)[0], posted)
         as_of = _in(60)
         before = state((plain, custom), as_of)
     finally:
