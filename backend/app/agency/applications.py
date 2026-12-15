@@ -36,8 +36,8 @@ NOTICE_RATE = ("agency-application:email", 3, 3600)  # form-triggered emails per
 NOTICES = {
     "submitted": "We have received your application to the HyperChat Partner Program. It is waiting for review, and we "
                  "will email you when there is a decision.",
-    "approved": "Your application to the HyperChat Partner Program was approved. The link to open your partner portal "
-                "account comes in a separate email.",
+    "approved": "Your application to the HyperChat Partner Program was approved. Opening your partner portal account "
+                "is a separate step: we will contact you about it.",
     "rejected": "We reviewed your application to the HyperChat Partner Program and can't accept it. You may apply "
                 "again.",
 }
