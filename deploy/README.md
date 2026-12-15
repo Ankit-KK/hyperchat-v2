@@ -806,6 +806,36 @@ Install order, prerequisites and the operator tool are in [`docs/admin-stepup.md
 
 Every step needs approval; `check_isolation.sh` audits the verifier once installed.
 
+## Settlement sync (A5, migration 0099; not installed, DISABLED)
+
+`hyperchat-settlement-sync.service` and `.timer` (`deploy/systemd/`) run `python -m app.ledger.settlement_sync` under
+its own OS user `hyperchat-settle` and role `hyperchat_settle`. The pass reads settlements through the providers' APIs
+(GET only) and never initiates a payment, refund, settlement, payout or transfer. The sync stays **disabled** until each
+of these is separately approved by the owner (owner requirement 2026-12-14):
+
+1. **Credentials.** A dedicated Razorpay key pair and a Stripe restricted key (`rk_`, read on Payouts and Balance
+   transactions only), used by this unit and nothing else. A Razorpay key cannot be scoped read-only: the client only
+   sends GETs, but the key itself could write.
+2. **Worker isolation.** The unit, its user, role, release tree and env file as below; `check_isolation.sh` passes.
+3. **IP restrictions.** Production provider API keys are IP allow-listed at the provider (mandatory for Razorpay; the
+   Stripe restricted key too where Stripe offers it) to the production host's egress address only. No key is placed
+   on the host before its allow-list is in force.
+4. **Deployment.** The install and enable steps below.
+
+Operator steps (not run; each needs the go above it):
+
+1. Run `deploy/postgres/roles.sql` (creates `hyperchat_settle`) and install the updated `pg_hba.conf` and
+   `pg_ident.conf` (the settle row) **before** the 0099 upgrade: the upgrade refuses without the role, and
+   `check_isolation.sh` fails while `pg_hba` lacks it.
+2. Create the user `hyperchat-settle`, the release tree `/opt/hyperchat-settle` (root:hyperchat-settle 0750) and
+   `/etc/hyperchat-settle/settlement-sync.env` (0640 root:hyperchat-settle) from `deploy/settlement-sync.env.example`.
+3. Confirm the provider IP allow-lists are in force (gate 3); only then write the keys into the env file.
+4. Install the two units, run one pass by hand (`systemctl start hyperchat-settlement-sync.service`) and read its
+   journal and the admin status view (`GET /api/v1/admin/ledger/settlements/sync`); then enable the timer.
+
+Rollback: disable the timer and stop the service; remove the keys from the env file and revoke them at the provider.
+The synced records are append-only evidence and stay.
+
 ## Running commands against a server
 After the nginx incident of 2026-10-28 ([record](../docs/operations/incident-2026-10-28-nginx-config.md)), every
 remote command follows these rules (OPS-2, safeguards S1, S3 and S4):

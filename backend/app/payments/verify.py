@@ -2508,6 +2508,65 @@ HEAD_DELTAS = {
         table_acls={"ledger_fx_settlements": {"hyperchat_readonly": ("SELECT",)}},
         runtime_rights={"ledger_fx_settlements": frozenset()},
     ),
+    "0099": _delta(
+        "A5 automated settlement synchronization (0099 on 0098; owner decision A5 2026-12-13): READ-ONLY "
+        "provider settlements written into 0094's tables as API batches (batches.source widened, an API batch has no "
+        "admin and no grant). Three append-only owner-owned tables (sync runs, manual requests, discrepancies), "
+        "hyperchat_readonly SELECT only; the new role hyperchat_settle (LOGIN NOINHERIT, no edges, USAGE on schema "
+        "public, no table access) with EXECUTE on its five sync definers only; hyperchat_worker the stale check; "
+        "hyperchat_app the step-up anchored manual request and two reads; the owner-only alert writer. No bank "
+        "receipt, ledger entry, payout rule, instruction or figure is written; no payment, refund, settlement or "
+        "transfer is initiated.",
+        functions={"ledger_settlement_sync_alert": _fn("p_kind text, p_code text, p_context jsonb", "boolean", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_sync_start": _fn("p_provider text, p_interval_hours integer, p_lookback_days integer, p_overlap_days integer", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_sync_apply": _fn("p_run uuid, p_ref text, p_status text, p_utr text, p_currency text, p_reported bigint, p_rows jsonb", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_sync_report": _fn("p_run uuid, p_ref text, p_code text", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_sync_finish": _fn("p_run uuid, p_ok boolean, p_code text, p_fetched_to timestamp with time zone, p_settlements integer", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_sync_check_stale": _fn("", "integer", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_sync_request": _fn("p_provider text", "jsonb", "plpgsql", _SPT_ONLY),
+                   "ledger_settlement_sync_overview": _fn("", "record", "sql", _SPT_ONLY, volatile="s"),
+                   "ledger_settlement_discrepancies_list": _fn("p_provider text", "record", "sql", _SPT_ONLY, volatile="s")},
+        pins={"ledger_settlement_sync_alert": "3da56a7c862c82de4b0204fd4b236bfb",
+              "ledger_settlement_sync_start": "53a7c862f309caaff5d6c0b46e66ac43",
+              "ledger_settlement_sync_apply": "30558cd66708d61e89ecc616395f46d3",
+              "ledger_settlement_sync_report": "a13a9ce966f8fb9bce0ae2d5e80f8c75",
+              "ledger_settlement_sync_finish": "412f64a3977737fa227f15f30fa6998a",
+              "ledger_settlement_sync_check_stale": "78006105bf49fe0d87e942e72f24180d",
+              "ledger_settlement_sync_request": "46f6683349846b3e06e80d67d609f3a2",
+              "ledger_settlement_sync_overview": "ecdc075345a1ccddf885e3c45a86496e",
+              "ledger_settlement_discrepancies_list": "7c3d8143fc96b12591a0b53c926acca4"},  # md5(prosrc)
+        triggers={("ledger_settlement_sync_requests", "ledger_settlement_sync_requests_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_settlement_sync_requests", "ledger_settlement_sync_requests_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  ("ledger_settlement_sync_runs", "ledger_settlement_sync_runs_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_settlement_sync_runs", "ledger_settlement_sync_runs_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"})),
+                  ("ledger_settlement_discrepancies", "ledger_settlement_discrepancies_append_only"):
+                  ("ledger_entries_append_only", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"})),
+                  ("ledger_settlement_discrepancies", "ledger_settlement_discrepancies_append_only_truncate"):
+                  ("ledger_entries_append_only", "BEFORE", "STATEMENT", frozenset({"TRUNCATE"}))},
+        definers=frozenset({"ledger_settlement_discrepancies_list", "ledger_settlement_sync_alert", "ledger_settlement_sync_apply", "ledger_settlement_sync_check_stale", "ledger_settlement_sync_finish", "ledger_settlement_sync_overview", "ledger_settlement_sync_report", "ledger_settlement_sync_request", "ledger_settlement_sync_start"}),
+        fn_acls={"ledger_settlement_sync_alert": frozenset(),
+                 "ledger_settlement_sync_start": frozenset({"hyperchat_settle"}),
+                 "ledger_settlement_sync_apply": frozenset({"hyperchat_settle"}),
+                 "ledger_settlement_sync_report": frozenset({"hyperchat_settle"}),
+                 "ledger_settlement_sync_finish": frozenset({"hyperchat_settle"}),
+                 "ledger_settlement_sync_check_stale": frozenset({"hyperchat_settle", "hyperchat_worker"}),
+                 "ledger_settlement_sync_request": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_sync_overview": frozenset({"hyperchat_app"}),
+                 "ledger_settlement_discrepancies_list": frozenset({"hyperchat_app"})},
+        relations={"ledger_settlement_sync_requests": {"data": False}, "ledger_settlement_sync_runs": {"data": False}, "ledger_settlement_discrepancies": {"data": False}},
+        table_acls={"ledger_settlement_sync_requests": {"hyperchat_readonly": ("SELECT",)},
+                    "ledger_settlement_sync_runs": {"hyperchat_readonly": ("SELECT",)},
+                    "ledger_settlement_discrepancies": {"hyperchat_readonly": ("SELECT",)}},
+        runtime_rights={"ledger_settlement_sync_requests": frozenset(),
+                        "ledger_settlement_sync_runs": frozenset(),
+                        "ledger_settlement_discrepancies": frozenset()},
+        roles={"hyperchat_settle": {"login": True, "inherit": False}},
+        schema_usage=frozenset({"hyperchat_settle"}),
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

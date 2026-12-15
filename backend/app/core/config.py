@@ -300,7 +300,7 @@ class Settings(BaseSettings):
     # an attempt can no longer be paid before a gateway switch, and for the card-country risk signal (P-2). The checkout
     # key above should itself be a restricted key with only Checkout Session write. Unset = no switch away from Stripe.
     stripe_readonly_key: SecretStr | None = None
-    # A5 / migration 9201 (app.ledger.settlement_sync, its own unit and role hyperchat_settle): settlement credentials,
+    # A5 / migration 0099 (app.ledger.settlement_sync, its own unit and role hyperchat_settle): settlement credentials,
     # used for reads only. Unset (default) = the sync refuses to run and contacts nobody. The Stripe key must be a
     # restricted key (rk_) with read access to payouts and balance transactions only. A Razorpay key CANNOT be scoped
     # read-only: the client only sends GETs, but the key itself could write, so it is a dedicated key stored only in
