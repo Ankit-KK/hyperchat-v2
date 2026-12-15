@@ -101,6 +101,7 @@ The donation is re-read when the job runs. If it is gone, unpaid, no longer appr
     - A reversal that arrives **during** the provider call cannot undo the call, so that one call is paid. Its transcript is not stored: storing locks the donation row and checks again, and it waits for a reversal that is being applied at that moment. The job then ends as `succeeded` with the outcome `not_stored`. The owner accepts that such a call can cost money.
     - A reversal applied after the transcript was stored leaves it readable.
     - "Fully reversed" means the same as for playback (REQ-P1): accounting has **applied** refunds or lost disputes for the whole captured amount. A refund that accounting has not applied (accounting off or frozen, a hold, an open dispute, an imported donation) does not count.
+  - **409** once a donation had 3 transcription jobs. Parallel requests are counted one after the other, so they cannot pass the limit together. While a job is queued or running, a further request only returns its status.
   - **429** after 30 requests per creator per hour; **503** when transcription is unavailable.
 - **GET:** `{"status": "none"|"queued"|"running"|"completed"|"failed", "transcript": …|null}`.
 - **The job:**
@@ -108,21 +109,30 @@ The donation is re-read when the job runs. If it is gone, unpaid, no longer appr
   - Sends it to Sarvam `speech-to-text-translate` (`saaras:v3`, mode `transcribe`).
   - Stores the transcript once in `donation_transcripts`. It is never re-run per dashboard view.
 - **Why a reversal and the write cannot miss each other:** every function that applies or undoes a reversal locks the donation row (`FOR UPDATE`). Storing first takes `FOR SHARE` on the same row, then inserts in a new statement that checks the reversal, in one `READ COMMITTED` transaction. So the reversal is either committed and seen, or it waits until the transcript is stored.
-- **No second paid call on a retry:**
+- **Who may call and save:** only the claim that still owns the job: `running`, this worker, this attempt number, lease not over. The attempt number matters because the slots of one worker share its id.
+  - Directly before the call, one query checks the ownership and the donation again. Then the remaining time is checked.
+  - Saving locks the job row, checks the ownership again, locks the donation row, checks the reversal and inserts, in one transaction. Nobody can take the job over meanwhile.
+  - A worker that lost its job makes no call, saves nothing and does not touch the job. An answer it already had is lost.
+- **No automatic repeat of an unclear call:**
 
   | What happens | Result |
   |---|---|
-  | The provider answered and saving fails | The save is tried 5 times in about 15 seconds. If the database stays away or the time is up, the answer is lost and the job fails without a new call |
-  | Timeout, lost connection, 5xx, unreadable answer or an unexpected error | The job fails without a retry, because the provider may have charged. Only a 429 (rate limited) is retried, at most 3 attempts in all |
+  | Timeout, lost connection, 5xx, unreadable answer or an unexpected error | The job fails without a retry, because the provider may have charged |
+  | 429 (rate limited) | Tried again after the backoff or the provider's `Retry-After`, at most 3 attempts in all. If `Retry-After` is longer than 300 seconds or not a number of seconds, the job fails. Sarvam does not document whether it charges for a 429 |
+  | The answer arrived and saving fails | The save is tried 5 times in about 15 seconds. If the database stays away or the time is up, the answer is lost and the job fails without a new call |
   | The worker stops during the call or before the save (shutdown) | The job fails as `interrupted`. It is not put back in the queue |
-  | The worker is killed, or its lease runs out | The worker that takes the job over makes no call: it fails as `earlier_attempt_interrupted`, or is skipped when a transcript exists. A slow first worker still stores its answer |
+  | The worker is killed, or its lease runs out | The worker that takes the job over makes no call: it fails as `earlier_attempt_interrupted`, or is skipped when a transcript exists |
 
-  - A failed job shows as `failed`, and the creator can ask again. That is a new request, so it can be a second paid call.
-  - A job taken over after its worker died **before** the paid call also fails. The job row does not record whether the call had started.
-  - **Not excluded:** a call that has started may be charged although a refund arrives during it, and although we got no answer. A second deliberate request can pay again. Sarvam documents no idempotency key and does not say which failed calls it charges.
+  - A job taken over after its worker died **before** the call also fails. The job row does not record whether the call had started.
 - **Time limit:** download, call and all tries to save end before the job's lease (180 s) does, counted from the claim.
-  - The call gets at most 60 seconds in all and starts at most 75 seconds after the claim. This is checked again directly before sending, so a worker that was frozen does not start a late call. Nothing was paid then, so the job is retried (`too_late_for_call`).
-  - So the first call has been given up before another worker can take the job over and before the creator can ask again. The exception is a machine that is suspended as a whole during the call, because its clock may stand still too.
+  - The call gets at most 60 seconds in all and starts at most 75 seconds after the claim. A worker that was frozen past that starts no call; the job is tried again (`too_late_for_call`).
+  - A machine that is suspended as a whole during the call is an exception, because its clock may stand still too. It still cannot save after losing the job.
+- **What this does not promise:** billing exactly once is not possible here.
+  - Our time limit ends our waiting. It does not prove that the provider stopped working or charging.
+  - A refund during a started call can still cost money, and so can a call that gave no answer.
+  - A second deliberate request can pay again. Sarvam documents no idempotency key and does not say which failed calls it charges.
+  - **Most provider calls per donation: 3 requests × 3 attempts = 9 in any 30 days.** All 9 need a 429 on every call but the last of each request; without any 429 it is at most 3.
+  - Finished jobs are deleted 30 days after they end, and the count per donation starts again with them. A limit for the whole life of a donation is not in place.
 
 ## Configuration (`/etc/hyperchat/api.env`, names only)
 `HYPERCHAT_AUDIO_PROVIDERS_ENABLED` (default `false`), `HYPERCHAT_MINIMAX_API_KEY`, `HYPERCHAT_ELEVENLABS_API_KEY`,

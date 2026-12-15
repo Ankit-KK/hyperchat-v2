@@ -4,12 +4,15 @@ readable and a partly refunded donation is still transcribed. Real SQL and API, 
 import asyncio
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from app.audio.handlers import VoiceTranscriptionHandler
 from app.audio.repository import AudioRepository
-from app.jobs.queue import Job, JobQueue
+from app.audio.transcriptions import MAX_REQUESTS
+from app.jobs.queue import KINDS, JobLimit, JobQueue
+from app.jobs.retry import Permanent, Retryable
 from app.jobs.runner import Worker
 from app.storage.memory import StoredObject
 from tests.integration import DOMAIN, ORIGIN, db, fixture_db, login, make_streamer, make_user, requires_db
@@ -101,9 +104,9 @@ class During:
         await asyncio.to_thread(self.act)
         return await self.inner.transcribe(audio)
 
-    async def store_transcript(self, **kw):
+    async def store_transcript(self, job, **kw):
         await asyncio.to_thread(self.act)
-        return await self.inner.store_transcript(**kw)
+        return await self.inner.store_transcript(job, **kw)
 
 
 def stored(did: str) -> list[str]:
@@ -210,29 +213,6 @@ def test_a_refund_that_starts_while_the_transcript_is_stored_waits_and_is_applie
                             (did,)).fetchone() == (10000,)
 
 
-@pytest.mark.parametrize("refunded", [False, True])
-def test_two_jobs_at_once_store_one_transcript_or_none(tx_client, voice, refunded):  # noqa: F811
-    """Two runs that both pass every check and both reach the provider (a new request while a slow call is open)."""
-    _, did, pid, _ = voice
-    sarvam, arrived = FakeSarvam(), threading.Barrier(2)
-
-    def together():
-        if arrived.wait(15) == 0 and refunded:
-            refund(did, pid, 10000)
-        arrived.wait(15)
-
-    async def one(worker: str):
-        handler = VoiceTranscriptionHandler(AudioRepository(factory()), tx_client.store, During(sarvam, together))
-        done = await handler.run(Job(did, "voice_transcription", did, {"donation_id": did}, 1, 3, worker, False))
-        return done.result["outcome"]
-
-    async def both():
-        return await asyncio.gather(one("w1"), one("w2"))
-
-    assert sorted(run(both())) == (["not_stored"] * 2 if refunded else ["not_stored", "transcribed"])
-    assert len(sarvam.calls) == 2 and len(stored(did)) == (0 if refunded else 1)
-
-
 def test_without_a_provider_nothing_runs_and_nothing_is_stored(tx_client, voice):  # noqa: F811
     path, did, _, headers = voice
     tx_client.post(path, headers=headers)
@@ -252,22 +232,175 @@ def worker(handler, grace: float = 50) -> Worker:
     return Worker(JobQueue(factory()), {handler.kind: handler}, concurrency=1, poll_seconds=0.01, shutdown_grace=grace)
 
 
-def test_a_slow_job_whose_lease_ran_out_is_not_paid_for_again(tx_client, voice):  # noqa: F811
-    """The second worker takes the job over while the first is still in the paid call; the first one's answer is kept."""
+@pytest.mark.parametrize("same_worker", [False, True])  # two slots of one worker share its id
+@pytest.mark.parametrize("at, calls", [("get_voice", 0), ("transcribe", 1), ("store_transcript", 1)])
+def test_a_worker_that_lost_its_job_neither_calls_nor_saves_nor_finishes_it(tx_client, voice, at, calls, same_worker):  # noqa: F811
+    """Another claim takes the job over before the call, during it, or directly before the save."""
     path, did, _, headers = voice
     tx_client.post(path, headers=headers)
-    second_calls, first_calls = FakeSarvam(), FakeSarvam()
+    sarvam, repo, claims = FakeSarvam(), AudioRepository(factory()), []
 
     def takeover():
         expire_lease(did)
-        work(VoiceTranscriptionHandler(AudioRepository(factory()), tx_client.store, second_calls), did)
-        assert last_job(did) == ("failed", 2, "earlier_attempt_interrupted") and stored(did) == []
+        claims.append(asyncio.run(JobQueue(factory()).claim(w.ident if same_worker else "other", ["voice_transcription"])))
 
-    slow = VoiceTranscriptionHandler(AudioRepository(factory()), tx_client.store, During(first_calls, takeover))
-    run(worker(slow).run_once())
-    assert (len(first_calls.calls), len(second_calls.calls)) == (1, 0) and len(stored(did)) == 1
-    assert last_job(did)[0] == "failed"  # the first worker no longer owns the job row
-    assert tx_client.get(path).json()["status"] == "completed"
+    parts = {"get_voice": tx_client.store, "transcribe": sarvam, "store_transcript": repo}
+    parts[at] = During(parts[at], takeover)
+    w = worker(VoiceTranscriptionHandler(parts["store_transcript"], parts["get_voice"], parts["transcribe"]))
+    run(w.run_once())
+    (second,) = claims
+    assert second.dedupe_key == did and second.reclaimed and second.attempts == 2
+    assert len(sarvam.calls) == calls and stored(did) == []
+    assert last_job(did) == ("running", 2, "lease_expired")  # the second claim's job is untouched
+    again = FakeSarvam()
+    with pytest.raises(Permanent, match="earlier_attempt_interrupted"):  # which never calls either
+        run(VoiceTranscriptionHandler(repo, tx_client.store, again).run(second))
+    assert again.calls == []
+
+
+@pytest.mark.parametrize("at, calls", [("get_voice", 0), ("transcribe", 1), ("store_transcript", 1)])
+def test_a_lease_that_ran_out_ends_ownership_before_anyone_takes_the_job(tx_client, voice, at, calls):  # noqa: F811
+    path, did, _, headers = voice
+    tx_client.post(path, headers=headers)
+    sarvam = FakeSarvam()
+    parts = {"get_voice": tx_client.store, "transcribe": sarvam, "store_transcript": AudioRepository(factory())}
+    parts[at] = During(parts[at], lambda: expire_lease(did))
+    run(worker(VoiceTranscriptionHandler(parts["store_transcript"], parts["get_voice"], parts["transcribe"])).run_once())
+    assert len(sarvam.calls) == calls and stored(did) == [] and last_job(did)[0] == "running"
+    work(VoiceTranscriptionHandler(AudioRepository(factory()), tx_client.store, sarvam), did)
+    assert len(sarvam.calls) == calls and last_job(did) == ("failed", 2, "earlier_attempt_interrupted")
+
+
+def test_nobody_takes_the_job_over_while_its_transcript_is_being_stored(tx_client, voice):  # noqa: F811
+    """Storing waits for an open refund; its lease runs out meanwhile, but its job row is locked."""
+    path, did, pid, headers = voice
+    tx_client.post(path, headers=headers)
+    queue, ref = JobQueue(factory(), lease_seconds=3), _ref("refund")
+    _evidence(did, pid, "refund", ref, "processed", 10000)
+    job, repo = run(queue.claim("w1", ["voice_transcription"])), AudioRepository(factory())
+    with db() as conn:
+        sid = conn.execute("SELECT streamer_id FROM public.donations WHERE id = %s", (did,)).fetchone()[0]
+        conn.execute("BEGIN")
+        conn.execute(APPLY, (did, 10000, None, [], [ref]))
+        result = []
+        saving = threading.Thread(target=lambda: result.append(run(repo.store_transcript(
+            job, donation_id=did, streamer_id=sid, transcript="x", model="m"))))
+        saving.start()
+        try:
+            wait_for(lambda: blocked_by(conn.info.backend_pid))
+            time.sleep(3.2)
+            assert run(queue.claim("w2", ["voice_transcription"])) is None
+        finally:
+            conn.execute("ROLLBACK")
+            saving.join(15)
+    assert result == [True] and stored(did) == ["x"]
+
+
+# ── limits: one active job, three requests per donation, three calls per request ──
+
+class RateLimited:
+    """A provider that always answers 429."""
+    model = "m"
+
+    def __init__(self, retry_after=None):
+        self.calls, self.retry_after = 0, retry_after
+
+    async def transcribe(self, audio):
+        self.calls += 1
+        raise Retryable("provider_rate_limited", self.retry_after)
+
+
+def run_until_failed(handler, did: str) -> None:
+    for _ in range(10):
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.jobs SET available_at = now() WHERE dedupe_key = %s AND status = 'queued'", (did,))
+        run(worker(handler).run_once())
+        if last_job(did)[0] == "failed":
+            return
+    raise AssertionError("the job never failed")
+
+
+def test_the_most_calls_a_donation_can_cause_is_requests_times_attempts(tx_client, voice):  # noqa: F811
+    path, did, _, headers = voice
+    provider = RateLimited()
+    for n in range(1, MAX_REQUESTS + 1):
+        assert tx_client.post(path, headers=headers).status_code == 202
+        run_until_failed(VoiceTranscriptionHandler(AudioRepository(factory()), tx_client.store, provider), did)
+        assert provider.calls == n * KINDS["voice_transcription"]
+    r = tx_client.post(path, headers=headers)
+    assert r.status_code == 409 and "already tried 3 times" in r.json()["error"]
+    assert provider.calls == 9 and len([j for j in jobs(did) if j[3] == "voice_transcription"]) == 3
+    assert tx_client.get(path).json() == {"status": "failed", "transcript": None}
+
+
+@pytest.mark.parametrize("retry_after, status", [(None, "queued"), (300, "queued"), (301, "failed"), (float("inf"), "failed")])
+def test_a_rate_limit_waits_as_long_as_the_provider_asks_or_ends_the_job(tx_client, voice, retry_after, status):  # noqa: F811
+    path, did, _, headers = voice
+    tx_client.post(path, headers=headers)
+    run(worker(VoiceTranscriptionHandler(AudioRepository(factory()), tx_client.store, RateLimited(retry_after))).run_once())
+    assert last_job(did) == (status, 1, "provider_rate_limited")
+    if status == "queued":
+        with db() as conn:
+            wait = conn.execute("SELECT extract(epoch FROM available_at - clock_timestamp())::float8 FROM public.jobs "
+                                "WHERE dedupe_key = %s", (did,)).fetchone()[0]
+        assert (retry_after or 24) - 10 < wait <= 300
+
+
+def ask_at_once(did: str, times: int) -> list:
+    """`times` requests that start together, each on its own connection: the job id, None or JobLimit of each."""
+    async def all_():
+        queue = JobQueue(factory())
+        return await asyncio.gather(*(queue.enqueue_limited("voice_transcription", did, {"donation_id": did},
+                                                            max_jobs=MAX_REQUESTS) for _ in range(times)),
+                                    return_exceptions=True)
+    return run(all_())
+
+
+def test_parallel_requests_start_one_job_and_one_call(tx_client, voice):  # noqa: F811
+    path, did, _, headers = voice
+    answers = ask_at_once(did, 12)
+    assert sorted(a is None for a in answers) == [False] + [True] * 11 and not any(isinstance(a, Exception) for a in answers)
+    with ThreadPoolExecutor(6) as pool:
+        assert {r.status_code for r in pool.map(lambda _: tx_client.post(path, headers=headers), range(6))} == {202}
+    assert len([j for j in jobs(did) if j[3] == "voice_transcription"]) == 1
+    sarvam = FakeSarvam()
+    handler = VoiceTranscriptionHandler(AudioRepository(factory()), tx_client.store, sarvam)
+
+    async def two_workers():
+        await asyncio.gather(worker(handler).run_once(), worker(handler).run_once())
+    run(two_workers())
+    assert len(sarvam.calls) == 1 and len(stored(did)) == 1
+
+
+def test_parallel_requests_cannot_pass_the_limit_together(tx_client, voice):  # noqa: F811
+    """With one request left and each job finished at once, many parallel requests still add only one job."""
+    _, did, _, _ = voice
+    finish = "UPDATE public.jobs SET status = 'failed', completed_at = now() WHERE dedupe_key = %s AND status = 'queued'"
+
+    def count() -> int:
+        return len([j for j in jobs(did) if j[3] == "voice_transcription"])
+
+    for _ in range(MAX_REQUESTS - 1):
+        assert ask_at_once(did, 1) != [None]
+        with fixture_db() as conn:
+            conn.execute(finish, (did,))
+    stop = threading.Event()
+
+    def finisher():
+        with fixture_db() as conn:
+            while not stop.is_set():
+                conn.execute(finish, (did,))
+    thread = threading.Thread(target=finisher)
+    thread.start()
+    try:
+        answers = ask_at_once(did, 20)
+    finally:
+        stop.set()
+        thread.join(15)
+    assert count() == MAX_REQUESTS and sum(isinstance(a, str) for a in answers) == 1
+    with fixture_db() as conn:
+        conn.execute(finish, (did,))
+    assert all(isinstance(a, JobLimit) for a in ask_at_once(did, 3))
 
 
 def test_the_claim_never_overestimates_its_lease(tx_client, voice):  # noqa: F811
@@ -287,9 +420,9 @@ def test_a_save_that_fails_is_repeated_and_never_paid_for_again(tx_client, voice
     sarvam, good, tries = FakeSarvam(), AudioRepository(factory()), []
 
     class Failing(AudioRepository):
-        async def store_transcript(self, **kw):
+        async def store_transcript(self, job, **kw):
             tries.append(1)
-            return await (AudioRepository(factory("hyperchat_readonly")) if len(tries) < 3 else good).store_transcript(**kw)
+            return await (AudioRepository(factory("hyperchat_readonly")) if len(tries) < 3 else good).store_transcript(job, **kw)
 
     handler = VoiceTranscriptionHandler(Failing(factory()), tx_client.store, sarvam)
     handler.save_delays = (0, 0, 0, 0)
@@ -303,8 +436,8 @@ def test_a_save_that_never_works_ends_the_job_after_one_call(tx_client, voice): 
     sarvam = FakeSarvam()
 
     class Failing(AudioRepository):
-        async def store_transcript(self, **kw):
-            return await AudioRepository(factory("hyperchat_readonly")).store_transcript(**kw)
+        async def store_transcript(self, job, **kw):
+            return await AudioRepository(factory("hyperchat_readonly")).store_transcript(job, **kw)
 
     handler = VoiceTranscriptionHandler(Failing(factory()), tx_client.store, sarvam)
     handler.save_delays = (0,)

@@ -3,8 +3,9 @@
 Claiming is `FOR UPDATE SKIP LOCKED`: concurrent workers never pick the same row. A claimed job holds a
 lease (locked_by, locked_until). A job whose lease expired (worker crash, kill -9, lost connection) is
 claimed again by any worker, which counts as an attempt. Every later write (finish, retry, release) is
-fenced on `locked_by = <this worker>` AND status = 'running': a worker that lost its lease can never
-complete, retry or release a job another worker now owns.
+fenced on `locked_by = <this worker>` AND its attempt number AND status = 'running' (the slots of one worker
+share its id, so the id alone would let a slow slot write to a job another slot took over): a worker that
+lost its lease can never complete, retry or release a job another worker now owns.
 """
 
 import math
@@ -34,6 +35,19 @@ class Job:
     locked_by: str
     reclaimed: bool  # its previous lease expired while running
     lease_until: float = math.inf  # time.monotonic() at which this lease has surely not ended yet (claim sets it)
+
+
+# this exact claim of the job is still running and inside its lease (parameters: owned(job))
+OWNS_JOB = ("j.id = %s AND j.status = 'running' AND j.locked_by = %s AND j.attempts = %s "
+            "AND j.locked_until > clock_timestamp()")
+
+
+def owned(job: Job) -> tuple:
+    return job.id, job.locked_by, job.attempts
+
+
+class JobLimit(Exception):
+    """The subject already had its maximum number of jobs of this kind."""
 
 
 class LeaseLost(Exception):
@@ -71,6 +85,22 @@ class JobQueue:
         async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
             return await enqueue(cur, kind, dedupe_key, payload)
 
+    async def enqueue_limited(self, kind: str, dedupe_key: str, payload: dict, *, max_jobs: int) -> str | None:
+        """enqueue, but JobLimit once the subject has `max_jobs` jobs of this kind, finished ones included (jobs_purge
+        deletes those 30 days after they finished). Counted and inserted under one lock, so parallel requests cannot
+        pass the limit together."""
+        async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                              (f"hyperchat:job-limit:{kind}:{dedupe_key}",))
+            await cur.execute("SELECT count(*), count(*) FILTER (WHERE status IN ('queued', 'running')) "
+                              "FROM public.jobs WHERE kind = %s AND dedupe_key = %s", (kind, dedupe_key))
+            total, active = await cur.fetchone()
+            if active:
+                return None
+            if total >= max_jobs:
+                raise JobLimit()
+            return await enqueue(cur, kind, dedupe_key, payload)
+
     async def claim(self, worker_id: str, kinds: list[str]) -> Job | None:
         asked = time.monotonic()  # before the database starts the lease, so lease_until is never too late
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
@@ -104,8 +134,8 @@ class JobQueue:
                 await cur.execute("""
                     UPDATE public.jobs SET status = %s, completed_at = now(), locked_by = NULL, locked_until = NULL,
                         result = %s, last_error = COALESCE(%s, last_error)  -- a success keeps the earlier error
-                    WHERE id = %s AND status = 'running' AND locked_by = %s
-                """, (status, Jsonb(result) if result is not None else None, last_error, job.id, job.locked_by))
+                    WHERE id = %s AND status = 'running' AND locked_by = %s AND attempts = %s
+                """, (status, Jsonb(result) if result is not None else None, last_error, job.id, job.locked_by, job.attempts))
                 if cur.rowcount != 1:
                     raise LeaseLost()
                 if effects is not None:
@@ -119,8 +149,8 @@ class JobQueue:
             await cur.execute("""
                 UPDATE public.jobs SET status = 'queued', available_at = now() + make_interval(secs => %s),
                     locked_by = NULL, locked_until = NULL, last_error = %s
-                WHERE id = %s AND status = 'running' AND locked_by = %s
-            """, (delay_seconds, reason, job.id, job.locked_by))
+                WHERE id = %s AND status = 'running' AND locked_by = %s AND attempts = %s
+            """, (delay_seconds, reason, job.id, job.locked_by, job.attempts))
             return cur.rowcount == 1
 
     async def defer(self, job: Job, delay_seconds: float, reason: str) -> bool:
@@ -129,8 +159,8 @@ class JobQueue:
             await cur.execute("""
                 UPDATE public.jobs SET status = 'queued', available_at = now() + make_interval(secs => %s),
                     locked_by = NULL, locked_until = NULL, last_error = %s, attempts = GREATEST(attempts - 1, 0)
-                WHERE id = %s AND status = 'running' AND locked_by = %s
-            """, (delay_seconds, reason, job.id, job.locked_by))
+                WHERE id = %s AND status = 'running' AND locked_by = %s AND attempts = %s
+            """, (delay_seconds, reason, job.id, job.locked_by, job.attempts))
             return cur.rowcount == 1
 
     async def release(self, job: Job) -> bool:
@@ -139,8 +169,8 @@ class JobQueue:
             await cur.execute("""
                 UPDATE public.jobs SET status = 'queued', available_at = now(), locked_by = NULL,
                     locked_until = NULL, attempts = GREATEST(attempts - 1, 0)
-                WHERE id = %s AND status = 'running' AND locked_by = %s
-            """, (job.id, job.locked_by))
+                WHERE id = %s AND status = 'running' AND locked_by = %s AND attempts = %s
+            """, (job.id, job.locked_by, job.attempts))
             return cur.rowcount == 1
 
     async def list(self, *, status: str, kind: str | None, limit: int, offset: int) -> list[dict]:

@@ -21,7 +21,7 @@ from app.audio.handlers import (
     route_speech,
 )
 from app.audio.silence import silent_mp3
-from app.jobs.queue import LEASE_SECONDS, Job
+from app.jobs.queue import LEASE_SECONDS, Job, LeaseLost
 from app.jobs.retry import Permanent, Retryable, Waiting
 from app.storage.memory import InMemoryObjectStore, StoredObject
 from app.storage.r2 import SILENCE_KEY
@@ -50,7 +50,7 @@ class FakeRepo:
     def __init__(self, row: dict | None) -> None:
         self.row, self.commands, self.blocked, self.fail_probe = row, (0, False), 0, False
         self.blocks, self.hashes, self.urls, self.transcripts, self.ai_queries = [], [], {}, {}, []
-        self.save_errors, self.stores = [], True
+        self.save_errors, self.stores, self.owned = [], True, True
         self.ready = []  # Phase 9: audio-ready outbox events written by the completion effects
 
     async def donation_context(self, did):
@@ -76,7 +76,13 @@ class FakeRepo:
         self.ready.append(did)
         return True
 
-    async def store_transcript(self, **kw):
+    async def owned_context(self, job, did):
+        row = await self.donation_context(did)
+        return row and {**row, "owned": self.owned}
+
+    async def store_transcript(self, job, **kw):
+        if not self.owned:
+            raise LeaseLost()
         if self.save_errors:
             raise self.save_errors.pop()
         self.transcripts[kw["donation_id"]] = kw
@@ -588,9 +594,9 @@ def test_a_transcript_the_database_declines_is_reported_as_not_stored():
 
 
 @pytest.mark.parametrize("error, raised", [(Retryable("provider_rate_limited", 7), Retryable), *[
-    (e, Permanent) for e in (Retryable("provider_timeout"), Retryable("provider_network"), Retryable("provider_unavailable"),
+    (e, Permanent) for e in (Retryable("provider_rate_limited", 301), Retryable("provider_timeout"), Retryable("provider_network"), Retryable("provider_unavailable"),
                              Retryable("bad_response"), Permanent("provider_quota"), KeyError("bug"))]])
-def test_only_a_rate_limit_is_retried_because_anything_else_may_be_paid(error, raised):
+def test_only_a_rate_limit_within_the_backoff_is_retried(error, raised):
     handler, job, _, sarvam = voice_job()
 
     async def transcribe(audio):
@@ -665,6 +671,20 @@ def test_saving_ends_before_the_lease_does():
     with pytest.raises(Permanent, match="save_timeout"):
         asyncio.run(handler.run(job))
     assert time.monotonic() < job.lease_until and len(sarvam.calls) == 1
+
+
+@pytest.mark.parametrize("at, calls", [("before_the_call", 0), ("during_the_call", 1)])
+def test_a_worker_that_lost_its_job_neither_calls_nor_saves(at, calls):
+    handler, job, repo, sarvam = voice_job(owned=at != "before_the_call")
+    call = sarvam.transcribe
+
+    async def transcribe(audio):
+        repo.owned = False
+        return await call(audio)
+    sarvam.transcribe = transcribe
+    with pytest.raises(LeaseLost):
+        asyncio.run(handler.run(job))
+    assert len(sarvam.calls) == calls and repo.transcripts == {}
 
 
 def test_a_job_taken_over_from_a_lost_worker_never_calls_the_provider():

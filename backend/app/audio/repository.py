@@ -17,6 +17,7 @@ import unicodedata
 from psycopg.rows import dict_row
 
 from app.audio.moderation import MODERATION_VERSION, NORMALIZATION_VERSION, Decision
+from app.jobs.queue import OWNS_JOB, Job, LeaseLost, owned
 from app.payments.figures import FULLY_REVERSED
 from app.payments.rules import AI_WINDOW_MINUTES
 from app.realtime.outbox import emit_audio_ready
@@ -48,6 +49,18 @@ def supporter_hash(key: str, streamer_id: str, supporter_name: str) -> str:
     return hmac.new(f"tts-moderation:{key}".encode(), ident.encode(), hashlib.sha256).hexdigest()
 
 
+CONTEXT_SQL = f"""
+    SELECT d.id::text AS id, d.streamer_id::text AS streamer_id, d.donor_name, d.amount,
+           d.currency::text AS currency, d.amount_inr, d.message, d.payment_status, d.moderation_status,
+           d.tts_audio_url, d.voice_message_url, d.hypersound_url, d.media_url, d.media_type,
+           d.ai_kind, d.ai_prompt, d.ai_seconds, s.streamer_slug, s.streamer_name, s.tts_enabled, s.min_tts_amount_inr, s.tts_voice_id,
+           s.el_voice_id, s.tts_language_boost,
+           EXISTS (SELECT 1 FROM public.donation_transcripts t WHERE t.donation_id = d.id) AS transcribed,
+           {FULLY_REVERSED} AS fully_reversed {{owned}}
+    FROM public.donations d JOIN public.streamers s ON s.id = d.streamer_id WHERE d.id = %s
+"""
+
+
 class AudioRepository:
     def __init__(self, connection_factory) -> None:
         self._conn = connection_factory
@@ -58,16 +71,12 @@ class AudioRepository:
             return await cur.fetchone()
 
     async def donation_context(self, donation_id: str) -> dict | None:
-        return await self._one(f"""
-            SELECT d.id::text AS id, d.streamer_id::text AS streamer_id, d.donor_name, d.amount,
-                   d.currency::text AS currency, d.amount_inr, d.message, d.payment_status, d.moderation_status,
-                   d.tts_audio_url, d.voice_message_url, d.hypersound_url, d.media_url, d.media_type,
-                   d.ai_kind, d.ai_prompt, d.ai_seconds, s.streamer_slug, s.streamer_name, s.tts_enabled, s.min_tts_amount_inr, s.tts_voice_id,
-                   s.el_voice_id, s.tts_language_boost,
-                   EXISTS (SELECT 1 FROM public.donation_transcripts t WHERE t.donation_id = d.id) AS transcribed,
-                   {FULLY_REVERSED} AS fully_reversed
-            FROM public.donations d JOIN public.streamers s ON s.id = d.streamer_id WHERE d.id = %s
-        """, (donation_id,))
+        return await self._one(CONTEXT_SQL.format(owned=""), (donation_id,))
+
+    async def owned_context(self, job: Job, donation_id: str) -> dict | None:
+        """donation_context plus `owned`: whether this claim still owns its job. One query, so one moment."""
+        return await self._one(CONTEXT_SQL.format(
+            owned=f", EXISTS (SELECT 1 FROM public.jobs j WHERE {OWNS_JOB}) AS owned"), (*owned(job), donation_id))
 
     async def recent_ai(self, streamer_id: str, donor_name: str, kind: str, donation_id: str) -> tuple[int, bool]:
         """(this donor's paid AI requests of `kind` to this creator in the window made before `donation_id`; whether
@@ -110,7 +119,8 @@ class AudioRepository:
     async def insert_transcript(cur, *, donation_id: str, streamer_id: str, transcript: str, model: str) -> bool:
         """Whether it was stored. Every writer of a reversal holds the donation row FOR UPDATE, so after this lock a
         reversal is either committed (READ COMMITTED: the INSERT, a new statement, sees it) or starts after this
-        transaction. No deadlock: the donation row is the only lock this transaction waits for."""
+        transaction. Lock order: the job row (store_transcript), then the donation, as JobQueue.finish; no writer of a
+        reversal ever takes a job row."""
         await cur.execute("SELECT 1 FROM public.donations WHERE id = %s FOR SHARE", (donation_id,))
         await cur.execute(f"""
             INSERT INTO public.donation_transcripts (donation_id, streamer_id, transcript, provider, model)
@@ -119,8 +129,13 @@ class AudioRepository:
         """, (streamer_id, transcript, model, donation_id))
         return cur.rowcount == 1
 
-    async def store_transcript(self, **kw) -> bool:
+    async def store_transcript(self, job: Job, **kw) -> bool:
+        """insert_transcript for the claim that still owns the job, else LeaseLost. The job row stays locked until the
+        commit, and claim() skips locked rows: nobody can take the job over while its transcript is being stored."""
         async with self._conn() as conn, conn.transaction(), conn.cursor() as cur:
+            await cur.execute(f"SELECT 1 FROM public.jobs j WHERE {OWNS_JOB} FOR UPDATE", owned(job))
+            if await cur.fetchone() is None:
+                raise LeaseLost()
             return await self.insert_transcript(cur, **kw)
 
     # ── dashboard transcription endpoints ───────────────────────────────────

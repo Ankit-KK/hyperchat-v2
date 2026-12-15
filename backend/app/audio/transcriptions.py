@@ -10,10 +10,11 @@ import re
 from app.audio.repository import AudioRepository
 from app.authz.dependencies import StreamerAccess
 from app.core.errors import ApiError
-from app.jobs.queue import JobQueue
+from app.jobs.queue import JobLimit, JobQueue
 from app.security.audit import security_event
 
 RATE = ("transcription:request", 30, 3600)  # per creator: 30 requests an hour
+MAX_REQUESTS = 3  # per donation, as long as its finished jobs are kept (30 days)
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 
 
@@ -55,6 +56,11 @@ class TranscriptionService:
         if not await self.limiter.hit_rate_limit(f"streamer:{access.streamer.id}", bucket, limit, window):
             security_event("transcription_rejected", reason="rate_limited", streamer_id=access.streamer.id)
             raise ApiError(429, "Too many transcription requests. Please try again later.", "transcription_rate_limited")
-        job_id = await self.queue.enqueue("voice_transcription", donation_id, {"donation_id": donation_id})
+        try:
+            job_id = await self.queue.enqueue_limited("voice_transcription", donation_id, {"donation_id": donation_id},
+                                                      max_jobs=MAX_REQUESTS)
+        except JobLimit:
+            raise ApiError(409, f"This voice message was already tried {MAX_REQUESTS} times. It cannot be transcribed "
+                                "again for now.", "transcription_attempts_exhausted") from None
         status = "queued" if job_id else await self._job_status(donation_id)
         return 202, {"status": status, "transcript": None}
