@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.auth.tokens import new_token
 from app.core.config import get_settings
+from app.security import refusals
 from tests.integration import (
     FRONT,
     NEVER_TOUCH,
@@ -17,6 +18,12 @@ from tests.integration import (
     current_database,
     target,
 )
+
+
+@pytest.fixture(autouse=True)
+def _fresh_refusal_log():
+    """app.security.refusals counts per process: one test's refusals must not suppress another's log lines."""
+    refusals._hours.clear()
 
 
 @pytest.fixture
