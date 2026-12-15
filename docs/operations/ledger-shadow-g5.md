@@ -86,12 +86,12 @@ Every `mismatch` or `unclassified` creator-period is listed under `blocked`, bec
 
 ## Zero balance or missing data
 
-No ledger entry is a zero balance only when nothing is missing. `v2_ledger` lists every paid V2 Razorpay donation that is not plainly posted, by creator, state, count and donation id (no donor data):
+No ledger entry is a zero balance only when nothing is missing. `v2_ledger` lists every paid V2 donation, Razorpay or Stripe, that is not plainly posted, by creator, state, count and donation id (no donor data):
 
 | State | Figures | Meaning |
 |---|---|---|
 | `not_posted` | incomplete | paid, but not in the ledger: the poster has not run, or refused it. The same rule as `behind` in `python -m app.ledger.check` |
-| `outside_poster_scope` | incomplete | paid, but without the account `primary`, an order id or a payment id, so the poster never takes it |
+| `outside_poster_scope` | incomplete | paid, but without the account, order id or payment id (for Stripe also the intent) that its poster needs, so no poster takes it |
 | `reversal_behind` | incomplete | accounting changed the refund or dispute amount and the ledger has not followed, or refused to |
 | `held_behind` | incomplete | accounting holds the donation and the ledger does not equal the amount accounting applied |
 | `invalid` | incomplete | its entries break a rule of `app.ledger.check` |
@@ -99,13 +99,13 @@ No ledger entry is a zero balance only when nothing is missing. `v2_ledger` list
 
 - **Any incomplete donation blocks the whole run** (`ok` false, exit `1`), also when V1 does not know the creator or the owner excluded them.
 - While one exists, no period is clean, so none counts toward the two clean periods of OD-L4.
-- `zero_creators` lists the creators whose balance is really zero: nothing is missing, and what is posted nets to zero.
+- `zero_creators` lists the creators whose balance is really zero: nothing is missing, what is posted nets to zero for Razorpay and for Stripe, and there is no adjustment.
 - Imported legacy donations are not missing: the ledger never holds them (PAY15-D8).
 
 ## Not compared
 
 - **V2's payable balance** (`ledger_payout_figures`: holdback, reserve, carry-forward). Only the database owner may execute it. Comparing it needs a read-only grant, so a migration.
-- **Stripe donations.** V1 never took Stripe.
+- **Stripe amounts.** V1 never took Stripe. A Stripe donation that is missing or incomplete in the ledger still blocks, also while the switch for Stripe posting is off. A creator known only to V2 whose only fact is a complete Stripe balance is `one_system_idle`, but not in `zero_creators`.
 
 ## Still unverified (each closes against the real export, G5 §3.6)
 

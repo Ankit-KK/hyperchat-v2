@@ -9,7 +9,7 @@ import pytest
 
 from app.ledger import shadow
 from app.ledger.check import creator_share
-from tests.payments.test_ledger_units import row
+from tests.payments.test_ledger_units import row, stripe_row
 
 OWNER = {"format": shadow.INPUTS_FORMAT,
          "l_acct_1": {"accounts": [{"label": "A", "key_id": "rzp_live_TESTaaaaaa", "live": True,
@@ -30,7 +30,7 @@ def _owner(**fees):
 def _compare(v1, v2, inputs, postings=(), **creator):
     """shadow.compare with V2's creator rows derived from the donations; `creator` overrides them on every creator."""
     slugs = {c["slug"] for c in v1["creators"]} | {r["slug"] for r in v2}
-    creators = [{"slug": s, "status": "active", "kyc_holds": [], "adjustments": 0, "instructed": 0,
+    creators = [{"slug": s, "status": "active", "kyc_holds": [], "other_inr": 0, "adjustments": 0, "instructed": 0,
                  "creator_inr": sum(r["creator_inr"] for r in v2 if r["slug"] == s), **creator} for s in sorted(slugs)]
     return shadow.compare(v1, v2, creators, inputs, list(postings))
 
@@ -569,7 +569,7 @@ def _beside_a_clean_creator(v1_status="active", v2=(), postings=(), **inputs):
     v1 = _export(_tx("t1", "pay_1"))
     if v1_status is not None:
         v1["creators"].append({"id": "c2", "slug": "beta", "platform_fee": "0" if inputs else "11", "status": v1_status})
-    plain = {"status": "active", "kyc_holds": [], "adjustments": 0, "instructed": 0, "creator_inr": 0}
+    plain = {"status": "active", "kyc_holds": [], "other_inr": 0, "adjustments": 0, "instructed": 0, "creator_inr": 0}
     creators = [{"slug": "alpha", **plain, "creator_inr": 8899}]
     if v2 is not None:
         creators.append({"slug": "beta", **plain, **dict(v2)})
@@ -639,10 +639,15 @@ def _posting(state, creator="beta", donation="d-9"):
     ({"pay15_applied": 5000, "pay15_hold": "H-CONFLICT"}, "held_behind"),
     ({"pay15_applied": 5000}, "invalid"), ({"c": 8901}, "invalid"), ({"imported": True}, "invalid"),
     ({"payment_status": "refunded"}, "invalid"), ({"k": 5000}, "invalid"),
-    ({"provider": "stripe", "c": 8901}, None)])  # Stripe is compared by nothing here
-def test_the_posting_state_of_a_ledger_donation(over, state):
+    ({"d_gross": 1}, "invalid")])
+@pytest.mark.parametrize("make", [row, stripe_row])
+def test_the_posting_state_of_a_ledger_donation(make, over, state):
     want = [{"creator": "beta", "donation": "d1", "state": state}] if state else []
-    assert shadow.posting_states([], [row(**over)], {"s1": "beta"}) == want
+    assert shadow.posting_states([], [make(**over)], {"s1": "beta"}) == want
+
+
+def test_a_stripe_donation_with_a_wrong_fx_record_is_invalid():
+    assert [p["state"] for p in shadow.posting_states([], [stripe_row(fx_inr=1)], {"s1": "beta"})] == ["invalid"]
 
 
 def test_a_donation_without_entries_is_not_posted_or_outside_the_posters_scope():
@@ -673,6 +678,13 @@ def test_a_genuine_zero_is_reported_apart_and_stays_clean():
     assert report["ok"] and _creator_row(report, "beta")["class"] == "one_system_idle"
     assert report["v2_ledger"] == {"complete": True, "incomplete_creators": [], "zero_creators": ["beta"],
                                    "postings": []}
+
+
+@pytest.mark.parametrize("fact", [{"other_inr": 1}, {"adjustments": 1}])
+def test_a_stripe_balance_or_an_adjustment_is_no_zero(fact):
+    report = _beside_a_clean_creator(None, fact)
+    assert report["v2_ledger"]["complete"] and report["v2_ledger"]["zero_creators"] == []
+    assert report["ok"] is ("other_inr" in fact)  # V1 has nothing to compare a Stripe balance with
 
 
 def test_a_hold_the_ledger_follows_is_listed_as_complete():
