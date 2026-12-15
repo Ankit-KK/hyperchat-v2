@@ -280,7 +280,8 @@ nginx/api.hyperchat.space.acme.conf  PRODUCTION vhost, bootstrap phase (port 80 
 nginx/api.hyperchat.space.conf  PRODUCTION API vhost (port 80 + 443 -> unix:/run/hyperchat-prod-api.sock)
 nginx/snippets/                 per-IP rate limits (install to /etc/nginx/snippets/): public read API
                                 hyperchat-public-limit*.conf (DEV zone), hyperchat-prod-public-limit*.conf (production zone);
-                                provider webhooks (T22) hyperchat-webhook-limit*.conf, hyperchat-prod-webhook-limit*.conf
+                                provider webhooks (T22) hyperchat-webhook-limit*.conf, hyperchat-prod-webhook-limit*.conf;
+                                every other path (P-12) hyperchat-app-limit*.conf, hyperchat-prod-app-limit*.conf
 postgres/setup_cluster.sh       create/check a cluster, roles and peer-auth mapping (idempotent)
 postgres/roles.sql              hyperchat_owner / migrator / app / worker / readonly / lifecycle (KYC PR4:
                                 creator status transitions only; re-run roles.sql and the pg_ident map before
@@ -343,6 +344,7 @@ without the header is a local deploy check. No OS user but nginx may be in group
 /etc/nginx/sites-available/api.quicktestspace.site   (from deploy/nginx)
 /etc/nginx/snippets/hyperchat-public-limit{,-zone}.conf   (from deploy/nginx/snippets)
 /etc/nginx/snippets/hyperchat-webhook-limit{,-zone}.conf  (from deploy/nginx/snippets, T22)
+/etc/nginx/snippets/hyperchat-app-limit{,-zone}.conf      (from deploy/nginx/snippets, P-12)
 ```
 
 ## Deploy a commit
@@ -402,12 +404,18 @@ without the header is a local deploy check. No OS user but nginx may be in group
 6. Nginx (required from Phase 4 on: the public read API's per-IP rate limit; repeat whenever
    `deploy/nginx/` changed). As root, with the files of the same `<commit>`:
    - back up what is installed: `/etc/nginx/sites-available/api.quicktestspace.site` and any existing
-     `/etc/nginx/snippets/hyperchat-public-limit*.conf` and `hyperchat-webhook-limit*.conf` (e.g. to `/root/...bak-<commit>`);
+     `/etc/nginx/snippets/hyperchat-public-limit*.conf`, `hyperchat-webhook-limit*.conf` and `hyperchat-app-limit*.conf` (e.g. to `/root/...bak-<commit>`);
    - install the snippets and the site file, owned by root, mode 0644:
-     `install -o root -g root -m 644 deploy/nginx/snippets/hyperchat-public-limit-zone.conf deploy/nginx/snippets/hyperchat-public-limit.conf deploy/nginx/snippets/hyperchat-webhook-limit-zone.conf deploy/nginx/snippets/hyperchat-webhook-limit.conf /etc/nginx/snippets/`
+     `install -o root -g root -m 644 deploy/nginx/snippets/hyperchat-public-limit-zone.conf deploy/nginx/snippets/hyperchat-public-limit.conf deploy/nginx/snippets/hyperchat-webhook-limit-zone.conf deploy/nginx/snippets/hyperchat-webhook-limit.conf deploy/nginx/snippets/hyperchat-app-limit-zone.conf deploy/nginx/snippets/hyperchat-app-limit.conf /etc/nginx/snippets/`
      `install -o root -g root -m 644 deploy/nginx/api.quicktestspace.site.conf /etc/nginx/sites-available/api.quicktestspace.site`;
    - `nginx -t` must pass **before** anything is reloaded; then `systemctl reload nginx`
      (a reload, not a restart: no dropped connections);
+   - **once, for P-12:** the public, webhook and website limits now count an IPv6 client by its /64 block. nginx answers a
+     reload after such a key change with success and **keeps the old configuration**, so this one installation needs
+     `systemctl restart nginx`. Before it, compare the origins in `hyperchat-app-limit-zone.conf` with the
+     `HYPERCHAT_*_ORIGINS` lines of `/etc/hyperchat/api.env` (both lists must be equal). After it, `nginx -T` must show
+     `zone=hyperchat_app_address`, and 130 quick requests to `/api/v1/auth/session` must end in 429 with `Retry-After: 1`.
+     Order: website, API, then nginx. Back: the saved files, `nginx -t`, again a **restart**;
    - if `nginx -t` fails: restore the backups (remove snippets that did not exist before), confirm
      with `nginx -t` that the previous configuration is back, and do **not** reload.
 7. `curl -fsS --unix-socket /run/hyperchat-api.sock http://localhost/health` (as root), then the end-to-end checks in `tests/e2e/`
@@ -615,9 +623,9 @@ are never edited: record their fingerprints first (`sha256sum /etc/hyperchat/api
     Check: `curl -fsS --unix-socket /run/hyperchat-prod-api.sock http://localhost/health` → `"environment":"production"`, the PROD label,
     release `<commit>`, database ok; `NRestarts` 0.
 11. **Nginx, HTTPS [APPROVAL]** —
-    `install -o root -g root -m 644 deploy/nginx/snippets/hyperchat-prod-public-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-public-limit.conf deploy/nginx/snippets/hyperchat-prod-webhook-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-webhook-limit.conf /etc/nginx/snippets/`;
+    `install -o root -g root -m 644 deploy/nginx/snippets/hyperchat-prod-public-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-public-limit.conf deploy/nginx/snippets/hyperchat-prod-webhook-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-webhook-limit.conf deploy/nginx/snippets/hyperchat-prod-app-limit-zone.conf deploy/nginx/snippets/hyperchat-prod-app-limit.conf /etc/nginx/snippets/`;
     `install -o root -g root -m 644 deploy/nginx/api.hyperchat.space.conf /etc/nginx/sites-available/api.hyperchat.space`;
-    `nginx -t`, then `systemctl reload nginx` (if it fails: restore the port-80 file, remove the four
+    `nginx -t`, then `systemctl reload nginx` (if it fails: restore the port-80 file, remove the six
     production snippets, `nginx -t`, no reload).
 12. **Health** — `curl -fsS https://api.hyperchat.space/health` → only `{"status":"ok","database":{"status":"ok"}}` (release,
     environment and label are shown to 127.0.0.1 callers only, security audit F5); `curl -sI http://api.hyperchat.space/` → 301;
