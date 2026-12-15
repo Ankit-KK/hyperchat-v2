@@ -197,7 +197,7 @@ cannot be forged without a provider secret. The open items are logging hygiene, 
       - **When it runs:** only where an `nginx` binary exists; it skips otherwise (e.g. on Windows).
     - **Configuration consistency** (`tests/test_health_proxy_chain.py`):
       - both systemd units listen on 127.0.0.1 and trust forwarded headers only from 127.0.0.1 (no wildcard);
-      - both Nginx sites set `X-Forwarded-For $proxy_add_x_forwarded_for` in every proxied location and never rewrite the client address (`real_ip`).
+      - both Nginx sites set `X-Forwarded-For $proxy_add_x_forwarded_for` in every proxied location and never rewrite the client address (`real_ip`). (Update, LB-7: the header now also ends with `$realip_remote_addr`, the TCP peer, which is the same address while nothing rewrites it; the only rewrite is the Cloudflare snippet, included nowhere yet.)
 
       If either changes, CI fails.
   - **Update (security audit run-5, NV5-2):** 127.0.0.1 is shared by every OS user on the VPS, DEV included, so "from Nginx on 127.0.0.1" identified nothing. Each API now listens only on a systemd socket, `root:www-data 0660` (`deploy/systemd/*-api.socket`, uvicorn `--fd 3 --no-proxy-headers`); Nginx proxies to `unix:`. `app.core.proxy.UnixSocketProxyHeaders` takes the right-most `X-Forwarded-For` hop from a socket peer (uvicorn reports no address for it), treats a socket peer without the header as a local deploy check, and never reads a TCP peer's headers. `tests/test_health_proxy_chain.py` now pins the sockets and runs the real Nginx against a real Uvicorn on a Unix socket; the items above that name `--host 127.0.0.1 --proxy-headers --forwarded-allow-ips 127.0.0.1` describe the earlier setup.

@@ -439,13 +439,15 @@ class AdminRepository:
         return await cur.fetchone()
 
     # ── invites ────────────────────────────────────────────────────────────
-    async def list_invites(self, *, status: str, limit: int) -> list[dict]:
+    async def list_invites(self, *, status: str, limit: int, offset: int) -> tuple[list[dict], int]:
         cond = ("accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()" if status == "pending"
                 else "true")
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(f"SELECT count(*) AS n FROM public.user_invites WHERE {cond}")
+            total = (await cur.fetchone())["n"]
             await cur.execute(f"SELECT {_INVITE_COLS} FROM public.user_invites WHERE {cond} "
-                              "ORDER BY created_at DESC LIMIT %s", (limit,))
-            return await cur.fetchall()
+                              "ORDER BY created_at DESC, id LIMIT %s OFFSET %s", (limit, offset))
+            return await cur.fetchall(), total
 
     async def revoke_invite(self, invite_id: str) -> str:
         """'ok' when revoked now, 'not_found', or the invite's current status when it cannot be revoked."""

@@ -344,8 +344,9 @@ async def payment_health(request: Request, response: Response, current: CurrentU
 
 @router.get("/invites")
 async def list_invites(request: Request, status: str = "pending", limit: int = Query(50, ge=1, le=200),
+                       offset: int = Query(0, ge=0, le=100_000),
                        current: CurrentUser = Depends(require_admin)) -> dict:
-    return await admin_service(request).list_invites(status=status, limit=limit)
+    return await admin_service(request).list_invites(status=status, limit=limit, offset=offset)
 
 
 @router.post("/invites/{invite_id}/revoke")
