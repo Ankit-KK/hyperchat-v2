@@ -12,6 +12,9 @@ from tests.integration import db, fixture_db, make_streamer, requires_db
 from tests.payments.test_accounting_db import _apply, _creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_ledger_db import _post
 from tests.payments.test_ledger_shadow_units import OWNER, _write
+from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
+from tests.payments.test_stripe_db import stripe  # noqa: F401 (the fixture sapp needs)
+from tests.payments.test_stripe_reversals_db import paid, ref, refund, sapp, send  # noqa: F401 (fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 CLEAN_SLUG = "authtest-shadow-clean"
@@ -96,6 +99,41 @@ def test_an_imported_donation_is_not_missing_but_ambiguous_provenance_is(clean):
     report = _run(_v1({clean[0]: [clean[1]]}))
     assert _states(report, _slug(imported)) == {}
     assert _states(report, _slug(ambiguous)) == {"outside_poster_scope": (False, [did])} and not report["ok"]
+
+
+# ── Stripe: never compared with V1, but never missing in silence either ─────
+
+def test_an_unposted_stripe_donation_blocks_and_a_posted_one_is_no_zero(clean):
+    sid = _creator()
+    slug, did = _slug(sid), _stripe_paid(sid, rate_id=_rate())
+    v1 = _v1({clean[0]: [clean[1]]})
+    report = _run(v1)
+    assert not report["ok"] and _states(report, slug) == {"not_posted": (False, [did])}
+    assert _row(report, slug)["class"] == "unclassified" and slug not in report["v2_ledger"]["zero_creators"]
+
+    assert _spost(did) == "recognized"
+    report = _run(v1)
+    assert report["ok"] and report["v2_ledger"]["complete"] and slug not in report["v2_ledger"]["zero_creators"]
+
+
+def test_a_stripe_donation_no_poster_takes_blocks(clean):
+    sid = _creator()
+    did = _stripe_paid(sid, rate_id=_rate(), intent=False)
+    report = _run(_v1({clean[0]: [clean[1]]}))
+    assert not report["ok"] and _states(report, _slug(sid)) == {"outside_poster_scope": (False, [did])}
+
+
+def test_a_stripe_reversal_the_ledger_has_not_followed_blocks(sapp, clean):  # noqa: F811
+    slug = "authtest-shadow-stripe"
+    did, pi, _ = paid(sapp, slug)
+    v1 = _v1({clean[0]: [clean[1]]})
+    assert _spost(did) == "recognized" and _run(v1)["ok"]
+    send(sapp, "refund.updated", refund(pi, ref(), "succeeded", amount=10000))
+    report = _run(v1)
+    assert not report["ok"] and _states(report, slug) == {"reversal_behind": (False, [did])}
+    assert _spost(did) == "reversed"
+    report = _run(v1)
+    assert report["ok"] and slug in report["v2_ledger"]["zero_creators"]  # refunded in full: a real zero
 
 
 # ── the other posting states ────────────────────────────────────────────────

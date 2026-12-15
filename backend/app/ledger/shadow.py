@@ -46,9 +46,10 @@ in "one_system": unclassified with the facts when it has a donation (also one th
 adjustment, an instruction or a restriction, else "one_system_idle", which is reported but does not block. A creator
 that is not clean is listed under "blocked" too, with the period "creator". Only differences are printed, never a
 balance or a payout figure.
-"v2_ledger" separates a genuine zero from missing data: every paid V2 Razorpay donation whose ledger entries are missing,
-behind PAY-15, held or invalid is listed by creator, state and donation id (POSTING_STATES says which states are
-incomplete). "zero_creators" are only those with nothing missing. ANY incomplete donation, also of a creator the owner
+"v2_ledger" separates a genuine zero from missing data: every paid V2 donation, Razorpay or Stripe, whose ledger
+entries are missing, behind PAY-15, held or invalid is listed by creator, state and donation id (POSTING_STATES says
+which states are incomplete). "zero_creators" are only those with nothing missing and no net balance of either
+provider. Stripe amounts are not compared (V1 never took Stripe). ANY incomplete donation, also of a creator the owner
 excluded or V1 does not know, makes the whole run not ok (exit 1), and no period counts toward OD-L4.
 OD-L4 (owner 2026-12-05: two clean shadow periods, subject to G5): the V1 payout periods
 (period_start..period_end) are listed in order with their status, a period is clean when every creator in it is clean
@@ -145,6 +146,9 @@ V2_CREATORS = f"""
                  ORDER BY 1) AS kyc_holds,
            (SELECT {_net('amount_inr_paise', 'creator')} FROM public.ledger_entries l
             WHERE l.streamer_id = s.id AND l.provider = 'razorpay') AS creator_inr,
+           -- never compared with V1, but a creator who has it is no zero
+           (SELECT {_net('amount_inr_paise', 'creator')} FROM public.ledger_entries l
+            WHERE l.streamer_id = s.id AND l.provider <> 'razorpay') AS other_inr,
            (SELECT count(*) FROM public.ledger_adjustments a WHERE a.streamer_id = s.id) AS adjustments,
            (SELECT count(*) FROM public.ledger_payout_instructions i
             WHERE i.streamer_id = s.id AND i.outcome = 'instructed' AND NOT EXISTS
@@ -152,13 +156,13 @@ V2_CREATORS = f"""
     FROM public.streamers s ORDER BY s.streamer_slug
 """
 
-# every paid V2 Razorpay donation with no recognition in the ledger. behind: app.ledger.check's own rule (the poster has
-# not posted it, or refused it); otherwise the poster never takes it (no primary account, order or payment id)
+# every paid V2 donation, of any provider, with no recognition in the ledger. behind: app.ledger.check's own rule (its
+# poster has not posted it, or refused it); otherwise no poster takes it (wrong account, no order, payment or intent id)
 V2_NOT_POSTED = f"""
     SELECT d.id::text AS donation, d.streamer_id::text AS streamer_id,
            d.id IN (SELECT d.id {check.UNRECOGNIZED_DONATIONS}) AS behind
     FROM public.donations d
-    WHERE d.payment_status = 'success' AND d.legacy_source_table IS NULL AND d.payment_provider = 'razorpay'
+    WHERE d.payment_status = 'success' AND d.legacy_source_table IS NULL
       AND NOT EXISTS (SELECT 1 FROM public.ledger_entries l
                       WHERE l.donation_id = d.id AND l.entry_kind = 'gross_recognized')
     ORDER BY d.id
@@ -167,23 +171,22 @@ V2_NOT_POSTED = f"""
 # posting state -> whether the ledger's figures for the donation are complete
 POSTING_STATES = {
     "not_posted": False,        # paid, but the ledger has no recognition: the poster has not run, or refused it
-    "outside_poster_scope": False,  # paid, but without the primary account, an order id or a payment id: never posted
+    "outside_poster_scope": False,  # paid, but without the account or an id its poster needs: never posted
     "reversal_behind": False,   # PAY-15 changed the reversal and the ledger has not followed (or refused to)
     "held_behind": False,       # PAY-15 holds it and the ledger's reversal is not the applied one
-    "invalid": False,           # its entries break a rule of app.ledger.check (L1 to L4, L6)
+    "invalid": False,           # its entries break a rule of app.ledger.check (L1 to L4, L6, L7)
     "held": True,               # PAY-15 holds it; the ledger equals what PAY-15 applied (the payout is withheld)
 }
 
 
 def posting_states(not_posted: list[dict], ledger_rows: list[dict], slugs: dict[str, str]) -> list[dict]:
-    """[{creator, donation, state}] of every V2 Razorpay donation that is incomplete or held in the ledger."""
+    """[{creator, donation, state}] of every V2 donation, of any provider, that is incomplete or held in the ledger."""
     out = [(r["streamer_id"], r["donation"], "not_posted" if r["behind"] else "outside_poster_scope")
            for r in not_posted]
     for r in ledger_rows:
-        if r["provider"] != "razorpay":
-            continue
         l3 = check._l3(r)
-        state = ("invalid" if l3 == "violation" or r["imported"] or not (check._l1(r) and check._l2(r) and check._l4(r))
+        state = ("invalid" if l3 == "violation" or r["imported"]
+                 or not all(rule(r) for rule in (check._l1, check._l2, check._l4, check._l7))
                  else {"behind": "reversal_behind", "held": "held_behind"}[l3] if l3
                  else "held" if r["pay15_hold"] is not None else None)
         if state:
@@ -594,7 +597,8 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], v2_creators: list[di
                 "incomplete_creators": sorted(incomplete),
                 # genuine: nothing is missing, and what is posted nets to nothing
                 "zero_creators": sorted(c["slug"] for c in v2_creators
-                                        if not c["creator_inr"] and c["slug"] not in incomplete),
+                                        if not (c["creator_inr"] or c["other_inr"] or c["adjustments"])
+                                        and c["slug"] not in incomplete),
                 "postings": [{"creator": slug, "state": state, "complete": POSTING_STATES[state], "count": len(ids),
                               "donations": sorted(ids)} for (slug, state), ids in sorted(states.items())]},
             "counts": {k: sum(b["class"] == k for b in out) for k in CLASSES},
