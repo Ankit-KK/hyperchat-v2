@@ -3,6 +3,8 @@ The real route function, service and validation, with the database, store and li
 
 import io
 import logging
+import tracemalloc
+import uuid
 from collections import Counter
 from types import SimpleNamespace
 
@@ -14,7 +16,7 @@ from app.core.errors import ApiError
 from app.onboarding.images import MB, RATE_BUCKET, CreatorImageService, process
 from app.routers.creator_images import upload_background, upload_profile
 from app.security import refusals
-from app.security.refusals import CREATORS, creator_image_refusal
+from app.security.refusals import CREATORS, WINDOW_SECONDS, creator_image_refusal
 
 pytestmark = pytest.mark.anyio
 SID = "00000000-0000-4000-8000-000000000001"
@@ -152,11 +154,48 @@ async def test_one_reason_or_creator_does_not_hide_another(caplog):
     assert events(caplog) == [("rate_limited", SID), ("image_type_rejected", other)]
 
 
+REASONS = ("bad_content_length", "bad_crop", "background_too_small", "empty_body", "image_corrupt",
+           "image_signature_mismatch", "image_too_large", "image_type_rejected", "rate_limited")
+
+
 def test_many_creators_use_a_fixed_amount_of_memory(caplog):
-    for n in range(CREATORS + 500):
+    """50,000 creators refused for every reason: the memory is that of the first 1,000 per reason, and no more."""
+    caplog.set_level(logging.CRITICAL)  # the log lines themselves are not what is measured
+    ids = [str(uuid.UUID(int=n)) for n in range(50_000)]
+    tracemalloc.start()
+    for sid in ids[:CREATORS]:
+        for reason in REASONS:
+            creator_image_refusal(reason, sid)
+    full = tracemalloc.get_traced_memory()[0]
+    for sid in ids[CREATORS:]:
+        for reason in REASONS:
+            creator_image_refusal(reason, sid)
+    grown = tracemalloc.get_traced_memory()[0] - full
+    tracemalloc.stop()
+    assert full < 2_000_000 and grown < 50_000
+    assert [len(h.logged) for h in refusals._hours.values()] == [CREATORS] * len(REASONS)
+    assert [h.suppressed for h in refusals._hours.values()] == [len(ids) - CREATORS] * len(REASONS)
+
+
+def test_only_creators_first_refused_after_the_maximum_lose_their_own_lines(caplog, monkeypatch):
+    """Per reason and hour, the first 1,000 creators keep their 5 lines, however late they use them. A later creator is
+    in the count only, for that reason only, and has its own lines again in the next hour."""
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(refusals, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    for n in range(CREATORS):
         creator_image_refusal("image_type_rejected", str(n))
-    [hour] = refusals._hours.values()
-    assert len(hour.logged) == CREATORS and hour.suppressed == 500
+    caplog.clear()
+    for _ in range(50):
+        creator_image_refusal("image_type_rejected", "late")
+        creator_image_refusal("image_type_rejected", "0")
+    assert events(caplog).count(("image_type_rejected", "0")) == 4  # with the first one above: 5
+    assert ("image_type_rejected", "late") not in events(caplog)
+    assert counts(caplog) == [("image_type_rejected", 1), ("image_type_rejected", 10)]
+    creator_image_refusal("bad_crop", "late")
+    clock.now += WINDOW_SECONDS
+    creator_image_refusal("image_type_rejected", "late")
+    assert events(caplog)[-3:] == [("bad_crop", "late"), ("image_type_rejected", None), ("image_type_rejected", "late")]
+    assert counts(caplog)[-1] == ("image_type_rejected", 96)  # the exact total: nothing is lost without a trace
 
 
 async def test_an_incomplete_crop_is_still_the_answer_when_uploads_are_not_configured(caplog):
