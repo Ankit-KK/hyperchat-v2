@@ -15,9 +15,11 @@ from app.authz.dependencies import StreamerAccess, require_streamer_access
 from app.core.errors import ApiError
 from app.onboarding.images import DECODE_SLOTS, CreatorImageService, check_declared, parse_crop, too_large
 from app.routers.uploads import _read_body
+from app.security.audit import security_event
 
 router = APIRouter(prefix="/api/v1/streamers/{streamer}/images", tags=["creator-images"])
 NO_STORE = {"Cache-Control": "no-store"}
+LOGGED_REFUSALS = {400, 413, 415, 422}  # refused content; the rate limit (429) logs its own event in check_rate
 
 
 def service_for(app: FastAPI) -> CreatorImageService:
@@ -38,14 +40,19 @@ async def list_images(request: Request, access: StreamerAccess = Depends(require
 
 
 async def _upload(kind: str, request: Request, access: StreamerAccess, crop=None) -> JSONResponse:
-    service = service_for(request.app)
-    service.ensure_available()
-    content_type = request.headers.get("content-type")
-    limit = check_declared(kind, content_type, request.headers.get("content-length"))
-    await service.check_rate(access.streamer.id)  # before the body: refused attempts count too
-    data = await _read_body(request, limit, too_large(kind))
-    result = await service.upload(access.streamer.id, kind, data, content_type, crop, access.current.user.id)
-    return JSONResponse(result, headers=NO_STORE)
+    try:
+        service = service_for(request.app)
+        service.ensure_available()
+        content_type = request.headers.get("content-type")
+        limit = check_declared(kind, content_type, request.headers.get("content-length"))
+        await service.check_rate(access.streamer.id)  # before the body: refused attempts count too
+        data = await _read_body(request, limit, too_large(kind))
+        result = await service.upload(access.streamer.id, kind, data, content_type, crop, access.current.user.id)
+        return JSONResponse(result, headers=NO_STORE)
+    except ApiError as exc:
+        if exc.status in LOGGED_REFUSALS:  # the reason is a fixed code: never content, a file name or a header value
+            security_event("creator_image_rejected", reason=exc.reason, streamer_id=access.streamer.id)
+        raise
 
 
 @router.put("/profile")
