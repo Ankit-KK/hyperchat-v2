@@ -965,7 +965,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # migration's self-check pins it and test_0101 the round trip
                 "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",
                 # 0102 (creator fee hardening): the rate history reader (EXECUTE hyperchat_app); test_0102 pins it
-                "ledger_admin_creator_rates(uuid,uuid,integer,integer)")
+                "ledger_admin_creator_rates(uuid,uuid,integer,integer)",
+                # 0111 (payable balance read): readonly's EXECUTE on these two; test_0111 pins the round trip
+                "ledger_payout_figures(uuid,timestamp with time zone)", "ledger_rule_tds(bigint,integer)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7810,4 +7812,46 @@ def test_0102_round_trip_changes_one_body_adds_one_reader_and_restores_0067s(mon
                 conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
         finally:  # a failed clean-up must not leave later tests on 0101
             command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0111: the read-only role may run the payable-balance calculation ──
+def _all_rights() -> tuple[set, set, list]:
+    """Every runtime role's EXECUTE on every function and its rights on every table in public, and every function's
+    body and settings: the whole database, so nothing 0111 was not meant to change can hide."""
+    with _owner() as conn:
+        execute = set(conn.execute(
+            "SELECT r.rolname, p.oid::regprocedure::text FROM pg_proc p CROSS JOIN (SELECT rolname FROM pg_roles WHERE "
+            "rolname LIKE 'hyperchat\\_%' UNION ALL SELECT 'public') r WHERE p.pronamespace = 'public'::regnamespace "
+            "AND has_function_privilege(r.rolname, p.oid, 'EXECUTE')").fetchall())
+        tables = set(conn.execute(
+            "SELECT r.rolname, c.oid::regclass::text, v.priv FROM pg_class c CROSS JOIN (SELECT rolname FROM pg_roles "
+            "WHERE rolname LIKE 'hyperchat\\_%' UNION ALL SELECT 'public') r CROSS JOIN unnest(ARRAY['SELECT', "
+            "'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) v(priv) WHERE c.relnamespace = 'public'::regnamespace "
+            "AND c.relkind IN ('r', 'p', 'v', 'm') AND has_table_privilege(r.rolname, c.oid, v.priv)").fetchall())
+        bodies = conn.execute("SELECT p.oid::regprocedure::text, md5(p.prosrc), p.prosecdef, p.provolatile, p.proconfig "
+                              "FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace ORDER BY 1").fetchall()
+    return execute, tables, bodies
+
+
+def test_0111_gives_the_read_only_role_two_functions_and_nobody_anything_else(monkeypatch):
+    """Compared over every role, function and table: exactly two EXECUTE rights appear, and the downgrade removes
+    exactly them. (What the role can and cannot do with them: backend/tests/payments/test_ledger_payable_read_db.py.)"""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    before_0111 = ScriptDirectory.from_config(cfg).get_revision("0111").down_revision
+    try:
+        command.downgrade(cfg, before_0111)
+        execute, tables, bodies = _all_rights()
+        assert execute and tables and bodies
+        command.upgrade(cfg, "0111")
+        new = _all_rights()
+        assert new[0] - execute == {("hyperchat_readonly", "ledger_payout_figures(uuid,timestamp with time zone)"),
+                                    ("hyperchat_readonly", "ledger_rule_tds(bigint,integer)")}
+        assert execute <= new[0] and new[1:] == (tables, bodies)
+        command.downgrade(cfg, before_0111)
+        assert _all_rights() == (execute, tables, bodies)
+    finally:
+        command.upgrade(cfg, "head")
     assert _version() == HEAD

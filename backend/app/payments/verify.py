@@ -2611,6 +2611,12 @@ HEAD_DELTAS = {
         definers=frozenset({"ledger_admin_creator_rates"}),
         fn_acls={"ledger_admin_creator_rates": frozenset({"hyperchat_app"})},
     ),
+    "0111": _delta(
+        "payable balance read (gate P-9 item 5, Q-72; reserved by the owner 2026-12-15): hyperchat_readonly gains "
+        "EXECUTE on ledger_payout_figures (0075) and the rounding rule it calls, ledger_rule_tds (0067). Both run with "
+        "the caller's rights and cannot write. No body, owner, setting, table right, role or other function changes.",
+        fn_acls={n: frozenset({"hyperchat_readonly"}) for n in ("ledger_payout_figures", "ledger_rule_tds")},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
