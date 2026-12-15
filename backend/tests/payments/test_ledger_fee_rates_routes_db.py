@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
-from tests.integration import DOMAIN, ORIGIN, fixture_db, make_user, new_browser, requires_db, signed_in
+from tests.integration import DOMAIN, ORIGIN, fixture_db, new_browser, requires_db, signed_in
 from tests.payments.test_ledger_db import _alloc, _creator, _entries, _paid, _post
 from tests.stepup.test_mfa_api import admin_browser, api, ceremony, consumed, enroll  # noqa: F401 (api: the fixture)
 
@@ -51,7 +51,9 @@ def test_only_a_signed_in_admin_reaches_the_route(api):  # noqa: F811
     user = new_browser(api)
     uh = signed_in(user, "fee-user" + DOMAIN, role="user")
     assert user.post(url(sid), headers=uh, json=body).status_code == 403
-    make_user("fee-owner" + DOMAIN, role="streamer", streamer_id=sid)
+    owner = new_browser(api)
+    oh = signed_in(owner, "fee-owner" + DOMAIN, role="streamer", streamer_id=sid)
+    assert owner.post(url(sid), headers=oh, json=body).status_code == 403  # not even the creator's own account
     assert rates(sid) == []
 
 
@@ -96,6 +98,15 @@ def test_an_accepted_change_is_recorded_once_with_its_grant(admin):
     r = post(sid, {"fee_bp": 900, "reason": REASON}, again)
     assert (r.status_code, r.json()["code"]) == (409, "unchanged")
     assert not consumed(again) and len(rates(sid)) == 1
+
+
+def test_a_reason_in_any_script_hashes_the_same_in_the_database(admin):
+    post, grant = admin
+    sid, reason = _creator(), 'the "owner" said a\\b / ₹500 é कम शुल्क 🎉 \x7f \u2028 <ok>'
+    g = grant(sid, 900, None, reason)
+    r = post(sid, {"fee_bp": 900, "reason": reason}, g)
+    assert r.status_code == 201, r.text
+    assert [(row[4], row[5]) for row in rates(sid)] == [(reason, g)]
 
 
 def test_a_future_start_is_stored_exactly_and_a_schedule_is_never_rewritten(admin):
