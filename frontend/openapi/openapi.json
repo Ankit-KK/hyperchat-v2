@@ -2026,6 +2026,42 @@
         "title": "EmailVerifyIn",
         "type": "object"
       },
+      "FeeRateIn": {
+        "additionalProperties": false,
+        "properties": {
+          "effective_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective From"
+          },
+          "fee_bp": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Fee Bp",
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 10,
+            "pattern": "^[^\\x00-\\x1f]+$",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fee_bp",
+          "reason"
+        ],
+        "title": "FeeRateIn",
+        "type": "object"
+      },
       "Goal": {
         "additionalProperties": false,
         "properties": {
@@ -7900,6 +7936,61 @@
         "summary": "Resolve Identity Match",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates": {
+      "post": {
+        "description": "Set a creator's platform fee from now or a future time (at most 366 days ahead). Needs a passkey grant for\nexactly this creator, fee, time and reason, even while step-up enforcement is draft.",
+        "operationId": "set_fee_rate_api_v1_admin_ledger_creators__streamer_id__fee_rates_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer_id",
+            "required": true,
+            "schema": {
+              "title": "Streamer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeeRateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Fee Rate Api V1 Admin Ledger Creators  Streamer Id  Fee Rates Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Fee Rate",
+        "tags": [
+          "ledger"
         ]
       }
     },
