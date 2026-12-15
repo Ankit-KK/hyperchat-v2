@@ -13,6 +13,7 @@ OBS browser source  …/obs/player#token=obs_…   (the token stays in the #frag
         tx: SKIP LOCKED pop + audio_played_at + outbox audio-now-playing  → 200 item | 204 (Retry-After)
   one reused <audio> element plays the item
 Alerts overlay (frontend, Phase 13) ◄── audio-now-playing / vaani-celebration on private-{slug}-alerts
+  GET  /api/v1/obs/alerts/current              the alert it may have missed while connecting (obs-alert-recovery.md)
   POST /api/v1/obs/donations/{id}/picture      the donor picture of the alert playing now: one signed URL, 120 s
 OBS Media Source (compatibility):  GET /api/v1/obs/audio/next?token=obs_…  → 302 to the audio file | 204
 ```
@@ -107,7 +108,8 @@ creator id (`tts-audio/<creator id>/…`, Phase 8 key layout); they are sent on 
   - shows the AI sound effect / AI music label from `donation.ai_kind` (`sfx` / `music`, migration 0047); the donor's
     prompt is never in an overlay payload
   - plays the celebration on `vaani-celebration`
-  - does not replay missed alerts after a reconnect
+  - after each (re)subscription, reads `GET /api/v1/obs/alerts/current` and shows an alert it missed in the last
+    30 seconds, once (`docs/obs-alert-recovery.md`)
 - **Settings, leaderboard and goal:** as in Phase 9 (`settings-updated`, `leaderboard-updated`, public `goal-progress`), with initial
   state from the OBS-token endpoints `GET /api/v1/obs/overlay-config` and `GET /api/v1/obs/leaderboard` (the token's
   creator) and, for the goal, the public `GET /api/v1/public/streamers/{slug}/goal`.
@@ -138,7 +140,8 @@ The `Origin` must be absent, allow-listed, or the API's own origin (the player i
   - claim / next: 120 per minute per token
   - session: 30 per minute per token
   - donor picture: 30 per minute per token
-  - replay: 30 per hour per creator
+  - replay: 30 per hour per creator, and one per donation every 10 seconds (REQ-P3): a repeated or simultaneous request
+    gets 409 and changes nothing; it still counts towards the API's 30 requests
 
 ## Player
 
