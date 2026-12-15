@@ -30,6 +30,7 @@ _OPERATOR = "WHEN true THEN 'operator'"
 _HAS_NOTE = "t.note IS NOT NULL"
 _AFFILIATION = "JOIN public.agency_affiliations f ON f.id = t.affiliation_id"
 _AUTO_ACTIVATED = "EXISTS (SELECT 1 FROM public.onboarding_activations o WHERE o.status_event_id = t.id)"
+_RESOLVED = "t.context->>'kind' = 'captured_without_donation_resolved'"
 
 _ARMS = (
     _arm("creators", "creator_status_events", action="t.action", subject="creator", subject_id="t.streamer_id",
@@ -84,10 +85,9 @@ _ARMS = (
          subject_id="NULL::uuid", actor=_OPERATOR, note="t.reason IS NOT NULL",
          before="concat_ws('/', t.from_state, t.from_mode, t.from_stripe_mode)",
          after="concat_ws('/', t.to_state, t.to_mode, t.to_stripe_mode)"),
-    # the payment id stays out; the context is written by system_alert_record, the actor always an account id
+    # the payment id stays out. CASE: an actor filter may be evaluated before WHERE, on other kinds' contexts
     _arm("payments", "system_alerts", action="'capture_resolved'", subject="payment", subject_id="NULL::uuid",
-         actor_id="(t.context->>'actor_user_id')::uuid",
-         where="t.context->>'kind' = 'captured_without_donation_resolved'"),
+         actor_id=f"(CASE WHEN {_RESOLVED} THEN t.context->>'actor_user_id' END)::uuid", where=_RESOLVED),
 )
 _EVENTS = "(" + " UNION ALL ".join(_ARMS) + ") e"
 

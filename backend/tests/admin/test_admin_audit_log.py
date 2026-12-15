@@ -151,7 +151,8 @@ ROWS = [
     ("system_alerts", dict(source="payments", severity="info", message=PII, context=(
         f'{{"kind": "{RESOLVED}", "payment_id": "pay_{X}", "refund_id": "{PII}", "actor_user_id": "{ACTOR}"}}')),
      ("capture_resolved", "account", False)),
-    ("system_alerts", dict(source="admin", severity="info", message=PII, context='{"kind": "authority_changed"}'),
+    ("system_alerts", dict(source="admin", severity="info", message=PII, context=(
+        '{"kind": "authority_changed", "actor_user_id": "not-an-id"}')),
      None),
 ]
 
@@ -213,3 +214,5 @@ def test_an_agency_id_finds_everything_recorded_under_the_agency(every_table):
     assert total == 9 and {e["subject_type"] for e in events} == {"agency", "affiliation", "invoice"}
     assert every_table(subject=AFFILIATION)[1] == 3
     assert every_table(actor=ACTOR, area="kyc")[1] == 2
+    # over every area: another alert kind's malformed actor must not fail the list
+    assert every_table(actor=ACTOR)[1] == 8
