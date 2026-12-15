@@ -2,6 +2,7 @@
 
 import { Alert, Button, Label } from "@hyperchat/ui";
 import { useId, useRef, useState, type FormEvent } from "react";
+import { paymentLine } from "../lib/payouts";
 import { agency, type InvoiceBody } from "../lib/api";
 import { major, toMinor } from "../lib/money";
 import { Field, Submit, day, message, refusal, text, useRead, type Outcome } from "./ui";
@@ -12,6 +13,7 @@ const STATE: Record<string, string> = {
   submitted: "submitted",
   under_review: "being reviewed",
   approved: "approved as a claim",
+  paid: "paid",
   rejected: "rejected",
   invalidated: "invalidated",
 };
@@ -27,7 +29,8 @@ type Uploaded = { file: File; document_id: string; sha256: string };
  * GET /agency/invoices (aggregate balances and this agency's invoices) and the submission: the PDF goes straight to
  * the private store through a presigned PUT (POST /invoices/documents), then POST /invoices names it, with an
  * Idempotency-Key kept for the same body so a repeat after an unclear answer answers the first result. Nothing here
- * pays the agency: there is no paid state, and an approved invoice is a reviewed claim only.
+ * pays the agency: an approved invoice is a reviewed claim, and a paid one shows the date and reference HyperChat
+ * recorded after paying it by hand (9005). Never an identity check or the details HyperChat verified (OD-P9).
  */
 export function Invoices({ active, signedOut }: { active: boolean; signedOut: () => void }) {
   const list = useRead(agency.invoices, signedOut);
@@ -137,9 +140,9 @@ export function Invoices({ active, signedOut }: { active: boolean; signedOut: ()
     <div className="space-y-6">
       <Alert>
         Nothing in this portal pays your agency. An invoice reserves the amount from your eligible balance and
-        goes to HyperChat for review; an approved invoice is a reviewed claim, not a payment. Eligible
-        balances stay at zero until HyperChat&apos;s reconciliation is built, so every invoice is refused for
-        now.
+        goes to HyperChat for review; an approved invoice is a reviewed claim, not a payment. HyperChat marks
+        an invoice paid, with the date and reference, only after it has paid it. Eligible balances stay at
+        zero until HyperChat&apos;s reconciliation is built, so every invoice is refused for now.
       </Alert>
 
       <section className="space-y-2">
@@ -153,7 +156,8 @@ export function Invoices({ active, signedOut }: { active: boolean; signedOut: ()
             <li key={b.currency}>
               {b.currency}: available {major(b.available_minor, b.currency)} (eligible{" "}
               {major(b.eligible_minor, b.currency)}, reserved by invoices{" "}
-              {major(b.reserved_minor, b.currency)});{" "}
+              {major(b.reserved_minor, b.currency)}
+              {b.paid_minor ? `, paid ${major(b.paid_minor, b.currency)}` : ""});{" "}
               {b.threshold_minor === null
                 ? "no invoice threshold set"
                 : `you may invoice once the eligible balance reaches ${major(b.threshold_minor, b.currency)}`}
@@ -210,6 +214,7 @@ export function Invoices({ active, signedOut }: { active: boolean; signedOut: ()
                 {STATE[i.state] ?? i.state}
               </p>
               {i.decision_reason && <p>Reason: {i.decision_reason}</p>}
+              {i.state === "paid" && i.payment && <p>{paymentLine(i.payment)}</p>}
               {i.document_state === "clean" ? (
                 <Button variant="ghost" size="sm" onClick={() => void download(i.id)}>
                   Download the PDF

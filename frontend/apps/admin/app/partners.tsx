@@ -555,6 +555,7 @@ function Partnerships({ ctx, guard, cancel }: { ctx: Ctx; guard: Guard; cancel: 
         options={[
           ["needs_admin_review", "Waiting for review"],
           ["pending_identity", "Waiting for the identity check"],
+          ["active", "Active"],
           ["refused", "Refused"],
           ["terminated", "Ended"],
           ["all", "All"],
@@ -645,8 +646,37 @@ function PartnershipView({
         <>
           <p>
             <span className="font-medium">{f.agency_name}</span> with {f.applicant_name} ({f.applicant_email})
-            · {f.state} · match {f.match_result}
+            · {f.state}
+            {f.activated_at ? ` since ${when(f.activated_at)}` : ""} · match {f.match_result}
           </p>
+          {f.state === "pending_identity" && (
+            <div className="space-y-1">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() =>
+                  void run(
+                    () =>
+                      guard(
+                        { action: "agency.affiliation.activate", target },
+                        { action: "activate" },
+                        (g) => partners.activate(id, g),
+                        { who },
+                      ),
+                    () => "The partnership is active.",
+                  )
+                }
+              >
+                Activate the partnership…
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                Needs the creator&apos;s approved identity verification and the identity check against
+                existing creators. The API refuses, and says why, while either is missing; nothing is
+                overridden here.
+              </p>
+            </div>
+          )}
           {f.state === "needs_admin_review" && (
             <form
               method="post"

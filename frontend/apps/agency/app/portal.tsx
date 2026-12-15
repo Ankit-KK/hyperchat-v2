@@ -4,6 +4,7 @@ import { Alert, Button } from "@hyperchat/ui";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { portalView, type Section } from "../lib/access";
 import { agency, onRestricted, type Principal } from "../lib/api";
+import { payoutNotice } from "../lib/payouts";
 import { ForgotPassword } from "./forgot-password";
 import { Invitations } from "./invitations";
 import { Invoices } from "./invoices";
@@ -204,6 +205,12 @@ function Overview({ signedOut }: { signedOut: () => void }) {
     <div className="space-y-6">
       <Counts title="Creator invitations" counts={data.invitations} labels={INVITATION_LABELS} />
       <Counts title="Creator partnerships" counts={data.affiliations} labels={AFFILIATION_LABELS} />
+      {payoutNotice(data.payouts) && (
+        <section aria-label="Payments" className="space-y-1">
+          <h2 className="text-lg font-semibold">Payments</h2>
+          <p className="text-sm">{payoutNotice(data.payouts)}</p>
+        </section>
+      )}
       <Alert>
         Counts only. The portal never shows a creator&apos;s identity, donations or earnings, and no
         partnership can become active until HyperChat&apos;s identity check is built.
