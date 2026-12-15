@@ -80,7 +80,7 @@ def test_the_figure_shows_only_what_the_reader_may_already_select(table):
         assert conn.execute("SELECT has_table_privilege(%s, %s, 'SELECT')", (READER, f"public.{table}")).fetchone()[0]
         conn.execute(f"REVOKE SELECT ON public.{table} FROM {READER}")
         conn.execute(f"SET LOCAL ROLE {READER}")
-        with pytest.raises(DENIED, match=f"for table {table}$"):
+        with pytest.raises(DENIED, match=f"(?m)for table {table}$"):
             conn.execute(FIGURES, (sid,))
 
 
@@ -98,6 +98,7 @@ def test_the_reader_can_create_no_payout_instruction():
     assert held == {"ledger_payout_figures", "ledger_rule_tds"}
     assert {"ledger_payout_instructions", "ledger_payout_batches"} <= set(tables)
     with db(READER) as conn:
+        conn.execute("SET default_transaction_read_only = off")  # the missing right refuses, not the role's default
         for sql, args in (("SELECT public.ledger_payout_shadow_build(%s, now())", (sid,)),
                           ("SELECT public.ledger_payout_batch_close(now())", ()),
                           ("INSERT INTO public.ledger_payout_instructions (streamer_id, as_of, outcome, block_reason) "
