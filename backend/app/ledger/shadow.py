@@ -35,11 +35,13 @@ A period is a mismatch if any donation or its total is, else unclassified if any
 donation), else an explained difference if any donation is, else an exact match; a creator the owner excludes (L-FEE-2)
 is "excluded".
 Every mismatch or unclassified creator-period is listed under "blocked" (it blocks that creator's payout for the
-period). "creators" compares what no donation shows, one row per creator: the balance (V2's razorpay creator total,
-summed on its own, against V1's, where a difference no listed donation carries is a mismatch; V2 adjustments are
-unclassified, L-ADJ-1), an unvoided V2 payout instruction (unclassified: V1 still pays this creator, so the same money
+period). "creators" compares what no donation shows, one row for EVERY creator of either system that the owner did not
+exclude, also one with no donation or payout: the balance (V2's razorpay creator total, summed on its own, against
+V1's, where a difference no listed donation carries is a mismatch; V2 adjustments are unclassified, L-ADJ-1), an unvoided V2 payout instruction (unclassified: V1 still pays this creator, so the same money
 would be instructed twice) and the payout restrictions (V2: creator not active or an open KYC payout hold; V1: creator
-status not 'active'; on one side only is a mismatch, on both is unclassified). A creator that is not clean is listed
+status not 'active'; on one side only is a mismatch, on both is unclassified). A creator only one system has is
+always in "one_system": unclassified with the facts when it has a donation, a payout, a balance, an adjustment, an
+instruction or a restriction, else "one_system_idle", which is reported but does not block. A creator that is not clean is listed
 under "blocked" too, with the period "creator". Only differences are printed, never a balance or a payout figure.
 OD-L4 (owner 2026-12-05: two clean shadow periods, subject to G5): the V1 payout periods
 (period_start..period_end) are listed in order with their status, a period is clean when every creator in it is clean
@@ -78,7 +80,7 @@ from psycopg.rows import dict_row
 
 from app.ledger.check import ROLE, creator_share, with_digest
 
-COMPARE_VERSION = "S1.2"
+COMPARE_VERSION = "S1.3"
 INPUTS_FORMAT = "hyperchat-shadow-owner-inputs/1"
 # shortcut: provisional V1 column names from G5 (2026-12-03) section F.2, since no V1 payout export or reader exists in
 # the repo; confirm them against the real export when it arrives (G5 3.6 item 1). A missing column refuses the run.
@@ -97,6 +99,7 @@ KEY_ID = re.compile(r"rzp_(live|test)_[A-Za-z0-9]{6,32}")
 FIGURES = ("gross", "gross_inr", "creator", "creator_inr")
 CLASSES = ("exact_match", "explained_difference", "mismatch", "unclassified", "excluded")
 CLEAN = ("exact_match", "explained_difference", "excluded")
+IDLE = "one_system_idle"  # a creator only one system has, with nothing to compare: reported, never blocking
 OD_L4_REQUIRED = 2
 PAYOUT_STATUSES = ("paid", "draft")  # G5 3.6 item 8; any other is unclassified
 
@@ -336,21 +339,30 @@ def _check_total(bucket: dict, payout: dict, linked: list[dict], deducted: int) 
 
 
 def _compare_creator(slug: str, v1_status: str | None, v1_total: int, explained: int, listed: int,
-                     v2: dict | None) -> dict:
+                     v2: dict | None, has_periods: bool) -> dict:
     """One creator beyond its donations: the balance control, V2 adjustments and instructions, and restrictions."""
+    differs, reasons, held = [], [], []
+    if v2 is not None:
+        if v2["adjustments"]:
+            reasons.append("V2 ledger adjustments, awaiting L-ADJ-1")
+        if v2["instructed"]:
+            reasons.append("an unvoided V2 payout instruction"
+                           + (" for a creator V1 still pays" if v1_status is not None else ""))
+        held = [f"creator {v2['status']}"] if v2["status"] != "active" else []
+        held += [f"kyc: {reason}" for reason in v2["kyc_holds"]]
     if v1_status is None or v2 is None:
-        missing = "V1" if v1_status is None else "V2"
-        return {"creator": slug, "class": "unclassified", "reasons": [f"not a {missing} creator"]}
-    differs, reasons = [], []
+        if has_periods:
+            reasons.append("donations or payouts")
+        if v2 is not None and v2["creator_inr"]:
+            reasons.append("a V2 ledger balance")
+        if held or v1_status not in (None, "active"):
+            reasons.append("a payout restriction")
+        return {"creator": slug, "class": "unclassified" if reasons else IDLE,
+                "reasons": [f"not a {'V1' if v1_status is None else 'V2'} creator", *reasons],
+                "restrictions": {"v1_status": v1_status, "v2": held}}
     difference, unattributed = v2["creator_inr"] - v1_total, v2["creator_inr"] - listed
     if unattributed:
         differs.append("balance")
-    if v2["adjustments"]:
-        reasons.append("V2 ledger adjustments, awaiting L-ADJ-1")
-    if v2["instructed"]:
-        reasons.append("an unvoided V2 payout instruction for a creator V1 still pays")
-    held = [f"creator {v2['status']}"] if v2["status"] != "active" else []
-    held += [f"kyc: {reason}" for reason in v2["kyc_holds"]]
     if bool(held) != (v1_status != "active"):
         differs.append("restriction")
     elif held:
@@ -394,6 +406,8 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], v2_creators: list[di
         raise InputError(f"V1 transactions name account(s) that are not live in the owner's list: {', '.join(unknown)} "
                          "(L-ACCT-1)")
     creators = {c["id"]: c["slug"].strip() for c in v1["creators"]}
+    if twice := sorted(s for s, n in Counter(creators.values()).items() if n > 1):
+        raise InputError(f"creators.csv names creator slug(s) more than once: {', '.join(twice)}")
     payouts = {p["id"]: p for p in v1["payouts"]}
     transactions = {t["id"]: t for t in v1["transactions"]}
     payouts_of: dict[str, list[str]] = {}
@@ -503,16 +517,21 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], v2_creators: list[di
     compared = [b for b in out if b["class"] != "excluded"]
     v1_status = {c["slug"].strip(): c["status"].strip().lower() for c in v1["creators"]}
     v2_by_slug = {c["slug"]: c for c in v2_creators}
-    both = [_compare_creator(s, v1_status.get(s), v1_total[s], explained[s], listed[s], v2_by_slug.get(s))
-            for s in sorted({b["creator"] for b in compared})]
+    has_periods = {b["creator"] for b in out}
+    every = [_compare_creator(s, v1_status.get(s), v1_total[s], explained[s], listed[s], v2_by_slug.get(s),
+                              s in has_periods)
+             for s in sorted(has_periods | v1_status.keys() | v2_by_slug.keys()) if fees.get(s) != "exclude"]
     blocked = [{k: b[k] for k in ("creator", "period", "payout", "class")} for b in out if b["class"] not in CLEAN]
-    blocked += [{"creator": c["creator"], "period": "creator", "payout": None, "class": c["class"]} for c in both
-                if c["class"] not in CLEAN]
+    blocked += [{"creator": c["creator"], "period": "creator", "payout": None, "class": c["class"]} for c in every
+                if c["class"] not in (*CLEAN, IDLE)]
     ok = bool(compared) and not blocked
     od_l4 = _od_l4(out, ok)
     for b in out:
         del b["range"]
-    return {"compare_version": COMPARE_VERSION, "mode": "shadow, read-only", "periods": out, "creators": both,
+    return {"compare_version": COMPARE_VERSION, "mode": "shadow, read-only", "periods": out, "creators": every,
+            "one_system": [{"creator": c["creator"], "class": c["class"],
+                            "missing_in": "V2" if c["creator"] in v1_status else "V1"}
+                           for c in every if c["creator"] not in v1_status or c["creator"] not in v2_by_slug],
             "counts": {k: sum(b["class"] == k for b in out) for k in CLASSES},
             "blocked": blocked, "od_l4": od_l4, "ok": ok}
 

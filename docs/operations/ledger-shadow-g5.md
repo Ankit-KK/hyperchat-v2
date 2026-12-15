@@ -13,6 +13,8 @@ python -m app.ledger.shadow --export DIR --owner-inputs FILE
 - V2 is read as `hyperchat_readonly` in one `REPEATABLE READ, READ ONLY` snapshot.
 - The tests use synthetic fixtures only.
 
+**Gate P-9 bars real use (owner, 2026-12-15).** Until all its items are met the tool is not used on real data, no period it reports counts toward the two clean periods of OD-L4, and no ledger cutover decision relies on it. Items 1 to 4 (every creator is compared) are met here. Item 5, V2's payable balance, is not. Meeting the gate does not itself allow a run on real data: that is a separate owner go.
+
 ## The V1 export it reads (DIR/<name>.csv)
 
 Every column below is **provisional**. The names come from the G5 findings §F.2 (2026-12-03), and no V1 row export exists
@@ -74,7 +76,9 @@ The full definitions are in the docstring.
 | V2 instructions | V1 still pays everyone | unvoided `instructed` rows | any exists: `unclassified`, because the same money would be instructed twice |
 | Restrictions | creator `status` | creator not `active`, or an open KYC payout hold | on one side only: `mismatch`. On both: `unclassified`, because the reasons cannot be compared |
 
-The last three rows are per creator and appear under `creators`. One that is not clean is listed under `blocked` with the period `creator`. `balance_difference_inr_paise` splits V2 minus V1 into what FX explains, what the blocked donations carry, and what nothing explains.
+The last three rows are per creator. `creators` holds every creator of either system, also one with no donation or payout, except those the owner excluded (L-FEE-2). One that is not clean is listed under `blocked` with the period `creator`. `balance_difference_inr_paise` splits V2 minus V1 into what FX explains, what the blocked donations carry, and what nothing explains.
+
+**A creator only one system has** is always listed in `one_system`. With a donation, a payout, a balance, an adjustment, an instruction or a restriction it is `unclassified` and blocks. With none of these it is `one_system_idle`: reported, not blocking. A V2 creator still in onboarding is not `active`, so it counts as restricted and blocks.
 
 Every `mismatch` or `unclassified` creator-period is listed under `blocked`, because it blocks that creator's payout for the period.
 

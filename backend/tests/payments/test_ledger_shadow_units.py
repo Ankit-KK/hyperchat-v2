@@ -101,7 +101,8 @@ def test_a_matched_donation_on_another_creator_account_or_currency_is_a_mismatch
     report = _compare(_export(_tx("t1", "pay_1")), [v2], ACCOUNTS)
     period = _only(report)
     assert (period["class"], period["donations"][0]["differs"]) == ("mismatch", differs)
-    assert report["blocked"] == [{"creator": "alpha", "period": PERIOD, "payout": "p1", "class": "mismatch"}]
+    assert report["blocked"][0] == {"creator": "alpha", "period": PERIOD, "payout": "p1", "class": "mismatch"}
+    assert [b["creator"] for b in report["blocked"][1:]] == (["beta"] if differs == ["creator_identity"] else [])
 
 
 # ── L-FX-1 (owner 2026-12-05): explained only when fully reconciled, otherwise blocking ──
@@ -556,8 +557,69 @@ def test_a_payout_restriction_on_either_side_is_never_clean(v1_status, v2, class
 
 def test_a_v1_creator_that_v2_does_not_know_is_unclassified():
     report = shadow.compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], [], ACCOUNTS)
-    assert _creator_row(report)["reasons"] == ["not a V2 creator"]
+    assert _creator_row(report)["reasons"] == ["not a V2 creator", "donations or payouts"]
     _blocked(report, "unclassified", period="creator", payout=None)
+
+
+# ── gate P-9 items 1 to 4: every creator is compared, also one with no donation or payout ──
+
+def _beside_a_clean_creator(v1_status="active", v2=(), **inputs):
+    """alpha is clean; beta has no V1 transaction, no V1 payout and no V2 donation. None: not in that system."""
+    v1 = _export(_tx("t1", "pay_1"))
+    if v1_status is not None:
+        v1["creators"].append({"id": "c2", "slug": "beta", "platform_fee": "0" if inputs else "11", "status": v1_status})
+    plain = {"status": "active", "kyc_holds": [], "adjustments": 0, "instructed": 0, "creator_inr": 0}
+    creators = [{"slug": "alpha", **plain, "creator_inr": 8899}]
+    if v2 is not None:
+        creators.append({"slug": "beta", **plain, **dict(v2)})
+    return shadow.compare(v1, [_v2("pay_1")], creators, _owner(**inputs) if inputs else ACCOUNTS)
+
+
+@pytest.mark.parametrize("v1_status, v2, class_, why", [
+    ("active", {"adjustments": 1}, "unclassified", "V2 ledger adjustments, awaiting L-ADJ-1"),
+    ("suspended", {"adjustments": 1}, "mismatch", "restriction"),  # the case the review reproduced
+    ("active", {"instructed": 1}, "unclassified", "an unvoided V2 payout instruction for a creator V1 still pays"),
+    ("active", {"creator_inr": 5}, "mismatch", "balance"),
+    ("active", {"status": "suspended"}, "mismatch", "restriction"),
+    ("active", {"kyc_holds": ["non_pan_kyc"]}, "mismatch", "restriction"),
+    ("suspended", {}, "mismatch", "restriction"),
+    ("suspended", {"status": "suspended"}, "unclassified", "restricted on both sides; the reasons cannot be compared"),
+    (None, {"adjustments": 1}, "unclassified", "V2 ledger adjustments, awaiting L-ADJ-1"),
+    (None, {"instructed": 1}, "unclassified", "an unvoided V2 payout instruction"),
+    (None, {"creator_inr": 5}, "unclassified", "a V2 ledger balance"),
+    (None, {"status": "pending"}, "unclassified", "a payout restriction"),
+    (None, {"kyc_holds": ["non_pan_kyc"]}, "unclassified", "a payout restriction"),
+    ("suspended", None, "unclassified", "a payout restriction")])
+def test_a_creator_without_donations_or_payouts_is_compared_and_blocks(v1_status, v2, class_, why):
+    report = _beside_a_clean_creator(v1_status, v2)
+    row = _creator_row(report, "beta")
+    assert row["class"] == class_ and why in row.get("differs", []) + row["reasons"]
+    _blocked(report, class_, period="creator", payout=None, creator="beta")
+    assert [c["creator"] for c in report["one_system"]] == (["beta"] if None in (v1_status, v2) else [])
+
+
+def test_a_creator_with_nothing_on_either_side_is_listed_and_does_not_block():
+    report = _beside_a_clean_creator()
+    assert _creator_row(report, "beta")["class"] == "exact_match" and report["ok"] and report["one_system"] == []
+
+
+@pytest.mark.parametrize("v1_status, v2, missing", [("active", None, "V2"), (None, {}, "V1")])
+def test_an_idle_creator_of_one_system_is_always_reported_and_does_not_block(v1_status, v2, missing):
+    report = _beside_a_clean_creator(v1_status, v2)
+    assert report["one_system"] == [{"creator": "beta", "class": "one_system_idle", "missing_in": missing}]
+    assert _creator_row(report, "beta")["reasons"] == [f"not a {missing} creator"] and report["ok"]
+
+
+def test_a_creator_the_owner_excluded_stays_excluded_without_activity():
+    report = _beside_a_clean_creator("suspended", {"adjustments": 1}, beta="exclude")
+    assert report["ok"] and [c["creator"] for c in report["creators"]] == ["alpha"]
+
+
+def test_a_creator_slug_v1_lists_twice_refuses():
+    """One of the two would hide the other's status."""
+    v1 = _export(_tx("t1", "pay_1"), creators=(("c1", "alpha", "11"), ("c2", "alpha", "11")))
+    with pytest.raises(shadow.InputError, match="more than once: alpha"):
+        _compare(v1, [_v2("pay_1")], ACCOUNTS)
 
 
 # ── input refusal ──────────────────────────────────────────────────────────────────
