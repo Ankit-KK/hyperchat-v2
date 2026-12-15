@@ -60,6 +60,19 @@ def test_other_limiter_keys_are_not_touched():
         assert limit_key(key) == key
 
 
+def test_every_limiter_key_ends_with_its_address():
+    """limit_key finds the address only at the end of a key."""
+    wrong, seen = [], 0
+    for path in (Path(__file__).parents[2] / "app").rglob("*.py"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if re.search(r"hit_rate_limit\(|count_rate_limit\(|_?limit\(|keys = |ip = f|for kind, key in", line):
+                for key in re.findall(r'f"([^"]*\{(?:client_)?ip\b[^"]*)"', line):
+                    seen += 1
+                    if not re.search(r"\{(?:client_)?ip\b[^}]*\}\Z", key):
+                        wrong.append((path.name, key))
+    assert seen >= 15 and wrong == []
+
+
 # ── the limits, around a small application that answers as the session check would ──────────────────────────────────
 
 class Api:

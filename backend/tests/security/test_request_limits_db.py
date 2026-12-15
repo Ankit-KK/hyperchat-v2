@@ -81,7 +81,7 @@ def two_processes(portal):
 
 def test_a_revocation_in_one_process_counts_in_the_other_at_once(portal, two_processes):
     """Each process has accepted the session and remembers it; the other one ends it. The very next request in either
-    process is refused: sign-out, deactivation by an administrator, agency sign-out."""
+    process is refused: sign-out of a creator and of an administrator, deactivation, agency sign-out."""
     a, b = two_processes
     me = "/api/v1/auth/session"
 
@@ -91,14 +91,16 @@ def test_a_revocation_in_one_process_counts_in_the_other_at_once(portal, two_pro
                 r = client.get(path, headers=headers)
                 assert r.status_code == 200, r.text
 
-    browser = new_browser(portal)
-    make_user("twoproc" + DOMAIN)
-    r = login(browser, "twoproc" + DOMAIN)
-    headers = cookies(browser)
-    remembered(me, headers)
-    out = a.post("/api/v1/auth/logout", headers={**headers, **ORIGIN, "x-csrf-token": r.json()["csrf_token"]})
-    assert out.status_code == 200, out.text
-    assert [c.get("/api/v1/me/streamers", headers=headers).status_code for c in (b, a, b)] == [401] * 3
+    for role, route in (("streamer", "/api/v1/me/streamers"), ("admin", "/api/v1/auth/mfa/status")):
+        browser = new_browser(portal)
+        make_user(f"twoproc-{role}" + DOMAIN, role=role)
+        r = login(browser, f"twoproc-{role}" + DOMAIN)
+        headers = cookies(browser)
+        remembered(me, headers)
+        assert a.get(route, headers=headers).status_code == 200
+        out = a.post("/api/v1/auth/logout", headers={**headers, **ORIGIN, "x-csrf-token": r.json()["csrf_token"]})
+        assert out.status_code == 200, out.text
+        assert [c.get(route, headers=headers).status_code for c in (b, a, b)] == [401] * 3
 
     browser = new_browser(portal)
     uid = make_user("twoproc-off" + DOMAIN)
