@@ -390,16 +390,18 @@ def test_two_workers_send_one_email():
 def test_a_claim_that_is_still_open_when_the_limit_passes_is_not_ended_by_another_worker(limit, column):
     """The claim starts just before the limit, the other worker's collect just after it."""
     cid, _ = activated()
-    if column == "first_unclear_at":
-        run(Provider(UNCLEAR))
-    with fixture_db() as conn:
-        conn.execute(f"UPDATE public.email_deliveries SET next_try_at = now(), {column} = "
-                     "clock_timestamp() - %s::interval + interval '2 seconds' WHERE subject_id = %s", (limit, cid))
 
     def collect():
         with db() as conn:
             conn.execute("SELECT public.email_delivery_collect()")
 
+    if column == "first_unclear_at":
+        run(Provider(UNCLEAR))
+    else:
+        collect()
+    with fixture_db() as conn:
+        conn.execute(f"UPDATE public.email_deliveries SET next_try_at = now(), {column} = "
+                     "clock_timestamp() - %s::interval + interval '2 seconds' WHERE subject_id = %s", (limit, cid))
     other = threading.Thread(target=collect)
     with db() as conn, conn.transaction():
         did, tries = conn.execute("SELECT id, tries FROM public.email_deliveries WHERE subject_id = %s", (cid,)).fetchone()
