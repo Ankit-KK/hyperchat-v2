@@ -4645,6 +4645,24 @@
         "title": "Swapped",
         "type": "object"
       },
+      "SyncRequest": {
+        "properties": {
+          "provider": {
+            "enum": [
+              "razorpay",
+              "stripe",
+              "all"
+            ],
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "title": "SyncRequest",
+        "type": "object"
+      },
       "TerminationIn": {
         "additionalProperties": false,
         "properties": {
@@ -8319,6 +8337,94 @@
           }
         },
         "summary": "Settlement Reconciliations",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
+    "/api/v1/admin/ledger/settlements/sync": {
+      "get": {
+        "operationId": "sync_status_api_v1_admin_ledger_settlements_sync_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "razorpay",
+                    "stripe"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Provider"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sync Status",
+        "tags": [
+          "ledger"
+        ]
+      },
+      "post": {
+        "operationId": "request_sync_api_v1_admin_ledger_settlements_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Sync",
         "tags": [
           "ledger"
         ]
@@ -12915,6 +13021,26 @@
         "summary": "Showcase Metrics",
         "tags": [
           "public"
+        ]
+      }
+    },
+    "/api/v1/obs/alerts/current": {
+      "get": {
+        "description": "The token's creator's newest alert of the last 30 seconds as its realtime event, or null.",
+        "operationId": "current_alert_api_v1_obs_alerts_current_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Current Alert",
+        "tags": [
+          "obs"
         ]
       }
     },

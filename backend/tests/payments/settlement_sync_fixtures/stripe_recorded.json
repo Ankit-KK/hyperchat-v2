@@ -1,0 +1,73 @@
+{
+ "_note": "The two balance transactions and their disputes are RECORDED Stripe test-mode objects (W3 sandbox 2026-12-06, ids already replaced, only the fields below kept). The payout around them is SYNTHETIC: the sandbox recorded none. Its total is negative, as when Stripe debits the bank.",
+ "payouts": [
+  {
+   "object": "list",
+   "has_more": false,
+   "data": [
+    {
+     "id": "po_TESTRECORDED1",
+     "object": "payout",
+     "amount": -1500,
+     "currency": "usd",
+     "status": "paid",
+     "automatic": true,
+     "created": 1796169600,
+     "balance_transaction": "txn_TESTPORECORD"
+    }
+   ]
+  }
+ ],
+ "balance_transactions:po_TESTRECORDED1": [
+  {
+   "object": "list",
+   "has_more": false,
+   "data": [
+    {
+     "id": "txn_W3x936f15f420dd",
+     "object": "balance_transaction",
+     "amount": -481,
+     "available_on": 1796501791,
+     "created": 1796501791,
+     "currency": "usd",
+     "exchange_rate": null,
+     "fee": 1500,
+     "net": -1981,
+     "reporting_category": "dispute",
+     "status": "available",
+     "type": "adjustment",
+     "source": {
+      "id": "du_W3x6a8ca32a0047",
+      "object": "dispute",
+      "amount": 481,
+      "currency": "usd",
+      "payment_intent": "pi_W3x04aa9242b273",
+      "status": "needs_response"
+     }
+    },
+    {
+     "id": "txn_W3x7f178139efbe",
+     "object": "balance_transaction",
+     "amount": 481,
+     "available_on": 1796774400,
+     "created": 1796502265,
+     "currency": "usd",
+     "exchange_rate": null,
+     "fee": 0,
+     "net": 481,
+     "reporting_category": "dispute_reversal",
+     "status": "pending",
+     "type": "adjustment",
+     "source": {
+      "id": "du_W3x1586e5caf48d",
+      "object": "dispute",
+      "amount": 481,
+      "currency": "usd",
+      "payment_intent": "pi_W3x2f4f24cfde45",
+      "status": "won"
+     }
+    }
+   ]
+  }
+ ]
+}
