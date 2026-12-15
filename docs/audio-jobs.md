@@ -29,7 +29,7 @@ worker (python -m app.worker, hyperchat-worker.service, N slots)
 | kind | max attempts | backoff |
 |---|---|---|
 | `donation_audio` | 4 | 5 s × 2ⁿ⁻¹, ±20 % jitter, ≤ 60 s; `Retry-After` honoured (≤ 60 s) |
-| `voice_transcription` | 3 | 30 s × 2ⁿ⁻¹, ±20 % jitter, ≤ 300 s |
+| `voice_transcription` | 3 | 30 s × 2ⁿ⁻¹, ±20 % jitter, ≤ 300 s (after the paid call only a 429 is retried, see below) |
 
 **Retryable:** timeout, network, HTTP 429, 5xx, malformed provider response (incl. non-MP3 audio), R2 failure, database failure (the lease expires and the job is claimed again), unexpected errors.
 **Permanent:** HTTP 401/403 (credentials), 402 (quota), other 4xx (rejected, `bad_prompt`), a moderation block, invalid voice id, audio over 5 MB or 60 s, an invalid or missing voice object.

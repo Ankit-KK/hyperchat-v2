@@ -57,6 +57,16 @@ def test_a_reversal_between_the_request_and_the_job_calls_no_provider(tx_client,
     assert tx_client.post(path, headers=headers).status_code == 409
 
 
+def test_a_refund_before_the_download_reads_no_file_and_calls_no_provider(tx_client, voice):  # noqa: F811
+    path, did, pid, headers = voice
+    tx_client.post(path, headers=headers)
+    refund(did, pid, 10000)
+    sarvam, reads = FakeSarvam(), []
+    store = During(tx_client.store, lambda: reads.append(1))
+    work(VoiceTranscriptionHandler(AudioRepository(factory()), store, sarvam), did)
+    assert reads == sarvam.calls == stored(did) == [] and last_job(did) == ("succeeded", 1, None)
+
+
 def test_a_transcript_made_before_the_reversal_stays_readable(tx_client, voice):  # noqa: F811
     path, did, pid, headers = voice
     tx_client.post(path, headers=headers)
