@@ -94,7 +94,7 @@ class PlaybackService:
             raise _not_found()
         # only an allowed sound counts: the first request for it in the window adds one to the IP's distinct count
         digest = hashlib.sha256(sound_url.encode()).hexdigest()[:24]
-        if await self.limiter.hit_rate_limit(f"{ip}:{digest}", "media:preview-seen", 1, IP_DISTINCT[2]):
+        if await self.limiter.hit_rate_limit(f"{digest}:{ip}", "media:preview-seen", 1, IP_DISTINCT[2]):
             await self._limit(ip, IP_DISTINCT, client_ip=client_ip)
         creator_id = str(creator["id"])
         if not await self.limiter.hit_rate_limit(f"streamer:{creator_id}", *CREATOR):

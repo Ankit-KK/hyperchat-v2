@@ -46,7 +46,7 @@ from app.storage.r2 import ObjectStore, StorageError, image_url
 from app.uploads.media import MB, base_type, sniff_image
 
 MAX_PIXELS = 40_000_000  # decode cap (decompression-bomb guard), checked from the header before any pixel is decoded
-DECODE_SLOTS = 2         # per process: decodes + R2 write transactions at once (the pool has 4 connections)
+DECODE_SLOTS = 1         # per process: decodes + R2 write transactions at once (the general pool has 3 connections)
 DAILY_UPLOADS = 20       # per creator, both kinds together, failed attempts included
 RATE_BUCKET = "upload:creator-image"
 RATE_WINDOW_SECONDS = 24 * 3600
