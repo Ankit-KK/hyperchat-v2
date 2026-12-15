@@ -30,7 +30,7 @@ from psycopg.rows import dict_row
 from app.payments import figures
 from app.public.models import goal_active, goal_view
 from app.realtime.channels import OBS_SUFFIXES, channel_name, dashboard_channel_name, obs_channel_name, token_tag
-from app.realtime.outbox import OVERLAY_SETTINGS, Event
+from app.realtime.outbox import EVENT_MAX_AGE_SECONDS, OVERLAY_SETTINGS, Event
 
 VERSION = 1
 SIZE_LIMIT = 9_000
@@ -154,6 +154,22 @@ class RealtimeRepository:
                    media_url, media_type, ai_kind, created_at, {figures.FULLY_REVERSED} AS fully_reversed
             FROM public.donations d WHERE id = %s AND streamer_id = %s
         """, (donation_id, streamer_id))
+
+    async def latest_alert(self, streamer_id: str) -> Event | None:
+        """The creator's newest alerts-channel event, whatever became of its delivery, while it is young enough to be
+        shown (docs/obs-alert-recovery.md). Each status arm matches a partial index (0012): one never scans the table."""
+        row = await self._one("""
+            SELECT id, event_id::text AS event_id, streamer_id::text AS streamer_id, channel, event,
+                   subject_id::text AS subject_id, facts, attempts, max_attempts, created_at, locked_by,
+                   false AS reclaimed
+            FROM public.realtime_outbox
+            WHERE ((status IN ('pending', 'publishing') AND streamer_id = %(sid)s)
+                   OR (status IN ('published', 'failed', 'expired', 'skipped')
+                       AND created_at >= now() - make_interval(secs => %(age)s)))
+              AND streamer_id = %(sid)s AND channel = 'alerts' AND created_at >= now() - make_interval(secs => %(age)s)
+            ORDER BY id DESC LIMIT 1
+        """, {"sid": streamer_id, "age": EVENT_MAX_AGE_SECONDS["audio-now-playing"]})
+        return Event(**row) if row else None
 
     async def goal_progress_inr(self, streamer_id: str, since) -> float:
         """The public goal's figure (app.payments.figures.GOAL_PROGRESS): net of applied reversals."""

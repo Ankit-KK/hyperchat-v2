@@ -151,6 +151,24 @@ def test_invite_list_and_revoke(app):
     assert app.get("/api/v1/admin/invites", params={"status": "weird"}).status_code == 400
 
 
+def test_invite_list_pages_with_a_total(app):
+    _admin(app)
+    L = "/api/v1/admin/invites"
+    before = app.get(L).json()["total"]
+    with db("hyperchat_auth") as conn:  # one created_at for all three: the order must still be stable across pages
+        conn.execute("INSERT INTO public.user_invites (email, role, token_hash, expires_at) SELECT 'page' || n || %s, "
+                     "'user', md5(%s || n) || md5(n || %s), now() + interval '1 day' FROM generate_series(1, 3) n",
+                     (DOMAIN, DOMAIN, DOMAIN))
+    everything = app.get(L, params={"limit": 200}).json()
+    assert (everything["total"], everything["limit"], everything["offset"]) == (before + 3, 200, 0)
+    pages = [app.get(L, params={"limit": 1, "offset": n}).json() for n in range(before + 4)]
+    assert {p["total"] for p in pages} == {before + 3} and pages[-1]["invites"] == []
+    assert [i["id"] for p in pages for i in p["invites"]] == [i["id"] for i in everything["invites"]]
+    assert app.get(L, params={"status": "all"}).json()["total"] >= before + 3
+    for bad in ({"offset": -1}, {"limit": 0}, {"limit": 201}):
+        assert app.get(L, params=bad).status_code == 422
+
+
 def test_changes_are_audited_without_secrets(app):
     headers = _admin(app)
     target = make_user("audited" + DOMAIN)
