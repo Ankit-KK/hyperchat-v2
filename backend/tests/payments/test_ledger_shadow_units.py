@@ -26,12 +26,12 @@ def _owner(**fees):
                                                                         for k, v in fees.items()]}})
 
 
-def _compare(v1, v2, inputs, **creator):
+def _compare(v1, v2, inputs, postings=(), **creator):
     """shadow.compare with V2's creator rows derived from the donations; `creator` overrides them on every creator."""
     slugs = {c["slug"] for c in v1["creators"]} | {r["slug"] for r in v2}
     creators = [{"slug": s, "status": "active", "kyc_holds": [], "adjustments": 0, "instructed": 0,
                  "creator_inr": sum(r["creator_inr"] for r in v2 if r["slug"] == s), **creator} for s in sorted(slugs)]
-    return shadow.compare(v1, v2, creators, inputs)
+    return shadow.compare(v1, v2, creators, inputs, list(postings))
 
 
 def _export(*transactions, creators=(("c1", "alpha", "11"),), deductions=(), payouts=(("p1", "c1"),), status="paid",
@@ -101,7 +101,8 @@ def test_a_matched_donation_on_another_creator_account_or_currency_is_a_mismatch
     report = _compare(_export(_tx("t1", "pay_1")), [v2], ACCOUNTS)
     period = _only(report)
     assert (period["class"], period["donations"][0]["differs"]) == ("mismatch", differs)
-    assert report["blocked"] == [{"creator": "alpha", "period": PERIOD, "payout": "p1", "class": "mismatch"}]
+    assert report["blocked"][0] == {"creator": "alpha", "period": PERIOD, "payout": "p1", "class": "mismatch"}
+    assert [b["creator"] for b in report["blocked"][1:]] == (["beta"] if differs == ["creator_identity"] else [])
 
 
 # ── L-FX-1 (owner 2026-12-05): explained only when fully reconciled, otherwise blocking ──
@@ -555,9 +556,127 @@ def test_a_payout_restriction_on_either_side_is_never_clean(v1_status, v2, class
 
 
 def test_a_v1_creator_that_v2_does_not_know_is_unclassified():
-    report = shadow.compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], [], ACCOUNTS)
-    assert _creator_row(report)["reasons"] == ["not a V2 creator"]
+    report = shadow.compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], [], ACCOUNTS, [])
+    assert _creator_row(report)["reasons"] == ["not a V2 creator", "donations or payouts"]
     _blocked(report, "unclassified", period="creator", payout=None)
+
+
+# ── gate P-9 items 1 to 4: every creator is compared, also one with no donation or payout ──
+
+def _beside_a_clean_creator(v1_status="active", v2=(), postings=(), **inputs):
+    """alpha is clean; beta has no V1 transaction, no V1 payout and no V2 donation. None: not in that system."""
+    v1 = _export(_tx("t1", "pay_1"))
+    if v1_status is not None:
+        v1["creators"].append({"id": "c2", "slug": "beta", "platform_fee": "0" if inputs else "11", "status": v1_status})
+    plain = {"status": "active", "kyc_holds": [], "adjustments": 0, "instructed": 0, "creator_inr": 0}
+    creators = [{"slug": "alpha", **plain, "creator_inr": 8899}]
+    if v2 is not None:
+        creators.append({"slug": "beta", **plain, **dict(v2)})
+    return shadow.compare(v1, [_v2("pay_1")], creators, _owner(**inputs) if inputs else ACCOUNTS,
+                          list(postings))
+
+
+@pytest.mark.parametrize("v1_status, v2, class_, why", [
+    ("active", {"adjustments": 1}, "unclassified", "V2 ledger adjustments, awaiting L-ADJ-1"),
+    ("suspended", {"adjustments": 1}, "mismatch", "restriction"),  # the case the review reproduced
+    ("active", {"instructed": 1}, "unclassified", "an unvoided V2 payout instruction for a creator V1 still pays"),
+    ("active", {"creator_inr": 5}, "mismatch", "balance"),
+    ("active", {"status": "suspended"}, "mismatch", "restriction"),
+    ("active", {"kyc_holds": ["non_pan_kyc"]}, "mismatch", "restriction"),
+    ("suspended", {}, "mismatch", "restriction"),
+    ("suspended", {"status": "suspended"}, "unclassified", "restricted on both sides; the reasons cannot be compared"),
+    (None, {"adjustments": 1}, "unclassified", "V2 ledger adjustments, awaiting L-ADJ-1"),
+    (None, {"instructed": 1}, "unclassified", "an unvoided V2 payout instruction"),
+    (None, {"creator_inr": 5}, "unclassified", "a V2 ledger balance"),
+    (None, {"status": "pending"}, "unclassified", "a payout restriction"),
+    (None, {"kyc_holds": ["non_pan_kyc"]}, "unclassified", "a payout restriction"),
+    ("suspended", None, "unclassified", "a payout restriction")])
+def test_a_creator_without_donations_or_payouts_is_compared_and_blocks(v1_status, v2, class_, why):
+    report = _beside_a_clean_creator(v1_status, v2)
+    row = _creator_row(report, "beta")
+    assert row["class"] == class_ and why in row.get("differs", []) + row["reasons"]
+    _blocked(report, class_, period="creator", payout=None, creator="beta")
+    assert [c["creator"] for c in report["one_system"]] == (["beta"] if None in (v1_status, v2) else [])
+
+
+def test_a_creator_with_nothing_on_either_side_is_listed_and_does_not_block():
+    report = _beside_a_clean_creator()
+    assert _creator_row(report, "beta")["class"] == "exact_match" and report["ok"] and report["one_system"] == []
+
+
+@pytest.mark.parametrize("v1_status, v2, missing", [("active", None, "V2"), (None, {}, "V1")])
+def test_an_idle_creator_of_one_system_is_always_reported_and_does_not_block(v1_status, v2, missing):
+    report = _beside_a_clean_creator(v1_status, v2)
+    assert report["one_system"] == [{"creator": "beta", "class": "one_system_idle", "missing_in": missing}]
+    assert _creator_row(report, "beta")["reasons"] == [f"not a {missing} creator"] and report["ok"]
+
+
+def test_a_creator_the_owner_excluded_stays_excluded_without_activity():
+    report = _beside_a_clean_creator("suspended", {"adjustments": 1}, beta="exclude")
+    assert report["ok"] and [c["creator"] for c in report["creators"]] == ["alpha"]
+
+
+def test_a_creator_slug_v1_lists_twice_refuses():
+    """One of the two would hide the other's status."""
+    v1 = _export(_tx("t1", "pay_1"), creators=(("c1", "alpha", "11"), ("c2", "alpha", "11")))
+    with pytest.raises(shadow.InputError, match="more than once: alpha"):
+        _compare(v1, [_v2("pay_1")], ACCOUNTS)
+
+
+# ── incomplete V2 ledger data is never a zero balance ──
+
+INCOMPLETE = [s for s, complete in shadow.POSTING_STATES.items() if not complete]
+
+
+def _posting(state, creator="beta", donation="d-9"):
+    return {"creator": creator, "donation": donation, "state": state}
+
+
+def test_every_state_but_a_hold_that_the_ledger_follows_is_incomplete():
+    assert sorted(shadow.POSTING_STATES) == sorted([*INCOMPLETE, "held"]) and len(INCOMPLETE) == 5
+
+
+@pytest.mark.parametrize("state", INCOMPLETE)
+@pytest.mark.parametrize("v1_status, v2", [("active", {}), (None, {})], ids=["both", "v2_only"])
+def test_an_incomplete_donation_blocks_and_is_named_with_its_creator(state, v1_status, v2):
+    report = _beside_a_clean_creator(v1_status, v2, postings=[_posting(state), _posting(state, donation="d-8")])
+    row = _creator_row(report, "beta")
+    assert row["class"] == "unclassified" and f"incomplete V2 ledger data: 2 donation(s) {state}" in row["reasons"]
+    assert not report["ok"] and {"creator": "beta", "period": "creator", "payout": None,
+                                 "class": "unclassified"} in report["blocked"]
+    assert report["v2_ledger"] == {
+        "complete": False, "incomplete_creators": ["beta"], "zero_creators": [],
+        "postings": [{"creator": "beta", "state": state, "complete": False, "count": 2, "donations": ["d-8", "d-9"]}]}
+
+
+def test_a_genuine_zero_is_reported_apart_and_stays_clean():
+    report = _beside_a_clean_creator(None, {})
+    assert report["ok"] and _creator_row(report, "beta")["class"] == "one_system_idle"
+    assert report["v2_ledger"] == {"complete": True, "incomplete_creators": [], "zero_creators": ["beta"],
+                                   "postings": []}
+
+
+def test_a_hold_the_ledger_follows_is_listed_as_complete():
+    report = _beside_a_clean_creator(None, {}, postings=[_posting("held")])
+    assert report["ok"] and report["v2_ledger"]["complete"] and report["v2_ledger"]["postings"][0]["complete"]
+
+
+def test_an_incomplete_donation_of_an_excluded_creator_still_blocks_the_run():
+    report = _beside_a_clean_creator("active", {}, postings=[_posting("not_posted")], beta="exclude")
+    assert not report["ok"] and report["v2_ledger"]["incomplete_creators"] == ["beta"]
+
+
+@pytest.mark.parametrize("creator", ["alpha", "beta"], ids=["in_the_periods", "unknown_to_v1"])
+def test_no_period_counts_toward_the_two_clean_ones_while_ledger_data_is_incomplete(creator):
+    """beta is in no V1 period, so nothing in the periods themselves would show the gap."""
+    v1 = _export(_tx("t1", "pay_1"), _tx("t2-unpaid", "pay_2"), payouts=(("p1", "c1"),))
+    v1["payouts"].append({**v1["payouts"][0], "id": "p2", "period_start": "2026-12-01", "period_end": "2026-12-31"})
+    v1["payout_payments"].append({"payout_id": "p2", "transaction_id": "t2-unpaid"})
+    v1["payouts"] = [{**p, "net_amount": "88.99"} for p in v1["payouts"]]
+    v2 = [_v2("pay_1"), _v2("pay_2")]
+    assert _compare(v1, v2, ACCOUNTS)["od_l4"]["met"]
+    od = _compare(v1, v2, ACCOUNTS, postings=[_posting("not_posted", creator)])["od_l4"]
+    assert (od["met"], od["consecutive_clean"], [p["clean"] for p in od["periods"]]) == (False, 0, [False, False])
 
 
 # ── input refusal ──────────────────────────────────────────────────────────────────
