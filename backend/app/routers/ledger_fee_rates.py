@@ -1,4 +1,4 @@
-"""Changing one creator's platform fee (7.12, L-FEE-1; migration 0067's ledger_creator_rate_set is the only writer).
+"""Changing one creator's platform fee (7.12, L-FEE-1; app.ledger.fee_rates makes the one database call).
 
   POST /api/v1/admin/ledger/creators/{streamer_id}/fee-rates   {"fee_bp": 0-10000, "effective_from": time | null, "reason"}
        Step-up creator.fee_rate.set on creator:{id} with {fee_bp, effective_from, reason}, required even in draft (as
@@ -6,8 +6,8 @@
        effective_from null = now. Prospective only: a donation keeps the fee in force when it was created, so no existing
        donation changes. No money moves.
 
-The rate history has no read here: hyperchat_app may not read ledger_creator_rates and no definer returns it yet (that
-needs a migration). Owner condition L-FEE-2: V1's custom rates are verified before any rate is set on live data.
+The rate history has no read here: hyperchat_app may not read the rate table and no definer returns it yet (that needs
+a migration). Owner condition L-FEE-2: V1's custom rates are verified before any rate is set on live data.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
+from app.ledger.fee_rates import set_creator_rate
 from app.security.audit import security_event
 from app.stepup.actions import StepUp, step_up, uid
 from app.stepup.grants import StepUpRequired, consume
@@ -79,14 +80,12 @@ async def set_fee_rate(streamer_id: str, body: FeeRateIn, request: Request, resp
         async with request.app.state.db.connection() as conn, conn.transaction(), \
                 conn.cursor(row_factory=dict_row) as cur:
             await consume(cur, grant)
-            await cur.execute("SELECT o_result, o_rate_id FROM public.ledger_creator_rate_set(%s, %s, %s, %s, %s)",
-                              (streamer, body.fee_bp, when, body.reason, current.user.id))
-            row = await cur.fetchone()
-            if row["o_result"] != "set":
-                raise _Refused(row["o_result"])  # rolled back: the grant stays unspent
+            result, rate_id = await set_creator_rate(cur, streamer, body.fee_bp, when, body.reason, current.user.id)
+            if result != "set":
+                raise _Refused(result)  # rolled back: the grant stays unspent
     except _Refused as refused:
         raise _refuse(str(refused)) from None
     security_event("ledger_creator_fee_rate_set", level=20, user_id=current.user.id, streamer_id=streamer,
                    client_ip=client_ip(request))
     response.headers["Cache-Control"] = "no-store"
-    return {"rate_id": row["o_rate_id"], "streamer_id": streamer, "fee_bp": body.fee_bp, "effective_from": iso}
+    return {"rate_id": rate_id, "streamer_id": streamer, "fee_bp": body.fee_bp, "effective_from": iso}
