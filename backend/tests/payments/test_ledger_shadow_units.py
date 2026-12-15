@@ -26,11 +26,24 @@ def _owner(**fees):
                                                                         for k, v in fees.items()]}})
 
 
-def _export(*transactions, creators=(("c1", "alpha", "11"),), deductions=(), payouts=(("p1", "c1"),)):
-    """A V1 export: every transaction is linked to payout p1 unless its id ends in '-unpaid'."""
-    return {"creators": [{"id": i, "slug": s, "platform_fee": f} for i, s, f in creators],
+def _compare(v1, v2, inputs, **creator):
+    """shadow.compare with V2's creator rows derived from the donations; `creator` overrides them on every creator."""
+    slugs = {c["slug"] for c in v1["creators"]} | {r["slug"] for r in v2}
+    creators = [{"slug": s, "status": "active", "kyc_holds": [], "adjustments": 0, "instructed": 0,
+                 "creator_inr": sum(r["creator_inr"] for r in v2 if r["slug"] == s), **creator} for s in sorted(slugs)]
+    return shadow.compare(v1, v2, creators, inputs)
+
+
+def _export(*transactions, creators=(("c1", "alpha", "11"),), deductions=(), payouts=(("p1", "c1"),), status="paid",
+            total=None, creator_status="active"):
+    """A V1 export: every transaction is linked to payout p1 unless its id ends in '-unpaid'. A payout's net_amount is
+    what V1 pays for its donations unless `total` says otherwise."""
+    net = sum(Decimal(t["net_amount_inr"]) for t in transactions
+              if not t["id"].endswith("-unpaid") and t["status"] != "refunded") - sum(map(Decimal, deductions))
+    return {"creators": [{"id": i, "slug": s, "platform_fee": f, "status": creator_status} for i, s, f in creators],
             "transactions": list(transactions),
-            "payouts": [{"id": p, "creator_id": c, "period_start": "2026-11-01", "period_end": "2026-11-30"}
+            "payouts": [{"id": p, "creator_id": c, "period_start": "2026-11-01", "period_end": "2026-11-30",
+                         "status": status, "net_amount": total or str(net)}
                         for p, c in payouts],
             "payout_payments": [{"payout_id": "p1", "transaction_id": t["id"]} for t in transactions
                                 if not t["id"].endswith("-unpaid")],
@@ -46,12 +59,13 @@ def _tx(tid, payment, amount="99.99", net="88.99", creator="c1", currency="INR",
 
 
 def _v2(payment, gross=9999, creator=None, slug="alpha", currency="INR", gross_inr=None, creator_inr=None,
-        account="primary", fee_bp=1100, rate=None, rate_id=None):
+        account="primary", fee_bp=1100, rate=None, rate_id=None, reversed=0, withheld=()):
     creator = creator_share(gross, fee_bp, 0) if creator is None else creator
     return {"payment": payment, "donation": f"d-{payment}", "account": account, "currency": currency, "slug": slug,
             "streamers": 1, "gross": gross, "gross_inr": gross if gross_inr is None else gross_inr,
             "creator": creator, "creator_inr": creator if creator_inr is None else creator_inr,
-            "rate": rate, "rate_id": rate_id, "fee_bp": fee_bp, "tds_bp": 0}
+            "reversed": reversed, "withheld": list(withheld), "rate": rate, "rate_id": rate_id, "fee_bp": fee_bp,
+            "tds_bp": 0}
 
 
 def _only(report, creator="alpha"):
@@ -63,7 +77,7 @@ def _only(report, creator="alpha"):
 
 def test_an_inr_donation_matches_exactly_under_the_v1_equivalent_rule():
     """G5 1: 99.99 at 11 % is 88.99 in V1 (creator rounded half away from zero); the ledger's OD-L1 rule agrees."""
-    report = shadow.compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], ACCOUNTS)
+    report = _compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], ACCOUNTS)
     period = _only(report)
     assert (period["class"], period["period"], period["payout"], period["flags"]) == ("exact_match", PERIOD, "p1", [])
     assert period["donations"][0]["v1"] == period["donations"][0]["v2"] == {
@@ -72,7 +86,7 @@ def test_an_inr_donation_matches_exactly_under_the_v1_equivalent_rule():
 
 
 def test_an_inr_difference_is_a_mismatch_and_names_the_figures():
-    report = shadow.compare(_export(_tx("t1", "pay_1"), _tx("t2", "pay_2")),
+    report = _compare(_export(_tx("t1", "pay_1"), _tx("t2", "pay_2")),
                             [_v2("pay_1"), _v2("pay_2", creator=8900)], ACCOUNTS)
     period = _only(report)
     assert period["class"] == "mismatch" and not report["ok"]
@@ -84,7 +98,7 @@ def test_an_inr_difference_is_a_mismatch_and_names_the_figures():
                                          (_v2("pay_1", currency="USD"), ["currency"])],
                          ids=["creator", "account", "currency"])
 def test_a_matched_donation_on_another_creator_account_or_currency_is_a_mismatch(v2, differs):
-    report = shadow.compare(_export(_tx("t1", "pay_1")), [v2], ACCOUNTS)
+    report = _compare(_export(_tx("t1", "pay_1")), [v2], ACCOUNTS)
     period = _only(report)
     assert (period["class"], period["donations"][0]["differs"]) == ("mismatch", differs)
     assert report["blocked"] == [{"creator": "alpha", "period": PERIOD, "payout": "p1", "class": "mismatch"}]
@@ -105,7 +119,7 @@ def _usd_v2(**kw):
 
 
 def test_a_foreign_difference_that_reconciles_on_both_rates_is_an_explained_difference_with_its_evidence():
-    report = shadow.compare(_export(_usd()), [_usd_v2()], ACCOUNTS)
+    report = _compare(_export(_usd()), [_usd_v2()], ACCOUNTS)
     period = _only(report)
     (row,) = period["donations"]
     assert (period["class"], row["class"]) == ("explained_difference", "explained_difference")
@@ -121,7 +135,7 @@ def test_v1s_double_rounding_at_the_same_rate_is_explained_too():
     (7927), a one-paisa difference that both rates reproduce exactly."""
     v1 = _tx("t1", "pay_1", amount="1.00", net="0.89", currency="USD", amount_inr="89.07", net_inr="79.28")
     rates = [{"currency": "USD", "rate": "89.074"}]
-    report = shadow.compare({**_export(v1), "currency_rates": rates},
+    report = _compare({**_export(v1), "currency_rates": rates},
                             [_v2("pay_1", gross=100, currency="USD", gross_inr=8907, creator_inr=7927,
                                  rate=Decimal("89.074"))],
                             ACCOUNTS)
@@ -136,7 +150,7 @@ def test_v1s_double_rounding_at_the_same_rate_is_explained_too():
     (_usd(), _usd_v2(gross_inr=83600, creator_inr=74404), ["gross_inr", "creator_inr"]),  # INR off V2's own rate
 ], ids=["v1-rate", "v2-rule", "v2-no-rate", "v2-rate"])
 def test_an_unexplained_foreign_difference_is_a_mismatch_that_blocks_the_creators_payout(v1, v2, differs):
-    report = shadow.compare(_export(v1), [v2], ACCOUNTS)
+    report = _compare(_export(v1), [v2], ACCOUNTS)
     period = _only(report)
     (row,) = period["donations"]
     assert (row["class"], row["differs"], row["reason"]) == (
@@ -150,13 +164,13 @@ def test_an_unexplained_foreign_difference_is_a_mismatch_that_blocks_the_creator
     (_usd_v2(account="secondary"), ["account", "gross_inr", "creator_inr"]),
     (_usd_v2(slug="beta"), ["creator_identity", "gross_inr", "creator_inr"])], ids=["usd-figure", "account", "creator"])
 def test_an_fx_explanation_never_covers_another_figure_creator_or_account(v2, differs):
-    (row,) = _only(shadow.compare(_export(_usd()), [v2], ACCOUNTS))["donations"]
+    (row,) = _only(_compare(_export(_usd()), [v2], ACCOUNTS))["donations"]
     assert (row["class"], row["differs"]) == ("mismatch", differs)
 
 
 def test_one_unexplained_donation_blocks_its_period_even_beside_explained_ones():
     v1 = _export(_usd(), _tx("t2", "pay_2"))
-    report = shadow.compare(v1, [_usd_v2(), _v2("pay_2", creator=8900)], ACCOUNTS)
+    report = _compare(v1, [_usd_v2(), _v2("pay_2", creator=8900)], ACCOUNTS)
     assert _only(report)["class"] == "mismatch" and not report["ok"]
 
 
@@ -166,33 +180,33 @@ def test_one_unexplained_donation_blocks_its_period_even_beside_explained_ones()
 def test_a_custom_rate_creator_without_an_l_fee_2_decision_refuses_the_run(fee):
     v1 = _export(_tx("t1", "pay_1", fee=fee), creators=(("c1", "alpha", fee),))
     with pytest.raises(shadow.InputError, match="custom-rate creator.s. with no L-FEE-2 decision: alpha"):
-        shadow.compare(v1, [_v2("pay_1")], ACCOUNTS)
+        _compare(v1, [_v2("pay_1")], ACCOUNTS)
 
 
 def test_a_custom_rate_on_a_transaction_alone_needs_a_decision_too():
     with pytest.raises(shadow.InputError, match="no L-FEE-2 decision: alpha"):
-        shadow.compare(_export(_tx("t1", "pay_1", fee="0", net="99.99")), [_v2("pay_1", fee_bp=0)], ACCOUNTS)
+        _compare(_export(_tx("t1", "pay_1", fee="0", net="99.99")), [_v2("pay_1", fee_bp=0)], ACCOUNTS)
 
 
 @pytest.mark.parametrize("decision", ["keep", "11"])
 def test_keep_or_11_is_compared_and_never_excuses_a_difference(decision):
     creators = (("c1", "alpha", "0"),)
-    exact = shadow.compare(_export(_tx("t1", "pay_1", net="99.99", fee="0"), creators=creators),
+    exact = _compare(_export(_tx("t1", "pay_1", net="99.99", fee="0"), creators=creators),
                            [_v2("pay_1", fee_bp=0)], _owner(alpha=decision))
     assert (_only(exact)["class"], _only(exact)["flags"]) == ("exact_match", [f"L-FEE-2: {decision}"])
-    wrong = shadow.compare(_export(_tx("t1", "pay_1", net="99.99", fee="0"), creators=creators),
+    wrong = _compare(_export(_tx("t1", "pay_1", net="99.99", fee="0"), creators=creators),
                            [_v2("pay_1", fee_bp=1100)], _owner(alpha=decision))
     assert _only(wrong)["class"] == "mismatch" and not wrong["ok"]
 
 
 def test_an_excluded_creator_is_reported_excluded_and_never_counts_as_a_comparison():
     creators = (("c1", "alpha", "11"), ("c2", "test", "0"))
-    v1 = _export(_tx("t1", "pay_1"), _tx("t2", "pay_2", creator="c2", fee="0"), creators=creators,
-                 payouts=(("p1", "c1"),))
-    report = shadow.compare(v1, [_v2("pay_1"), _v2("pay_2", slug="test", creator=1)], _owner(test="exclude"))
+    v1 = _export(_tx("t1", "pay_1"), _tx("t2-unpaid", "pay_2", creator="c2", fee="0"), creators=creators)
+    report = _compare(v1, [_v2("pay_1"), _v2("pay_2", slug="test", creator=1)], _owner(test="exclude"))
+    assert [c["creator"] for c in report["creators"]] == ["alpha"]
     assert {p["creator"]: p["class"] for p in report["periods"]} == {"alpha": "exact_match", "test": "excluded"}
     assert report["ok"] and report["blocked"] == []
-    only_excluded = shadow.compare(_export(_tx("t2-unpaid", "pay_2", creator="c2", fee="0"), creators=creators[1:],
+    only_excluded = _compare(_export(_tx("t2-unpaid", "pay_2", creator="c2", fee="0"), creators=creators[1:],
                                            payouts=()), [_v2("pay_2", slug="test")], _owner(test="exclude"))
     assert not only_excluded["ok"]  # nothing compared proves nothing
 
@@ -201,13 +215,13 @@ def test_an_excluded_creator_is_reported_excluded_and_never_counts_as_a_comparis
 def test_an_l_fee_2_entry_for_a_creator_not_at_a_custom_rate_refuses(slug):
     """A typo (or an 11 % creator) in L-FEE-2 must never exclude a creator from the comparison."""
     with pytest.raises(shadow.InputError, match=f"not at a 0 % or 10 % fee in the export: {slug}"):
-        shadow.compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], _owner(**{slug: "exclude"}))
+        _compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], _owner(**{slug: "exclude"}))
 
 
 def test_a_v1_account_not_live_in_the_owners_list_refuses_the_run():
     """B is listed but not live, C is not listed at all: both refuse (L-ACCT-1)."""
     with pytest.raises(shadow.InputError, match=r"not live in the owner's list: B, C \(L-ACCT-1\)"):
-        shadow.compare(_export(_tx("t1", "pay_1"), _tx("t2", "pay_2", account="B"), _tx("t3", "pay_3", account="C")),
+        _compare(_export(_tx("t1", "pay_1"), _tx("t2", "pay_2", account="B"), _tx("t3", "pay_3", account="C")),
                        [_v2("pay_1")], ACCOUNTS)
 
 
@@ -275,7 +289,7 @@ def test_the_cli_refuses_without_owner_inputs_before_it_reads_anything(tmp_path,
 def _periods(*spans, bad=()):
     """One payout per (start, end) span for creator alpha, each with one INR donation; spans in `bad` mismatch."""
     v2 = [_v2(f"pay_{i}", creator=8900 if span in bad else None) for i, span in enumerate(spans)]
-    return shadow.compare(_periods_export(*spans), v2, ACCOUNTS)
+    return _compare(_periods_export(*spans), v2, ACCOUNTS)
 
 
 OCT, NOV, DEC = ("2026-10-01", "2026-10-31"), ("2026-11-01", "2026-11-30"), ("2026-12-01", "2026-12-31")
@@ -284,8 +298,8 @@ OCT, NOV, DEC = ("2026-10-01", "2026-10-31"), ("2026-11-01", "2026-11-30"), ("20
 def test_two_adjacent_clean_periods_meet_od_l4_and_each_period_is_reported():
     report = _periods(NOV, OCT)
     assert report["od_l4"] == {"required": 2, "consecutive_clean": 2, "met": True, "periods": [
-        {"period": "2026-10-01..2026-10-31", "clean": True, "creators": 1, "blocked": 0},
-        {"period": "2026-11-01..2026-11-30", "clean": True, "creators": 1, "blocked": 0}]}
+        {"period": "2026-10-01..2026-10-31", "clean": True, "paid": True, "creators": 1, "blocked": 0},
+        {"period": "2026-11-01..2026-11-30", "clean": True, "paid": True, "creators": 1, "blocked": 0}]}
 
 
 def test_one_clean_period_or_a_dirty_latest_period_does_not_meet_od_l4():
@@ -306,16 +320,18 @@ def test_a_gap_between_clean_periods_resets_the_run():
 def test_an_unpaid_or_v2_only_problem_keeps_od_l4_unmet_even_with_clean_periods():
     report = _periods(OCT, NOV)
     assert report["od_l4"]["met"]
-    v2_extra = shadow.compare(_periods_export(OCT, NOV), [*_periods_v2(2), _v2("pay_9")], ACCOUNTS)
+    v2_extra = _compare(_periods_export(OCT, NOV), [*_periods_v2(2), _v2("pay_9")], ACCOUNTS)
     assert v2_extra["od_l4"]["consecutive_clean"] == 2 and not v2_extra["od_l4"]["met"] and not v2_extra["ok"]
     assert {"creator": "alpha", "period": "v2_only", "payout": None, "class": "unclassified"} in v2_extra["blocked"]
 
 
 def _periods_export(*spans):
-    v1 = {"creators": [{"id": "c1", "slug": "alpha", "platform_fee": "11"}], "transactions": [], "payouts": [],
+    v1 = {"creators": [{"id": "c1", "slug": "alpha", "platform_fee": "11", "status": "active"}],
+          "transactions": [], "payouts": [],
           "payout_payments": [], "payout_deductions": [], "currency_rates": []}
     for i, (start, end) in enumerate(spans):
-        v1["payouts"].append({"id": f"p{i}", "creator_id": "c1", "period_start": start, "period_end": end})
+        v1["payouts"].append({"id": f"p{i}", "creator_id": "c1", "period_start": start, "period_end": end,
+                              "status": "paid", "net_amount": "88.99"})
         v1["transactions"].append(_tx(f"t{i}", f"pay_{i}"))
         v1["payout_payments"].append({"payout_id": f"p{i}", "transaction_id": f"t{i}"})
     return v1
@@ -326,16 +342,19 @@ def _periods_v2(n):
 
 
 def test_an_excluded_creator_does_not_dirty_a_period_and_a_period_of_only_excluded_creators_is_not_clean():
-    creators = [{"id": "c1", "slug": "alpha", "platform_fee": "11"}, {"id": "c2", "slug": "test", "platform_fee": "0"}]
+    creators = [{"id": "c1", "slug": "alpha", "platform_fee": "11", "status": "active"},
+                {"id": "c2", "slug": "test", "platform_fee": "0", "status": "active"}]
     v1 = {**_periods_export(OCT, NOV), "creators": creators}
-    v1["payouts"].append({"id": "px", "creator_id": "c2", "period_start": NOV[0], "period_end": NOV[1]})
+    v1["payouts"].append({"id": "px", "creator_id": "c2", "period_start": NOV[0], "period_end": NOV[1],
+                          "status": "paid", "net_amount": "88.99"})
     v1["transactions"].append(_tx("tx", "pay_x", creator="c2", fee="0"))
     v1["payout_payments"].append({"payout_id": "px", "transaction_id": "tx"})
-    report = shadow.compare(v1, [*_periods_v2(2), _v2("pay_x", slug="test", creator=1)], _owner(test="exclude"))
+    report = _compare(v1, [*_periods_v2(2), _v2("pay_x", slug="test", creator=1)], _owner(test="exclude"))
     assert report["od_l4"]["met"] and report["od_l4"]["periods"][1] == {
-        "period": "2026-11-01..2026-11-30", "clean": True, "creators": 2, "blocked": 0}
-    v1["payouts"].append({"id": "py", "creator_id": "c2", "period_start": DEC[0], "period_end": DEC[1]})
-    report = shadow.compare(v1, [*_periods_v2(2), _v2("pay_x", slug="test", creator=1)], _owner(test="exclude"))
+        "period": "2026-11-01..2026-11-30", "clean": True, "paid": True, "creators": 2, "blocked": 0}
+    v1["payouts"].append({"id": "py", "creator_id": "c2", "period_start": DEC[0], "period_end": DEC[1],
+                          "status": "paid", "net_amount": "0.00"})
+    report = _compare(v1, [*_periods_v2(2), _v2("pay_x", slug="test", creator=1)], _owner(test="exclude"))
     assert report["od_l4"]["periods"][2]["clean"] is False and not report["od_l4"]["met"]
 
 
@@ -348,7 +367,7 @@ def test_a_period_that_is_not_a_date_range_refuses(start, end, message):
 
 def test_a_payment_v1_names_twice_is_a_mismatch_on_every_copy_never_two_clean_matches():
     """Coordinator review of #259: a duplicated row (or a V1 double-record) must not pass as two exact matches."""
-    report = shadow.compare(_export(_tx("t1", "pay_1"), _tx("t2", " pay_1 "), _tx("t3", "pay_3")),
+    report = _compare(_export(_tx("t1", "pay_1"), _tx("t2", " pay_1 "), _tx("t3", "pay_3")),
                             [_v2("pay_1"), _v2("pay_3")], ACCOUNTS)
     period = _only(report)
     assert period["class"] == "mismatch" and not report["ok"]
@@ -361,7 +380,7 @@ def test_a_payment_v1_names_twice_is_a_mismatch_on_every_copy_never_two_clean_ma
 @pytest.mark.parametrize("blank", ["", "   "])
 def test_a_v1_transaction_without_a_payment_id_is_unclassified_and_never_joined(blank):
     """Two blank ids are not a duplicate of each other, and a blank id never reaches the V2 join."""
-    report = shadow.compare(_export(_tx("t1", blank), _tx("t2", blank), _tx("t3", "pay_3")), [_v2("pay_3")],
+    report = _compare(_export(_tx("t1", blank), _tx("t2", blank), _tx("t3", "pay_3")), [_v2("pay_3")],
                             ACCOUNTS)
     period = _only(report)
     assert [(d["v1_transaction"], d["class"], d.get("reason")) for d in period["donations"]] == [
@@ -373,33 +392,172 @@ def test_a_v1_transaction_without_a_payment_id_is_unclassified_and_never_joined(
 # ── what an open decision or missing evidence governs is unclassified ──────────────
 
 def test_nothing_matched_is_never_an_exact_match():
-    report = shadow.compare(_export(_tx("t1", "pay_1")), [_v2("pay_9")], ACCOUNTS)
+    report = _compare(_export(_tx("t1", "pay_1")), [_v2("pay_9")], ACCOUNTS)
     assert _only(report)["donations"][0]["reason"] == "absent in the V2 ledger"
     (v2_only,) = [p for p in report["periods"] if p["period"] == "v2_only"]
     assert v2_only["donations"][0]["reason"] == "absent in the V1 export"
     assert report["counts"] == {**ZERO, "unclassified": 2} and not report["ok"]
-    assert not shadow.compare(_export(payouts=()), [], ACCOUNTS)["ok"]  # an empty comparison proves nothing
+    assert not _compare(_export(payouts=()), [], ACCOUNTS)["ok"]  # an empty comparison proves nothing
 
 
 def test_deductions_partial_refunds_and_empty_payouts_are_unclassified():
-    deducted = _only(shadow.compare(_export(_tx("t1", "pay_1"), deductions=("50.00",)), [_v2("pay_1")], ACCOUNTS))
+    deducted = _only(_compare(_export(_tx("t1", "pay_1"), deductions=("50.00",)), [_v2("pay_1")], ACCOUNTS))
     assert (deducted["class"], deducted["notes"]) == ("unclassified", ["payout deductions, awaiting L-ADJ-1"])
-    partial = _only(shadow.compare(_export(_tx("t1", "pay_1", refunded="20.00")), [_v2("pay_1")], ACCOUNTS))
+    partial = _only(_compare(_export(_tx("t1", "pay_1", refunded="20.00")),
+                             [_v2("pay_1", reversed=2000)], ACCOUNTS))
     assert partial["donations"][0]["reason"] == "partial refund before payout (G5 3.6 item 3)"
-    empty = _only(shadow.compare(_export(), [], ACCOUNTS))
+    empty = _only(_compare(_export(), [], ACCOUNTS))
     assert (empty["class"], empty["notes"]) == ("unclassified", ["payout with no linked transaction (G5 3.6 item 5)"])
 
 
 def test_a_full_v1_refund_matches_a_ledger_reversed_to_zero():
-    report = shadow.compare(_export(_tx("t1", "pay_1", status="refunded", refunded="99.99")),
-                            [_v2("pay_1", gross=0, creator=0)], ACCOUNTS)
+    report = _compare(_export(_tx("t1", "pay_1", status="refunded", refunded="99.99")),
+                            [_v2("pay_1", gross=0, creator=0, reversed=9999)], ACCOUNTS)
     assert _only(report)["class"] == "exact_match"
 
 
 def test_an_unpaid_transaction_is_its_own_period():
-    report = shadow.compare(_export(_tx("t1-unpaid", "pay_1")), [_v2("pay_1")], ACCOUNTS)
+    report = _compare(_export(_tx("t1-unpaid", "pay_1")), [_v2("pay_1")], ACCOUNTS)
     periods = {p["period"]: p["class"] for p in report["periods"]}
     assert periods == {"unpaid": "exact_match", PERIOD: "unclassified"}
+
+
+# ── S7 (9.7): refunds and disputes, payouts, balances and restrictions; nothing unexplained is ever clean ──
+
+def _blocked(report, class_, period=PERIOD, payout="p1", creator="alpha"):
+    assert not report["ok"] and not report["od_l4"]["met"]
+    assert {"creator": creator, "period": period, "payout": payout, "class": class_} in report["blocked"], report
+
+
+def _creator_row(report, slug="alpha"):
+    (row,) = [c for c in report["creators"] if c["creator"] == slug]
+    return row
+
+
+@pytest.mark.parametrize("v1, v2, reversed_", [
+    (_tx("t1", "pay_1"), _v2("pay_1", reversed=9999), {"v1": 0, "v2": 9999}),  # a lost dispute V1 never saw
+    (_tx("t1", "pay_1", refunded="20.00"), _v2("pay_1"), {"v1": 2000, "v2": 0}),
+    (_tx("t1", "pay_1", refunded="20.00"), _v2("pay_1", reversed=1999), {"v1": 2000, "v2": 1999}),
+    (_tx("t1", "pay_1", status="refunded"), _v2("pay_1", gross=0, creator=0), {"v1": 9999, "v2": 0})],
+    ids=["v2-only", "v1-only", "one-paisa", "full-not-applied"])
+def test_a_reversal_on_one_side_or_of_another_amount_is_a_mismatch_even_when_the_figures_agree(v1, v2, reversed_):
+    report = _compare(_export(v1), [v2], ACCOUNTS)
+    (row,) = _only(report)["donations"]
+    assert (row["class"], row["differs"], row["reversed"]) == ("mismatch", ["reversed"], reversed_)
+    _blocked(report, "mismatch")
+
+
+def test_a_donation_v2_withholds_is_unclassified_and_the_reason_is_named():
+    report = _compare(_export(_tx("t1", "pay_1")), [_v2("pay_1", withheld=["chargeback_open"])], ACCOUNTS)
+    (row,) = _only(report)["donations"]
+    assert (row["class"], row["withheld"]) == ("unclassified", ["chargeback_open"])
+    _blocked(report, "unclassified")
+    # never hidden behind the FX explanation
+    foreign = _compare(_export(_usd()), [_usd_v2(withheld=["refund_pending"])], ACCOUNTS)
+    _blocked(foreign, "unclassified")
+
+
+@pytest.mark.parametrize("total", ["89.00", "88.98", "0.00"])
+def test_a_payout_total_that_is_not_its_donations_is_a_mismatch(total):
+    report = _compare(_export(_tx("t1", "pay_1"), total=total), [_v2("pay_1")], ACCOUNTS)
+    period = _only(report)
+    assert (period["differs"], period["donations"][0]["class"]) == (["payout_total"], "exact_match")
+    _blocked(report, "mismatch")
+
+
+def test_a_deduction_never_hides_a_wrong_total():
+    v1 = _export(_tx("t1", "pay_1"), deductions=("50.00",), total="88.99")  # the 50.00 was never taken off
+    _blocked(_compare(v1, [_v2("pay_1")], ACCOUNTS), "mismatch")
+
+
+def test_a_donation_refunded_after_v1_paid_it_is_not_clean():
+    """Both sides now show zero, but V1 paid 88.99 it never recovered."""
+    v1 = _export(_tx("t1", "pay_1", status="refunded", refunded="99.99"), total="88.99")
+    report = _compare(v1, [_v2("pay_1", gross=0, creator=0, reversed=9999)], ACCOUNTS)
+    assert _only(report)["notes"] == ["V1 paid a donation refunded since and never recovered it (OD-L3)"]
+    _blocked(report, "unclassified")
+
+
+def test_a_donation_in_two_payouts_is_a_mismatch_in_both():
+    v1 = _export(_tx("t1", "pay_1"), payouts=(("p1", "c1"), ("p2", "c1")))
+    v1["payout_payments"].append({"payout_id": "p2", "transaction_id": "t1"})
+    report = _compare(v1, [_v2("pay_1")], ACCOUNTS)
+    for payout in ("p1", "p2"):
+        _blocked(report, "mismatch", payout=payout)
+    assert {d["differs"][0] for p in report["periods"] for d in p["donations"]} == {"paid_twice_in_v1"}
+
+
+def test_a_donation_in_another_creators_payout_is_a_mismatch_for_both_creators():
+    v1 = _export(_tx("t1", "pay_1"), _tx("t2", "pay_2", creator="c2"),
+                 creators=(("c1", "alpha", "11"), ("c2", "beta", "11")))
+    report = _compare(v1, [_v2("pay_1"), _v2("pay_2", slug="beta")], ACCOUNTS)
+    _blocked(report, "mismatch")
+    _blocked(report, "mismatch", creator="beta")
+
+
+def test_a_payout_linked_to_a_transaction_the_export_lacks_is_unclassified():
+    v1 = _export(_tx("t1", "pay_1"))
+    v1["payout_payments"].append({"payout_id": "p1", "transaction_id": "gone"})
+    _blocked(_compare(v1, [_v2("pay_1")], ACCOUNTS), "unclassified")
+
+
+def test_a_draft_payout_is_compared_but_its_period_neither_counts_nor_breaks_the_run():
+    v1 = _periods_export(OCT, NOV, DEC)
+    v1["payouts"][2]["status"] = "draft"
+    report = _compare(v1, _periods_v2(3), ACCOUNTS)
+    assert (report["ok"], report["od_l4"]["consecutive_clean"], report["od_l4"]["met"]) == (True, 2, True)
+    assert [p["paid"] for p in report["od_l4"]["periods"]] == [True, True, False]
+    v1["payouts"][1]["status"] = "draft"  # one finished period is not two
+    assert _compare(v1, _periods_v2(3), ACCOUNTS)["od_l4"]["consecutive_clean"] == 1
+    v1["payouts"][2]["net_amount"] = "1.00"  # a wrong draft blocks like any other
+    assert _compare(v1, _periods_v2(3), ACCOUNTS)["od_l4"]["consecutive_clean"] == 0
+
+
+def test_an_unknown_payout_status_is_unclassified():
+    _blocked(_compare(_export(_tx("t1", "pay_1"), status="processing"), [_v2("pay_1")], ACCOUNTS), "unclassified")
+
+
+def test_a_balance_no_listed_donation_explains_is_a_mismatch():
+    """The V2 total is read on its own, so money that no compared donation carries cannot stay unseen."""
+    report = _compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], ACCOUNTS, creator_inr=8900)
+    row = _creator_row(report)
+    assert (row["class"], row["differs"]) == ("mismatch", ["balance"])
+    assert row["balance_difference_inr_paise"] == {"total": 1, "explained": 0, "unattributed": 1,
+                                                   "blocked_donations": 0}
+    _blocked(report, "mismatch", period="creator", payout=None)
+
+
+def test_a_balance_difference_is_split_into_its_parts_and_a_donations_mismatch_blocks_only_its_period():
+    v1 = _export(_usd(), _tx("t2", "pay_2"), _tx("t3-unpaid", "pay_3"))
+    report = _compare(v1, [_usd_v2(), _v2("pay_2", creator=8902), _v2("pay_3")], ACCOUNTS)
+    row = _creator_row(report)
+    assert row["balance_difference_inr_paise"] == {"total": 459, "explained": 456, "unattributed": 0,
+                                                   "blocked_donations": 3}
+    assert row["class"] == "explained_difference"
+    assert report["blocked"] == [{"creator": "alpha", "period": PERIOD, "payout": "p1", "class": "mismatch"}]
+
+
+@pytest.mark.parametrize("v2, reason", [({"adjustments": 1}, "L-ADJ-1"), ({"instructed": 1}, "V2 payout instruction")])
+def test_v2_adjustments_and_instructions_are_unclassified(v2, reason):
+    report = _compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], ACCOUNTS, **v2)
+    assert reason in _creator_row(report)["reasons"][0]
+    _blocked(report, "unclassified", period="creator", payout=None)
+
+
+@pytest.mark.parametrize("v1_status, v2, class_", [
+    ("active", {"kyc_holds": ["non_pan_kyc"]}, "mismatch"), ("active", {"status": "pending"}, "mismatch"),
+    ("suspended", {}, "mismatch"), ("suspended", {"kyc_holds": ["non_pan_kyc"]}, "unclassified")],
+    ids=["v2-kyc", "v2-status", "v1-only", "both"])
+def test_a_payout_restriction_on_either_side_is_never_clean(v1_status, v2, class_):
+    report = _compare(_export(_tx("t1", "pay_1"), creator_status=v1_status), [_v2("pay_1")], ACCOUNTS, **v2)
+    assert _creator_row(report)["class"] == class_
+    _blocked(report, class_, period="creator", payout=None)
+
+
+def test_a_v1_creator_that_v2_does_not_know_is_unclassified():
+    report = shadow.compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], [], ACCOUNTS)
+    assert _creator_row(report)["reasons"] == ["not a V2 creator"]
+    _blocked(report, "unclassified", period="creator", payout=None)
 
 
 # ── input refusal ──────────────────────────────────────────────────────────────────
@@ -415,7 +573,7 @@ def _write(directory, v1):
 def test_the_export_round_trips_and_a_missing_column_or_file_refuses(tmp_path):
     v1 = _export(_tx("t1", "pay_1"))
     _write(tmp_path, v1)
-    assert shadow.compare(shadow.read_export(tmp_path), [_v2("pay_1")], ACCOUNTS)["ok"]
+    assert _compare(shadow.read_export(tmp_path), [_v2("pay_1")], ACCOUNTS)["ok"]
     (tmp_path / "payout_deductions.csv").write_text("payout_id\n", encoding="utf-8")
     with pytest.raises(shadow.InputError, match="payout_deductions.csv lacks column"):
         shadow.read_export(tmp_path)
@@ -433,14 +591,14 @@ def test_money_is_exact_two_decimals_or_refused(value):
 
 def test_an_unknown_creator_or_payout_refuses():
     with pytest.raises(shadow.InputError, match="not in creators.csv"):
-        shadow.compare(_export(_tx("t1", "pay_1", creator="c9")), [], ACCOUNTS)
+        _compare(_export(_tx("t1", "pay_1", creator="c9")), [], ACCOUNTS)
     with pytest.raises(shadow.InputError, match="payouts.csv lacks"):
-        shadow.compare(_export(_tx("t1", "pay_1"), payouts=()), [], ACCOUNTS)
+        _compare(_export(_tx("t1", "pay_1"), payouts=()), [], ACCOUNTS)
 
 
-def test_the_v2_read_is_one_select_on_the_ledger_and_the_report_names_no_payout_amount():
-    sql = shadow.V2_ROWS.lower()
-    assert sql.lstrip().startswith("select") and not any(
-        w in sql for w in ("insert", "update", "delete", "truncate", "call ", "for update", "for share"))
-    report = shadow.compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], ACCOUNTS)
+def test_the_v2_reads_are_selects_and_the_report_names_no_payout_amount():
+    for sql in (shadow.V2_ROWS.lower(), shadow.V2_CREATORS.lower()):
+        assert sql.lstrip().startswith("select") and not any(
+            w in sql for w in ("insert", "update", "delete", "truncate", "call ", "for update", "for share"))
+    report = _compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], ACCOUNTS)
     assert "payable" not in repr(report) and "instruction" not in repr(report)

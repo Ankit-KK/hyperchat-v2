@@ -1428,7 +1428,14 @@ def registry_problems(head, statements, text, delta, roles_sql: str) -> list[str
         out.append("pins")
     if not (set(delta["functions"]) <= set(bodies) and set(delta["functions"]) <= set(delta["pins"])):
         out.append("functions")
-    if {t for t in triggers if t[0] in x.trigger_relations} != set(delta["triggers"]):
+    created = {t for t in triggers if t[0] in x.trigger_relations}
+    # 0088: a registered trigger this revision does not create belongs to a relation first registered here and was
+    # created by an earlier revision (a relation brought into scope late, e.g. payment_integrity_pending)
+    earlier = "".join(q.read_text(encoding="utf-8") for q in sorted(VERSIONS_DIR.glob("[0-9]*_*.py"))
+                      if q.name[:4] < head)
+    if not created <= set(delta["triggers"]) or any(
+            t[0] not in delta["relations"] or f"TRIGGER {t[1]} " not in earlier
+            for t in set(delta["triggers"]) - created):
         out.append("triggers")
     if not all(f"'{n}'" in text or f'"{n}"' in text for n in delta["configs"]):  # a config-only change names each
         out.append("configs")
@@ -4452,3 +4459,19 @@ def test_a5b_c1_a_valid_baseline_emits_no_missing_component(version):
     _, unverified = i10_problems(pristine(version), version)
     assert not [u for u in unverified if u.startswith("table ACL baseline missing")]
     assert all(rel in {t[0] for t in verify.TABLE_ACL_BASELINE[version // 10000]} for rel in verify.RIGHTS_RELS)
+
+
+def test_a_registered_trigger_not_created_here_must_be_earlier_and_on_a_relation_first_registered_here():
+    """0088 relaxes the trigger rule for relations brought into scope late (payment_integrity_pending): a registered
+    trigger this revision does not create passes only when an earlier revision created it AND its relation is first
+    registered at this head. A trigger created nowhere, or one on a relation already in scope, still fails."""
+    head = "0088"
+    statements, text = _head_inputs(head)
+    d, roles = verify.HEAD_DELTAS[head], ROLES_SQL.read_text(encoding="utf-8")
+    assert registry_problems(head, statements, text, d, roles) == []
+    spec = ("payment_evidence_guard", "BEFORE", "ROW", frozenset({"UPDATE", "DELETE"}))
+    nowhere = {**d, "triggers": {**d["triggers"], ("payment_integrity_pending", "never_created_guard"): spec}}
+    assert "triggers" in registry_problems(head, statements, text, nowhere, roles)
+    in_scope = {**d, "triggers": {**d["triggers"],
+                                  ("payment_integrity_events", "payment_integrity_events_guard"): spec}}
+    assert "triggers" in registry_problems(head, statements, text, in_scope, roles)

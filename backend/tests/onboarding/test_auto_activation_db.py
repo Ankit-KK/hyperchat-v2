@@ -8,6 +8,7 @@ import json
 import psycopg
 import pytest
 
+from app.auth.email import EmailDeliveryError
 from app.cli import connection_factory
 from app.core.config import Settings
 from app.onboarding.auto_activate import AutoActivator
@@ -30,12 +31,28 @@ def switch(on: bool) -> str:
                             (on, OPERATOR)).fetchone()[0]
 
 
+class Outbox:
+    """Keeps the mail; `fail` is raised instead. `seen` is the creator's committed status at the moment of sending."""
+
+    def __init__(self) -> None:
+        self.mail, self.fail, self.watch, self.seen = [], None, None, []
+
+    async def send(self, email) -> None:
+        self.seen.append(self.watch and status(self.watch))
+        self.mail.append(email)
+        if self.fail:
+            raise self.fail
+
+
+def activator_with(outbox: Outbox, conn=None) -> AutoActivator:
+    return AutoActivator(conn or connection_factory(Settings()), connection_factory(Settings(), role="lifecycle"),
+                         frozenset({"primary"}), outbox, dashboard_url="https://app.example.invalid/", poll_seconds=60)
+
+
 @pytest.fixture
 def auto(app, kyc, boss):  # noqa: F811
     """The worker's loop as the worker builds it; the switch goes back off and step-up back to draft afterwards."""
-    activator = AutoActivator(connection_factory(Settings()), connection_factory(Settings(), role="lifecycle"),
-                              frozenset({"primary"}), poll_seconds=60)
-    yield activator
+    yield activator_with(Outbox())
     switch(False)
     set_enforcement("draft")
 
@@ -259,3 +276,49 @@ def test_with_step_up_active_only_the_automatic_transition_skips_the_passkey(app
                              (manual, admin))
     assert status(manual) == "pending"
     assert lifecycle_activate(manual) == "ok" and status(manual) == "active"  # the automatic path, no grant
+
+
+def test_the_owner_gets_one_activation_email_after_the_commit_and_never_a_second(app, repo, approved, auto):
+    cid, uid, _ = eligible(app, repo, approved, "aa-mail")
+    with db() as conn:
+        owner = conn.execute("SELECT email FROM public.users WHERE id = %s", (uid,)).fetchone()[0]
+    auto.sender.watch = cid
+    mine = lambda box: [m for m in box.mail if m.to == owner]  # noqa: E731
+    asyncio.run(auto.run_once())
+    assert auto.sender.mail == []  # the switch is off: nothing is activated, nobody is written to
+    switch(True)
+    assert (cid, "ok") in asyncio.run(auto.run_once())
+    (mail,) = mine(auto.sender)
+    assert mail.template == "creator-activated" and mail.text.split("\n")[3] == "https://app.example.invalid/"  # "/dashboard" answers 404
+    assert auto.sender.seen[auto.sender.mail.index(mail)] == "active"  # read on another connection: already committed
+    asyncio.run(auto.run_once())
+    assert asyncio.run(auto._activate(cid, "primary")) == "status_changed"
+    restarted = Outbox()
+    asyncio.run(activator_with(restarted).run_once())
+    assert len(mine(auto.sender)) == 1 and mine(restarted) == []
+
+
+@pytest.mark.parametrize("broken", ["send", "lookup"])
+def test_a_failed_activation_email_changes_nothing_and_is_never_retried(app, repo, approved, auto, broken, caplog):
+    cid, uid, _ = eligible(app, repo, approved, f"aa-mail-{broken}")
+    with db() as conn:
+        owner = conn.execute("SELECT email FROM public.users WHERE id = %s", (uid,)).fetchone()[0]
+    outbox, calls = Outbox(), []
+    real = connection_factory(Settings())
+
+    def conn():  # the first connection picks the creators, the second reads the address
+        calls.append(1)
+        if broken == "lookup" and len(calls) > 1:
+            raise psycopg.OperationalError("down")
+        return real()
+
+    outbox.fail = EmailDeliveryError("transient") if broken == "send" else None
+    failing = activator_with(outbox, conn)
+    switch(True)
+    assert (cid, "ok") in asyncio.run(failing.run_once())
+    assert status(cid) == "active" and len(activations(cid)) == 1
+    refused = [r for r in caplog.records if r.message == "activation email not sent" and r.streamer_id == cid]
+    assert [r.reason for r in refused] == ["transient" if broken == "send" else "send_error"]
+    assert owner not in caplog.text
+    asyncio.run(auto.run_once())  # a healthy worker afterwards does not send it late
+    assert [m for m in auto.sender.mail if m.to == owner] == []

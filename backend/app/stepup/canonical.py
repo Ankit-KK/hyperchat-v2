@@ -72,6 +72,15 @@ ACTIONS = {
     "agency.reinstate": "action",
     # migration 0082: the named reviewer resolves a PAN identity match case (owner 2026-12-08)
     "kyc.identity_match.resolve": "action",
+    # Payout path (migration 0090): shadow payout batches; the definer takes the actor from the claimed grant
+    "payout.batch.approve": "action",
+    "payout.batch.reject": "action",
+    "payout.manifest.export": "action",
+    # migration 0094: an admin imports a gateway settlement report as shadow evidence (no money moves)
+    "ledger.settlement.import": "action",
+    "payout.batch.export": "action",  # 0097: the neutral CSV export of a manifested batch
+    # migration 0099 (A5): an admin asks for a read-only settlement sync now (the sync unit runs it; no money moves)
+    "ledger.settlement.sync": "action",
     # Partner Program G7 (migration 9002): an admin records or revokes an agency's verification, or activates a
     # partnership
     "agency.verification.record": "action",

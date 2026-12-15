@@ -200,7 +200,13 @@ def test_nginx_public_rate_limit_configuration():
     zone = (REPO / "deploy/nginx/snippets/hyperchat-public-limit-zone.conf").read_text()
     limit = (REPO / "deploy/nginx/snippets/hyperchat-public-limit.conf").read_text()
     site = (REPO / "deploy/nginx/api.quicktestspace.site.conf").read_text()
-    assert "limit_req_zone $binary_remote_addr zone=hyperchat_public:10m rate=10r/s;" in zone
+    # DEV website on Oracle: only the real TCP peer 127.0.0.1 (server-side rendering on the same host) is never
+    # counted; the source is $realip_remote_addr, never a header or $remote_addr; every other client keeps its key.
+    rules = [line for line in zone.splitlines() if line and not line.startswith("#")]
+    assert rules == [
+        "geo $realip_remote_addr $hyperchat_public_local { default 0; 127.0.0.1/32 1; }",
+        'map $hyperchat_public_local $hyperchat_public_key { 1 ""; default $binary_remote_addr; }',
+        "limit_req_zone $hyperchat_public_key zone=hyperchat_public:10m rate=10r/s;"]
     assert "limit_req zone=hyperchat_public burst=20 nodelay;" in limit and "limit_req_status 429;" in limit
     assert "include /etc/nginx/snippets/hyperchat-public-limit-zone.conf;" in site
     block = site.split("location ~ ^/api/v1/(public|metrics)/ {", 1)[1].split("}", 1)[0]

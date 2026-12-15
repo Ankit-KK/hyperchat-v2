@@ -1,0 +1,20 @@
+{
+  "_note": "SYNTHETIC test data (A5 settlement sync): every id, UTR and amount is invented. Pages are 2 items (tests patch the page sizes). setl_TEST0000000003 is a deliberate mismatch: its reported amount is 292 paise less than its lines.",
+  "settlements": [
+    {"entity": "collection", "count": 2, "items": [
+      {"id": "setl_TEST0000000001", "entity": "settlement", "amount": 77140, "status": "processed", "fees": 2000, "tax": 360, "utr": "TESTUTR000000001", "created_at": 1796169600},
+      {"id": "setl_TEST0000000002", "entity": "settlement", "amount": 48820, "status": "processed", "fees": 1000, "tax": 180, "utr": "TESTUTR000000002", "created_at": 1796173200}]},
+    {"entity": "collection", "count": 1, "items": [
+      {"id": "setl_TEST0000000003", "entity": "settlement", "amount": 29000, "status": "processed", "fees": 600, "tax": 108, "utr": "TESTUTR000000003", "created_at": 1796176800}]}
+  ],
+  "recon:2026-12-02": [
+    {"entity": "collection", "count": 2, "items": [
+      {"entity_id": "pay_TESTPAY0000001", "type": "payment", "debit": 0, "credit": 97640, "amount": 100000, "currency": "INR", "fee": 2000, "tax": 360, "on_hold": false, "settled": true, "created_at": 1796083200, "settled_at": 1796169600, "settlement_id": "setl_TEST0000000001", "settlement_utr": "TESTUTR000000001", "payment_id": null, "description": "must never be copied", "notes": {"donor": "must never be copied"}, "method": "upi"},
+      {"entity_id": "rfnd_TESTRFD000001", "type": "refund", "debit": 20000, "credit": 0, "amount": 20000, "currency": "INR", "fee": 0, "tax": 0, "on_hold": false, "settled": true, "created_at": 1796086800, "settled_at": 1796169600, "settlement_id": "setl_TEST0000000001", "settlement_utr": "TESTUTR000000001", "payment_id": "pay_TESTPAY0000000"}]},
+    {"entity": "collection", "count": 2, "items": [
+      {"entity_id": "adj_TESTADJ000001", "type": "adjustment", "debit": 500, "credit": 0, "amount": 500, "currency": "INR", "fee": 0, "tax": 0, "on_hold": false, "settled": true, "created_at": 1796090400, "settled_at": 1796169600, "settlement_id": "setl_TEST0000000001", "settlement_utr": "TESTUTR000000001", "payment_id": null},
+      {"entity_id": "pay_TESTPAY0000002", "type": "payment", "debit": 0, "credit": 48820, "amount": 50000, "currency": "INR", "fee": 1000, "tax": 180, "on_hold": false, "settled": true, "created_at": 1796094000, "settled_at": 1796173200, "settlement_id": "setl_TEST0000000002", "settlement_utr": "TESTUTR000000002", "payment_id": null}]},
+    {"entity": "collection", "count": 1, "items": [
+      {"entity_id": "pay_TESTPAY0000003", "type": "payment", "debit": 0, "credit": 29292, "amount": 30000, "currency": "INR", "fee": 600, "tax": 108, "on_hold": false, "settled": true, "created_at": 1796097600, "settled_at": 1796176800, "settlement_id": "setl_TEST0000000003", "settlement_utr": "TESTUTR000000003", "payment_id": null}]}
+  ]
+}

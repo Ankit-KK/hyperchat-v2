@@ -14,20 +14,33 @@ Unset, the form answers 503.
 
 import re
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 
+from app.auth.email import render
 from app.auth.repository import User
 from app.auth.service import AuthError
+from app.auth.tokens import email_throttle_key, sha256_hex
 from app.public.signups import EMAIL
 from app.security.audit import security_event
 from app.stepup.grants import Grant, consume
 
 STATUSES = ("submitted", "approved", "rejected")
 ORG_TYPES = ("agency", "esports_organization", "talent_manager", "creator_network", "other")
+NOTICE_RATE = ("agency-application:email", 3, 3600)  # form-triggered emails per address and hour
+# What the applicant is told. Never the rejection reason (an internal note), the organisation's name (anyone can type
+# one on the public form) or whether another application or agency exists.
+NOTICES = {
+    "submitted": "We have received your application to the HyperChat Partner Program. It is waiting for review, and we "
+                 "will email you when there is a decision.",
+    "approved": "Your application to the HyperChat Partner Program was approved. Opening your partner portal account "
+                "is a separate step: we will contact you about it.",
+    "rejected": "We reviewed your application to the HyperChat Partner Program and can't accept it. You may apply "
+                "again.",
+}
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _HTTPS = re.compile(r"^https://[^\s]+\Z")
 _COLS = """a.id::text, a.organization_name, a.organization_type, a.country_code, a.representative_name,
@@ -121,6 +134,13 @@ class AgencyApplicationRepository:
             await cur.execute(f"INSERT INTO public.agency_applications ({cols}) "
                               f"VALUES ({', '.join('%(' + k + ')s' for k in fields)}) "
                               "ON CONFLICT DO NOTHING RETURNING id::text", fields)
+            row = await cur.fetchone()
+            return row[0] if row else None
+
+    async def latest_status(self, email: str) -> str | None:
+        async with self._conn() as conn, conn.cursor() as cur:
+            await cur.execute("SELECT review_status FROM public.agency_applications WHERE contact_email = %s "
+                              "ORDER BY created_at DESC, id LIMIT 1", (email,))
             row = await cur.fetchone()
             return row[0] if row else None
 
@@ -221,3 +241,30 @@ class AgencyApplicationService:
         self._check(await self.repo.reject(application_id, admin.id, reason), "rejected")
         security_event("agency_application_reviewed", level=20, user_id=admin.id, reason="reject", client_ip=ip)
         return await self.get(application_id)
+
+    # ── emails to the applicant ──────────────────────────────────────────────────────────────────────────────
+    # All run after the response and never raise: an email can neither change an answer nor undo a decision. Nothing
+    # records a delivery, so a failed one is not retried; applying again with the address sends the current status.
+    async def send_status(self, email: str, ip: str | None, auth) -> None:
+        """After every accepted form: the address's newest application as it stands, so a repeat gets its status and
+        the caller of the form learns nothing."""
+        try:
+            if not await auth.repo.hit_rate_limit(f"email:{sha256_hex(email_throttle_key(email))}", *NOTICE_RATE):
+                security_event("agency_application_notice_not_sent", reason="address_rate_limited", client_ip=ip)
+                return
+            status = await self.repo.latest_status(email)
+        except Exception as exc:  # noqa: BLE001 - background work: log and stop
+            security_event("agency_application_notice_failed", level=40, reason=type(exc).__name__, client_ip=ip)
+            return
+        if status:
+            await self.send_notice(email, status, auth)
+
+    async def send_notice(self, email: str, status: str, auth) -> None:
+        try:
+            # the time also keeps two emails apart: the provider drops a repeat of the same text (Idempotency-Key)
+            as_of = datetime.now(UTC).strftime("%d %B %Y, %H:%M:%S UTC")
+            await auth.sender.send(render("agency-application-status", email, auth.settings.public_link_url,
+                                          Status=NOTICES[status], AsOf=as_of))
+            security_event("agency_application_notice_sent", level=20, reason=status)
+        except Exception as exc:  # noqa: BLE001 - background work: log and stop
+            security_event("agency_application_notice_failed", level=40, reason=type(exc).__name__)

@@ -4,13 +4,15 @@ agency is verified (9002), so nothing can be paid. A payment record writes down 
 moves no money and calls no provider; no code path here sends money.
 
 Revision ID: 9005  (placeholder, number at merge)
-Revises: 9004 (the funds-control eligibility writer and the finance switches), on the Partner stack 0078-0082
+Revises: 9004 (the funds-control eligibility writer and the finance switches)
 
 * agency_invoices: state 'paid'; the guard (0077's body, the newest) adds approved -> paid, only with a live payment record, and
   paid -> approved, only once that payment is voided. 'paid' is otherwise final (never invalidated).
 * agency_invoice_payments (append-only): invoice, amount and currency (always the invoice's: OD-P7), paid_on (never in
   the future, never before the invoice date), method (bank_transfer | wire | other), reference (UTR / transaction id),
-  an optional payout batch line reference (the payout session's PR-C makes it required), note, recorder.
+  an optional free-text payout_line_ref, note, recorder. Agency payments are recorded by hand and never combined with
+  creator payout batches (0090, 0097; owner decision A14): nothing here reads or writes those tables, and nothing
+  reads or requires payout_line_ref.
   References are compared case-insensitively everywhere and stored as typed. A unique index on (invoice, method,
   upper(reference)): a voided reference is never reused for that invoice and method; a new payment needs a new record
   with its own reference. A LIVE reference is unique across all invoices and methods (one transfer pays one invoice,
@@ -26,8 +28,8 @@ Revises: 9004 (the funds-control eligibility writer and the finance switches), o
   separate approval: this only records.
 * agency_invoice_payment_void(invoice, actor, reason): step-up agency.invoice.payment.void; paid -> approved.
 * agency_invoice_balance(agency) gains paid_minor (last column): available = eligible - reserved - paid.
-* agency_invoices_payable(as_of) (STABLE definer, EXECUTE the poster role of 9004): the payout walker's predicate
-  (payout session): approved by as_of, payments switch on, no funds hold, portal 'full' or 'restricted', agency
+* agency_invoices_payable(as_of) (STABLE definer, EXECUTE hyperchat_ledger, NOLOGIN: nothing calls it): the invoices an
+  administrator could record a payment for: approved by as_of, payments switch on, no funds hold, portal 'full' or 'restricted', agency
   verified, country and currency enabled, available balance >= 0. Read-only.
 
 Locks, in 0080's order for payability writers: the agencies row FOR SHARE (it waits for a suspension or closure, never
@@ -76,7 +78,7 @@ M80 = _load("0080_agency_suspension_holds.py")  # the balance's newest body (NEW
 M9004 = _load("9004_agency_commission_eligibility_writer.py")
 RUNTIME = M9004.RUNTIME
 EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
-POSTER_ROLE = M9004.POSTER_ROLE
+PAYABLE_ROLE = "hyperchat_ledger"  # NOLOGIN: no process reads the payable list; never the poster's login role
 LOCK_SPACE = M74.LOCK_SPACE
 REFERENCE_LOCK = 1634887014  # pg_advisory_xact_lock(int, int) key space of payment references (ASCII 'aref'); no other user
 OLD_ACTIONS = _previous_actions()
@@ -314,7 +316,7 @@ SELF_CHECK_SQL = f"""
             END LOOP;
             FOREACH f IN ARRAY ARRAY[{_Q(APP_FUNCTIONS + (PAYABLE,))}] LOOP
                 IF has_function_privilege(g, f, 'EXECUTE')
-                   <> ((g = 'hyperchat_app' AND f IN ({_Q(APP_FUNCTIONS)})) OR (g = '{POSTER_ROLE}' AND f = '{PAYABLE}'))
+                   <> ((g = 'hyperchat_app' AND f IN ({_Q(APP_FUNCTIONS)})) OR (g = '{PAYABLE_ROLE}' AND f = '{PAYABLE}'))
                 THEN
                     bad := bad || format('%s EXECUTE %s', g, f);
                 END IF;
@@ -360,7 +362,7 @@ def upgrade() -> None:
     op.execute(f"GRANT SELECT ON {', '.join('public.' + t for t in TABLES)} TO hyperchat_app, hyperchat_readonly")
     op.execute(f"REVOKE ALL ON FUNCTION {', '.join(APP_FUNCTIONS + (PAYABLE,))} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {', '.join(APP_FUNCTIONS)} TO hyperchat_app")
-    op.execute(f"GRANT EXECUTE ON FUNCTION {PAYABLE} TO {POSTER_ROLE}")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {PAYABLE} TO {PAYABLE_ROLE}")
     op.execute(SELF_CHECK_SQL)
 
 

@@ -103,7 +103,7 @@ def test_off_by_default_twice(portal, store):  # noqa: F811
 def test_a_full_payment_its_void_and_no_reused_reference(enabled, store):  # noqa: F811
     b, _, agency_id, invoice, a, h = approved(enabled, "apay-flow", "XL")
     with as_role(LEDGER) as conn:
-        assert invoice in [r[0] for r in conn.execute(PAYABLE).fetchall()]  # the payout walker's predicate
+        assert invoice in [r[0] for r in conn.execute(PAYABLE).fetchall()]  # the payable list
     r = pay(a, h, invoice, paid_on=date.today() + timedelta(days=1))
     assert (r.status_code, r.json()["code"]) == (400, "bad_request")  # never in the future
     r = pay(a, h, invoice)

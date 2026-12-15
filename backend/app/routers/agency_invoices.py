@@ -1,5 +1,6 @@
 """Partner Program invoicing (migration 0074): per-agency thresholds, invoice submission with a reservation, and admin
-review. Fail-closed: NOTHING HERE MAKES AN INVOICE PAYABLE. There is no paid state, payment record or payout.
+review. Fail-closed: NOTHING HERE MAKES AN INVOICE PAYABLE or moves money. An administrator may record a payment made by
+hand (migration 9005), switched off by default.
 
 The database definers decide every rule (balance, threshold, reservation, transitions, step-up); these routes only
 authenticate, check the uploaded document's metadata in the PRIVATE invoice store, and map the definers' results.
@@ -325,12 +326,16 @@ async def set_invoice_threshold(agency_id: str, body: ThresholdIn, request: Requ
 @admin_invoices_router.get("")
 async def admin_list_invoices(request: Request, current: CurrentUser = Depends(require_admin),
                               state: Literal["submitted", "under_review", "approved", "paid", "rejected",
-                                             "invalidated", "all"] = Query("submitted")) -> dict:
+                                             "invalidated", "all"] = Query("submitted"),
+                              limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000)) -> dict:
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT count(*) AS n FROM public.agency_invoices WHERE %s = 'all' OR state = %s",
+                          (state, state))
+        total = (await cur.fetchone())["n"]
         await cur.execute(f"SELECT {_INVOICE_COLUMNS}, {_PAYMENT}, agency_id::text, legal_name, tax_id, billing_address, "
                           f"{_LATEST_SCAN} AS scan FROM public.agency_invoices i WHERE %s = 'all' OR state = %s "
-                          "ORDER BY created_at DESC LIMIT 500", (state, state))
-        return {"invoices": [_iso(r) for r in await cur.fetchall()]}
+                          "ORDER BY created_at DESC, i.id LIMIT %s OFFSET %s", (state, state, limit, offset))
+        return {"total": total, "limit": limit, "offset": offset, "invoices": [_iso(r) for r in await cur.fetchall()]}
 
 
 @admin_invoices_router.get("/negative-balances")
@@ -390,7 +395,7 @@ class PaymentIn(BaseModel):
     method: Literal["bank_transfer", "wire", "other"]
     reference: StrictStr = Field(min_length=1, max_length=64, pattern=r"^\S(.*\S)?$")  # the definer btrims: none to trim
     note: StrictStr | None = Field(default=None, max_length=500)
-    payout_line_ref: StrictStr | None = Field(default=None, max_length=100)  # the payout batch line, once PR-C lands
+    payout_line_ref: StrictStr | None = Field(default=None, max_length=100)  # optional free text, read by nothing
 
 
 class VoidIn(BaseModel):
