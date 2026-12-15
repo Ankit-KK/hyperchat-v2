@@ -453,6 +453,45 @@ def test_a_confirmed_delivery_is_never_overwritten_while_its_answer_is_being_sto
     assert state(cid) == ("sent", 1, None)
 
 
+def test_two_workers_expiring_the_same_emails_end_each_one_once():
+    """One worker's expiry is open while the other's starts and finishes; then both at the same moment."""
+    cids = [activated()[0] for _ in range(4)]
+
+    def row(cid):
+        with db() as conn:
+            return conn.execute("SELECT to_jsonb(d) FROM public.email_deliveries d WHERE subject_id = %s", (cid,)).fetchone()[0]
+
+    def due(some):
+        with fixture_db() as conn:
+            conn.execute("UPDATE public.email_deliveries SET as_of = now() - interval '8 days' WHERE subject_id = ANY(%s)",
+                         (some,))
+
+    def collect():
+        with db() as conn:
+            conn.execute("SELECT public.email_delivery_collect()")
+
+    collect()
+    due(cids[:2])
+    with db() as first, first.transaction():
+        first.execute("SELECT public.email_delivery_collect()")
+        ended = first.execute("SELECT jsonb_agg(to_jsonb(d) ORDER BY d.id) FROM public.email_deliveries d "
+                              "WHERE subject_id = ANY(%s)", (cids[:2],)).fetchone()[0]
+        second = threading.Thread(target=collect)
+        second.start()
+        second.join(10)
+        assert not second.is_alive()  # it skips what the first one holds
+    collect()
+    assert sorted((row(c) for c in cids[:2]), key=lambda r: r["id"]) == sorted(ended, key=lambda r: r["id"])
+    assert [state(c)[0] for c in cids] == ["expired", "expired", "waiting", "waiting"]
+    due(cids[2:])
+    both = [threading.Thread(target=collect) for _ in range(2)]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join()
+    assert [state(c)[0] for c in cids] == ["expired"] * 4
+
+
 def test_the_lease_passes_to_one_worker_and_the_old_owner_can_no_longer_end_the_email():
     cid, _ = activated()
     did, old = _claimed(cid, "11 minutes")
