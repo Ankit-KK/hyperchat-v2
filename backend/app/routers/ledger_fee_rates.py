@@ -2,9 +2,10 @@
 
   POST /api/v1/admin/ledger/creators/{streamer_id}/fee-rates   {"fee_bp": 0-10000, "effective_from": time | null, "reason"}
        Step-up creator.fee_rate.set on creator:{id} with {fee_bp, effective_from, reason}, required even in draft (as
-       0082): the database function accepts a missing grant while enforcement is draft, so this route is what refuses it.
-       effective_from null = now. Prospective only: a donation keeps the fee in force when it was created, so no existing
-       donation changes. No money moves.
+       0082). Migration 0102 makes the database refuse a missing grant and a start too far ahead as well; before it, the
+       database function accepts both, so this route is what refuses them.
+       effective_from null = now; at most 366 days (of 24 hours) ahead. Prospective only: a donation keeps
+       the fee in force when it was created, so no existing donation changes. No money moves.
 
 The rate history has no read here: hyperchat_app may not read the rate table and no definer returns it yet (that needs
 a migration). Owner condition L-FEE-2: V1's custom rates are verified before any rate is set on live data.
@@ -25,12 +26,13 @@ from app.stepup.grants import StepUpRequired, consume
 
 router = APIRouter(prefix="/api/v1/admin/ledger/creators", tags=["ledger"])
 ACTION = "creator.fee_rate.set"
-MAX_AHEAD = timedelta(days=366)  # as agency rates: a schedule is never rewritten, so a mistyped year would block the creator
+MAX_AHEAD = timedelta(days=366)  # 0102's 8784 hours; a schedule is never rewritten: a mistyped year blocks the creator
 _REFUSALS = {
     "not_authorized": (403, "Only an active administrator can change a creator's platform fee"),
     "invalid_rate": (400, "fee_bp must be 0-10000"),
     "reason_required": (400, "reason must be 10-500 characters"),
     "effective_in_past": (409, "effective_from must not be in the past"),
+    "effective_too_far": (400, "effective_from must be within 366 days"),
     "not_found": (404, "Creator not found"),
     "not_after_latest": (409, "effective_from must be after the creator's newest rate"),
     "unchanged": (409, "The creator's newest rate already has this fee"),
@@ -69,7 +71,7 @@ async def set_fee_rate(streamer_id: str, body: FeeRateIn, request: Request, resp
     if when is not None and when < datetime.now(UTC):
         raise _refuse("effective_in_past")
     if when is not None and when > datetime.now(UTC) + MAX_AHEAD:
-        raise AuthError(400, "effective_from must be within 366 days", "bad_request")
+        raise _refuse("effective_too_far")
     # exactly the text the database function hashes
     iso = when and when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     target, params = f"creator:{streamer}", {"fee_bp": body.fee_bp, "effective_from": iso, "reason": body.reason}
@@ -81,6 +83,8 @@ async def set_fee_rate(streamer_id: str, body: FeeRateIn, request: Request, resp
                 conn.cursor(row_factory=dict_row) as cur:
             await consume(cur, grant)
             result, rate_id = await set_creator_rate(cur, streamer, body.fee_bp, when, body.reason, current.user.id)
+            if result == "step_up_required":  # 0102's own answer, should the grant not have reached the database
+                raise StepUpRequired(ACTION, target, params)
             if result != "set":
                 raise _Refused(result)  # rolled back: the grant stays unspent
     except _Refused as refused:

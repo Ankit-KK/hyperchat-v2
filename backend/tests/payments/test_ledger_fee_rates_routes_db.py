@@ -1,11 +1,14 @@
 """A creator's platform-fee change over HTTP (7.12, migration 0067): an active admin with a passkey grant for exactly
-this creator, fee, time and reason, even while enforcement is draft; prospective only; nothing else writes a rate."""
+this creator, fee, time and reason, even while enforcement is draft; prospective only, at most 366 days ahead; nothing
+else writes a rate. Every test holds with and without migration 0102."""
 
+import re
 import uuid
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
+from app.routers import ledger_fee_rates
 from tests.integration import DOMAIN, ORIGIN, fixture_db, new_browser, requires_db, signed_in
 from tests.payments.test_ledger_db import _alloc, _creator, _entries, _paid, _post
 from tests.stepup.test_mfa_api import admin_browser, api, ceremony, consumed, enroll  # noqa: F401 (api: the fixture)
@@ -58,7 +61,7 @@ def test_only_a_signed_in_admin_reaches_the_route(api):  # noqa: F811
 
 
 def test_no_grant_is_refused_in_draft_and_names_exactly_what_to_approve(admin):
-    """The database function accepts a missing grant while enforcement is draft: only the route stops one factor."""
+    """Before 0102 the database function accepts a missing grant while enforcement is draft: the route must not."""
     post, _ = admin
     with fixture_db() as conn:
         assert conn.execute("SELECT state FROM public.stepup_enforcement").fetchone()[0] == "draft"
@@ -144,6 +147,51 @@ def test_a_bad_change_is_refused_before_any_approval(admin, body, status):
     r = post(sid, {"reason": REASON, **body})
     assert r.status_code == status, r.text
     assert rates(sid) == []
+
+
+class _Noon(datetime):
+    """The route's clock, stopped."""
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2037, 3, 9, 12, tzinfo=UTC).astimezone(tz)
+
+
+@pytest.mark.parametrize("start, expected", [
+    ("2038-03-10T12:00:00Z", "step_up_required"),  # exactly 366 days: admitted, so the approval is asked for
+    ("2038-03-10T17:30:00+05:30", "step_up_required"), ("2038-03-10T08:00:00-04:00", "step_up_required"),
+    ("2038-03-10T12:00:00.000001Z", "effective_too_far"), ("2038-03-10T17:30:00.000001+05:30", "effective_too_far"),
+    ("2038-03-10T12:59:59Z", "effective_too_far"),  # 366 calendar days in New York, across its clock change
+])
+def test_a_start_is_at_most_exactly_366_days_ahead(admin, monkeypatch, start, expected):
+    post, _ = admin
+    sid = _creator()
+    monkeypatch.setattr(ledger_fee_rates, "datetime", _Noon)
+    r = post(sid, {"fee_bp": 900, "effective_from": start, "reason": REASON})
+    assert (r.status_code, r.json().get("reason") or r.json()["code"]) == (
+        403 if expected == "step_up_required" else 400, expected), r.text
+    assert rates(sid) == []
+
+
+def test_every_answer_of_the_database_function_has_its_own_reply(admin, monkeypatch):
+    """An answer the route does not know would be a 500. The list comes from the function itself, 0067's or 0102's; the
+    two that 0102 adds are also played back here, so they hold before it is installed."""
+    with fixture_db() as conn:
+        body = conn.execute("SELECT prosrc FROM pg_proc WHERE proname = 'ledger_creator_rate_set'").fetchone()[0]
+    answers = set(re.findall(r"SELECT '(\w+)'::text", body))
+    assert {"set", "not_authorized", "unchanged"} <= answers
+    assert answers - {"set", "step_up_required"} <= ledger_fee_rates._REFUSALS.keys()
+    post, grant = admin
+    sid = _creator()
+    for answer, status in (("step_up_required", 403), ("effective_too_far", 400), ("not_authorized", 403)):
+        async def refused(*_, answer=answer):
+            return answer, None
+        monkeypatch.setattr(ledger_fee_rates, "set_creator_rate", refused)
+        g = grant(sid, 900)
+        r = post(sid, {"fee_bp": 900, "reason": REASON}, g)
+        assert (r.status_code, r.json().get("reason") or r.json()["code"]) == (status, answer), r.text
+        assert not consumed(g) and rates(sid) == []
+        if answer == "step_up_required":
+            assert r.json()["step_up"]["target"] == f"creator:{sid}"
 
 
 def test_an_unknown_creator_is_refused_and_the_grant_stays_unspent(admin):
