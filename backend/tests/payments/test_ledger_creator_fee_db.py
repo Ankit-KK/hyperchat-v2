@@ -220,6 +220,59 @@ def test_no_other_function_or_role_can_schedule_a_creator_fee():
     assert [r[0] for r in roles if r[2]] == ["hyperchat_app"]
 
 
+# ── direct database calls, by any runtime role ──────────────────────────────────
+
+DENIED = "permission denied for ({}|schema public)"  # some roles may not even use the schema
+
+
+def _logins() -> list[str]:
+    """Every HyperChat role that can log in, from the catalog, except the migrator (it becomes the owner)."""
+    with fixture_db() as conn:
+        return [r[0] for r in conn.execute("SELECT rolname::text FROM pg_roles WHERE rolname LIKE 'hyperchat%' AND "
+                                           "rolcanlogin AND NOT rolsuper AND rolname <> 'hyperchat_migrator' ORDER BY 1")]
+
+
+DIRECT = """INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, previous_fee_bp,
+    previous_tds_bp, actor_user_id, actor_email, reason) VALUES (%s, 0, 0, now(), 1100, 0, %s, 'x@authtest.invalid',
+    'test: a direct insert')"""
+
+
+def test_no_runtime_role_gets_past_the_passkey_and_the_limit_with_direct_calls():
+    """Every login role with its own connection, and a real active administrator as the actor. Only the API's role may
+    call the function at all, and it gets the same answers as everyone who presents no, another administrator's or a
+    spent approval, or a start too far ahead. No role can insert, the guard's marker set by hand or not."""
+    sid, admin, other = _creator(), _admin(), _admin()
+    roles = _logins()
+    assert {"hyperchat_app", "hyperchat_worker", "hyperchat_lifecycle", "hyperchat_stepup", "hyperchat_ledger_poster",
+            "hyperchat_readonly"} <= set(roles)
+    spent = _minted(admin, sid, 900)
+    with db() as conn, conn.transaction():
+        assert spend(conn, admin, spent) == "ok"
+    others = _minted(other, sid, 900)
+    for role in roles:
+        with db(role) as conn:
+            for start in (None, "infinity"):
+                if role == "hyperchat_app":
+                    assert conn.execute(SET_RATE, (sid, 900, start, REASON, admin)).fetchone() == (
+                        TOO_FAR if start else ADMITTED)
+                else:
+                    with pytest.raises(REFUSED, match=DENIED.format("function ledger_creator_rate_set")):
+                        conn.execute(SET_RATE, (sid, 900, start, REASON, admin))
+            for marker in (None, "ledger_creator_rate_set"):
+                conn.execute("SET default_transaction_read_only = off")  # so that only the missing right can refuse
+                with pytest.raises(REFUSED, match=DENIED.format("table ledger_creator_rates")), \
+                        conn.transaction():
+                    if marker:
+                        conn.execute("SELECT set_config('hyperchat.ledger_rate_writer', %s, true)", (marker,))
+                    conn.execute(DIRECT, (sid, admin))
+    with db() as conn, conn.transaction(force_rollback=True):
+        assert spend(conn, admin, spent) == "consumed"
+        assert conn.execute(SET_RATE, (sid, 900, None, REASON, admin)).fetchone() == ADMITTED
+        assert spend(conn, other, others) == "ok"
+        assert conn.execute(SET_RATE, (sid, 900, None, REASON, admin)).fetchone() == ("not_authorized", None)
+    assert _rows(sid) == []
+
+
 # ── nothing calculated before the migration changes ─────────────────────────────
 
 def _module():
