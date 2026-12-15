@@ -104,7 +104,7 @@ The service:
   - a `from` address whose domain equals exactly its `VERIFIED_DOMAIN`, and that domain equal to the category's expected domain;
   - a key;
   - for `auth` and `payments`, a key that isn't the same value as another category's (shared keys are allowed only for onboarding, notifications and support, and only explicitly);
-  - in production, no `quicktestspace.site` domain; on DEV and test, nothing else.
+  - in production, no `quicktestspace.site` domain; on DEV and test, nothing else (production's domains: section 6).
 - **Refused before any HTTP call** (`EmailCategoryInactive`): a send in an inactive category, or with a missing key or domain.
 - **The startup log** names active categories and their domains, never keys.
 - **Verification is an operator step, never inside the API process.** The CLI described here is **[P1, not implemented]**; today the operator checks the domain in the Resend dashboard. A sending-only key can't read domain status. A root-only CLI, `app.cli email-domain-check --category X`, would use a full-access key from a root-only file outside `api.env` to confirm `verified` before the operator sets `VERIFIED_DOMAIN`. Resend also refuses an unverified domain at send time (403), which is classified as permanent.
@@ -162,7 +162,7 @@ DNS changes, Resend account settings, installing keys on DEV or production, real
 - **Startup validation:**
   - the domain and sender belong to the category;
   - the key is a Resend key, and is not shared with another category;
-  - no category may be active in production.
+  - production domains come from configuration only (below).
 - **Provider errors are classified;** an `Idempotency-Key` is sent per message.
   - **A 2xx is always success,** even when its body cannot be read (the message id is then empty).
   - **Logs** carry no recipient identifier, address, link, token, key or body.
@@ -184,6 +184,15 @@ DNS changes, Resend account settings, installing keys on DEV or production, real
 - **Stricter than section 2.3:**
   - every active category needs its **own** key; no shared keys at all;
   - a key must look like a Resend key (`re_`);
-  - **no category may be active in production** until production sending domains are decided (owner decision D2).
+- **Production sending domains** (launch blocker LB-2). An active category takes its domain from
+  `HYPERCHAT_EMAIL_<CATEGORY>_VERIFIED_DOMAIN`; none is built into the code. The API and worker refuse to start when:
+  - the domain is missing or is not a plain domain name;
+  - it is `quicktestspace.site` or any name under it;
+  - the `FROM` address is not on exactly that domain;
+  - the key is missing, is not a Resend key, or is shared with another active category.
+
+  The domains themselves are still the owner's decision (O4), so the production template keeps every category off. Set
+  the variable only to a domain the owner approved for that category and Resend shows as verified: the code cannot
+  check either fact.
 - **The legacy `HYPERCHAT_RESEND_API_KEY` / `HYPERCHAT_EMAIL_FROM`** are no longer used by the API. Only the opt-in #103 check reads them.
 - **F1** was fixed separately in #105 (merged). With P0, an inactive onboarding category also answers that 502 and revokes the link.
