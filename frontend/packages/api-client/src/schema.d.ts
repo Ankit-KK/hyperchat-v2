@@ -1004,8 +1004,9 @@ export interface paths {
          * Creator Summary
          * @description A creator's shadow ledger balance BEFORE payout blocks and exclusions (as of now), their ledger totals per kind
          *     and component in INR paise, and what would still stop a payout of that balance: the payout blocks in force (scope,
-         *     reason, count; no payment id) and the batch exclusion (account_missing, account_unverified, fx_unreconciled or
-         *     null; the first that applies).
+         *     reason, count; no payment id), the batch exclusion (account_missing, account_unverified, fx_unreconciled,
+         *     payout_gate_closed, payout_block or null; the first that applies) and the payout gate per provider (while none is
+         *     ok, the whole batch is refused).
          */
         get: operations["creator_summary_api_v1_admin_ledger_creators__streamer_id__summary_get"];
         put?: never;
