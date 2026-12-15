@@ -634,6 +634,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audit
+         * @description Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`
+         *     (naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,
+         *     affiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never
+         *     returned, only whether one exists.
+         */
+        get: operations["audit_api_v1_admin_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/creators": {
         parameters: {
             query?: never;
@@ -4006,6 +4029,62 @@ export interface components {
             /** Audio Key */
             audio_key: string;
         };
+        /**
+         * AuditEvent
+         * @description The fixed field list of the audit log: an extra column fails the request instead of reaching the answer.
+         */
+        AuditEvent: {
+            /** Action */
+            action: string;
+            /** Actor Id */
+            actor_id: string | null;
+            /**
+             * Actor Type
+             * @enum {string}
+             */
+            actor_type: "account" | "agency" | "moderator" | "operator" | "automatic" | "unknown";
+            /**
+             * Area
+             * @enum {string}
+             */
+            area: "creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** From Status */
+            from_status: string | null;
+            /** Has Note */
+            has_note: boolean;
+            /** Subject Id */
+            subject_id: string | null;
+            /** Subject Type */
+            subject_type: string;
+            /** To Status */
+            to_status: string | null;
+        };
+        /** AuditPage */
+        AuditPage: {
+            /**
+             * Date From
+             * Format: date-time
+             */
+            date_from: string;
+            /**
+             * Date To
+             * Format: date-time
+             */
+            date_to: string;
+            /** Events */
+            events: components["schemas"]["AuditEvent"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
         /** BannedDonor */
         BannedDonor: {
             /** Ban Id */
@@ -6442,6 +6521,44 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    audit_api_v1_admin_audit_get: {
+        parameters: {
+            query?: {
+                area?: ("creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments") | null;
+                action?: string | null;
+                actor_id?: string | null;
+                subject_id?: string | null;
+                date_from?: string | null;
+                date_to?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
                 };
             };
             /** @description Validation Error */
