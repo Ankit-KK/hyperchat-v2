@@ -527,6 +527,20 @@ export type SystemAlert = {
   created_at: string;
   notified_at: string | null;
 };
+/** Counts and times only (GET /api/v1/admin/alert-delivery). */
+export type AlertDelivery = {
+  failing_since: string | null;
+  last_error: string | null;
+  last_success_at: string | null;
+  last_active_at: string | null;
+  waiting: number;
+  waiting_critical: number;
+  oldest_waiting_at: string | null;
+  needs_manual_resolution: number;
+  expired: number;
+  given_up_before_upgrade: number;
+  acknowledged: number;
+};
 export type Capture = {
   id: string;
   created_at: string;
@@ -586,6 +600,7 @@ export const ops = {
         query: { limit: "50", offset: String(offset), ...(kind ? { kind } : {}) },
       }),
     ),
+  alertDelivery: async () => cast<AlertDelivery>(await adminApi.get("/api/v1/admin/alert-delivery")),
   health: async () => cast<PaymentHealth>(await adminApi.get("/api/v1/admin/payments/health")),
   integrity: async () => cast<Integrity>(await adminApi.get("/api/v1/admin/payments/integrity")),
   captures: async () =>

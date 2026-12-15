@@ -133,6 +133,14 @@ async def list_alerts(request: Request, kind: str | None = None, delivered: bool
     return {"limit": limit, "offset": offset, "alerts": rows}
 
 
+@router.get("/alert-delivery")
+async def alert_delivery_health(request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    """Is anybody being told (docs/alerting.md): when delivery last worked or since when it fails, and how many alerts
+    wait, need manual resolution, expired or were acknowledged. Counts and times only."""
+    admin_service(request)  # 503 without a database
+    return await alerts.Alerts(request.app.state.db.connection).health()
+
+
 @router.get("/onboarding")
 async def onboarding_progress(request: Request, status: Literal["pending", "active"] | None = None,
                               blocked_by: str | None = None, limit: int = Query(50, ge=1, le=200),
