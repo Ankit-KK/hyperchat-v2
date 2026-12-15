@@ -89,7 +89,8 @@ def test_every_login_role_has_a_pg_hba_rule_and_connect():
                      "hyperchat_paymonitor", "hyperchat_alertdelivery",  # 0054
                      "hyperchat_rates",  # 0065 (F-1)
                      "hyperchat_invoice_scan",  # migration 0077 (D2)
-                     "hyperchat_ledger_poster"}  # 0087: the ledger poster
+                     "hyperchat_ledger_poster",  # 0087: the ledger poster
+                     "hyperchat_settle"}  # migration 0099 (A5)
     assert hba_roles(read("postgres/pg_hba.conf")) == roles
     for script in (DEPLOY / "postgres/setup_cluster.sh", REPO / ".github/scripts/setup-test-db.sh"):
         grant = re.search(r"GRANT CONNECT ON DATABASE .*? TO ([\w, ]+)", script.read_text()).group(1)
@@ -111,14 +112,15 @@ def test_each_os_user_maps_to_exactly_its_roles(env):
         "hyperchat_paymonitor"} and maps[f"{user}-rates"] == {"hyperchat_rates"}  # 0065
     assert maps[f"{user}-invscan"] == {"hyperchat_invoice_scan"}  # migration 0077 (D2)
     assert maps[f"{user}-ledger"] == {"hyperchat_ledger_poster"}  # 0087
+    assert maps[f"{user}-settle"] == {"hyperchat_settle"}  # migration 0099 (A5)
     assert maps[f"{user}-stripemon"] == {"hyperchat_paymonitor"}  # 0088 (W8): the Stripe monitor, OD-S08-1
     for role, owners in (("hyperchat_alertdelivery", [f"{user}-alerts"]),
                          ("hyperchat_paymonitor", [f"{user}-paymonitor", f"{user}-stripemon"]),
                          ("hyperchat_rates", [f"{user}-rates"]), ("hyperchat_invoice_scan", [f"{user}-invscan"]),
-                         ("hyperchat_ledger_poster", [f"{user}-ledger"])):
+                         ("hyperchat_ledger_poster", [f"{user}-ledger"]), ("hyperchat_settle", [f"{user}-settle"])):
         assert [u for u, roles in maps.items() if role in roles] == owners  # nobody else, not root
     assert set(maps) == {"root", user, verifier, f"{user}-alerts", f"{user}-paymonitor", f"{user}-rates",
-                         f"{user}-invscan", f"{user}-ledger",
+                         f"{user}-invscan", f"{user}-ledger", f"{user}-settle",
                          f"{user}-stripemon"}  # no other (the scanner's sandbox user {user}-pdfcheck: no row)
     assert "hyperchat_migrator" not in maps[user] and "hyperchat_readonly" not in maps[user]
     # 0053 (SEC-04, test 16): only root reaches the recovery role; the API and worker OS users never do
@@ -405,7 +407,7 @@ def test_roles_sql_reasserts_every_declared_role_as_designed():
     declared = dict(re.findall(r"\('(hyperchat_\w+)',\s*(true|false)\)", sql))
     spec = {n: (login, inherit) for n, login, inherit in
             re.findall(r"\('(hyperchat_\w+)',\s*'(LOGIN|NOLOGIN)',\s*'(INHERIT|NOINHERIT)'\)", sql)}
-    assert set(spec) == set(declared) and len(declared) == 15  # 13 since 0067 (ledger), 14 since 0077, 15 since 0087
+    assert set(spec) == set(declared) and len(declared) == 16  # 13 since 0067 (ledger), 14 since 0077, 15 since 0087, 16 since 0099
     assert all((spec[n][0] == "LOGIN") == (declared[n] == "true") for n in declared)
     noinherit = set(re.findall(r"ALTER ROLE (hyperchat_\w+) NOINHERIT", sql))
     assert {n for n, (_, inherit) in spec.items() if inherit == "NOINHERIT"} == noinherit
