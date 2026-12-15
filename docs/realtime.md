@@ -84,7 +84,8 @@ A payload above 9 KB is replaced by `{event_id, v, donation_id?, truncated: true
   - timeout, network, 429 (`Retry-After` honoured), 5xx → back to `pending` with backoff 2 s × 2ⁿ ±20 %
     (cap 30 s), up to 6 attempts → `failed`.
   - 400, 401, 403, 404, 413 → `failed` at once.
-  - render skip (donation gone, unpaid, no longer approved, creator not public) → `skipped`.
+  - render skip (donation gone, unpaid, no longer approved, creator not public; a fully reversed donation's
+    audio-ready, audio-now-playing and vaani-celebration) → `skipped`.
   - no Pusher app for the creator → `skipped` (`pusher_not_configured`).
   - database error → nothing written; the lease expires and the row is reclaimed.
 - **Expiry:** open rows older than 10 minutes become `expired` and are never sent.
@@ -158,7 +159,8 @@ token, cookie or CSRF value.
 5 minutes, for active creators only: an unknown, `pending`, `rejected` or malformed creator gets the same 404
 (no status oracle). OBS pages can instead use `GET /api/v1/obs/session`, which returns the same Pusher config for
 the token's creator. Initial overlay state comes from the OBS-token endpoints `GET /api/v1/obs/overlay-config`
-(= `settings-updated`) and `GET /api/v1/obs/leaderboard` (top donor; the live event also carries `latest`). The key and cluster are public by Pusher's design. Both endpoints answer 503 while realtime is
+(= `settings-updated`) and `GET /api/v1/obs/leaderboard` (top donor; the live event also carries `latest`), and a just missed alert from
+`GET /api/v1/obs/alerts/current` ([obs-alert-recovery.md](obs-alert-recovery.md)). The key and cluster are public by Pusher's design. Both endpoints answer 503 while realtime is
 disabled.
 
 ## Phase 10 (OBS) contract
