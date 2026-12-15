@@ -113,12 +113,13 @@ The donation is re-read when the job runs. If it is gone, unpaid, no longer appr
   | What happens | Result |
   |---|---|
   | The provider answered and saving fails | The save is tried 5 times in about 15 seconds. If the database stays away, the answer is lost and the job fails later without a new call |
+  | Timeout, lost connection, 5xx, unreadable answer or an unexpected error | The job fails without a retry, because the provider may have charged. Only a 429 (rate limited) is retried, at most 3 attempts in all |
   | The worker stops during the call or before the save (shutdown) | The job fails as `interrupted`. It is not put back in the queue |
   | The worker is killed, or its lease runs out | The worker that takes the job over makes no call: it fails as `earlier_attempt_interrupted`, or is skipped when a transcript exists. A slow first worker still stores its answer |
 
   - A failed job shows as `failed`, and the creator can ask again. That is a new request, so it can be a second paid call.
   - A job taken over after its worker died **before** the paid call also fails. The job row does not record whether the call had started.
-  - **Not excluded:** a timeout, a lost connection or an unreadable answer is retried (at most 3 attempts in all), and the provider may have charged for the attempt that failed. The same holds for a new request made while a slow first worker is still in its call. Excluding these needs a stored record of each started call, or an idempotency key at the provider.
+  - **Not excluded:** when a slow first worker loses its lease but is still in its call, the job shows as `failed`, and the creator can send a new request. That makes a second paid call; only one transcript is stored. Excluding it needs a stored record of each started call.
 
 ## Configuration (`/etc/hyperchat/api.env`, names only)
 `HYPERCHAT_AUDIO_PROVIDERS_ENABLED` (default `false`), `HYPERCHAT_MINIMAX_API_KEY`, `HYPERCHAT_ELEVENLABS_API_KEY`,

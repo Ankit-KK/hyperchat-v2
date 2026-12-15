@@ -585,6 +585,31 @@ def test_a_transcript_the_database_declines_is_reported_as_not_stored():
     assert asyncio.run(handler.run(job)).result["outcome"] == "not_stored"
 
 
+@pytest.mark.parametrize("error, raised", [(Retryable("provider_rate_limited", 7), Retryable), *[
+    (e, Permanent) for e in (Retryable("provider_timeout"), Retryable("provider_network"), Retryable("provider_unavailable"),
+                             Retryable("bad_response"), Permanent("provider_quota"), KeyError("bug"))]])
+def test_only_a_rate_limit_is_retried_because_anything_else_may_be_paid(error, raised):
+    handler, job, _, sarvam = voice_job()
+
+    async def transcribe(audio):
+        raise error
+    sarvam.transcribe = transcribe
+    with pytest.raises(raised) as exc:
+        asyncio.run(handler.run(job))
+    assert exc.value.reason == getattr(error, "reason", "internal_error")
+
+
+@pytest.mark.parametrize("reclaimed, raised", [(True, Permanent), (False, asyncio.CancelledError)])
+def test_a_shutdown_before_the_call_queues_a_fresh_job_again_but_not_a_taken_over_one(reclaimed, raised):
+    handler, job, repo, _ = voice_job(reclaimed=reclaimed)
+
+    async def cancelled(_):
+        raise asyncio.CancelledError
+    repo.donation_context = cancelled
+    with pytest.raises(raised):
+        asyncio.run(handler.run(job))
+
+
 def test_a_job_taken_over_from_a_lost_worker_never_calls_the_provider():
     handler, job, repo, sarvam = voice_job(reclaimed=True)
     with pytest.raises(Permanent, match="earlier_attempt_interrupted"):

@@ -26,8 +26,8 @@ same completion transaction writes the realtime 'audio-ready' event (app.realtim
 voice_transcription (requested from the dashboard). Reads only the donation's own voice object (validated
 key, size-capped read), sends it to Sarvam and stores the transcript once. The donation is read again directly before
 the paid call, and the transcript is stored only if the donation is not fully reversed at that moment (Q-69). At most one
-paid call per request once the provider has answered: the answer is stored at once, not in the job's completion, and an
-attempt that was cut off during or after the call is never repeated automatically (docs/audio-jobs.md).
+paid call per request: the answer is stored at once, not in the job's completion, and an attempt that may have been
+charged is never repeated automatically (docs/audio-jobs.md).
 """
 
 import asyncio
@@ -310,7 +310,12 @@ class VoiceTranscriptionHandler:
 
     async def run(self, job: Job) -> Done:
         did = _donation_id(job)
-        d = await self.repo.donation_context(did)
+        try:
+            d = await self.repo.donation_context(did)
+        except asyncio.CancelledError:
+            if job.reclaimed:  # released, it would come back without this mark
+                raise Permanent("earlier_attempt_interrupted") from None
+            raise
         if skip := self._skip(d):
             return skip
         if job.reclaimed:  # the worker that lost it may have paid already; the creator can ask again
@@ -337,6 +342,15 @@ class VoiceTranscriptionHandler:
             stored = await self._save(did, d["streamer_id"], transcript)
         except asyncio.CancelledError:  # shutdown: a released job would be run, and paid for, again
             raise Permanent("interrupted") from None
+        except Retryable as exc:
+            if exc.reason == "provider_rate_limited":  # the only error that proves the provider did no work
+                raise
+            raise Permanent(exc.reason) from None
+        except (Permanent, psycopg.Error):
+            raise
+        except Exception as exc:  # the runner would retry it, and pay again
+            log.warning("transcription error", extra={"job_id": job.id, "error": type(exc).__name__})
+            raise Permanent("internal_error") from None
         return Done({"outcome": "transcribed" if stored else "not_stored", "chars": len(transcript)})
 
     async def _save(self, did: str, streamer_id: str, transcript: str) -> bool:
