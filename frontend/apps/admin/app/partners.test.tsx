@@ -18,6 +18,7 @@ const NAMES = [
   "agencies",
   "ownerInvite",
   "close",
+  "classify",
   "affiliations",
   "affiliation",
   "resolve",
@@ -79,6 +80,7 @@ const agency = {
   owner_account_id: null,
   owner_last_login_at: null,
   owner_invite: null,
+  classification: null,
 };
 const affiliation = {
   id: "f1",
@@ -129,6 +131,7 @@ beforeEach(() => {
     agencies: () => ok({ agencies: [agency] }),
     ownerInvite: () => ok({ invite_id: "i1", expires_at: "2026-12-15T10:00:00Z", replaced: 0 }),
     close: () => ok({ agency: { ...agency, status: "closed" } }),
+    classify: () => ok({ agency: { ...agency, classification: "test" } }),
     affiliations: () => ok({ affiliations: [affiliation] }),
     affiliation: () => ok({ affiliation, events: [] }),
     resolve: () => ok({ affiliation: { ...affiliation, state: "pending_identity" }, events: [] }),
@@ -206,6 +209,31 @@ describe("partners and agencies", () => {
     expect(calls.find((c) => c.name === "close")!.args).toEqual([
       "g1",
       { cause: "agency_request", note: "asked by email" },
+      null,
+    ]);
+  });
+
+  it("shows an unmarked agency as such and marks it only after saying what that changes", async () => {
+    await open(draft, "Agencies");
+    expect(await screen.findByText(/IN · active · Not classified/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Manage Bright Talent" }));
+    const panel = within(screen.getByRole("region", { name: "Bright Talent" }));
+    const mark = panel.getByRole("button", { name: "Mark as a test agency…" }) as HTMLButtonElement;
+    expect(mark.disabled).toBe(true); // a reason first
+    fireEvent.change(panel.getByLabelText(/Why it is real or a test/), { target: { value: " our demo " } });
+    await act(async () => {
+      fireEvent.click(mark);
+    });
+    expect(
+      confirmPanel().getByText(/public statistics leave it and its creators out. Nothing else changes/),
+    ).toBeTruthy();
+    expect(names()).not.toContain("classify");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Confirm and send" }));
+    });
+    expect(calls.find((c) => c.name === "classify")!.args).toEqual([
+      "g1",
+      { classification: "test", reason: "our demo" },
       null,
     ]);
   });

@@ -2617,6 +2617,10 @@ HEAD_DELTAS = {
         table_acls={"alert_delivery_state": OWNER_ONLY},
         runtime_rights={"alert_delivery_state": frozenset()},
     ),
+    "0108": no_payment_delta("OBS-2 agency classification (owner 2026-12-15): agencies.classification (unset, real or "
+                             "test; public statistics only), its append-only history (not TRIGGER_RELS) and the app "
+                             "definer agency_classify; the step-up action CHECK widened; no existing definer redrawn, "
+                             "no commission, invoice, hold, payout, ledger or payment object changed"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

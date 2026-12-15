@@ -677,6 +677,7 @@ export type Agency = {
   name: string;
   country_code: string;
   status: string; // active, suspended, closed
+  classification: "real" | "test" | null; // null: nobody marked it yet; public statistics count only "real"
   created_at: string;
   contact_email: string;
   owner_account_id: string | null;
@@ -782,6 +783,17 @@ export const partners = {
   close: async (id: string, body: { cause: CloseCause; note: string }, grant: string | null) =>
     cast<{ agency: Agency }>(
       await adminApi.post("/api/v1/admin/agencies/{agency_id}/close", body, {
+        ...agencyId(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  classify: async (
+    id: string,
+    body: { classification: "real" | "test"; reason: string },
+    grant: string | null,
+  ) =>
+    cast<{ agency: Agency }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/classification", body, {
         ...agencyId(id),
         init: grantHeaders(grant),
       }),

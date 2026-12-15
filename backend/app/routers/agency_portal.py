@@ -176,7 +176,7 @@ def _iso(row: dict) -> dict:
 
 
 _AGENCY_SQL = """
-    SELECT g.id::text, g.name, g.country_code, g.status, g.created_at, a.id::text AS application_id,
+    SELECT g.id::text, g.name, g.country_code, g.status, g.classification, g.created_at, a.id::text AS application_id,
            a.contact_email, acct.id::text AS owner_account_id, acct.last_login_at AS owner_last_login_at,
            (SELECT CASE WHEN i.accepted_at IS NOT NULL THEN 'accepted' WHEN i.revoked_at IS NOT NULL THEN 'revoked'
                         WHEN i.expires_at <= now() THEN 'expired' ELSE 'pending' END
@@ -347,7 +347,8 @@ _STATUS_REFUSALS = {
 }
 
 
-async def _status_change(request: Request, grant, sql: str, params: tuple, done: str) -> None:
+async def _status_change(request: Request, grant, sql: str, params: tuple, done: str,
+                         refusals: dict = _STATUS_REFUSALS) -> None:
     class _Refused(Exception):
         pass
     try:
@@ -358,7 +359,7 @@ async def _status_change(request: Request, grant, sql: str, params: tuple, done:
             if result != done:
                 raise _Refused(result)
     except _Refused as refused:
-        status, message = _STATUS_REFUSALS[str(refused)]
+        status, message = refusals[str(refused)]
         raise AuthError(status, message, str(refused)) from None
 
 
@@ -390,6 +391,38 @@ async def reinstate_agency(agency_id: str, body: AgencyReinstateIn, request: Req
                          (agency_id, current.user.id, body.note), "reinstated")
     security_event("agency_reinstated", level=20, user_id=current.user.id, agency_id=agency_id,
                    client_ip=client_ip(request))
+    return {"agency": (await _agencies(request, "g.id = %s", (agency_id,)))[0]}
+
+
+class AgencyClassifyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    classification: Literal["real", "test"]
+    reason: StrictStr = Field(min_length=1, max_length=500)
+
+
+_CLASSIFY_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can classify an agency"),
+    "bad_request": (400, "classification must be real or test"),
+    "reason_required": (400, "reason is required (at most 500 characters)"),
+    "not_found": (404, "Agency not found"),
+    "unchanged": (409, "The agency already has this classification"),
+}
+
+
+@admin_agencies_router.post("/{agency_id}/classification")
+async def classify_agency(agency_id: str, body: AgencyClassifyIn, request: Request,
+                          current: CurrentUser = Depends(require_admin),
+                          stepup: StepUp = Depends(step_up("agency.classify"))) -> dict:
+    """Mark an agency real or test, in any status (step-up agency.classify on agency:{id} with {classification}).
+    Public statistics count only real agencies and their creators; commission, invoices, holds and payouts never read
+    this. The history is kept with the reason."""
+    agency_id = _agency_id(agency_id)
+    grant = stepup.bind(f"agency:{uid(agency_id)}", {"classification": body.classification})
+    await _status_change(request, grant, "SELECT public.agency_classify(%s, %s, %s, %s)",
+                         (agency_id, current.user.id, body.classification, body.reason), "classified",
+                         _CLASSIFY_REFUSALS)
+    security_event("agency_classified", level=20, user_id=current.user.id, agency_id=agency_id,
+                   reason=body.classification, client_ip=client_ip(request))
     return {"agency": (await _agencies(request, "g.id = %s", (agency_id,)))[0]}
 
 

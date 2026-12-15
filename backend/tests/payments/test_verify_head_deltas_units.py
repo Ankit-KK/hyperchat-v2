@@ -2059,3 +2059,21 @@ def test_the_alert_delivery_head_adds_its_eight_functions_and_state_row_and_repl
     assert snap["fn_acls"]["system_alert_acknowledge"] == snap["fn_acls"]["alert_channel_result"] == []
     assert snap["runtime_rights"]["alert_delivery_state"] == [] and snap["roles"] == before["roles"]
     assert snap["triggers"] == before["triggers"] and found(at(ALERT_HEAD), ALERT_HEAD) == []
+
+
+CLASSIFICATION_HEAD = "0108"  # OBS-2, agency classification
+FIXTURE_CLASSIFICATION = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{CLASSIFICATION_HEAD}.json"))
+                                    .read_text(encoding="utf-8"))
+
+
+def test_the_agency_classification_head_moves_no_payment_expectation():
+    """Head 0108: a partner column, its history and one definer. Its expectations are the preceding head's exactly."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(CLASSIFICATION_HEAD))
+    assert list(FIXTURE_CLASSIFICATION["heads"]) == [CLASSIFICATION_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_CLASSIFICATION["heads"][CLASSIFICATION_HEAD]
+    assert snap == FIXTURE_CLASSIFICATION["snapshots"][FIXTURE_CLASSIFICATION["heads"][CLASSIFICATION_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, CLASSIFICATION_HEAD) == FIXTURE_CLASSIFICATION["behaviours"][
+        FIXTURE_CLASSIFICATION["behaviour_heads"][CLASSIFICATION_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(CLASSIFICATION_HEAD) - 1]))
+    assert found(at(CLASSIFICATION_HEAD), CLASSIFICATION_HEAD) == []

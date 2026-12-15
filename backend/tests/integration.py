@@ -431,6 +431,12 @@ def cleanup_synthetic_agencies(owner) -> None:
             owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
             owner.execute(f"DELETE FROM public.{table} WHERE {where}", (agencies,))
             owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
+    if owner.execute("SELECT to_regclass('public.agency_classification_events')").fetchone()[0] is not None:  # 0108
+        owner.execute("ALTER TABLE public.agency_classification_events DISABLE TRIGGER "
+                      "agency_classification_events_append_only")
+        owner.execute("DELETE FROM public.agency_classification_events WHERE agency_id = ANY(%s)", (agencies,))
+        owner.execute("ALTER TABLE public.agency_classification_events ENABLE TRIGGER "
+                      "agency_classification_events_append_only")
     if owner.execute("SELECT to_regclass('public.agency_invitations')").fetchone()[0] is not None:
         affiliations = "(SELECT id FROM public.agency_affiliations WHERE agency_id = ANY(%s))"
         owner.execute(f"DELETE FROM public.agency_affiliation_events WHERE affiliation_id IN {affiliations}",

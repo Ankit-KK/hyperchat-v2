@@ -99,6 +99,7 @@ EXPECTED_TABLES = {
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
     "alert_delivery_state",  # 0107 (ALERT-1)
+    "agency_classification_events",  # 0108 (OBS-2)
 }
 
 
@@ -965,7 +966,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # test_0107 pins the round trip
                 "system_alert_claim_batch()", "system_alert_batch_delivered(uuid[],text,text)", "alert_delivery_health()",
                 "system_alert_delivery_status(timestamp with time zone,jsonb)", "alert_next_attempt_at()",
-                "system_alert_channel_wait(double precision)")
+                "system_alert_channel_wait(double precision)",
+                # 0108 (OBS-2): app and readonly SELECT on the history, app's EXECUTE on the one writer
+                "agency_classification_events", "agency_classify(uuid,uuid,text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7734,5 +7737,54 @@ def test_0107_never_resends_a_given_up_alert_and_its_downgrade_keeps_every_alert
     finally:
         with _owner() as conn:
             conn.execute("DELETE FROM public.system_alerts WHERE source = 'migtest0107'")
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0108_classifies_no_agency_by_itself_and_its_downgrade_refuses_while_a_classification_exists(monkeypatch):
+    """No default and no backfill: an agency from before stays unclassified. The downgrade refuses, changing nothing,
+    while an event exists; without one it leaves 0107's schema. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0108").down_revision
+
+    def state() -> tuple:
+        with _owner() as conn:
+            return (conn.execute("SELECT to_regclass('public.agency_classification_events')::text, "
+                                 "to_regproc('public.agency_classify')::text, (SELECT count(*) FROM "
+                                 "information_schema.columns WHERE table_name = 'agencies' AND column_name = "
+                                 "'classification')").fetchone(),
+                    "agency.classify" in conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname "
+                                                      "= 'stepup_challenges_action_check'").fetchone()[0])
+    gid = uid = None
+    try:
+        command.downgrade(cfg, base)
+        assert state() == ((None, None, 0), False)
+        with _owner() as conn:
+            gid = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Migtest 0108', 'IN') "
+                               "RETURNING id").fetchone()[0]
+            uid = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest108@example.invalid', 'admin') "
+                               "RETURNING id").fetchone()[0]
+        command.upgrade(cfg, "0108")
+        there = state()
+        assert there == (("agency_classification_events", "agency_classify", 1), True)
+        with _owner() as conn:
+            assert conn.execute("SELECT classification FROM public.agencies WHERE id = %s", (gid,)).fetchone()[0] is None
+            assert conn.execute("SELECT public.agency_classify(%s, %s, 'test', 'migration test')",
+                                (gid, uid)).fetchone()[0] == "classified"
+        with pytest.raises(Exception, match="downgrade of 0108 stopped"):
+            command.downgrade(cfg, base)
+        assert state() == there
+    finally:
+        command.upgrade(cfg, "0108")
+        with _owner() as conn:
+            conn.execute("ALTER TABLE public.agency_classification_events DISABLE TRIGGER "
+                         "agency_classification_events_append_only")
+            conn.execute("DELETE FROM public.agency_classification_events WHERE agency_id = %s", (gid,))
+            conn.execute("ALTER TABLE public.agency_classification_events ENABLE TRIGGER "
+                         "agency_classification_events_append_only")
+            conn.execute("DELETE FROM public.agencies WHERE id = %s", (gid,))
+            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
         command.upgrade(cfg, "head")
     assert _version() == HEAD

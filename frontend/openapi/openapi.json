@@ -405,6 +405,31 @@
         "title": "AgencyApplicationRequest",
         "type": "object"
       },
+      "AgencyClassifyIn": {
+        "additionalProperties": false,
+        "properties": {
+          "classification": {
+            "enum": [
+              "real",
+              "test"
+            ],
+            "title": "Classification",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "classification",
+          "reason"
+        ],
+        "title": "AgencyClassifyIn",
+        "type": "object"
+      },
       "AgencyCloseIn": {
         "additionalProperties": false,
         "properties": {
@@ -5490,6 +5515,61 @@
           }
         },
         "summary": "Get Agency",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/classification": {
+      "post": {
+        "description": "Mark an agency real or test, in any status (step-up agency.classify on agency:{id} with {classification}).\nPublic statistics count only real agencies and their creators; commission, invoices, holds and payouts never read\nthis. The history is kept with the reason.",
+        "operationId": "classify_agency_api_v1_admin_agencies__agency_id__classification_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyClassifyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Classify Agency Api V1 Admin Agencies  Agency Id  Classification Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Classify Agency",
         "tags": [
           "agency"
         ]
