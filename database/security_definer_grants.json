@@ -10,6 +10,8 @@
     "agency_commission_post(uuid)": ["hyperchat_ledger"],
     "agency_commission_post_pending(integer)": ["hyperchat_ledger", "hyperchat_ledger_poster"],
     "agency_commission_rate_set(uuid,uuid,integer,bigint,text)": ["hyperchat_app"],
+    "agency_commission_releasable(uuid)": ["hyperchat_app"],
+    "agency_commission_release(uuid,uuid[],bigint,text,text,text)": ["hyperchat_app"],
     "agency_invitation_agency(text,text)": ["hyperchat_app"],
     "agency_invitation_create(uuid,text,text,integer)": ["hyperchat_app"],
     "agency_invitation_revoke(uuid,uuid)": ["hyperchat_app"],

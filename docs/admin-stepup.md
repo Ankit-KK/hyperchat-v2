@@ -123,6 +123,7 @@ answer carries the exact `{action, target, params}` to approve.
 | `POST /api/v1/admin/agency-affiliations/{id}/resolve`, decision `clear` only | `agency.affiliation.clear` | `agency-affiliation:{id}` | `{}` (migration 0064) |
 | `POST /api/v1/admin/agencies/{id}/suspend` | `agency.suspend` | `agency:{id}` | `{cause}` as sent (migration 0080) |
 | `POST /api/v1/admin/agencies/{id}/reinstate` | `agency.reinstate` | `agency:{id}` | `{}` (migration 0080) |
+| `POST /api/v1/admin/agencies/{id}/held-commission/release` | `agency.commission.release` | `agency:{id}` | `{count, currency, digest, net_minor, reason}` (migration 0113): `digest` is the SHA-256 of the lines `donation id:net amount`, sorted by id and joined by newlines. Always needs a grant, also while enforcement is draft |
 | `POST /api/v1/admin/kyc/identity-matches/{id}/resolve` | `kyc.identity_match.resolve` | `identity-match-case:{id}` | `{decision}`. Required in `draft` too (migration 0082) |
 | `POST /api/v1/admin/agency-affiliations/{id}/commission-rates` | `agency.commission.set` | `agency-affiliation:{id}` | `{rate_bp, effective_from}`: the rate in basis points and its start as epoch seconds, as the database receives them (anchored in `agency_commission_rate_set`) |
 | `POST /api/v1/admin/agency-affiliations/{id}/terminate` | `agency.affiliation.terminate` | `agency-affiliation:{id}` | `{cause}` as sent (migration 0070 adds the action and anchors `agency_affiliation_terminate`) |
