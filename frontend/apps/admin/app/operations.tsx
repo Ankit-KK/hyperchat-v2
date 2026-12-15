@@ -11,6 +11,8 @@ import {
   type AuditFilters,
   type Capture,
   type Ctx,
+  type EmailDeliveries,
+  type EmailDelivery,
   type Job,
   type PaymentHealth,
   type Resolution,
@@ -29,23 +31,33 @@ import { useGuard } from "./approval";
  * refund is not offered: no route lists the refund queue (B5). Donor names and messages appear on screen only, never
  * in a URL, a log or browser storage; stored media addresses are private and never loaded.
  */
-type View = "donations" | "jobs" | "alerts" | "payments" | "ledger" | "audit";
+type View = "donations" | "jobs" | "alerts" | "emails" | "payments" | "ledger" | "audit";
 const money = (paise: number | null, currency: string | null) =>
   paise == null ? "" : `${(paise / 100).toFixed(2)} ${currency ?? ""}`.trim();
 
 export function Operations({ ctx }: { ctx: Ctx }) {
   const [view, setView] = useState<View>("donations");
+  const mail = useRead<EmailDeliveries>(ctx, () => ops.emails("", 0), []);
+  const missed = mail.data?.attention;
   return (
     <section aria-labelledby="ops-heading" className="space-y-4">
       <h2 id="ops-heading" className="text-lg font-semibold">
         Operations and payments
       </h2>
+      {mail.retry}
+      {missed && missed.failed + missed.expired + missed.unknown > 0 && (
+        <p className="text-sm">
+          Emails that need a look: {missed.failed} not accepted, {missed.expired} expired, {missed.unknown}{" "}
+          maybe delivered.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2" role="group" aria-label="Operations views">
         {(
           [
             ["donations", "Donations"],
             ["jobs", "Jobs"],
             ["alerts", "Alerts"],
+            ["emails", "Emails"],
             ["payments", "Payments"],
             ["ledger", "Ledger (shadow)"],
             ["audit", "Audit log"],
@@ -65,6 +77,7 @@ export function Operations({ ctx }: { ctx: Ctx }) {
       {view === "donations" && <Donations ctx={ctx} />}
       {view === "jobs" && <Jobs ctx={ctx} />}
       {view === "alerts" && <Alerts ctx={ctx} />}
+      {view === "emails" && <Emails ctx={ctx} />}
       {view === "payments" && <Payments ctx={ctx} />}
       {view === "ledger" && <Ledger ctx={ctx} />}
       {view === "audit" && <Audit ctx={ctx} />}
@@ -303,6 +316,65 @@ function Alerts({ ctx }: { ctx: Ctx }) {
         </ul>
       )}
       {data && <Pager offset={shownOffset} count={data.alerts.length} onPage={setOffset} />}
+    </section>
+  );
+}
+
+const EMAIL_KIND: Record<EmailDelivery["kind"], string> = {
+  creator_activated: "Creator activated",
+  application_received: "Partner application received",
+  application_decided: "Partner application decided",
+};
+const EMAIL_STATE: Record<EmailDelivery["state"], string> = {
+  failed: "Not accepted",
+  expired: "Expired, never sent",
+  unknown: "Maybe delivered",
+  waiting: "Waiting",
+  sending: "Being sent",
+  sent: "Sent",
+  superseded: "No longer true, not sent",
+};
+
+/** The stored emails, read only: there is no "send again". The address is on the creator's or application's page. */
+function Emails({ ctx }: { ctx: Ctx }) {
+  const id = useId();
+  const [state, setState] = useState("failed");
+  const [offset, setOffset] = useState(0);
+  const { data, shownOffset, retry } = useList<EmailDeliveries>(
+    ctx,
+    () => ops.emails(state, offset),
+    [state],
+    offset,
+  );
+  return (
+    <section aria-label="Emails" className="space-y-3">
+      <Select
+        id={id}
+        label="State"
+        value={state}
+        onChange={(v) => {
+          setState(v);
+          setOffset(0);
+        }}
+        options={[...Object.entries(EMAIL_STATE), ["", "Any"]]}
+      />
+      {retry}
+      {data && data.deliveries.length === 0 && <p className="text-muted-foreground">No emails here.</p>}
+      {data && data.deliveries.length > 0 && (
+        <ul className="divide-y divide-border rounded-md border border-border text-sm">
+          {data.deliveries.map((e) => (
+            <li key={e.id} className="px-3 py-2">
+              <span className="font-medium">{EMAIL_KIND[e.kind]}</span> · {e.slug ?? e.subject_id} ·{" "}
+              {EMAIL_STATE[e.state]} · {e.tries === 1 ? "1 try" : `${e.tries} tries`}
+              {e.reason && ` · ${words(e.reason)}`} · {when(e.as_of)}
+              {e.next_try_at && ` · next try ${when(e.next_try_at)}`}
+            </li>
+          ))}
+        </ul>
+      )}
+      {data && (
+        <Pager offset={shownOffset} count={data.deliveries.length} total={data.total} onPage={setOffset} />
+      )}
     </section>
   );
 }

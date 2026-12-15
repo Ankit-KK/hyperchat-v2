@@ -7934,6 +7934,91 @@
         ]
       }
     },
+    "/api/v1/admin/email-deliveries": {
+      "get": {
+        "description": "The stored activation and Partner application emails (migration 0112), newest first; optionally one state.\n`attention` counts failed (refused), expired (never accepted in 7 days) and unknown (may have arrived). Ids, the\ncreator's slug, codes and times: never an address or a text.",
+        "operationId": "list_email_deliveries_api_v1_admin_email_deliveries_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "waiting",
+                    "sending",
+                    "sent",
+                    "superseded",
+                    "failed",
+                    "expired",
+                    "unknown"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Email Deliveries Api V1 Admin Email Deliveries Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Email Deliveries",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/invites": {
       "get": {
         "operationId": "list_invites_api_v1_admin_invites_get",

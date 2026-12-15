@@ -10,13 +10,15 @@ let answers: Record<string, (...args: unknown[]) => Result>;
 vi.mock("../lib/admin", async (original) => ({
   ...(await original<typeof import("../lib/admin")>()),
   ops: Object.fromEntries(
-    ["donations", "jobs", "alerts", "health", "integrity", "captures", "resolve", "audit"].map((name) => [
-      name,
-      async (...args: unknown[]) => {
-        calls.push({ name, args });
-        return answers[name]!(...args);
-      },
-    ]),
+    ["donations", "jobs", "alerts", "emails", "health", "integrity", "captures", "resolve", "audit"].map(
+      (name) => [
+        name,
+        async (...args: unknown[]) => {
+          calls.push({ name, args });
+          return answers[name]!(...args);
+        },
+      ],
+    ),
   ),
 }));
 const { Operations } = await import("./operations");
@@ -33,6 +35,26 @@ const capture = (over: object = {}) => ({
   imported_donation_id: null,
   ...over,
 });
+const emails = (attention = { failed: 0, expired: 0, unknown: 0 }, total = 1) =>
+  ok({
+    total,
+    attention,
+    deliveries: [
+      {
+        id: "e1",
+        kind: "creator_activated",
+        subject_id: "c1",
+        slug: "tsukii",
+        status_shown: "active",
+        state: "failed",
+        tries: 1,
+        reason: "http_422",
+        as_of: "2026-12-15T10:00:00Z",
+        next_try_at: null,
+        finished_at: "2026-12-15T10:01:00Z",
+      },
+    ],
+  });
 const integrity = (captures = [capture(), capture({ id: "a2", payment_id: "pi_STRIPE1" })]) =>
   ok({
     total: 1,
@@ -125,6 +147,7 @@ beforeEach(() => {
           },
         ],
       }),
+    emails: () => emails(),
     health: () =>
       ok({
         account: "primary",
@@ -170,6 +193,34 @@ describe("operations", () => {
     fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
     expect(await screen.findByText(/job_failed · job_failed/)).toBeTruthy();
     expect(calls.find((c) => c.name === "jobs")!.args).toEqual(["failed", "", 0]);
+  });
+
+  it("says how many emails did not arrive, and lists them by state without a way to send again", async () => {
+    answers.emails = () => emails({ failed: 1, expired: 2, unknown: 3 }, 51);
+    render(<Operations ctx={ctx} />);
+    expect(await screen.findByText(/1 not accepted, 2 expired, 3 maybe delivered/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Emails" }));
+    const list = within(await screen.findByRole("region", { name: "Emails" }));
+    expect(await list.findByText(/tsukii · Not accepted · 1 try · http 422/)).toBeTruthy();
+    expect(list.getAllByRole("button").map((b) => b.textContent)).toEqual(["Previous", "Next"]);
+    await act(async () => {
+      fireEvent.click(list.getByRole("button", { name: "Next" }));
+    });
+    await act(async () => {
+      fireEvent.change(list.getByLabelText("State"), { target: { value: "unknown" } });
+    });
+    expect(calls.filter((c) => c.name === "emails").map((c) => c.args)).toEqual([
+      ["", 0],
+      ["failed", 0],
+      ["failed", 50],
+      ["unknown", 0],
+    ]);
+  });
+
+  it("says nothing about emails while none needs a look", async () => {
+    render(<Operations ctx={ctx} />);
+    await screen.findByText("Asha");
+    expect(screen.queryByText(/Emails that need a look/)).toBeNull();
   });
 
   it("pages jobs and alerts past 50, asking for the second page with offset 50", async () => {
