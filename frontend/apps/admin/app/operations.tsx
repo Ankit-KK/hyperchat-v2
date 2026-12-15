@@ -9,6 +9,7 @@ import {
   type AdminDonation,
   type Capture,
   type Ctx,
+  type DeliveryStatus,
   type Job,
   type PaymentHealth,
   type Resolution,
@@ -241,12 +242,26 @@ function Jobs({ ctx }: { ctx: Ctx }) {
   );
 }
 
-const MAX_DELIVERY_ATTEMPTS = 5; // backend app/alerts.py MAX_ATTEMPTS: then it is never sent again by itself
+const ENDED: Record<string, string> = {
+  needs_manual_resolution: "it failed for 7 days",
+  expired: "it failed for 7 days",
+  given_up_before_upgrade: "sending had stopped before the upgrade",
+};
 
-function deliveryText(a: SystemAlert) {
-  if (a.notified_at) return "sent to Discord";
-  if (Number(a.context?.delivery_attempts ?? 0) < MAX_DELIVERY_ATTEMPTS) return "not delivered yet";
-  return `not delivered: Discord sending stopped (${String(a.context?.delivery_error ?? "unknown")})`;
+/** The backend's delivery status in words. About the Discord message only, not the payment or job it reports. */
+function deliveryText(d: DeliveryStatus) {
+  switch (d.status) {
+    case "pending_delivery":
+      return "Discord: waiting to be sent";
+    case "scheduled_retry":
+      return `Discord: not delivered yet (${d.last_error ?? "unknown"}), next try ${when(d.next_attempt_at)}`;
+    case "delivered":
+      return "Discord: delivered";
+    case "manual_resolution_required":
+      return `Discord: not delivered, manual resolution required (${ENDED[d.ended_because ?? ""] ?? "it cannot be sent"})`;
+    case "manually_resolved":
+      return `Discord: not delivered, resolved by ${d.resolved_by} on ${when(d.resolved_at)}: ${d.resolved_reason}`;
+  }
 }
 
 function Alerts({ ctx }: { ctx: Ctx }) {
@@ -293,7 +308,7 @@ function Alerts({ ctx }: { ctx: Ctx }) {
               {contextText(a.context) && (
                 <span className="block text-muted-foreground">{contextText(a.context)}</span>
               )}
-              {` · ${deliveryText(a)}`}
+              <span className="block">{deliveryText(a.delivery)}</span>
             </li>
           ))}
         </ul>

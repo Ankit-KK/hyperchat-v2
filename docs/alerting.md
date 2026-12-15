@@ -94,7 +94,7 @@ A failed send is the channel's fault, never the alert's. Before 0107 each alert 
 | Discord's answer | What happens |
 |---|---|
 | accepted | `notified_at` set |
-| 401, 403, 404, 429, 5xx, timeout, network error | recorded on the alert (`delivery_attempts`, `delivery_attempted_at`, `delivery_error`) and on the channel. Everything waits `interval × 2^n`, at most 15 minutes, and as long as a 429 asks for. Then one alert is tried: critical first, then the least tried |
+| 401, 403, 404, 429, 5xx, timeout, network error | recorded on the alert (`delivery_attempts`, `delivery_attempted_at`, `delivery_error`) and on the channel. Everything waits `interval × 2^n`, at most 15 minutes, and as long as a 429 asks for (`not_before`, at most an hour; it holds for every delivery process and after a restart). Then one alert is tried: critical first, then the least tried |
 | another 4xx (the text is refused) | sent once more as a fixed short text with the alert id (`delivery_note: shortened`). Refused too: the channel's fault, as above |
 
 - **Critical alerts** are always sent one by one, however many wait. The database refuses a critical alert in a summary.
@@ -109,7 +109,7 @@ A failed send is the channel's fault, never the alert's. Before 0107 each alert 
 | `given_up_before_upgrade` | 0054 had given it up before 0107 was installed. Not sent again, still listed; a critical one still counts for readiness |
 
 **Owner actions** (through the migrator; no role holds EXECUTE; each writes an audit alert with the operator and reason):
-- `SELECT public.system_alert_acknowledge(<alert id>, '<operator>', '<reason, 10-200 characters>')` ends an open alert whose delivery ended: readiness no longer counts it as undelivered and shows it in `alerts_acknowledged`. It changes only the delivery record (`delivery_acknowledged_at`, `delivery_acknowledged_by`). It never closes or hides a refund case, a hold or any other record; those have their own actions.
+- `SELECT public.system_alert_acknowledge(<alert id>, '<operator>', '<reason, 10-200 characters>')` ends an open alert whose delivery ended: readiness no longer counts it as undelivered and shows it in `alerts_acknowledged`. It changes only the delivery record (`delivery_acknowledged_at`, `_by`, `_reason`). It never closes or hides a refund case, a hold or any other record; those have their own actions.
 - `SELECT public.system_alert_rearm(...)` sends an `expired` or `given_up_before_upgrade` alert again. A `needs_manual_resolution` alert cannot be re-armed.
 
 Delivery is at-least-once: if a message was sent but its result was lost, that one message is sent again.
@@ -119,8 +119,24 @@ Delivery is at-least-once: if a message was sent but its result was lost, that o
 ## Reading alerts
 
 `GET /api/v1/admin/alerts?kind=<any kind above>&delivered=true|false&limit&offset` is admins only and
-`no-store`. It lists alerts newest first, with their delivery state. Alerts that are not delivered, including ones
-whose delivery ended, show `notified_at: null`, their `delivery_error` and their `delivery_state`.
+`no-store`. It lists alerts newest first, each with `delivery`. The admin screen shows only that and computes nothing.
+
+| `delivery.status` | Meaning |
+|---|---|
+| `pending_delivery` | never tried |
+| `scheduled_retry` | tried and failed (`last_error`); `next_attempt_at` is when delivery may try again. One alert is tried then, the others follow once it works |
+| `delivered` | Discord accepted it, alone or in a summary |
+| `manual_resolution_required` | nothing will resolve it by itself; `ended_because` is its `delivery_state` (null: an old row without a kind) |
+| `manually_resolved` | `resolved_by`, `resolved_at` and `resolved_reason` of `system_alert_acknowledge` |
+
+`public.system_alert_delivery_status` decides the status. The claim, the 7-day step, the acknowledgement,
+`payment_launch_readiness` and this list all use it. `public.alert_next_attempt_at` gives the time, and the claim waits
+for the same one.
+
+**Two different resolutions.** `delivery` is about the Discord message only. Recording a captured payment as refunded,
+not charged or duplicate (`resolve_capture`, Operations, Payments) closes the payment case and leaves the delivery
+status alone. `system_alert_acknowledge` closes the delivery and leaves the payment case open. An undelivered critical
+alert about a refund needs both.
 
 ## Follow-up
 

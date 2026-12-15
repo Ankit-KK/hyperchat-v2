@@ -526,6 +526,19 @@ export type SystemAlert = {
   context: Record<string, unknown> | null;
   created_at: string;
   notified_at: string | null;
+  delivery: DeliveryStatus;
+};
+/** Where the Discord message of an alert stands, decided by the database (migration 0107); never recomputed here. */
+export type DeliveryStatus = {
+  status:
+    "pending_delivery" | "scheduled_retry" | "delivered" | "manual_resolution_required" | "manually_resolved";
+  attempts: number;
+  next_attempt_at: string | null;
+  last_error: string | null;
+  ended_because: string | null;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  resolved_reason: string | null;
 };
 /** Counts and times only (GET /api/v1/admin/alert-delivery). */
 export type AlertDelivery = {

@@ -3,6 +3,7 @@
 import asyncio
 import re
 import secrets
+import uuid
 
 import psycopg
 import pytest
@@ -97,7 +98,7 @@ def test_while_the_channel_fails_one_alert_is_tried_per_wait_and_the_wait_grows_
     assert len(set(ids_sent(discord))) == 7  # the probes rotate: no single alert can hold the others up
 
 
-def test_discords_own_wait_is_honoured(alerts_clean):
+def test_discords_own_wait_is_honoured_also_by_another_process(alerts_clean):
     add(n=2)
     discord = FakeDiscord(Retryable("discord_rate_limited", retry_after=0.3))
     n = notifier(discord)
@@ -106,7 +107,7 @@ def test_discords_own_wait_is_honoured(alerts_clean):
         await n.run_once()
         discord.error = None
         channel(last_failure_at="1 hour")  # our own wait is over, Discord's is not
-        early = await n.run_once()
+        early = await notifier(discord).run_once()  # e.g. after a restart
         await asyncio.sleep(0.35)
         return early, await n.run_once()
     early, late = run(scenario())
@@ -248,12 +249,13 @@ def test_500_waiting_alerts_become_one_summary_per_kind_and_each_stays_listed(ap
     assert {*failed, *invites, fresh} <= listed
 
 
-def test_a_failed_summary_marks_nothing_and_is_sent_again(alerts_clean):
+def test_a_failed_summary_marks_nothing_and_is_sent_again(app, alerts_clean):
+    signed_in(app, "boss107" + DOMAIN, role="admin")
     ids = add("error", "1 hour", n=3)
     discord = FakeDiscord(Retryable("discord_server_error"))
     n = notifier(discord)
     run(n.run_once())
-    assert all(alert(i)[4] is None for i in ids)
+    assert all(alert(i)[4] is None and delivery(app, i)["status"] == "scheduled_retry" for i in ids)  # all were tried
     discord.error, discord.sent = None, []
     channel(last_failure_at="1 hour")
     drain(n)
@@ -272,6 +274,90 @@ def test_a_long_outage_is_reported_once_and_a_short_one_not_at_all(alerts_clean)
         assert drain(n) == 2 + notices
         assert sum("delivery works again" in p["content"] for _, p in discord.sent) == notices
     assert "Still to send: 1." in discord.sent[1][1]["content"]
+
+
+# ── the one status (what the admin screen shows) ────────────────────────────────
+
+def delivery(app, alert_id: str) -> dict:
+    (row,) = [a for a in app.get(A, params={"limit": 200}).json()["alerts"] if a["id"] == alert_id]
+    return row["delivery"]
+
+
+def test_the_status_from_first_try_to_delivery(app, alerts_clean):
+    signed_in(app, "boss107" + DOMAIN, role="admin")
+    (aid,) = add()
+    nothing = {"attempts": 0, "next_attempt_at": None, "last_error": None, "ended_because": None, "resolved_at": None,
+               "resolved_by": None, "resolved_reason": None}
+    assert delivery(app, aid) == {"status": "pending_delivery", **nothing}
+    discord = FakeDiscord(Permanent("discord_not_found"))
+    n = notifier(discord)
+    n.interval = 30
+    for tries in range(1, 8):  # past 5 tries, where 0054 stopped: still a retry, with the time the claim waits for
+        run(n.run_once())
+        shown = delivery(app, aid)
+        assert (shown["status"], shown["attempts"], shown["last_error"]) == ("scheduled_retry", tries, "discord_not_found")
+        with fixture_db() as conn:
+            wait = conn.execute("SELECT extract(epoch FROM %s::timestamptz - last_failure_at)::float "
+                                "FROM public.alert_delivery_state", (shown["next_attempt_at"],)).fetchone()[0]
+        assert wait == pytest.approx(min(900, 30 * 2 ** (tries - 1)), abs=0.01)
+        channel(last_failure_at="1 hour")
+    discord.error = None
+    assert run(n.run_once())["sent"] >= 1
+    assert delivery(app, aid) == {"status": "delivered", **nothing, "attempts": 8}
+
+
+def test_the_status_at_the_end_of_the_seven_days_and_after_the_owner_resolved_it(app, alerts_clean):
+    signed_in(app, "boss107" + DOMAIN, role="admin")
+    (critical,), (plain,) = add(ago="8 days"), add("error", "8 days")
+    discord = FakeDiscord(Permanent("discord_not_found"))
+    n = notifier(discord)
+    run(n.run_once())
+    channel(failing_since="6 days 23 hours", last_failure_at="1 hour")
+    run(n.run_once())
+    assert (delivery(app, critical)["status"], delivery(app, plain)["status"]) == ("scheduled_retry", "pending_delivery")
+    channel(failing_since="7 days 1 minute", last_failure_at="1 hour")
+    run(n.run_once())
+    for aid, why in ((critical, "needs_manual_resolution"), (plain, "expired")):
+        shown = delivery(app, aid)
+        assert (shown["status"], shown["ended_because"]) == ("manual_resolution_required", why)
+        assert shown["next_attempt_at"] is None and shown["resolved_at"] is None
+    discord.error = None
+    channel(last_failure_at="1 hour")
+    drain(n)
+    assert delivery(app, critical)["status"] == "manual_resolution_required"  # announced: still not resolved
+    before = run(Alerts(factory()).open_captures())
+    acknowledge(critical)
+    shown = delivery(app, critical)
+    assert (shown["status"], shown["resolved_by"], shown["resolved_reason"]) == (
+        "manually_resolved", "ops.owner", "refund made by hand, case 12") and shown["resolved_at"]
+    assert run(Alerts(factory()).open_captures()) == before != []  # the payment case itself is still open
+
+
+def test_resolving_the_payment_case_does_not_resolve_the_delivery(app, alerts_clean):
+    signed_in(app, "boss107" + DOMAIN, role="admin")
+    (aid,) = add(delivery_state="needs_manual_resolution")
+    payment = alert(aid)[3]["payment_id"]
+    assert run(Alerts(factory()).resolve_capture(payment, reason="refunded", refund_id="rfnd_RA107", actor_user_id=str(uuid.uuid4())))
+    assert run(Alerts(factory()).open_captures()) == []
+    assert delivery(app, aid)["status"] == "manual_resolution_required"
+
+
+@pytest.mark.parametrize("context, expected", [
+    ({"delivery_attempts": 5, "delivery_error": "discord_not_found", "delivery_state": "given_up_before_upgrade"},
+     "manual_resolution_required"),
+    ({"delivery_attempts": 3, "delivery_error": "discord_timeout"}, "scheduled_retry")], ids=["given-up", "waiting"])
+def test_an_alert_from_before_the_upgrade_is_never_lost_from_view(app, alerts_clean, context, expected):
+    signed_in(app, "boss107" + DOMAIN, role="admin")
+    (aid,) = add(**context)
+    assert delivery(app, aid)["status"] == expected
+
+
+def test_a_resent_alert_is_a_retry_again(app, alerts_clean):
+    signed_in(app, "boss107" + DOMAIN, role="admin")
+    (aid,) = add("error", delivery_attempts=5, delivery_error="discord_not_found", delivery_state="given_up_before_upgrade")
+    with fixture_db() as conn:
+        conn.execute("SELECT public.system_alert_rearm(%s, 'ops.owner', 'a long enough reason')", (aid,))
+    assert delivery(app, aid)["status"] == "scheduled_retry"
 
 
 # ── the process ─────────────────────────────────────────────────────────────────

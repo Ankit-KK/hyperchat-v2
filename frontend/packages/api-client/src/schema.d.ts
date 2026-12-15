@@ -501,7 +501,9 @@ export interface paths {
         /**
          * List Alerts
          * @description Operator failure alerts (docs/alerting.md), newest first: source, severity, kind, reason code, entity ids,
-         *     created_at and notified_at (null = not delivered); optionally one kind and/or one delivery state.
+         *     created_at, notified_at (null = not delivered) and `delivery`: its status (pending_delivery, scheduled_retry with
+         *     next_attempt_at, delivered, manual_resolution_required, manually_resolved with who, when and why), decided by the
+         *     database rule the delivery itself follows; optionally one kind and/or delivered or not.
          */
         get: operations["list_alerts_api_v1_admin_alerts_get"];
         put?: never;

@@ -2569,7 +2569,9 @@ HEAD_DELTAS = {
     ),
     "0107": _delta(
         "ALERT-1 alert delivery reliability (owner 2026-12-15): the Discord channel carries a delivery fault, never the "
-        "alert. The one-row alert_delivery_state (owner only); system_alert_claim and _delivered replaced (same "
+        "alert. system_alert_delivery_status is the one rule for where an alert stands and alert_next_attempt_at the one "
+        "time of the next try (both also read by the admin list); system_alert_channel_wait keeps Discord's own wait. "
+        "The one-row alert_delivery_state (owner only); system_alert_claim and _delivered replaced (same "
         "signatures and ACL, the claim now plpgsql); a batch claim and its result for NON-critical summaries and the "
         "outage notice (EXECUTE hyperchat_alertdelivery); the owner-only channel result and acknowledgement; counts "
         "for the admin banner (app, readonly). system_alert_rearm and payment_launch_readiness are re-rendered: "
@@ -2577,6 +2579,10 @@ HEAD_DELTAS = {
         "hold object is written.",
         functions={"system_alert_claim": _fn("p_max integer, p_base_seconds double precision", "jsonb", "plpgsql",
                                              _SPT_ONLY),
+                   "system_alert_delivery_status": _fn("p_notified_at timestamp with time zone, p_context jsonb", "text",
+                                                       "sql", _SPT_ONLY, volatile="i"),
+                   "alert_next_attempt_at": _fn("", "timestamp with time zone", "sql", _SPT_ONLY, volatile="s"),
+                   "system_alert_channel_wait": _fn("p_seconds double precision", "void", "sql", _SPT_ONLY),
                    "alert_channel_result": _fn("p_ok boolean, p_reason text", "void", "plpgsql", _SPT_ONLY),
                    "system_alert_claim_batch": _fn("", "jsonb", "plpgsql", _SPT_ONLY),
                    "system_alert_batch_delivered": _fn("p_ids uuid[], p_outcome text, p_reason text", "text", "plpgsql",
@@ -2584,17 +2590,24 @@ HEAD_DELTAS = {
                    "system_alert_acknowledge": _fn("p_alert uuid, p_operator text, p_reason text", "uuid", "plpgsql",
                                                    _SPT_ONLY),
                    "alert_delivery_health": _fn("", "jsonb", "sql", _SPT_ONLY, volatile="s")},
-        pins={"alert_channel_result": "5784ee4998c99a2a52ef801ff7b4a1c6",  # md5(prosrc), PostgreSQL 17
-              "alert_delivery_health": "21fa97d441c77ecc61cf8febdd58e679",
-              "payment_launch_readiness": "201f3bacc7dfd7b90415a5d55b4cc1b5",
-              "system_alert_acknowledge": "8f58b9c66864d8dbe240dda8762d5ff3",
-              "system_alert_batch_delivered": "36a8f6c2d6bcd9281e85aed60cf9449b",
-              "system_alert_claim": "5c7f434de6163296e53e9e02fb819a06",
-              "system_alert_claim_batch": "6d78a870be91bf52fa2a6c366dd25c6a",
-              "system_alert_delivered": "b04ab8afea653a674893febb377f5d40",
+        pins={"alert_channel_result": "359270e77f80f1dcace4f418fb7ebc93",  # md5(prosrc), PostgreSQL 17
+              "alert_delivery_health": "4c5bca132eb1fcbff705e280c564a29e",
+              "alert_next_attempt_at": "daca2b63ed2772e4a6bdc00ec87d4189",
+              "payment_launch_readiness": "3a82ba51710a7e3f946229ecaf405cb6",
+              "system_alert_acknowledge": "27c73dc3c9820eb400af99f4a9b5a14c",
+              "system_alert_batch_delivered": "2b736dbc1b1b2afdc222e482da5a2f1e",
+              "system_alert_channel_wait": "01b1972307bf8d317428f0521597b97b",
+              "system_alert_claim": "66518e71572ae598205c1ad48452c3cc",
+              "system_alert_claim_batch": "23612043d1c904ed6932269dec27a8b2",
+              "system_alert_delivered": "3f4ccc40bbc69cbee2b9e26c814f7337",
+              "system_alert_delivery_status": "0dac4ee63f7b221ac607b0f924bdf15f",
               "system_alert_rearm": "c06602c3196a321b3d2de24ed94d854c"},
-        definers=frozenset({"system_alert_claim_batch", "system_alert_batch_delivered", "alert_delivery_health"}),
-        fn_acls={"alert_channel_result": frozenset(), "system_alert_acknowledge": frozenset(),
+        definers=frozenset({"system_alert_claim_batch", "system_alert_batch_delivered", "alert_delivery_health",
+                            "alert_next_attempt_at", "system_alert_channel_wait"}),
+        fn_acls={"system_alert_delivery_status": frozenset({"hyperchat_app", "hyperchat_readonly"}),
+                 "alert_next_attempt_at": frozenset({"hyperchat_app", "hyperchat_readonly"}),
+                 "system_alert_channel_wait": frozenset({"hyperchat_alertdelivery"}),
+                 "alert_channel_result": frozenset(), "system_alert_acknowledge": frozenset(),
                  "system_alert_claim_batch": frozenset({"hyperchat_alertdelivery"}),
                  "system_alert_batch_delivered": frozenset({"hyperchat_alertdelivery"}),
                  "alert_delivery_health": frozenset({"hyperchat_app", "hyperchat_readonly"})},

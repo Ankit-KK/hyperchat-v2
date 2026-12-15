@@ -161,6 +161,7 @@ def test_the_protected_objects_reach_0059_with_their_from_revisions():
                                                         # 0107 (ALERT-1): summaries of non-critical alerts
                                                         "public.system_alert_claim_batch",
                                                         "public.system_alert_batch_delivered",
+                                                        "public.system_alert_channel_wait",
                                                         # 0084 (W4 B): the paymonitor's payout gate and reversal monitor
                                                         "public.payment_payout_gate", "public.payment_reversal_monitor",
                                                         "public.payment_reversal_monitor_failed",

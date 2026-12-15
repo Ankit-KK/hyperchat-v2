@@ -138,7 +138,7 @@ def wipe_alerts() -> None:
         conn.execute("DELETE FROM public.system_alerts")
         conn.execute("UPDATE public.alert_delivery_state SET failing_since = NULL, failures = 0, last_failure_at = NULL, "
                      "last_error = NULL, last_success_at = NULL, last_active_at = NULL, outage_since = NULL, "
-                     "outage_until = NULL")
+                     "outage_until = NULL, not_before = NULL, retry_base_seconds = 30")
 
 
 def moderate(did: str, status: str, role: str = "hyperchat_app") -> None:

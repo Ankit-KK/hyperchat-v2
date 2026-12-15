@@ -123,7 +123,6 @@ _OPEN_CAPTURES = f"""
                       AND r.context->>'payment_id' = a.context->>'payment_id')"""
 MAX_ATTEMPTS = 5  # 0054's budget per alert: still passed to system_alert_claim, ignored from migration 0107 on
 REFUSED = "discord_rejected"  # a 4xx that is about the message, not the token, permission or channel
-MAX_RETRY_AFTER = 3600.0
 SUMMARY_IDS = 20  # ids named in one summary message; the admin page lists every alert
 HOLD_STATUSES = ("invalid_key", "missing_key")
 _COLUMNS = ("id::text AS id, source, severity, message AS code, context->>'kind' AS kind, "
@@ -198,12 +197,15 @@ class Alerts:
     async def list(self, *, kind: str | None, delivered: bool | None, limit: int, offset: int) -> list[dict]:
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(f"""
-                SELECT {_COLUMNS} FROM public.system_alerts
+                SELECT {_COLUMNS}, public.system_alert_delivery_status(notified_at, context) AS status,
+                       public.alert_next_attempt_at() AS next_attempt_at
+                FROM public.system_alerts
                 WHERE (%(kind)s::text IS NULL OR context->>'kind' = %(kind)s)
                   AND (%(delivered)s::boolean IS NULL OR (notified_at IS NOT NULL) = %(delivered)s)
                 ORDER BY created_at DESC, id DESC LIMIT %(limit)s OFFSET %(offset)s
             """, {"kind": kind, "delivered": delivered, "limit": limit, "offset": offset})
-            return await cur.fetchall()
+            return [{**{k: v for k, v in row.items() if k not in ("status", "next_attempt_at")}, "delivery": _delivery(row)}
+                    for row in await cur.fetchall()]
 
     async def health(self) -> dict:
         """Counts and times of alert delivery (migration 0107's alert_delivery_health), never an alert's content."""
@@ -240,17 +242,34 @@ class Alerts:
                 batch.get("ids", []), {"batch": batch["type"], "kind": batch.get("kind")})
 
     async def _finish(self, cur, send, item: dict, sql: str, target, log_ids: dict) -> str:
+        wait = None
         try:
             result, reason = "sent", await send(item)
         except (Retryable, Permanent) as exc:
             result, reason = "permanent" if isinstance(exc, Permanent) else "retryable", exc.reason
+            wait = getattr(exc, "retry_after", None)  # Discord's own wait (a 429)
         await cur.execute(sql, (target, result, reason))
         outcome = (await cur.fetchone())["outcome"]
+        if wait:
+            await cur.execute("SELECT public.system_alert_channel_wait(%s)", (wait,))
         if result == "sent":
             log.info("alert delivered", extra={**log_ids, "note": reason})
         else:
             log.warning("alert delivery failed", extra={**log_ids, "reason": reason, "outcome": outcome})
         return outcome
+
+
+def _delivery(row: dict) -> dict:
+    """Where an alert's delivery stands, for the admin screen: the database's one status (the rule the claim and the
+    retries use, migration 0107) and what belongs to it. About the Discord message only, never the case it reports."""
+    status, context = row["status"], row["context"] or {}
+    return {"status": status, "attempts": int(context.get("delivery_attempts") or 0),
+            "next_attempt_at": row["next_attempt_at"] if status == "scheduled_retry" else None,
+            "last_error": context.get("delivery_error") if status != "delivered" else None,
+            "ended_because": context.get("delivery_state") if status.startswith("manual") else None,
+            "resolved_at": context.get("delivery_acknowledged_at"),
+            "resolved_by": context.get("delivery_acknowledged_by"),
+            "resolved_reason": context.get("delivery_acknowledged_reason")}
 
 
 def _claimed(row: dict) -> dict:
@@ -304,7 +323,6 @@ class AlertNotifier:
                  interval: float = 30.0, batch: int = 20, scan: bool = True, pace: float = 1.0) -> None:
         self.alerts, self.discord, self.channel_id, self.app_env = alerts, discord, channel_id, app_env
         self.interval, self.batch, self.pace = interval, batch, pace  # pace: seconds between two messages
-        self.not_before = 0.0  # loop time before which Discord asked for no call (its 429 wait)
         self.scan = scan  # the worker scans holds (and delivers nothing); app.alert_delivery delivers only
         self.held: dict[str, str] | None = None  # creator -> hold status at the last scan (None: not scanned yet)
         self.stopping: asyncio.Event | None = None
@@ -330,12 +348,7 @@ class AlertNotifier:
         return new
 
     async def _send(self, payload: dict) -> None:
-        try:
-            await self.discord.create_message(self.channel_id, payload)
-        except Retryable as exc:
-            if exc.retry_after and exc.retry_after > 0:
-                self.not_before = asyncio.get_running_loop().time() + min(MAX_RETRY_AFTER, exc.retry_after)
-            raise
+        await self.discord.create_message(self.channel_id, payload)
 
     async def _send_alert(self, alert: dict) -> str | None:
         try:
@@ -352,7 +365,7 @@ class AlertNotifier:
 
     async def run_once(self) -> dict:
         counts = {"recorded": await self.scan_holds() if self.scan else 0, "sent": 0, "retry": 0}
-        if self.enabled and asyncio.get_running_loop().time() >= self.not_before:
+        if self.enabled:
             for n in range(self.batch):
                 if n and self.pace and not (self.stopping and self.stopping.is_set()):
                     await asyncio.sleep(self.pace)

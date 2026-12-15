@@ -222,7 +222,9 @@ def test_admin_alerts_endpoint_filters_pages_and_holds_no_donor_data(app, alerts
     assert ok(limit=1)["alerts"][0]["context"] == {"streamer_id": sid}
     page = ok(limit=1, offset=1)
     assert page["limit"] == 1 and page["offset"] == 1 and page["alerts"][0]["id"] == delivered
-    assert set(page["alerts"][0]) == {"id", "source", "severity", "code", "kind", "context", "created_at", "notified_at"}
+    assert set(page["alerts"][0]) == {"id", "source", "severity", "code", "kind", "context", "created_at", "notified_at",
+                                      "delivery"}
+    assert page["alerts"][0]["delivery"]["status"] == "delivered"
     assert [a["id"] for a in ok(kind="job_failed")["alerts"]] == [delivered]
     assert [a["id"] for a in ok(delivered="true")["alerts"]] == [delivered]
     assert ok(kind="payment_on_hold", delivered="true")["alerts"] == []
