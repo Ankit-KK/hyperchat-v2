@@ -20,7 +20,7 @@ from app.core.config import get_settings
 from app.dashboard import validation as v
 from app.dashboard.models import DonationItem, DonationPage
 from app.db.pool import single_connection_factory
-from app.jobs.queue import KINDS, JobQueue
+from app.jobs.queue import LISTED_KINDS, JobQueue
 from app.onboarding import auto_activate, checklist
 from app.payments import integrity
 from app.payments.attempts import AttemptStore
@@ -116,7 +116,7 @@ async def list_jobs(request: Request, status: Literal["queued", "running", "succ
                     kind: str | None = None, limit: int = Query(50, ge=1, le=200),
                     offset: int = Query(0, ge=0, le=100_000), current: CurrentUser = Depends(require_admin)) -> dict:
     """Background jobs in one status (default failed), most recently finished first; never payloads or results."""
-    if kind is not None and kind not in KINDS:
+    if kind is not None and kind not in LISTED_KINDS:
         raise AuthError(400, "Invalid job kind", "bad_kind")
     admin_service(request)  # 503 without a database
     rows = await JobQueue(request.app.state.db.connection).list(status=status, kind=kind, limit=limit, offset=offset)

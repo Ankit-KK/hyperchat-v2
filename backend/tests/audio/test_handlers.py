@@ -1,18 +1,21 @@
-"""donation_audio and voice_transcription handlers with in-memory fakes (repository, R2, providers).
+"""donation_audio and transcription handlers with in-memory fakes (repository, R2, providers).
 tests/jobs/test_jobs_db.py repeats the important flows through PostgreSQL and the real worker."""
 
 import asyncio
 import dataclasses
+import importlib.util
 import logging
 import random
 import re
 import time
 import uuid
 from decimal import Decimal
+from pathlib import Path
 
 import psycopg
 import pytest
 
+from app.audio import handlers
 from app.audio.handlers import (
     DonationAudioHandler,
     VoiceTranscriptionHandler,
@@ -21,7 +24,8 @@ from app.audio.handlers import (
     route_speech,
 )
 from app.audio.silence import silent_mp3
-from app.jobs.queue import LEASE_SECONDS, Job, LeaseLost
+from app.audio.transcriptions import REFUSALS
+from app.jobs.queue import KINDS, LEASE_SECONDS, Job, LeaseLost
 from app.jobs.retry import Permanent, Retryable, Waiting
 from app.storage.memory import InMemoryObjectStore, StoredObject
 from app.storage.r2 import SILENCE_KEY
@@ -662,6 +666,19 @@ def timed(left: float, **limits):
 
 async def forever(*_, **__):
     await asyncio.Event().wait()
+
+
+def test_the_code_and_migration_0116_agree_on_the_limits_and_refusals():
+    (path,) = (Path(__file__).resolve().parents[3] / "database" / "migrations" / "versions").glob("0116_*.py")
+    spec = importlib.util.spec_from_file_location("m0116", path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    h = VoiceTranscriptionHandler
+    assert (handlers.MAX_CALLS, KINDS[h.kind], h.kind) == (m.MAX_CALLS, m.MAX_ATTEMPTS, m.KIND) and m.MAX_REQUESTS == 3
+    answers = {"lost", "reserved", "too_old", "stopped"} | set(re.findall(r"'result', '(\w+)'", m.RESERVE_SQL))
+    assert answers == {"lost", "reserved", *h.SKIPS, *h.REFUSALS}
+    asked = set(re.findall(r"RETURN '(\w+)'", m.REQUEST_SQL)) | {"too_old", "stopped"}
+    assert asked == {"accepted", "active", "transcribed", *REFUSALS}
 
 
 def test_the_limits_fit_into_the_lease():
