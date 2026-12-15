@@ -2030,3 +2030,20 @@ def test_the_fx_settlement_head_adds_its_two_owner_only_writers_and_record_table
         assert {n: v for n, v in snap[k].items() if n not in FX_SETTLEMENT_FNS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(FX_SETTLEMENT_HEAD), FX_SETTLEMENT_HEAD) == []
+
+
+EMAIL_HEAD = "0112"  # stored transactional emails
+FIXTURE_EMAIL = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{EMAIL_HEAD}.json")).read_text(encoding="utf-8"))
+
+
+def test_the_email_delivery_head_moves_no_payment_expectation():
+    """Head 0112: two email tables and their definers. Its expectations are the preceding head's exactly."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(EMAIL_HEAD))
+    assert list(FIXTURE_EMAIL["heads"]) == [EMAIL_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_EMAIL["heads"][EMAIL_HEAD]
+    assert snap == FIXTURE_EMAIL["snapshots"][FIXTURE_EMAIL["heads"][EMAIL_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, EMAIL_HEAD) == FIXTURE_EMAIL["behaviours"][
+        FIXTURE_EMAIL["behaviour_heads"][EMAIL_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(EMAIL_HEAD) - 1]))
+    assert found(at(EMAIL_HEAD), EMAIL_HEAD) == []

@@ -67,6 +67,8 @@ beforeEach(() => {
   requests.length = 0;
   routes = {
     "GET /api/v1/admin/creators": () => answer({ total: 1, creators: [creator] }),
+    "GET /api/v1/admin/email-deliveries": () =>
+      answer({ total: 0, attention: { failed: 0, expired: 0, unknown: 0 }, deliveries: [] }),
     "GET /api/v1/admin/ledger/creators/s1/summary": () => answer(summary),
     "GET /api/v1/admin/ledger/entries": () =>
       answer({

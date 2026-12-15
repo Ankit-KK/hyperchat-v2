@@ -490,6 +490,9 @@ def cleanup_synthetic_rows() -> None:
         with fixture_db() as owner:  # review history is ON DELETE RESTRICT and append-only for the runtime roles
             owner.execute("DELETE FROM public.application_events WHERE signup_id IN "
                           "(SELECT id FROM public.user_signups WHERE email LIKE %s)", ("%" + DOMAIN,))
+            if owner.execute("SELECT to_regclass('public.email_deliveries')").fetchone()[0] is not None:  # 0112: no FK
+                owner.execute("DELETE FROM public.email_deliveries")  # scratch database: every row is a test's
+                owner.execute("UPDATE public.email_delivery_state SET channel_failures = 0, channel_next_try_at = NULL")
             cleanup_synthetic_agencies(owner)
         conn.execute("DELETE FROM public.user_signups WHERE email LIKE %s", ("%" + DOMAIN,))
         conn.execute("DELETE FROM public.tts_moderation_audit WHERE donation_id IN (SELECT d.id FROM public.donations d "
