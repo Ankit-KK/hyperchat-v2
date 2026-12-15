@@ -412,8 +412,9 @@ def test_more_than_sixty_releases_in_an_hour_each_have_their_notice(app, proven)
     case = Case(app, "acrl-many")
     for _ in range(62):
         did, _ = case.held(100)
-        with fixture_db() as conn:  # TEST-ONLY: the verifier's own limit on ceremonies per administrator
+        with fixture_db() as conn:  # TEST-ONLY: the verifier's and the API's limits on passkey ceremonies
             conn.execute("DELETE FROM public.stepup_rate_limits")
+            conn.execute("DELETE FROM public.rate_limits WHERE bucket LIKE 'auth:mfa%'")
         r = case.release({did: 100})
         assert r.status_code == 200, r.text
     notices = case.notices()
