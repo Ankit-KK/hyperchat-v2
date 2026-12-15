@@ -1,8 +1,9 @@
 """A refused creator image upload is logged with its fixed reason code (SECURITY-REMEDIATION-PLANS-20261213 item 6).
-The real route function and validation, with the database, store and limiter replaced: no PostgreSQL needed."""
+The real route function, service and validation, with the database, store and limiter replaced: no PostgreSQL."""
 
 import io
 import logging
+from collections import Counter
 from types import SimpleNamespace
 
 import pytest
@@ -10,7 +11,7 @@ from PIL import Image
 from starlette.requests import Request
 
 from app.core.errors import ApiError
-from app.onboarding.images import MB, process
+from app.onboarding.images import MB, RATE_BUCKET, CreatorImageService, process
 from app.routers.creator_images import upload_background, upload_profile
 
 pytestmark = pytest.mark.anyio
@@ -24,16 +25,30 @@ def png(size) -> bytes:
     return out.getvalue()
 
 
-class Service:
-    """CreatorImageService without its I/O: the real validation, then a result."""
+class Limiter:
+    """AuthRepository.hit_rate_limit in memory, one window. `broken`: the prefix of buckets whose call fails."""
+
+    def __init__(self, broken=""):
+        self.hits, self.broken = Counter(), broken
+
+    async def hit_rate_limit(self, key, bucket, limit, window_seconds):
+        if self.broken and bucket.startswith(self.broken):
+            raise OSError("database unavailable")
+        self.hits[key, bucket] += 1
+        return self.hits[key, bucket] <= limit
+
+
+class Service(CreatorImageService):
+    """CreatorImageService without its I/O: the real validation, limits and logging, then a result."""
     error = None
 
-    def ensure_available(self):
-        pass
+    def __init__(self, broken=""):
+        super().__init__(None, object(), Limiter(broken), None)
 
     async def check_rate(self, streamer_id):
         if self.error:
             raise self.error
+        await super().check_rate(streamer_id)
 
     async def upload(self, streamer_id, kind, data, content_type, crop, user_id):
         process(kind, data, content_type, crop)
@@ -80,6 +95,67 @@ async def test_other_refusals_add_no_event_here(caplog, status, reason):
     with pytest.raises(ApiError):
         await upload_profile(request(service, png((8, 8))), access=ACCESS)
     assert events(caplog) == []  # 429 is logged by check_rate itself
+
+
+BAD_CROP = {"crop_x": 1, "crop_y": None, "crop_width": None, "crop_height": None}
+
+
+@pytest.mark.parametrize(("kwargs", "answer", "logged", "attempts"), [
+    ({"data": b"GIF89a", "ctype": "image/gif"}, (415, "image_type_rejected"), "image_type_rejected", 0),
+    ({"data": b"x", "length": "12x"}, (400, "bad_content_length"), "bad_content_length", 0),
+    ({"data": b"x", "length": str(5 * MB + 1)}, (413, "image_too_large"), "image_too_large", 0),
+    ({"data": png((8, 8))}, (429, "image_rate_limited"), "rate_limited", 70),
+])
+async def test_endless_refusals_log_a_bounded_number_of_lines(caplog, kwargs, answer, logged, attempts):
+    service = Service()
+    if logged == "rate_limited":
+        for _ in range(20):
+            await upload_profile(request(service, png((8, 8))), access=ACCESS)
+    for _ in range(50):  # every answer stays the same, logged or not
+        with pytest.raises(ApiError) as exc:
+            await upload_profile(request(service, **kwargs), access=ACCESS)
+        assert (exc.value.status, exc.value.reason) == answer
+    assert events(caplog) == [(logged, SID)] * 5
+    assert service.limiter.hits[f"creator:{SID}", RATE_BUCKET] == attempts  # no more upload quota than before
+
+
+async def test_one_reason_or_creator_does_not_hide_another(caplog):
+    service, other = Service(), "00000000-0000-4000-8000-000000000002"
+    for _ in range(6):
+        await service.log_refusal(SID, "image_type_rejected")
+    await service.log_refusal(SID, "rate_limited")
+    await service.log_refusal(other, "image_type_rejected")
+    assert events(caplog) == [("image_type_rejected", SID)] * 5 + [("rate_limited", SID),
+                                                                    ("image_type_rejected", other)]
+
+
+async def test_an_incomplete_crop_is_logged_within_the_same_limit(caplog):
+    service = Service()
+    for _ in range(50):
+        with pytest.raises(ApiError) as exc:
+            await upload_background(request(service, b"x"), access=ACCESS, **BAD_CROP)
+        assert (exc.value.status, exc.value.reason) == (400, "bad_crop")
+    assert events(caplog) == [("bad_crop", SID)] * 5
+
+
+async def test_an_incomplete_crop_is_still_the_answer_when_uploads_are_not_configured(caplog):
+    with pytest.raises(ApiError) as exc:
+        await upload_background(request(None, b"x"), access=ACCESS, **BAD_CROP)
+    assert (exc.value.status, exc.value.reason) == (400, "bad_crop")
+    assert events(caplog) == []
+
+
+@pytest.mark.parametrize(("kwargs", "used", "answer"), [
+    ({"data": b"GIF89a", "ctype": "image/gif"}, 0, (415, "image_type_rejected")),
+    ({"data": png((8, 8))}, 20, (429, "image_rate_limited")),
+])
+async def test_a_failed_log_count_leaves_the_refusal_as_the_answer(caplog, kwargs, used, answer):
+    service = Service(broken="log:")
+    service.limiter.hits[f"creator:{SID}", RATE_BUCKET] = used
+    with pytest.raises(ApiError) as exc:
+        await upload_profile(request(service, **kwargs), access=ACCESS)
+    assert (exc.value.status, exc.value.reason) == answer
+    assert events(caplog) == []
 
 
 async def test_an_accepted_image_logs_no_refusal(caplog):
