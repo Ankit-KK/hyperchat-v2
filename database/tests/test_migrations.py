@@ -98,6 +98,7 @@ EXPECTED_TABLES = {
     "ledger_payout_exports", "ledger_payout_export_deliveries",  # 0097
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
+    "email_deliveries", "email_delivery_state",  # 0112 (stored transactional emails)
 }
 
 
@@ -959,7 +960,12 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_sync_report(uuid,text,text)",
                 "ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)",
                 "ledger_settlement_sync_check_stale()", "ledger_settlement_sync_request(text)",
-                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)")
+                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)",
+                # 0112 (stored emails): app and readonly SELECT on both tables, app's EXECUTE on its four functions;
+                # test_0112 pins the round trip
+                "email_deliveries", "email_delivery_state", "email_delivery_collect()",
+                "email_delivery_claim(uuid,text)", "email_delivery_settle(uuid,integer,text,text,text)",
+                "email_delivery_request_receipt(text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7664,5 +7670,40 @@ def test_0098_round_trip_restores_0083s_unsettled_reader_and_the_downgrade_refus
         assert _fx_0098() == before
     finally:
         _clear_fx_0098()
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+def test_0112_stores_its_own_start_and_its_downgrade_refuses_while_a_delivery_exists(monkeypatch):
+    """The start is the migration's time, so nothing from before is ever collected. The downgrade refuses, changing
+    nothing, while a delivery exists; without one it leaves no object behind. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0112").down_revision
+
+    def objects() -> int:
+        with _owner() as conn:
+            return conn.execute("SELECT (SELECT count(*) FROM pg_class WHERE relname LIKE 'email\\_deliver%' AND relkind = 'r') "
+                                "+ (SELECT count(*) FROM pg_proc WHERE proname LIKE 'email\\_delivery\\_%')").fetchone()[0]
+    try:
+        command.downgrade(cfg, base)
+        assert objects() == 0
+        with _owner() as conn:
+            before = conn.execute("SELECT clock_timestamp()").fetchone()[0]
+        command.upgrade(cfg, "0112")
+        assert objects() == 10  # two tables, eight functions
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*), bool_and(start_at >= %s) FROM public.email_delivery_state",
+                                (before,)).fetchone() == (1, True)
+            conn.execute("INSERT INTO public.email_deliveries (kind, subject_id, status_shown, as_of) VALUES "
+                         "('application_received', gen_random_uuid(), 'submitted', now())")
+        with pytest.raises(Exception, match="downgrade of 0112 stopped"):
+            command.downgrade(cfg, base)
+        assert objects() == 10 and _version() == "0112"
+    finally:
+        command.upgrade(cfg, "0112")
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.email_deliveries")
         command.upgrade(cfg, "head")
     assert _version() == HEAD
