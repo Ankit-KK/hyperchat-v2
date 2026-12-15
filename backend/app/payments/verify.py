@@ -2570,7 +2570,7 @@ HEAD_DELTAS = {
     "0114": no_payment_delta("the admin account history (Q-75, owner 2026-12-15): admin_account_events (new table, not "
                              "TRIGGER_RELS) and the definers admin_account_record and admin_closed_history (not pinned); "
                              "the second only reads times, action codes and administrators of closed payment and ledger "
-                             "tables, whose grants do not change; seven history columns lose a foreign key to users"),
+                             "tables, whose grants do not change; nine actor columns lose a foreign key to users"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

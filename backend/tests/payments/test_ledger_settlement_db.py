@@ -677,7 +677,7 @@ def test_no_function_outside_the_settlement_family_reads_the_settlement_tables()
                                "WHERE p.pronamespace = 'public'::regnamespace "
                                "AND p.proname NOT LIKE 'ledger\\_settlement\\_%%' "
                                "AND p.prosrc ~* 'ledger_settlement_(batches|states|lines|line_states|matches|receipts|"
-                               "reconciliations|policy)\\M'").fetchall()
+                               "reconciliations|policy|sync_requests)\\M'").fetchall()
         history = conn.execute("SELECT pg_get_function_result(%s::regprocedure), provolatile::text, (SELECT count(*) "
                                "FROM pg_proc WHERE prosrc ~* 'admin_closed_history') FROM pg_proc WHERE oid = "
                                "%s::regprocedure", (f"public.{HISTORY_READER}",) * 2).fetchone()

@@ -50,3 +50,4 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
   a sign-in of their own; payment integrity and credit events (provider data, nobody's decision); a creator's own PAN and
   legal acceptances.
 - **Account invitations** (`user_invites`): who invited is not listed here; only withdrawing one is.
+  The invitation itself keeps the administrator's id after that account is deleted (migration 0114).

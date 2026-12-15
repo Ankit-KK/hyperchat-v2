@@ -15,8 +15,9 @@ Revises: 0113  (TEMPORARY down_revision 0099: 0100-0113 are not on main yet; the
 * admin_closed_history(since, until): when and by whom something was recorded in the tables hyperchat_app may not read.
   An action code, the administrator or 'operator', and for a fee change the creator. Never an amount, a payment id, a
   reason, a file name, a KYC decision or an account. The tables stay closed: no grant on them changes.
-* Seven history columns lose ON DELETE SET NULL and keep the column, as the newer tables already do. What was already
-  emptied stays unknown.
+* Nine columns that name a person lose ON DELETE SET NULL and keep the id, as the newer tables already do: seven history
+  tables, who invited an account, and who lifted a donor ban (no other record names them). What was already emptied
+  stays unknown.
 
 No automatic deletion. Downgrade refuses (changing nothing) while a change is recorded or a history names a deleted account.
 """
@@ -64,7 +65,8 @@ CLOSED = "public.admin_closed_history(timestamptz, timestamptz)"
 KEPT_ACTORS = (("creator_status_events", "actor_user_id"), ("application_events", "actor_user_id"),
                ("kyc_events", "actor_user_id"), ("moderation_actions", "actor_user_id"),
                ("agency_application_events", "actor_user_id"), ("agency_affiliation_events", "actor_user_id"),
-               ("agency_owner_invites", "invited_by"))
+               ("agency_owner_invites", "invited_by"), ("user_invites", "invited_by"),
+               ("banned_donors", "unbanned_by_user_id"))
 
 
 def _codes(values) -> str:

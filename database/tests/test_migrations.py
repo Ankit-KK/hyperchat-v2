@@ -1455,9 +1455,10 @@ def test_0016_banned_donor_unban_round_trip(monkeypatch):
             with pytest.raises(psycopg.errors.CheckViolation):
                 conn.execute("INSERT INTO public.banned_donors (streamer_id, donor_name, unbanned_by_label) "
                              "VALUES (%s, 'E', %s)", (sid, "x" * 101))
-            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))  # ON DELETE SET NULL keeps the history
+            conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
             assert conn.execute("SELECT unbanned_by_user_id, unbanned_by_label FROM public.banned_donors "
-                                "WHERE id = %s", (ban,)).fetchone() == (None, "L")
+                                "WHERE id = %s", (ban,)).fetchone() == (uid, "L")  # 0114 keeps the id
+            conn.execute("UPDATE public.banned_donors SET unbanned_by_user_id = NULL WHERE id = %s", (ban,))
         command.downgrade(cfg, "0015")
         assert present() == set()
         with _owner() as conn:  # the ban row itself survives the downgrade
@@ -7675,7 +7676,7 @@ def test_0098_round_trip_restores_0083s_unsettled_reader_and_the_downgrade_refus
 
 
 def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_recorded(monkeypatch):
-    """Down and back leaves no object and restores the seven foreign keys; a deleted account stays named; the downgrade
+    """Down and back leaves no object and restores the nine foreign keys; a deleted account stays named; the downgrade
     refuses, changing nothing, while a change is recorded or a history names a deleted account. Head-agnostic."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
@@ -7693,9 +7694,9 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
                     + (keys,))
     uid = sid = None
     try:
-        assert len(kept) == 7 and state() == (True, 2, 0)
+        assert len(kept) == 9 and state() == (True, 2, 0)
         command.downgrade(cfg, base)
-        assert state() == (False, 0, 7)
+        assert state() == (False, 0, 9)
         command.upgrade(cfg, "0114")
         with _owner() as conn:
             assert conn.execute("SELECT action, actor_user_id FROM public.admin_account_events").fetchall() == [
@@ -7706,13 +7707,22 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
                                "RETURNING id").fetchone()[0]
             conn.execute("INSERT INTO public.creator_status_events (streamer_id, action, from_status, to_status, "
                          "actor_user_id, reason) VALUES (%s, 'suspend', 'active', 'suspended', %s, 'm')", (sid, uid))
+            conn.execute("INSERT INTO public.user_invites (email, role, streamer_id, token_hash, invited_by, expires_at) "
+                         "VALUES ('migtest-who-invited@authtest.invalid', 'streamer', %s, repeat('e', 64), %s, "
+                         "now() + interval '1 day')", (sid, uid))
+            conn.execute("INSERT INTO public.banned_donors (streamer_id, donor_name, is_active, unbanned_at, "
+                         "unbanned_by_user_id) VALUES (%s, 'D', false, now(), %s)", (sid, uid))
             conn.execute("DELETE FROM public.users WHERE id = %s", (uid,))
-            assert conn.execute("SELECT actor_user_id FROM public.creator_status_events WHERE streamer_id = %s",
-                                (sid,)).fetchone()[0] == uid
-        with pytest.raises(Exception, match="downgrade of 0114 stopped"):
-            command.downgrade(cfg, base)
+            for table, column in (("creator_status_events", "actor_user_id"), ("user_invites", "invited_by"),
+                                  ("banned_donors", "unbanned_by_user_id")):
+                assert conn.execute(f"SELECT {column} FROM public.{table} WHERE streamer_id = %s",
+                                    (sid,)).fetchone()[0] == uid, table
+        for table in ("creator_status_events", "user_invites", "banned_donors"):  # any one of them stops the downgrade
+            with pytest.raises(Exception, match="downgrade of 0114 stopped"):
+                command.downgrade(cfg, base)
+            with _owner() as conn:
+                conn.execute(f"DELETE FROM public.{table} WHERE streamer_id = %s", (sid,))
         with _owner() as conn:
-            conn.execute("DELETE FROM public.creator_status_events WHERE streamer_id = %s", (sid,))
             conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
             conn.execute("INSERT INTO public.admin_account_events (action, actor_user_id, proof, subject_type, subject_id) "
                          "VALUES ('sessions_ended', %s, 'session', 'account', %s)", (uid, uid))
@@ -7732,8 +7742,9 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
     finally:
         command.upgrade(cfg, "0114")
         with _owner() as conn:
-            conn.execute("DELETE FROM public.creator_status_events WHERE streamer_id = (SELECT id FROM public.streamers "
-                         "WHERE streamer_slug = 'migtest-who')")
+            for table in ("creator_status_events", "user_invites", "banned_donors"):
+                conn.execute(f"DELETE FROM public.{table} WHERE streamer_id = (SELECT id FROM public.streamers "
+                             "WHERE streamer_slug = 'migtest-who')")
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest-who'")
             conn.execute("DELETE FROM public.users WHERE email = 'migtest-who@authtest.invalid'")
             conn.execute("ALTER TABLE public.admin_account_events DISABLE TRIGGER admin_account_events_append_only")
