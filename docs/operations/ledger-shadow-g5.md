@@ -8,9 +8,9 @@ L-ACCT-1). The module docstring is the full contract; this page lists what the r
 python -m app.ledger.shadow --export DIR --owner-inputs FILE
 ```
 
-- Exit `0`: the run is clean. `1`: something is blocked or unclassified. `2`: the input is refused and nothing was compared.
+- Exit `0`: the run is clean. `1`: something is blocked or unclassified. `2`: the input is refused or the database could not be read; nothing was compared and no report is printed.
 - The tool never connects to Supabase, writes nothing, and prints no payout figure or balance, only differences.
-- V2 is read as `hyperchat_readonly` in one `REPEATABLE READ, READ ONLY` snapshot.
+- V2 is read as `hyperchat_readonly` in one `REPEATABLE READ, READ ONLY` snapshot. A donation posted while it runs is seen by all reads or by none.
 - The tests use synthetic fixtures only.
 
 **Gate P-9 bars real use (owner, 2026-12-15).** Until all its items are met the tool is not used on real data, no period it reports counts toward the two clean periods of OD-L4, and no ledger cutover decision relies on it. Items 1 to 4 (every creator is compared) are met here. Item 5, V2's payable balance, is not. Meeting the gate does not itself allow a run on real data: that is a separate owner go.
@@ -78,11 +78,29 @@ The full definitions are in the docstring.
 
 The last three rows are per creator. `creators` holds every creator of either system, also one with no donation or payout, except those the owner excluded (L-FEE-2). One that is not clean is listed under `blocked` with the period `creator`. `balance_difference_inr_paise` splits V2 minus V1 into what FX explains, what the blocked donations carry, and what nothing explains.
 
-**A creator only one system has** is always listed in `one_system`. With a donation, a payout, a balance, an adjustment, an instruction or a restriction it is `unclassified` and blocks. With none of these it is `one_system_idle`: reported, not blocking. A V2 creator still in onboarding is not `active`, so it counts as restricted and blocks.
+**A creator only one system has** is always listed in `one_system`. With a donation (also one the ledger lacks), a payout, a balance, an adjustment, an instruction or a restriction it is `unclassified` and blocks. With none of these it is `one_system_idle`: reported, not blocking. A V2 creator still in onboarding is not `active`, so it counts as restricted and blocks.
 
 Every `mismatch` or `unclassified` creator-period is listed under `blocked`, because it blocks that creator's payout for the period.
 
 **OD-L4:** `od_l4` lists the V1 payout periods in order, each clean or not. It counts the trailing run of adjacent clean periods. It is `met` only when that run is at least 2 and the whole run is clean. A clean period with a draft payout is not over: it neither counts nor breaks the run.
+
+## Zero balance or missing data
+
+No ledger entry is a zero balance only when nothing is missing. `v2_ledger` lists every paid V2 Razorpay donation that is not plainly posted, by creator, state, count and donation id (no donor data):
+
+| State | Figures | Meaning |
+|---|---|---|
+| `not_posted` | incomplete | paid, but not in the ledger: the poster has not run, or refused it. The same rule as `behind` in `python -m app.ledger.check` |
+| `outside_poster_scope` | incomplete | paid, but without the account `primary`, an order id or a payment id, so the poster never takes it |
+| `reversal_behind` | incomplete | accounting changed the refund or dispute amount and the ledger has not followed, or refused to |
+| `held_behind` | incomplete | accounting holds the donation and the ledger does not equal the amount accounting applied |
+| `invalid` | incomplete | its entries break a rule of `app.ledger.check` |
+| `held` | complete | accounting holds the donation, and the ledger equals the amount accounting applied |
+
+- **Any incomplete donation blocks the whole run** (`ok` false, exit `1`), also when V1 does not know the creator or the owner excluded them.
+- While one exists, no period is clean, so none counts toward the two clean periods of OD-L4.
+- `zero_creators` lists the creators whose balance is really zero: nothing is missing, and what is posted nets to zero.
+- Imported legacy donations are not missing: the ledger never holds them (PAY15-D8).
 
 ## Not compared
 
