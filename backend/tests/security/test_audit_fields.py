@@ -41,6 +41,7 @@ RECOVERY = {
     "agency_suspended": {"agency_id", "reason"},
     "agency_invoice_decided": {"invoice_id", "action"},
     "agency_invoice_threshold_set": {"agency_id", "threshold_id"},
+    "agency_verification_revoked": {"agency_id"},
     "payout_batch_rejected": {"batch_id"},
     "ledger_settlement_imported": {"provider", "sha256", "rows", "batch_id"},
     "payout_export_delivered": {"batch_id", "sha256", "result", "delivery"},
