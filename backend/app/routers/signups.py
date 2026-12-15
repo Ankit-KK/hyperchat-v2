@@ -29,6 +29,7 @@ from app.auth.tokens import email_throttle_key, new_hex_token, sha256_hex
 from app.core.errors import ApiError
 from app.public.signups import SignupRepository, SignupRequest
 from app.security.audit import security_event
+from app.security.refusals import anonymous_refusal
 
 router = APIRouter(prefix="/api/v1/public", tags=["public"])
 RATE = ("signup:create", 5, 3600)  # bucket, requests, seconds per IP
@@ -60,7 +61,7 @@ def _guard_for(bucket: tuple[str, int, int]):
         ip = client_ip(request)
         origin = request.headers.get("origin")
         if not origin or origin not in request.app.state.settings.donor_tier:
-            security_event("signup_rejected", reason="bad_origin", client_ip=ip)
+            anonymous_refusal("signup_rejected", "bad_origin", ip)
             raise ApiError(403, "Request origin not allowed", "bad_origin")
         repo = getattr(request.app.state, "signups", None)
         if repo is None:
@@ -71,7 +72,7 @@ def _guard_for(bucket: tuple[str, int, int]):
             security_event("signup_failed", reason="database_error", client_ip=ip)
             raise UNAVAILABLE from None
         if not allowed:
-            security_event("signup_rejected", reason="rate_limited", client_ip=ip)
+            anonymous_refusal("signup_rejected", "rate_limited", ip)
             raise ApiError(429, "Too many signups. Please try again later.", "rate_limited")
         return repo
     return guard
