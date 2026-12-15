@@ -52,7 +52,7 @@ Operations, "Audit log". It only reads, over the history tables (`app/admin/audi
 - **Closed tables:** only the time, what happened and who. Never the amount, the payment, the reason or the decision.
   `hyperchat_app` still cannot read them. The database enforces it: the function runs as `hyperchat_history`, which may
   SELECT only the times, administrator ids and fixed codes it lists, and write nothing. Nothing logs in as that role, and
-  no API role can become it (owner decision Q-87).
+  no API role can become it; only the root-only migration login can, through `hyperchat_owner` (owner decision Q-87).
 - **Left out on purpose:** the payout steps (batch events, exports, voids, approval rule, clearances), until the owner has
   a sign-in of their own; payment integrity and credit events (provider data, nobody's decision); a creator's own PAN and
   legal acceptances.

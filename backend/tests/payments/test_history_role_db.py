@@ -199,8 +199,9 @@ def test_no_runtime_role_becomes_the_reader_and_the_owner_inherits_nothing(sup, 
         with psycopg.connect(f"host={PG_HOST} port={sup.info.port} dbname={verify_db} user={role}") as conn:
             with pytest.raises(REFUSED):
                 conn.execute(f"SET ROLE {HISTORY}")
-    assert sup.execute("SELECT pg_has_role(%s, %s, 'USAGE'), pg_has_role(%s, %s, 'SET')",
-                       (OWNER, HISTORY, OWNER, HISTORY)).fetchone() == (False, True)
+    for role in (OWNER, "hyperchat_migrator"):  # the migrator by two SET ROLE steps, as it reaches everything the owner may do
+        assert sup.execute("SELECT pg_has_role(%s, %s, 'USAGE'), pg_has_role(%s, %s, 'SET')",
+                           (role, HISTORY, role, HISTORY)).fetchone() == (False, True), role
 
 
 def test_roles_sql_restores_exactly_the_approved_membership_and_the_old_file_removes_it(sup):

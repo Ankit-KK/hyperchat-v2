@@ -842,14 +842,17 @@ The synced records are append-only evidence and stay.
 `admin_closed_history()` belongs to `hyperchat_history`: NOLOGIN, SELECT on the 21 columns it reads, nothing else. To create
 it, a migration must act as that role, so `roles.sql` grants one more membership (owner decision Q-87):
 `hyperchat_history` to `hyperchat_owner`, `INHERIT FALSE, SET TRUE, ADMIN FALSE`. The payment verifier requires it from
-0114 on and refuses it before. A membership belongs to the whole cluster, the head to one database, so the order matters.
+0114 on and refuses it before. No runtime role can become the reader; `hyperchat_migrator` (root only) can, through
+`hyperchat_owner`, as it can do everything the owner may. A membership belongs to the whole cluster, the head to one database, so the order matters.
 No step below has a failure to ignore; if one fails, stop and go to "Undo".
 
 1. With the **current** release, at the current head: `python -B -m app.payments.operator verify` and
    `bash deploy/check_isolation.sh <dev|prod>` give their usual result. Take the backup.
-   **From here to step 5 run neither:** both would rightly report the new membership.
+   **From here to step 5 run neither:** the current release's checks would report the new membership, and the new
+   verifier refuses it while the database is below 0114.
 2. Run the **new** commit's `deploy/postgres/roles.sql`. It only adds the role and the membership.
-3. `alembic upgrade` to 0114 or later (root, peer-mapped to `hyperchat_migrator`). Without step 2 it stops and changes nothing.
+3. `alembic upgrade` to 0114 or later (root, peer-mapped to `hyperchat_migrator`). Without step 2, 0114 itself stops and
+   changes nothing (migrations before it stay applied). If the upgrade stops below 0114 for any reason, use "Undo" from 2.
 4. Switch to the new release.
 5. With the **new** release and the new commit's script: the verifier and `check_isolation.sh` give the result of step 1.
 
