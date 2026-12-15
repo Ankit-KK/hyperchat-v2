@@ -113,7 +113,8 @@ def build_auto_activator(settings: Settings, connection_factory) -> AutoActivato
         return None
     accounts = frozenset(PaymentAccounts.from_settings(settings).summary()["payments"])  # as admin activation checks
     return AutoActivator(connection_factory, single_connection_factory(settings.db_conninfo(role="lifecycle")),
-                         accounts, poll_seconds=settings.auto_activation_poll_seconds)
+                         accounts, sender_from_settings(settings), dashboard_url=settings.dashboard_link_url,
+                         poll_seconds=settings.auto_activation_poll_seconds)
 
 
 def build_notifier(settings: Settings, connection_factory) -> AlertNotifier:
@@ -192,6 +193,8 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
         finally:
             if inviter is not None:
                 await inviter.sender.aclose()
+            if activator is not None:
+                await activator.sender.aclose()
             if revalidator is not None:
                 await revalidator.client.aclose()
     finally:

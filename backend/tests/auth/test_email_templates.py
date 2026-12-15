@@ -14,7 +14,7 @@ TO = "invitee@example.invalid"
 SITE = "https://www.hyperchat.space"
 
 
-@pytest.mark.parametrize("template", ["invite", "reset-password"])
+@pytest.mark.parametrize("template", ["invite", "reset-password", "creator-activated"])
 def test_every_placeholder_is_filled_and_the_link_appears_only_escaped(template):
     email = render(template, TO, URL)
     for part in (email.html, email.text, email.subject):
@@ -26,7 +26,7 @@ def test_every_placeholder_is_filled_and_the_link_appears_only_escaped(template)
     assert email.subject == SUBJECTS[template]
 
 
-@pytest.mark.parametrize("template", ["invite", "reset-password"])
+@pytest.mark.parametrize("template", ["invite", "reset-password", "creator-activated"])
 def test_plain_text_fallback_carries_the_link_on_line_four(template):
     lines = render(template, TO, URL).text.split("\n")
     assert lines[0] == SUBJECTS[template] and lines[3] == URL
@@ -81,7 +81,7 @@ def _contrast(a, b):
     return (hi + 0.05) / (lo + 0.05)
 
 
-@pytest.mark.parametrize("template", ["invite", "reset-password"])
+@pytest.mark.parametrize("template", ["invite", "reset-password", "creator-activated"])
 def test_text_on_the_white_card_meets_wcag_aa(template):
     html = render(template, TO, URL).html
     card = html.split("<!-- Card -->", 1)[1].split("<!-- Footer -->", 1)[0]

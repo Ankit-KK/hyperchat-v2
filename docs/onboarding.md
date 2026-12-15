@@ -238,7 +238,14 @@ reactivation keep their grants under `active`. It works with step-up `draft` or 
 accepts (read-only, `hyperchat_app`), and activates each on `hyperchat_lifecycle`. No job kind, no attempt rows: a
 refusal changes nothing, and the creator is picked again only while the rule still says yes. A database guard refusal
 (never expected) pauses that creator until the worker restarts and is logged. Each activation logs the
-`creator_status_changed` security event (ids and codes only). No activation email yet.
+`creator_status_changed` security event (ids and codes only).
+
+**The activation email.** After the activation has committed, the owner gets one email with a link to the dashboard
+(template `creator-activated`, category `onboarding`, the same sender, key and DEV recipient allow-list as the
+invitations). It is tried once. A creator is activated automatically at most once ever (`onboarding_activations` has
+one row per creator), so the email cannot be sent twice. A failed or refused email is logged as `activation email not
+sent` with a reason code; the creator stays active. There is no retry: a failed send, or a worker that stops between
+the commit and the send, means no email. Manual activation sends none.
 
 ## Rollback
 

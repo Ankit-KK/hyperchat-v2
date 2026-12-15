@@ -13,8 +13,11 @@ Each pass, while the operator switch (public.onboarding_settings.auto_activation
 A refusal ('status_changed', a condition that changed between the pick and the lock, ...) changes nothing and is
 picked again only while the rule still says yes. Logs carry ids and codes only.
 
-shortcut: no activation email yet; the page is public as soon as the creator is active. Add a mail category when the
-owner wants one.
+After an activation has committed, its owner gets one email (template `creator-activated`, category `onboarding`). It
+is tried once and never again: onboarding_activations allows one row per creator ever, so 'ok' is returned once per
+creator. A failed or refused email is logged and changes nothing.
+shortcut: no retry, so a failed send, or a worker that dies between the commit and the send, means no email; a
+delivery record (a migration) is needed when every creator must get one.
 """
 
 import asyncio
@@ -23,6 +26,8 @@ import logging
 import psycopg
 from psycopg.rows import dict_row
 
+from app.auth.email import EmailSender, render
+from app.onboarding.auto_invite import failure_code
 from app.security.audit import security_event
 
 log = logging.getLogger("hyperchat.onboarding")
@@ -35,6 +40,10 @@ WHERE s.status = 'pending' AND s.kyc_track = 'standard' AND s.razorpay_account =
   AND NOT (s.id = ANY(%(skip)s::uuid[])) AND public.onboarding_activation_block(s.id) IS NULL
 ORDER BY s.created_at, s.id
 LIMIT %(batch)s
+"""
+OWNER_EMAIL = """
+SELECT u.email FROM public.onboarding_activations a JOIN public.users u ON u.id = a.user_id
+WHERE a.streamer_id = %s
 """
 
 
@@ -66,9 +75,11 @@ async def admin_view(connection_factory, *, limit: int, offset: int) -> dict:
 
 
 class AutoActivator:
-    def __init__(self, connection_factory, lifecycle_factory, accounts: frozenset[str], *, poll_seconds: float) -> None:
+    def __init__(self, connection_factory, lifecycle_factory, accounts: frozenset[str], sender: EmailSender, *,
+                 dashboard_url: str, poll_seconds: float) -> None:
         self._conn, self._lifecycle, self.accounts, self.poll_seconds = (connection_factory, lifecycle_factory,
                                                                          accounts, poll_seconds)
+        self.sender, self.dashboard_url = sender, dashboard_url.rstrip("/")
         self.paused: set[str] = set()  # creators a database guard refused: not retried until a restart
 
     async def run_once(self) -> list[tuple[str, str]]:
@@ -101,9 +112,20 @@ class AutoActivator:
         if result == "ok":
             security_event("creator_status_changed", level=20, streamer_id=streamer_id, reason="auto_activate",
                            status="active")
+            await self._email(streamer_id)
         else:
             log.info("automatic activation not done", extra={"streamer_id": streamer_id, "reason": result})
         return result
+
+    async def _email(self, streamer_id: str) -> None:
+        """The one activation email, after the commit: whatever goes wrong here, the activation stands."""
+        try:
+            async with self._conn() as conn, conn.cursor() as cur:
+                await cur.execute(OWNER_EMAIL, (streamer_id,))
+                (to,) = await cur.fetchone()
+            await self.sender.send(render("creator-activated", to, f"{self.dashboard_url}/dashboard"))
+        except Exception as exc:  # noqa: BLE001 - a code only, never the address
+            log.warning("activation email not sent", extra={"streamer_id": streamer_id, "reason": failure_code(exc)})
 
     async def run(self, stop: asyncio.Event) -> None:
         log.info("automatic activation started", extra={"poll_s": self.poll_seconds})
