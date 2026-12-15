@@ -13,6 +13,10 @@
     "hyperchat_app"
    ]
   },
+  "public.admin_google_link_record()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.admin_link_google_identity(text,text,text,text,text,jsonb)": {
    "from": "0001",
    "roles": []

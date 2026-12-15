@@ -100,10 +100,14 @@ _ARMS = (
          actor_id=f"(CASE WHEN {_RESOLVED} THEN t.context->>'actor_user_id' END)::uuid", where=_RESOLVED),
     # 0114. `agency` is the second id the subject filter also matches: the linked creator, the new or the previous owner
     _arm("accounts", "admin_account_events", action="t.action", subject="COALESCE(t.subject_type, 'platform')",
-         subject_id="t.subject_id", actor_id="t.actor_user_id", actor="WHEN true THEN 'automatic'", agency="t.related_id",
+         subject_id="t.subject_id", actor_id="t.actor_user_id", agency="t.related_id",
+         actor="WHEN t.proof = 'operator' THEN 'operator' WHEN true THEN 'automatic'",
          before=f"NULLIF(concat_ws('/', t.old_role, {_ACTIVE.format('old')}), '')",
          after=f"NULLIF(concat_ws('/', t.new_role, {_ACTIVE.format('new')}, "
                "CASE WHEN 'streamer_id' = ANY (t.changed_fields) THEN 'creator_link_changed' END), '')"),
+    # an application's invitation is already in `applications`; never the address
+    _arm("accounts", "user_invites", action="'invitation_sent'", subject="'invitation'", subject_id="t.id",
+         actor_id="t.invited_by", agency="t.streamer_id", after="t.role", where="t.signup_id IS NULL"),
     _arm("operations", "admin_closed_history(%(since)s, %(until)s)", action="t.action", row_id="''",
          subject="CASE WHEN t.creator_id IS NULL THEN 'platform' ELSE 'creator' END", subject_id="t.creator_id",
          actor_id="t.actor_user_id", actor="WHEN true THEN t.actor_type"),

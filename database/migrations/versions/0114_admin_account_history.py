@@ -12,6 +12,10 @@ Revises: 0113  (TEMPORARY down_revision 0099: 0100-0113 are not on main yet; the
   neither exists without the other. With a step-up grant spent in this transaction for exactly this action and subject the
   actor is the grant's user and the caller's is ignored. Without one the caller must name a live session of an active
   administrator, and the row says 'session': a taken-over API could still name another signed-in administrator.
+* An administrator's Google account (Q-81): unlinking it happens only with an email change and is recorded with that
+  change's administrator. Linking happens only through the operator's command (0026 refuses every API role); a trigger
+  records it without a name ('operator'). Links made before this migration are copied from stepup_events with their time.
+  Never an address, a Google id or a token.
 * admin_closed_history(since, until): when and by whom something was recorded in the tables hyperchat_app may not read.
   An action code, the administrator or 'operator', and for a fee change the creator. Never an amount, a payment id, a
   reason, a file name, a KYC decision or an account. The tables stay closed: no grant on them changes.
@@ -46,10 +50,12 @@ REFUSE = "USING ERRCODE = 'insufficient_privilege'"
 SEC = "SECURITY DEFINER SET search_path = pg_catalog, pg_temp"
 EVENTS = "public.admin_account_events"
 STARTED = "recording_started"
+LINKED = "google_account_linked"  # written by the trigger only: the operator's command
 # action -> (subject type, the step-up action that may prove it, the grant's target; NULL: no grant exists for it)
 CHANGES = {
     "account_changed": ("account", "admin.user.change", "'user:' || p_subject"),
     "account_email_changed": ("account", "admin.user.email", "'user:' || p_subject"),
+    "google_account_unlinked": ("account", "admin.user.email", "'user:' || p_subject"),  # the email change's 2nd row
     "sessions_ended": ("account", None, "NULL"),
     "invitation_withdrawn": ("invitation", None, "NULL"),
     "creator_created": ("creator", "creator.create", "'creator:new'"),
@@ -61,6 +67,7 @@ CHANGES = {
     "partner_key_withdrawn": ("partner_key", None, "NULL"),
 }
 RECORD = "public.admin_account_record(text, uuid, uuid, uuid, uuid, text[], text, text, boolean, boolean, integer)"
+LINK_RECORD = "public.admin_google_link_record()"
 CLOSED = "public.admin_closed_history(timestamptz, timestamptz)"
 KEPT_ACTORS = (("creator_status_events", "actor_user_id"), ("application_events", "actor_user_id"),
                ("kyc_events", "actor_user_id"), ("moderation_actions", "actor_user_id"),
@@ -82,9 +89,9 @@ def _case(column: int) -> str:
 TABLE_SQL = f"""
     CREATE TABLE {EVENTS} (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-        action text NOT NULL CHECK (action IN ({_codes((STARTED, *CHANGES))})),
+        action text NOT NULL CHECK (action IN ({_codes((STARTED, LINKED, *CHANGES))})),
         actor_user_id uuid,  -- no FK: the record keeps the administrator after the account is deleted
-        proof text CHECK (proof IN ('passkey', 'session')),
+        proof text CHECK (proof IN ('passkey', 'session', 'operator')),
         grant_id uuid,
         subject_type text CHECK (subject_type IN ({_codes(dict.fromkeys(r[0] for r in CHANGES.values()))})),
         subject_id uuid,
@@ -99,7 +106,8 @@ TABLE_SQL = f"""
         created_at timestamptz NOT NULL DEFAULT now(),
         CONSTRAINT admin_account_events_who CHECK (CASE WHEN action = '{STARTED}'
             THEN num_nonnulls(actor_user_id, proof, grant_id, subject_type, subject_id, related_id, sessions_ended) = 0
-            ELSE num_nulls(actor_user_id, proof, subject_type, subject_id) = 0
+            ELSE num_nulls(proof, subject_type, subject_id) = 0
+                 AND (proof = 'operator') = (action = '{LINKED}') AND (proof = 'operator') = (actor_user_id IS NULL)
                  AND (proof = 'passkey') = (grant_id IS NOT NULL) END),
         CONSTRAINT admin_account_events_values CHECK (CASE WHEN action = 'account_changed'
             THEN changed_fields IS NOT NULL
@@ -139,6 +147,19 @@ RECORD_SQL = f"""
                 p_subject, p_related, p_fields, p_old_role, p_new_role, p_old_active, p_new_active, p_sessions)
         RETURNING id INTO v_id;
         RETURN v_id;
+    END $$
+"""
+
+# As the caller: no API role can reach it for an administrator (0026's guard comes first), nor write the table.
+LINKED_SQL = f"""
+    CREATE FUNCTION public.admin_google_link_record() RETURNS trigger LANGUAGE plpgsql
+    SET search_path = pg_catalog, pg_temp AS $$
+    BEGIN
+        IF EXISTS (SELECT 1 FROM public.users u WHERE u.id = NEW.user_id AND u.role = 'admin') THEN
+            INSERT INTO {EVENTS} (action, proof, subject_type, subject_id)
+            VALUES ('{LINKED}', 'operator', 'account', NEW.user_id);
+        END IF;
+        RETURN NULL;
     END $$
 """
 
@@ -185,6 +206,9 @@ CLOSED_SQL = f"""
 def upgrade() -> None:
     op.execute(TABLE_SQL)
     op.execute(f"INSERT INTO {EVENTS} (action) VALUES ('{STARTED}')")
+    op.execute(f"INSERT INTO {EVENTS} (action, proof, subject_type, subject_id, created_at) SELECT '{LINKED}', 'operator', "
+               "'account', e.user_id, e.at FROM public.stepup_events e WHERE e.event = 'identity_linked' "
+               "AND e.user_id IS NOT NULL")
     op.execute(f"CREATE INDEX admin_account_events_created_idx ON {EVENTS} (created_at)")
     op.execute(f"CREATE TRIGGER admin_account_events_append_only BEFORE UPDATE OR DELETE ON {EVENTS} "
                "FOR EACH ROW EXECUTE FUNCTION public.ledger_entries_append_only()")
@@ -192,11 +216,14 @@ def upgrade() -> None:
                "FOR EACH STATEMENT EXECUTE FUNCTION public.ledger_entries_append_only()")
     op.execute(RECORD_SQL)
     op.execute(CLOSED_SQL)
+    op.execute(LINKED_SQL)
+    op.execute("CREATE TRIGGER admin_google_link_record AFTER INSERT ON public.user_identities "
+               "FOR EACH ROW EXECUTE FUNCTION public.admin_google_link_record()")
     for table, column in KEPT_ACTORS:
         op.execute(f"ALTER TABLE public.{table} DROP CONSTRAINT {table}_{column}_fkey")
     op.execute(f"REVOKE ALL ON {EVENTS} FROM {EVERYONE}")
     op.execute(f"GRANT SELECT ON {EVENTS} TO hyperchat_app, hyperchat_readonly")
-    op.execute(f"REVOKE ALL ON FUNCTION {RECORD}, {CLOSED} FROM {EVERYONE}")
+    op.execute(f"REVOKE ALL ON FUNCTION {RECORD}, {CLOSED}, {LINK_RECORD} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {RECORD} TO hyperchat_app, hyperchat_auth")
     op.execute(f"GRANT EXECUTE ON FUNCTION {CLOSED} TO hyperchat_app")
 
@@ -207,7 +234,9 @@ def downgrade() -> None:
     op.execute(f"""
         DO $$
         BEGIN
-            IF EXISTS (SELECT 1 FROM {EVENTS} WHERE action <> '{STARTED}') OR {gone} THEN
+            -- a row older than the first one was only copied from stepup_events
+            IF EXISTS (SELECT 1 FROM {EVENTS} WHERE action <> '{STARTED}' AND created_at >=
+                       (SELECT s.created_at FROM {EVENTS} s WHERE s.action = '{STARTED}')) OR {gone} THEN
                 RAISE EXCEPTION 'downgrade of 0114 stopped: account changes are recorded or a history names a deleted '
                                 'account (nothing was changed); the operational rollback is a restore';
             END IF;
@@ -216,5 +245,6 @@ def downgrade() -> None:
     for table, column in KEPT_ACTORS:
         op.execute(f"ALTER TABLE public.{table} ADD CONSTRAINT {table}_{column}_fkey FOREIGN KEY ({column}) "
                    "REFERENCES public.users(id) ON DELETE SET NULL")
-    op.execute(f"DROP FUNCTION {RECORD}, {CLOSED}")
+    op.execute("DROP TRIGGER admin_google_link_record ON public.user_identities")
+    op.execute(f"DROP FUNCTION {RECORD}, {CLOSED}, {LINK_RECORD}")
     op.execute(f"DROP TABLE {EVENTS}")

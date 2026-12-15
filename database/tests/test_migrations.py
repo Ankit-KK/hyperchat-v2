@@ -7690,17 +7690,27 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
                                 "AND confrelid = 'public.users'::regclass AND conname = ANY(%s)",
                                 ([f"{t}_{c}_fkey" for t, c in kept],)).fetchone()[0]
             return (conn.execute("SELECT to_regclass('public.admin_account_events') IS NOT NULL, (SELECT count(*) FROM "
-                                 "pg_proc WHERE proname IN ('admin_account_record', 'admin_closed_history'))").fetchone()
+                                 "pg_proc WHERE proname IN ('admin_account_record', 'admin_closed_history', 'admin_google_link_record'))").fetchone()
                     + (keys,))
     uid = sid = None
     try:
-        assert len(kept) == 9 and state() == (True, 2, 0)
+        assert len(kept) == 9 and state() == (True, 3, 0)
         command.downgrade(cfg, base)
         assert state() == (False, 0, 9)
+        with _owner() as conn:  # an administrator's Google link from before 0114
+            linked = conn.execute("INSERT INTO public.stepup_events (event, user_id, operator, detail, at) VALUES "
+                                  "('identity_linked', gen_random_uuid(), 'migtest-who', '{\"google_email\": \"g@x.invalid\"}', "
+                                  "'2026-01-02Z') RETURNING user_id, at").fetchone()
         command.upgrade(cfg, "0114")
         with _owner() as conn:
-            assert conn.execute("SELECT action, actor_user_id FROM public.admin_account_events").fetchall() == [
-                ("recording_started", None)]
+            copied = conn.execute("SELECT proof, actor_user_id, subject_id, created_at FROM public.admin_account_events "
+                                  "WHERE action = 'google_account_linked' AND subject_id = %s", linked[:1]).fetchall()
+            assert copied == [("operator", None, *linked)]
+        command.downgrade(cfg, base)  # a copied row alone does not stop it
+        command.upgrade(cfg, "0114")
+        with _owner() as conn:
+            assert conn.execute("SELECT actor_user_id FROM public.admin_account_events WHERE action = 'recording_started'"
+                                ).fetchall() == [(None,)]
             uid = conn.execute("INSERT INTO public.users (email) VALUES ('migtest-who@authtest.invalid') "
                                "RETURNING id").fetchone()[0]
             sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest-who', 'W') "
@@ -7731,14 +7741,15 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
                 with pytest.raises(Exception, match="append-only"), conn.transaction():  # the table's owner too
                     conn.execute(change)
             for bad in (("account_renamed", "account", None), ("sessions_ended", "account", ["role"]),
-                        ("account_changed", "account", ["email"]), ("account_changed", "account", None)):
+                        ("account_changed", "account", ["email"]), ("account_changed", "account", None),
+                        ("google_account_linked", "account", None)):  # the operator's, never an account's
                 with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
                     conn.execute("INSERT INTO public.admin_account_events (action, subject_type, changed_fields, "
                                  "actor_user_id, proof, subject_id) VALUES (%s, %s, %s, %s, 'session', %s)",
                                  (*bad, uid, uid))
         with pytest.raises(Exception, match="downgrade of 0114 stopped"):
             command.downgrade(cfg, base)
-        assert state() == (True, 2, 0) and _version() == "0114"
+        assert state() == (True, 3, 0) and _version() == "0114"
     finally:
         command.upgrade(cfg, "0114")
         with _owner() as conn:
@@ -7749,6 +7760,7 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
             conn.execute("DELETE FROM public.users WHERE email = 'migtest-who@authtest.invalid'")
             conn.execute("ALTER TABLE public.admin_account_events DISABLE TRIGGER admin_account_events_append_only")
             conn.execute("DELETE FROM public.admin_account_events WHERE action <> 'recording_started'")
+            conn.execute("DELETE FROM public.stepup_events WHERE operator = 'migtest-who'")
             conn.execute("ALTER TABLE public.admin_account_events ENABLE TRIGGER admin_account_events_append_only")
         command.upgrade(cfg, "head")
     assert _version() == HEAD

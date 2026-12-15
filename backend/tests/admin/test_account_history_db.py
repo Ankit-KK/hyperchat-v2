@@ -142,6 +142,52 @@ def test_every_account_change_writes_one_record_and_a_refused_or_unchanged_one_n
     assert {r[1] for r in records(user, other, creator, invite, key)} == {boss}  # the id outlives the account
 
 
+def test_an_administrators_google_account_is_recorded_when_linked_and_when_removed(app):
+    """Linked only by the operator's command, removed only with an email change. Never an address or a Google id."""
+    headers = signed_in(app, "hist-gboss" + DOMAIN, role="admin")
+    boss, target = _user_id("hist-gboss" + DOMAIN), make_user("hist-gadmin" + DOMAIN, role="admin")
+    ordinary = make_user("hist-guser" + DOMAIN, role="user")
+    with fixture_db() as conn:
+        assert conn.execute("SELECT public.admin_link_google_identity(%s, 'authtest-hist-sub', 'g@x.invalid', 'op', 'call', "
+                            "'{\"method\": \"google_device_flow\"}')", ("hist-gadmin" + DOMAIN,)).fetchone()[0] == "ok"
+        conn.execute("INSERT INTO public.user_identities (user_id, provider, provider_subject, email) VALUES "
+                     "(%s, 'google', 'authtest-hist-sub2', 'h@x.invalid')", (ordinary,))
+    for user, new in ((target, "hist-gadmin2"), (ordinary, "hist-guser2"), (target, "hist-gadmin3")):
+        r = app.request("PUT", f"{ADMIN}/users/{user}/email", json={"email": new + DOMAIN}, headers=headers)
+        assert r.status_code == 200, r.text
+    who = ("action", "actor_user_id::text", "proof")
+    assert sorted(records(target, columns=who), key=str) == [
+        ("account_email_changed", boss, "session"), ("account_email_changed", boss, "session"),  # the 2nd removed none
+        ("google_account_linked", None, "operator"), ("google_account_unlinked", boss, "session")]
+    assert records(ordinary, columns=who) == [("account_email_changed", boss, "session")]  # not an administrator
+    listed = app.get(f"{ADMIN}/audit", params={"area": "accounts", "subject_id": target}, headers=headers)
+    assert {(e["action"], e["actor_type"], e["actor_id"]) for e in listed.json()["events"]} == {
+        ("google_account_linked", "operator", None), ("google_account_unlinked", "account", boss),
+        ("account_email_changed", "account", boss)}
+    assert "authtest-hist-sub" not in listed.text and "invalid" not in listed.text
+
+
+def test_who_sent_an_invitation_is_listed_also_after_that_account_is_deleted(app):
+    headers = signed_in(app, "hist-viewer" + DOMAIN, role="admin")
+    inviter, lost = make_user("hist-inviter" + DOMAIN, role="admin"), str(uuid.uuid4())
+    with fixture_db() as conn:
+        sent = conn.execute("INSERT INTO public.user_invites (email, role, token_hash, invited_by, expires_at) VALUES "
+                            "(%s, 'admin', %s, %s, now() + interval '1 day') RETURNING id::text",
+                            ("hist-invited" + DOMAIN, uuid.uuid4().hex * 2, inviter)).fetchone()[0]
+        conn.execute("INSERT INTO public.user_invites (id, email, role, token_hash, expires_at) VALUES "
+                     "(%s, %s, 'streamer', %s, now() + interval '1 day')",
+                     (lost, "hist-lost" + DOMAIN, uuid.uuid4().hex * 2))  # emptied before 0114
+        conn.execute("DELETE FROM public.users WHERE id = %s", (inviter,))
+
+    def event(subject: str) -> dict:
+        r = app.get(f"{ADMIN}/audit", params={"action": "invitation_sent", "subject_id": subject}, headers=headers)
+        assert "invalid" not in r.text  # never the address
+        [found] = r.json()["events"]
+        return found
+    assert [event(sent)[k] for k in ("actor_type", "actor_id", "to_status")] == ["account", inviter, "admin"]
+    assert [event(lost)[k] for k in ("actor_type", "actor_id")] == ["unknown", None]  # never a made-up name
+
+
 # ── The change and its record are one ───────────────────────────────────────────────────────────────────────────
 
 def _nobody(kind: str) -> SimpleNamespace:

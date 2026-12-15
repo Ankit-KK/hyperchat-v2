@@ -410,6 +410,8 @@ class AdminRepository:
                     result = await self._change_email(cur, user_id, email)
                     if result[0] == "ok":
                         await record(cur, by, "account_email_changed", user_id, sessions=result[2]["sessions_revoked"])
+                        if result[1]["role"] == "admin" and result[2]["identities_removed"]:
+                            await record(cur, by, "google_account_unlinked", user_id)
                     if grant is not None and result[0] != "ok":
                         raise psycopg.Rollback(tx)  # a refused change never spends its grant
             return result
