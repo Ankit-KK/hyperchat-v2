@@ -100,11 +100,11 @@ class ObsService:
             raise ApiError(404, "Donation not found", "donation_not_found") from None
         except NotReplayable:
             raise ApiError(409, "Only approved donations with audio can be replayed", "not_replayable") from None
+        except ReplayRateLimited:  # the database's own count (migration 0054)
+            raise ApiError(429, "Too many requests", "rate_limited") from None
         except ReplayedJustNow:
             raise ApiError(409, "This alert was replayed a moment ago. Wait a few seconds to replay it again",
                            "replayed_just_now") from None
-        except ReplayRateLimited:  # the database's own count (migration 0054)
-            raise ApiError(429, "Too many requests", "rate_limited") from None
         log.info("donation audio replay queued", extra={"streamer_id": access.streamer.id, "donation_id": donation_id})
         return {"result": "queued", "donation_id": donation_id}
 
