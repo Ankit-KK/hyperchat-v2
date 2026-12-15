@@ -2,7 +2,7 @@
 
   set_audio_url      tts_audio_url only while it is NULL, the donation is still paid + approved and has no
                      voice message / hypersound of its own (those play themselves): never overwritten
-  insert_transcript  once per donation (ON CONFLICT DO NOTHING)
+  insert_transcript  once per donation (ON CONFLICT DO NOTHING), never for a fully reversed one (Q-69)
   audio_ready        Phase 9: the realtime 'audio-ready' event, only while the donation is paid + approved and
                      its audio is resolved (app.realtime.outbox.emit_audio_ready)
 
@@ -106,11 +106,17 @@ class AudioRepository:
         return await emit_audio_ready(cur, donation_id)
 
     @staticmethod
-    async def insert_transcript(cur, *, donation_id: str, streamer_id: str, transcript: str, model: str) -> None:
-        await cur.execute("""
+    async def insert_transcript(cur, *, donation_id: str, streamer_id: str, transcript: str, model: str) -> bool:
+        """Whether it was stored. Every writer of a reversal holds the donation row FOR UPDATE, so after this lock a
+        reversal is either committed (the INSERT, a new statement, sees it) or starts after this transaction. No
+        deadlock: this transaction holds only its own job row, which accounting never touches."""
+        await cur.execute("SELECT 1 FROM public.donations WHERE id = %s FOR SHARE", (donation_id,))
+        await cur.execute(f"""
             INSERT INTO public.donation_transcripts (donation_id, streamer_id, transcript, provider, model)
-            VALUES (%s, %s, %s, 'sarvam', %s) ON CONFLICT (donation_id) DO NOTHING
-        """, (donation_id, streamer_id, transcript, model))
+            SELECT d.id, %s, %s, 'sarvam', %s FROM public.donations d WHERE d.id = %s AND NOT {FULLY_REVERSED}
+            ON CONFLICT (donation_id) DO NOTHING
+        """, (streamer_id, transcript, model, donation_id))
+        return cur.rowcount == 1
 
     # ── dashboard transcription endpoints ───────────────────────────────────
     async def voice_donation(self, streamer_id: str, donation_id: str) -> dict | None:

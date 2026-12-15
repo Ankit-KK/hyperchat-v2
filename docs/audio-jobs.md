@@ -97,6 +97,10 @@ The donation is re-read when the job runs. If it is gone, unpaid, no longer appr
   - **202** `{"status": "queued"|"running"}` after enqueueing (deduplicated).
   - **404** for an unknown donation or another creator's donation; **409** when there is no voice message.
   - **409** for a donation that was fully refunded or reversed (Q-69). One reversed after the request is skipped by the job. No provider is called in either case. A transcript made earlier stays readable, and a partly refunded donation can still be transcribed.
+    - The job reads the donation again after fetching the voice file, directly before the paid call. A reversal applied by then means no call.
+    - A reversal that arrives **during** the provider call cannot undo the call, so that one call is paid. Its transcript is not stored: storing locks the donation row and checks again, and it waits for a reversal that is being applied at that moment. The job then ends as `succeeded` with the outcome `transcribed`, and the worker logs `transcript not stored`.
+    - A reversal applied after the transcript was stored leaves it readable.
+    - "Fully reversed" means the same as for playback (REQ-P1): accounting has **applied** refunds or lost disputes for the whole captured amount. A refund that accounting has not applied (accounting off or frozen, a hold, an open dispute, an imported donation) does not count.
   - **429** after 30 requests per creator per hour; **503** when transcription is unavailable.
 - **GET:** `{"status": "none"|"queued"|"running"|"completed"|"failed", "transcript": …|null}`.
 - **The job:**

@@ -1,14 +1,20 @@
 """Q-69: no transcription is bought for a donation that was fully refunded or reversed; a transcript made before stays
 readable and a partly refunded donation is still transcribed. Real SQL and API, fake provider and storage."""
 
+import asyncio
+import threading
+import time
+
 import pytest
 
 from app.audio.handlers import VoiceTranscriptionHandler
 from app.audio.repository import AudioRepository
+from app.jobs.queue import Job
 from app.storage.memory import StoredObject
-from tests.integration import DOMAIN, ORIGIN, login, make_streamer, make_user, requires_db
-from tests.jobs.test_jobs_db import FakeSarvam, factory, jobs, tx_client, url, work  # noqa: F401
+from tests.integration import DOMAIN, ORIGIN, db, login, make_streamer, make_user, requires_db
+from tests.jobs.test_jobs_db import FakeSarvam, factory, jobs, run, tx_client, url, work  # noqa: F401
 from tests.obs.test_obs_reversed_db import paid, refund
+from tests.payments.test_accounting_db import APPLY, _evidence, _ref
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 
@@ -63,3 +69,149 @@ def test_a_partly_refunded_donation_is_still_transcribed(tx_client, voice):  # n
     path, did, pid, headers = voice
     refund(did, pid, 9999)
     assert tx_client.post(path, headers=headers).status_code == 202 and transcribe(tx_client, did) == 1
+
+
+# ── a reversal while the job runs ───────────────────────────────────────────
+
+class During:
+    """A store or provider whose call is preceded by `act` (another session's work at exactly that moment)."""
+
+    def __init__(self, inner, act):
+        self.inner, self.act = inner, act
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    async def get_voice(self, key, **kw):
+        await asyncio.to_thread(self.act)
+        return await self.inner.get_voice(key, **kw)
+
+    async def transcribe(self, audio):
+        await asyncio.to_thread(self.act)
+        return await self.inner.transcribe(audio)
+
+
+def stored(did: str) -> list[str]:
+    with db() as conn:
+        return [r[0] for r in conn.execute("SELECT transcript FROM public.donation_transcripts WHERE donation_id = %s",
+                                           (did,))]
+
+
+def last_job(did: str) -> tuple:
+    return [j for j in jobs(did) if j[3] == "voice_transcription"][-1][:3]
+
+
+@pytest.mark.parametrize("paise, calls", [(10000, 0), (9999, 1)])
+def test_a_refund_while_the_voice_file_is_fetched_calls_no_provider(tx_client, voice, paise, calls):  # noqa: F811
+    path, did, pid, headers = voice
+    tx_client.post(path, headers=headers)
+    sarvam = FakeSarvam()
+    store = During(tx_client.store, lambda: refund(did, pid, paise))
+    work(VoiceTranscriptionHandler(AudioRepository(factory()), store, sarvam), did)
+    assert len(sarvam.calls) == len(stored(did)) == calls and last_job(did) == ("succeeded", 1, None)
+
+
+@pytest.mark.parametrize("paise, kept", [(10000, 0), (9999, 1)])
+def test_a_refund_during_the_provider_call_stores_nothing(tx_client, voice, paise, kept):  # noqa: F811
+    path, did, pid, headers = voice
+    tx_client.post(path, headers=headers)
+    sarvam = FakeSarvam()
+    provider = During(sarvam, lambda: refund(did, pid, paise))
+    work(VoiceTranscriptionHandler(AudioRepository(factory()), tx_client.store, provider), did)
+    assert len(sarvam.calls) == 1 and len(stored(did)) == kept and last_job(did) == ("succeeded", 1, None)
+    assert tx_client.post(path, headers=headers).status_code == (200 if kept else 409)  # never paid for again
+
+
+def wait_for(condition) -> None:
+    deadline = time.monotonic() + 15
+    while not condition():
+        assert time.monotonic() < deadline, "the other session never got there"
+        time.sleep(0.02)
+
+
+def blocked_by(pid: int) -> bool:
+    with db() as conn:
+        return conn.execute("SELECT EXISTS (SELECT 1 FROM pg_locks l WHERE NOT l.granted AND %s = "
+                            "ANY(pg_blocking_pids(l.pid)))", (pid,)).fetchone()[0]
+
+
+@pytest.mark.parametrize("commits", [True, False])
+def test_storing_waits_for_an_open_refund_and_follows_its_result(tx_client, voice, commits):  # noqa: F811
+    path, did, pid, headers = voice
+    tx_client.post(path, headers=headers)
+    ref = _ref("refund")
+    _evidence(did, pid, "refund", ref, "processed", 10000)
+    with db() as conn:
+        conn.execute("BEGIN")
+
+        def open_refund():  # applied, not committed: the job's checks before the paid call cannot see it
+            conn.execute(APPLY, (did, 10000, None, [], [ref]))
+
+        sarvam = FakeSarvam()
+        handler = VoiceTranscriptionHandler(AudioRepository(factory()), tx_client.store, During(sarvam, open_refund))
+        worker = threading.Thread(target=work, args=(handler, did))
+        worker.start()
+        try:
+            wait_for(lambda: blocked_by(conn.info.backend_pid))
+            assert stored(did) == []
+        finally:
+            conn.execute("COMMIT" if commits else "ROLLBACK")
+            worker.join(15)
+    assert not worker.is_alive() and len(sarvam.calls) == 1 and last_job(did) == ("succeeded", 1, None)
+    assert len(stored(did)) == (0 if commits else 1)
+
+
+def test_a_refund_that_starts_while_the_transcript_is_stored_waits_and_is_applied(tx_client, voice):  # noqa: F811
+    path, did, pid, _ = voice
+
+    async def store_then(act):
+        async with factory()() as conn, conn.transaction(), conn.cursor() as cur:
+            sid = (await (await cur.execute("SELECT streamer_id FROM public.donations WHERE id = %s", (did,))).fetchone())[0]
+            assert await AudioRepository.insert_transcript(cur, donation_id=did, streamer_id=sid, transcript="first",
+                                                           model="m")
+            await asyncio.to_thread(act, conn.info.backend_pid)
+
+    refunding = threading.Thread(target=refund, args=(did, pid, 10000))
+
+    def start_and_see_it_wait(holder: int) -> None:
+        refunding.start()
+        wait_for(lambda: blocked_by(holder))
+
+    run(store_then(start_and_see_it_wait))
+    refunding.join(15)
+    assert not refunding.is_alive() and stored(did) == ["first"]
+    assert tx_client.get(path).json() == {"status": "completed", "transcript": "first"}
+    with db() as conn:
+        assert conn.execute("SELECT applied_reversed_paise FROM public.donation_reversals WHERE donation_id = %s",
+                            (did,)).fetchone() == (10000,)
+
+
+@pytest.mark.parametrize("refunded", [False, True])
+def test_two_jobs_at_once_store_one_transcript_or_none(tx_client, voice, refunded):  # noqa: F811
+    """A worker that lost its lease and the one that took over: both pass every check and both reach the provider."""
+    _, did, pid, _ = voice
+    sarvam, arrived = FakeSarvam(), threading.Barrier(2)
+
+    def together():
+        if arrived.wait(15) == 0 and refunded:
+            refund(did, pid, 10000)
+        arrived.wait(15)
+
+    async def one(worker: str):
+        handler = VoiceTranscriptionHandler(AudioRepository(factory()), tx_client.store, During(sarvam, together))
+        done = await handler.run(Job(did, "voice_transcription", did, {"donation_id": did}, 1, 3, worker, False))
+        async with factory()() as conn, conn.transaction(), conn.cursor() as cur:
+            await done.effects(cur)
+
+    async def both():
+        await asyncio.gather(one("w1"), one("w2"))
+
+    run(both())
+    assert len(sarvam.calls) == 2 and len(stored(did)) == (0 if refunded else 1)
+
+
+def test_without_a_provider_nothing_runs_and_nothing_is_stored(tx_client, voice):  # noqa: F811
+    path, did, _, headers = voice
+    tx_client.post(path, headers=headers)
+    work(VoiceTranscriptionHandler(AudioRepository(factory()), tx_client.store, None), did)
+    assert last_job(did) == ("failed", 1, "providers_disabled") and stored(did) == []

@@ -24,7 +24,8 @@ Phase 9: whenever the donation's audio is resolved (URL written, or its own voic
 same completion transaction writes the realtime 'audio-ready' event (app.realtime.outbox.emit_audio_ready).
 
 voice_transcription (requested from the dashboard). Reads only the donation's own voice object (validated
-key, size-capped read), sends it to Sarvam and stores the transcript once.
+key, size-capped read), sends it to Sarvam and stores the transcript once. The donation is read again directly before
+the paid call, and the transcript is stored only if the donation is not fully reversed at that moment (Q-69).
 """
 
 import hashlib
@@ -292,17 +293,20 @@ class VoiceTranscriptionHandler:
                  provider: TranscriptionProvider | None) -> None:
         self.repo, self.store, self.provider = repo, store, provider
 
+    @staticmethod
+    def _skip(d: dict | None) -> Done | None:
+        reason = ("donation_missing" if d is None
+                  else "already_transcribed" if d["transcribed"]
+                  else "not_eligible" if d["payment_status"] != "success" or not d["voice_message_url"]
+                  else "reversed" if d["fully_reversed"]  # Q-69: also when it was reversed after the request
+                  else None)
+        return Done({"outcome": "skipped", "reason": reason}) if reason else None
+
     async def run(self, job: Job) -> Done:
         did = _donation_id(job)
         d = await self.repo.donation_context(did)
-        if d is None:
-            return Done({"outcome": "skipped", "reason": "donation_missing"})
-        if d["transcribed"]:
-            return Done({"outcome": "skipped", "reason": "already_transcribed"})
-        if d["payment_status"] != "success" or not d["voice_message_url"]:
-            return Done({"outcome": "skipped", "reason": "not_eligible"})
-        if d["fully_reversed"]:  # Q-69: also when it was reversed after the request
-            return Done({"outcome": "skipped", "reason": "reversed"})
+        if skip := self._skip(d):
+            return skip
         if self.provider is None or self.store is None:
             raise Permanent("providers_disabled")
         try:  # only ever this donation's own Phase 6 voice object in this environment's bucket
@@ -318,11 +322,14 @@ class VoiceTranscriptionHandler:
             if "NoSuchKey" in str(exc) or "404" in str(exc):
                 raise Permanent("voice_missing") from None
             raise Retryable("storage_unavailable") from None
+        if skip := self._skip(await self.repo.donation_context(did)):  # it may have changed while the file was fetched
+            return skip
         transcript = await self.provider.transcribe(audio)
 
         async def effects(cur) -> None:
-            await self.repo.insert_transcript(cur, donation_id=did, streamer_id=d["streamer_id"],
-                                              transcript=transcript, model=self.provider.model)
+            if not await self.repo.insert_transcript(cur, donation_id=did, streamer_id=d["streamer_id"],
+                                                     transcript=transcript, model=self.provider.model):
+                log.info("transcript not stored", extra={"reason": "reversed_or_already_transcribed"})
         return Done({"outcome": "transcribed", "chars": len(transcript)}, effects)
 
     async def fallback(self, job: Job, reason: str) -> Effects | None:

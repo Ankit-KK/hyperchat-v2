@@ -74,6 +74,7 @@ class FakeRepo:
 
     async def insert_transcript(self, cur, **kw):
         self.transcripts[kw["donation_id"]] = kw
+        return True
 
 
 class FakeSpeech:
@@ -534,6 +535,22 @@ def test_transcription_never_fetches_other_urls(url):
 def test_transcription_skips(row, reason):
     done, _, sarvam = transcribe(row)
     assert done.result["reason"] == reason and sarvam.calls == []
+
+
+@pytest.mark.parametrize("change, reason", [({"fully_reversed": True}, "reversed"), ({"transcribed": True}, "already_transcribed"),
+                                            (None, "donation_missing")])
+def test_transcription_checks_again_after_the_fetch_and_before_the_paid_call(change, reason):
+    repo, store, sarvam = FakeRepo(donation(voice_message_url=f"{BASE}/{VOICE_KEY}")), InMemoryObjectStore(BASE), FakeSarvam()
+    store.objects[VOICE_KEY] = StoredObject(b"OPUS-BYTES", "audio/webm", "", {})
+    fetch = store.get_voice
+
+    async def get_voice(key, **kw):
+        repo.row = {**repo.row, **change} if change else None
+        return await fetch(key, **kw)
+    store.get_voice = get_voice
+    job = Job(str(uuid.uuid4()), "voice_transcription", DID, {"donation_id": DID}, 1, 3, "w", False)
+    done = asyncio.run(VoiceTranscriptionHandler(repo, store, sarvam).run(job))
+    assert done.result == {"outcome": "skipped", "reason": reason} and sarvam.calls == [] and done.effects is None
 
 
 def test_transcription_failures():
