@@ -18,7 +18,10 @@ Revises: 0113  (TEMPORARY down_revision 0099: 0100-0113 are not on main yet; the
   Never an address, a Google id or a token.
 * admin_closed_history(since, until): when and by whom something was recorded in the tables hyperchat_app may not read.
   An action code, the administrator or 'operator', and for a fee change the creator. Never an amount, a payment id, a
-  reason, a file name, a KYC decision or an account. The tables stay closed: no grant on them changes.
+  reason, a file name, a KYC decision or an account. The database enforces it (Q-80, Q-87): the function belongs to
+  hyperchat_history (NOLOGIN, deploy/postgres/roles.sql), which may SELECT exactly the columns named here and nothing
+  else, so even a changed body could read no amount. hyperchat_app gets EXECUTE only; the tables stay closed to it.
+  roles.sql runs before this migration: without the role or its one membership the upgrade stops, changing nothing.
 * Nine columns that name a person lose ON DELETE SET NULL and keep the id, as the newer tables already do: seven history
   tables, who invited an account, and who lifted a donor ban (no other record names them). What was already emptied
   stays unknown.
@@ -28,6 +31,7 @@ No automatic deletion. Downgrade refuses (changing nothing) while a change is re
 
 import importlib.util
 import pathlib
+import re
 
 from alembic import op
 
@@ -69,6 +73,7 @@ CHANGES = {
 RECORD = "public.admin_account_record(text, uuid, uuid, uuid, uuid, text[], text, text, boolean, boolean, integer)"
 LINK_RECORD = "public.admin_google_link_record()"
 CLOSED = "public.admin_closed_history(timestamptz, timestamptz)"
+READER = "hyperchat_history"
 KEPT_ACTORS = (("creator_status_events", "actor_user_id"), ("application_events", "actor_user_id"),
                ("kyc_events", "actor_user_id"), ("moderation_actions", "actor_user_id"),
                ("agency_application_events", "actor_user_id"), ("agency_affiliation_events", "actor_user_id"),
@@ -201,6 +206,23 @@ CLOSED_SQL = f"""
         {" UNION ALL ".join(_closed(*source) for source in CLOSED_SOURCES)}
     $$
 """
+# table -> exactly the columns the function reads
+CLOSED_COLUMNS = {source[0]: sorted(set(re.findall(r"\bt\.(\w+)", _closed(*source)))) for source in CLOSED_SOURCES}
+
+
+def _create_closed() -> None:
+    """Created by the reader itself: an owner change would need the same CREATE, and only the owner's REVOKE takes
+    EXECUTE from PUBLIC. CREATE on the schema lasts for these statements only."""
+    op.execute(f"GRANT USAGE ON SCHEMA public TO {READER}")
+    for table, columns in CLOSED_COLUMNS.items():
+        op.execute(f"GRANT SELECT ({', '.join(columns)}) ON public.{table} TO {READER}")
+    op.execute(f"GRANT CREATE ON SCHEMA public TO {READER}")
+    op.execute(f"SET LOCAL ROLE {READER}")
+    op.execute(CLOSED_SQL)
+    op.execute(f"REVOKE ALL ON FUNCTION {CLOSED} FROM {EVERYONE}")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {CLOSED} TO hyperchat_app")
+    op.execute("SET LOCAL ROLE hyperchat_owner")  # what env.py set; never RESET (that is the migrator)
+    op.execute(f"REVOKE CREATE ON SCHEMA public FROM {READER}")
 
 
 def upgrade() -> None:
@@ -215,7 +237,7 @@ def upgrade() -> None:
     op.execute(f"CREATE TRIGGER admin_account_events_append_only_truncate BEFORE TRUNCATE ON {EVENTS} "
                "FOR EACH STATEMENT EXECUTE FUNCTION public.ledger_entries_append_only()")
     op.execute(RECORD_SQL)
-    op.execute(CLOSED_SQL)
+    _create_closed()
     op.execute(LINKED_SQL)
     op.execute("CREATE TRIGGER admin_google_link_record AFTER INSERT ON public.user_identities "
                "FOR EACH ROW EXECUTE FUNCTION public.admin_google_link_record()")
@@ -223,9 +245,8 @@ def upgrade() -> None:
         op.execute(f"ALTER TABLE public.{table} DROP CONSTRAINT {table}_{column}_fkey")
     op.execute(f"REVOKE ALL ON {EVENTS} FROM {EVERYONE}")
     op.execute(f"GRANT SELECT ON {EVENTS} TO hyperchat_app, hyperchat_readonly")
-    op.execute(f"REVOKE ALL ON FUNCTION {RECORD}, {CLOSED}, {LINK_RECORD} FROM {EVERYONE}")
+    op.execute(f"REVOKE ALL ON FUNCTION {RECORD}, {LINK_RECORD} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {RECORD} TO hyperchat_app, hyperchat_auth")
-    op.execute(f"GRANT EXECUTE ON FUNCTION {CLOSED} TO hyperchat_app")
 
 
 def downgrade() -> None:
@@ -246,5 +267,11 @@ def downgrade() -> None:
         op.execute(f"ALTER TABLE public.{table} ADD CONSTRAINT {table}_{column}_fkey FOREIGN KEY ({column}) "
                    "REFERENCES public.users(id) ON DELETE SET NULL")
     op.execute("DROP TRIGGER admin_google_link_record ON public.user_identities")
-    op.execute(f"DROP FUNCTION {RECORD}, {CLOSED}, {LINK_RECORD}")
+    op.execute(f"DROP FUNCTION {RECORD}, {LINK_RECORD}")
+    op.execute(f"SET LOCAL ROLE {READER}")
+    op.execute(f"DROP FUNCTION {CLOSED}")
+    op.execute("SET LOCAL ROLE hyperchat_owner")
+    for table, columns in CLOSED_COLUMNS.items():
+        op.execute(f"REVOKE SELECT ({', '.join(columns)}) ON public.{table} FROM {READER}")
+    op.execute(f"REVOKE USAGE ON SCHEMA public FROM {READER}")  # the role then holds nothing here
     op.execute(f"DROP TABLE {EVENTS}")

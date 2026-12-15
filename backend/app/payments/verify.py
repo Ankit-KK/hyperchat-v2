@@ -35,7 +35,8 @@ from app.public.pricing import EXCHANGE_RATES_TO_INR
 
 # 6a-3.0: the current-state replica ranks Stripe evidence by Stripe's lattice (Stripe reversals stage A)
 # 6a-2.16: each finding carries its severity and rank; REF_FORMAT ends at \Z
-VERIFIER_VERSION = "6a-3.0"
+# 6a-3.1: one more designed membership from 0114 on, and everything its role holds (owner decision Q-87)
+VERIFIER_VERSION = "6a-3.1"
 EXPECTED_HEAD = "0034"  # the base the I10 pins below describe; EXPECTED_HEADS is derived from HEAD_DELTAS
 MIN_SERVER = 150000
 READONLY_ROLE = "hyperchat_readonly"
@@ -547,6 +548,38 @@ CAT_FUNCTIONS = """SELECT n.nspname::text AS schema, p.proname::text AS name,
     JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_catalog.pg_language l ON l.oid = p.prolang
     WHERE n.nspname = 'public' AND p.proname = ANY(%(names)s)"""
+
+# Q-87: everything a role is granted or owns in this database, whatever the schema (explicit entries, so PUBLIC's
+# rights do not show). 'other' is any dependency the first branches do not name: a type, a sequence of another kind,
+# default privileges, a large object, the database itself.
+CAT_HOLDINGS = """WITH g AS (SELECT r.oid, r.rolname::text AS role FROM pg_catalog.pg_roles r
+        WHERE r.rolname = ANY(%(roles)s))
+    SELECT g.role, 'relation' AS kind, n.nspname || '.' || c.relname AS object, '' AS col,
+        x.privilege_type::text AS privilege, x.is_grantable AS grantable
+    FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL aclexplode(c.relacl) x JOIN g ON g.oid = x.grantee
+    UNION ALL SELECT g.role, 'column', n.nspname || '.' || c.relname, a.attname::text, x.privilege_type::text,
+        x.is_grantable
+    FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL aclexplode(a.attacl) x JOIN g ON g.oid = x.grantee
+    UNION ALL SELECT g.role, 'function', n.nspname || '.' || p.proname || '('
+        || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')', '', x.privilege_type::text, x.is_grantable
+    FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+    CROSS JOIN LATERAL aclexplode(p.proacl) x JOIN g ON g.oid = x.grantee
+    UNION ALL SELECT g.role, 'schema', n.nspname::text, '', x.privilege_type::text, x.is_grantable
+    FROM pg_catalog.pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) x JOIN g ON g.oid = x.grantee
+    UNION ALL SELECT g.role, 'function', n.nspname || '.' || p.proname || '('
+        || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')', '', 'OWNER', false
+    FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace JOIN g ON g.oid = p.proowner
+    UNION ALL SELECT g.role, 'other', coalesce(i.type || ' ' || i.identity, 'unknown'), '', d.deptype::text, false
+    FROM pg_catalog.pg_shdepend d JOIN g ON g.oid = d.refobjid
+    JOIN pg_catalog.pg_class r ON r.oid = d.refclassid AND r.relname = 'pg_authid'
+    JOIN pg_catalog.pg_class k ON k.oid = d.classid
+    CROSS JOIN LATERAL pg_catalog.pg_identify_object(d.classid, d.objid, d.objsubid) i
+    WHERE d.dbid IN (0, (SELECT b.oid FROM pg_catalog.pg_database b WHERE b.datname = current_database()))
+      AND NOT (d.deptype = 'a' AND k.relname IN ('pg_class', 'pg_proc', 'pg_namespace'))
+      AND NOT (d.deptype = 'o' AND k.relname = 'pg_proc')"""
 
 
 def _select(cur, sql: str, params=None) -> list[dict]:
@@ -1346,6 +1379,12 @@ FN_ACL_BASELINE = {
 #                   nothing below its head), and only its absence from this head on is flagged.
 #   column_acls     {rel: frozenset((column, grantee, privilege))}: the exact column-level ACL entries of a scoped
 #                   relation (I6, N12); replaces that relation's entries (0034: none, COLUMN_ACL_BASELINE)
+#   memberships     frozenset((member, role)): one more designed membership edge from this head on, required and only with
+#                   INHERIT FALSE, SET TRUE, ADMIN FALSE. Only APPROVED_MEMBERSHIPS may be registered (Q-87); below its
+#                   head, and on a server before 16 (no such options), the edge is refused like any other.
+#   holdings        {role: frozenset((kind, object, column, privilege))}: exactly what the role owns and is granted in
+#                   the whole database from this head on (below it: nothing)
+#   owners          {function: role}: an expected function that does not belong to hyperchat_owner
 # Catalog queries read the union over all heads (the newest head's expectations); rows of a relation or an adopted
 # function not yet in the database head's scope are ignored, so a later head's object is "expected absent".
 _SCOPE_ARGS = "p_scope jsonb, p_created timestamp with time zone, p_command text, p_donation uuid"
@@ -1355,14 +1394,15 @@ RUNTIME_RIGHTS = {t: frozenset({("hyperchat_app", "INSERT")}) for t in APPEND_ON
 # login as roles.sql creates it; inherit None = not compared (roles.sql makes only the migrator NOINHERIT)
 ROLE_EXPECT = {n: {"login": n != OWNER, "inherit": False if n == MIGRATOR else None} for n in APP_ROLES}
 DELTA_KEYS = ("functions", "pins", "triggers", "configs", "definers", "fn_acls", "relations", "adopted", "table_acls",
-              "runtime_rights", "roles", "schema_usage", "column_acls",
+              "runtime_rights", "roles", "schema_usage", "column_acls", "memberships", "holdings", "owners",
               "data_reads")  # 0088: an earlier catalog-only relation the verifier reads from this head on
 
 
 def _delta(why: str, **keys) -> dict:
     """A head's registry entry: every key, empty unless given."""
     assert set(keys) <= set(DELTA_KEYS), keys
-    return {**{k: frozenset() if k in ("definers", "schema_usage", "data_reads") else {} for k in DELTA_KEYS},
+    return {**{k: frozenset() if k in ("definers", "schema_usage", "data_reads", "memberships") else {}
+               for k in DELTA_KEYS},
             **keys, "why": why}
 
 
@@ -1370,6 +1410,25 @@ def no_payment_delta(why: str) -> dict:
     """A registered head that adds or replaces nothing I10 verifies (why: the migration and why it is out of scope)."""
     return _delta("no payment-object delta: " + why)
 
+
+# Owner decision Q-87 (2026-12-15): the one membership besides owner -> migrator; another needs its own decision
+APPROVED_MEMBERSHIPS = frozenset({(OWNER, "hyperchat_history")})
+# 0114: the columns hyperchat_history may read (never an amount, a currency or a reference), by relation
+_HISTORY_PAYMENT = {
+    "payment_refund_confirmations": ("actor_user_id", "created_at"),
+    "ledger_settlement_batches": ("imported_at", "imported_by"),
+    "ledger_settlement_receipts": ("entered_at",),
+    "ledger_settlement_sync_requests": ("requested_at", "requested_by"),
+    "ledger_payout_rules": ("recorded_at",),
+    "ledger_creator_rates": ("actor_user_id", "recorded_at", "streamer_id"),
+    "payment_recovery_events": ("created_at",),
+    "payment_security_events": ("created_at",),
+    "payment_evidence_mismatch_resolutions": ("resolved_at",),
+    "stripe_reconciler_resolutions": ("resolved_at",),
+}
+HISTORY_COLUMNS = {**_HISTORY_PAYMENT, "kyc_identity_match_resolutions": ("created_at", "reviewer_user_id"),
+                   "onboarding_settings_events": ("auto_activation", "created_at"), "stepup_events": ("at", "event")}
+_HISTORY_ARGS = "p_since timestamp with time zone, p_until timestamp with time zone"
 
 # 0054 (P5): the state columns the runtime roles may UPDATE, the monitor's donations columns, the new definers
 _P5_RUNTIME = ("hyperchat_app", "hyperchat_worker")
@@ -2567,10 +2626,27 @@ HEAD_DELTAS = {
         roles={"hyperchat_settle": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_settle"}),
     ),
-    "0114": no_payment_delta("the admin account history (Q-75, owner 2026-12-15): admin_account_events (new table, not "
-                             "TRIGGER_RELS) and the definers admin_account_record and admin_closed_history (not pinned); "
-                             "the second only reads times, action codes and administrators of closed payment and ledger "
-                             "tables, whose grants do not change; nine actor columns lose a foreign key to users"),
+    "0114": _delta(
+        "the admin account history (Q-75, Q-80, Q-87, owner 2026-12-15): admin_closed_history reads times, action codes "
+        "and administrators of closed payment and ledger tables. It belongs to hyperchat_history (NOLOGIN NOINHERIT), "
+        "whose only member is hyperchat_owner (SET only), with SELECT on exactly those columns and no write; "
+        "hyperchat_app may execute it. Table grants do not change. Out of scope: admin_account_events, its writer "
+        "admin_account_record, and nine actor columns that lose a foreign key to users.",
+        functions={"admin_closed_history": _fn(_HISTORY_ARGS, "record", "sql", _SPT_ONLY, volatile="s")},
+        pins={"admin_closed_history": "4c1da4039dc2ab5e04a047c320b5ac7c"},  # md5(prosrc)
+        definers=frozenset({"admin_closed_history"}),
+        fn_acls={"admin_closed_history": frozenset({"hyperchat_app"})},
+        table_acls={rel: {"hyperchat_readonly": ("SELECT",)} for rel in _HISTORY_PAYMENT},  # unchanged
+        column_acls={rel: frozenset((c, "hyperchat_history", "SELECT") for c in cols)
+                     for rel, cols in _HISTORY_PAYMENT.items()},
+        roles={"hyperchat_history": {"login": False, "inherit": False}},
+        schema_usage=frozenset({"hyperchat_history"}),
+        memberships=APPROVED_MEMBERSHIPS,
+        owners={"admin_closed_history": "hyperchat_history"},
+        holdings={"hyperchat_history": frozenset({
+            ("function", f"public.admin_closed_history({_HISTORY_ARGS})", "", "OWNER"), ("schema", "public", "", "USAGE"),
+            *(("column", f"public.{rel}", c, "SELECT") for rel, cols in HISTORY_COLUMNS.items() for c in cols)})},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD
@@ -2607,6 +2683,9 @@ def _check_registry(deltas: dict) -> None:
             assert all(isinstance(x, bool) for x in a.values()), (h, name)
         roles |= set(d["roles"])
         assert isinstance(d["schema_usage"], frozenset) and d["schema_usage"] <= roles - {OWNER, MIGRATOR}, h
+        assert isinstance(d["memberships"], frozenset) and d["memberships"] <= APPROVED_MEMBERSHIPS and {
+            n for e in d["memberships"] for n in e} <= roles, (h, d["memberships"])
+        assert set(d["owners"]) <= fns and set(d["owners"].values()) | set(d["holdings"]) <= roles - {OWNER, MIGRATOR}, h
         for rel, entries in d["column_acls"].items():  # N12: (column, grantee, privilege), never the owner
             assert rel in rights and isinstance(entries, frozenset) and all(
                 isinstance(e, tuple) and len(e) == 3 and all(isinstance(x, str) and x for x in e)
@@ -2635,6 +2714,9 @@ class Expectations:
     adopted: frozenset
     schema_usage: frozenset = frozenset(RUNTIME_ROLES)  # I2: the roles holding USAGE on public (0007: the runtime roles)
     column_acl: frozenset = frozenset()  # I6 (N12): {(rel, column, grantee, privilege)}; 0034: COLUMN_ACL_BASELINE
+    memberships: frozenset = frozenset()  # Q-87: {(member, role)} required beside owner -> migrator
+    holdings: dict = field(default_factory=dict)  # role -> {(kind, object, column, privilege)}: exactly these
+    owners: dict = field(default_factory=dict)  # function -> its owner, where that is not hyperchat_owner
 
     @property
     def owned_relations(self) -> tuple:
@@ -2661,6 +2743,7 @@ def head_expectations(head: str) -> Expectations:
     no_data, runtime, adopted = set(), dict(RUNTIME_RIGHTS), set()
     roles = {n: dict(a) for n, a in ROLE_EXPECT.items()}
     usage = frozenset(RUNTIME_ROLES)
+    members, holdings, owners = frozenset(), {}, {}
     columns = {}  # rel -> {(column, grantee, privilege)}: COLUMN_ACL_BASELINE (empty at 0034) folded per relation
     for rel, col, g, p in COLUMN_ACL_BASELINE:
         columns.setdefault(rel, set()).add((col, g, p))
@@ -2687,10 +2770,14 @@ def head_expectations(head: str) -> Expectations:
         roles |= {n: dict(a) for n, a in d["roles"].items()}
         usage |= d["schema_usage"]
         columns |= {rel: set(entries) for rel, entries in d["column_acls"].items()}
+        members |= d["memberships"]
+        holdings |= d["holdings"]
+        owners |= d["owners"]
         if h == head:
             return Expectations(h, fns, pins, triggers, definers, fn_acls, grants, tuple(read), tuple(rights),
                                 tuple(trig), frozenset(no_data), runtime, roles, frozenset(adopted), usage,
-                                frozenset((rel, *e) for rel, es in columns.items() for e in es))
+                                frozenset((rel, *e) for rel, es in columns.items() for e in es), members, holdings,
+                                owners)
     raise KeyError(head)
 
 
@@ -2837,7 +2924,13 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
             continue
         if (member in predefined and role in predefined) or member in trusted:
             continue
+        # Q-87: the designed edge with exactly its options; PG15 has none (and the owner inherits), so never there
+        if (member, role) in hx.memberships and version >= 160000 and (
+                m["admin_option"], m["inherit_option"], m["set_option"]) == (False, False, True):
+            continue
         flag("role", member, f"role_edge:{member}->{role}")
+    for member, role in sorted(hx.memberships - {(a, b) for a, b, _ in each(edges)}):
+        flag("role", member, f"role_edge_missing:{member}->{role}")
 
     out_edges = defaultdict(list)  # member -> its edges, built once (same edges, same order as before)
     for member, role, m in each(edges):
@@ -3032,6 +3125,19 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
             if rel in hx.rights_relations:
                 compare("table", rel, "column_acl", f"{rel}.{col}", got.get((rel, col), set()), base[(rel, col)])
 
+    # Q-87: a role with registered holdings owns and is granted exactly these in the whole database, nothing earlier
+    held = defaultdict(set)
+    for row in each(cat["holdings"]):
+        held[row["role"]].add((row["kind"], row["object"], row["col"], row["privilege"]))
+        if row["grantable"]:
+            flag("role", row["role"], f"grant_option:{row['kind']}:{row['object']}:{row['role']}")
+    for name in sorted(union.holdings):
+        want = hx.holdings.get(name, frozenset())
+        for entry in each(sort(held[name] - want)):
+            flag("role", name, "role_holding:" + ":".join((name, *entry)))
+        for entry in sorted(want - held[name]):
+            flag("role", name, "role_holding_missing:" + ":".join((name, *entry)))
+
     # §5.5 triggers: exact binding; any other trigger on these relations is unexpected
     live = {(t["rel"], t["name"]): t for t in each(cat["triggers"])}
     for key, (fn, timing, level, events) in sorted(trigger_pins.items()):
@@ -3077,7 +3183,7 @@ def i10_problems(cat: dict, version: int, admins=frozenset(), work=None, check=N
                 flag("function", name, f"function_attr:{col}")
         if bool(f["prosecdef"]) != (name in definers):
             flag("function", name, "security")
-        if f["owner"] != OWNER:
+        if f["owner"] != hx.owners.get(name, OWNER):
             flag("function", name, f"ownership:{name}")
         src = fn_pins.get(name, UNVERIFIED)
         if name in PIN_ROWS and PIN_ROWS[name] not in active:
@@ -3188,7 +3294,7 @@ class Verifier:
             "table_acl": q(CAT_TABLE_ACL, rels), "column_acl": q(CAT_COLUMN_ACL, rels),
             "triggers": q(CAT_TRIGGERS, {"rels": list(union.trigger_relations)}),
             "rules": q(CAT_RULES, {"rels": list(union.read_relations)}),
-            "functions": q(CAT_FUNCTIONS, names),
+            "functions": q(CAT_FUNCTIONS, names), "holdings": q(CAT_HOLDINGS, {"roles": sorted(union.holdings)}),
         }
 
     def in_scope_donation(self, did: str, streamer_id: str | None = None) -> bool:
@@ -4468,7 +4574,7 @@ _APPROVED_SQL = frozenset({
     RUNS, CUT_ROWS, REF_EVENTS, FP_SETS, EVIDENCE_CUTS, FP_CUT, FP_NOW, CAT_ROLES, CAT_MEMBERS_16, CAT_MEMBERS_15,
     CAT_DATABASE, CAT_RELATIONS, CAT_SCHEMA, CAT_TABLE_RIGHTS, CAT_TABLE_RIGHTS_17, CAT_COLUMN_RIGHTS, CAT_FUNCTION_RIGHTS,
     CAT_SCHEMA_CREATE, CAT_FUNCTION_ACL, CAT_SCHEMA_ACL, CAT_TABLE_ACL, CAT_COLUMN_ACL, CAT_TRIGGERS, CAT_RULES,
-    CAT_FUNCTIONS,
+    CAT_FUNCTIONS, CAT_HOLDINGS,
 })
 
 

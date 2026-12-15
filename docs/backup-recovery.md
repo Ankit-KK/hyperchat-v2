@@ -120,10 +120,10 @@ DEV moved to PostgreSQL 17, so a DEV host keeps the 15 binaries while any 15 set
 - **`restore_valid`:**
   - a complete single-transaction restore into the **same major version**;
   - the Alembic head equals both the manifest and this checkout's newest migration;
-  - every object is owned by `hyperchat_owner`;
+  - every object is owned by `hyperchat_owner`, except `admin_closed_history()` (from 0114 on: exactly `hyperchat_history`);
   - no privileges for `PUBLIC`;
   - every guard trigger (`aaa_`/`aab_`/`aac_`) is enabled;
-  - every runtime role (all nine `roles.sql` login roles but the migrator) exists, and none holds a privilege beyond
+  - every runtime role (every role of `roles.sql` but the owner and the migrator) exists, and none holds a privilege beyond
     `backend/app/backup/protected_objects.json` (T26): per function (EXECUTE) and per table and privilege, the roles
     allowed and the revision from which that holds, so an older set's wider grant is not a leak. The file is
     generated from a clean step-by-step migration (`tests/backup/protected_objects_gen.py`) and a database test

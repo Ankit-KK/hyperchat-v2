@@ -7675,6 +7675,26 @@ def test_0098_round_trip_restores_0083s_unsettled_reader_and_the_downgrade_refus
     assert _version() == HEAD
 
 
+@pytest.mark.parametrize("missing", ["REVOKE hyperchat_history FROM hyperchat_owner",
+                                     "GRANT hyperchat_history TO hyperchat_owner WITH SET FALSE"])
+def test_0114_stops_and_changes_nothing_without_its_membership(monkeypatch, missing):
+    """roles.sql runs before the upgrade (Q-87): without the membership it grants, the whole upgrade is rolled back."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("0114").down_revision
+    command.downgrade(cfg, base)
+    with psycopg.connect(os.environ["HYPERCHAT_TEST_VERIFY_ADMIN"], autocommit=True) as admin:
+        try:
+            admin.execute(missing)
+            with pytest.raises(Exception, match="permission denied to set role"):
+                command.upgrade(cfg, "0114")
+            assert _version() == base and "admin_account_events" not in _tables()
+        finally:
+            admin.execute("GRANT hyperchat_history TO hyperchat_owner WITH ADMIN FALSE, INHERIT FALSE, SET TRUE")
+            command.upgrade(cfg, "head")
+
+
 def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_recorded(monkeypatch):
     """Down and back leaves no object and restores the nine foreign keys; a deleted account stays named; the downgrade
     refuses, changing nothing, while a change is recorded or a history names a deleted account. Head-agnostic."""
@@ -7692,11 +7712,19 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
             return (conn.execute("SELECT to_regclass('public.admin_account_events') IS NOT NULL, (SELECT count(*) FROM "
                                  "pg_proc WHERE proname IN ('admin_account_record', 'admin_closed_history', 'admin_google_link_record'))").fetchone()
                     + (keys,))
+    def reader() -> tuple:  # what hyperchat_history (Q-87) owns and is granted in this database
+        with _owner() as conn:
+            return conn.execute(
+                "SELECT count(*) FILTER (WHERE deptype = 'o'), count(*) FILTER (WHERE deptype = 'a'), "
+                "has_schema_privilege('hyperchat_history', 'public', 'CREATE') FROM pg_shdepend WHERE refobjid = "
+                "'hyperchat_history'::regrole AND dbid IN (0, (SELECT oid FROM pg_database WHERE datname = "
+                "current_database()))").fetchone()
     uid = sid = None
+    grants = 1 + sum(map(len, script.module.CLOSED_COLUMNS.values()))  # USAGE on the schema, and each column
     try:
-        assert len(kept) == 9 and state() == (True, 3, 0)
+        assert len(kept) == 9 and state() == (True, 3, 0) and reader() == (1, grants, False)
         command.downgrade(cfg, base)
-        assert state() == (False, 0, 9)
+        assert state() == (False, 0, 9) and reader() == (0, 0, False)  # the role can then be dropped
         with _owner() as conn:  # an administrator's Google link from before 0114
             linked = conn.execute("INSERT INTO public.stepup_events (event, user_id, operator, detail, at) VALUES "
                                   "('identity_linked', gen_random_uuid(), 'migtest-who', '{\"google_email\": \"g@x.invalid\"}', "
