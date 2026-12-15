@@ -71,6 +71,8 @@ of the whole image is used. A profile upload with a crop is refused (400).
 
 - **Rate limit**: 20 upload attempts per creator per day (both kinds together, refused ones included), in
   `public.rate_limits` (`creator:<uuid>`, bucket `upload:creator-image`, 24 h window). 429 beyond that.
+- **Refusals are logged**: a 400, 413, 415 or 422 from the upload itself writes one `creator_image_rejected` security
+  event with the fixed reason code and the creator id, never the file or its name.
 - **One upload at a time** per creator and kind: 409 `image_upload_in_progress` while another one is writing.
 - **Decode slots**: at most 2 images are processed at once per API process; a third gets 503 `image_busy`
   (try again). Each slot may hold one pooled database connection while it writes.

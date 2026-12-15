@@ -36,7 +36,7 @@ worker (python -m app.worker, hyperchat-worker.service, N slots)
 A permanent failure or the last failed attempt fails the job and runs the kind's fallback in the same transaction: for donation audio, the silence URL.
 
 ## Donation audio (`donation_audio`)
-The donation is re-read when the job runs. If it is gone, unpaid, no longer approved, or already has `tts_audio_url`, the job finishes as `skipped`. Otherwise, in the legacy order:
+The donation is re-read when the job runs. If it is gone, unpaid, no longer approved, fully refunded or reversed (`app.payments.figures.FULLY_REVERSED`, REQ-P1), or already has `tts_audio_url`, the job finishes as `skipped`. Nothing queues it again by itself if the reversal is later undone (a dispute won): use the manual enqueue above, then replay it (the queue takes nothing older than 24 hours). Otherwise, in the legacy order:
 
 1. **hypersound**: nothing to generate.
 2. **voice message**: nothing to generate. The URL must be this creator's Phase 6 upload key in this environment's bucket, and the object must exist.
