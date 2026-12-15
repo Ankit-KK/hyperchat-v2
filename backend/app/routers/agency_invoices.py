@@ -456,7 +456,7 @@ async def record_invoice_payment(invoice_id: str, body: PaymentIn, request: Requ
         "%s, %s, %s, %s, %s, %s, %s)",
         (invoice_id, current.user.id, body.paid_on, body.method, body.reference, body.note, body.payout_line_ref), "paid")
     security_event("agency_invoice_paid", level=20, user_id=current.user.id, invoice_id=invoice_id,
-                   payment_id=payment_id, client_ip=client_ip(request))
+                   client_ip=client_ip(request))
     return {"id": invoice_id, "state": "paid", "payment_id": payment_id}
 
 
@@ -473,5 +473,5 @@ async def void_invoice_payment(invoice_id: str, body: VoidIn, request: Request,
         request, grant, "SELECT o_result, o_payment_id::text FROM public.agency_invoice_payment_void(%s, %s, %s)",
         (invoice_id, current.user.id, body.reason), "voided")
     security_event("agency_invoice_payment_voided", level=20, user_id=current.user.id, invoice_id=invoice_id,
-                   payment_id=payment_id, client_ip=client_ip(request))
+                   client_ip=client_ip(request))
     return {"id": invoice_id, "state": "approved", "payment_id": payment_id}

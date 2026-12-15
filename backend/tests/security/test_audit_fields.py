@@ -40,6 +40,8 @@ RECOVERY = {
     "agency_closed": {"agency_id", "reason"},
     "agency_suspended": {"agency_id", "reason"},
     "agency_invoice_decided": {"invoice_id", "action"},
+    "agency_invoice_paid": {"invoice_id"},
+    "agency_invoice_payment_voided": {"invoice_id"},
     "agency_invoice_threshold_set": {"agency_id", "threshold_id"},
     "agency_verification_revoked": {"agency_id"},
     "payout_batch_rejected": {"batch_id"},
