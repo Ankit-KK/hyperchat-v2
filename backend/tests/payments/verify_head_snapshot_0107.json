@@ -33047,10 +33047,10 @@
   }
  },
  "heads": {
-  "0107": "25ecf22340a1f0e1ba53d303add067c3622c192a67f8f4264e87786ac374243e"
+  "0107": "c8727cfe4183706ce79fdd5c6cd3394bf8d1967fdb43948584ae917b02bcbb88"
  },
  "snapshots": {
-  "25ecf22340a1f0e1ba53d303add067c3622c192a67f8f4264e87786ac374243e": {
+  "c8727cfe4183706ce79fdd5c6cd3394bf8d1967fdb43948584ae917b02bcbb88": {
    "column_acl": [
     [
      "donations",
@@ -35321,7 +35321,7 @@
     "system_alert_batch_delivered": "2b736dbc1b1b2afdc222e482da5a2f1e",
     "system_alert_channel_wait": "01b1972307bf8d317428f0521597b97b",
     "system_alert_claim": "ce8cc6054b183c7992b48a85bf6f9b55",
-    "system_alert_claim_batch": "23612043d1c904ed6932269dec27a8b2",
+    "system_alert_claim_batch": "444b9e8525332cd4e5773c13fe71ad87",
     "system_alert_delivered": "3f4ccc40bbc69cbee2b9e26c814f7337",
     "system_alert_delivery_status": "0dac4ee63f7b221ac607b0f924bdf15f",
     "system_alert_rearm": "a4d5a79fd83df63e48204ec9c3c1ec03",

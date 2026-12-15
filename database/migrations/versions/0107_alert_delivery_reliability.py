@@ -250,6 +250,7 @@ DECLARE
     s public.alert_delivery_state%ROWTYPE;
     v_batch jsonb;
 BEGIN
+    {FIRST_USE}
     SELECT * INTO s FROM public.alert_delivery_state FOR UPDATE SKIP LOCKED;
     IF NOT FOUND OR s.failures > 0 THEN
         RETURN NULL;  -- only a working channel gets a notice or a summary; system_alert_claim probes a failing one
