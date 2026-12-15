@@ -9,7 +9,7 @@ the owner's audited rate rows, as the owner requires: no runtime path sets a rat
 import os
 import secrets
 import threading
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import psycopg
@@ -23,6 +23,7 @@ from tests.integration import (DOMAIN, db, fixture_db, make_donation, make_user,
 from tests.onboarding.conftest import set_enforcement
 from tests.payments.test_accounting_db import _apply, _creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_activation_db import _revert, _run
+from tests.stepup.test_stepup_db import present
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 LEDGER = "hyperchat_ledger"
@@ -43,6 +44,7 @@ FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_
              "public.ledger_entries_append_only()": set(),
              "public.ledger_creator_rates_guard()": set(),
              "public.ledger_creator_rate_set(uuid, integer, timestamp with time zone, text, uuid)": {"hyperchat_app"},
+             "public.ledger_admin_creator_rates(uuid, uuid, integer, integer)": {"hyperchat_app"},  # 0102
              # 0072 (L2): the commission reversal seam and the refusing seams, owner-only
              "public.ledger_reversal_state(uuid)": set(),
              "public.ledger_holdback_apply(uuid, bigint)": set(),
@@ -123,9 +125,19 @@ def _admin(active: bool = True, role: str = "admin") -> str:
     return make_user(f"ledger-{role}-{secrets.token_hex(4)}{DOMAIN}", role=role, is_active=active)
 
 
-def _rate_set(sid: str, fee_bp, actor: str, *, at=None, reason: str = "test: an audited rate change") -> tuple:
-    """The admin path (L-FEE-1): the API role calls the definer with the acting user; (result, rate id)."""
-    with db("hyperchat_app") as conn:
+def fee_params(fee_bp, at, reason: str) -> dict:
+    """What an approval of this fee change is bound to (the creator is the target)."""
+    return {"fee_bp": fee_bp, "reason": reason.strip(),
+            "effective_from": at and at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")}
+
+
+def _rate_set(sid: str, fee_bp, actor: str, *, at=None, reason: str = "test: an audited rate change",
+              approved: bool = True) -> tuple:
+    """The admin path (L-FEE-1): the API role presents the actor's passkey grant (required since 0102) and calls the
+    definer with the acting user; (result, rate id). approved=False presents none: for a refusal that comes first."""
+    with db("hyperchat_app") as conn, conn.transaction():
+        if approved:
+            present(conn, actor, "creator.fee_rate.set", f"creator:{sid}", fee_params(fee_bp, at, reason))
         return conn.execute(SET_RATE, (sid, fee_bp, at, reason, actor)).fetchone()
 
 
@@ -289,7 +301,9 @@ def test_an_admin_sets_a_rate_and_the_audit_row_is_complete():
     assert (row["previous_rate_id"], row["previous_fee_bp"], row["previous_tds_bp"]) == (None, 1100, 0)  # the default
     assert (str(row["actor_user_id"]), row["actor_email"], row["reason"]) == (admin, email,
                                                                              "L-FEE-2 verified V1 rate of 10 %")
-    assert row["stepup_grant_id"] is None  # draft enforcement: the legacy path (no grant presented)
+    with fixture_db() as conn:  # 0102: the actor's own grant, claimed by this write, in draft too
+        assert conn.execute("SELECT user_id::text, claimed_anchor FROM public.stepup_grants WHERE id = %s",
+                            (row["stepup_grant_id"],)).fetchone() == (admin, "ledger_creator_rates.set")
     assert row["effective_from"] <= row["recorded_at"] + timedelta(seconds=1)
     result, second = _rate_set(sid, 0, admin)
     assert result == "set"
@@ -305,7 +319,7 @@ def test_creators_linked_accounts_and_anyone_but_an_active_admin_are_refused(who
              "linked_account": lambda: _admin(role="user"),
              "inactive_admin": lambda: _admin(active=False),
              "unknown": lambda: "00000000-0000-4000-8000-0000000000ab"}[who]()
-    assert _rate_set(sid, 0, actor) == ("not_authorized", None)
+    assert _rate_set(sid, 0, actor, approved=False) == ("not_authorized", None)
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.ledger_creator_rates WHERE streamer_id = %s",
                             (sid,)).fetchone()[0] == 0
@@ -332,7 +346,7 @@ def test_bad_rate_changes_are_refused_and_write_nothing(fee, at, reason, expect)
     if at == "past":
         with fixture_db() as conn:
             when = conn.execute("SELECT now() - interval '1 minute'").fetchone()[0]
-    assert _rate_set(sid, fee, _admin(), at=when, reason=reason) == (expect, None)
+    assert _rate_set(sid, fee, _admin(), at=when, reason=reason, approved=False) == (expect, None)
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.ledger_creator_rates WHERE streamer_id = %s",
                             (sid,)).fetchone()[0] == 0
@@ -343,12 +357,13 @@ def test_a_schedule_is_never_rewritten_a_new_rate_comes_after_the_newest():
     with fixture_db() as conn:
         later, sooner = conn.execute("SELECT now() + interval '2 days', now() + interval '1 day'").fetchone()
     assert _rate_set(sid, 1000, admin, at=later)[0] == "set"
-    assert _rate_set(sid, 0, admin, at=sooner) == ("not_after_latest", None)
+    assert _rate_set(sid, 0, admin, at=sooner, approved=False) == ("not_after_latest", None)
     assert _rate_set(sid, 1100, admin, at=later + timedelta(days=1))[0] == "set"
 
 
 def test_an_unknown_creator_is_refused():
-    assert _rate_set("00000000-0000-4000-8000-0000000000cd", 1000, _admin()) == ("not_found", None)
+    unknown = "00000000-0000-4000-8000-0000000000cd"
+    assert _rate_set(unknown, 1000, _admin(), approved=False) == ("not_found", None)
 
 
 def test_enforced_step_up_refuses_a_rate_change_without_its_grant():
@@ -356,7 +371,7 @@ def test_enforced_step_up_refuses_a_rate_change_without_its_grant():
     set_enforcement("active")
     try:
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="step-up required"):
-            _rate_set(sid, 1000, admin)
+            _rate_set(sid, 1000, admin, approved=False)
     finally:
         set_enforcement("draft")
     with fixture_db() as conn:
