@@ -65,6 +65,11 @@ export function overlayApi(token: string) {
     settings: async () => cast<OverlaySettings>(await api.get("/api/v1/obs/overlay-config", omit)),
     leaderboard: async () => cast<Leaderboard>(await api.get("/api/v1/obs/leaderboard", omit)),
     goal: (slug: string) => anon.get("/api/v1/public/streamers/{slug}/goal", { ...omit, params: { slug } }),
+    /** The alert this overlay may have missed while connecting: its realtime event as sent, or null. */
+    currentAlert: async () =>
+      cast<{ alert: { event: string; data: { event_id: string } } | null }>(
+        await api.get("/api/v1/obs/alerts/current", omit),
+      ),
     /**
      * The signed donor picture of an alert playing now (POST /obs/donations/{id}/picture, a 120 s URL), or null for any
      * refusal or no answer. The answer is an untyped dict in the OpenAPI document; only an https media_url is used.
