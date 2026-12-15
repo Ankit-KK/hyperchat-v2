@@ -2843,6 +2843,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/metrics/agencies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agency Count
+         * @description The number of approved, active partner agencies; nothing else about them is public.
+         */
+        get: operations["agency_count_api_v1_metrics_agencies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/metrics/platform": {
         parameters: {
             query?: never;
@@ -3839,6 +3859,11 @@ export interface components {
             cause: "agency_request" | "admin_decision" | "for_cause";
             /** Note */
             note: string;
+        };
+        /** AgencyCount */
+        AgencyCount: {
+            /** Active Agencies */
+            active_agencies: number;
         };
         /** AgencyForgotIn */
         AgencyForgotIn: {
@@ -10495,6 +10520,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agency_count_api_v1_metrics_agencies_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgencyCount"];
                 };
             };
         };

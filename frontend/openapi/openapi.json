@@ -431,6 +431,20 @@
         "title": "AgencyCloseIn",
         "type": "object"
       },
+      "AgencyCount": {
+        "additionalProperties": false,
+        "properties": {
+          "active_agencies": {
+            "title": "Active Agencies",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "active_agencies"
+        ],
+        "title": "AgencyCount",
+        "type": "object"
+      },
       "AgencyForgotIn": {
         "additionalProperties": false,
         "properties": {
@@ -12979,6 +12993,28 @@
         "summary": "Acknowledge Notice",
         "tags": [
           "dashboard"
+        ]
+      }
+    },
+    "/api/v1/metrics/agencies": {
+      "get": {
+        "description": "The number of approved, active partner agencies; nothing else about them is public.",
+        "operationId": "agency_count_api_v1_metrics_agencies_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgencyCount"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agency Count",
+        "tags": [
+          "public"
         ]
       }
     },

@@ -318,7 +318,8 @@ def json_keys(value) -> set[str]:
 
 def test_public_endpoints_need_no_auth_csrf_or_origin(app):
     streamer("authtest-open", soundboard_enabled=True)
-    urls = [f"{P}/authtest-open{s}" for s in ALL_PATHS] + ["/api/v1/metrics/platform", "/api/v1/metrics/showcase"]
+    urls = [f"{P}/authtest-open{s}" for s in ALL_PATHS] + ["/api/v1/metrics/platform", "/api/v1/metrics/showcase",
+                                                          "/api/v1/metrics/agencies"]
     for url in urls:
         r = app.get(url)                                                       # no cookie, no Origin (OBS)
         assert r.status_code == 200 and "set-cookie" not in r.headers, url
