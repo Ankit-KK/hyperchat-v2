@@ -72,6 +72,7 @@ def repositories() -> tuple[AdminRepository, PartnerRepository]:
 def test_every_account_change_writes_one_record_and_a_refused_or_unchanged_one_none(app):
     headers = signed_in(app, "hist-boss" + DOMAIN, role="admin")
     boss = _user_id("hist-boss" + DOMAIN)
+    app.app_state.admin.payment_accounts = frozenset({"primary"})
 
     def call(method: str, path: str, body: dict | None, expected: int = 200):
         r = app.request(method, f"{ADMIN}{path}", json=body, headers=headers)

@@ -7712,6 +7712,7 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
         with pytest.raises(Exception, match="downgrade of 0114 stopped"):
             command.downgrade(cfg, base)
         with _owner() as conn:
+            conn.execute("DELETE FROM public.creator_status_events WHERE streamer_id = %s", (sid,))
             conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
             conn.execute("INSERT INTO public.admin_account_events (action, actor_user_id, proof, subject_type, subject_id) "
                          "VALUES ('sessions_ended', %s, 'session', 'account', %s)", (uid, uid))
@@ -7731,6 +7732,8 @@ def test_0114_round_trip_keeps_who_and_its_downgrade_refuses_while_a_change_is_r
     finally:
         command.upgrade(cfg, "0114")
         with _owner() as conn:
+            conn.execute("DELETE FROM public.creator_status_events WHERE streamer_id = (SELECT id FROM public.streamers "
+                         "WHERE streamer_slug = 'migtest-who')")
             conn.execute("DELETE FROM public.streamers WHERE streamer_slug = 'migtest-who'")
             conn.execute("DELETE FROM public.users WHERE email = 'migtest-who@authtest.invalid'")
             conn.execute("ALTER TABLE public.admin_account_events DISABLE TRIGGER admin_account_events_append_only")
