@@ -257,7 +257,9 @@ describe("alerts overlay", () => {
     await live();
     expect(screen.getByText(/Seen sent/)).toBeTruthy();
     reload();
-    await live();
+    const ws = await live();
+    expect(screen.queryByText(/ sent /)).toBeNull();
+    act(() => ws.receive("audio-now-playing", missed("r1", "Seen").data, CH.alerts)); // its live copy, late
     expect(screen.queryByText(/ sent /)).toBeNull();
     answers["/api/v1/obs/alerts/current"] = () => json({ alert: missed("r2", "Newer") });
     reload();

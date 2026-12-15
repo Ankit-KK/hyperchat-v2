@@ -81,9 +81,10 @@ export function AlertsOverlay() {
 
   function show(event: string, data: Record<string, unknown>) {
     const next = alertFrom(event, data);
-    if (!next) return;
+    const id = data.event_id;
+    if (!next || (typeof id === "string" && id === lastShown.get())) return; // shown before a reload
     shows.current += 1;
-    lastShown.set(String(data.event_id));
+    if (typeof id === "string") lastShown.set(id);
     setAlert(next);
     if (next.hasPicture && obs.kind === "ready")
       void obs.api.picture(next.id).then((url) => url && setPicture({ id: next.id, url }));
@@ -97,7 +98,7 @@ export function AlertsOverlay() {
     const r = await obs.api.currentAlert();
     const missed = r.ok ? r.data.alert : null;
     // A live alert that came in meanwhile is the newer one.
-    if (!missed || shows.current !== before || missed.data.event_id === lastShown.get()) return;
+    if (!missed || shows.current !== before) return;
     const data: unknown = missed.data;
     if (fresh(data)) show(missed.event, data);
   }

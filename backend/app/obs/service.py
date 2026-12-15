@@ -147,7 +147,7 @@ class ObsService:
 
     async def current_alert(self, caller: ObsCaller, obs_tokens) -> dict:
         """The alert an overlay that just (re)connected may have missed: the newest one, rendered from the current state
-        exactly as the publisher sends it, with the same event_id (docs/obs-alert-recovery.md)."""
+        by the publisher's renderer, with the same event_id (docs/obs-alert-recovery.md)."""
         await self._overlay_streamer(caller, obs_tokens, "alerts")
         event = await self.realtime.latest_alert(caller.info.streamer_id)
         rendered = await Renderer(self.realtime, SILENCE_PATH).render(event) if event else None
