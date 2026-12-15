@@ -9,6 +9,7 @@ import logging
 import secrets
 import uuid
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from decimal import Decimal
 
 import psycopg
@@ -164,6 +165,44 @@ def test_expired_lease_is_reclaimed_and_the_old_worker_is_fenced_out(clean):
         assert await q.finish(second, "succeeded", result={"outcome": "ok"}, last_error=None)
     run(scenario())
     assert jobs(k) == [("succeeded", 2, "lease_expired", "donation_audio")]
+
+
+@pytest.mark.parametrize("kind", ["donation_audio", "moderator_notify"])
+@pytest.mark.parametrize("write", ["finish", "fail", "retry", "defer", "release"])
+def test_an_older_claim_of_the_same_worker_cannot_touch_the_job(clean, write, kind):
+    """The slots of one worker share its id. The older claim is refused although id and attempt number both match:
+    the newer one was given back once (release lowers attempts) and claimed again."""
+    k, q = key(), JobQueue(factory())
+    effects = []
+
+    async def effect(_cur):
+        effects.append(1)
+
+    def expire():
+        with fixture_db() as owner:
+            owner.execute("UPDATE public.jobs SET locked_until = now() - interval '1 second' WHERE dedupe_key = %s", (k,))
+
+    def row():
+        with db() as conn:
+            return conn.execute("SELECT status, attempts, locked_by, started_at, locked_until, last_error, result "
+                                "FROM public.jobs WHERE dedupe_key = %s", (k,)).fetchone()
+
+    async def scenario():
+        await q.enqueue(kind, k, {"donation_id": k})
+        old = await q.claim("w1", [kind])
+        expire()
+        assert await q.release(await q.claim("w1", [kind]))
+        new = await q.claim("w1", [kind])
+        assert new.id == old.id and new.locked_by == old.locked_by and new.started_at > old.started_at
+        stale = replace(old, attempts=new.attempts)  # the number is no proof either
+        before = row()
+        calls = {"finish": lambda j: q.finish(j, "succeeded", result={}, last_error=None, effects=effect),
+                 "fail": lambda j: q.finish(j, "failed", result={}, last_error="x", effects=effect),
+                 "retry": lambda j: q.retry(j, 5, "x"), "defer": lambda j: q.defer(j, 5, "x"),
+                 "release": lambda j: q.release(j)}
+        assert not await calls[write](stale) and row() == before and effects == []
+        assert await calls[write](new)
+    run(scenario())
 
 
 def test_retry_backoff_and_release(clean):
