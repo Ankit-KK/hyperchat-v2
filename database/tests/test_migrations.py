@@ -963,7 +963,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)",
                 # 0107 (ALERT-1): the delivery role's EXECUTE on the batch pair, app and readonly on the counts;
                 # test_0107 pins the round trip
-                "system_alert_claim_batch()", "system_alert_batch_delivered(uuid[],text,text)", "alert_delivery_health()")
+                "system_alert_claim_batch()", "system_alert_batch_delivered(uuid[],text,text)", "alert_delivery_health()",
+                "system_alert_delivery_status(timestamp with time zone,jsonb)", "alert_next_attempt_at()",
+                "system_alert_channel_wait(double precision)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
