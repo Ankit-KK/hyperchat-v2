@@ -156,7 +156,16 @@ def test_a_new_hour_reports_no_total_when_none_is_missing(caplog, clock):
 
 def test_only_the_named_refusals_are_bounded():
     """No other event, and above all no recovery event, may ever be suppressed."""
-    calls = [c for p in APP.rglob("*.py") for c in ast.walk(ast.parse(p.read_text(encoding="utf-8")))
-             if isinstance(c, ast.Call) and getattr(c.func, "id", getattr(c.func, "attr", None)) == "anonymous_refusal"]
-    assert len(calls) == 9 and {c.args[0].value for c in calls} == GUARDS.keys()
-    assert not GUARDS.keys() & RECOVERY.keys()
+    def calls(name):
+        return [(p.relative_to(APP).as_posix(), c) for p in sorted(APP.rglob("*.py"))
+                for c in ast.walk(ast.parse(p.read_text(encoding="utf-8")))
+                if isinstance(c, ast.Call) and getattr(c.func, "id", getattr(c.func, "attr", None)) == name]
+
+    anonymous = [c for _, c in calls("anonymous_refusal")]
+    assert len(anonymous) == 9 and {c.args[0].value for c in anonymous} == GUARDS.keys()
+    # the only ways into the bound: the anonymous refusals above, and refused creator image uploads
+    assert [(where, ast.unparse(c.args[0])) for where, c in calls("_bounded")] == [
+        ("security/refusals.py", "event"), ("security/refusals.py", "'creator_image_rejected'")]
+    assert [where for where, _ in calls("creator_image_refusal")] == ["onboarding/images.py",
+                                                                      "routers/creator_images.py"]
+    assert not (GUARDS.keys() | {"creator_image_rejected"}) & RECOVERY.keys()
