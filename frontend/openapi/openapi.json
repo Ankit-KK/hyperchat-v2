@@ -10407,6 +10407,61 @@
         ]
       }
     },
+    "/api/v1/agency/creators": {
+      "get": {
+        "description": "This agency's creators, newest partnership first: display name, onboarding state and partnership state with the\ndates. Never a donation or any money figure, a KYC detail, a reason or another agency's creator; a partnership\nstill in review or refused shows no name (an existing creator's identity is never revealed).",
+        "operationId": "list_creators_api_v1_agency_creators_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Creators",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
     "/api/v1/agency/dashboard": {
       "get": {
         "description": "The agency's own aggregates: its invitations and affiliations by coarse status. Counts only, filtered by the\nsession's agency in SQL; never another agency's records, a creator's identity or any money figure (commission is\nnot accrued yet).",

@@ -191,6 +191,23 @@ Review stages are not visible: an ambiguous match waiting for an admin and a cle
 `pending`, and a refusal is `closed`, so the agency learns nothing about another person. No creator name, KYC detail,
 donation or money figure appears (CR-20); commission figures come with the ledger lane.
 
+## The creator roster (11.12; read only, no migration)
+
+`GET /api/v1/agency/creators?limit=&offset=` (agency session, agency origin, access `full`; a restricted agency gets
+403 `agency_restricted`) lists the agency's **own** partnerships, newest first, with `total`:
+
+| Field | Meaning |
+|---|---|
+| `invitation_id` | the invitation that created the partnership: the handle for a termination request |
+| `display_name` | the creator's own display name once it has a creator page, else the name on its application; `null` while the row is in review or refused |
+| `onboarding` | `applied` (waiting for HyperChat's review), `declined`, `onboarding` (approved, not live yet), `active`, `inactive`; `null` while in review or refused |
+| `partnership` | `pending` (both review stages and the identity check), `active`, `closed` (a refusal) or `terminated`: the words of the invitation list and the dashboard |
+| `joined_at`, `ended_at` | when the creator accepted the agreement, and when an administrator ended the partnership |
+
+Never in it (CR-02, CR-07..CR-11, CR-20): a donation or any money figure, a KYC detail, a reason for a refusal or an end, a
+match result, another agency's creator, and **no existing creator's identity**: a partnership waiting for an
+administrator's review (an ambiguous match) or refused (an exact match) shows no name and no onboarding state. No-store.
+
 ## The creator's view
 
 `GET /api/v1/dashboard/streamers/{streamer}/agency` (the creator's owner, a linked account or an administrator, as every
