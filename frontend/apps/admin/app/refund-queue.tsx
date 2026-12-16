@@ -93,7 +93,8 @@ function RefundItem({
   const [reason, setReason] = useState("");
   const [reference, setReference] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
-  const amount = major(r.captured_paise, r.currency);
+  const amount =
+    r.captured_paise != null && r.currency ? major(r.captured_paise, r.currency) : "amount not recorded";
   return (
     <li className="space-y-2 rounded-md border border-border p-3">
       <p>
@@ -102,10 +103,11 @@ function RefundItem({
       </p>
       {r.evidence_overdue && (
         <Alert tone="error">
-          Confirmed more than 7 days ago and still no signed refund evidence from the provider.
+          {r.operator_confirmed_at ? "Confirmed" : "Recorded as refunded"} more than 7 days ago and still no
+          signed refund evidence from the provider.
         </Alert>
       )}
-      {r.refunded_paise != null && r.refunded_paise > 0 && (
+      {r.refunded_paise != null && r.refunded_paise > 0 && r.currency && (
         <p>
           Refunded so far: {major(r.refunded_paise, r.currency)} of {amount}
         </p>

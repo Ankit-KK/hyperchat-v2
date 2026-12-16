@@ -99,12 +99,41 @@ describe("refund queue", () => {
     );
     expect(screen.getByText(/Recording never refunds anything and moves no money/)).toBeTruthy();
     expect(screen.getByText(/queued: no refund recorded yet/)).toBeTruthy();
-    expect(screen.getByText(/more than 7 days ago and still no signed refund evidence/)).toBeTruthy();
+    expect(
+      screen.getByText(/Confirmed more than 7 days ago and still no signed refund evidence/),
+    ).toBeTruthy();
     expect(screen.getByText(/reference rfnd_OLD · refunded in the dashboard/)).toBeTruthy();
     expect(screen.getByText("Refunded so far: 200.00 INR of 500.00 INR")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Record the refund…" })).toHaveLength(1); // only the queued one
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
     expect(violations).toEqual([]);
+  });
+
+  it("words the overdue notice by what happened: a refund resolved by hand was never confirmed here", async () => {
+    routes["GET /api/v1/admin/payments/refund-queue"] = list([
+      row({
+        state: "resolved",
+        resolved_at: "2026-11-20T10:00:00Z",
+        resolved_reason: "refunded",
+        resolved_refund_id: "rfnd_HAND",
+        evidence_overdue: true,
+      }),
+    ]);
+    await open();
+    expect(
+      screen.getByText(/Recorded as refunded more than 7 days ago and still no signed refund evidence/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Confirmed more than 7 days ago/)).toBeNull();
+  });
+
+  it("shows a row whose alert carries no amount or currency, without a wrong figure", async () => {
+    routes["GET /api/v1/admin/payments/refund-queue"] = list([
+      row({ captured_paise: null, currency: null, refunded_paise: 1000 }),
+    ]);
+    await open();
+    expect(screen.getByText(/amount not recorded/)).toBeTruthy();
+    expect(screen.queryByText(/Refunded so far/)).toBeNull();
+    expect(screen.queryByText(/NaN|null|undefined/)).toBeNull();
   });
 
   it("records a refund only after a confirmation, with the exact body, and says it is not yet refunded", async () => {

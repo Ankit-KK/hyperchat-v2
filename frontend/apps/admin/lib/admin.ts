@@ -577,8 +577,8 @@ export type RefundRow = {
   payment_id: string;
   order_id: string | null;
   donation_id: string | null;
-  captured_paise: number;
-  currency: string;
+  captured_paise: number | null; // both come from the alert's context, which carries them only when the event did
+  currency: string | null;
   state: "queued" | "operator_confirmed" | "refund_partial" | "refunded" | "resolved";
   refunded_paise: number | null;
   evidence_overdue: boolean;
