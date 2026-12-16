@@ -2567,6 +2567,10 @@ HEAD_DELTAS = {
         roles={"hyperchat_settle": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_settle"}),
     ),
+    "0100": no_payment_delta("two of 0093's read-only admin readers re-rendered (same signatures and ACL, EXECUTE "
+                             "hyperchat_app only): ledger_admin_summary names the batch close's own exclusion (0097's "
+                             "text) and 0084's gate per provider, and both readers take 0098's settlement record as the "
+                             "settled marker; no table, grant, trigger or role changes and no write"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

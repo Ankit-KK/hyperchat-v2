@@ -1,6 +1,7 @@
 """Admin ledger reads (migration 0093, read only): three SECURITY DEFINER readers over the SHADOW ledger that
 hyperchat_app may execute and no other role, while hyperchat_app keeps no table privilege on the ledger. The summary
-also reports what would still stop a payout of its balance: 0084's blocks in force and 0090's exclusion (R2).
+also reports what would still stop a payout of its balance: 0084's blocks in force and gate, and the exclusion the
+batch close would record (0100: 0097's text, compared below with what a real close stores).
 Real app, scratch database; every ledger row here is a TEST-ONLY fixture written as the owner, tied to a synthetic
 donation so the suite's cleanup removes it."""
 
@@ -17,7 +18,13 @@ from tests.integration import DOMAIN, db, fixture_db, make_donation, make_stream
     requires_db, signed_in
 from tests.payments.test_accounting_db import _creator as _accounting_creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_ledger_db import _paid_in, _post
-from tests.payments.test_payout_batches_db import _creator as _payout_creator
+from tests.payments.test_ledger_fx_settlement_db import PROVISIONAL, _clean, _clean_fx, _fx_entries, _record, _rzp_usd, \
+    _settled_line, importer, verifier  # noqa: F401 (fixtures: the settlement evidence and its cleanup)
+from tests.payments.test_ledger_fx_settlement_db import _settle as _settle_fx
+from tests.payments.test_ledger_payout_db import BUILD
+from tests.payments.test_ledger_stripe_db import _stripe_paid
+from tests.payments.test_payout_batches_db import CLOSE, _creator as _payout_creator, _earn, gate_open  # noqa: F401
+from tests.payments.test_payout_fence_db import _dispute
 from tests.payments.test_reversals_b_db import _monitor_ran
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env")]
@@ -175,15 +182,15 @@ def test_the_limits_the_kind_and_the_dates_are_enforced_inside_the_function():
 def test_the_routes_serve_an_admin_and_refuse_everyone_else(app):
     sid, dids = _seed("lr-routes", 3)
     rid = _rate()
-    _fx_record(dids[0], sid, rid)  # settled below
-    _fx_record(dids[1], sid, rid)  # unsettled
-    _entry(dids[0], sid, "fx_settlement_adjustment", "fx", 50)
+    _fx_record(dids[0], sid, rid)
+    _fx_record(dids[1], sid, rid)
+    _entry(dids[0], sid, "fx_settlement_adjustment", "fx", 50)  # an entry is not 0098's record: still unsettled
     signed_in(app, "lr-routes-root" + DOMAIN, role="admin")
 
     r = app.get(f"{ROOT}/creators/{sid}/summary")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
     body = r.json()
-    assert body["mode"] == "shadow" and body["streamer_id"] == sid and body["unsettled_fx"] == 1
+    assert body["mode"] == "shadow" and body["streamer_id"] == sid and body["unsettled_fx"] == 2
     assert {"balance_inr_paise", "eligible_net_inr_paise", "held_inr_paise"} <= set(body)
     assert {(t["entry_kind"], t["component"]): (t["entries"], t["amount_inr_paise"]) for t in body["totals"]} == {
         ("creator_entitlement", "creator"): (3, 3003), ("fx_settlement_adjustment", "fx"): (1, 50)}
@@ -196,8 +203,8 @@ def test_the_routes_serve_an_admin_and_refuse_everyone_else(app):
     r = app.get(f"{ROOT}/fx", params={"streamer_id": sid})
     data = r.json()
     assert r.status_code == 200 and data["mode"] == "shadow"
-    assert (data["unsettled_count"], data["unsettled_inr_paise"]) == (1, 8907)
-    assert [x["settled"] for x in data["records"]] == [False, True]  # unsettled first
+    assert (data["unsettled_count"], data["unsettled_inr_paise"]) == (2, 17814)
+    assert [x["settled"] for x in data["records"]] == [False, False]
 
     assert app.get(f"{ROOT}/entries", params={"limit": 201}).status_code == 422
     assert app.get(f"{ROOT}/entries", params={"offset": 100001}).status_code == 422
@@ -266,3 +273,87 @@ def test_the_summary_shows_a_missing_or_unverified_payout_account():
         assert _post(did) == "recognized"
     assert (_summary(missing)["excluded_reason"], _summary(pending)["excluded_reason"]) == (
         "account_missing", "account_unverified")
+
+
+# ── 0100: the reasons are the batch close's own, and 0098's record is the settled marker ──
+
+@pytest.mark.usefixtures("accounting_active")
+def test_the_summary_names_the_reason_a_real_close_stores_for_every_creator():
+    """The build, the close and the summaries run in ONE transaction, so every now() and as_of is the same instant."""
+    def creator(account: str | None = "verified", *, usd=False, gate=False, block=False) -> str:
+        sid, _ = _payout_creator(account)
+        _earn(sid)
+        if usd:
+            did, _ = _paid_in(sid, "1.00", "89.07", "USD")
+            assert _post(did) == "recognized"
+        if gate:
+            _stripe_paid(sid, "100", "INR")  # its provider's gate is closed below
+        if block:
+            did, pid = _paid(sid, 100)
+            with fixture_db() as conn:
+                _dispute(conn, did, pid)
+        return sid
+
+    expected = {
+        creator(): None,
+        creator(None): "account_missing",
+        creator("pending"): "account_unverified",
+        creator(usd=True): "fx_unreconciled",
+        creator(gate=True): "payout_gate_closed",
+        creator(block=True): "payout_block",
+        creator(gate=True, block=True): "payout_gate_closed",  # the order when several apply
+        creator(usd=True, gate=True, block=True): "fx_unreconciled",
+        creator("pending", usd=True, gate=True, block=True): "account_unverified",
+    }
+    root = make_user(f"lr-par-root-{uuid.uuid4().hex[:8]}{DOMAIN}", role="admin")
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        conn.execute("SELECT public.payment_monitor_heartbeat('stripe', false, 0, 0, 'monitor_error', NULL, NULL)")
+        for sid in expected:
+            assert conn.execute(BUILD, (sid, conn.execute("SELECT now()").fetchone()[0])).fetchone()[0] == "instructed"
+        result, batch = conn.execute(CLOSE, (conn.execute("SELECT now()").fetchone()[0],)).fetchone()
+        assert result == "closed"
+        stored = dict(conn.execute("SELECT streamer_id::text, excluded_reason FROM public.ledger_payout_batch_lines "
+                                   "WHERE batch_id = %s", (batch,)).fetchall())
+        read = {sid: conn.execute(SUMMARY, (root, sid)).fetchone()[1] for sid in expected}
+    assert stored == expected
+    assert {sid: data["excluded_reason"] for sid, data in read.items()} == stored
+    for data in read.values():
+        assert [(g["provider"], g["ok"]) for g in data["payout_gate"]] == [("razorpay", True), ("stripe", False)]
+
+
+@pytest.mark.usefixtures("accounting_active")
+def test_the_summary_shows_why_a_whole_batch_is_refused():
+    """With every gate closed the close stores nothing, so no batch line explains it: the gate per provider does."""
+    (sid, _), (unpaid, _) = _payout_creator(), _payout_creator()
+    _earn(sid)
+    _monitor_ran(ok=False)  # fails the capture monitor's run for every provider
+    with fixture_db() as conn, conn.transaction(force_rollback=True):
+        as_of = conn.execute("SELECT now()").fetchone()[0]
+        assert conn.execute(BUILD, (sid, as_of)).fetchone()[0] == "instructed"
+        assert conn.execute(CLOSE, (as_of,)).fetchone() == ("payout_gate_closed", None)
+    data = _summary(sid)
+    assert data["excluded_reason"] == "payout_gate_closed"
+    for gate in (data["payout_gate"], _summary(unpaid)["payout_gate"]):  # a creator without a donation sees it too
+        assert [(g["provider"], g["ok"]) for g in gate] == [("razorpay", False), ("stripe", False)]
+        assert all("monitor_stale" in g["reasons"] for g in gate)
+
+
+@pytest.mark.usefixtures("accounting_active")
+def test_a_zero_difference_settlement_reads_settled_in_both_readers(importer):  # noqa: F811
+    """0098 writes the record alone for a zero difference (no fx entry). The provisional row is synthetic: 0083 writes
+    one for a Stripe donation only, and 0098 settles a Razorpay donation only until M-A4's evidence exists."""
+    sid = _accounting_creator()
+    did, pid = _rzp_usd(sid)
+    _fx_record(did, sid, _rate())
+
+    def read() -> tuple:
+        root = make_user(f"lr-fx-root-{uuid.uuid4().hex[:8]}{DOMAIN}", role="admin")
+        with db() as conn:
+            fx = conn.execute(FX, (root, sid, 50)).fetchone()[1]
+        return (_summary(sid)["unsettled_fx"], fx["unsettled_count"], fx["unsettled_inr_paise"],
+                [x["settled"] for x in fx["records"]])
+
+    assert read() == (1, 1, 8907, [False])
+    _settled_line(importer, pid, PROVISIONAL)
+    assert _settle_fx(did) == "settled_zero" and _record(did) and _fx_entries(did) == []
+    assert read() == (0, 0, 0, [True])
