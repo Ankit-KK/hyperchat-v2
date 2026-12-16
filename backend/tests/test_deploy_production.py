@@ -476,6 +476,12 @@ def test_each_header_has_one_setter_and_the_password_never_reaches_an_app():
             assert f"add_header {header}" not in text, (rel, header)
     internal = read("nginx/hyperchat-site-internal.conf")
     assert re.findall(r"add_header (\S+)", internal) == ["Cache-Control"]  # the marketing site's immutable /assets/
+    # nginx's own 429 is never stored, on the website and on both API sites (behaviour: tests/e2e/nginx_ratelimit_check.sh)
+    assert 'map $status $hyperchat_frontend_cache { default ""; 429 no-store; }' in read("nginx/conf.d/hyperchat-frontend.conf")
+    assert "add_header Cache-Control $hyperchat_frontend_cache always;" in server
+    for site in ("api.quicktestspace.site", "api.hyperchat.space"):
+        own = read(f"nginx/{site}.conf").split("location @hyperchat_rate_limited {", 1)[1].split("}", 1)[0]
+        assert "add_header Cache-Control no-store always;" in own
     for block in tls_servers():
         if "proxy_pass" in block:
             assert "include /etc/nginx/snippets/hyperchat-frontend-proxy.conf;" in block

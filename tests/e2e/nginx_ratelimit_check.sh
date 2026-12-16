@@ -241,6 +241,11 @@ r="$(site_get /nope)"; [ "$(status <<<"$r")" = 404 ] && grep -q '^missing$' <<<"
     && ok_fe "marketing: unknown path 404 with the site's 404 page" || bad_fe "marketing 404: $r"
 site_get /assets/a.js | grep -qi '^cache-control: public, max-age=31536000, immutable' \
     && ok_fe "marketing: /assets/ immutable" || bad_fe "marketing /assets/ cache"
+# the page limit (burst 80): nginx's own 429 must not be stored, and a page that was served keeps the app's own rule
+r="$(curl -sk -D - -o /dev/null --resolve "overlay.quicktestspace.site:$F443:127.0.0.1" "https://overlay.quicktestspace.site:$F443/?n=[1-200]" | tr -d '\r')"
+refused="$(grep -c '^HTTP/[0-9.]* 429' <<<"$r" || true)"; served="$(grep -c '^HTTP/[0-9.]* 200' <<<"$r" || true)"
+[ "$refused" -ge 20 ] && [ "$served" -ge 60 ] && [ "$(grep -ci '^cache-control: no-store$' <<<"$r" || true)" -eq "$refused" ] \
+    && ok_fe "every 429 ($refused) is no-store, the $served served pages are left alone" || bad_fe "429 caching: $refused refused, $served served"
 ngx -c "$T/fe.conf" -s quit 2>/dev/null || true; sleep 0.3
 if grep -rq "$FSECRET" "$T"/logs/fe-*; then bad_fe "a query-string token reached a log"
 else ok_fe "no query-string token in any log"; fi
@@ -468,26 +473,26 @@ for order in shipped reversed; do
   fi
   for SITE in api.hyperchat.space api.quicktestspace.site; do
     app_start
-    within "$order: one address with a session, 300 at once" "$(app "$SITE" <<<"300 GET 203.0.113.1 $P $COOKIE" | passed)" 201 260
-    within "$order: one address without a session, 150 at once, invented address headers" "$(app "$SITE" <<<"150 GET 203.0.113.2 $P" | passed)" 101 125
+    within "$order: one address carrying a session cookie, 300 at once" "$(app "$SITE" <<<"300 GET 203.0.113.1 $P $COOKIE" | passed)" 201 260
+    within "$order: one address without a session cookie, 150 at once, invented address headers" "$(app "$SITE" <<<"150 GET 203.0.113.2 $P" | passed)" 101 125
     # 800 more refused requests of that address: were they counted for everybody, the next address would get nothing
     app "$SITE" <<<"800 GET 203.0.113.2 $P" >/dev/null
     within "$order: another address after 800 refused requests of the first" "$(app "$SITE" <<<"90 GET 203.0.113.3 $P" | passed)" 90 90
     app_stop; app_start
     within "$order: 150 addresses of one IPv6 /64" "$(app "$SITE" <<<"150 GET 2001:db8:77:1::% $P" | passed)" 101 125
     within "$order: another /64 of it" "$(app "$SITE" <<<"20 GET 2001:db8:77:2::% $P" | passed)" 20 20
-    within "$order: everyone without a session, 500 addresses" "$(app "$SITE" <<<"500 GET 2001:db8:%:1::1 $P" | passed)" 80 290
+    within "$order: everyone without a session cookie, 500 addresses" "$(app "$SITE" <<<"500 GET 2001:db8:%:1::1 $P" | passed)" 80 290
     out="$(app "$SITE" <<<"400 GET 2001:db8:%:2::1 $P
 50 OPTIONS 203.0.113.8 /api/v1/dashboard/settings
 100 GET 203.0.113.9 $P $COOKIE")"
-    within "$order: permission requests and sessions while strangers are over their total" "$(tail -n 150 <<<"$out" | passed)" 150 150
+    within "$order: permission requests and session cookies while strangers are over their total" "$(tail -n 150 <<<"$out" | passed)" 150 150
     app_stop
   done
 done
 sed -i "s#$T/snip-rev/#$SNIP/#g" "$T/logtest-sites.conf"
 for SITE in api.hyperchat.space api.quicktestspace.site; do
     app_start
-    within "everyone with a session, 2,000 addresses" "$(app "$SITE" <<<"2000 GET 2001:db8:%:3::1 $P $COOKIE" | passed)" 601 1999
+    within "everyone carrying a session cookie, 2,000 addresses" "$(app "$SITE" <<<"2000 GET 2001:db8:%:3::1 $P $COOKIE" | passed)" 601 1999
     app_stop; app_start
     within "player files, 400 at once" "$(app "$SITE" <<<"400 GET 203.0.113.4 /obs/media.html" | passed)" 400 400
     app "$SITE" <<<"900 GET 203.0.113.5 $P?probe=$SECRET" >/dev/null
@@ -504,7 +509,7 @@ for SITE in api.hyperchat.space api.quicktestspace.site; do
             [ "$(status <<<"$r")" = 429 ] && break
         done
         r="$(tr -d '\r' <<<"$r")"
-        for h in '^retry-after: 1$' '^vary: origin$' '^access-control-expose-headers: retry-after$' '^x-content-type-options: nosniff$' \
+        for h in '^retry-after: 1$' '^cache-control: no-store$' '^vary: origin$' '^access-control-expose-headers: retry-after$' '^x-content-type-options: nosniff$' \
                  '^referrer-policy: no-referrer$' '^strict-transport-security: max-age=31536000$' '^content-type: application/json$'; do
             [ "$(grep -ci "$h" <<<"$r")" -eq 1 ] || { echo "missing $h"; return; }; done
         echo "$(sed -n 's/^access-control-allow-origin: //Ip' <<<"$r" | grep . || echo -)" \
