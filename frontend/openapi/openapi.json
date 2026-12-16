@@ -1387,7 +1387,7 @@
           "phone": {
             "anyOf": [
               {
-                "pattern": "^[+]?[0-9][0-9 ()-]{3,30}[0-9]$",
+                "pattern": "^[+(]?[0-9][0-9 ()-]{3,30}[0-9]$",
                 "type": "string"
               },
               {
@@ -1809,38 +1809,6 @@
           "ai_music_seconds"
         ],
         "title": "DashboardSettings",
-        "type": "object"
-      },
-      "DecisionIn": {
-        "additionalProperties": false,
-        "properties": {
-          "action": {
-            "enum": [
-              "review",
-              "approve",
-              "reject",
-              "invalidate"
-            ],
-            "title": "Action",
-            "type": "string"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "maxLength": 500,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "required": [
-          "action"
-        ],
-        "title": "DecisionIn",
         "type": "object"
       },
       "DisplayNameResult": {
@@ -3991,6 +3959,26 @@
         "title": "RejectIn",
         "type": "object"
       },
+      "RequestIn": {
+        "additionalProperties": false,
+        "description": "The optional reason the requester gives (kept for administrators; never shown to the other side).",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "RequestIn",
+        "type": "object"
+      },
       "ResetIn": {
         "properties": {
           "new_password": {
@@ -5436,6 +5424,23 @@
         "title": "VoiceTier",
         "type": "object"
       },
+      "app__agency__termination__DecisionIn": {
+        "additionalProperties": false,
+        "description": "An administrator's note, required for an approval and a refusal alike.",
+        "properties": {
+          "note": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "DecisionIn",
+        "type": "object"
+      },
       "app__dashboard__models__TermsStatus": {
         "additionalProperties": false,
         "properties": {
@@ -5461,6 +5466,38 @@
           "documents"
         ],
         "title": "TermsStatus",
+        "type": "object"
+      },
+      "app__routers__agency_invoices__DecisionIn": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "review",
+              "approve",
+              "reject",
+              "invalidate"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "DecisionIn",
         "type": "object"
       },
       "app__soundboard__models__TermsStatus": {
@@ -6700,7 +6737,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DecisionIn"
+                "$ref": "#/components/schemas/app__routers__agency_invoices__DecisionIn"
               }
             }
           },
@@ -6775,6 +6812,229 @@
           }
         },
         "summary": "Admin Invoice Document",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-termination-requests": {
+      "get": {
+        "description": "Termination requests, newest first; state: open (default), withdrawn, approved, refused, closed or all.",
+        "operationId": "admin_list_termination_requests_api_v1_admin_agency_termination_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin List Termination Requests Api V1 Admin Agency Termination Requests Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin List Termination Requests",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-termination-requests/{request_id}": {
+      "get": {
+        "operationId": "admin_get_termination_request_api_v1_admin_agency_termination_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Get Termination Request Api V1 Admin Agency Termination Requests  Request Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Get Termination Request",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-termination-requests/{request_id}/approve": {
+      "post": {
+        "description": "Approve: the partnership ends now (0070's termination, cause agency_request or creator_request, in this same\ntransaction). One passkey: step-up agency.affiliation.terminate on the partnership with that cause. Commission\nearned before stays (OD-P5); the creator keeps its account and donations.",
+        "operationId": "admin_approve_termination_request_api_v1_admin_agency_termination_requests__request_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__agency__termination__DecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Approve Termination Request Api V1 Admin Agency Termination Requests  Request Id  Approve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Approve Termination Request",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agency-termination-requests/{request_id}/refuse": {
+      "post": {
+        "description": "Refuse: the partnership continues unchanged. Step-up agency.termination_request.refuse on the request.",
+        "operationId": "admin_refuse_termination_request_api_v1_admin_agency_termination_requests__request_id__refuse_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/app__agency__termination__DecisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Refuse Termination Request Api V1 Admin Agency Termination Requests  Request Id  Refuse Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Refuse Termination Request",
         "tags": [
           "agency"
         ]
@@ -10712,6 +10972,61 @@
         ]
       }
     },
+    "/api/v1/agency/invitations/{invitation_id}/termination-request": {
+      "post": {
+        "description": "Ask HyperChat to end the partnership this invitation created. Nothing changes until an administrator approves;\nthe creator is not told. One open request per partnership.",
+        "operationId": "agency_request_termination_api_v1_agency_invitations__invitation_id__termination_request_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invitation_id",
+            "required": true,
+            "schema": {
+              "title": "Invitation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Request Termination Api V1 Agency Invitations  Invitation Id  Termination Request Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agency Request Termination",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
     "/api/v1/agency/invoices": {
       "get": {
         "description": "The agency's aggregate balance per currency and its own invoices. Never a creator or a donation.",
@@ -10976,6 +11291,74 @@
           }
         },
         "summary": "Put Logo",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/termination-requests": {
+      "get": {
+        "description": "This agency's own requests (never a creator's), newest first: the state, its own reason and the dates.",
+        "operationId": "agency_list_termination_requests_api_v1_agency_termination_requests_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency List Termination Requests Api V1 Agency Termination Requests Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Agency List Termination Requests",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/termination-requests/{request_id}/withdraw": {
+      "post": {
+        "operationId": "agency_withdraw_termination_request_api_v1_agency_termination_requests__request_id__withdraw_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agency Withdraw Termination Request Api V1 Agency Termination Requests  Request Id  Withdraw Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agency Withdraw Termination Request",
         "tags": [
           "agency"
         ]
@@ -11779,6 +12162,149 @@
           }
         },
         "summary": "Creator Agency",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/api/v1/dashboard/streamers/{streamer}/agency/termination-request": {
+      "get": {
+        "description": "The creator's own latest request about its partnership, or null.",
+        "operationId": "creator_get_termination_request_api_v1_dashboard_streamers__streamer__agency_termination_request_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Get Termination Request Api V1 Dashboard Streamers  Streamer  Agency Termination Request Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Get Termination Request",
+        "tags": [
+          "dashboard"
+        ]
+      },
+      "post": {
+        "description": "Ask HyperChat to end the creator's partnership with its agency. The creator keeps its account, donations and\nnormal operation; the agency is not told; nothing changes until an administrator approves.",
+        "operationId": "creator_request_termination_api_v1_dashboard_streamers__streamer__agency_termination_request_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Request Termination Api V1 Dashboard Streamers  Streamer  Agency Termination Request Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Request Termination",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/api/v1/dashboard/streamers/{streamer}/agency/termination-request/withdraw": {
+      "post": {
+        "description": "Withdraw the creator's open request.",
+        "operationId": "creator_withdraw_termination_request_api_v1_dashboard_streamers__streamer__agency_termination_request_withdraw_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Creator Withdraw Termination Request Api V1 Dashboard Streamers  Streamer  Agency Termination Request Withdraw Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Creator Withdraw Termination Request",
         "tags": [
           "dashboard"
         ]

@@ -70,6 +70,9 @@ ACTIONS = {
     # Partner Program (migration 0080): an admin suspends or reinstates an agency (OD-P4)
     "agency.suspend": "action",
     "agency.reinstate": "action",
+    # Partner Program 11.16 (migration 9012): an administrator refuses a request to end a partnership (approving one is
+    # agency.affiliation.terminate, the termination itself)
+    "agency.termination_request.refuse": "action",
     # migration 0082: the named reviewer resolves a PAN identity match case (owner 2026-12-08)
     "kyc.identity_match.resolve": "action",
     # Payout path (migration 0090): shadow payout batches; the definer takes the actor from the claimed grant

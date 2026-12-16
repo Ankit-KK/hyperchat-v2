@@ -99,6 +99,7 @@ EXPECTED_TABLES = {
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
     "agency_profiles", "agency_profile_events",  # 9011 (agency profile and contacts)
+    "agency_termination_requests",  # 9012 (termination requests)
 }
 
 
@@ -964,7 +965,13 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 9011 (agency profile): app and readonly SELECT on both records, app's EXECUTE on the two definers;
                 # the migration's self-check pins them exactly
                 "agency_profiles", "agency_profile_events", "agency_profile_update(uuid,jsonb)",
-                "agency_profile_logo_set(uuid,jsonb)")
+                "agency_profile_logo_set(uuid,jsonb)",
+                # 9012 (termination requests): app and readonly SELECT on the records, app's EXECUTE on the four
+                # definers; the migration's self-check pins them exactly
+                "agency_termination_requests", "agency_termination_request_create_agency(uuid,uuid,text)",
+                "agency_termination_request_create_creator(uuid,uuid,text)",
+                "agency_termination_request_withdraw(uuid,uuid,uuid)",
+                "agency_termination_request_decide(uuid,uuid,text,text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7769,6 +7776,78 @@ def test_agency_profile_round_trip_seeds_agencies_and_refuses_while_a_change_is_
             conn.execute("DELETE FROM public.agency_accounts WHERE id = %s", (acct,))
             conn.execute("DELETE FROM public.agency_applications WHERE agency_id = ANY(%s)", ([old, new],))
             conn.execute("DELETE FROM public.agencies WHERE id = ANY(%s)", ([old, new],))
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── Partner Program 11.16: termination requests (migration 9012) ──
+AGENCY_REQUESTS = "9012"
+REFUSE_ACTION = "agency.termination_request.refuse"
+
+
+def _requests_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relname = 'agency_termination_requests'"
+                             ).fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname IN ('agency_termination_request_close_on_end', "
+                             "'agency_termination_requests_guard', 'agency_termination_requests_guard_truncate')"
+                             ).fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname LIKE "
+                             "'agency\\_termination\\_request\\_%'").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE %s FROM pg_constraint WHERE conname = "
+                             "'stepup_challenges_action_check'", (f"%{REFUSE_ACTION}%",)).fetchone()[0])
+
+
+def test_agency_termination_requests_round_trip_and_the_downgrade_refuses_while_a_request_exists(monkeypatch):
+    """Head-agnostic: down to its base and back; the downgrade refuses, changing nothing, while a request exists."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_REQUESTS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _requests_state() == (0, 0, 0, False)
+        command.upgrade(cfg, AGENCY_REQUESTS)
+        assert _requests_state() == (1, 3, 6, True)
+        with _owner() as conn:
+            gid = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES ('Migtest Requests Agency', 'IN') "
+                               "RETURNING id").fetchone()[0]
+            acct = conn.execute("INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES "
+                                "(%s, 'migtest9012@example.invalid', %s) RETURNING id", (gid, "x" * 40)).fetchone()[0]
+            signup = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES "
+                                  "('Migtest Requests', 'migtest9012-creator@x.invalid', '12345678') RETURNING id"
+                                  ).fetchone()[0]
+            invitation = conn.execute(
+                "INSERT INTO public.agency_invitations (agency_id, email, token_hash, created_by, expires_at, "
+                "redeemed_at, signup_id) VALUES (%s, 'migtest9012-creator@x.invalid', %s, %s, now() + interval '1 day', "
+                "now(), %s) RETURNING id", (gid, "b" * 64, acct, signup)).fetchone()[0]
+            aff = conn.execute(
+                "INSERT INTO public.agency_affiliations (agency_id, invitation_id, signup_id, state, match_result, "
+                "agreement_version, agreement_sha256) VALUES (%s, %s, %s, 'pending_identity', 'none', 'v1', %s) "
+                "RETURNING id", (gid, invitation, signup, "a" * 64)).fetchone()[0]
+            request = conn.execute("INSERT INTO public.agency_termination_requests (affiliation_id, side, "
+                                   "agency_account_id) VALUES (%s, 'agency', %s) RETURNING id", (aff, acct)).fetchone()[0]
+            with pytest.raises(Exception, match="agency_termination_requests_one_open"):  # one open per partnership
+                conn.execute("INSERT INTO public.agency_termination_requests (affiliation_id, side, agency_account_id) "
+                             "VALUES (%s, 'agency', %s)", (aff, acct))
+        try:
+            with pytest.raises(Exception, match="downgrade of 9012 stopped"):
+                command.downgrade(cfg, base)
+            assert _requests_state() == (1, 3, 6, True)
+        finally:
+            with _owner() as conn:
+                conn.execute("ALTER TABLE public.agency_termination_requests DISABLE TRIGGER agency_termination_requests_guard")
+                conn.execute("DELETE FROM public.agency_termination_requests WHERE id = %s", (request,))
+                conn.execute("ALTER TABLE public.agency_termination_requests ENABLE TRIGGER agency_termination_requests_guard")
+        command.downgrade(cfg, base)
+        assert _requests_state() == (0, 0, 0, False)
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.agency_affiliations WHERE id = %s", (aff,))
+            conn.execute("DELETE FROM public.agency_invitations WHERE id = %s", (invitation,))
+            conn.execute("DELETE FROM public.user_signups WHERE id = %s", (signup,))
+            conn.execute("DELETE FROM public.agency_accounts WHERE id = %s", (acct,))
+            conn.execute("DELETE FROM public.agencies WHERE id = %s", (gid,))
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD

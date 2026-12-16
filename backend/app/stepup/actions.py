@@ -56,6 +56,8 @@ ROUTES = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/close"): "agency.close",
     ("POST", "/api/v1/admin/agencies/{agency_id}/suspend"): "agency.suspend",  # 0080
     ("POST", "/api/v1/admin/agencies/{agency_id}/reinstate"): "agency.reinstate",  # 0080
+    ("POST", "/api/v1/admin/agency-termination-requests/{request_id}/approve"): "agency.affiliation.terminate",  # 9012
+    ("POST", "/api/v1/admin/agency-termination-requests/{request_id}/refuse"): "agency.termination_request.refuse",  # 9012
     ("POST", "/api/v1/admin/kyc/identity-matches/{case_id}/resolve"): "kyc.identity_match.resolve",  # 0082
     ("POST", "/api/v1/admin/ledger/settlements/import"): "ledger.settlement.import",  # 0094
     ("POST", "/api/v1/admin/ledger/settlements/sync"): "ledger.settlement.sync",  # 0099

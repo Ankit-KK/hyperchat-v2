@@ -243,7 +243,42 @@ creator route) returns that creator's own partnership, or `null` when it did not
 - `terminated_at`: when an administrator ended the partnership.
 
 It never shows a commission figure, the cause of a refusal or termination, a match result, another creator or anything
-about the agency beyond its name. It is read only: a termination request is not built (11.16).
+about the agency beyond its name. It is read only; asking to end the partnership is a separate route (below).
+
+## Termination requests (migration 9012, placeholder number; PDP v2.0 section 3.4)
+
+"Either agency or creator may request termination; an authorized HyperChat admin decides and records effective time."
+The creator keeps its account, donations and normal operation.
+
+| Route | Who | Effect |
+|---|---|---|
+| `POST /api/v1/agency/invitations/{invitation_id}/termination-request` `{reason?}` | agency session + CSRF, access `full` | asks to end the partnership the invitation created (the portal names a partnership by its invitation); 201 |
+| `GET /api/v1/agency/termination-requests` | agency session | the agency's own requests: `id`, `invitation_id`, `state`, its own `reason`, the dates |
+| `POST /api/v1/agency/termination-requests/{id}/withdraw` | agency session + CSRF | withdraws its open request |
+| `GET`, `POST`, `POST .../withdraw` `/api/v1/dashboard/streamers/{streamer}/agency/termination-request` | **the creator's owner only** (a linked account, an administrator or anyone else: 403 `owner_only`) | the same for the creator: the latest own request or `null`; ask `{reason?}`; withdraw the open one |
+| `GET /api/v1/admin/agency-termination-requests?state=open\|withdrawn\|approved\|refused\|closed\|all`, `GET .../{id}` | admin | the queue and one request, with the side, reason, agency and partnership state |
+| `POST .../{id}/approve` `{note}` | admin, step-up `agency.affiliation.terminate` on `agency-affiliation:{id}` with `{cause}` (`agency_request` or `creator_request`) | ends the partnership **now** (0070's termination, called in the same transaction); the approval and the termination share one timestamp |
+| `POST .../{id}/refuse` `{note}` | admin, step-up `agency.termination_request.refuse` on `agency-termination-request:{id}` with `{}` | the partnership continues unchanged |
+
+- **A request alone changes nothing:** no effect on the rate in force, accrual, invoices, holds, payouts or the
+  partnership's state. Earned commission stays as OD-P5 says (0070).
+- **One open request per partnership**, enforced by a partial unique index (`state = 'open'`); whichever side asked
+  first. The other side's attempt answers 409 `already_open` (it learns only that a request is open, not whose or why),
+  until the first is withdrawn, decided or closed.
+- **The other side never sees a request or its reason:** the agency lists only the agency's own requests and the creator
+  reads only the creator's. A requester sees its own request's state, its own reason and the dates, **never the
+  administrator's note**. After an approval the other side sees what it sees for any termination: the partnership
+  `terminated`, no cause.
+- **States:** `open` -> `withdrawn` (the requester), `approved` or `refused` (an administrator, with a note) or `closed`
+  (the partnership ended another way first: an administrator's termination, an agency closure, or a refusal of an
+  ambiguous match; a trigger on `agency_affiliations` closes it in the same statement). A row moves once and is never
+  rewritten or deleted, whoever asks (a guard trigger; no runtime role writes the table).
+- **Who may ask:** the agency's owner account while the agency's portal access is `full`; the creator's owner (the user
+  that owns the creator). A partnership that is refused or terminated cannot be asked about (409 `not_requestable`).
+- **Races:** the locks are always taken in one order (agency row, partnership, request). An approval racing another
+  termination ends the partnership exactly once: the loser answers `not_open` or `not_terminable`.
+- A refusal is a step-up action of its own; an approval needs no second passkey (it is 0070's termination).
+- Restore: see `docs/backup-recovery.md` ("Agency termination requests").
 
 ## Commission rates (migration 0068, fail-closed)
 
