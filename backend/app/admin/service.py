@@ -203,6 +203,7 @@ class AdminService:
             "unclaimed": (409, "The creator has no owner yet"),
             "account_not_configured": (409, "The creator's Razorpay account is not configured on this server"),
             "kyc_required": (409, "The creator's owner has no approved identity verification (KYC)"),
+            "legal_acceptance_required": (409, "The creator's owner has not accepted the current legal documents"),
             "restricted": (409, "The creator has an open KYC restriction"),
             "no_owner": (409, "The creator's owner is missing or inactive"),
             "account_changed": (409, "The creator's Razorpay account changed; please retry"),
@@ -310,10 +311,11 @@ class AdminService:
         security_event("user_sessions_revoked", level=20, user_id=admin.id, target_user_id=user_id, count=revoked)
         return {"sessions_revoked": revoked}
 
-    async def list_invites(self, *, status: str, limit: int) -> dict:
+    async def list_invites(self, *, status: str, limit: int, offset: int) -> dict:
         if status not in ("pending", "all"):
             raise AuthError(400, "status must be 'pending' or 'all'", "bad_status")
-        return {"invites": [public_invite(r) for r in await self.repo.list_invites(status=status, limit=limit)]}
+        rows, total = await self.repo.list_invites(status=status, limit=limit, offset=offset)
+        return {"total": total, "limit": limit, "offset": offset, "invites": [public_invite(r) for r in rows]}
 
     async def revoke_invite(self, admin: User, invite_id: str) -> dict:
         invite_id = _uuid_or_404(invite_id, "Invite")

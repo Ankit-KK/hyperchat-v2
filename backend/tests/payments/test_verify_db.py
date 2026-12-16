@@ -267,7 +267,7 @@ def pre_a5c(report):
 def test_a_fresh_0034_database_is_clean_and_not_activation_complete(vdb):
     report = vdb.verify()
     assert pre_a5c(report)["findings"] == []
-    assert report["database"]["head"] == HEAD and report["accounting"] == {"state": "off", "dispute_mode": "hold"}
+    assert report["database"]["head"] == HEAD and report["accounting"] == {"state": "off", "dispute_mode": "hold", "stripe_dispute_mode": "hold"}
 
     def strict():
         assert report["status"] == "clean" and report["exit_code"] == 0 and report["findings"] == []
@@ -812,7 +812,7 @@ def test_i9_a_history_row_of_another_creator(vdb):
     ("ALTER TABLE public.payment_accounting_runs DISABLE TRIGGER payment_accounting_runs_guard",
      "trigger_binding:enabled"),
     ("GRANT INSERT ON public.donation_reversals TO hyperchat_app", "table_insert_granted:hyperchat_app"),
-    ("ALTER FUNCTION public.payment_accounting_set_state(text, text, text, text, text) RESET lock_timeout",
+    ("ALTER FUNCTION public.payment_accounting_set_state(text, text, text, text, text, text) RESET lock_timeout",
      "lock_timeout"),
     ("GRANT EXECUTE ON FUNCTION public.payment_accounting_keep(uuid, bigint) TO hyperchat_worker",
      "function_acl:payment_accounting_keep("),
@@ -3385,6 +3385,158 @@ def test_stripe_refunds_reverse_disputes_stay_held_in_apply_mode_and_the_report_
     assert vdb.settle(did) == "hold"
     with vdb.owner() as c:
         assert c.execute("SELECT applied_reversed_paise, hold FROM public.donation_reversals WHERE donation_id = %s",
-                         (did,)).fetchone() == (2500, "H-DISPUTE-MODE")
+                         (did,)).fetchone() == (2500, "H-BOTH")  # OD-11 (a) (W4 C): a refund and a loss
     report = pre_a5c(vdb.verify())
     assert _no_violation(report), report["findings"]
+
+
+def _resolve_both(vdb, did, amount, run):
+    return vdb.one("SELECT public.payment_accounting_resolve_both(%s, %s, %s)", (did, amount, run))
+
+
+def test_stripe_resolve_both_is_the_audited_exception_and_i19_flags_a_tampered_amount(vdb):
+    """0085 (W4 C): the owner's resolve-both within [max(R, L), min(captured, R + L)] on the current evidence is the
+    audited exception (no violation, its run is resolve-both); an amount moved afterwards outside the bounds is I19."""
+    vdb.one("SELECT public.payment_accounting_set_state(NULL, NULL, 'op-verify', 'the Stripe mode apply (OD-2)', "
+            "NULL, 'apply')")  # while off: one gateway's mode
+    vdb.go("active", "apply")
+    sid = vdb.creator()
+    did, pi = _stripe_donation(vdb, sid)
+    _stripe_evidence(vdb, did, pi, "refund", "re_TESTvrf" + secrets.token_hex(4), "succeeded", 2500)
+    _stripe_evidence(vdb, did, pi, "dispute", "du_TESTvrf" + secrets.token_hex(4), "lost", 5000, deducted=5000)
+    assert vdb.settle(did) == "hold"
+    run = vdb.run("resolve-both", [did])
+    assert _resolve_both(vdb, did, 6000, run) == "resolved"
+    report = pre_a5c(vdb.verify())
+    assert _no_violation(report), report["findings"]
+    assert not found(report, "I19") and not found(report, "D-10"), report["findings"]
+    # an owner replays resolve-both statement for statement with an amount outside [5000, 7500]
+    did, pi = _stripe_donation(vdb, sid)
+    _stripe_evidence(vdb, did, pi, "refund", "re_TESTvrf" + secrets.token_hex(4), "succeeded", 2500)
+    _stripe_evidence(vdb, did, pi, "dispute", "du_TESTvrf" + secrets.token_hex(4), "lost", 5000, deducted=5000)
+    assert vdb.settle(did) == "hold"
+    run = vdb.run("resolve-both", [did])
+    with vdb.owner() as c, c.transaction():
+        c.execute("UPDATE public.donation_reversals SET applied_reversed_paise = 9000, hold = NULL, "
+                  "evaluated_at = now() WHERE donation_id = %s", (did,))
+        c.execute("INSERT INTO public.donation_credit_events (donation_id, streamer_id, donator_name_lower, cause, "
+                  "payment_status, moderation_status, credited_before, credited_after, delta_inr, delta_count, "
+                  "total_after, actor, reversed_before_paise, reversed_after_paise, hold_before, hold_after, "
+                  "evidence_refs, run_id) SELECT d.id, d.streamer_id, lower(d.donor_name), 'manual', d.payment_status, "
+                  "d.moderation_status, d.credited_inr, d.credited_inr, 0, 0, NULL, session_user, 0, 9000, "
+                  "'H-BOTH', NULL, NULL, %s FROM public.donations d WHERE d.id = %s", (run, did))
+        c.execute("SELECT set_config('hyperchat.accounting_ack', '1', true)")
+        c.execute("UPDATE public.donation_accounting_evaluations SET ack_fp = public.payment_evidence_fp(%s), "
+                  "ack_run = %s, outcome = 'resolved-both' WHERE donation_id = %s", (did, run, did))
+        c.execute("SELECT set_config('hyperchat.accounting_ack', '', true)")
+        c.execute("UPDATE public.donations SET updated_at = now() WHERE id = %s", (did,))
+    report = vdb.verify()
+    assert found(report, "I19", "structural", "resolve_both_bounds"), [(f["invariant"], f["detail"]) for f in report["findings"] if f["invariant"] in ("I4", "I19", "I12")]
+
+
+
+def _stripe_snapshot(vdb, did, pi, refunded) -> str:
+    """One recorded charge.refunded snapshot (0085), as stripe_webhook_receive writes it; returns its webhook event."""
+    with vdb.owner() as c:
+        wid = c.execute(
+            "INSERT INTO public.payment_webhook_events (provider, event_id, event_type, account, provider_payment_id, "
+            "donation_id, outcome, received_at, body_sha256, signed_account) VALUES ('stripe', %s, 'charge.refunded', "
+            "'stripe', %s, %s, 'integrity_recorded', now(), sha256(convert_to(gen_random_uuid()::text, 'UTF8')), "
+            "'stripe') RETURNING id", ("evt_TESTvrf" + secrets.token_hex(6), pi, did)).fetchone()[0]
+        c.execute("INSERT INTO public.stripe_charge_snapshots (webhook_event_id, donation_id, provider_charge_id, "
+                  "provider_payment_id, amount_captured, amount_refunded, currency, provider_event_at, received_at) "
+                  "VALUES (%s, %s, %s, %s, 10000, %s, 'INR', now(), now())",
+                  (wid, did, "ch_TEST" + secrets.token_hex(5), pi, refunded))
+    return str(wid)
+
+
+def test_stripe_i17_leaves_out_an_owner_resolved_snapshot_and_reports_a_later_unresolved_one(vdb):
+    """0085 (coordinator 2026-12-08): I17 compares a Stripe charge snapshot unless the owner resolved its webhook
+    event (0084's resolutions, as the payout block does); only that snapshot."""
+    sid = vdb.creator()
+    did, pi = _stripe_donation(vdb, sid)
+    wid = _stripe_snapshot(vdb, did, pi, 2500)  # refunded at Stripe, no refund evidence
+
+    def i17():
+        return [f for f in found(vdb.verify(), "I17") if f["entity_id"] == did]
+    assert i17()
+    with vdb.owner() as c:
+        c.execute("INSERT INTO public.payment_evidence_mismatch_resolutions (webhook_event_id, reason) VALUES "
+                  "(%s, 'test: the refund failed at Stripe, the snapshot is stale')", (wid,))
+    assert i17() == []
+    _stripe_snapshot(vdb, did, pi, 3000)  # a later, unresolved snapshot is compared again
+    assert i17()
+
+
+# ── 0088: I20 (blocks replica), I21 (reversal-alert gaps), I22 (pending adoption) ─────────────────────────────────────
+
+def test_i20_the_blocks_view_equals_its_replica_for_every_reason_and_a_drift_is_structural(vdb, monkeypatch):
+    vdb.go("active", "apply")
+    sid = vdb.creator()
+    rows = []
+    did, pid = vdb.donation(sid)  # chargeback_open + evaluation_pending (not settled)
+    vdb.evidence(did, pid, "dispute", "disp_" + secrets.token_hex(4), "open")
+    rows.append(did)
+    did, pid = vdb.donation(sid)  # refund_pending, evaluated
+    vdb.evidence(did, pid, "refund", "rfnd_" + secrets.token_hex(4), "pending", 2500)
+    vdb.settle(did)
+    rows.append(did)
+    did, pi = _stripe_donation(vdb, sid)  # reconciliation_mismatch (Stripe snapshot above the evidence)
+    _stripe_snapshot(vdb, did, pi, 2500)
+    rows.append(did)
+    did, pi = _stripe_donation(vdb, sid)  # reconciler_unmatched (0088: a listed refund no signed evidence covers)
+    with vdb.owner() as c:
+        c.execute("SELECT public.payment_reconciler_record(%s::jsonb)", (json.dumps([
+            {"kind": "refund", "provider_ref": "re_TESTvrf" + secrets.token_hex(4), "payment_id": pi,
+             "status": "succeeded", "amount": 2500, "currency": "inr"}]),))
+    rows.append(did)
+    report = vdb.verify()
+    assert not found(report, "I20"), [f for f in report["findings"] if f["invariant"] == "I20"]
+    with vdb.owner() as c:
+        reasons = {r[0] for r in c.execute("SELECT reason FROM public.payment_payout_blocks WHERE donation_id = "
+                                           "ANY (%s::uuid[])", (rows,)).fetchall()}
+    assert reasons == {"chargeback_open", "evaluation_pending", "refund_pending", "reconciliation_mismatch",
+                       "reconciler_unmatched"}
+    real = verify.Verifier.blocks_replica
+
+    def drift(self):  # the replica forgets one reason: what a changed view (or a broken replica) looks like
+        return {k: n for k, n in real(self).items() if k[1] != "refund_pending"}
+    monkeypatch.setattr(verify.Verifier, "blocks_replica", drift)
+    (f,) = found(vdb.verify(), "I20", "structural", "blocks_replica_mismatch")
+    assert f["entity_id"] == rows[1]
+
+
+def test_i21_a_stripe_dispute_older_than_an_hour_without_its_alert_is_an_alert_gap(vdb):
+    vdb.go("active", "apply")
+    sid = vdb.creator()
+    did, pi = _stripe_donation(vdb, sid)
+    ref = "du_TESTvrf" + secrets.token_hex(4)
+    _stripe_evidence(vdb, did, pi, "dispute", ref, "lost", 4000, deducted=4000)
+    with vdb.owner() as c:  # fixture: the evidence was received two hours ago (scratch database)
+        c.execute("ALTER TABLE public.payment_integrity_events DISABLE TRIGGER payment_integrity_events_guard")
+        c.execute("UPDATE public.payment_integrity_events SET received_at = now() - interval '2 hours' "
+                  "WHERE provider_ref = %s", (ref,))
+        c.execute("ALTER TABLE public.payment_integrity_events ENABLE TRIGGER payment_integrity_events_guard")
+    gaps = sorted(f["detail"]["alert_kind"] for f in found(vdb.verify(), "I21", "alert_gap") if f["entity_id"] == ref)
+    assert gaps == ["payment_dispute_closed", "payment_dispute_opened"]
+    with vdb.owner() as c:
+        c.execute("SELECT public.payment_reversal_monitor(500000)")  # the monitor writes both alerts
+    assert not [f for f in found(vdb.verify(), "I21") if f["entity_id"] == ref]
+
+
+def test_i22_pending_evidence_of_a_paid_donation_that_was_never_adopted_is_structural(vdb):
+    vdb.go("active", "apply")
+    sid = vdb.creator()
+    did, pi = _stripe_donation(vdb, sid)
+    with vdb.owner() as c:  # an owner writes a pending row for an already-paid PaymentIntent, bypassing adoption
+        wid = c.execute(
+            "INSERT INTO public.payment_webhook_events (provider, event_id, event_type, account, provider_payment_id, "
+            "outcome, received_at, body_sha256, signed_account) VALUES ('stripe', %s, 'refund.updated', 'stripe', %s, "
+            "'integrity_pending', now(), sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'stripe') RETURNING id",
+            ("evt_TESTvrf" + secrets.token_hex(6), pi)).fetchone()[0]
+        c.execute("INSERT INTO public.payment_integrity_pending (webhook_event_id, kind, event_type, provider_ref, "
+                  "provider_payment_id, provider_status, status, amount_paise, currency, complete, received_at) "
+                  "VALUES (%s, 'refund', 'refund.updated', %s, %s, 'succeeded', 'processed', 2500, 'INR', true, now())",
+                  (wid, "re_TESTvrf" + secrets.token_hex(4), pi))
+    (f,) = [f for f in found(vdb.verify(), "I22", "structural", "pending_not_adopted") if f["entity_id"] == did]
+    assert f["detail"]["webhook_event"] == str(wid)

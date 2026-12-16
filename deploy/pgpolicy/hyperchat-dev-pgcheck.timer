@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily HyperChat DEV PostgreSQL maintenance check (after the 06:2x-06:4x UTC apt-daily-upgrade run)
+
+[Timer]
+OnCalendar=*-*-* 07:30:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+Unit=hyperchat-dev-pgcheck.service
+
+[Install]
+WantedBy=timers.target

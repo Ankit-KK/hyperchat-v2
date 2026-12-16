@@ -192,6 +192,7 @@ transition all use it:
 | `owner_not_invitee` | the current owner is not the user who accepted the application's invitation (an owner linked by hand stays manual) |
 | `pan_evidence_missing` | `onboarding_pan_covered`: the approval is PAN-verified, or the user has an open payout hold (0041 keeps one per user, whichever non-PAN approval opened it), or an administrator cleared this approval's hold. An approval recorded before 0041 has none of these (no document evidence, no automatic hold): an admin activates it by hand, or the operator runs the 0041 backfill (owner decision) |
 | `profile_picture_missing` / `background_missing` | the pointer is not exactly the primary url of the creator's `ready` `creator_image_uploads` row (0039) |
+| `legal_acceptance_required` | migration 0091, checked last: the owner holds no valid record of a current creator document (`GET /api/v1/me/terms`). The database refuses the first activation (pending to active) by any path without them (trigger `streamers_legal_activation`); the checklist shows it as `legal_accepted` |
 
 The Razorpay account is the one condition outside SQL: the configured list lives in this server's settings. The worker
 picks only creators whose account is configured, and the transition compares and sets it against the locked row, as
@@ -237,7 +238,14 @@ reactivation keep their grants under `active`. It works with step-up `draft` or 
 accepts (read-only, `hyperchat_app`), and activates each on `hyperchat_lifecycle`. No job kind, no attempt rows: a
 refusal changes nothing, and the creator is picked again only while the rule still says yes. A database guard refusal
 (never expected) pauses that creator until the worker restarts and is logged. Each activation logs the
-`creator_status_changed` security event (ids and codes only). No activation email yet.
+`creator_status_changed` security event (ids and codes only).
+
+**The activation email.** After the activation has committed, the owner gets one email with a link to the dashboard
+(template `creator-activated`, category `onboarding`, the same sender, key and DEV recipient allow-list as the
+invitations). It is tried once. A creator is activated automatically at most once ever (`onboarding_activations` has
+one row per creator), so the email cannot be sent twice. A failed or refused email is logged as `activation email not
+sent` with a reason code; the creator stays active. There is no retry: a failed send, or a worker that stops between
+the commit and the send, means no email. Manual activation sends none.
 
 ## Rollback
 

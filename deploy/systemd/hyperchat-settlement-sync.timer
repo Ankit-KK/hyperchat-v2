@@ -1,0 +1,14 @@
+# A5 (migration 0099): a pass every 15 minutes. A pass syncs a provider only when it is due (6 h since its last success
+# by default, HYPERCHAT_SETTLEMENT_SYNC_INTERVAL_HOURS; or an admin's manual request), so the interval lives in the
+# environment file and a manual request is served within 15 minutes. SHIPS DISABLED (owner go to install and enable).
+[Unit]
+Description=HyperChat v2 settlement sync every 15 minutes (A5; a pass syncs only a due provider)
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=15min
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
