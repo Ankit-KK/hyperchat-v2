@@ -8,10 +8,11 @@ Owner decision 2026-12-14. Applies to `tests/e2e/smoke_dev_backend.py`, `tests/e
 Until this change each run created a throwaway creator, inserted two credited donations on it ("Smoke Supporter" 500
 INR, approved through the dashboard, and "Smoke Hidden" 30 INR, auto-approved), and at the end **disabled
 `donations_credit_delete_guard`** to delete them. The credit writer's audit (`donation_credit_events`, append-only, no
-foreign key) kept 2 rows per run for a creator that no longer existed. By 12-12 that was 16 rows, 4,240 INR, which the
+foreign key) kept 2 rows per run for a creator that no longer existed. On 2026-12-12 that was 16 rows, 4,240 INR, which the
 verifier reports as `Erratum-1 excluded_bucket_net_credit`.
 
-Those 16 rows stay as they are: historical records are never modified or deleted. This change only stops new ones.
+Those rows stay as they are: historical records are never modified or deleted. This change only stops new ones. Every run of
+the old suite after 2026-12-12 adds 2 more, so count them again (last query below) before relying on the number.
 
 ## The rules
 
@@ -41,17 +42,19 @@ Those 16 rows stay as they are: historical records are never modified or deleted
 
 ### Isolation and how each path is closed
 
-All enforced by the database; the self-check (`smoke_fixture.problems`) refuses any drift, before every run and after it.
+Enforced by the database for every runtime role; the self-check (`smoke_fixture.problems`) refuses any drift, before every
+run and after it.
 
 | Path | Closed by |
 |---|---|
-| Activation (needed by every payout path and every public page) | An ownerless creator never leaves `pending`, for every role including the owner: 0091 `streamers_legal_activation`, SQLSTATE HCL01. Test: `test_the_fixture_can_never_be_activated_by_any_role` |
+| Activation (needed by every payout path and every public page) | `pending` to `active` is refused for an ownerless creator, for every role: 0091 `streamers_legal_activation`, SQLSTATE HCL01. The API roles change a status only through `kyc_change_creator_status`, which suspends only an active creator (0023). Direct SQL as the schema owner can still write `suspended`; the self-check refuses that. Test: `test_no_role_activates_the_pending_ownerless_fixture` |
 | Ledger posting / payout candidates (M-LB1, 0067, 0083, 0090 walk) | No provider ids, so the Razorpay and Stripe posters answer `out_of_scope` and the pending scan skips it; candidates come only from ledger rows. Test: `test_the_fixture_donations_are_never_posted_to_the_ledger` |
 | Payout shadow build (0075) | `creator_not_active` (status `pending`) |
 | Payout batch close, approval, manifest, export (0090, 0097) | No owner, so no `payout_accounts` row: `account_missing`; and the batch re-check refuses a non-active creator. Test: `test_the_fixture_has_no_payout_account_and_no_owner_to_hold_one` |
 | KYC (0022, 0023, 0041) | No owner, so no KYC session, approval or payout hold can name it; it never takes new donations (not active) |
 | Agency / partner funds (0062-0081) | An affiliation reaches a creator only through its application (`user_signups.streamer_id`); the self-check refuses one |
-| Settlement records (0094) | Not creator-keyed; no payout function reads them |
+| Settlement records and sync (0094, 0099) | No table names a creator. A settlement line is matched to a donation by its provider payment id, and the fixture has none; the self-check reads the matches by donation |
+| FX records (0083, 0098) | Written only for a donation in the ledger; the self-check reads them by creator |
 | Owner-recorded ledger adjustments (0075, owner-only) | The self-check refuses any ledger, payout, KYC, agency, invoice, settlement or partner row naming the fixture |
 | Public listing and pages | `app.public.repository.VISIBLE` is `status = 'active'`. Test: `test_the_fixture_is_never_listed_or_served_publicly`; the suite also checks the page is 404 and the list omits it |
 | Production cutover ETL (`docs/operations/legacy-cutover.md`) | `database/etl/rehearsal.py` reads only the read-only legacy restore `hyperchat_restore_test` (legacy tables `auth_users`, `<slug>_donations`); a V2 database is refused as a source. Test: `database/tests/test_etl_mapping.py::test_the_cutover_never_reads_a_v2_database` |
@@ -96,7 +99,7 @@ SELECT j.status, j.result->>'outcome' FROM public.jobs j JOIN public.donations d
 SELECT count(*) FROM public.ledger_entries e JOIN public.streamers s ON s.id = e.streamer_id
  WHERE s.streamer_slug = 'smokefixture-dev';                                 -- 0
 SELECT count(*) FROM public.donation_credit_events e
- WHERE NOT EXISTS (SELECT 1 FROM public.streamers s WHERE s.id = e.streamer_id);  -- 16 today, and it stays 16
+ WHERE NOT EXISTS (SELECT 1 FROM public.streamers s WHERE s.id = e.streamer_id);  -- 16 on 2026-12-12; unchanged by a run
 ```
 
 ## If a run stops between hide and unhide

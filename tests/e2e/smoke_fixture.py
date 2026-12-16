@@ -11,8 +11,10 @@ The fixture (owner decision 2026-12-14; docs/operations/dev-smoke-fixture.md):
              paid, inserted through the normal credit writer (0031), no provider ids, never imported
 Isolation, each enforced by the database (the self-check refuses any drift):
   * never active, so never listed (app.public.repository VISIBLE) and never in a payout build (0075 creator_not_active):
-    a creator leaves 'pending' only when its owner accepted the current legal documents, and an ownerless one is
-    refused for every role (0091 streamers_legal_activation, SQLSTATE HCL01);
+    'pending' -> 'active' needs an owner who accepted the current legal documents, so an ownerless creator is refused
+    for every role (0091 streamers_legal_activation, SQLSTATE HCL01), and a runtime role changes a status only through
+    kyc_change_creator_status, which suspends only an active creator (0023). Direct SQL as the schema owner could still
+    go round it ('suspended' first): the self-check then refuses the next run;
   * no owner, so no payout account (0090 ledger_payout_account_fingerprint joins payout_accounts on the owner):
     any batch line would be 'account_missing';
   * no provider ids, so the ledger posters answer 'out_of_scope' (0067 / 0083): no ledger entry, no payout candidate;
@@ -40,9 +42,8 @@ GOAL = ("Smoke fixture goal", 1000)
 DONATIONS = (("500", "Smoke Supporter", 500, "approved", "Synthetic smoke message"),
              ("30", "Smoke Hidden", 30, "auto_approved", "hide me"))
 SUPPORTER, HIDDEN = (d[1] for d in DONATIONS)
-# creator-keyed tables without a foreign key (the catalog query below cannot find them)
-UNKEYED_EVIDENCE = ("ledger_entries",)
-EVIDENCE = r"ledger|payout|kyc_|agency|invoice|settlement|partner"
+# tables that must never name the fixture or its donations (evidence_columns)
+EVIDENCE = r"ledger|payout|kyc_|agency|invoice|settlement|partner|integrity|reversal|recovery|stripe_"
 
 
 class Refused(Exception):
@@ -98,6 +99,16 @@ def create(owner, slug: str = SLUG) -> list[str]:
     return done
 
 
+def evidence_columns(conn) -> list[tuple[str, str]]:
+    """(table, column) of every evidence table keyed by a creator or a donation. Found by column name, not by foreign
+    key: several ledger and agency tables keep the id without one, so the evidence outlives the row."""
+    return conn.execute(
+        "SELECT t.relname, a.attname FROM pg_class t JOIN pg_namespace ns ON ns.oid = t.relnamespace "
+        "JOIN pg_attribute a ON a.attrelid = t.oid AND NOT a.attisdropped "
+        "WHERE ns.nspname = 'public' AND t.relkind IN ('r', 'p') AND a.attname IN ('streamer_id', 'donation_id') "
+        "AND t.relname ~ %s ORDER BY 1, 2", (EVIDENCE,)).fetchall()
+
+
 def problems(conn, slug: str = SLUG) -> list[str]:
     """Why the fixture is not in the exact state every run needs (empty: it is). Read-only; `conn` must be able to
     read the evidence tables (the owner)."""
@@ -149,18 +160,12 @@ def problems(conn, slug: str = SLUG) -> list[str]:
         (progress,) = conn.execute(GOAL_PROGRESS, (sid, goal_at)).fetchone()
         if float(progress) != expect:
             out.append(f"fixture goal progress {progress}, expected {expect}")
-    keyed = conn.execute(
-        "SELECT DISTINCT t.relname, a.attname FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid "
-        "JOIN pg_namespace ns ON ns.oid = t.relnamespace AND ns.nspname = 'public' "
-        "JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1] "
-        "WHERE c.contype = 'f' AND c.confrelid = 'public.streamers'::regclass AND cardinality(c.conkey) = 1 "
-        "AND t.relname ~ %s ORDER BY 1, 2", (EVIDENCE,)).fetchall()
-    keyed += [(t, "streamer_id") for t in UNKEYED_EVIDENCE
-              if conn.execute("SELECT to_regclass(%s)", (f"public.{t}",)).fetchone()[0]]
-    for table, col in keyed:
-        (n,) = conn.execute(f'SELECT count(*) FROM public."{table}" WHERE "{col}"::text = %s', (sid,)).fetchone()
+    for table, col in evidence_columns(conn):
+        mine = ("= %s" if col == "streamer_id"
+                else "IN (SELECT d.id::text FROM public.donations d WHERE d.streamer_id::text = %s)")
+        (n,) = conn.execute(f'SELECT count(*) FROM public."{table}" e WHERE e."{col}"::text {mine}', (sid,)).fetchone()
         if n:
-            out.append(f"{n} row(s) of {table} reference the fixture (payout, ledger, KYC or agency evidence)")
+            out.append(f"{n} row(s) of {table} name the fixture by {col} (payout, ledger, KYC, agency or payment evidence)")
     return out
 
 

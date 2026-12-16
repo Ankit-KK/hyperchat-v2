@@ -141,6 +141,17 @@ def test_the_self_check_refuses_a_perturbed_fixture(fixture, case):
 
 
 @requires_db
+def test_the_self_check_reads_evidence_tables_that_have_no_foreign_key(owner):
+    """They keep the creator or donation id without a key (0067, 0073, 0083, 0094, 0098), so a key lookup misses them."""
+    found = set(sf.evidence_columns(owner))
+    assert {("ledger_entries", "streamer_id"), ("agency_commission_accruals", "streamer_id"),
+            ("ledger_fx_provisional", "streamer_id"), ("ledger_fx_settlements", "streamer_id"),
+            ("ledger_settlement_matches", "donation_id"), ("ledger_adjustments", "streamer_id"),
+            ("ledger_payout_batch_lines", "streamer_id"), ("payout_accounts", "streamer_id"),
+            ("kyc_restrictions", "streamer_id"), ("donation_reversals", "donation_id")} <= found, sorted(found)
+
+
+@requires_db
 def test_the_self_check_reports_a_missing_fixture(owner):
     assert "missing" in sf.problems(owner, SLUG)[0]
 
@@ -148,9 +159,10 @@ def test_the_self_check_reports_a_missing_fixture(owner):
 # ── isolation: payout eligibility ────────────────────────────────────────────────────────────────────────────────
 
 @requires_db
-def test_the_fixture_can_never_be_activated_by_any_role(fixture):
+def test_no_role_activates_the_pending_ownerless_fixture(fixture):
     """Every payout build needs an active creator (0075 creator_not_active) and every batch re-check too (0090): an
-    ownerless creator never leaves 'pending' (0091 streamers_legal_activation, SQLSTATE HCL01), not even as the owner."""
+    pending, ownerless creator is not activated (0091 streamers_legal_activation, SQLSTATE HCL01), not even as the
+    schema owner. That role can still write 'suspended' directly, which the self-check refuses (PERTURB)."""
     owner, sid, _ = fixture
     with pytest.raises(psycopg.Error) as exc:
         owner.execute("UPDATE public.streamers SET status = 'active' WHERE id = %s", (sid,))
