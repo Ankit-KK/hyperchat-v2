@@ -98,6 +98,34 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
       agency after it (a `released` decision, or a reinstatement after `withheld`, gives restricted access back);
     - closed with no readable closure record.
 
+### Real or test (migration 0108; OBS-2)
+
+`POST /api/v1/admin/agencies/{id}/classification` `{classification: real|test, reason}` (step-up `agency.classify`
+`{classification}`), in any status and both ways. The passkey is required in every enforcement state, `draft` included
+(0082's rule): the route and the database both refuse without it. The history (`agency_classification_events`) is
+append-only and keeps the administrator, the approval and the reason.
+
+- An agency is **not classified** until an administrator marks it: no default, no backfill.
+- The public figures (`/api/v1/metrics/*`) leave out the creators of every agency not marked `real`. A refused
+  partnership excludes nobody; an ended one still does.
+- Nothing else reads it: affiliations, commission, accruals, invoices, holds and payouts are the same for all. Only
+  administrators see it, never the agency or its creators.
+
+### Creators: real or test (migration 0110; Q-65)
+
+`POST /api/v1/admin/creators/classification` `{creator_ids, classification: real|test, reason}` marks 1 to 100 creators
+named one by one, all or none. The passkey (step-up `creator.classify`) is required in every enforcement state and fits
+exactly that list and that value. `creator_classification_events` is append-only, one row per creator and change; the
+newest row is the value. `GET /api/v1/admin/creators` shows it and filters by it (`classification=unclassified`).
+
+- A creator is **not classified** until an administrator marks it, an automatically activated one too.
+- The public figures count a creator only when it is marked `real` **and** every agency it belongs to is marked `real`.
+  Neither mark sets the other. They use today's marks for all donations, also the old ones.
+- Nothing else reads it: checkout, fees, the ledger, commission, KYC, activation and payouts are the same for all. Only
+  administrators see it, never the creator, its linked accounts, its agency or the public.
+- The mark follows the creator page: it stays when the owner changes.
+- With no creator marked, all five public figures are 0. Not to be used before gate P-8 is passed.
+
 ### Suspension, reinstatement and holds (migration 0080; OD-P4, OD-P5)
 
 | Route | Step-up | What it does |

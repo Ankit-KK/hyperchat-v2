@@ -3,7 +3,9 @@
 Invites are still created with POST /api/v1/auth/invites (with streamer_id to give the invitee a new creator).
 """
 
+from hashlib import sha256
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
@@ -18,6 +20,7 @@ from app.payments.razorpay import PAYMENT_ID
 from app.payments.stripe import PAYMENT_INTENT
 from app.security.audit import security_event
 from app.stepup.actions import StepUp, step_up, uid
+from app.stepup.grants import StepUpRequired
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -41,6 +44,13 @@ class CreatorCreate(BaseModel):
 class SoundboardEligibility(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: StrictBool
+
+
+class CreatorsClassify(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    creator_ids: list[UUID] = Field(min_length=1, max_length=100)
+    classification: Literal["real", "test"]
+    reason: StrictStr = Field(min_length=1, max_length=500)
 
 
 class OwnerTransfer(BaseModel):
@@ -327,6 +337,39 @@ async def set_creator_soundboard(streamer_id: str, body: SoundboardEligibility, 
     """Custom Soundboard eligibility only (D3); the owner must still accept the current terms."""
     grant = stepup.bind(f"creator:{uid(streamer_id) or streamer_id}", {"enabled": body.enabled})
     return await admin_service(request).set_soundboard_eligibility(current.user, streamer_id, body.enabled, grant)
+
+
+_CLASSIFY_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can classify creators"),
+    "bad_request": (400, "Name each creator once (1 to 100) and choose real or test"),
+    "reason_required": (400, "reason is required (at most 500 characters)"),
+    "not_found": (404, "A creator in the list was not found: nothing was changed"),
+    "unchanged": (409, "A creator in the list already has this classification: nothing was changed"),
+    "step_up_required": (403, "Approve this action with your passkey"),
+}
+
+
+@router.post("/creators/classification")
+async def classify_creators(body: CreatorsClassify, request: Request, current: CurrentUser = Depends(require_admin),
+                            stepup: StepUp = Depends(step_up("creator.classify"))) -> dict:
+    """Mark 1 to 100 named creators real or test, all or none (migration 0110). Public statistics count only creators
+    marked real; nothing else reads it. Step-up creator.classify, required even in draft, on creators:{SHA-256 of the
+    ids, sorted and joined by ','} with {classification, creators: how many}: another list or value needs another one."""
+    ids = sorted(str(c) for c in body.creator_ids)
+    target = f"creators:{sha256(','.join(ids).encode()).hexdigest()}"
+    params = {"classification": body.classification, "creators": len(ids)}
+    grant = stepup.bind(target, params)
+    if grant is None:  # as 0082
+        raise StepUpRequired("creator.classify", target, params)
+    result = await admin_service(request).repo.classify_creators(ids, current.user.id, body.classification, body.reason,
+                                                                 grant)
+    if result != "classified":
+        status, message = _CLASSIFY_REFUSALS[result]
+        raise AuthError(status, message, result)
+    for creator_id in ids:  # one each: the record to apply again after a restore (docs/backup-recovery.md)
+        security_event("creator_classified", level=20, user_id=current.user.id, streamer_id=creator_id,
+                       reason=body.classification, client_ip=client_ip(request))
+    return {"classification": body.classification, "creator_ids": ids}
 
 
 @router.get("/payments/health")

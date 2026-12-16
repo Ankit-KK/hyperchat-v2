@@ -132,6 +132,13 @@ def fixture_db() -> psycopg.Connection:
     return conn
 
 
+def wipe_alerts() -> None:
+    """Empty system_alerts and a channel that never failed (migrations 0054, 0107: no runtime role writes either)."""
+    with fixture_db() as conn:
+        conn.execute("DELETE FROM public.system_alerts")
+        conn.execute("DELETE FROM public.alert_delivery_state")  # as after the migration: created on first use
+
+
 def moderate(did: str, status: str, role: str = "hyperchat_app") -> None:
     """Fixture: change a donation's moderation_status as `role`, writing the moderation_actions audit row the 0055
     guard now requires of a runtime role (as dashboard.moderate() does, in one transaction). role=None runs as the
@@ -181,6 +188,18 @@ def make_streamer(slug: str, user_id: str | None = None, name: str = "Auth Test"
         return conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, user_id, status, kyc_track, "
                             "kyc_baseline_owner_id) VALUES (%s, %s, %s, 'active', 'legacy', %s) RETURNING id::text",
                             (slug, name, user_id, user_id)).fetchone()[0]
+
+
+def mark_creators(streamer_ids: list[str], value: str) -> None:
+    """Mark creators real or test for the public figures (migration 0110), written as the schema owner: the route needs
+    a passkey."""
+    with fixture_db() as conn:
+        admin = conn.execute("INSERT INTO public.users (email, role) VALUES (%s, 'admin') ON CONFLICT (email) DO UPDATE "
+                             "SET role = 'admin' RETURNING id", ("classifier-fixture" + DOMAIN,)).fetchone()[0]
+        conn.execute("INSERT INTO public.creator_classification_events (streamer_id, previous, classification, "
+                     "actor_user_id, grant_id, reason) SELECT c, (SELECT classification FROM "
+                     "public.creator_classification_events WHERE streamer_id = c ORDER BY id DESC LIMIT 1), %s, %s, "
+                     "gen_random_uuid(), 'fixture' FROM unnest(%s::uuid[]) c", (value, admin, streamer_ids))
 
 
 def update_streamer(streamer_id: str, **cols) -> None:
@@ -424,6 +443,12 @@ def cleanup_synthetic_agencies(owner) -> None:
             owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
             owner.execute(f"DELETE FROM public.{table} WHERE {where}", (agencies,))
             owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
+    if owner.execute("SELECT to_regclass('public.agency_classification_events')").fetchone()[0] is not None:  # 0108
+        owner.execute("ALTER TABLE public.agency_classification_events DISABLE TRIGGER "
+                      "agency_classification_events_append_only")
+        owner.execute("DELETE FROM public.agency_classification_events WHERE agency_id = ANY(%s)", (agencies,))
+        owner.execute("ALTER TABLE public.agency_classification_events ENABLE TRIGGER "
+                      "agency_classification_events_append_only")
     if owner.execute("SELECT to_regclass('public.agency_invitations')").fetchone()[0] is not None:
         affiliations = "(SELECT id FROM public.agency_affiliations WHERE agency_id = ANY(%s))"
         owner.execute(f"DELETE FROM public.agency_affiliation_events WHERE affiliation_id IN {affiliations}",
@@ -589,6 +614,13 @@ def cleanup_synthetic_rows() -> None:
             owner.execute("DELETE FROM public.onboarding_settings_events WHERE changed_by LIKE %s", (SLUG_PREFIX + "%",))
             owner.execute(f"DELETE FROM public.onboarding_activations WHERE streamer_id IN {synthetic_creators}",
                           (SLUG_PREFIX + "%",))
+            if owner.execute("SELECT to_regclass('public.creator_classification_events')").fetchone()[0] is not None:
+                owner.execute("ALTER TABLE public.creator_classification_events DISABLE TRIGGER "  # 0110
+                              "creator_classification_events_append_only")
+                owner.execute(f"DELETE FROM public.creator_classification_events WHERE streamer_id IN "
+                              f"{synthetic_creators}", (SLUG_PREFIX + "%",))
+                owner.execute("ALTER TABLE public.creator_classification_events ENABLE TRIGGER "
+                              "creator_classification_events_append_only")
             for table in ("kyc_enforcement_events", "kyc_grace_grants", "kyc_restrictions", "creator_status_events",
                           "creator_image_uploads"):  # 0039: image records, RESTRICT, no DELETE for the API
                 owner.execute(f"DELETE FROM public.{table} WHERE streamer_id IN {synthetic_creators}",

@@ -2567,6 +2567,64 @@ HEAD_DELTAS = {
         roles={"hyperchat_settle": {"login": True, "inherit": False}},
         schema_usage=frozenset({"hyperchat_settle"}),
     ),
+    "0107": _delta(
+        "ALERT-1 alert delivery reliability (owner 2026-12-15): the Discord channel carries a delivery fault, never the "
+        "alert. system_alert_delivery_status is the one rule for where an alert stands and alert_next_attempt_at the one "
+        "time of the next try (both also read by the admin list); system_alert_channel_wait keeps Discord's own wait. "
+        "The one-row alert_delivery_state (owner only); system_alert_claim and _delivered replaced (same "
+        "signatures and ACL, the claim now plpgsql); a batch claim and its result for NON-critical summaries and the "
+        "outage notice (EXECUTE hyperchat_alertdelivery); the owner-only channel result and acknowledgement; counts "
+        "for the admin banner (app, readonly). system_alert_rearm and payment_launch_readiness are re-rendered: "
+        "readiness ignores only an acknowledged alert and returns how many there are. No payment, evidence, refund or "
+        "hold object is written.",
+        functions={"system_alert_claim": _fn("p_max integer, p_base_seconds double precision", "jsonb", "plpgsql",
+                                             _SPT_ONLY),
+                   "system_alert_delivery_status": _fn("p_notified_at timestamp with time zone, p_context jsonb", "text",
+                                                       "sql", _SPT_ONLY, volatile="i"),
+                   "alert_next_attempt_at": _fn("", "timestamp with time zone", "sql", _SPT_ONLY, volatile="s"),
+                   "system_alert_channel_wait": _fn("p_seconds double precision", "void", "sql", _SPT_ONLY),
+                   "alert_channel_result": _fn("p_ok boolean, p_reason text", "void", "plpgsql", _SPT_ONLY),
+                   "system_alert_claim_batch": _fn("", "jsonb", "plpgsql", _SPT_ONLY),
+                   "system_alert_batch_delivered": _fn("p_ids uuid[], p_outcome text, p_reason text", "text", "plpgsql",
+                                                       _SPT_ONLY),
+                   "system_alert_acknowledge": _fn("p_alert uuid, p_operator text, p_reason text", "uuid", "plpgsql",
+                                                   _SPT_ONLY),
+                   "alert_delivery_health": _fn("", "jsonb", "sql", _SPT_ONLY, volatile="s")},
+        pins={"alert_channel_result": "eb12e8f4556e97b5c8127f83e0bde4f2",  # md5(prosrc), PostgreSQL 17
+              "alert_delivery_health": "aa1e8c3f08a1a57af0e3435c3694bb21",
+              "alert_next_attempt_at": "62eea038c50cd1b0ff77e3e1b0bd12b3",
+              "payment_launch_readiness": "3a82ba51710a7e3f946229ecaf405cb6",
+              "system_alert_acknowledge": "27c73dc3c9820eb400af99f4a9b5a14c",
+              "system_alert_batch_delivered": "2b736dbc1b1b2afdc222e482da5a2f1e",
+              "system_alert_channel_wait": "01b1972307bf8d317428f0521597b97b",
+              "system_alert_claim": "ce8cc6054b183c7992b48a85bf6f9b55",
+              "system_alert_claim_batch": "444b9e8525332cd4e5773c13fe71ad87",
+              "system_alert_delivered": "3f4ccc40bbc69cbee2b9e26c814f7337",
+              "system_alert_delivery_status": "0dac4ee63f7b221ac607b0f924bdf15f",
+              "system_alert_rearm": "a4d5a79fd83df63e48204ec9c3c1ec03"},
+        definers=frozenset({"system_alert_claim_batch", "system_alert_batch_delivered", "alert_delivery_health",
+                            "alert_next_attempt_at", "system_alert_channel_wait"}),
+        fn_acls={"system_alert_delivery_status": frozenset({"hyperchat_app", "hyperchat_readonly"}),
+                 "alert_next_attempt_at": frozenset({"hyperchat_app", "hyperchat_readonly"}),
+                 "system_alert_channel_wait": frozenset({"hyperchat_alertdelivery"}),
+                 "system_alert_claim": frozenset({"hyperchat_alertdelivery"}),  # as 0054 left them, granted again
+                 "system_alert_delivered": frozenset({"hyperchat_alertdelivery"}),
+                 "alert_channel_result": frozenset(), "system_alert_acknowledge": frozenset(),
+                 "system_alert_claim_batch": frozenset({"hyperchat_alertdelivery"}),
+                 "system_alert_batch_delivered": frozenset({"hyperchat_alertdelivery"}),
+                 "alert_delivery_health": frozenset({"hyperchat_app", "hyperchat_readonly"})},
+        relations={"alert_delivery_state": {"data": False}},
+        table_acls={"alert_delivery_state": OWNER_ONLY},
+        runtime_rights={"alert_delivery_state": frozenset()},
+    ),
+    "0108": no_payment_delta("OBS-2 agency classification (owner 2026-12-15): agencies.classification (unset, real or "
+                             "test; public statistics only), its append-only history (not TRIGGER_RELS) and the app "
+                             "definer agency_classify; the step-up action CHECK widened; no existing definer redrawn, "
+                             "no commission, invoice, hold, payout, ledger or payment object changed"),
+    "0110": no_payment_delta("Q-65 creator classification (owner 2026-12-15): the append-only history (not TRIGGER_RELS) "
+                             "whose newest row marks a creator real or test for the public statistics only, and the app "
+                             "definer creator_classify; the step-up action CHECK widened; no existing definer redrawn, "
+                             "no checkout, fee, commission, payout, ledger or payment object changed"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

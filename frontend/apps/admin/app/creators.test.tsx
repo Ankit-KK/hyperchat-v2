@@ -9,6 +9,7 @@ const calls: { name: string; args: unknown[] }[] = [];
 let answers: Record<string, (...args: unknown[]) => Result>;
 const NAMES = [
   "list",
+  "classify",
   "create",
   "status",
   "assignOwner",
@@ -61,6 +62,7 @@ const creator = (over: object = {}) => ({
   media_approval_required: true,
   claimed: true,
   created_at: "2026-12-01T10:00:00Z",
+  classification: null,
   ...over,
 });
 const names = () => calls.map((c) => c.name);
@@ -75,6 +77,7 @@ beforeEach(() => {
   recheck.mockClear();
   answers = {
     list: () => ok({ total: 1, creators: [creator()] }),
+    classify: () => ok({ classification: "test", creator_ids: ["c1", "c2"] }),
     status: () => ok({ creator: creator({ status: "active" }), donation_block: "kyc_required" }),
     create: () => ok({ creator: creator({ id: "c2", slug: "new-one", name: "New One" }) }),
     transferOwner: () =>
@@ -131,6 +134,61 @@ const confirmPanel = () =>
   within(screen.getByRole("region", { name: /Confirm this change|Approve with your passkey/ }));
 
 describe("creators", () => {
+  it("classifies only creators chosen one by one, shown by name, with one reason and one passkey, also in draft", async () => {
+    const other = creator({ id: "c2", slug: "mira", name: "Mira", classification: "real" });
+    answers.list = () => ok({ total: 2, creators: [other, creator()] });
+    render(<Creators ctx={draft} />);
+    expect(await screen.findByText(/tsukii .* Not classified/)).toBeTruthy();
+    expect(screen.queryByText(/select all/i)).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Choose Mira to classify" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Choose Tsukii to classify" }));
+    const panel = within(screen.getByRole("region", { name: /Classify 2 creator/ }));
+    expect(panel.getByText("Mira") && panel.getByText("Tsukii")).toBeTruthy();
+    const mark = panel.getByRole("button", { name: "Mark as test…" }) as HTMLButtonElement;
+    expect(mark.disabled).toBe(true); // a reason first
+    fireEvent.change(panel.getByLabelText(/Why they are real or a test/), { target: { value: " demo " } });
+    const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
+    expect(violations).toEqual([]);
+    await act(async () => {
+      fireEvent.click(mark);
+    });
+    const words = within(await screen.findByRole("region", { name: "Approve with your passkey" }));
+    expect(words.getByText(/"Mira" \(\/mira\), "Tsukii" \(\/tsukii\)/)).toBeTruthy();
+    expect(stepUps).toEqual([
+      // printf 'c1,c2' | sha256sum
+      {
+        expect: {
+          action: "creator.classify",
+          target: "creators:442183c741eed348c8c62dd64b20e0b42d740cc7f92f0a189c973983c106c64d",
+        },
+      },
+    ]);
+    expect(names()).not.toContain("classify");
+    await act(async () => {
+      fireEvent.click(words.getByRole("button", { name: "Approve with passkey" }));
+    });
+    expect(calls.find((c) => c.name === "classify")!.args).toEqual([
+      { creator_ids: ["c1", "c2"], classification: "test", reason: "demo" },
+      "grant-1",
+    ]);
+    expect(screen.queryByRole("region", { name: /Classify/ })).toBeNull();
+  });
+
+  it("declines an open approval when the chosen list changes", async () => {
+    render(<Creators ctx={draft} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Choose Tsukii to classify" }));
+    fireEvent.change(screen.getByLabelText(/Why they are real or a test/), { target: { value: "demo" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Mark as real…" }));
+    });
+    expect(await screen.findByRole("region", { name: "Approve with your passkey" })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("checkbox", { name: "Choose Tsukii to classify" }));
+    });
+    expect(screen.queryByRole("region", { name: "Approve with your passkey" })).toBeNull();
+    expect(names()).not.toContain("classify");
+  });
+
   it("activates only after saying in plain words what goes live, sends once, reads the list again", async () => {
     const panel = await manage();
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });

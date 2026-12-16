@@ -46,11 +46,12 @@ class AdminDonationPage(DonationPage):
 @router.get("/creators")
 async def list_creators(request: Request, q: str | None = Query(None, max_length=200),
                         status: Literal["pending", "active", "rejected", "suspended"] | None = None,
+                        classification: Literal["real", "test", "unclassified"] | None = None,
                         limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
                         current: CurrentUser = Depends(require_admin)) -> dict:
-    """Creators by slug; `q` matches the slug or name."""
+    """Creators by slug; `q` matches the slug or name. `classification` (0110): real, test or null (not classified)."""
     rows, total = await admin_service(request).repo.list_creators(
-        query=(q or "").strip() or None, status=status, limit=limit, offset=offset)
+        query=(q or "").strip() or None, status=status, classification=classification, limit=limit, offset=offset)
     return {"total": total, "limit": limit, "offset": offset, "creators": rows}
 
 
@@ -128,13 +129,23 @@ async def list_alerts(request: Request, kind: str | None = None, delivered: bool
                       limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
                       current: CurrentUser = Depends(require_admin)) -> dict:
     """Operator failure alerts (docs/alerting.md), newest first: source, severity, kind, reason code, entity ids,
-    created_at and notified_at (null = not delivered); optionally one kind and/or one delivery state."""
+    created_at, notified_at (null = not delivered) and `delivery`: its status (pending_delivery, scheduled_retry with
+    next_attempt_at, delivered, manual_resolution_required, manually_resolved with who, when and why), decided by the
+    database rule the delivery itself follows; optionally one kind and/or delivered or not."""
     if kind is not None and kind not in alerts.KINDS:
         raise AuthError(400, "Invalid alert kind", "bad_kind")
     admin_service(request)  # 503 without a database
     rows = await alerts.Alerts(request.app.state.db.connection).list(kind=kind, delivered=delivered, limit=limit,
                                                                      offset=offset)
     return {"limit": limit, "offset": offset, "alerts": rows}
+
+
+@router.get("/alert-delivery")
+async def alert_delivery_health(request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    """Is anybody being told (docs/alerting.md): when delivery last worked or since when it fails, and how many alerts
+    wait, need manual resolution, expired or were acknowledged. Counts and times only."""
+    admin_service(request)  # 503 without a database
+    return await alerts.Alerts(request.app.state.db.connection).health()
 
 
 @router.get("/onboarding")
