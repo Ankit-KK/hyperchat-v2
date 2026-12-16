@@ -8,6 +8,8 @@
 [Unit]
 Description=HyperChat maintenance interlock alert for %i (Discord; started by hyperchat-maint-jobwrap / hyperchat-maint-drain)
 Documentation=file:///usr/local/sbin/hyperchat-maint-notify
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot

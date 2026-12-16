@@ -148,6 +148,39 @@ DROP=(env -u HYPERCHAT_MAINT_LOCK_PID -u HYPERCHAT_MAINT_LOCK_START)
 check "...via the process tree" grep -q 'process tree' "$T/wrap.err"
 "$LOCK" run -- "${DROP[@]}" "$LOCK" allow "$U" -- "${NOENV[@]}" "$WRAP" --unit "$U" --wait 3 -- true 2>/dev/null; expect_rc "allow works without the variables too" 0 $?
 
+echo "# 8d. a stale marker hides neither the environment nor the process tree, and the next run clears it"
+STALE="$HYPERCHAT_MAINT_RUNDIR/allow/$U"; stale="printf 'pid=2147483000\\nstart=1\\n' >$STALE"
+"$LOCK" run -- sh -c "$stale; \"$WRAP\" --unit $U --wait 3 -- true" 2>"$T/wrap.err"; expect_rc "stale marker, valid environment: runs" 0 $?
+check "...via the environment" grep -q 'held by pid [0-9]*, environment' "$T/wrap.err"
+"$LOCK" run -- sh -c "$stale; env -u HYPERCHAT_MAINT_LOCK_PID -u HYPERCHAT_MAINT_LOCK_START \"$WRAP\" --unit $U --wait 3 -- true" 2>"$T/wrap.err"; expect_rc "stale marker, no environment: runs" 0 $?
+check "...via the process tree" grep -q 'held by pid [0-9]*, process tree' "$T/wrap.err"
+HYPERCHAT_MAINT_LOCK_PID=2147483000 HYPERCHAT_MAINT_LOCK_START=1 "$LOCK" run -- sh -c "HYPERCHAT_MAINT_LOCK_PID=2147483000 \"$WRAP\" --unit $U --wait 3 -- true" 2>/dev/null; expect_rc "stale environment falls through to the process tree" 0 $?
+"$LOCK" run -- sh -c "$stale; \"$LOCK\" allow $U -- sleep 36 & sleep 1; kill -9 \$! \$PPID; pkill -x -f 'sleep 36'" 2>/dev/null; sleep 0.5
+check "run and allow both killed outright: the marker is left behind" test -e "$STALE"
+"$LOCK" run -- test ! -e "$STALE" 2>/dev/null; expect_rc "the next run starts without it" 0 $?
+echo "# 8e. the marker appears and vanishes while the wrapper looks: the job survives it"
+"$LOCK" run -- sh -c "i=0; while [ \$i -lt 600 ]; do $stale; rm -f $STALE; i=\$((i+1)); done" 2>/dev/null & holder=$!
+wait_for 3 exclusive_held "$HYPERCHAT_MAINT_LOCK"
+HYPERCHAT_MAINT_JOB_POLL=0.01 "$WRAP" --unit "$U" --wait forever -- true 2>/dev/null; expect_rc "the job ran after the lock was released" 0 $?
+wait "$holder"; mkdir -p "$STALE"   # reading it fails although it exists: the narrowest form of the same race
+"$LOCK" run -- "${DROP[@]}" "$WRAP" --unit "$U" --wait 3 -- true 2>/dev/null; expect_rc "an unreadable marker is no marker" 0 $?
+rmdir "$STALE"
+echo "# 8f. the wrapper never dies silently before the job starts"
+D8="$HYPERCHAT_MAINT_RUNDIR/alert"; N8="$HYPERCHAT_MAINT_STATEDIR/notrun"
+rm -f "$D8"/* "$N8"/*; "$WRAP" --unit "$U" --wait soon -- true 2>/dev/null; expect_rc "a bad option" 64 $?
+check "...alert and record" test "$(grep -l 'ended unexpectedly (status 64)' "$D8/$U" "$N8/$U" | wc -l)" = 2
+rm -f "$D8"/* "$N8"/*; "$WRAP" --unit "$U" --wait 3 -- /no/such/command 2>/dev/null; expect_rc "a command that cannot be executed" 127 $?
+check "...alert and record" test "$(grep -l 'ended unexpectedly (status 127)' "$D8/$U" "$N8/$U" | wc -l)" = 2
+printf '#!/no/such/interpreter\n' >"$T/badexec"; chmod +x "$T/badexec"
+rm -f "$D8"/* "$N8"/*; "$WRAP" --unit "$U" --wait 3 -- "$T/badexec" 2>/dev/null; rc=$?
+check "an exec that fails (exit $rc): alert and record" test "$(grep -l 'ended unexpectedly' "$D8/$U" "$N8/$U" | wc -l)" = 2 -a "$rc" != 0
+rm -f "$D8"/* "$N8"/*; "$WRAP" --unit "$U" --wait 3 -- sh -c 'exit 5' 2>/dev/null; expect_rc "a job that ran and failed is not the wrapper's death" 5 $?
+check "...no alert, no record" test ! -e "$D8/$U" -a ! -e "$N8/$U"
+cp "$T/bin/systemctl" "$T/bin/systemctl.keep"; printf '#!/bin/sh\necho "$*" >>"%s"\n' "$T/lib.log" >"$T/bin/systemctl"
+HYPERCHAT_MAINT_LIB=/no/lib "$WRAP" --unit "$U" --wait 3 -- true 2>/dev/null; expect_rc "the library is missing" 73 $?
+check "...alert by name" grep -q "hyperchat-maint-alert@failed:$U.service" "$T/lib.log"
+mv "$T/bin/systemctl.keep" "$T/bin/systemctl"
+
 echo "# 9. unsafe lock files are refused by both sides"
 chmod 666 "$HYPERCHAT_MAINT_LOCK"
 "$WRAP" --unit "$U" --wait 1 -- touch "$T/ran-unsafe" 2>/dev/null; expect_rc "wrapper refuses a world-writable lock" 73 $?
@@ -199,6 +232,25 @@ for how in stopping preparing; do   # systemd already stopping; or logind still 
   check "$how: the record stays" test -s "$REC"
   echo running >"$SYSTEM_STATE"; rm -f "$T/preparing"
 done
+echo "# 11c. 'down' once seen stays down while nothing answers any more; only 'up' (a cancelled reboot) ends it"
+rm -f "$REC" "$T/mid-dump"
+"$LOCK" run --reason reboot -- sh -c "sleep 1.5; echo stopping >$SYSTEM_STATE" 2>/dev/null & holder=$!
+wait_for 3 exclusive_held "$HYPERCHAT_MAINT_LOCK"; "$WRAP" --unit reboot-job.service --wait forever -- touch "$T/mid-dump" 2>/dev/null & wj=$!
+wait_for 8 test -e "$HYPERCHAT_MAINT_RUNDIR/going-down" || fail "down was never noticed"
+echo unknown >"$SYSTEM_STATE"; sleep 2.5
+check "down, then unknown: the lock is still held" exclusive_held "$HYPERCHAT_MAINT_LOCK"
+check "...and the record is there" test -s "$REC"
+kill -TERM "$holder"; wait "$holder" 2>/dev/null; wait "$wj"; expect_rc "the waiting job is granted the lock, asks, gets unknown, and does not start" 143 $?
+check "...really not started" test ! -e "$T/mid-dump"
+check "the record stays although the last answer was unknown" test -s "$REC"
+rm -f "$REC" "$HYPERCHAT_MAINT_RUNDIR/going-down"
+"$LOCK" run -- sleep 35 2>/dev/null & holder=$!; wait_for 3 test -s "$REC"; kill -TERM "$holder"; wait "$holder" 2>/dev/null
+check "signalled, and unknown from the start: taken as down too" test -s "$REC" -a -e "$HYPERCHAT_MAINT_RUNDIR/going-down"
+echo running >"$SYSTEM_STATE"
+"$LOCK" run -- sh -c "echo stopping >$SYSTEM_STATE" 2>/dev/null & holder=$!
+wait_for 5 grep -q stopping "$SYSTEM_STATE"; sleep 1.5; check "reboot queued: held" exclusive_held "$HYPERCHAT_MAINT_LOCK"
+echo running >"$SYSTEM_STATE"; wait "$holder"; expect_rc "reboot cancelled: the run ends" 0 $?
+check "...record and down marker are gone" test ! -e "$REC" -a ! -e "$HYPERCHAT_MAINT_RUNDIR/going-down"
 rm -f "$REC"
 
 echo "# 12. --job-timeout bounds the job, not the wait"

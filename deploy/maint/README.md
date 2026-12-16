@@ -87,7 +87,7 @@ queued, `allow` also lets in every activating unit it is ordered after, and says
 waits for its off-site start. Use a blocking `systemctl start` inside `allow`, not `--no-block`: a unit still running when
 COMMAND returns is no longer protected by the kit's wait. The same bypass holds for a wrapper that is a child of the kit,
 through the exported `HYPERCHAT_MAINT_LOCK_PID` or, when `env -i` or sudo dropped it, through the process tree. A marker of a
-dead holder is ignored (a reused pid has another start time); `allow` refuses (71) outside a `run`.
+dead holder is ignored, the other two are still tried, and the next `run` clears it (a reused pid has another start time); `allow` refuses (71) outside a `run`.
 Proven in `test_lock.sh` §8 and, through `systemctl start` under the real sandbox directives, in `live_systemd.sh` L3,
 including a second start of the same unit outside its window, which waits. **Every maintenance script that starts a
 wrapped unit must do so inside `allow`**; `systemctl start` without it blocks for the unit's whole wait: forever for a backup.
@@ -228,7 +228,7 @@ pgcheck alerts; the off-site and pgcheck notifiers are not touched. Kinds: `wait
 waited; its Persistent= timer has already counted the run, start the unit by hand), `notrun` (the same, reported by
 `hyperchat-maint-boot-check` after the reboot), `boot-unverified` (the boot check could NOT verify from the journal whether
 a job was skipped), `failed` (waiting for
-the lock failed five times in a row), `missing-lock`, `refused` (lock file unsafe), `paused` (financial jobs LEFT PAUSED), `paused-lost`
+the lock failed five times in a row, or the wrapper ended in any other way before the job started), `missing-lock`, `refused` (lock file unsafe), `paused` (financial jobs LEFT PAUSED), `paused-lost`
 (paused financial jobs came BACK AT BOOT), `resumed`, `test`. `hyperchat-maint-notify --dry-run-all` prints every text
 without sending.
 
@@ -246,17 +246,26 @@ from three independent sources (owner requirement 2026-12-14):
 1. **No log needed.** `hyperchat-maint-lock run` keeps `/var/lib/hyperchat-maint/holder.state` (boot id, since when,
    reason) while it holds the lock and removes it at the end, **except when the host is going down** (logind's
    `PreparingForShutdown` or systemd's `stopping`): an orderly reboot ends the run with SIGTERM, and the record must
-   outlive it. If the previous boot left the record, the boot check reads each forever-job timer's `LastTriggerUSec`
+   outlive it. Once "going down" was seen, no answer at all counts as going down too, until a clear "running". If the previous
+   boot left the record, the boot check reads each forever-job timer's `LastTriggerUSec`
    (systemd's own `Persistent=` stamp): a trigger after the maintenance took the lock and before this boot started is a run
    that waited and never happened, alerted as `notrun`, unless the record says the unit succeeded inside an `allow` window
    (`ran=`). A timer whose last trigger cannot be read is alerted as could-not-determine. This covers
-   `hyperchat-dev-pgbackup`, whose sandbox cannot write outside the backup directory.
+   `hyperchat-dev-pgbackup`, whose sandbox cannot write outside the backup directory. With back-to-back maintenance the
+   record also lists the jobs that were already waiting when it began (`waiting=`): they are reported although their trigger
+   is older.
 2. `/var/lib/hyperchat-maint/notrun/<unit>` records the wrapper writes when it is stopped while waiting or the wait itself
    fails, removed when the unit next runs (off-site and
    pgcheck have the directory in `ReadWritePaths`).
-3. The previous boot's journal (`journalctl -b -1`, "ALERT (stopped)" lines). When that journal is unavailable
+3. The previous boot's journal, asked per unit (`journalctl -b -1 _SYSTEMD_UNIT=<unit>`, "ALERT (stopped)" lines), so a line
+   logged by another unit counts for nothing. When that journal is unavailable
    (volatile, rotated, vacuumed, or the command fails or returns nothing) the check **fails closed**: a `boot-unverified`
    alert says the journal could not verify whether a job was skipped and states what source 1 found.
+
+Each finding becomes a record under `/var/lib/hyperchat-maint/notrun` first, and the record is removed only when its alert was
+**sent** (the check waits for the alert unit's result, after `network-online.target`, up to five attempts a minute apart). While
+one is undelivered the boot-check service is failed, `hyperchat-maint-lock status` lists it, and the next boot check
+(`systemctl start hyperchat-maint-boot-check.service`, or the next boot) tries again.
 
 A maintenance reboot is `hyperchat-maint-lock run --reason reboot -- systemctl reboot`. `systemctl reboot` returns as soon as
 the reboot is queued, so `run` then **keeps the lock until the host goes down**, and a waiting job that is granted the lock
@@ -290,7 +299,8 @@ Run on the host as root, from a checkout at the merged commit. The windows stay;
    from the repository's and the drop-in must not be installed as is). Also confirm
    `apt-config dump | grep -E 'InstallOnShutdown|Automatic-Reboot'` shows both off (the check does this too).
 2. Group and users: `groupadd --system hyperchat-maint`. The drop-ins add the group to `hyperchat` and `hyperchat-rates`
-   as a supplementary group at run time; nothing in `/etc/group` membership is needed.
+   as a supplementary group at run time; no `/etc/group` membership is needed, and the install check asks only for the group
+   and for the unit's effective `SupplementaryGroups=`.
 3. Files: `install -d -m 0755 /usr/local/lib/hyperchat-maint && install -m 0644 deploy/maint/hyperchat-maint-common.sh
    /usr/local/lib/hyperchat-maint/`; `install -m 0755 deploy/maint/hyperchat-maint-{lock,jobwrap,drain,notify,install-check}
    /usr/local/sbin/`; `install -m 0644 deploy/maint/tmpfiles.d/hyperchat-maint.conf /etc/tmpfiles.d/`;
@@ -310,7 +320,9 @@ Run on the host as root, from a checkout at the merged commit. The windows stay;
    touched: the service drop-ins here do not change *when* a job runs, only that it waits for a held lock.
 6. `hyperchat-dev-pgbackup` gets **no drop-in** (the S0-6 monitor pins its drop-in set): install the changed
    `deploy/backup/hyperchat-pgbackup.sh` as `/usr/local/sbin/hyperchat-pgbackup` (0750) and re-pin the monitor's
-   `SCRIPT_SHA` in the same step, between two monitor runs; `systemctl cat hyperchat-dev-pgbackup.service` must still show
+   `SCRIPT_SHA` in the same step, between two monitor runs: the installed `/usr/local/sbin/hyperchat-dev-backup-monitor`
+   pins the **old** script's hash and raises `CONFIG_CHANGED` until it is changed (the test fixture copy of the monitor under
+   `backend/tests/maint/fixtures/` then no longer equals the installed one and is refreshed with it); `systemctl cat hyperchat-dev-pgbackup.service` must still show
    exactly the two pinned drop-ins. Then the post-check: `hyperchat-maint-install-check` (no `--repo`) must print
    `RESULT PASS`.
 7. Overlap test on DEV (the §7 step 1 of the analysis, in a normal window): hold the lock
@@ -321,7 +333,8 @@ Run on the host as root, from a checkout at the merged commit. The windows stay;
    while a job holds the shared lock: exit 70. Then an overlap of the backup longer than 30 minutes to see an
    alert arrive, a kit that allows a backup that is already waiting, and one real
    `hyperchat-maint-lock run --reason reboot -- systemctl reboot` while a backup waits: after the boot, a `notrun` alert
-   names the backup.
+   names the backup and `hyperchat-maint-boot-check.service` has succeeded. Also prove on the host that the off-site unit's
+   own sandbox can start the alert unit: let it wait past one alert interval, or stop it while it waits, and see the alert.
 8. Only after 7 and a separate owner approval: the restart kit's and the deploy kit's fixed-window check becomes
    `hyperchat-maint-lock run --wait 600 ...` with the active-job checks kept as a second line, the production deploy
    kit gains `hyperchat-maint-drain pause`/`resume` around the migration, and the guard windows are retired.
@@ -339,18 +352,21 @@ Run on the host as root, from a checkout at the merged commit. The windows stay;
 
 ## Rollback
 
-Removing the drop-ins returns every unit to exactly what it was; the helper, the alert unit and the lock files are
-inert without them.
+Removing the drop-ins returns every unit **except pgbackup** to exactly what it was: pgbackup has no drop-in, its script
+re-runs itself through the wrapper. The helper, the alert unit and the lock files are inert without them.
 
 1. `rm /etc/systemd/system/<unit>.d/50-hyperchat-maint.conf` for every wrapped unit (keep other drop-ins in those
    directories, e.g. the DEV cluster and timer drop-ins), then `systemctl daemon-reload` and
    `systemctl cat <unit>` to confirm the original `ExecStart`.
-2. Optional, to remove everything: `systemctl disable --now hyperchat-maint-boot-check.service`;
+2. pgbackup: put the previous script back as `/usr/local/sbin/hyperchat-pgbackup` (0750) and set the monitor's `SCRIPT_SHA`
+   back to its hash in the same step, between two monitor runs. (Without `/usr/local/sbin/hyperchat-maint-jobwrap` the new
+   script also runs unwrapped, exactly as before, and its pin stays valid: step 3 alone therefore unwraps it too.)
+3. Optional, to remove everything: `systemctl disable --now hyperchat-maint-boot-check.service`;
    `rm /etc/systemd/system/hyperchat-maint-alert@.service /etc/systemd/system/hyperchat-maint-boot-check.service /etc/tmpfiles.d/hyperchat-maint.conf
    /usr/local/sbin/hyperchat-maint-{lock,jobwrap,drain,notify,install-check}`, `rm -r /usr/local/lib/hyperchat-maint
    /run/hyperchat-maint /var/lib/hyperchat-maint`, `rm /run/lock/hyperchat-maint.lock /run/lock/hyperchat-maint-jobs.lock`,
    `groupdel hyperchat-maint`, `systemctl daemon-reload`.
-3. A maintenance in progress is not affected by a rollback: the kernel lock lives in the holder's open fd until it exits.
+4. A maintenance in progress is not affected by a rollback: the kernel lock lives in the holder's open fd until it exits.
 
 ## Known limits
 

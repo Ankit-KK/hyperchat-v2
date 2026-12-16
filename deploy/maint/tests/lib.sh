@@ -17,11 +17,22 @@ export HYPERCHAT_MAINT_GROUP="hcmaint-test-no-such-group"
 export HYPERCHAT_MAINT_NO_SYSTEMD=1          # hcm_alert writes the detail file and does not call systemctl
 export HYPERCHAT_MAINT_SYSTEMCTL="$T/bin/systemctl"
 export HYPERCHAT_MAINT_LIB="$MAINT/hyperchat-maint-common.sh"
+export HYPERCHAT_MAINT_BOOT_TRIES=1 HYPERCHAT_MAINT_BOOT_PAUSE=0
 export HYPERCHAT_MAINT_POLL=0.2 HYPERCHAT_MAINT_JOB_POLL=1
 export SYSTEM_STATE="$T/system-state"; echo running >"$SYSTEM_STATE"      # what `systemctl is-system-running` answers
 export HYPERCHAT_MAINT_BUSCTL="$T/bin/busctl"
 mkdir -p "$T/lock" "$T/bin" "$T/run" "$T/state/notrun"
-printf '#!/bin/sh\n[ -n "${FAKE_JOURNAL_FAIL:-}" ] && exit 1\n[ -n "${FAKE_JOURNAL:-}" ] && { cat "$FAKE_JOURNAL"; exit 0; }\necho "systemd[1]: Started Session 1 of user ubuntu."\n' >"$T/bin/journalctl"; chmod +x "$T/bin/journalctl"
+cat >"$T/bin/journalctl" <<'EOF'
+#!/usr/bin/env bash
+# FAKE_JOURNAL lines are "unit|message"; _SYSTEMD_UNIT=u selects that unit's, as the real field match does
+[ -n "${FAKE_JOURNAL_FAIL:-}" ] && exit 1
+one=0; case " $* " in *" -n 1 "*) one=1 ;; esac; [ $one = 1 ] && exec > >(head -n 1)
+u=""; for a in "$@"; do case $a in _SYSTEMD_UNIT=*) u=${a#*=} ;; esac; done
+[ -n "${FAKE_JOURNAL_BIG:-}" ] && { yes "some long journal line of the job itself, repeated" | head -c "$FAKE_JOURNAL_BIG"; exit 0; }
+[ -n "${FAKE_JOURNAL:-}" ] || { [ -n "$u" ] || echo "Started Session 1 of user ubuntu."; exit 0; }
+if [ -n "$u" ]; then sed -n "s/^$u|//p" "$FAKE_JOURNAL"; else sed 's/^[^|]*|//' "$FAKE_JOURNAL"; fi
+EOF
+chmod +x "$T/bin/journalctl"
 export HYPERCHAT_MAINT_JOURNALCTL="$T/bin/journalctl"
 LOCK=$MAINT/hyperchat-maint-lock; WRAP=$MAINT/hyperchat-maint-jobwrap; DRAIN=$MAINT/hyperchat-maint-drain; NOTIFY=$MAINT/hyperchat-maint-notify
 PASS=0; FAIL=0

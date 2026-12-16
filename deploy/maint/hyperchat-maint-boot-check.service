@@ -7,10 +7,13 @@
 [Unit]
 Description=HyperChat maintenance interlock: report financial jobs that came back at boot while recorded as paused
 Documentation=file:///usr/local/sbin/hyperchat-maint-drain
-After=timers.target multi-user.target
+After=timers.target multi-user.target network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot
+# up to five delivery attempts a minute apart; fails while an alert is undelivered
+TimeoutStartSec=1h
 ExecStart=/usr/local/sbin/hyperchat-maint-drain boot-check
 Nice=10
 UMask=0022

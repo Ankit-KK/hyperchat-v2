@@ -25,6 +25,8 @@ HCM_STATEDIR=${HYPERCHAT_MAINT_STATEDIR:-/var/lib/hyperchat-maint}
 HCM_GROUP=${HYPERCHAT_MAINT_GROUP:-hyperchat-maint}
 HCM_OWNER_UID=${HYPERCHAT_MAINT_OWNER_UID:-0}
 HCM_SYSTEMCTL=${HYPERCHAT_MAINT_SYSTEMCTL:-systemctl}
+# the jobs that wait until the lock is free (timer and service share the name)
+HCM_FOREVER=${HYPERCHAT_MAINT_FOREVER_TIMERS:-"hyperchat-dev-pgbackup hyperchat-pgbackup hyperchat-dev-offsite hyperchat-offsite apt-daily-upgrade"}
 HCM_BUSCTL=${HYPERCHAT_MAINT_BUSCTL:-busctl}
 HCM_ALERT_TEMPLATE=${HYPERCHAT_MAINT_ALERT_TEMPLATE:-hyperchat-maint-alert@}
 
@@ -35,13 +37,13 @@ EX_BUSY=70      # maintenance refused: the lock was not free within the wait; no
 EX_REFUSED=71   # maintenance refused: unsafe lock file, not root, already paused, ...
 EX_LOCKWAIT=73  # job wrapper: the shared lock was not granted within --wait (the job did not run; loud, never silent)
 
-# hcm_notrun UNIT TEXT: a persistent "this run did not happen" record for hyperchat-maint-boot-check (best effort: a
+# hcm_notrun UNIT TEXT [KIND]: a persistent "this run did not happen" record for hyperchat-maint-boot-check (best effort: a
 # sandbox without /var/lib/hyperchat-maint/notrun in ReadWritePaths cannot write it; the journal line is the fallback).
 hcm_notrun() {
   local d="$HCM_STATEDIR/notrun" tmp
   [ -d "$d" ] && [ -w "$d" ] || return 1
   tmp=$(mktemp "$d/.$1.XXXXXX") || return 1
-  { printf 'unit=%s\nat=%s\ntext=%s\n' "$1" "$(hcm_now)" "$(hcm_safe_text "$2")"; } >"$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$d/$1"
+  { printf 'unit=%s\nkind=%s\nat=%s\ntext=%s\n' "$1" "${3:-notrun}" "$(hcm_now)" "$(hcm_safe_text "$2")"; } >"$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$d/$1"
 }
 
 hcm_log() { printf '%s: %s\n' "${HCM_TAG:-hyperchat-maint}" "$*" >&2; }
@@ -107,8 +109,19 @@ hcm_boot_id() { echo "${HYPERCHAT_MAINT_BOOT_ID:-$(cat /proc/sys/kernel/random/b
 
 # hcm_host_state -> down (a shutdown or reboot is queued or under way) | up | unknown. `systemctl reboot` returns as soon as
 # the reboot is queued, and logind may delay it for its inhibitors: PreparingForShutdown is already true then, while
-# is-system-running says "stopping" only once the shutdown job exists.
+# is-system-running says "stopping" only once the shutdown job exists. Late in a shutdown neither may answer: once "down" was
+# seen (by anyone who can write the marker, which the reboot wipes with /run), "unknown" means down until somebody sees "up".
 hcm_host_state() {
+  local s; s=$(hcm_ask_host_state)
+  case $s in
+    down) hcm_mark_down ;;
+    up) rm -f "$HCM_RUNDIR/going-down" 2>/dev/null || true ;;
+    *) if [ -e "$HCM_RUNDIR/going-down" ]; then s=down; fi ;;
+  esac
+  echo "$s"
+}
+hcm_mark_down() { { : >"$HCM_RUNDIR/going-down"; } 2>/dev/null || true; }
+hcm_ask_host_state() {
   if [ "$(timeout 5 "$HCM_BUSCTL" get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager PreparingForShutdown 2>/dev/null)" = "b true" ]; then echo down; return; fi
   case $(timeout 5 "$HCM_SYSTEMCTL" is-system-running 2>/dev/null) in
     stopping) echo down ;;
@@ -142,7 +155,7 @@ hcm_safe_text() { printf '%s' "$*" | tr -cd 'A-Za-z0-9 ._:@=()/,+[]-'; }
 # (no-block). When the file cannot be written (a sandbox without /run/hyperchat-maint/alert in ReadWritePaths, such as
 # pgbackup's) it starts the instance KIND:INSTANCE instead: no file ever exists under that name, so the notifier words the
 # alert from the name and can never repeat the text of an older file. A service user cannot start units: the text still
-# goes to the journal (stderr) and the function returns 1. INSTANCE is a unit name, or drain-<name>.
+# goes to the journal (stderr) and the function returns 1. With HCM_ALERT_WAIT=1 the start is waited for, so 0 means sent. INSTANCE is a unit name, or drain-<name>.
 hcm_alert() {
   local inst=$1 kind=$2 text=$3 f="$HCM_RUNDIR/alert/$1" tmp rc=0
   hcm_log "ALERT ($kind): $text"
@@ -155,7 +168,8 @@ hcm_alert() {
   else rc=1; fi
   [ $rc = 0 ] || inst="$kind:$inst"
   if [ "${HYPERCHAT_MAINT_NO_SYSTEMD:-0}" != 1 ]; then
-    "$HCM_SYSTEMCTL" start --no-block "${HCM_ALERT_TEMPLATE}${inst}.service" 2>/dev/null || rc=1
+    local nb=--no-block; [ "${HCM_ALERT_WAIT:-0}" = 1 ] && nb=--quiet
+    "$HCM_SYSTEMCTL" start "$nb" "${HCM_ALERT_TEMPLATE}${inst}.service" 2>/dev/null || rc=1
   fi
   return $rc
 }

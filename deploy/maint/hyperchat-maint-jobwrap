@@ -31,9 +31,30 @@ export LC_ALL=C
 HCM_TAG=hyperchat-maint-jobwrap  # read by the library's hcm_log
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=hyperchat-maint-common.sh
-. "${HYPERCHAT_MAINT_LIB:-$(d=$(dirname "$(readlink -f "$0")"); [ -r "$d/hyperchat-maint-common.sh" ] && echo "$d/hyperchat-maint-common.sh" || echo /usr/local/lib/hyperchat-maint/hyperchat-maint-common.sh)}"
+. "${HYPERCHAT_MAINT_LIB:-$(d=$(dirname "$(readlink -f "$0")"); [ -r "$d/hyperchat-maint-common.sh" ] && echo "$d/hyperchat-maint-common.sh" || echo /usr/local/lib/hyperchat-maint/hyperchat-maint-common.sh)}" || {
+  u=$(printf '%s\n' "$@" | grep -x -A1 -e --unit | tail -1) || u=""
+  echo "hyperchat-maint-jobwrap: ALERT (failed): ${u:-unknown} NOT run: the library hyperchat-maint-common.sh is missing or broken" >&2
+  "${HYPERCHAT_MAINT_SYSTEMCTL:-systemctl}" start --no-block "${HYPERCHAT_MAINT_ALERT_TEMPLATE:-hyperchat-maint-alert@}failed:${u:-unknown}.service" || true
+  exit 73
+}
 
-UNIT=""; WAIT=""; ALERT_EVERY=""; CLASS=""; JOB_TIMEOUT=""
+UNIT=""; WAIT=""; ALERT_EVERY=""; CLASS=""; JOB_TIMEOUT=""; REPORTED=0
+# Any end before the job has started that nothing below has reported (a bad option, a failed command under set -e, a command
+# that cannot be executed) is an alert and a not-run record too. A successful exec removes the trap with this shell.
+died_early() {
+  local rc=${1:-$?}
+  if [ "$rc" = 0 ] || [ "$REPORTED" = 1 ]; then return 0; fi
+  set +e
+  local text="${UNIT:-unknown unit} NOT run: the job wrapper ended unexpectedly (status $rc) before the job started; see the journal, then start the unit by hand"
+  hcm_notrun "${UNIT:-unknown}" "$text"
+  CLASS=${CLASS:-$([ "$(id -u)" = "$HCM_OWNER_UID" ] && echo root || echo user)}; UNIT=${UNIT:-unknown}
+  alert failed "$text"; REPORTED=1
+  exit "$rc"
+}
+trap died_early EXIT
+alert() {  # alert KIND TEXT: root jobs alert through the template unit; service-user jobs can only log
+  if [ "$CLASS" = root ]; then hcm_alert "$UNIT" "$1" "$2" || true; else hcm_log "ALERT ($1, journal only): $2"; fi
+}
 while [ $# -gt 0 ]; do
   case $1 in
     --unit) UNIT=${2:-}; shift 2 ;;
@@ -66,12 +87,11 @@ run_job() {  # run_job NOTE COMMAND...: the lock fd (if any) is inherited by the
   local note=$1; shift
   rm -f "$HCM_STATEDIR/notrun/$UNIT" 2>/dev/null || true   # it runs now: an earlier not-run record is settled
   hcm_log "$UNIT: starting job${note:+ ($note)}"
-  if [ -n "$JOB_TIMEOUT" ]; then exec timeout -k 30 "$JOB_TIMEOUT" "$@"; fi
-  exec "$@"
-}
-
-alert() {  # alert KIND TEXT: root jobs alert through the template unit; service-user jobs can only log
-  if [ "$CLASS" = root ]; then hcm_alert "$UNIT" "$1" "$2" || true; else hcm_log "ALERT ($1, journal only): $2"; fi
+  # a failing exec would end bash without its EXIT trap
+  command -v -- "$1" >/dev/null || { hcm_log "$UNIT: $1: not found or not executable"; died_early 127; }
+  shopt -s execfail
+  if [ -n "$JOB_TIMEOUT" ]; then set -- timeout -k 30 "$JOB_TIMEOUT" "$@"; fi
+  exec "$@" || died_early "$?"
 }
 
 # ── the lock file ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -85,31 +105,37 @@ case $rc in
      alert missing-lock "$UNIT ran without the maintenance interlock: $LOCK does not exist (check systemd-tmpfiles and the install steps)"
      run_job "no lock file" "$@" ;;
   *) alert refused "$UNIT NOT run: $LOCK is unsafe (owner, mode or type); fix the file, then start the unit by hand"
-     exit "$EX_LOCKWAIT" ;;
+     REPORTED=1; exit "$EX_LOCKWAIT" ;;
 esac
 
 # ── running inside a maintenance that allows this unit (deadlock avoidance) ───────────────────────────────────────────
 # Called before the wait and again at every poll: the holder may allow a unit whose timer-fired run is already waiting here
 # (systemd joins the holder's `systemctl start` to that run, so this process is the one it waits for).
 run_if_allowed() {
-  local pid="" start="" via=""
-  if [ -r "$HCM_RUNDIR/allow/$UNIT" ]; then
-    pid=$(sed -n 's/^pid=//p' "$HCM_RUNDIR/allow/$UNIT" 2>/dev/null); start=$(sed -n 's/^start=//p' "$HCM_RUNDIR/allow/$UNIT" 2>/dev/null); via="allow marker"
-  elif [ -n "${HYPERCHAT_MAINT_LOCK_PID:-}" ]; then
-    pid=$HYPERCHAT_MAINT_LOCK_PID; start=${HYPERCHAT_MAINT_LOCK_START:-}; via="environment"
-  elif read -r pid start < <(hcm_holder_ancestor); then via="process tree"
-  fi
-  [ -n "$pid" ] || return 0
-  if ! hcm_pid_matches "$pid" "$start"; then
-    [ -n "${STALE_LOGGED:-}" ] || hcm_log "$UNIT: ignoring a stale $via (holder pid $pid is gone)"; STALE_LOGGED=1
-  elif hcm_exclusive_held "$fd"; then run_job "inside the maintenance lock held by pid $pid, $via" "$@"; fi
+  local m pid start via
+  # marker, environment, process tree: a stale one (its holder is gone) never hides the next. The marker is read once and may
+  # vanish at any moment: the holder's allow window can close while we look.
+  for via in "allow marker" environment "process tree"; do
+    pid=""; start=""
+    case $via in
+      "allow marker") m=$(cat "$HCM_RUNDIR/allow/$UNIT" 2>/dev/null) || continue
+        pid=$(sed -n 's/^pid=//p' <<<"$m"); start=$(sed -n 's/^start=//p' <<<"$m") ;;
+      environment) pid=${HYPERCHAT_MAINT_LOCK_PID:-}; start=${HYPERCHAT_MAINT_LOCK_START:-} ;;
+      *) read -r pid start < <(hcm_holder_ancestor) || continue ;;
+    esac
+    [ -n "$pid" ] || continue
+    if ! hcm_pid_matches "$pid" "$start"; then
+      [ -n "${STALE_LOGGED:-}" ] || hcm_log "$UNIT: ignoring a stale $via (holder pid $pid is gone)"; STALE_LOGGED=1
+    elif hcm_exclusive_held "$fd"; then run_job "inside the maintenance lock held by pid $pid, $via" "$@"; fi
+  done
   return 0
 }
 run_if_allowed "$@"
 
 # ── the shared lock, polled, up to --wait ─────────────────────────────────────────────────────────────────────────────
 t0=$(date +%s); flock_child=""; contended=0; fails=0; next_alert=$ALERT_EVERY; POLL=${HYPERCHAT_MAINT_JOB_POLL:-5}
-# A stop while waiting (by hand, a reboot, or PostgreSQL stopped under a backup that Requires= it): the Persistent= timer has already counted this run, so say loudly that it did not happen.
+# A stop while waiting (by hand, a reboot, or PostgreSQL stopped under a backup that Requires= it): the Persistent= timer has
+# already counted this run, so say loudly that it did not happen.
 # During a shutdown systemd refuses new start jobs and /run is wiped, so the alert unit may never run: the persistent
 # record (where the sandbox allows it) and this journal line are what hyperchat-maint-boot-check reports at boot.
 stopped_while_waiting() {
@@ -117,7 +143,7 @@ stopped_while_waiting() {
   if [ -n "$flock_child" ]; then kill "$flock_child" 2>/dev/null || true; fi
   local text="$UNIT NOT run: stopped (by hand, with a service it requires, or by a host stop or reboot) after $(( $(date +%s) - t0 ))s waiting for the host maintenance lock; its timer has already counted this run; unless systemd started it again (a restart of the required service does), start the unit by hand after the maintenance"
   hcm_notrun "$UNIT" "$text" || true
-  alert stopped "$text"
+  alert stopped "$text"; REPORTED=1
   exit 143
 }
 trap stopped_while_waiting TERM INT
@@ -146,11 +172,12 @@ while :; do
        if [ "$fails" -ge 5 ]; then
          text="$UNIT NOT run: waiting for the host maintenance lock failed $fails times in a row (flock status $frc); find the cause, then start the unit by hand"
          hcm_notrun "$UNIT" "$text" || true
-         alert failed "$text"
+         alert failed "$text"; REPORTED=1
          exit "$EX_LOCKWAIT"
        fi
        sleep 1 ;;
   esac
 done
 alert exhausted "$UNIT NOT run: the host maintenance lock was held for the whole ${WAIT}s wait ($(hcm_holder_info | tr '\n' ' ')); the unit fails with 73 and its next scheduled run covers the job; start it by hand once the maintenance is over"
+REPORTED=1
 exit "$EX_LOCKWAIT"

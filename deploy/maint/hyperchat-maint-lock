@@ -80,6 +80,9 @@ cmd_status() {
   if [ -d "$HCM_RUNDIR/allow" ] && [ -n "$(ls -A "$HCM_RUNDIR/allow" 2>/dev/null)" ]; then
     echo "allow markers:"; for m in "$HCM_RUNDIR"/allow/*; do echo "    $(basename "$m"): $(tr '\n' ' ' <"$m")"; done
   else echo "allow markers: none"; fi
+  for m in "$HCM_STATEDIR"/notrun/*; do
+    [ -f "$m" ] && echo "NOT RUN / NOT DELIVERED record: $(basename "$m") ($(sed -n 's/^at=//p' "$m")): $(sed -n 's/^text=//p' "$m")"
+  done
   if [ -d "$HCM_RUNDIR/alert" ] && [ -n "$(ls -A "$HCM_RUNDIR/alert" 2>/dev/null)" ]; then
     echo "last alert details:"; for m in "$HCM_RUNDIR"/alert/*; do echo "    $(basename "$m"): $(sed -n 's/^text=//p' "$m")"; done
   fi
@@ -122,7 +125,7 @@ watch_predecessors() {  # watch_predecessors HOLDER_PID HOLDER_START, in the bac
       for p in $("$HCM_SYSTEMCTL" show -p After --value "$u" 2>/dev/null); do
         [[ $p =~ ^[A-Za-z0-9:_.@\\-]+\.service$ ]] || continue
         if [ "$("$HCM_SYSTEMCTL" show -p ActiveState --value "$p" 2>/dev/null)" = activating ]; then
-          [ -e "$HCM_RUNDIR/allow/$p" ] && continue
+          grep -qx "pid=$1" "$HCM_RUNDIR/allow/$p" 2>/dev/null && continue
           hcm_log "$u is queued behind $p, which is still activating: allowing $p inside the lock too"
           write_marker "$p" "$1" "$2"
         else queue+=("$p"); fi
@@ -178,12 +181,22 @@ holders_report() {  # on a busy refusal: say who holds what
 
 persist_holder() {  # /var/lib/hyperchat-maint/holder.state: survives a reboot, so boot-check can tell, without any log, that a
   # maintenance held the lock when the host went down (and since when); cleanup removes it unless the host is going down
-  local tmp
+  local tmp u hs="$HCM_STATEDIR/holder.state"
   install -d -m 0700 -o "$HCM_OWNER_UID" "$HCM_STATEDIR"
+  # a record of the previous boot that boot-check has not read yet is not overwritten
+  if [ -e "$hs" ] && ! grep -qx "boot_id=$(hcm_boot_id)" "$hs"; then mv -f "$hs" "$hs.unread-$(date +%s)-$$"; fi
   tmp=$(mktemp "$HCM_STATEDIR/.holder.XXXXXX")
   { echo "boot_id=$(hcm_boot_id)"; echo "since_epoch=$1"; echo "pid=$$"
-    echo "start=$2"; echo "reason=$(hcm_safe_text "$REASON")"; } >"$tmp"
-  chmod 0600 "$tmp"; mv -f "$tmp" "$HCM_STATEDIR/holder.state"
+    echo "start=$2"; echo "reason=$(hcm_safe_text "$REASON")"
+    # we hold the lock exclusively, so a must-not-skip job that is activating now has been waiting since an EARLIER
+    # maintenance: its trigger is older than since_epoch and only this line tells boot-check about it
+    for u in $HCM_FOREVER; do
+      case $("$HCM_SYSTEMCTL" show -p ActiveState --value "$u.service" 2>/dev/null) in
+        activating) echo "waiting=$u.service" ;;
+        "") echo "unread=$u.service" ;;
+      esac
+    done; } >"$tmp"
+  chmod 0600 "$tmp"; mv -f "$tmp" "$hs"
 }
 
 cleanup() {
@@ -192,8 +205,10 @@ cleanup() {
   if [ -n "${WROTE_HOLDER:-}" ] && grep -qx "pid=$$" "$HCM_STATEDIR/holder.state" 2>/dev/null; then
     # an orderly reboot ends this run with SIGTERM or after `systemctl reboot` returned: boot-check needs the record then.
     # Ended by a signal with the host state unreadable, it is kept as well: a false alarm at boot beats a lost backup.
+    # The going-down marker then also keeps a job that is granted our lock from starting.
     hst=$(hcm_host_state)
-    if [ "$hst" = down ] || { [ "$hst" = unknown ] && [ "${SIGNALLED:-0}" = 1 ]; }; then hcm_log "host state $hst: keeping $HCM_STATEDIR/holder.state for the boot check"
+    if [ "$hst" = unknown ] && [ "${SIGNALLED:-0}" = 1 ]; then hcm_mark_down; hst="unknown, taken as down"; fi
+    if [ "$hst" != up ] && [ "$hst" != unknown ]; then hcm_log "host state $hst: keeping $HCM_STATEDIR/holder.state for the boot check"
     else rm -f "$HCM_STATEDIR/holder.state"; fi
   fi
   grep -lx "by=$$" "$HCM_RUNDIR"/allow/* 2>/dev/null | xargs -r rm -f || true
@@ -230,7 +245,9 @@ cmd_run() {
   flock -x -w "$WAIT" "$fd1" || { holders_report "$HCM_LOCK"; exit "$EX_BUSY"; }
   elapsed=$(( $(date +%s) - t0 )); remaining=$(( WAIT - elapsed )); [ "$remaining" -ge 1 ] || remaining=1
   flock -x -w "$remaining" "$fd2" || { holders_report "$HCM_JOBS_LOCK"; exit "$EX_BUSY"; }
-  # Both held. From here on every scheduled job that is due waits for us.
+  # Both held. From here on every scheduled job that is due waits for us. No other holder is alive, so any allow marker
+  # still here was left by a `run` and an `allow` that were both killed outright.
+  find "$HCM_RUNDIR/allow" -mindepth 1 -maxdepth 1 -type f -delete 2>/dev/null || true
   start=$(hcm_proc_start $$)
   trap cleanup EXIT
   tmp=$(mktemp "$HCM_RUNDIR/.holder.XXXXXX")

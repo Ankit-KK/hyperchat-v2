@@ -10,7 +10,7 @@ cp "$HERE/fake-systemctl" "$HYPERCHAT_MAINT_SYSTEMCTL"; chmod +x "$HYPERCHAT_MAI
 D=$FAKE_SYSTEMD_DIR
 unit() { echo "$3" >"$D/$1.enabled"; echo "$2" >"$D/$1.active"; }   # unit NAME ACTIVE ENABLED
 reset_units() {
-  rm -f "$D"/* "$HYPERCHAT_MAINT_STATEDIR"/* "$HYPERCHAT_MAINT_RUNDIR"/alert/*
+  rm -f "$D"/* "$HYPERCHAT_MAINT_RUNDIR"/alert/*; find "$HYPERCHAT_MAINT_STATEDIR" -type f -delete
   unit hyperchat-ledger-poster.timer active enabled;   unit hyperchat-ledger-poster.service inactive static
   unit hyperchat-paymonitor.timer active enabled;      unit hyperchat-paymonitor.service inactive static
   unit hyperchat-paymonitor-stripe.timer inactive disabled; unit hyperchat-paymonitor-stripe.service inactive static
@@ -198,7 +198,7 @@ rm -f "$D/datefmt"
 echo "# 13c. a run that succeeded inside an allow window is not reported, although its timer fired during the maintenance"
 rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*; echo $((now - 5)) >"$D/hyperchat-dev-pgbackup.timer.lasttrigger"
 unit hyperchat-dev-pgbackup.service inactive static; echo success >"$D/hyperchat-dev-pgbackup.service.Result"
-HYPERCHAT_MAINT_BOOT_ID=the-boot-before "$LOCK" run --reason deploy -- sh -c "\"$LOCK\" allow hyperchat-dev-pgbackup.service -- true; sleep 34" 2>/dev/null & h=$!
+HYPERCHAT_MAINT_BOOT_ID=the-boot-before "$LOCK" run --reason deploy -- sh -c "\"$LOCK\" allow hyperchat-dev-pgbackup.service -- true; exec sleep 34" 2>/dev/null & h=$!
 wait_for 5 grep -q '^ran=hyperchat-dev-pgbackup.service [0-9]' "$HYPERCHAT_MAINT_STATEDIR/holder.state" || fail "no ran= line recorded"
 sed -i "s/^since_epoch=.*/since_epoch=$((now - 60))/" "$HYPERCHAT_MAINT_STATEDIR/holder.state"
 echo stopping >"$SYSTEM_STATE"; kill -TERM "$h"; wait "$h" 2>/dev/null; echo running >"$SYSTEM_STATE"
@@ -213,14 +213,42 @@ check "...and what the holder record shows" grep -q 'holder record absent' "$HYP
 FAKE_JOURNAL="$T/emptyjournal" "$DRAIN" boot-check 2>/dev/null
 check "an empty (vacuumed) previous-boot journal is also unavailable" grep -q '^kind=boot-unverified' "$HYPERCHAT_MAINT_RUNDIR/alert/boot-unverified"
 echo "# 15. a persistent previous-boot journal: the stopped job is found there; nothing unverified"
-printf 'systemd[1]: Starting x\nhyperchat-maint-jobwrap: ALERT (stopped): hyperchat-dev-offsite.service NOT run: stopped (host stop or reboot) after 40s\n' >"$T/journal"
+printf 'init.scope|Starting x\nhyperchat-dev-offsite.service|hyperchat-maint-jobwrap: ALERT (stopped): hyperchat-dev-offsite.service NOT run: stopped (host stop or reboot) after 40s\n' >"$T/journal"
 rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*
 FAKE_JOURNAL="$T/journal" "$DRAIN" boot-check 2>/dev/null; expect_rc "boot-check with a persistent journal" 0 $?
 check "the job stopped while waiting is reported from the journal" grep -q '^kind=notrun' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
-echo 'hyperchat-maint-jobwrap: hyperchat-dev-offsite.service: starting job' >>"$T/journal"; rm -f "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
+echo 'hyperchat-dev-pgcheck.service|hyperchat-maint-jobwrap: hyperchat-dev-offsite.service: starting job' >>"$T/journal"
+echo 'hyperchat-dev-pgcheck.service|hyperchat-maint-jobwrap: ALERT (stopped): hyperchat-dev-pgbackup.service NOT run: forged' >>"$T/journal"
+rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*; FAKE_JOURNAL="$T/journal" "$DRAIN" boot-check 2>/dev/null
+check "a line logged by another unit does not cancel an entry" test -e "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
+check "...and does not fake one" test ! -e "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-pgbackup.service"
+( ulimit -v 120000; FAKE_JOURNAL_BIG=300000000 HYPERCHAT_MAINT_WRAPPED_UNITS=hyperchat-dev-offsite "$DRAIN" boot-check 2>"$T/err" ); expect_rc "300 MB of journal within 120 MB of address space" 0 $?
+check "...and it was read, not given up on" not grep -q 'journal unavailable' "$T/err"
+echo 'hyperchat-dev-offsite.service|hyperchat-maint-jobwrap: hyperchat-dev-offsite.service: starting job' >>"$T/journal"; rm -f "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
 FAKE_JOURNAL="$T/journal" "$DRAIN" boot-check 2>/dev/null
 check "a job that started after it was stopped is not reported" test ! -e "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
 check "no boot-unverified alert" test ! -e "$HYPERCHAT_MAINT_RUNDIR/alert/boot-unverified"
+echo "# 16. back-to-back maintenance: the backup came due under the first one and still waits when the second takes the lock"
+rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/* "$HYPERCHAT_MAINT_STATEDIR"/notrun/*
+echo $((now - 4000)) >"$D/hyperchat-dev-pgbackup.timer.lasttrigger"; echo activating >"$D/hyperchat-dev-pgbackup.service.active"
+end_boot_under_lock "second maintenance"
+check "the second maintenance records who was already waiting" grep -qx 'waiting=hyperchat-dev-pgbackup.service' "$HYPERCHAT_MAINT_STATEDIR/holder.state"
+HYPERCHAT_MAINT_BOOT_ID=boot-3 "$LOCK" run --reason "before boot-check" -- true 2>/dev/null
+FAKE_JOURNAL_FAIL=1 "$DRAIN" boot-check 2>/dev/null
+check "reported although its trigger is older than the second maintenance, and although a new run came before boot-check" grep -q 'already waiting when a maintenance took the host lock' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-pgbackup.service"
+check "the unverified report no longer says 'skipped: none'" grep -q 'skipped: hyperchat-dev-pgbackup.service' "$HYPERCHAT_MAINT_RUNDIR/alert/boot-unverified"
+check "both records are consumed" bash -c "! ls '$HYPERCHAT_MAINT_STATEDIR'/holder.state* 2>/dev/null"
+echo inactive >"$D/hyperchat-dev-pgbackup.service.active"
+echo "# 17. a record is removed when its alert was sent, not when it was queued"
+export HYPERCHAT_MAINT_NO_SYSTEMD=0 HYPERCHAT_MAINT_BOOT_TRIES=3; NR="$HYPERCHAT_MAINT_STATEDIR/notrun/hyperchat-dev-offsite.service"
+rm -f "$HYPERCHAT_MAINT_STATEDIR"/notrun/*; printf 'unit=hyperchat-dev-offsite.service\nat=x\ntext=stopped while waiting\n' >"$NR"; touch "$D/alert-fails"; : >"$D/alerts.log"
+"$DRAIN" boot-check 2>"$T/err"; expect_rc "delivery fails: boot-check fails" 1 $?
+check "it was tried three times, waiting for each result" test "$(grep -c '^start --quiet hyperchat-maint-alert@hyperchat-dev-offsite.service.service$' "$D/alerts.log")" = 3
+check "the record is kept" test -e "$NR"
+"$LOCK" status >"$T/out" 2>&1; check "hyperchat-maint-lock status shows it" grep -q 'NOT DELIVERED record: hyperchat-dev-offsite.service' "$T/out"
+rm -f "$D/alert-fails"; "$DRAIN" boot-check 2>/dev/null; expect_rc "the next boot-check delivers it" 0 $?
+check "...and only then the record goes" test ! -e "$NR"
+export HYPERCHAT_MAINT_NO_SYSTEMD=1 HYPERCHAT_MAINT_BOOT_TRIES=1
 unset HYPERCHAT_MAINT_BOOT_START
 
 echo "# 8. the production unit set and the custom list"

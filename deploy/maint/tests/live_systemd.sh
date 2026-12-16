@@ -39,14 +39,23 @@ PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); echo "  ok   $*"; }
 fail() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
 check() { local d=$1; shift; if "$@"; then ok "$d"; else fail "$d"; fi; }
+not_in() { ! grep -q "$1" "$2"; }
 expect() { if [ "$2" = "$3" ]; then ok "$1 ($3)"; else fail "$1: expected '$2', got '$3'"; fi; }
 wait_for() { local n=$(( $1 * 10 )); shift; while ! "$@"; do n=$((n - 1)); [ "$n" -gt 0 ] || return 1; sleep 0.1; done; }
 substate() { systemctl show -p SubState --value "$1"; }
 result() { systemctl show -p Result --value "$1"; }
 status_of() { systemctl show -p ExecMainStatus --value "$1"; }
 INSTALLED=0
+IC=0
+drop_install_check() {  # everything L8 put at real paths (this host had no interlock: checked at the start)
+  [ "$IC" = 1 ] || return 0
+  systemctl disable -q hyperchat-maint-boot-check.service 2>/dev/null
+  rm -rf /etc/systemd/system/hcmaint-test-ic.service /etc/systemd/system/hcmaint-test-ic.service.d /etc/systemd/system/hyperchat-maint-alert@.service /etc/systemd/system/hyperchat-maint-boot-check.service \
+    /etc/tmpfiles.d/hyperchat-maint.conf /usr/local/sbin/hyperchat-maint-install-check /usr/local/sbin/hyperchat-pgbackup /run/hyperchat-maint /var/lib/hyperchat-maint /run/lock/hyperchat-maint.lock /run/lock/hyperchat-maint-jobs.lock
+  systemctl daemon-reload; userdel hcmaint-test-ic 2>/dev/null; groupdel hyperchat-maint 2>/dev/null; IC=0
+}
 cleanup() {
-  set +e
+  set +e; drop_install_check
   pkill -f "hcmaint-test-holder" 2>/dev/null
   for u in "${UNITS[@]}"; do systemctl stop "$u" 2>/dev/null; systemctl reset-failed "$u" 2>/dev/null; done
   systemctl stop 'hcmaint-test-alert@*' 2>/dev/null
@@ -246,10 +255,20 @@ systemctl stop hcmaint-test-tight.service
 expect "stopped while waiting: the wrapper's status" 143 "$(status_of hcmaint-test-tight.service)"
 kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; pkill -f "^sleep 60$" 2>/dev/null
 rm -f "$R/run/alert/hcmaint-test-tight.service"
-HYPERCHAT_MAINT_BOOT=0 HYPERCHAT_MAINT_STATEDIR="$R/state" bash "$MB/hyperchat-maint-drain" boot-check 2>"$R/boot.err"; expect "boot-check (this boot's journal)" 0 $?
+check "the off-site unit's sandbox itself started the alert unit" bash -c "journalctl -u 'hcmaint-test-alert@hcmaint-test-tight.service.service' --no-pager -o cat | grep -q 'stopped while waiting'"
+rm -f "$R"/state/notrun/*   # the journal alone must be enough here
+systemd-run -q --wait --unit=hcmaint-test-forger echo 'hyperchat-maint-jobwrap: ALERT (stopped): hcmaint-test-job.service NOT run: forged'
+export HYPERCHAT_MAINT_BOOT_TRIES=1 HYPERCHAT_MAINT_WRAPPED_UNITS="hcmaint-test-tight hcmaint-test-job"
+HYPERCHAT_MAINT_BOOT=0 HYPERCHAT_MAINT_STATEDIR="$R/state" bash "$MB/hyperchat-maint-drain" boot-check 2>"$R/boot.err"; expect "boot-check (this boot's journal) fails while the webhook is not configured" 1 $?
+check "a line forged by another unit is not reported" not_in 'hcmaint-test-job.service' "$R/boot.err"
+check "the undelivered record is kept" test -e "$R/state/notrun/hcmaint-test-tight.service"
 check "boot-check found the stopped job in the journal" grep -q 'hcmaint-test-tight.service' "$R/boot.err"
 check "...and wrote a notrun alert for it" grep -q '^kind=notrun' "$R/run/alert/hcmaint-test-tight.service"
 wait_for 10 bash -c "journalctl -u 'hcmaint-test-alert@hcmaint-test-tight.service.service' --no-pager -o cat | grep -q 'NOT RUN before the reboot'" && ok "alert unit rendered the not-run message" || fail "alert unit did not render the not-run message"
+mkdir -p /run/systemd/system/hcmaint-test-alert@.service.d; printf '[Service]\nExecStart=\nExecStart=/bin/true\n' >/run/systemd/system/hcmaint-test-alert@.service.d/sent.conf; systemctl daemon-reload
+HYPERCHAT_MAINT_BOOT=0 HYPERCHAT_MAINT_STATEDIR="$R/state" bash "$MB/hyperchat-maint-drain" boot-check 2>"$R/boot.err"; expect "boot-check once the alert unit succeeds" 0 $?
+check "...the record is gone" test ! -e "$R/state/notrun/hcmaint-test-tight.service"
+rm -rf /run/systemd/system/hcmaint-test-alert@.service.d; systemctl daemon-reload
 systemctl reset-failed hcmaint-test-tight.service 2>/dev/null
 
 echo "# L2e. PostgreSQL stopped under the lock takes a waiting backup with it (Requires=): reported, and not with an older alert's text"
@@ -286,6 +305,7 @@ systemctl reset-failed hcmaint-test-tight.service hcmaint-test-job.service 2>/de
 t=\$(date +%s); sleep 1; systemctl start --no-block hcmaint-test-tight.service; waiting \$t || exit 21
 timeout 30 \$L allow hcmaint-test-tight.service -- systemctl start hcmaint-test-tight.service || exit 22
 t=\$(date +%s); sleep 1; systemctl start --no-block hcmaint-test-tight.service; waiting \$t || exit 23
+printf 'pid=2147483000\\nstart=1\\n' >$R/run/allow/hcmaint-test-tight.service   # a stale marker must not stop the predecessor fix
 timeout 30 \$L allow hcmaint-test-job.service -- systemctl start hcmaint-test-job.service || exit 24
 KIT
 : >"$R/marks/tight"; : >"$R/marks/job"
@@ -325,7 +345,7 @@ touch "$R/stopping"; kill -TERM "$HOLDER"; wait "$HOLDER" 2>/dev/null; rm -f "$R
 check "the shutdown left the holder record in place" grep -q '^boot_id=the-boot-before$' "$R/state/holder.state"
 rm -f "$R/run/alert/hcmaint-test-pers.service"
 HYPERCHAT_MAINT_FOREVER_TIMERS=hcmaint-test-pers HYPERCHAT_MAINT_BOOT_START=$((now + 5)) HYPERCHAT_MAINT_BOOT=0 HYPERCHAT_MAINT_STATEDIR="$R/state" \
-  bash "$MB/hyperchat-maint-drain" boot-check 2>"$R/boot.err"; expect "boot-check with a previous-boot holder record" 0 $?
+  bash "$MB/hyperchat-maint-drain" boot-check 2>"$R/boot.err"; expect "boot-check with a previous-boot holder record (webhook not configured)" 1 $?
 check "the skipped run is reported from systemd's own timer stamp (no log)" grep -q 'no log needed' "$R/run/alert/hcmaint-test-pers.service"
 check "the holder record is consumed" test ! -e "$R/state/holder.state"
 systemctl stop hcmaint-test-pers.timer 2>/dev/null
@@ -382,6 +402,23 @@ bash "$MB/hyperchat-maint-drain" resume --name live 2>/dev/null; expect "resume 
 expect "...unit active again" active "$(systemctl is-active hyperchat-hcmaint-test-worker-nice.service)"
 check "...with a new main pid (pid $npid is gone)" test "$(systemctl show -p MainPID --value hyperchat-hcmaint-test-worker-nice.service)" != "$npid"
 systemctl stop hyperchat-hcmaint-test-worker-stubborn.service hyperchat-hcmaint-test-worker-nice.service 2>/dev/null
+
+echo "# L8. the install check on an installed host: RESULT PASS without /etc/group membership; FAIL without the group in the unit"
+real_paths() { env -u HYPERCHAT_MAINT_LOCK -u HYPERCHAT_MAINT_JOBS_LOCK -u HYPERCHAT_MAINT_RUNDIR -u HYPERCHAT_MAINT_STATEDIR -u HYPERCHAT_MAINT_GROUP -u HYPERCHAT_MAINT_LIB "$@"; }
+IC=1; groupadd --system hyperchat-maint; useradd --system --no-create-home --shell /usr/sbin/nologin hcmaint-test-ic
+install -m 0755 "$MAINT/hyperchat-maint-install-check" /usr/local/sbin/; install -m 0750 "$REPO/deploy/backup/hyperchat-pgbackup.sh" /usr/local/sbin/hyperchat-pgbackup
+install -m 0644 "$MAINT/tmpfiles.d/hyperchat-maint.conf" /etc/tmpfiles.d/; systemd-tmpfiles --create /etc/tmpfiles.d/hyperchat-maint.conf
+install -m 0644 "$MAINT/hyperchat-maint-alert@.service" "$MAINT/hyperchat-maint-boot-check.service" /etc/systemd/system/
+printf '[Service]\nType=oneshot\nUser=hcmaint-test-ic\nExecStart=/usr/bin/id -Gn\n' >/etc/systemd/system/hcmaint-test-ic.service; mkdir -p /etc/systemd/system/hcmaint-test-ic.service.d
+sed 's|^\(ExecStart=/usr/local/sbin/hyperchat-maint-jobwrap .* -- \).*|\1/usr/bin/id -Gn|' "$MAINT/dropins/hyperchat-rates.service.d/50-hyperchat-maint.conf" >/etc/systemd/system/hcmaint-test-ic.service.d/50-hyperchat-maint.conf
+systemctl daemon-reload; systemctl enable -q hyperchat-maint-boot-check.service
+real_paths hyperchat-maint-install-check >"$R/ic.out" 2>&1; rc=$?; expect "install check" 0 "$rc"; [ "$rc" = 0 ] || grep FAIL "$R/ic.out"
+check "...RESULT PASS, the user not being a member" bash -c "grep -qx 'RESULT PASS' '$R/ic.out' && ! id -nG hcmaint-test-ic | grep -q hyperchat-maint"
+systemctl start hcmaint-test-ic.service; check "the unit really has the group" bash -c "journalctl -u hcmaint-test-ic.service --no-pager -o cat | grep -qw hyperchat-maint"
+sed -i '/^SupplementaryGroups=/d' /etc/systemd/system/hcmaint-test-ic.service.d/50-hyperchat-maint.conf; systemctl daemon-reload
+real_paths hyperchat-maint-install-check >"$R/ic.out" 2>&1; expect "without SupplementaryGroups=" 1 $?
+check "...for that reason" grep -q 'FAIL hcmaint-test-ic.service: .*without SupplementaryGroups=hyperchat-maint' "$R/ic.out"
+drop_install_check
 
 echo "# L6. systemd-analyze verify accepts the drop-ins over the repository's units and the shipped units"
 V="$R/verify"; mkdir -p "$V"
