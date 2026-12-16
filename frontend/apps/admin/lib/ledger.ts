@@ -25,6 +25,8 @@ export const EXCLUSIONS: Record<LedgerExclusion, string> = {
   account_missing: "the creator has no payout account",
   account_unverified: "the creator's payout account is not verified",
   fx_unreconciled: "the creator has a foreign-currency donation whose rupee figure is not reconciled",
+  payout_gate_closed: "the payout gate of a provider the creator was paid through is closed",
+  payout_block: "a payout block is in force for the creator",
 };
 
 export const blockText = (b: LedgerPayoutBlock) =>
