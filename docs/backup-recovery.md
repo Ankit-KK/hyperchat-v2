@@ -142,7 +142,7 @@ DEV moved to PostgreSQL 17, so a DEV host keeps the 15 binaries while any 15 set
   - `missing`: the database has KYC history but no usable witness was given.
 - **`live_operation_approved`:** always `false`. The tool never approves resuming live operation, never acknowledges
   a restore and never installs or replaces a witness. `live_operation_blockers` lists what remains, e.g.
-  `kyc_witness_inconsistent`, `sessions_revoke_required`, `authority_reapply_required`, `stepup_state_unconfirmed`
+  `kyc_witness_inconsistent`, `sessions_revoke_required`, `obs_links_revoke_required`, `authority_reapply_required`, `stepup_state_unconfirmed`
   (or `stepup_enforcement_behind`), `external_reconciliation_required`, `owner_approval_required`.
 
 **Exit codes:** 0 structurally valid with the witness consistent / not applicable; 3 structurally valid but the
@@ -367,7 +367,7 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 | The auto-activation switch (migration 0042) | `onboarding_settings_events` in the damaged database's remains; the owner's record | `restore_check` lists `auto_activation_on_after_restore` when the restored set has it on: turn it off before any service starts, and on again only on owner approval |
 | Passwords changed after the set (the old hash is back) | resets: `password_reset_completed`; a successful change logs no event | every admin: `password_hash = NULL` (they reset by email); tell users to change theirs again |
 | Passkey revocations and recoveries | the operator's records | `python -m app.stepup.operator recover` for every admin |
-| OBS-token revocations | none (no event is logged) | revoke every active OBS token; creators issue new overlay URLs |
+| OBS-token revocations | (the OBS links step: every restored link is ended, always) | same; creators make new links |
 | Partner-key revocations | `partner_key_revoked` events | revoke every partner key and issue new ones |
 | Invite revocations | `invite_revoked` events | revoke every unaccepted invite (`accepted_at IS NULL`): they can be sent again |
 | Agency affiliation refusals | `agency_affiliation_resolved` events with `reason=refused` (they name the affiliation) | refuse each again: `POST /api/v1/admin/agency-affiliations/{id}/resolve` with `decision: refuse` |
@@ -412,6 +412,11 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
      The set's session rows are as they were at its time, so a session revoked after it (logout, password reset,
      admin revoke, deactivation) is live again otherwise. Rotating `HYPERCHAT_AUTH_SECRET` does **not** end sessions:
      sessions are found by the hash of their token, and the secret only signs CSRF tokens and the OAuth state.
+   - **OBS links [APPROVAL]:** before the API starts, end every restored OBS link, then prove it (owner decision
+     2026-12-16: a restore never reactivates a revoked link):
+     `sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
+     (from `<release>/backend`). **The restore is not finished until it exits 0** (`"still_usable": 0`); run it again
+     with `--check-only` just before the API starts. Creators then make new links.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
 6. **Start the services [APPROVAL]:** verifier first, then API, worker, cleanup. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run: a restored database may not name files that exist in the bucket, and media has no backup. Clear it only after the data is checked.
 7. **Check:** `/health`, `check_isolation.sh`, the KYC admin view `witness.problem`, a test donation path (DEV first).
@@ -445,6 +450,11 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
      The set's session rows are as they were at its time, so a session revoked after it (logout, password reset,
      admin revoke, deactivation) is live again otherwise. Rotating `HYPERCHAT_AUTH_SECRET` does **not** end sessions:
      sessions are found by the hash of their token, and the secret only signs CSRF tokens and the OAuth state.
+   - **OBS links [APPROVAL]:** before the API starts, end every restored OBS link, then prove it (owner decision
+     2026-12-16: a restore never reactivates a revoked link):
+     `sudo -u postgres <release>/venv/bin/python -B -m app.backup.obs_links --dsn "port=<cluster port> dbname=<restored database>" --confirm-database <restored database>`
+     (from `<release>/backend`). **The restore is not finished until it exits 0** (`"still_usable": 0`); run it again
+     with `--check-only` just before the API starts. Creators then make new links.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
 8. **DNS:** TLS (certbot), DNS to the new IP.
 9. **Services [APPROVAL]:** verifier socket, API, worker, cleanup and backup timers.

@@ -2049,3 +2049,22 @@ def test_the_payout_block_reasons_head_moves_no_payment_expectation():
         FIXTURE_REASONS["behaviour_heads"][REASONS_HEAD]]
     assert snap == snapshot.canonical(after_fields(heads[heads.index(REASONS_HEAD) - 1]))
     assert found(at(REASONS_HEAD), REASONS_HEAD) == []
+
+
+OBS_LINKS_HEAD = "9015"  # Q-42: a creator's own OBS links shown again
+FIXTURE_OBS_LINKS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{OBS_LINKS_HEAD}.json"))
+                               .read_text(encoding="utf-8"))
+
+
+def test_the_obs_links_head_moves_no_payment_expectation():
+    """Head 9015 (OBS links): no PAY-15 payment object; its expectations are the preceding head's exactly; pinned by
+    its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(OBS_LINKS_HEAD))
+    assert list(FIXTURE_OBS_LINKS["heads"]) == [OBS_LINKS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_OBS_LINKS["heads"][OBS_LINKS_HEAD]
+    assert snap == FIXTURE_OBS_LINKS["snapshots"][FIXTURE_OBS_LINKS["heads"][OBS_LINKS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, OBS_LINKS_HEAD) == FIXTURE_OBS_LINKS["behaviours"][
+        FIXTURE_OBS_LINKS["behaviour_heads"][OBS_LINKS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(OBS_LINKS_HEAD) - 1]))
+    assert found(at(OBS_LINKS_HEAD), OBS_LINKS_HEAD) == []

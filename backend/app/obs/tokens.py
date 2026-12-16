@@ -3,7 +3,10 @@
   create   mints "obs_" + 64 hex characters (32 bytes from the CSPRNG; legacy format) and stores ONLY its SHA-256
            (obs_tokens.token_hash). Under a per-creator advisory lock, the creator's other usable tokens are
            scheduled for revocation 60 s later (legacy rotation grace: a running OBS source is not cut off
-           mid-item). The token is returned ONCE, inside the OBS URLs; it can never be shown again.
+           mid-item). The token is returned once, inside the OBS URLs; it is also stored sealed (app.obs.links)
+           when the server has a key for that, so that its owner can be shown it again.
+  reveal   the sealed token of a usable link, to the creator's present owner only, with a session that signed in within
+           the last 15 minutes. The ownership check, the read and the audit row are one transaction.
   list     id, state (active | revoking | revoked | expired | inactive), created / last used, use count, expiry.
            Never the token or its hash.
   revoke   immediate (is_active = false, revoked_at = now()).
@@ -12,20 +15,24 @@ keep working (the ETL stored their hashes) but cannot be displayed.
 """
 
 import secrets
+import uuid
 
 from psycopg.rows import dict_row
 
+from app.obs.links import load_keys, seal, unseal
 from app.security.crypto import sha256_hex
 
 GRACE_SECONDS = 60
 LIST_LIMIT = 50
+REVEAL_SIGN_IN_MINUTES = 15  # owner, 2026-12-16: every sign-in makes a new session, so its age is the check
 _STATE = """CASE WHEN expires_at IS NOT NULL AND expires_at <= now() THEN 'expired'
                  WHEN revoked_at IS NOT NULL AND revoked_at <= now() THEN 'revoked'
+                 WHEN home <> public.obs_link_home() THEN 'revoked'  -- made before a restore: never accepted again
                  WHEN is_active IS NOT TRUE THEN 'inactive'
                  WHEN revoked_at IS NOT NULL THEN 'revoking'
                  ELSE 'active' END AS state"""
 _COLS = f"""id::text AS id, {_STATE}, created_at, last_used_at, COALESCE(usage_count, 0) AS usage_count, expires_at,
-    revoked_at"""
+    revoked_at, token_key_id"""
 
 
 def new_token() -> str:
@@ -40,13 +47,23 @@ def obs_urls(api_base: str, token: str) -> dict:
             "media_source_url": f"{base}/api/v1/obs/audio/next?token={token}"}
 
 
+class RevealRefused(Exception):
+    """The link is not shown; `reason` is one of the codes in ObsService.reveal_link."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 class TokenRepository:
-    def __init__(self, connection_factory) -> None:
+    def __init__(self, connection_factory, keys: dict[int, bytes] | None = None) -> None:
         self._conn = connection_factory
+        self.keys = load_keys() if keys is None else keys
 
     async def create(self, streamer_id: str) -> tuple[str, dict, int]:
         """(token, the new row, number of previous tokens scheduled for revocation)."""
-        token = new_token()
+        token, token_id = new_token(), str(uuid.uuid4())
+        sealed, key_id = seal(self.keys, token, token_id, streamer_id)
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             await cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s::text, 0))",
                               (f"hyperchat:obs-tokens:{streamer_id}",))
@@ -56,9 +73,43 @@ class TokenRepository:
                   AND (revoked_at IS NULL OR revoked_at > now() + make_interval(secs => %s))
             """, (GRACE_SECONDS, streamer_id, GRACE_SECONDS))
             rotated = cur.rowcount
-            await cur.execute(f"INSERT INTO public.obs_tokens (streamer_id, token_hash, is_active) VALUES (%s, %s, true) "
-                              f"RETURNING {_COLS}", (streamer_id, sha256_hex(token)))
+            await cur.execute(f"INSERT INTO public.obs_tokens (id, streamer_id, token_hash, is_active, token_sealed, "
+                              f"token_key_id) VALUES (%s, %s, %s, true, %s, %s) RETURNING {_COLS}",
+                              (token_id, streamer_id, sha256_hex(token), sealed, key_id))
             return token, await cur.fetchone(), rotated
+
+    async def reveal(self, streamer_id: str, token_id: str, user_id: str, session_id: str) -> str:
+        """The link's token, recorded in obs_link_reveals; RevealRefused otherwise (nothing recorded). The creator's
+        row is locked first, as a transfer does: the owner checked here is the owner when the answer is recorded."""
+        async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute("SELECT user_id::text FROM public.streamers WHERE id = %s FOR SHARE", (streamer_id,))
+            creator = await cur.fetchone()
+            if creator is None or creator["user_id"] != user_id:
+                raise RevealRefused("not_owner")
+            await cur.execute("SELECT s.created_at > now() - make_interval(mins => %s) AS recent FROM public.sessions s "
+                              "JOIN public.users u ON u.id = s.user_id WHERE s.id = %s AND s.user_id = %s "
+                              "AND s.revoked_at IS NULL AND u.is_active AND u.role <> 'admin'",
+                              (REVEAL_SIGN_IN_MINUTES, session_id, user_id))
+            session = await cur.fetchone()
+            if session is None:
+                raise RevealRefused("not_owner")
+            if not session["recent"]:
+                raise RevealRefused("sign_in_again")
+            await cur.execute(f"SELECT {_STATE}, token_hash, token_sealed, token_key_id FROM public.obs_tokens "
+                              "WHERE id = %s AND streamer_id = %s FOR SHARE", (token_id, streamer_id))
+            row = await cur.fetchone()
+            if row is None:
+                raise RevealRefused("not_found")
+            if row["state"] != "active":
+                raise RevealRefused("ended")
+            if row["token_sealed"] is None:
+                raise RevealRefused("not_stored")
+            token = unseal(self.keys, bytes(row["token_sealed"]), row["token_key_id"], token_id, streamer_id)
+            if token is None or sha256_hex(token) != row["token_hash"]:
+                raise RevealRefused("key_unavailable")
+            await cur.execute("INSERT INTO public.obs_link_reveals (token_id, streamer_id, user_id) VALUES (%s, %s, %s)",
+                              (token_id, streamer_id, user_id))
+            return token
 
     async def list(self, streamer_id: str) -> list[dict]:
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:

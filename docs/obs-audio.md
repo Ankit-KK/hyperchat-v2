@@ -22,7 +22,7 @@ OBS Media Source (compatibility):  GET /api/v1/obs/audio/next?token=obs_…  →
 
 | # | Decision |
 |---|---|
-| D1 | Dashboard token management: create (shown once, inside the OBS URLs), list (never the token), revoke. |
+| D1 | Dashboard token management: create (the OBS URLs), list (never the token), revoke; the owner can see the URLs again (Q-42, below). |
 | D2 | Rotation grace (legacy): creating a token revokes the creator's other tokens 60 s later; the validator accepts `revoked_at > now()`. |
 | D3 | Default channel scope only (no custom scopes at creation). Migrated legacy tokens keep working (the ETL stored their hashes) but cannot be displayed. |
 | D4 | An item counts as played when claimed (legacy). Replay is the recovery. |
@@ -125,6 +125,25 @@ creator id (`tts-audio/<creator id>/…`, Phase 8 key layout); they are sent on 
   - limited to 10 per hour per creator
 - **`GET`:** id, state (`active | revoking | revoked | expired | inactive`), times, usage count.
 - **`DELETE /{id}`:** revokes immediately.
+
+### Showing a link again (Q-42, migration 9015; off by default)
+`POST …/obs-tokens/{token_id}/reveal` answers the same two URLs. It replaces nothing.
+- **Who:** the creator's present owner only (`streamers.user_id`), with a session that signed in within the last 15
+  minutes. Never a linked account, a moderator or an administrator. Copying without showing counts as showing.
+- **Limits:** 10 per hour per creator, 30 per day per account. Every showing is a row in `obs_link_reveals`
+  (append-only) and an `obs_link_revealed` event (ids only).
+- **Refusals:** `obs_link_owner_only` and `sign_in_again` (403), `obs_token_not_found` (404), `obs_link_not_stored`
+  (409: made before the feature or before an owner change), `obs_link_ended` (410: replaced, revoked or expired, also
+  during the 60 seconds), `obs_link_reveal_unavailable` (503: no key, or the value does not open).
+- **Stored:** AES-256-GCM, bound to the link, its creator and the key id; only while the link is usable. The database
+  clears it when the link ends or `streamers.user_id` changes. Checking a link still uses `token_hash` only.
+- **After an owner change** the links keep working and the previous owner still knows them: the new owner makes a new link.
+- **Switching it on [APPROVAL]:** the API unit gets the systemd credential `obs-link-keys`: one `<id>:<base64 of 32
+  random bytes>` per line, the highest id seals, root-only file, never in `api.env`, the database or a backup. Without it
+  links are made and work, and cannot be shown. A lost key only stops showing. To replace a key add a line with a higher
+  id and keep the old line until no row names it (`obs_tokens.token_key_id`).
+- **After a restore** every link is ended (`docs/backup-recovery.md`, "OBS links"); a link made in another database is
+  refused by the API itself.
 
 **Donor picture** (`POST /api/v1/obs/donations/{donation_id}/picture`, `x-obs-token`): `{media_url, expires_in: 120}`,
 `no-store`. The alerts overlay asks for it when `audio-now-playing` names a donation (events carry identifiers only).

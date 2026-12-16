@@ -9,7 +9,7 @@ let answers: Record<string, (...args: unknown[]) => Result> = {};
 const ok = (data: unknown): Result => ({ ok: true, status: 200, data });
 vi.mock("./creator-api", () => ({
   creatorApi: Object.fromEntries(
-    ["obsTokens", "createObsToken", "revokeObsToken"].map((name) => [
+    ["obsTokens", "createObsToken", "revealObsLink", "revokeObsToken"].map((name) => [
       name,
       async (...args: unknown[]) => {
         calls.push({ name, args });
@@ -30,6 +30,7 @@ const token = (over: object = {}) => ({
   usage_count: 12,
   expires_at: null,
   revoked_at: null,
+  can_show: false,
   ...over,
 });
 const links = {
@@ -49,6 +50,7 @@ beforeEach(() => {
   answers = {
     obsTokens: () => ok({ tokens: [token()] }),
     createObsToken: () => ok(links),
+    revealObsLink: () => ok({ player_url: links.player_url, media_source_url: links.media_source_url }),
     revokeObsToken: () => ok({ token: token({ state: "revoked" }) }),
   };
   Object.defineProperty(navigator, "clipboard", {
@@ -177,6 +179,48 @@ describe("OBS links", () => {
     });
     expect(screen.getByText("Too many requests")).toBeTruthy();
     expect(screen.queryByText(/could not confirm/)).toBeNull();
+  });
+
+  it("gets a link again only when asked, hidden first, and forgets it on Done", async () => {
+    answers.obsTokens = () => ok({ tokens: [token({ can_show: true })] });
+    await open();
+    expect(names()).toEqual(["obsTokens"]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Get this link again" }));
+    });
+    expect(calls.at(-1)).toEqual({ name: "revealObsLink", args: ["c1", "t1"] });
+    expect(document.body.textContent).not.toContain(SECRET);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy browser source link" }));
+    });
+    expect(writes).toEqual([links.player_url]);
+    fireEvent.click(screen.getByRole("button", { name: "Show links" }));
+    expect(document.body.textContent).toContain(SECRET);
+    expect(sessionStorage.length + localStorage.length).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(document.body.textContent).not.toContain(SECRET);
+    expect(names()).not.toContain("createObsToken"); // nothing was replaced
+  });
+
+  it("offers no link again when the server says this account cannot, and shows a refusal as worded", async () => {
+    await open();
+    expect(screen.queryByRole("button", { name: "Get this link again" })).toBeNull();
+    cleanup();
+    answers.obsTokens = () => ok({ tokens: [token({ can_show: true })] });
+    answers.revealObsLink = () => ({
+      ok: false,
+      error: {
+        kind: "http",
+        status: 403,
+        error: "Sign out and sign in again to see this link",
+        code: "sign_in_again",
+      },
+    });
+    await open();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Get this link again" }));
+    });
+    expect(screen.getByText("Sign out and sign in again to see this link")).toBeTruthy();
   });
 
   it("revokes a link only after a confirmation", async () => {

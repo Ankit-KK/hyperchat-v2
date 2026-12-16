@@ -12570,6 +12570,55 @@
         ]
       }
     },
+    "/api/v1/dashboard/streamers/{streamer}/obs-tokens/{token_id}/reveal": {
+      "post": {
+        "operationId": "reveal_obs_link_api_v1_dashboard_streamers__streamer__obs_tokens__token_id__reveal_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "title": "Token Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reveal Obs Link",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
     "/api/v1/dashboard/streamers/{streamer}/realtime": {
       "get": {
         "description": "The Pusher config and this session's own dashboard channel. Losing access (logout, revoked or expired session,\nremoved link, owner transfer, deactivation, lost admin role or assurance) stops delivery to it at the next event.",

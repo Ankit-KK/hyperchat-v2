@@ -2571,6 +2571,10 @@ HEAD_DELTAS = {
                              "hyperchat_app only): ledger_admin_summary names the batch close's own exclusion (0097's "
                              "text) and 0084's gate per provider, and both readers take 0098's settlement record as the "
                              "settled marker; no table, grant, trigger or role changes and no write"),
+    "9015": no_payment_delta("a creator can see their own OBS link again (Q-42): obs_tokens gains a sealed copy and the "
+                             "database it was made in, obs_link_reveals (append-only) records who was shown one, and a "
+                             "trigger on streamers clears the sealed copies on an owner change. No PAY-15 payment "
+                             "object, role or grant on one changes"),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

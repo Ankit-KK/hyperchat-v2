@@ -3,6 +3,7 @@
 Rate limits (app.auth rate_limits table):
   claim / next      120 per minute per OBS token          session   30 per minute per OBS token
   donor picture     30 per minute per OBS token
+  link shown again  10 per hour per creator, 30 per day per account (a copy without showing counts too)
   token create      10 per hour per creator               replay    30 per hour per creator (re-downloads)
 Logs carry ids, kinds, counts and reason codes only: never tokens, URLs, donor names or messages.
 """
@@ -15,12 +16,13 @@ from app.core.errors import ApiError
 from app.obs.media import SILENCE_PATH
 from app.dashboard.moderation import actor_label
 from app.obs.queue import AudioQueue, ClaimResult, NotReplayable, ReplayedJustNow, ReplayRateLimited
-from app.obs.tokens import TokenRepository, obs_urls
+from app.obs.tokens import RevealRefused, TokenRepository, obs_urls
 from app.realtime.auth import AUTH_ENDPOINT
 from app.realtime.channels import OBS_SUFFIXES, channel_name, obs_channel_name, token_tag
 from app.realtime.outbox import OVERLAY_SETTINGS
 from app.realtime.payloads import RealtimeRepository, Rendered, Renderer, now_playing
 from app.realtime.pusher import PusherApps
+from app.security.audit import security_event
 from app.security.crypto import sha256_hex
 from app.security.dependencies import ObsCaller
 from app.security.obs_token import obs_channel_allowed
@@ -31,6 +33,16 @@ log = logging.getLogger("hyperchat.obs")
 RATE_CLAIM = ("obs:claim", 120, 60)
 RATE_SESSION = ("obs:session", 30, 60)
 RATE_TOKEN_CREATE = ("obs:token-create", 10, 3600)
+RATE_REVEAL_CREATOR = ("obs:link-reveal", 10, 3600)  # owner, 2026-12-16 (design values)
+RATE_REVEAL_USER = ("obs:link-reveal-user", 30, 86400)
+REVEAL_REFUSALS = {  # reason -> (status, message, code)
+    "not_owner": (403, "Only the creator's owner can see an OBS link again", "obs_link_owner_only"),
+    "sign_in_again": (403, "Sign out and sign in again to see this link", "sign_in_again"),
+    "not_found": (404, "OBS token not found", "obs_token_not_found"),
+    "ended": (410, "This link has been replaced or revoked", "obs_link_ended"),
+    "not_stored": (409, "This link cannot be shown again. It still works in OBS", "obs_link_not_stored"),
+    "key_unavailable": (503, "OBS links cannot be shown right now", "obs_link_reveal_unavailable"),
+}
 RATE_REPLAY = ("obs:replay", 30, 3600)
 RATE_OVERLAY = ("obs:overlay", 60, 60)  # overlay settings, leaderboard + missed alert, per token
 RATE_PICTURE = ("obs:picture", 30, 60)
@@ -42,10 +54,11 @@ def _iso(value):
     return value.isoformat() if value is not None else None
 
 
-def _token_view(row: dict) -> dict:
+def _token_view(row: dict, can_show: bool = False) -> dict:
     return {"id": row["id"], "state": row["state"], "created_at": _iso(row["created_at"]),
             "last_used_at": _iso(row["last_used_at"]), "usage_count": row["usage_count"],
-            "expires_at": _iso(row["expires_at"]), "revoked_at": _iso(row["revoked_at"])}
+            "expires_at": _iso(row["expires_at"]), "revoked_at": _iso(row["revoked_at"]),
+            "can_show": can_show and row["state"] == "active" and row["token_key_id"] is not None}
 
 
 class ObsService:
@@ -70,10 +83,37 @@ class ObsService:
         token, row, rotated = await self.tokens.create(access.streamer.id)
         log.info("obs token created", extra={"streamer_id": access.streamer.id, "token_id": row["id"],
                                              "rotated": rotated, "via": access.via})
-        return {"token": _token_view(row), "previous_tokens_revoking": rotated, **obs_urls(api_base, token)}
+        return {"token": _token_view(row, self._can_show(access)), "previous_tokens_revoking": rotated, **obs_urls(api_base, token)}
+
+    def _can_show(self, access: StreamerAccess) -> bool:
+        return access.via == "owner" and bool(self.tokens.keys)
+
+    async def reveal_link(self, access: StreamerAccess, token_id: str, api_base: str) -> dict:
+        """The links again, for the creator's present owner only: never a linked account, a moderator or an
+        administrator (an administrator's access is admin access, also to a creator of their own)."""
+        user_id, streamer_id = access.current.user.id, access.streamer.id
+        try:
+            if access.via != "owner":
+                raise RevealRefused("not_owner")
+            try:
+                token_id = str(uuid.UUID(token_id))
+            except ValueError:
+                raise RevealRefused("not_found") from None
+            if not self.tokens.keys:
+                raise RevealRefused("key_unavailable")
+            await self._limit(f"streamer:{streamer_id}", RATE_REVEAL_CREATOR)
+            await self._limit(f"user:{user_id}", RATE_REVEAL_USER)
+            token = await self.tokens.reveal(streamer_id, token_id, user_id, access.current.session.id)
+        except RevealRefused as exc:
+            security_event("obs_link_reveal_refused", reason=exc.reason, streamer_id=streamer_id, user_id=user_id,
+                           level=logging.ERROR if exc.reason == "key_unavailable" else logging.WARNING)
+            raise ApiError(*REVEAL_REFUSALS[exc.reason]) from None
+        security_event("obs_link_revealed", level=logging.INFO, streamer_id=streamer_id, user_id=user_id)
+        return obs_urls(api_base, token)
 
     async def list_tokens(self, access: StreamerAccess) -> dict:
-        return {"tokens": [_token_view(r) for r in await self.tokens.list(access.streamer.id)]}
+        can_show = self._can_show(access)
+        return {"tokens": [_token_view(r, can_show) for r in await self.tokens.list(access.streamer.id)]}
 
     async def revoke_token(self, access: StreamerAccess, token_id: str) -> dict:
         try:

@@ -20,9 +20,10 @@ const UNSURE: Outcome = {
 };
 
 /**
- * The creator's OBS links. They are secrets: anyone with one can play this creator's alerts. A new link is answered
- * once, by the create call; it is kept only in this view's memory while it is open, hidden until the creator asks,
- * and never put in a page URL, browser storage or a log. The list shows each link's state and use, never the link.
+ * The creator's OBS links. They are secrets: anyone with one can play this creator's alerts. A link is answered by the
+ * create call, and again by the reveal call for its owner (recorded and limited by the server); it is kept only in this
+ * view's memory while it is open, hidden until the creator asks, and never put in a page URL, browser storage or a log.
+ * The list shows each link's state and use, never the link.
  */
 export function ObsLinksView({ creator }: { creator: CreatorRef }) {
   const [tokens, setTokens] = useState<ObsToken[] | null>(null);
@@ -69,10 +70,20 @@ export function ObsLinksView({ creator }: { creator: CreatorRef }) {
         </h2>
         <p className="text-sm text-muted-foreground">
           Add the link to OBS as a Browser Source to play alerts on stream. Keep it private: anyone with it
-          can play your alerts. HyperChat shows a link only once, when it is made.
+          can play your alerts. If this creator account was moved to you, make a new link: the previous owner
+          may still have the old one.
         </p>
         {fresh ? (
-          <FreshLinks links={fresh} onDone={() => setFresh(null)} />
+          <FreshLinks
+            links={fresh}
+            title={
+              fresh.token.can_show
+                ? "Your new OBS link is ready."
+                : "Your new OBS link is ready. It will not be shown again."
+            }
+            replaced={fresh.previous_tokens_revoking > 0}
+            onDone={() => setFresh(null)}
+          />
         ) : confirming ? (
           <div className="space-y-2 rounded-md border border-border p-3 text-sm">
             <p>
@@ -152,8 +163,20 @@ export function overlayLinks(playerUrl: string): [string, string, string][] {
   ];
 }
 
-/** The new link, hidden until asked for, copied without ever being shown if the creator prefers. */
-function FreshLinks({ links, onDone }: { links: ObsLinks; onDone: () => void }) {
+type Urls = Pick<ObsLinks, "player_url" | "media_source_url">;
+
+/** A link's URLs, hidden until asked for, copied without ever being shown if the creator prefers. */
+function FreshLinks({
+  links,
+  title,
+  replaced = false,
+  onDone,
+}: {
+  links: Urls;
+  title: string;
+  replaced?: boolean;
+  onDone: () => void;
+}) {
   const [shown, setShown] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -182,8 +205,8 @@ function FreshLinks({ links, onDone }: { links: ObsLinks; onDone: () => void }) 
   ];
   return (
     <div className="space-y-3 rounded-md border border-border p-4 text-sm">
-      <p className="font-medium">Your new OBS link is ready. It will not be shown again.</p>
-      {links.previous_tokens_revoking > 0 && (
+      <p className="font-medium">{title}</p>
+      {replaced && (
         <p className="text-muted-foreground">The previous link stops working in {GRACE_SECONDS} seconds.</p>
       )}
       {rows.map(([label, url, hint]) => (
@@ -237,6 +260,17 @@ function TokenRow({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(null);
+  const [links, setLinks] = useState<Urls | null>(null);
+
+  async function reveal() {
+    if (busy) return;
+    setBusy(true);
+    setOutcome(null);
+    const r = await creatorApi.revealObsLink(creator.id, token.id);
+    setBusy(false);
+    if (!r.ok) return setOutcome(failure(r));
+    setLinks(r.data);
+  }
 
   async function revoke() {
     if (busy) return;
@@ -283,10 +317,24 @@ function TokenRow({
             </div>
           </div>
         ) : (
-          <Button type="button" size="sm" variant="secondary" onClick={() => setConfirming(true)}>
-            Revoke…
-          </Button>
+          <div className="flex gap-2">
+            {token.can_show && !links && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void reveal()}
+              >
+                Get this link again
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="secondary" onClick={() => setConfirming(true)}>
+              Revoke…
+            </Button>
+          </div>
         ))}
+      {links && <FreshLinks links={links} title="This is your OBS link." onDone={() => setLinks(null)} />}
       {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
     </li>
   );

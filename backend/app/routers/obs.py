@@ -10,9 +10,10 @@ OBS (OBS token: x-obs-token header, or ?token= for the Media Source URL; Origin 
   GET  /api/v1/obs/audio/next     the same claim for an OBS Media Source -> 302 to the audio file | 204 (P10-D8)
   GET  /obs/player, /obs/player.js the browser-source audio player (token in the URL #fragment, never sent)
 Dashboard (owner / linked account / admin; changes need Origin + CSRF):
-  POST   /api/v1/dashboard/streamers/{streamer}/obs-tokens              create (token shown once in the URLs)
+  POST   /api/v1/dashboard/streamers/{streamer}/obs-tokens              create (the token is in the URLs)
   GET    /api/v1/dashboard/streamers/{streamer}/obs-tokens              list (never the token)
   DELETE /api/v1/dashboard/streamers/{streamer}/obs-tokens/{token_id}   revoke now
+  POST   /api/v1/dashboard/streamers/{streamer}/obs-tokens/{token_id}/reveal   the links again (owner only, Q-42)
   POST   /api/v1/dashboard/streamers/{streamer}/donations/{donation_id}/replay
 """
 
@@ -107,6 +108,12 @@ async def create_obs_token(request: Request, access: StreamerAccess = Depends(re
 @dashboard_router.get("/obs-tokens")
 async def list_obs_tokens(request: Request, access: StreamerAccess = Depends(require_streamer_access)):
     return await _service(request).list_tokens(access)
+
+
+@dashboard_router.post("/obs-tokens/{token_id}/reveal")
+async def reveal_obs_link(token_id: str, request: Request, access: StreamerAccess = Depends(require_streamer_access)):
+    api_base = own_origin(request.headers.get("host")) or str(request.base_url)
+    return JSONResponse(await _service(request).reveal_link(access, token_id, api_base), headers=NO_STORE)
 
 
 @dashboard_router.delete("/obs-tokens/{token_id}")

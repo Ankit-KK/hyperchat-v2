@@ -61,7 +61,7 @@ RUNTIME_ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperch
 # never from the database being checked. An object the file does not know, or a set newer than PROTECTED_THROUGH, fails
 # the check (unknown_objects); a listed object absent from an older set is simply not there.
 PROTECTED_OBJECTS = Path(__file__).with_name("protected_objects.json")
-PROTECTED_THROUGH = "0100"
+PROTECTED_THROUGH = "9015"
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
 
 
@@ -387,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
     result["live_operation_blockers"] = (
         ([] if structural else ["not_structurally_valid"])
         + ([] if verdict in ("consistent", "not_applicable") else [f"kyc_witness_{verdict}"])
-        + ["sessions_revoke_required"]
+        + ["sessions_revoke_required", "obs_links_revoke_required"]  # python -m app.backup.obs_links
         + authority_blockers(result.get("invariants", {}).get("stepup_enforcement"), args.expect_stepup,
                              result.get("invariants", {}).get("auto_activation"))
         + ["external_reconciliation_required", "owner_approval_required"])

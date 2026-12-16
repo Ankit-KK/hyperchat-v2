@@ -1079,6 +1079,21 @@
     "hyperchat_app"
    ]
   },
+  "public.obs_link_home()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_worker"
+   ]
+  },
+  "public.obs_link_reveals_append_only()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.obs_tokens_seal()": {
+   "from": "0001",
+   "roles": []
+  },
   "public.onboarding_activation_block(uuid)": {
    "from": "0001",
    "roles": [
@@ -1529,6 +1544,10 @@
    "roles": []
   },
   "public.streamers_legal_activation()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.streamers_obs_links_owner_change()": {
    "from": "0001",
    "roles": []
   },
@@ -4174,6 +4193,33 @@
     ]
    }
   },
+  "obs_link_reveals": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app"
+    ]
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
   "obs_tokens": {
    "DELETE": {
     "from": "0001",
@@ -6067,5 +6113,5 @@
    }
   }
  },
- "through": "0100"
+ "through": "9015"
 }

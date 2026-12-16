@@ -98,6 +98,7 @@ EXPECTED_TABLES = {
     "ledger_payout_exports", "ledger_payout_export_deliveries",  # 0097
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
+    "obs_link_reveals",  # 9015 (own OBS links)
 }
 
 
@@ -959,7 +960,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_sync_report(uuid,text,text)",
                 "ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)",
                 "ledger_settlement_sync_check_stale()", "ledger_settlement_sync_request(text)",
-                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)")
+                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)",
+                # 9015 (own OBS links): the reveal records and the link's home; test_9015 pins them
+                "obs_link_reveals", "obs_link_home()")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7695,6 +7698,65 @@ def test_0100_round_trip_replaces_two_reader_bodies_and_restores_0093s(monkeypat
         assert _ledger_readers() == before
         command.downgrade(cfg, "0093")
         assert _ledger_readers() == before  # the bodies 0093 itself created
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 13.8: a creator's own OBS links shown again (migration 9015) ──
+OBS_LINKS = "9015"
+
+
+def _obs_link_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND "
+                             "table_name = 'obs_tokens' AND column_name IN ('token_sealed', 'token_key_id', 'home')"
+                             ).fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_class WHERE relname = 'obs_link_reveals'").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname IN ('obs_tokens_seal', "
+                             "'streamers_obs_links_owner_change')").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN "
+                             "('obs_link_home', 'obs_tokens_seal', 'streamers_obs_links_owner_change', "
+                             "'obs_link_reveals_append_only')").fetchone()[0])
+
+
+def test_obs_links_round_trip_keeps_existing_links_and_refuses_while_a_reveal_is_recorded(monkeypatch):
+    """Head-agnostic. A link made before the upgrade keeps working (this database's home) and has no sealed value; the
+    downgrade refuses, changing nothing, while a reveal is recorded, and otherwise keeps every link."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(OBS_LINKS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _obs_link_state() == (0, 0, 0, 0)
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name) VALUES ('migtest-9015', "
+                               "'Migtest 9015') RETURNING id").fetchone()[0]
+            conn.execute("INSERT INTO public.obs_tokens (streamer_id, token_hash) VALUES (%s, 'migtest-9015')", (sid,))
+        command.upgrade(cfg, OBS_LINKS)
+        assert _obs_link_state() == (3, 1, 2, 4)
+        with _owner() as conn:
+            assert conn.execute("SELECT home = public.obs_link_home(), token_sealed, token_key_id, is_active FROM "
+                                "public.obs_tokens WHERE token_hash = 'migtest-9015'").fetchone() == (True, None, None,
+                                                                                                     True)
+            conn.execute("INSERT INTO public.obs_link_reveals (token_id, streamer_id, user_id) VALUES "
+                         "(gen_random_uuid(), %s, gen_random_uuid())", (sid,))
+        try:
+            with pytest.raises(Exception, match="downgrade of 9015 stopped"):
+                command.downgrade(cfg, base)
+            assert _obs_link_state() == (3, 1, 2, 4)
+        finally:
+            with _owner() as conn:
+                conn.execute("ALTER TABLE public.obs_link_reveals DISABLE TRIGGER obs_link_reveals_append_only")
+                conn.execute("DELETE FROM public.obs_link_reveals WHERE streamer_id = %s", (sid,))
+                conn.execute("ALTER TABLE public.obs_link_reveals ENABLE TRIGGER obs_link_reveals_append_only")
+        command.downgrade(cfg, base)
+        assert _obs_link_state() == (0, 0, 0, 0)
+        with _owner() as conn:
+            assert conn.execute("SELECT is_active FROM public.obs_tokens WHERE token_hash = 'migtest-9015'"
+                                ).fetchone() == (True,)
+            conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
