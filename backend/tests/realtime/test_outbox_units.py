@@ -134,7 +134,8 @@ def donation_row(**kw):
     row = dict(id=DID, name=DONOR, amount=Decimal("100.00"), currency="INR", message=MESSAGE, message_visible=True,
                moderation_status="approved", payment_status="success",
                voice_message_url=None, tts_audio_url="https://cdn.example/tts.mp3", hypersound_url=None,
-               media_url=None, media_type=None, ai_kind=None, created_at=datetime(2026, 1, 2, tzinfo=UTC))
+               media_url=None, media_type=None, ai_kind=None, created_at=datetime(2026, 1, 2, tzinfo=UTC),
+               fully_reversed=False)
     row.update(kw)
     return row
 
@@ -240,6 +241,15 @@ def test_audio_ready_carries_the_donation_id_only():
     assert r.channel == "private-ankit-audio" and set(r.data) == {"event_id", "v", "donation_id"}
     assert r.data["donation_id"] == DID
     assert render(make_event("audio-ready"), donation=donation_row(moderation_status="rejected")) == Skip("not_approved")
+
+
+@pytest.mark.parametrize("event, facts", [("audio-ready", None), ("audio-now-playing", {"kind": "tts"}),
+                                         ("vaani-celebration", None)])
+def test_nothing_on_stream_for_a_fully_reversed_donation(event, facts):
+    """REQ-P1. The dashboard still gets its own events about it."""
+    reversed_ = donation_row(fully_reversed=True)
+    assert render(make_event(event, facts=facts), donation=reversed_) == Skip("reversed")
+    assert "fully_reversed" not in keys(render(make_event("donation-updated"), donation=reversed_).data)
 
 
 def test_goal_is_public_and_aggregate_only():

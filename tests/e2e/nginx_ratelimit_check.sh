@@ -246,6 +246,72 @@ if grep -rq "$FSECRET" "$T"/logs/fe-*; then bad_fe "a query-string token reached
 else ok_fe "no query-string token in any log"; fi
 grep -q 'GET /reset-password HTTP' "$T/logs/fe-access.log" && ok_fe "the access log still records the path" \
     || bad_fe "control: the access log did not record the request"
+
+# Cloudflare (LB-7, docs/operations/cloudflare-country-validation.md): the real API vhosts, as shipped (include
+# commented out) and with the include turned on. 127.0.0.3 stands in for a Cloudflare edge (added to the sandbox copy's
+# trusted ranges), 127.0.0.2 for any other client. The stub answers with the X-Forwarded-For nginx sent: its last hop
+# must always be the TCP peer, because that is the one address app.core.proxy believes.
+CF443=$((PORT + 10)); CFSTUB=$((PORT + 11)); CF80=$((PORT + 12)); VIEWER=203.0.113.9; OTHER=198.51.100.7
+mkdir -p "$T/cf"
+for ca in ours other; do
+    openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj "/CN=$ca-ca.invalid" -keyout "$T/cf/$ca-ca.key" \
+        -out "$T/cf/$ca-ca.pem" >/dev/null 2>&1
+    openssl req -nodes -newkey rsa:2048 -subj "/CN=$ca-client.invalid" -keyout "$T/cf/$ca.key" -out "$T/cf/$ca.csr" >/dev/null 2>&1
+    openssl x509 -req -days 1 -in "$T/cf/$ca.csr" -CA "$T/cf/$ca-ca.pem" -CAkey "$T/cf/$ca-ca.key" -CAcreateserial \
+        -out "$T/cf/$ca.pem" >/dev/null 2>&1
+done
+{ sed "s#/etc/nginx/cloudflare/hyperchat-aop-ca.pem#$T/cf/ours-ca.pem#" "$SNIP/hyperchat-cloudflare-origin.conf"
+  echo "set_real_ip_from 127.0.0.3;"; } > "$T/cf/origin.conf"
+cfsite() { site "$1" | sed -e "s#listen 80;#listen 127.0.0.1:$CF80;#" \
+    -e "s#listen 443 ssl\( http2\)\{0,1\};#listen 127.0.0.1:$CF443 ssl\1;#" \
+    -e "s#/var/log/nginx/#$T/logs/cf-#g" -e "s#root /var/www/acme;#root $T/www;#" \
+    -e "s#proxy_pass http://unix:/run/hyperchat-\(prod-\)\{0,1\}api\.sock:;#proxy_pass http://127.0.0.1:$CFSTUB;#"; }
+cf_start() {  # $1 = site file, $2 = shipped | on
+    cfsite "$1" > "$T/cf/site.conf"
+    if [ "$2" = on ]; then
+        sed -i "s|^    # include .*/hyperchat-cloudflare-origin.conf;|    include $T/cf/origin.conf;|" "$T/cf/site.conf"
+        grep -q "^    include $T/cf/origin.conf;" "$T/cf/site.conf" || { echo "FAIL $1: no Cloudflare include to turn on"; fail=1; }
+    fi
+    cat > "$T/cf.conf" <<EOF
+pid $T/cf.pid;
+error_log $T/logs/cf-startup.log warn;
+events {}
+http {
+    $ISOLATED
+    server { listen 127.0.0.1:$CFSTUB; access_log off; return 200 "xff=\$http_x_forwarded_for\n"; }
+    include $T/cf/site.conf;
+}
+EOF
+    ngx -t -q -c "$T/cf.conf" && ngx -c "$T/cf.conf"; sleep 0.3
+}
+cf() {  # $1 = label, $2 = expected "<status> <X-Forwarded-For the app gets>", $3 = source address, $4... = curl args
+    local label="$1" want="$2" src="$3" out got; shift 3
+    out="$(curl -sk --interface "$src" --resolve "$CFHOST:$CF443:127.0.0.1" -H "CF-Connecting-IP: $VIEWER" \
+        -H 'CF-IPCountry: US' -H "X-Forwarded-For: $OTHER" -w 'status=%{http_code}' "$@" \
+        "https://$CFHOST:$CF443/api/v1/auth/session")"
+    got="${out##*status=} $(sed -n 's/^xff=//p' <<<"$out")"
+    if [ "${got% }" = "$want" ]; then echo "cloudflare $CFHOST $label: ok"
+    else echo "FAIL cloudflare $CFHOST $label: got [$got], want [$want]"; fail=1; fi
+}
+OURS=(--cert "$T/cf/ours.pem" --key "$T/cf/ours.key"); OTHERS=(--cert "$T/cf/other.pem" --key "$T/cf/other.key")
+CF_SITES="api.quicktestspace.site"; [ "${HYPERCHAT_NGINX_DEV_ONLY:-}" = 1 ] || CF_SITES="$CF_SITES api.hyperchat.space"
+for CFHOST in $CF_SITES; do
+    cf_start "$CFHOST.conf" shipped
+    cf "as shipped, any client: forged headers change nothing" "200 $OTHER, 127.0.0.2, 127.0.0.2" 127.0.0.2
+    cf "as shipped, an edge address is not rewritten" "200 $OTHER, 127.0.0.3, 127.0.0.3" 127.0.0.3
+    ngx -c "$T/cf.conf" -s quit 2>/dev/null || true; sleep 0.3
+    cf_start "$CFHOST.conf" on
+    cf "on, our zone: the viewer, then the edge as last hop" "200 $OTHER, $VIEWER, 127.0.0.3" 127.0.0.3 "${OURS[@]}"
+    cf "on, an edge address without a certificate" 403 127.0.0.3
+    cf "on, an edge address with another zone's certificate" 400 127.0.0.3 "${OTHERS[@]}"
+    cf "on, straight to the origin" 403 127.0.0.2
+    cf "on, our certificate from outside Cloudflare: not rewritten" "200 $OTHER, 127.0.0.2, 127.0.0.2" 127.0.0.2 "${OURS[@]}"
+    cf "on, this host's own rendering needs no certificate" "200 $OTHER, 127.0.0.1, 127.0.0.1" 127.0.0.1
+    ngx -c "$T/cf.conf" -s quit 2>/dev/null || true; sleep 0.3
+    grep -q "^$VIEWER " "$T/logs/cf-access.log" || { echo "FAIL $CFHOST: the access log does not show the viewer"; fail=1; }
+    rm -f "$T"/logs/cf-*
+done
+
 # HYPERCHAT_NGINX_DEV_ONLY=1: DEV's own host (Ubuntu 24.04, nginx 1.24) has no production file, and 1.24 lacks the
 # production vhost's "http2 on;": only the rate-limit zones and the DEV/catch-all syntax above run there.
 if [ "${HYPERCHAT_NGINX_DEV_ONLY:-}" != 1 ]; then

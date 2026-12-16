@@ -7,7 +7,18 @@ import threading
 import psycopg
 import pytest
 
-from tests.integration import DOMAIN, ORIGIN, db, fixture_db, make_user, new_browser, requires_db, signed_in
+from app.agency.applications import NOTICES
+from tests.integration import (
+    DOMAIN,
+    ORIGIN,
+    CaptureSender,
+    db,
+    fixture_db,
+    make_user,
+    new_browser,
+    requires_db,
+    signed_in,
+)
 
 pytestmark = requires_db
 FORM = "/api/v1/public/agency-applications"
@@ -127,6 +138,70 @@ def test_rejection_keeps_history_and_the_applicant_may_apply_again(agency_app):
     assert {aid, second} <= {a["id"] for a in listed}
     detail = agency_app.get(f"{AP}/{aid}").json()
     assert [e["action"] for e in detail["events"]] == ["reject"] and detail["agency"] is None
+
+
+@pytest.fixture
+def mail(agency_app):
+    """The captured emails. The per-address limit counts by address, so each test uses its own."""
+    sender = agency_app.app_state.auth.sender = CaptureSender()
+    with db() as conn:
+        conn.execute("DELETE FROM public.rate_limits WHERE endpoint LIKE 'agency-application:%'")
+    return sender
+
+
+def _told(mail, *statuses: str) -> None:
+    assert [next(s for s, text in NOTICES.items() if text in m.text) for m in mail.sent] == list(statuses)
+
+
+def test_the_applicant_gets_a_receipt_and_the_decision(agency_app, mail):
+    aid = apply(agency_app, "agency-mail")
+    _told(mail, "submitted")
+    headers = admin(agency_app)
+    r = agency_app.post(f"{AP}/{aid}/reject", json={"reason": "Internal: looks fake"}, headers=headers)
+    assert r.status_code == 200
+    second = apply(agency_app, "agency-mail")
+    assert agency_app.post(f"{AP}/{second}/approve", headers=headers).status_code == 200
+    _told(mail, "submitted", "rejected", "submitted", "approved")
+    assert agency_app.post(f"{AP}/{second}/approve", headers=headers).status_code == 409
+    assert agency_app.post(f"{AP}/{second}/reject", json={"reason": "x"}, headers=headers).status_code == 409
+    assert len(mail.sent) == 4  # a refused decision sends nothing
+    for m in mail.sent:
+        assert (m.to, m.template) == ("agency-mail" + DOMAIN, "agency-application-status")
+        for private in ("Northwind", "Asha", "looks fake"):  # what anyone typed on the form, and the internal reason
+            assert private not in m.html and private not in m.text
+
+
+def test_a_repeat_application_answers_the_same_and_only_the_address_learns_its_status(agency_app, mail):
+    first = agency_app.post(FORM, json=body("agency-rep"), headers=ORIGIN)
+    again = agency_app.post(FORM, json=body("agency-rep"), headers=ORIGIN)
+    with db() as conn:
+        aid, = conn.execute("SELECT id::text FROM public.agency_applications WHERE contact_email = %s",
+                            ("agency-rep" + DOMAIN,)).fetchone()
+    assert agency_app.post(f"{AP}/{aid}/approve", headers=admin(agency_app)).status_code == 200
+    approved = agency_app.post(FORM, json=body("agency-rep"), headers=ORIGIN)
+    drop = ("date", "x-request-id")
+    seen = [(r.status_code, r.content, {k: v for k, v in r.headers.items() if k not in drop})
+            for r in (first, again, approved)]
+    assert seen[0] == seen[1] == seen[2]
+    _told(mail, "submitted", "submitted", "approved", "approved")
+    assert agency_app.post(FORM, json=body("agency-rep"), headers=ORIGIN).status_code == 201
+    assert len(mail.sent) == 4  # at most 3 form-triggered emails per address and hour; the answer stays the same
+
+
+def test_a_failed_email_changes_no_answer_and_no_decision(agency_app, mail):
+    async def refuse(email):
+        raise RuntimeError("provider down")
+    mail.send = refuse
+    aid = apply(agency_app, "agency-fail")
+    r = agency_app.post(f"{AP}/{aid}/approve", headers=admin(agency_app))
+    assert r.status_code == 200 and row(aid)[0] == "approved"
+
+
+def test_a_refused_form_sends_nothing(agency_app, mail):
+    assert agency_app.post(FORM, json=body("agency-bad", terms_version="old"), headers=ORIGIN).status_code == 400
+    agency_app.app_state.settings.agency_terms_version = ""  # the programme is closed
+    assert agency_app.post(FORM, json=body("agency-bad"), headers=ORIGIN).status_code == 503
+    assert mail.sent == []
 
 
 def test_review_is_admin_only_with_csrf(agency_app):

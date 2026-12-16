@@ -56,7 +56,7 @@ def test_any_other_session_is_refused_before_a_writer_runs(conn):
 
 def _settings(**kw):
     base = dict(db_user="hyperchat_ledger_poster", ledger_poster_enabled=True, ledger_poster_batch=1,
-                ledger_poster_max_batches=1)
+                ledger_poster_max_batches=1, ledger_poster_stripe_enabled=False)
     return SimpleNamespace(**{**base, **kw})
 
 
@@ -71,3 +71,53 @@ def test_run_cli_is_off_by_default(monkeypatch, capsys):
     monkeypatch.setattr(poster.psycopg, "connect", lambda *a, **k: pytest.fail("connected"))
     assert poster.run_cli(_settings(ledger_poster_enabled=False)) == 0
     assert "disabled" in capsys.readouterr().out
+
+
+# ── M-LB1 (0096) gate 2: the Stripe step exists only when ledger_poster_stripe_enabled is true ──
+STRIPE_SQL = poster.STRIPE_STEP[1]
+
+
+def test_without_the_setting_no_stripe_sql_is_issued_at_all():
+    conn = FakeConn(replies={STRIPE_SQL: [{"recognized": 9}]})
+    out = poster.run_pass(conn, batch=5, max_batches=10)
+    assert "stripe" not in out and all("stripe" not in sql for sql, _ in conn.calls)
+
+
+def test_the_stripe_step_calls_only_the_gated_walker_between_the_ledger_and_commission():
+    conn = FakeConn(replies={STRIPE_SQL: [{"recognized": 2, "refused_fx_unverified": 1}]})
+    out = poster.run_pass(conn, batch=5, max_batches=10, stripe=True)
+    assert [c[0] for c in conn.calls] == ["SELECT current_user", LEDGER_SQL, STRIPE_SQL, COMMISSION_SQL]
+    assert STRIPE_SQL == "SELECT public.ledger_post_stripe_pending_gated(%s)"
+    assert out["stripe"]["posted"] == 2
+
+
+def test_with_the_database_switch_off_the_stripe_step_posts_nothing_and_never_loops(caplog):
+    conn = FakeConn(replies={STRIPE_SQL: [{"disabled": 0}] * 5})
+    with caplog.at_level("INFO", logger="hyperchat.ledger.poster"):
+        out = poster.run_pass(conn, batch=1, max_batches=10, stripe=True)
+    assert out["stripe"] == {"posted": 0, "batches": 1, "last": {"disabled": 0}}
+    assert any(getattr(r, "step", None) == "stripe" and r.outcomes == {"disabled": 0} for r in caplog.records)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_run_cli_passes_the_setting_through(monkeypatch, enabled):
+    from app.core.config import Settings
+    assert Settings.model_fields["ledger_poster_stripe_enabled"].default is False
+    seen = {}
+
+    class Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(poster.psycopg, "connect", lambda *a, **k: Conn())
+    def run_pass(conn, batch, max_batches, stripe=False):
+        seen["stripe"] = stripe
+        return {}
+
+    monkeypatch.setattr(poster, "run_pass", run_pass)
+    settings = _settings(ledger_poster_stripe_enabled=enabled, db_conninfo=lambda: "host=localhost dbname=x")
+    assert poster.run_cli(settings) == 0
+    assert seen["stripe"] is enabled
