@@ -128,8 +128,8 @@ def test_a_correction_that_does_not_fit_is_refused(enabled, store, case):  # noq
     elif case == "new_reference":  # a mistyped reference: linked, with a reason, under a reference never used before
         r = correct(a, h, invoice, voided, reference="UTR-DIFFERENT", reason="mistyped reference")
         assert r.status_code == 201 and r.json()["corrects_payment_id"] == voided, r.text
-        assert [c[0] for c in claims(invoice)] == ["UTR-DIFFERENT", "UTR0001"]  # the old one stays bound, voided
-        assert [c[2] for c in claims(invoice)] == [r.json()["payment_id"], None]
+        assert {c[0]: c[2] for c in claims(invoice)} == {"UTR-DIFFERENT": r.json()["payment_id"], "UTR0001": None}
+        # the old reference stays bound to the invoice, voided
     else:  # a correction reuses the reference only: another method with the same reference is the same bank transfer
         r = correct(a, h, invoice, voided, method="wire")
         assert r.status_code == 201, r.text

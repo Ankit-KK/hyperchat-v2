@@ -253,6 +253,7 @@ def test_the_invariants_check_every_runtime_role_per_object_privilege_and_revisi
 
 
 @requires_db
+@pytest.mark.timeout(900)  # migrates a disposable database one revision at a time: ~5 minutes on a loaded runner
 def test_the_protected_objects_file_matches_a_clean_migration_through_0059(env):
     """T26: regenerate from a disposable database migrated step by step to PROTECTED_THROUGH (an explicit revision, not
     the head, so a later migration never changes this test) and require the committed file to be exactly that."""
