@@ -170,6 +170,29 @@ def test_a_new_reference_in_a_correction_is_refused_when_used_elsewhere_live_or_
     assert correct(a, h, first, voided, "UTR-NEVER-USED").status_code == 201
 
 
+def test_a_correction_must_name_the_newest_voided_payment(enabled, store):  # noqa: F811
+    """Through the definers two unreplaced voided payments never exist (a plain record after a void is refused and a
+    correction replaces its target), so the state is built by the owner with the guard trigger off for one statement:
+    the writer and the trigger both refuse a correction of the older one, and the newest is corrected."""
+    _, _, _, invoice, a, h = approved(enabled, "apc-newest", "XV")
+    older = paid_and_voided(a, h, invoice, "UTR-OLD")
+    actor = admin_id("apc-newest-root")
+    with fixture_db() as conn, conn.transaction():
+        conn.execute("ALTER TABLE public.agency_invoice_payments DISABLE TRIGGER agency_invoice_payments_correction")
+        newest = conn.execute(
+            "INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, method, "
+            "reference, recorded_by) SELECT i.id, i.agency_id, i.currency, i.amount_minor, current_date, 'wire', "
+            "'UTR-NEWEST', %s FROM public.agency_invoices i WHERE i.id = %s RETURNING id::text", (actor, invoice)
+        ).fetchone()[0]
+        conn.execute("ALTER TABLE public.agency_invoice_payments ENABLE TRIGGER agency_invoice_payments_correction")
+        conn.execute("INSERT INTO public.agency_invoice_payment_voids (payment_id, reason, voided_by) VALUES (%s, 'x', %s)",
+                     (newest, actor))
+    r = correct(a, h, invoice, older, "UTR-OLD")
+    assert (r.status_code, r.json()["code"]) == (409, "correction_not_latest"), r.text
+    assert len(rows(invoice)) == 2
+    assert correct(a, h, invoice, newest, "UTR-NEWEST").status_code == 201
+
+
 def test_a_replacement_chain_never_forks(enabled, store):  # noqa: F811
     _, _, _, invoice, a, h = approved(enabled, "apc-fork", "XS")
     first = paid_and_voided(a, h, invoice, "UTR-F1")
