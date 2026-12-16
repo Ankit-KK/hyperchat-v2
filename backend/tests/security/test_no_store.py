@@ -42,12 +42,12 @@ def test_refusals_made_before_the_routes_are_not_stored_either(app):
     assert "cache-control" not in client.get("/api/v1/public/nothing-here").headers
 
 
-async def _answer(path, headers=None):
+async def _answer(path, headers=None, status=200):
     sent = []
 
     async def send(message):
         sent.append(message)
-    await NoStore(PlainTextResponse("ok", headers=headers))({"type": "http", "method": "GET", "path": path, "headers": []},
+    await NoStore(PlainTextResponse("ok", status, headers))({"type": "http", "method": "GET", "path": path, "headers": []},
                                                             None, send)
     return dict(sent[0]["headers"]).get(b"cache-control")
 
@@ -58,6 +58,14 @@ async def test_a_success_is_not_stored_unless_the_route_says_so():
     assert await _answer("/api/v1/realtime/config", {"Cache-Control": "public, max-age=300"}) == b"public, max-age=300"
     assert await _answer("/api/v1/public/streamers/x") is None
     assert is_private_path("/api/v1/publicity") and not is_private_path("/obs/media.html")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("path", ["/api/v1/public/streamers/x", "/api/v1/metrics/platform", "/api/v1/me", "/obs/media.html", "/health"])
+async def test_a_429_is_never_stored_on_any_path(path):
+    assert await _answer(path, status=429) == b"no-store"
+    assert await _answer(path, {"Cache-Control": "public, max-age=30"}, 429) == b"no-store"
+    assert await _answer("/api/v1/public/streamers/x", status=404) is None
 
 
 def test_only_these_files_allow_storing():
