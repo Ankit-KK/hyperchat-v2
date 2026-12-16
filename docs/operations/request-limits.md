@@ -33,6 +33,16 @@ webhook, OBS and realtime routes keep only their own limits.
 sign-out, a deactivation or a revocation counts everywhere with the next request. Because the last use is written at
 most every 5 minutes, an idle session can end up to 5 minutes early (administrators: 1 minute), never late.
 
+### Known limit: a creator the process does not know yet
+
+A process counts a real creator as a stranger after its own start, after a new sign-in, and after 10 minutes without a
+request from that session, until PostgreSQL has accepted the session once there. About 20 addresses that send invented
+session cookies pass nginx's limit for sessions (it cannot tell them from real ones) and can use up the 50/s for all
+strangers in both processes (each address gets 5/s in each). **During such a flood those creators may get 429** until a
+request of theirs fits or the flood ends. Creators the process already knows are not affected: their requests do not count
+as a stranger's. Payments, webhooks, public pages and OBS are not limited here. The sign of it is `request_limited` with
+the rule `strangers`; block the addresses in nginx or at Cloudflare, and do not restart the API during the flood.
+
 ## Connection budget
 
 Per PostgreSQL server. `backend/tests/security/test_request_limits.py` computes it from the defaults, the units and
