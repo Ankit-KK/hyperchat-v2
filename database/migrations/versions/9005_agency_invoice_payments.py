@@ -13,19 +13,43 @@ Revises: 9004 (the funds-control eligibility writer and the finance switches)
   an optional free-text payout_line_ref, note, recorder. Agency payments are recorded by hand and never combined with
   creator payout batches (0090, 0097; owner decision A14): nothing here reads or writes those tables, and nothing
   reads or requires payout_line_ref.
-  References are compared case-insensitively everywhere and stored as typed. A unique index on (invoice, method,
-  upper(reference)): a voided reference is never reused for that invoice and method; a new payment needs a new record
-  with its own reference. A LIVE reference is unique across all invoices and methods (one transfer pays one invoice,
-  OD-P7).
+  corrects_payment_id and correction_reason: a CORRECTION (below). References are compared case-insensitively
+  everywhere and stored as typed.
 * agency_invoice_payment_voids (append-only): the sibling event voiding a payment (reason, admin); the payment row stays.
+  A void never reverses the bank transfer, so the original record and its void stay as they are for the audit.
+* agency_invoice_payment_references (DERIVED, closed to every runtime role; readonly SELECT): one row per reference
+  ever recorded, upper-cased, written only by the triggers below. Its primary key binds a reference to ONE invoice for
+  good (one transfer pays one invoice, OD-P7) and its live_payment_id names the payment that holds it (NULL once
+  voided; unique). That makes "one live payment per reference, across all invoices, agencies and methods" and "a
+  reference ever recorded for another invoice is never recorded for this one" database invariants for EVERY writer: a
+  concurrent second insert waits on the row and then fails, with or without the advisory lock. (A partial unique index
+  cannot see the void table, and the payments are append-only, so a flag on them cannot be cleared.) Rebuildable from
+  the two append-only tables.
+* Triggers (the owner's, executable by nobody): a BEFORE INSERT guard on a correction (same invoice, same reference,
+  the target is voided); an AFTER INSERT claim of the reference (first time: bound and live; again: refused while live
+  ('reference_in_use'), for another invoice ('reference_other_invoice'), or voided without a correction
+  ('reference_voided'); a correction takes it live again); and a release when a void is written.
+* A CORRECTION is a NEW payment record with corrects_payment_id (the voided record of the SAME invoice, same reference,
+  unique: at most one replacement per voided record, so a further correction replaces the replacement once it is
+  voided) and a correction_reason. It is the only way to reuse a voided reference, and only for the same invoice:
+  a reference ever recorded for another invoice stays refused there, voided or not. Voiding and correcting record what
+  an administrator did; neither initiates a bank transfer.
 * agency_invoice_payment_record(invoice, actor, paid_on, method, reference, note, payout_line_ref) (SECURITY DEFINER,
   EXECUTE hyperchat_app): an active admin, step-up agency.invoice.pay on agency-invoice:{id} with {method, reference}.
   Refuses unless the payments switch is on, the invoice is approved, 0080 holds no funds (agency_funds_hold NULL:
   'agency_suspended', 'for_cause_hold'), the portal is 'full' or 'restricted' (closed not for cause: OD-P5, owner
   2026-12-05, legitimate pre-termination commission stays payable; 'none' refuses with 'agency_closed'), the agency
   is verified (9002), its country is enabled in the invoice currency (9001), the available balance is >= 0 (OD-L3:
-  review first) and no live payment anywhere uses the reference, in any method or case. Paying any agency still needs the owner's
-  separate approval: this only records.
+  review first) and the reference was never recorded before, in any method or case (live anywhere: 'reference_in_use';
+  ever recorded for another invoice: 'reference_other_invoice'; voided on this invoice: 'reference_voided', the
+  correction below). Paying any agency still needs the owner's separate approval: this only records.
+* agency_invoice_payment_correct(invoice, actor, corrects, paid_on, method, reference, reason, note, payout_line_ref)
+  (SECURITY DEFINER, EXECUTE hyperchat_app): step-up agency.invoice.payment.correct on agency-invoice:{id} with {method,
+  reference, corrects}: bound to the corrected record, so a plain pay grant can never be used for a correction. A reason
+  is required. The same checks as the record, then: the corrected record belongs to this invoice ('correction_target_
+  invalid'), is voided ('correction_target_live'), has no replacement yet ('already_corrected') and has this reference
+  ('correction_reference_mismatch'); no live payment holds the reference ('reference_in_use'). Both public definers
+  call one internal writer (agency_invoice_payment_write).
 * agency_invoice_payment_void(invoice, actor, reason): step-up agency.invoice.payment.void; paid -> approved.
 * agency_invoice_balance(agency) gains paid_minor (last column): available = eligible - reserved - paid.
 * agency_invoices_payable(as_of) (STABLE definer, EXECUTE hyperchat_ledger, NOLOGIN: nothing calls it): the invoices an
@@ -34,9 +58,15 @@ Revises: 9004 (the funds-control eligibility writer and the finance switches)
 
 Locks, in 0080's order for payability writers: the agencies row FOR SHARE (it waits for a suspension or closure, never
 blocks an accrual insert), then 0074's per-agency advisory lock, then the invoice row FOR UPDATE, then a transaction
-advisory lock on the upper-cased reference (its own key space, REFERENCE_LOCK), in the record and the void alike. The
-per-agency locks alone would let two agencies record the same reference at once; the reference lock serializes them,
-and nothing takes the agency locks after it.
+advisory lock on the upper-cased reference (its own key space, REFERENCE_LOCK), in the record, the correction and the
+void alike. The per-agency locks alone would let two agencies record the same reference at once; the reference lock
+serializes them with a clean result, and the claim row's primary key and row lock keep the rule for any writer that
+does not take it. Nothing takes the agency locks after the reference lock.
+
+Restore: a restore from before a payment, a void or a correction loses that record, never the rule's consequence. The
+reference of a lost payment is unknown again, so it is recorded again FIRST (docs/backup-recovery.md); a lost void or
+correction leaves the reference live or voided on the SAME invoice, where no other invoice can take it; the lost
+records are re-applied in order. Until then agency payments stay off.
 
 Downgrade refuses while any payment record exists or any invoice is paid.
 """
@@ -83,16 +113,25 @@ LOCK_SPACE = M74.LOCK_SPACE
 REFERENCE_LOCK = 1634887014  # pg_advisory_xact_lock(int, int) key space of payment references (ASCII 'aref'); no other user
 OLD_ACTIONS = _previous_actions()
 PAY_ACTION, VOID_ACTION = "agency.invoice.pay", "agency.invoice.payment.void"
-ACTIONS = OLD_ACTIONS + (PAY_ACTION, VOID_ACTION)  # app.stepup.canonical.ACTIONS
+CORRECT_ACTION = "agency.invoice.payment.correct"
+ACTIONS = OLD_ACTIONS + (PAY_ACTION, VOID_ACTION, CORRECT_ACTION)  # app.stepup.canonical.ACTIONS
 STATES = M74.STATES + ("paid",)
 EVENTS = ("submitted", "under_review", "approved", "rejected", "invalidated")  # 0074
 METHODS = ("bank_transfer", "wire", "other")
 RECORD = "public.agency_invoice_payment_record(uuid, uuid, date, text, text, text, text)"
+CORRECT = "public.agency_invoice_payment_correct(uuid, uuid, uuid, date, text, text, text, text, text)"
 VOID = "public.agency_invoice_payment_void(uuid, uuid, text)"
+# internal: no role may execute these (the two public definers call the writer; the tables fire the triggers)
+WRITE = "public.agency_invoice_payment_write(uuid, uuid, uuid, text, date, text, text, text, text)"
+CORR_GUARD = "public.agency_invoice_payment_correction_guard()"
+CLAIM = "public.agency_invoice_payment_reference_claim()"
+RELEASE = "public.agency_invoice_payment_reference_release()"
+INTERNAL = (WRITE, CORR_GUARD, CLAIM, RELEASE)
 PAYABLE = "public.agency_invoices_payable(timestamptz)"
 BALANCE = M74.BALANCE
-APP_FUNCTIONS = (RECORD, VOID)
+APP_FUNCTIONS = (RECORD, CORRECT, VOID)
 TABLES = ("agency_invoice_payments", "agency_invoice_payment_voids")
+CLAIMS = "agency_invoice_payment_references"  # derived and closed: readonly SELECT only
 _Q = lambda xs: ", ".join(f"'{x}'" for x in xs)  # noqa: E731
 
 # the guard: 0077's body (the newest), with the payment transitions tied to the payment records
@@ -148,12 +187,18 @@ TABLE_SQL = f"""
         reference text NOT NULL CHECK (char_length(reference) BETWEEN 1 AND 64 AND reference = btrim(reference)),
         payout_line_ref text CHECK (char_length(btrim(payout_line_ref)) BETWEEN 1 AND 100),
         note text CHECK (char_length(btrim(note)) BETWEEN 1 AND 500),
+        -- a CORRECTION: this record replaces a voided payment of the same invoice, with the same reference (the
+        -- trigger checks it for every writer); the voided record and its void stay untouched
+        corrects_payment_id uuid REFERENCES public.agency_invoice_payments(id) ON DELETE RESTRICT,
+        correction_reason text CHECK (char_length(btrim(correction_reason)) BETWEEN 1 AND 500),
         recorded_by uuid NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
-        recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+        recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        CHECK ((corrects_payment_id IS NULL) = (correction_reason IS NULL)),
+        CHECK (corrects_payment_id IS NULL OR corrects_payment_id <> id)
     );
-    -- case-insensitive: the same reference never repeats for an invoice and method, voided or not
-    CREATE UNIQUE INDEX agency_invoice_payments_reference_once ON public.agency_invoice_payments
-        (invoice_id, method, upper(reference));
+    -- at most one replacement per voided record (a further correction replaces the replacement once it is voided)
+    CREATE UNIQUE INDEX agency_invoice_payments_one_correction ON public.agency_invoice_payments (corrects_payment_id)
+        WHERE corrects_payment_id IS NOT NULL;
     CREATE INDEX agency_invoice_payments_reference_idx ON public.agency_invoice_payments (upper(reference));
     CREATE TABLE public.agency_invoice_payment_voids (
         payment_id uuid PRIMARY KEY REFERENCES public.agency_invoice_payments(id) ON DELETE RESTRICT,
@@ -161,15 +206,85 @@ TABLE_SQL = f"""
         voided_by uuid NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
         voided_at timestamptz NOT NULL DEFAULT clock_timestamp()
     );
+    -- DERIVED, one row per reference ever recorded (upper-cased): it binds the reference to ONE invoice for good and
+    -- names the payment that holds it live (NULL once voided). The primary key and the row lock make "one live payment
+    -- per reference" and "one invoice per reference" database invariants for every writer, advisory lock or not (a
+    -- partial index cannot see the void table). Written only by the triggers below; rebuildable from the two
+    -- append-only tables.
+    CREATE TABLE public.agency_invoice_payment_references (
+        reference_key text PRIMARY KEY CHECK (reference_key = upper(reference_key)
+                                              AND char_length(reference_key) BETWEEN 1 AND 64),
+        invoice_id uuid NOT NULL REFERENCES public.agency_invoices(id) ON DELETE RESTRICT,
+        first_payment_id uuid NOT NULL REFERENCES public.agency_invoice_payments(id) ON DELETE RESTRICT,
+        live_payment_id uuid UNIQUE REFERENCES public.agency_invoice_payments(id) ON DELETE RESTRICT,
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    );
     ALTER TABLE public.agency_invoices DROP CONSTRAINT agency_invoices_state_check,
         ADD CONSTRAINT agency_invoices_state_check CHECK (state IN ({_Q(STATES)}));
     ALTER TABLE public.agency_invoice_events
         DROP CONSTRAINT agency_invoice_events_action_check,
-        ADD CONSTRAINT agency_invoice_events_action_check CHECK (action IN ({_Q(EVENTS + ('paid', 'payment_voided'))})),
+        ADD CONSTRAINT agency_invoice_events_action_check CHECK (action IN ({_Q(EVENTS + ('paid', 'payment_voided',
+                                                                                          'payment_corrected'))})),
         DROP CONSTRAINT agency_invoice_events_from_state_check,
         ADD CONSTRAINT agency_invoice_events_from_state_check CHECK (from_state IN ({_Q(STATES)})),
         DROP CONSTRAINT agency_invoice_events_to_state_check,
         ADD CONSTRAINT agency_invoice_events_to_state_check CHECK (to_state IN ({_Q(STATES)}))
+"""
+
+# The triggers keep the two rules for EVERY writer, the definers' advisory lock or not. They run as the owner (the
+# tables are closed to every runtime role); nothing may execute them directly.
+TRIGGER_SQL = f"""
+    CREATE FUNCTION {CORR_GUARD} RETURNS trigger LANGUAGE plpgsql {DEFINER} AS $$
+    BEGIN
+        IF NEW.corrects_payment_id IS NULL THEN
+            RETURN NEW;
+        ELSIF NOT EXISTS (SELECT 1 FROM public.agency_invoice_payments c WHERE c.id = NEW.corrects_payment_id
+                          AND c.invoice_id = NEW.invoice_id AND upper(c.reference) = upper(NEW.reference)) THEN
+            RAISE EXCEPTION 'correction_target_invalid: a correction replaces a payment of the same invoice, with its '
+                'reference' USING ERRCODE = 'check_violation';
+        ELSIF NOT EXISTS (SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = NEW.corrects_payment_id)
+        THEN
+            RAISE EXCEPTION 'correction_target_live: only a voided payment is corrected' USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+    END $$;
+    CREATE FUNCTION {CLAIM} RETURNS trigger LANGUAGE plpgsql {DEFINER} AS $$
+    DECLARE k text := upper(NEW.reference); r public.agency_invoice_payment_references%ROWTYPE;
+    BEGIN
+        INSERT INTO public.agency_invoice_payment_references (reference_key, invoice_id, first_payment_id,
+                                                             live_payment_id)
+        VALUES (k, NEW.invoice_id, NEW.id, NEW.id) ON CONFLICT (reference_key) DO NOTHING;
+        IF FOUND THEN
+            RETURN NULL;  -- the first time this reference is recorded anywhere: bound to this invoice, held live
+        END IF;
+        SELECT * INTO r FROM public.agency_invoice_payment_references WHERE reference_key = k FOR UPDATE;  -- waits
+        IF r.live_payment_id IS NOT NULL THEN
+            RAISE EXCEPTION 'reference_in_use: a live payment holds this reference' USING ERRCODE = 'unique_violation';
+        ELSIF r.invoice_id <> NEW.invoice_id THEN
+            RAISE EXCEPTION 'reference_other_invoice: this reference was recorded for another invoice'
+                USING ERRCODE = 'check_violation';
+        ELSIF NEW.corrects_payment_id IS NULL THEN
+            RAISE EXCEPTION 'reference_voided: a voided reference is reused only by a correction'
+                USING ERRCODE = 'check_violation';
+        END IF;
+        UPDATE public.agency_invoice_payment_references SET live_payment_id = NEW.id WHERE reference_key = k;
+        RETURN NULL;
+    END $$;
+    CREATE FUNCTION {RELEASE} RETURNS trigger LANGUAGE plpgsql {DEFINER} AS $$
+    BEGIN
+        UPDATE public.agency_invoice_payment_references SET live_payment_id = NULL
+        WHERE live_payment_id = NEW.payment_id;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'a void names a payment that holds no reference' USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NULL;
+    END $$;
+    CREATE TRIGGER agency_invoice_payments_correction BEFORE INSERT ON public.agency_invoice_payments
+        FOR EACH ROW EXECUTE FUNCTION {CORR_GUARD};
+    CREATE TRIGGER agency_invoice_payments_claim AFTER INSERT ON public.agency_invoice_payments
+        FOR EACH ROW EXECUTE FUNCTION {CLAIM};
+    CREATE TRIGGER agency_invoice_payment_voids_release AFTER INSERT ON public.agency_invoice_payment_voids
+        FOR EACH ROW EXECUTE FUNCTION {RELEASE}
 """
 
 # the agency may be paid: no funds hold, portal full or restricted, verified, its country enabled in this currency
@@ -179,21 +294,27 @@ _PAYABLE_AGENCY = """public.agency_finance_switch_on('payments') AND public.agen
               AND EXISTS (SELECT 1 FROM public.agency_payout_availability(g.id) a
                           WHERE a.o_available AND i.currency = ANY (a.o_currencies))"""
 
-RECORD_SQL = f"""
-    CREATE FUNCTION public.agency_invoice_payment_record(p_invoice uuid, p_actor uuid, p_paid_on date, p_method text,
-                                                         p_reference text, p_note text, p_payout_line_ref text)
+# The one writer behind the record and the correction (internal: no role may execute it; the two public definers below
+# call it). p_corrects NULL: a plain record (step-up agency.invoice.pay, {method, reference}); otherwise a correction
+# (step-up agency.invoice.payment.correct, {method, reference, corrects}).
+WRITE_SQL = f"""
+    CREATE FUNCTION {WRITE.replace('(uuid, uuid, uuid, text, date, text, text, text, text)',
+        '(p_invoice uuid, p_actor uuid, p_corrects uuid, p_correction_reason text, p_paid_on date, p_method text, p_reference text, p_note text, p_payout_line_ref text)')}
     RETURNS TABLE (o_result text, o_payment_id uuid) LANGUAGE plpgsql {DEFINER} AS $$
     DECLARE i public.agency_invoices%ROWTYPE; g public.agencies%ROWTYPE; c record; b record; new_id uuid; hold text;
+            rc public.agency_invoice_payment_references%ROWTYPE; cp public.agency_invoice_payments%ROWTYPE; cname text;
             ref text := btrim(p_reference); note text := nullif(btrim(p_note), '');
-            line text := nullif(btrim(p_payout_line_ref), '');
+            line text := nullif(btrim(p_payout_line_ref), ''); why text := nullif(btrim(p_correction_reason), '');
     BEGIN
         IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_actor AND role = 'admin' AND is_active) THEN
             RETURN QUERY SELECT 'not_authorized'::text, NULL::uuid; RETURN;
         END IF;
         IF p_paid_on IS NULL OR p_paid_on > current_date OR p_method IS NULL OR p_method NOT IN ({_Q(METHODS)})
            OR ref IS NULL OR char_length(ref) NOT BETWEEN 1 AND 64 OR char_length(note) > 500
-           OR char_length(line) > 100 THEN
+           OR char_length(line) > 100 OR char_length(why) > 500 THEN
             RETURN QUERY SELECT 'bad_request'::text, NULL::uuid; RETURN;
+        ELSIF p_corrects IS NOT NULL AND why IS NULL THEN
+            RETURN QUERY SELECT 'reason_required'::text, NULL::uuid; RETURN;
         END IF;
         SELECT * INTO i FROM public.agency_invoices WHERE id = p_invoice;
         IF NOT FOUND THEN
@@ -229,27 +350,86 @@ RECORD_SQL = f"""
         IF COALESCE(b.available_minor, 0) < 0 THEN  -- OD-L3: a reversal after the reservation is reviewed first
             RETURN QUERY SELECT 'negative_balance'::text, NULL::uuid; RETURN;
         END IF;
-        -- the reference lock (docstring), so no other agency records this reference meanwhile
+        -- the reference lock (docstring), so no other agency records this reference meanwhile; the claim row and its
+        -- triggers keep the same rules for any writer that does not take it
         PERFORM pg_advisory_xact_lock({REFERENCE_LOCK}, hashtext(upper(ref)));
-        IF EXISTS (SELECT 1 FROM public.agency_invoice_payments p WHERE p.invoice_id = i.id
-                   AND p.method = p_method AND upper(p.reference) = upper(ref)) THEN
-            RETURN QUERY SELECT 'reference_voided'::text, NULL::uuid; RETURN;  -- a voided reference: a new record
-        ELSIF EXISTS (SELECT 1 FROM public.agency_invoice_payments p WHERE upper(p.reference) = upper(ref)
-                      AND NOT EXISTS (SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = p.id))
-        THEN  -- one transfer pays one invoice (OD-P7): any invoice, any method
-            RETURN QUERY SELECT 'reference_in_use'::text, NULL::uuid; RETURN;
+        SELECT * INTO rc FROM public.agency_invoice_payment_references WHERE reference_key = upper(ref);
+        IF p_corrects IS NULL THEN
+            IF FOUND THEN
+                IF rc.live_payment_id IS NOT NULL THEN  -- one transfer pays one invoice (OD-P7): any invoice, any method
+                    RETURN QUERY SELECT 'reference_in_use'::text, NULL::uuid; RETURN;
+                ELSIF rc.invoice_id <> i.id THEN  -- ever recorded for ANOTHER invoice, voided or not
+                    RETURN QUERY SELECT 'reference_other_invoice'::text, NULL::uuid; RETURN;
+                END IF;
+                RETURN QUERY SELECT 'reference_voided'::text, NULL::uuid; RETURN;  -- only a correction reuses it
+            END IF;
+        ELSE
+            SELECT * INTO cp FROM public.agency_invoice_payments WHERE id = p_corrects AND invoice_id = i.id;
+            IF NOT FOUND THEN
+                RETURN QUERY SELECT 'correction_target_invalid'::text, NULL::uuid; RETURN;
+            ELSIF NOT EXISTS (SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = cp.id) THEN
+                RETURN QUERY SELECT 'correction_target_live'::text, NULL::uuid; RETURN;
+            ELSIF EXISTS (SELECT 1 FROM public.agency_invoice_payments r WHERE r.corrects_payment_id = cp.id) THEN
+                RETURN QUERY SELECT 'already_corrected'::text, NULL::uuid; RETURN;
+            ELSIF upper(cp.reference) <> upper(ref) THEN
+                RETURN QUERY SELECT 'correction_reference_mismatch'::text, NULL::uuid; RETURN;
+            ELSIF rc.live_payment_id IS NOT NULL THEN
+                RETURN QUERY SELECT 'reference_in_use'::text, NULL::uuid; RETURN;
+            END IF;
         END IF;
-        PERFORM public.stepup_authorize('{PAY_ACTION}', 'agency-invoice:' || i.id,
-            jsonb_build_object('method', p_method, 'reference', ref), 'agency_invoice_payments.record');
-        INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, method,
-                reference, payout_line_ref, note, recorded_by)
-        VALUES (i.id, i.agency_id, i.currency, i.amount_minor, p_paid_on, p_method, ref, line, note, p_actor)
-        RETURNING id INTO new_id;
+        IF p_corrects IS NULL THEN
+            PERFORM public.stepup_authorize('{PAY_ACTION}', 'agency-invoice:' || i.id,
+                jsonb_build_object('method', p_method, 'reference', ref), 'agency_invoice_payments.record');
+        ELSE  -- bound to the corrected record, so a plain pay grant can never be used for a correction
+            PERFORM public.stepup_authorize('{CORRECT_ACTION}', 'agency-invoice:' || i.id,
+                jsonb_build_object('method', p_method, 'reference', ref, 'corrects', p_corrects::text),
+                'agency_invoice_payments.correct');
+        END IF;
+        BEGIN
+            INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, method,
+                    reference, payout_line_ref, note, corrects_payment_id, correction_reason, recorded_by)
+            VALUES (i.id, i.agency_id, i.currency, i.amount_minor, p_paid_on, p_method, ref, line, note, p_corrects, why,
+                    p_actor)
+            RETURNING id INTO new_id;
+        EXCEPTION
+            WHEN unique_violation THEN  -- the database's own rules, for a writer that raced past the checks above
+                GET STACKED DIAGNOSTICS cname = CONSTRAINT_NAME;
+                RETURN QUERY SELECT CASE WHEN cname = 'agency_invoice_payments_one_correction'
+                                         THEN 'already_corrected' ELSE 'reference_in_use' END, NULL::uuid;
+                RETURN;
+            WHEN check_violation THEN
+                IF SQLERRM LIKE 'reference_other_invoice%' OR SQLERRM LIKE 'reference_voided%'
+                   OR SQLERRM LIKE 'correction_target_%' THEN
+                    RETURN QUERY SELECT split_part(SQLERRM, ':', 1), NULL::uuid; RETURN;
+                END IF;
+                RAISE;
+        END;
         UPDATE public.agency_invoices SET state = 'paid' WHERE id = i.id;
         INSERT INTO public.agency_invoice_events (invoice_id, action, from_state, to_state, actor_user_id, note)
-        VALUES (i.id, 'paid', 'approved', 'paid', p_actor, note);
+        VALUES (i.id, CASE WHEN p_corrects IS NULL THEN 'paid' ELSE 'payment_corrected' END, 'approved', 'paid',
+                p_actor, COALESCE(why, note));
         RETURN QUERY SELECT 'paid'::text, new_id;
     END $$
+"""
+
+RECORD_SQL = f"""
+    CREATE FUNCTION public.agency_invoice_payment_record(p_invoice uuid, p_actor uuid, p_paid_on date, p_method text,
+                                                         p_reference text, p_note text, p_payout_line_ref text)
+    RETURNS TABLE (o_result text, o_payment_id uuid) LANGUAGE sql {DEFINER} AS $$
+        SELECT * FROM public.agency_invoice_payment_write(p_invoice, p_actor, NULL::uuid, NULL::text, p_paid_on,
+                                                          p_method, p_reference, p_note, p_payout_line_ref)
+    $$
+"""
+
+CORRECT_SQL = f"""
+    CREATE FUNCTION public.agency_invoice_payment_correct(p_invoice uuid, p_actor uuid, p_corrects uuid, p_paid_on date,
+                                                          p_method text, p_reference text, p_reason text, p_note text,
+                                                          p_payout_line_ref text)
+    RETURNS TABLE (o_result text, o_payment_id uuid) LANGUAGE sql {DEFINER} AS $$
+        SELECT * FROM public.agency_invoice_payment_write(p_invoice, p_actor, COALESCE(p_corrects, gen_random_uuid()),
+                                                          COALESCE(p_reason, ''), p_paid_on, p_method, p_reference,
+                                                          p_note, p_payout_line_ref)
+    $$
 """
 
 VOID_SQL = f"""
@@ -314,7 +494,12 @@ SELF_CHECK_SQL = f"""
                     END IF;
                 END LOOP;
             END LOOP;
-            FOREACH f IN ARRAY ARRAY[{_Q(APP_FUNCTIONS + (PAYABLE,))}] LOOP
+            FOREACH p IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] LOOP
+                IF has_table_privilege(g, 'public.{CLAIMS}', p) <> (p = 'SELECT' AND g = 'hyperchat_readonly') THEN
+                    bad := bad || format('%s %s on {CLAIMS}', g, p);
+                END IF;
+            END LOOP;
+            FOREACH f IN ARRAY ARRAY[{_Q(APP_FUNCTIONS + (PAYABLE,) + INTERNAL)}] LOOP
                 IF has_function_privilege(g, f, 'EXECUTE')
                    <> ((g = 'hyperchat_app' AND f IN ({_Q(APP_FUNCTIONS)})) OR (g = '{PAYABLE_ROLE}' AND f = '{PAYABLE}'))
                 THEN
@@ -352,15 +537,19 @@ def upgrade() -> None:
                    "FOR EACH ROW EXECUTE FUNCTION public.ledger_entries_append_only()")
         op.execute(f"CREATE TRIGGER {t}_append_only_truncate BEFORE TRUNCATE ON public.{t} "
                    "FOR EACH STATEMENT EXECUTE FUNCTION public.ledger_entries_append_only()")
+    op.execute(TRIGGER_SQL)
     op.execute(GUARD_SQL)
     _balance(BALANCE_SQL)
+    op.execute(WRITE_SQL)
     op.execute(RECORD_SQL)
+    op.execute(CORRECT_SQL)
     op.execute(VOID_SQL)
     op.execute(PAYABLE_SQL)
     _action_check(ACTIONS)
-    op.execute(f"REVOKE ALL ON {', '.join('public.' + t for t in TABLES)} FROM {EVERYONE}")
+    op.execute(f"REVOKE ALL ON {', '.join('public.' + t for t in TABLES + (CLAIMS,))} FROM {EVERYONE}")
     op.execute(f"GRANT SELECT ON {', '.join('public.' + t for t in TABLES)} TO hyperchat_app, hyperchat_readonly")
-    op.execute(f"REVOKE ALL ON FUNCTION {', '.join(APP_FUNCTIONS + (PAYABLE,))} FROM {EVERYONE}")
+    op.execute(f"GRANT SELECT ON public.{CLAIMS} TO hyperchat_readonly")
+    op.execute(f"REVOKE ALL ON FUNCTION {', '.join(APP_FUNCTIONS + (PAYABLE,) + INTERNAL)} FROM {EVERYONE}")
     op.execute(f"GRANT EXECUTE ON FUNCTION {', '.join(APP_FUNCTIONS)} TO hyperchat_app")
     op.execute(f"GRANT EXECUTE ON FUNCTION {PAYABLE} TO {PAYABLE_ROLE}")
     op.execute(SELF_CHECK_SQL)
@@ -380,7 +569,7 @@ def downgrade() -> None:
         END $$
     """)
     _action_check(OLD_ACTIONS, valid=False)
-    op.execute(f"DROP FUNCTION {PAYABLE}, {VOID}, {RECORD}")
+    op.execute(f"DROP FUNCTION {PAYABLE}, {VOID}, {CORRECT}, {RECORD}, {WRITE}")
     _balance(OLD_BALANCE_SQL)
     op.execute(OLD_GUARD_SQL)
     op.execute(f"""
@@ -394,4 +583,5 @@ def downgrade() -> None:
         ALTER TABLE public.agency_invoices DROP CONSTRAINT agency_invoices_state_check,
             ADD CONSTRAINT agency_invoices_state_check CHECK (state IN ({_Q(M74.STATES)}))
     """)
-    op.execute("DROP TABLE public.agency_invoice_payment_voids, public.agency_invoice_payments")
+    op.execute(f"DROP TABLE public.{CLAIMS}, public.agency_invoice_payment_voids, public.agency_invoice_payments")
+    op.execute(f"DROP FUNCTION {CORR_GUARD}, {CLAIM}, {RELEASE}")

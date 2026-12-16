@@ -88,6 +88,7 @@ ACTIONS = {
     # Partner Program item 12 (migration 9005): an admin records an agency invoice's payment, or voids it
     "agency.invoice.pay": "action",
     "agency.invoice.payment.void": "action",
+    "agency.invoice.payment.correct": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")

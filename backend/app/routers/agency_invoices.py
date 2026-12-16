@@ -403,6 +403,13 @@ class VoidIn(BaseModel):
     reason: StrictStr = Field(min_length=1, max_length=500)
 
 
+class CorrectionIn(PaymentIn):
+    """A NEW payment record replacing a voided one of the same invoice, with the same reference. Nothing is sent to
+    a bank; the voided record and its void stay as they are."""
+    corrects_payment_id: uuid.UUID
+    correction_reason: StrictStr = Field(min_length=1, max_length=500)
+
+
 _PAYMENT_REFUSALS = {
     "not_authorized": (403, "Only an active administrator can record a payment"),
     "bad_request": (400, "Check the payment date (not in the future, not before the invoice date), method and reference"),
@@ -416,9 +423,14 @@ _PAYMENT_REFUSALS = {
     "country_not_enabled": (409, "Agency payouts are not enabled in this agency's country"),
     "currency_not_enabled": (409, "Agency payouts are not enabled in this currency for the agency's country"),
     "negative_balance": (409, "The agency's balance is negative: review it before paying"),
-    "reference_voided": (409, "This reference belongs to a voided payment of this invoice: record the new payment's own"),
-    "reference_in_use": (409, "This reference is already recorded for another payment"),
-    "reason_required": (400, "A reason is required to void a payment"),
+    "reference_voided": (409, "This reference belongs to a voided payment of this invoice: reuse it with a correction"),
+    "reference_in_use": (409, "This reference is already recorded for a live payment"),
+    "reference_other_invoice": (409, "This reference was recorded for another invoice and cannot be used for this one"),
+    "reason_required": (400, "A reason is required to void or correct a payment"),
+    "correction_target_invalid": (404, "The payment to correct was not found on this invoice"),
+    "correction_target_live": (409, "Only a voided payment can be corrected"),
+    "already_corrected": (409, "This voided payment already has a correction"),
+    "correction_reference_mismatch": (409, "A correction keeps the corrected payment's reference"),
 }
 
 
@@ -460,12 +472,35 @@ async def record_invoice_payment(invoice_id: str, body: PaymentIn, request: Requ
     return {"id": invoice_id, "state": "paid", "payment_id": payment_id}
 
 
+@admin_invoices_router.post("/{invoice_id}/payment/correct", status_code=201)
+async def correct_invoice_payment(invoice_id: str, body: CorrectionIn, request: Request,
+                                  current: CurrentUser = Depends(require_admin),
+                                  stepup: StepUp = Depends(step_up("agency.invoice.payment.correct"))) -> dict:
+    """approved -> paid again, by a NEW record that replaces a voided payment of this invoice and reuses its reference
+    (step-up agency.invoice.payment.correct on agency-invoice:{id} with {method, reference, corrects}: the passkey
+    approval is bound to the corrected record, so a plain payment grant cannot be used). A reason is required. The
+    voided record and its void are never changed; no bank transfer is initiated."""
+    _payments_enabled(request)
+    invoice_id = _uuid(invoice_id, "Invoice not found")
+    corrects = str(body.corrects_payment_id)
+    grant = stepup.bind(f"agency-invoice:{uid(invoice_id)}",
+                        {"method": body.method, "reference": body.reference, "corrects": corrects})
+    payment_id = await _payment_call(
+        request, grant, "SELECT o_result, o_payment_id::text FROM public.agency_invoice_payment_correct("
+        "%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (invoice_id, current.user.id, corrects, body.paid_on, body.method, body.reference, body.correction_reason,
+         body.note, body.payout_line_ref), "paid")
+    security_event("agency_invoice_payment_corrected", level=20, user_id=current.user.id, invoice_id=invoice_id,
+                   client_ip=client_ip(request))
+    return {"id": invoice_id, "state": "paid", "payment_id": payment_id, "corrects_payment_id": corrects}
+
+
 @admin_invoices_router.post("/{invoice_id}/payment/void")
 async def void_invoice_payment(invoice_id: str, body: VoidIn, request: Request,
                                current: CurrentUser = Depends(require_admin),
                                stepup: StepUp = Depends(step_up("agency.invoice.payment.void"))) -> dict:
     """paid -> approved (step-up agency.invoice.payment.void on agency-invoice:{id} with {action: void}). The payment
-    record stays, voided by a sibling event; its reference is never reused for this invoice."""
+    record stays, voided by a sibling event; its reference is reused only by a correction of this invoice."""
     _payments_enabled(request)
     invoice_id = _uuid(invoice_id, "Invoice not found")
     grant = stepup.bind(f"agency-invoice:{uid(invoice_id)}", {"action": "void"})

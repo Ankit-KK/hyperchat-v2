@@ -101,6 +101,7 @@ EXPECTED_TABLES = {
     "agency_currency_precision", "agency_payout_countries",  # 9001 (international agencies)
     "agency_finance_switches",  # 9004 (G2 eligibility writer)
     "agency_invoice_payments", "agency_invoice_payment_voids",  # 9005 (agency payment records)
+    "agency_invoice_payment_references",  # 9005 (derived: one row per reference ever recorded)
 }
 
 
@@ -971,10 +972,12 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # 9004 (G2): readonly SELECT on the switches, the pending walker for the ledger poster only
                 "agency_finance_switches",
                 "agency_commission_eligibility_post_pending(integer,bigint)",
-                # 9005 (payment records): app and readonly SELECT on both records, app's EXECUTE on record and void,
-                # hyperchat_ledger's on the payable predicate; the self-check pins them exactly
-                "agency_invoice_payments", "agency_invoice_payment_voids",
+                # 9005 (payment records): app and readonly SELECT on both records, readonly alone on the derived
+                # reference table, app's EXECUTE on record, correct and void, hyperchat_ledger's on the payable
+                # predicate; the self-check pins them exactly
+                "agency_invoice_payments", "agency_invoice_payment_voids", "agency_invoice_payment_references",
                 "agency_invoice_payment_record(uuid,uuid,date,text,text,text,text)",
+                "agency_invoice_payment_correct(uuid,uuid,uuid,date,text,text,text,text,text)",
                 "agency_invoice_payment_void(uuid,uuid,text)", "agency_invoices_payable(timestamp with time zone)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.

@@ -441,6 +441,8 @@ def cleanup_synthetic_agencies(owner) -> None:
                 owner.execute("ALTER TABLE public.agency_invoice_document_scans ENABLE TRIGGER "
                               "agency_invoice_document_scans_guard")
             if owner.execute("SELECT to_regclass('public.agency_invoice_payments')").fetchone()[0] is not None:
+                owner.execute("DELETE FROM public.agency_invoice_payment_references WHERE invoice_id IN "
+                              "(SELECT id FROM public.agency_invoices WHERE agency_id = ANY(%s))", (agencies,))  # derived
                 for table, where in (("agency_invoice_payment_voids", "payment_id IN (SELECT id FROM "
                                       "public.agency_invoice_payments WHERE agency_id = ANY(%s))"),
                                      ("agency_invoice_payments", "agency_id = ANY(%s)")):  # 9005: append-only

@@ -466,17 +466,34 @@ path here sends money. Paying any agency still needs the owner's separate approv
     - the agency is not verified (`agency_unverified`);
     - the country or the currency is not enabled (`country_not_enabled`, `currency_not_enabled`);
     - the available balance is negative (`negative_balance`, OD-L3: review first);
-    - the reference is already used by a live payment of any invoice, in any method (`reference_in_use`: one transfer
-      pays one invoice), or by a voided payment of this invoice in this method (`reference_voided`). References are
-      compared case-insensitively and stored as typed;
+    - the reference was recorded before: held by a live payment of any invoice, in any method (`reference_in_use`:
+      one transfer pays one invoice), recorded for ANOTHER invoice, voided or not (`reference_other_invoice`), or
+      voided on this invoice (`reference_voided`: reuse it with a correction). References are compared
+      case-insensitively and stored as typed;
     - a field is invalid (400 `bad_request`): `paid_on` is in the future or before the invoice date, or the method is
       unknown.
   - A `restricted` agency (closed not for cause) may be paid (OD-P5, owner 2026-12-05).
 - `POST .../payment/void` `{reason}` (step-up `agency.invoice.payment.void` on `agency-invoice:{id}` with
   `{action: void}`) moves `paid` back to `approved`.
-  - The payment row stays; a sibling void record marks it.
-  - Its reference is never reused for that invoice: a new payment needs a new reference.
+  - The payment row stays; a sibling void record marks it. Voiding does not reverse the bank transfer, and the
+    record and its void are never changed.
+  - Its reference is reused only by a correction of the same invoice (below); a different, new reference is a plain
+    new payment.
   - A void is re-applied after a whole-database restore (docs/backup-recovery.md).
+- `POST .../payment/correct` `{corrects_payment_id, correction_reason, paid_on, method, reference, note?}` (201; step-up
+  `agency.invoice.payment.correct` on `agency-invoice:{id}` with `{method, reference, corrects}`, so a plain payment
+  grant cannot be used) records a NEW payment that replaces a voided payment of the same invoice and reuses its
+  reference (an administrator voided a record with, say, a wrong date and enters the true one: the bank transfer was
+  never reversed, so its reference must stay usable). A reason is required. It never initiates a bank transfer.
+  - The same checks as a payment, then: the corrected record belongs to this invoice (404 `correction_target_invalid`),
+    is voided (`correction_target_live`), has no replacement yet (`already_corrected`) and has this reference
+    (`correction_reference_mismatch`); no live payment holds the reference (`reference_in_use`).
+  - The corrected record and its void are never changed. The replacement links to them (`corrects_payment_id`), at
+    most one per voided record: a further correction replaces the replacement once it is voided.
+  - **One live payment per reference, one invoice per reference**, as database invariants for every writer (the claim
+    table `agency_invoice_payment_references`, derived from the payments and voids): a reference ever recorded for
+    another invoice stays refused there, even voided. A reference typed on the wrong invoice by mistake therefore has
+    no path to the right invoice: this is an open owner question (Q-93 follow-up), not a decision.
 - The guard allows `approved -> paid` only with a live payment record, and `paid -> approved` only once that record is
   voided. `paid` is otherwise final.
 - `agency_invoice_balance` gains `paid_minor`: `available = eligible - reserved - paid`.
@@ -487,7 +504,8 @@ path here sends money. Paying any agency still needs the owner's separate approv
 - Agency payments are never combined with creator payout batches: no code here reads or writes the payout batch or
   export tables (0090, 0097). `payout_line_ref` is optional free text that nothing reads.
 - Locks, in 0080's order: the agencies row FOR SHARE, then 0074's per-agency lock, then the invoice row, then a lock
-  on the upper-cased reference (record and void alike), so two agencies never record the same reference at once.
+  on the upper-cased reference (record, correction and void alike), so two agencies never record the same reference at
+  once; the claim table keeps the rule for any writer that does not take the lock.
 - A payment recorded after a backup is lost in a restore and must be recorded again as the first action after the
   restore (the payment switches on only for that), before any agency payment or payout batch
   (docs/backup-recovery.md).

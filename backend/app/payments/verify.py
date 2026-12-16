@@ -2583,8 +2583,9 @@ HEAD_DELTAS = {
                              "agency_commission_eligibility. No payment object, role or grant on one changes"),
     "9005": no_payment_delta("Partner Program item 12 (fail-closed, records only): agency_invoices gains 'paid' (0077's "
                              "guard re-rendered: approved -> paid only with a live payment record, paid -> approved only "
-                             "by a void), agency_invoice_payments and agency_invoice_payment_voids (append-only), the "
-                             "record and void definers for hyperchat_app, agency_invoice_balance re-created from 0080 "
+                             "by a void), agency_invoice_payments and agency_invoice_payment_voids (append-only), a "
+                             "derived reference-claim table with its triggers, the record, correct and void definers "
+                             "for hyperchat_app, agency_invoice_balance re-created from 0080 "
                              "with paid_minor, and agency_invoices_payable for the poster role. Agency records only: no "
                              "PAY-15 payment object, role or grant on one changes"),
 }
