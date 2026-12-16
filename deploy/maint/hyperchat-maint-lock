@@ -99,8 +99,52 @@ ensure_file() {  # ensure_file PATH MODE GROUP: creates the lock file when missi
   hcm_log "created $path"
 }
 
+write_marker() {  # write_marker UNIT HOLDER_PID HOLDER_START: lets UNIT run inside the lock; by= names this allow
+  local tmp
+  tmp=$(mktemp "$HCM_RUNDIR/allow/.$1.XXXXXX"); { echo "pid=$2"; echo "start=$3"; echo "by=$$"; } >"$tmp"
+  chmod 0644 "$tmp"; mv -f "$tmp" "$HCM_RUNDIR/allow/$1"
+}
+
+# An allowed unit that is ordered After= another wrapped unit (off-site after pgbackup) is not even started while that one
+# is activating, and it stays activating because it waits for OUR lock: the second way to the same deadlock. While an
+# allowed unit's start is queued (not started, a job pending), every activating unit it is ordered after is let in too.
+watch_predecessors() {  # watch_predecessors HOLDER_PID HOLDER_START, in the background while COMMAND runs
+  local u p s="" queue seen
+  trap '[ -z "$s" ] || kill "$s" 2>/dev/null; exit 0' TERM
+  while kill -0 "$$" 2>/dev/null; do   # never outlives an `allow` that was killed outright (it has the lock fds open)
+    queue=("${ALLOW[@]}"); seen=" "
+    while [ ${#queue[@]} -gt 0 ]; do
+      u=${queue[0]}; queue=("${queue[@]:1}")
+      case $seen in *" $u "*) continue ;; esac
+      seen="$seen$u "
+      case $("$HCM_SYSTEMCTL" show -p ActiveState --value "$u" 2>/dev/null) in inactive|failed) ;; *) continue ;; esac
+      case $("$HCM_SYSTEMCTL" show -p Job --value "$u" 2>/dev/null) in ""|0) continue ;; esac
+      for p in $("$HCM_SYSTEMCTL" show -p After --value "$u" 2>/dev/null); do
+        [[ $p =~ ^[A-Za-z0-9:_.@\\-]+\.service$ ]] || continue
+        if [ "$("$HCM_SYSTEMCTL" show -p ActiveState --value "$p" 2>/dev/null)" = activating ]; then
+          [ -e "$HCM_RUNDIR/allow/$p" ] && continue
+          hcm_log "$u is queued behind $p, which is still activating: allowing $p inside the lock too"
+          write_marker "$p" "$1" "$2"
+        else queue+=("$p"); fi
+      done
+    done
+    sleep "${HYPERCHAT_MAINT_POLL:-2}" & s=$!; wait "$s" || true
+  done
+}
+
+record_ran() {  # record_ran HOLDER_PID: a unit that succeeded inside this window did run, whatever its timer stamp suggests
+  local m u hs="$HCM_STATEDIR/holder.state"
+  grep -qx "pid=$1" "$hs" 2>/dev/null || return 0
+  for m in $(grep -lx "by=$$" "$HCM_RUNDIR"/allow/* 2>/dev/null); do
+    u=${m##*/}
+    [ "$("$HCM_SYSTEMCTL" show -p Result --value "$u" 2>/dev/null)" = success ] || continue
+    case $("$HCM_SYSTEMCTL" show -p ActiveState --value "$u" 2>/dev/null) in inactive|active) echo "ran=$u $(date +%s)" >>"$hs" ;; esac
+  done
+  return 0
+}
+
 cmd_allow() {
-  declare -a WROTE_ALLOW=() ALLOW=()
+  declare -a ALLOW=()
   while [ $# -gt 0 ]; do
     case $1 in
       --) shift; break ;;
@@ -110,16 +154,17 @@ cmd_allow() {
   done
   [ ${#ALLOW[@]} -gt 0 ] && [ $# -gt 0 ] || hcm_die "$EX_USAGE" "usage: hyperchat-maint-lock allow UNIT... -- COMMAND"
   [ "$(id -u)" = "$HCM_OWNER_UID" ] || hcm_die "$EX_REFUSED" "must run as uid $HCM_OWNER_UID (root)"
-  local hp=${HYPERCHAT_MAINT_LOCK_PID:-} hs=${HYPERCHAT_MAINT_LOCK_START:-} tmp m rc=0
-  [ -n "$hp" ] && hcm_pid_matches "$hp" "$hs" || hcm_die "$EX_REFUSED" "not inside a running 'hyperchat-maint-lock run' (HYPERCHAT_MAINT_LOCK_PID is unset or names a dead process)"
+  local hp=${HYPERCHAT_MAINT_LOCK_PID:-} hs=${HYPERCHAT_MAINT_LOCK_START:-} m rc=0 watcher
+  [ -n "$hp" ] || read -r hp hs < <(hcm_holder_ancestor) || true   # env -i or sudo dropped the variables
+  [ -n "$hp" ] && hcm_pid_matches "$hp" "$hs" || hcm_die "$EX_REFUSED" "not inside a running 'hyperchat-maint-lock run' (no live holder in the environment or among the parent processes)"
   grep -qx "pid=$hp" "$HCM_RUNDIR/holder" 2>/dev/null || hcm_die "$EX_REFUSED" "the holder record does not name pid $hp; refusing"
   WROTE_HOLDER=""; trap cleanup EXIT
-  for m in "${ALLOW[@]}"; do
-    tmp=$(mktemp "$HCM_RUNDIR/allow/.$m.XXXXXX"); { echo "pid=$hp"; echo "start=$hs"; } >"$tmp"
-    chmod 0644 "$tmp"; mv -f "$tmp" "$HCM_RUNDIR/allow/$m"; WROTE_ALLOW+=("$HCM_RUNDIR/allow/$m")
-  done
+  for m in "${ALLOW[@]}"; do write_marker "$m" "$hp" "$hs"; done
+  watch_predecessors "$hp" "$hs" & watcher=$!
   hcm_log "allowing ${ALLOW[*]} inside the lock while running: $*"
   "$@" || rc=$?
+  kill "$watcher" 2>/dev/null || true; wait "$watcher" 2>/dev/null || true
+  [ "$rc" != 0 ] || record_ran "$hp"
   hcm_log "allow window closed (command exited $rc)"
   exit "$rc"
 }
@@ -132,27 +177,33 @@ holders_report() {  # on a busy refusal: say who holds what
 }
 
 persist_holder() {  # /var/lib/hyperchat-maint/holder.state: survives a reboot, so boot-check can tell, without any log, that a
-  # maintenance held the lock when the host went down (and since when); removed when the run ends normally
+  # maintenance held the lock when the host went down (and since when); cleanup removes it unless the host is going down
   local tmp
   install -d -m 0700 -o "$HCM_OWNER_UID" "$HCM_STATEDIR"
   tmp=$(mktemp "$HCM_STATEDIR/.holder.XXXXXX")
-  { echo "boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)"; echo "since_epoch=$1"; echo "pid=$$"
+  { echo "boot_id=$(hcm_boot_id)"; echo "since_epoch=$1"; echo "pid=$$"
     echo "start=$2"; echo "reason=$(hcm_safe_text "$REASON")"; } >"$tmp"
   chmod 0600 "$tmp"; mv -f "$tmp" "$HCM_STATEDIR/holder.state"
 }
 
 cleanup() {
-  local m
+  local hst
   if [ -n "${WROTE_HOLDER:-}" ] && [ -f "$HCM_RUNDIR/holder" ] && grep -qx "pid=$$" "$HCM_RUNDIR/holder"; then rm -f "$HCM_RUNDIR/holder"; fi
-  if [ -n "${WROTE_HOLDER:-}" ] && [ -f "$HCM_STATEDIR/holder.state" ] && grep -qx "pid=$$" "$HCM_STATEDIR/holder.state"; then rm -f "$HCM_STATEDIR/holder.state"; fi
-  for m in "${WROTE_ALLOW[@]}"; do [ -f "$m" ] && rm -f "$m"; done
+  if [ -n "${WROTE_HOLDER:-}" ] && grep -qx "pid=$$" "$HCM_STATEDIR/holder.state" 2>/dev/null; then
+    # an orderly reboot ends this run with SIGTERM or after `systemctl reboot` returned: boot-check needs the record then.
+    # Ended by a signal with the host state unreadable, it is kept as well: a false alarm at boot beats a lost backup.
+    hst=$(hcm_host_state)
+    if [ "$hst" = down ] || { [ "$hst" = unknown ] && [ "${SIGNALLED:-0}" = 1 ]; }; then hcm_log "host state $hst: keeping $HCM_STATEDIR/holder.state for the boot check"
+    else rm -f "$HCM_STATEDIR/holder.state"; fi
+  fi
+  grep -lx "by=$$" "$HCM_RUNDIR"/allow/* 2>/dev/null | xargs -r rm -f || true
   # markers of an `allow` that was killed outright name this holder's pid: nothing may outlive the run
   if [ -n "${WROTE_HOLDER:-}" ]; then grep -lx "pid=$$" "$HCM_RUNDIR"/allow/* 2>/dev/null | xargs -r rm -f || true; fi
   return 0
 }
 
 cmd_run() {
-  WAIT=600; REASON=""; declare -a WROTE_ALLOW=()
+  WAIT=600; REASON=""; SIGNALLED=0
   while [ $# -gt 0 ]; do
     case $1 in
       --wait) WAIT=$(hcm_seconds "${2:-}") || hcm_die "$EX_USAGE" "bad --wait: ${2:-}"; shift 2 ;;
@@ -198,7 +249,7 @@ cmd_run() {
   "$@" <&0 & child=$!
   # invoked by the traps below
   # shellcheck disable=SC2329
-  forward() { kill -s "$1" "$child" 2>/dev/null || true; }
+  forward() { SIGNALLED=1; kill -s "$1" "$child" 2>/dev/null || true; }
   trap 'forward TERM' TERM; trap 'forward TERM' INT; trap 'forward HUP' HUP
   while :; do  # a forwarded signal interrupts wait (status > 128) while the child may still be running: wait again
     rc=0; wait "$child" || rc=$?
@@ -206,6 +257,10 @@ cmd_run() {
     break
   done
   trap - TERM INT HUP
+  if [ "$SIGNALLED" = 0 ] && [ "$(hcm_host_state)" = down ]; then  # e.g. `run -- systemctl reboot`, which returns at once
+    hcm_log "command exited $rc; the host is going down: keeping the lock until it does, so no waiting job starts now"
+    while [ "$(hcm_host_state)" = down ]; do sleep 1; done
+  fi
   hcm_log "command exited $rc; lock released"
   exit "$rc"
 }

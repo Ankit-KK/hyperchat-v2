@@ -1,7 +1,8 @@
 # Installed as /etc/systemd/system/hyperchat-maint-alert@.service (deploy/maint/README.md).
 # Started by hyperchat-maint-jobwrap (a job delayed or still not run because maintenance holds the host lock, or run
 # without a lock file) and by hyperchat-maint-drain (financial jobs left paused after a failed operation). The instance
-# is the unit name (hyperchat-maint-alert@hyperchat-dev-pgbackup.service.service) or drain-<name>. The details come in
+# is the unit name (hyperchat-maint-alert@hyperchat-dev-offsite.service.service), drain-<name>, or KIND:<unit> when the
+# sender's sandbox could not write the details (pgbackup): no detail file exists then and the name carries the kind. The details come in
 # as a credential from /run/hyperchat-maint/alert/<instance>, written by the root-run wrapper; the Discord webhook is
 # the same credential as the off-site and pgcheck alerts (never in argv, never printed). Nothing else is touched.
 [Unit]

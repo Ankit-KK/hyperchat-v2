@@ -34,7 +34,7 @@ if [[ -z "${HYPERCHAT_MAINT_WRAPPED:-}" && "${HYPERCHAT_BACKUP_ENV:-prod}" != te
   if [[ -x "$_wrap" ]]; then
     case "${HYPERCHAT_BACKUP_ENV:-prod}" in dev) _unit=hyperchat-dev-pgbackup.service ;; *) _unit=hyperchat-pgbackup.service ;; esac
     export HYPERCHAT_MAINT_WRAPPED=1
-    exec "$_wrap" --unit "$_unit" --wait forever --alert-every 30m -- "$0" "$@"
+    exec "$_wrap" --unit "$_unit" --wait forever --alert-every 30m -- "$BASH" "$0" "$@"   # "$BASH": also for a copy run as `bash file`, not executable
   fi
 fi
 

@@ -88,7 +88,7 @@ def test_pgbackup_takes_the_shared_lock_inside_its_script_because_the_monitor_pi
     assert 'HYPERCHAT_BACKUP_ENV:-prod}" != test' in block and 'HYPERCHAT_MAINT_WRAPPED' in block
     assert '-x "$_wrap"' in block and '/usr/local/sbin/hyperchat-maint-jobwrap' in block
     assert 'dev) _unit=hyperchat-dev-pgbackup.service ;; *) _unit=hyperchat-pgbackup.service' in block
-    assert 'exec "$_wrap" --unit "$_unit" --wait forever --alert-every 30m -- "$0" "$@"' in block
+    assert 'exec "$_wrap" --unit "$_unit" --wait forever --alert-every 30m -- "$BASH" "$0" "$@"' in block
     assert text.index(block) < text.index('flock -n 9'), "the interlock wait comes before the script's own backup-vs-backup lock"
     assert "exit 75" in text  # the script's own overlap refusal is unchanged
 

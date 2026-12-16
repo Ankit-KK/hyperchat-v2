@@ -58,6 +58,24 @@ sleep 1; kill -TERM -- "-$wj" 2>/dev/null || kill -TERM "$wj"; wait "$wj" 2>/dev
 expect_rc "wrapper exits 143 when its whole process group is signalled" 143 "$rc"
 check "a 'stopped' alert was written" grep -q '^kind=stopped' "$HYPERCHAT_MAINT_RUNDIR/alert/$U"
 check "a not-run record was written" test -e "$HYPERCHAT_MAINT_STATEDIR/notrun/$U"
+echo "# 4e. flock dies in another way: retried; failing for good is an alert and a not-run record, never only a log line"
+mkdir -p "$T/badflock"; printf '#!/bin/sh\ncase "$*" in *"-s -w"*) n=$(cat "$T_N" 2>/dev/null || echo 0); n=$((n+1)); echo $n >"$T_N"; [ $n -le "$T_FAILS" ] && kill -9 $$ ;; esac\nexec %s "$@"\n' "$(command -v flock)" >"$T/badflock/flock"; chmod +x "$T/badflock/flock"
+export T_N="$T/flock-n"; rm -f "$T_N" "$HYPERCHAT_MAINT_STATEDIR/notrun/$U"
+T_FAILS=99 PATH="$T/badflock:$PATH" "$WRAP" --unit "$U" --wait forever -- touch "$T/bad-ran" 2>"$T/wrap.err"; expect_rc "five failures in a row: exit 73" 73 $?
+check "job did not run" test ! -e "$T/bad-ran"
+check "a 'failed' alert was written" grep -q '^kind=failed' "$HYPERCHAT_MAINT_RUNDIR/alert/$U"
+check "a not-run record was written" grep -q 'flock status 137' "$HYPERCHAT_MAINT_STATEDIR/notrun/$U"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null; rm -f "$T_N"
+T_FAILS=2 PATH="$T/badflock:$PATH" "$WRAP" --unit "$U" --wait forever -- touch "$T/bad-ran" 2>/dev/null; expect_rc "two failures, then the lock: the job runs" 0 $?
+check "...and its not-run record is settled" test ! -e "$HYPERCHAT_MAINT_STATEDIR/notrun/$U"
+"$LOCK" run --reason "long maintenance" -- sleep 60 2>/dev/null & holder=$!
+wait_for 3 exclusive_held "$HYPERCHAT_MAINT_LOCK" || fail "holder never took the lock"
+echo "# 4f. without a writable detail directory the alert instance carries the kind: an old detail file is never repeated"
+cp "$T/bin/systemctl" "$T/bin/systemctl.keep"; printf '#!/bin/sh\necho "$*" >>"%s"\n' "$T/sc.log" >"$T/bin/systemctl"
+HYPERCHAT_MAINT_RUNDIR=/proc/none HYPERCHAT_MAINT_NO_SYSTEMD=0 "$WRAP" --unit "$U" --wait 2 --alert-every 1 -- true 2>/dev/null
+check "started as KIND:UNIT" grep -q "start --no-block hyperchat-maint-alert@waiting:$U.service" "$T/sc.log"
+mv "$T/bin/systemctl.keep" "$T/bin/systemctl"; mkdir -p "$T/cred"; echo '# no details' >"$T/cred/detail.txt"; echo '# not configured' >"$T/cred/notify.curl"
+check "the notifier words it from the name" bash -c "CREDENTIALS_DIRECTORY='$T/cred' '$NOTIFY' stopped:hyperchat-dev-pgbackup.service | grep -q '^message: .DEV. .maintenance interlock. job NOT RUN, stopped while waiting: hyperchat-dev-pgbackup.service'"
 echo "# 5. busy refusal: maintenance that cannot get the lock in time changes nothing and exits 70"
 "$LOCK" run --wait 1 -- touch "$T/maint-ran" 2>"$T/lock.err"; expect_rc "second maintenance refused" 70 $?
 check "refused maintenance did not run" test ! -e "$T/maint-ran"
@@ -97,14 +115,14 @@ check "missing lock is reported as an alert" grep -q 'ALERT (missing-lock)' "$T/
 check "lock file recreated root-only" test "$(stat -c %a "$HYPERCHAT_MAINT_LOCK")" = 600
 
 echo "# 8. deadlock avoidance: the holder's own units run inside its lock only while it allows them; others wait"
-NOENV=(env -u HYPERCHAT_MAINT_LOCK_PID -u HYPERCHAT_MAINT_LOCK_START)   # what a systemd-started unit sees: no inherited environment
+NOENV=("$T/bin/as-unit")
 "$LOCK" run -- "$LOCK" allow "$U" -- "${NOENV[@]}" "$WRAP" --unit "$U" --wait 2 -- true 2>"$T/wrap.err"; expect_rc "allowed unit runs inside the lock" 0 $?
 check "...via the allow marker" grep -q 'allow marker' "$T/wrap.err"
 check "...marker removed when the allow window closed" test ! -e "$HYPERCHAT_MAINT_RUNDIR/allow/$U"
 "$LOCK" run -- "$WRAP" --unit "$U" --wait 2 -- true 2>"$T/wrap.err"; expect_rc "a direct child of the holder runs (environment)" 0 $?
 check "...via the environment" grep -q 'environment' "$T/wrap.err"
 "$LOCK" run -- "$LOCK" allow other.service -- "${NOENV[@]}" "$WRAP" --unit "$U" --wait 1 -- true 2>/dev/null; expect_rc "a unit not allowed waits and gives up (73 inside the holder)" 73 $?
-"$LOCK" run -- sh -c "\"$LOCK\" allow $U -- true; env -u HYPERCHAT_MAINT_LOCK_PID -u HYPERCHAT_MAINT_LOCK_START \"$WRAP\" --unit $U --wait 1 -- true" 2>/dev/null; expect_rc "the same unit OUTSIDE the allow window waits again (a timer-fired run mid-maintenance)" 73 $?
+"$LOCK" run -- sh -c "\"$LOCK\" allow $U -- true; \"$T/bin/as-unit\" \"$WRAP\" --unit $U --wait 1 -- true" 2>/dev/null; expect_rc "the same unit OUTSIDE the allow window waits again (a timer-fired run mid-maintenance)" 73 $?
 "$LOCK" run -- sh -c "\"$LOCK\" allow $U -- sleep 30 & sleep 0.5; kill -9 \$!; true" 2>/dev/null
 check "a marker left by a killed allow is removed when the run ends" test ! -e "$HYPERCHAT_MAINT_RUNDIR/allow/$U"
 "$LOCK" allow "$U" -- true 2>/dev/null; expect_rc "allow outside a run is refused" 71 $?
@@ -114,6 +132,21 @@ mkdir -p "$HYPERCHAT_MAINT_RUNDIR/allow"; printf 'pid=%s\nstart=1\n' 2147483000 
 check "...and said so" grep -q 'stale allow marker' "$T/wrap.err"
 "$LOCK" run -- "${NOENV[@]}" "$WRAP" --unit "$U" --wait 1 -- true 2>/dev/null; expect_rc "stale marker gives no bypass under a real holder" 73 $?
 rm -f "$HYPERCHAT_MAINT_RUNDIR/allow/$U"
+
+echo "# 8b. the unit is ALREADY waiting when the holder allows it (the 02:00 run, joined by the kit's systemctl start)"
+rm -f "$T/joined"
+"$LOCK" run --reason kit -- sh -c "until [ -e '$T/go' ]; do sleep 0.1; done; \"$LOCK\" allow $U -- sh -c 'n=0; until [ -e $T/joined ]; do n=\$((n+1)); [ \$n -lt 80 ] || exit 9; sleep 0.1; done'" 2>/dev/null & holder=$!
+wait_for 3 exclusive_held "$HYPERCHAT_MAINT_LOCK" || fail "holder never took the lock"
+"$WRAP" --unit "$U" --wait forever -- touch "$T/joined" 2>"$T/wrap.err" & wj=$!
+wait_for 5 grep -q 'maintenance holds the lock' "$T/wrap.err"; touch "$T/go"
+wait "$holder"; expect_rc "the holder's allowed start completes" 0 $?
+wait "$wj"; expect_rc "the job that was already waiting ran" 0 $?
+check "...inside the lock, via the marker" grep -q 'inside the maintenance lock.*allow marker' "$T/wrap.err"
+echo "# 8c. env -i or sudo inside the held lock: the process tree identifies the holder"
+DROP=(env -u HYPERCHAT_MAINT_LOCK_PID -u HYPERCHAT_MAINT_LOCK_START)
+"$LOCK" run -- "${DROP[@]}" "$WRAP" --unit "$U" --wait 3 -- true 2>"$T/wrap.err"; expect_rc "a direct child without the variables runs" 0 $?
+check "...via the process tree" grep -q 'process tree' "$T/wrap.err"
+"$LOCK" run -- "${DROP[@]}" "$LOCK" allow "$U" -- "${NOENV[@]}" "$WRAP" --unit "$U" --wait 3 -- true 2>/dev/null; expect_rc "allow works without the variables too" 0 $?
 
 echo "# 9. unsafe lock files are refused by both sides"
 chmod 666 "$HYPERCHAT_MAINT_LOCK"
@@ -148,11 +181,31 @@ check "helper exits non-zero after SIGTERM (got $rc)" test "$rc" -ne 0
 sleep 0.3; check "no sleep child survives" bash -c "! pgrep -P $holder >/dev/null 2>&1"
 check "lock released after SIGTERM" not exclusive_held "$HYPERCHAT_MAINT_LOCK"
 
+echo "# 11b. an orderly reboot: the holder record survives SIGTERM and 'run -- systemctl reboot', and no waiting job starts"
+REC="$HYPERCHAT_MAINT_STATEDIR/holder.state"; rm -f "$REC"
+"$LOCK" run -- sleep 32 2>/dev/null & holder=$!; wait_for 3 test -s "$REC"; kill -TERM "$holder"; wait "$holder" 2>/dev/null
+check "SIGTERM on a running host: the record is removed" test ! -e "$REC"
+end_boot_under_lock "library restart"
+check "SIGTERM during a shutdown: the record stays" grep -q '^boot_id=the-boot-before$' "$REC"
+for how in stopping preparing; do   # systemd already stopping; or logind still delaying the reboot for an inhibitor
+  rm -f "$REC" "$T/rebooted"; [ $how = stopping ] && reboot="echo stopping >$SYSTEM_STATE" || reboot="touch $T/preparing"
+  "$LOCK" run --reason reboot -- sh -c "sleep 1.5; $reboot; touch $T/rebooted" 2>/dev/null & holder=$!
+  wait_for 3 exclusive_held "$HYPERCHAT_MAINT_LOCK"; "$WRAP" --unit reboot-job.service --wait forever -- touch "$T/mid-dump" 2>/dev/null & wj=$!
+  wait_for 5 test -e "$T/rebooted"; sleep 2.5
+  check "$how: the command returned, the lock is still held" exclusive_held "$HYPERCHAT_MAINT_LOCK"
+  kill -TERM "$holder"; wait "$holder" 2>/dev/null   # the holder goes first: the waiting job is granted the lock mid-shutdown
+  wait "$wj"; expect_rc "$how: the waiting job does not start, it reports itself not run" 143 $?
+  check "$how: ...really not started" test ! -e "$T/mid-dump"
+  check "$how: the record stays" test -s "$REC"
+  echo running >"$SYSTEM_STATE"; rm -f "$T/preparing"
+done
+rm -f "$REC"
+
 echo "# 12. --job-timeout bounds the job, not the wait"
 "$WRAP" --unit "$U" --wait 1 --job-timeout 1 -- sleep 5 2>/dev/null; expect_rc "job killed by timeout" 124 $?
 
 echo "# 13. the notifier renders every kind without sending"
-n=$("$NOTIFY" --dry-run-all | grep -c '\[maintenance interlock\]'); check "dry-run-all prints 13 messages (got $n)" test "$n" = 13
+n=$("$NOTIFY" --dry-run-all | grep -c '\[maintenance interlock\]'); check "dry-run-all prints 14 messages (got $n)" test "$n" = 14
 echo "# 15. the install pre-check in repository mode agrees with the shipped files"
 bash "$MAINT/hyperchat-maint-install-check" --repo "$MAINT/../.." >"$T/check.out" 2>&1; rc=$?
 grep -v '^INFO\|^PASS\|^==\|^RESULT' "$T/check.out" | sed 's/^/    /'
@@ -170,6 +223,9 @@ HYPERCHAT_BACKUP_ENV=prod HYPERCHAT_BACKUP_RUN_AS=nobody HYPERCHAT_MAINT_JOBWRAP
 check "production env names hyperchat-pgbackup.service" grep -q 'hyperchat-pgbackup.service: starting job' "$T/pgb.err"
 HYPERCHAT_BACKUP_ENV=dev HYPERCHAT_BACKUP_RUN_AS=nobody HYPERCHAT_MAINT_JOBWRAP="$WRAP" HYPERCHAT_MAINT_WRAPPED=1 bash "$PGB" 2>"$T/pgb.err" || true
 check "already wrapped: no second wrapper" not grep -q 'starting job' "$T/pgb.err"
+cp "$PGB" "$T/pgb-plain.sh"; chmod 0644 "$T/pgb-plain.sh"
+HYPERCHAT_BACKUP_ENV=dev HYPERCHAT_BACKUP_RUN_AS=nobody HYPERCHAT_MAINT_JOBWRAP="$WRAP" bash "$T/pgb-plain.sh" 2>"$T/pgb.err"; rc=$?
+check "a copy that is not executable runs through the wrapper too (exit $rc, not 126)" test "$rc" = 2
 HYPERCHAT_BACKUP_ENV=test HYPERCHAT_MAINT_JOBWRAP="$WRAP" bash "$PGB" 2>"$T/pgb.err" || true
 check "test runs never go through the wrapper" not grep -q 'starting job' "$T/pgb.err"
 HYPERCHAT_BACKUP_ENV=dev HYPERCHAT_BACKUP_RUN_AS=nobody HYPERCHAT_MAINT_JOBWRAP="$T/no-such-wrapper" bash "$PGB" 2>"$T/pgb.err" || true

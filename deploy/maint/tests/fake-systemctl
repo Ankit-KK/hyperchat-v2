@@ -7,6 +7,7 @@ set -u
 D=${FAKE_SYSTEMD_DIR:?}
 prop() { cat "$D/$1.$2" 2>/dev/null; }
 case ${1:-} in
+  is-system-running) cat "${SYSTEM_STATE:?}" ;;
   show) u=${!#}  # show -p PROP --value [--timestamp=unix] UNIT
     case $3 in
       LastTriggerUSec) if [ -e "$D/$u.lasttrigger" ]; then  # systemd 255 prints the calendar form even with --timestamp=unix
@@ -14,7 +15,8 @@ case ${1:-} in
         else echo "n/a"; fi ;;
       LoadState) if [ -e "$D/$u.active" ]; then echo loaded; else echo not-found; fi ;;
       MainPID) if [ "$(prop "$u" active)" = active ] && [ "${u##*.}" = service ]; then echo 4242; else echo 0; fi ;;
-      *) echo "" ;;
+      ActiveState) prop "$u" active ;;
+      *) prop "$u" "$3" ;;   # After, Job, Result: <unit>.<property>
     esac ;;
   kill) shift; while [ "${1#--}" != "$1" ]; do shift; done; u=${1:?}; echo "kill $u" >>"$D/calls.log"; [ -e "$D/$u.active" ] || exit 5
     if [ -e "$D/$u.ignoreterm" ]; then :; elif [ -e "$D/$u.slowstop" ]; then ( sleep "$(cat "$D/$u.slowstop")"; echo inactive >"$D/$u.active" ) & else echo inactive >"$D/$u.active"; fi ;;

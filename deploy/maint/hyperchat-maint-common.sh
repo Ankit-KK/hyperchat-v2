@@ -25,6 +25,7 @@ HCM_STATEDIR=${HYPERCHAT_MAINT_STATEDIR:-/var/lib/hyperchat-maint}
 HCM_GROUP=${HYPERCHAT_MAINT_GROUP:-hyperchat-maint}
 HCM_OWNER_UID=${HYPERCHAT_MAINT_OWNER_UID:-0}
 HCM_SYSTEMCTL=${HYPERCHAT_MAINT_SYSTEMCTL:-systemctl}
+HCM_BUSCTL=${HYPERCHAT_MAINT_BUSCTL:-busctl}
 HCM_ALERT_TEMPLATE=${HYPERCHAT_MAINT_ALERT_TEMPLATE:-hyperchat-maint-alert@}
 
 # Exit statuses (sysexits.h where one fits). 73 is the job wrapper's "lock wait exhausted" (the job did not run; the
@@ -102,6 +103,35 @@ hcm_lock_state() {
 # hcm_exclusive_held FD -> 0 when a maintenance operation holds the exclusive lock on FD's file.
 hcm_exclusive_held() { [ "$(hcm_lock_state "$1")" = exclusive ]; }
 
+hcm_boot_id() { echo "${HYPERCHAT_MAINT_BOOT_ID:-$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)}"; }
+
+# hcm_host_state -> down (a shutdown or reboot is queued or under way) | up | unknown. `systemctl reboot` returns as soon as
+# the reboot is queued, and logind may delay it for its inhibitors: PreparingForShutdown is already true then, while
+# is-system-running says "stopping" only once the shutdown job exists.
+hcm_host_state() {
+  if [ "$(timeout 5 "$HCM_BUSCTL" get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager PreparingForShutdown 2>/dev/null)" = "b true" ]; then echo down; return; fi
+  case $(timeout 5 "$HCM_SYSTEMCTL" is-system-running 2>/dev/null) in
+    stopping) echo down ;;
+    running|degraded|starting|initializing|maintenance) echo up ;;
+    *) echo unknown ;;
+  esac
+}
+
+# hcm_holder_ancestor -> prints "PID START" when this process descends from the live holder on record. The exported
+# HYPERCHAT_MAINT_LOCK_PID does not survive `env -i` or sudo; the process tree does. A systemd-started unit descends from
+# PID 1, so it never qualifies (its way in is the allow marker).
+hcm_holder_ancestor() {
+  local hp hs p=$$ stat
+  hp=$(sed -n 's/^pid=//p' "$HCM_RUNDIR/holder" 2>/dev/null); hs=$(sed -n 's/^start=//p' "$HCM_RUNDIR/holder" 2>/dev/null)
+  [ -n "$hp" ] && hcm_pid_matches "$hp" "$hs" || return 1
+  while [ "$p" -gt 1 ]; do
+    [ "$p" = "$hp" ] && { echo "$hp $hs"; return 0; }
+    stat=$(cat "/proc/$p/stat" 2>/dev/null) || return 1
+    read -r _ p _ <<<"${stat##*) }"   # state, parent pid
+  done
+  return 1
+}
+
 # hcm_holder_info -> prints the holder file (pid, start, since, reason) or nothing.
 hcm_holder_info() { [ -r "$HCM_RUNDIR/holder" ] && cat "$HCM_RUNDIR/holder"; return 0; }
 
@@ -109,19 +139,21 @@ hcm_holder_info() { [ -r "$HCM_RUNDIR/holder" ] && cat "$HCM_RUNDIR/holder"; ret
 hcm_safe_text() { printf '%s' "$*" | tr -cd 'A-Za-z0-9 ._:@=()/,+[]-'; }
 
 # hcm_alert INSTANCE KIND TEXT: writes the detail file for hyperchat-maint-alert@INSTANCE.service and starts that unit
-# (no-block). Both steps are best effort: inside a sandbox without /run/hyperchat-maint/alert in ReadWritePaths the
-# file cannot be written, and a service user cannot start units; the text still goes to the journal (stderr) and the
-# function returns 1. INSTANCE is a systemd instance name (a unit name, or drain-<name>).
+# (no-block). When the file cannot be written (a sandbox without /run/hyperchat-maint/alert in ReadWritePaths, such as
+# pgbackup's) it starts the instance KIND:INSTANCE instead: no file ever exists under that name, so the notifier words the
+# alert from the name and can never repeat the text of an older file. A service user cannot start units: the text still
+# goes to the journal (stderr) and the function returns 1. INSTANCE is a unit name, or drain-<name>.
 hcm_alert() {
   local inst=$1 kind=$2 text=$3 f="$HCM_RUNDIR/alert/$1" tmp rc=0
   hcm_log "ALERT ($kind): $text"
   [ -d "$HCM_RUNDIR/alert" ] || install -d -m 0755 "$HCM_RUNDIR/alert" 2>/dev/null || true
   if [ -d "$HCM_RUNDIR/alert" ] && [ -w "$HCM_RUNDIR/alert" ]; then
-    tmp=$(mktemp "$HCM_RUNDIR/alert/.$inst.XXXXXX") || return 1
-    { printf 'kind=%s\n' "$kind"; printf 'instance=%s\n' "$inst"; printf 'host=%s\n' "$(hostname)"
-      printf 'at=%s\n' "$(hcm_now)"; printf 'text=%s\n' "$(hcm_safe_text "$text")"; } >"$tmp"
-    if ! { chmod 0644 "$tmp" && mv -f "$tmp" "$f"; }; then rm -f "$tmp"; rc=1; fi
+    if tmp=$(mktemp "$HCM_RUNDIR/alert/.$inst.XXXXXX") &&
+       { printf 'kind=%s\n' "$kind"; printf 'instance=%s\n' "$inst"; printf 'host=%s\n' "$(hostname)"
+         printf 'at=%s\n' "$(hcm_now)"; printf 'text=%s\n' "$(hcm_safe_text "$text")"; } >"$tmp" &&
+       chmod 0644 "$tmp" && mv -f "$tmp" "$f"; then :; else rm -f "${tmp:-}"; rc=1; fi
   else rc=1; fi
+  [ $rc = 0 ] || inst="$kind:$inst"
   if [ "${HYPERCHAT_MAINT_NO_SYSTEMD:-0}" != 1 ]; then
     "$HCM_SYSTEMCTL" start --no-block "${HCM_ALERT_TEMPLATE}${inst}.service" 2>/dev/null || rc=1
   fi

@@ -18,9 +18,10 @@
 # RestartForceExitStatus= on Type=oneshot units (measured on the CI runner).
 #
 # Deadlock avoidance: a maintenance operation that holds the exclusive lock may run this very unit (a deploy's own
-# pre-deploy backup). hyperchat-maint-lock --allow UNIT writes /run/hyperchat-maint/allow/UNIT (root-only directory)
-# and exports HYPERCHAT_MAINT_LOCK_PID/_START; when either names a live holder process and the exclusive lock is held,
-# the job runs inside that lock instead of waiting for it. A marker of a dead holder is ignored.
+# pre-deploy backup). `hyperchat-maint-lock allow UNIT` writes /run/hyperchat-maint/allow/UNIT (root-only directory) and
+# `run` exports HYPERCHAT_MAINT_LOCK_PID/_START; when either names a live holder process, or the wrapper descends from the
+# holder (env -i, sudo), and the exclusive lock is held, the job runs inside that lock instead of waiting for it. The
+# marker is looked for again at every poll (5 s). A marker of a dead holder is ignored.
 #
 # --job-timeout re-applies the unit's original TimeoutStartSec to the job itself (the drop-in raises the unit's value
 # by the wait, so the wait is never counted as the job running too long).
@@ -63,6 +64,7 @@ if [ "$CLASS" = root ]; then LOCK=$HCM_LOCK; else LOCK=$HCM_JOBS_LOCK; fi
 
 run_job() {  # run_job NOTE COMMAND...: the lock fd (if any) is inherited by the job
   local note=$1; shift
+  rm -f "$HCM_STATEDIR/notrun/$UNIT" 2>/dev/null || true   # it runs now: an earlier not-run record is settled
   hcm_log "$UNIT: starting job${note:+ ($note)}"
   if [ -n "$JOB_TIMEOUT" ]; then exec timeout -k 30 "$JOB_TIMEOUT" "$@"; fi
   exec "$@"
@@ -87,52 +89,67 @@ case $rc in
 esac
 
 # ── running inside a maintenance that allows this unit (deadlock avoidance) ───────────────────────────────────────────
-holder_pid=""; holder_start=""; via=""
-if [ -r "$HCM_RUNDIR/allow/$UNIT" ]; then
-  holder_pid=$(sed -n 's/^pid=//p' "$HCM_RUNDIR/allow/$UNIT" | head -1); holder_start=$(sed -n 's/^start=//p' "$HCM_RUNDIR/allow/$UNIT" | head -1); via="allow marker"
-elif [ -n "${HYPERCHAT_MAINT_LOCK_PID:-}" ]; then
-  holder_pid=$HYPERCHAT_MAINT_LOCK_PID; holder_start=${HYPERCHAT_MAINT_LOCK_START:-}; via="environment"
-fi
-if [ -n "$holder_pid" ]; then
-  if ! hcm_pid_matches "$holder_pid" "$holder_start"; then
-    hcm_log "$UNIT: ignoring a stale $via (holder pid $holder_pid is gone)"
-  else
-    if hcm_exclusive_held "$fd"; then run_job "inside the maintenance lock held by pid $holder_pid, $via" "$@"
-    else hcm_log "$UNIT: $via names live pid $holder_pid but nobody holds the exclusive lock; taking the shared lock normally"; fi
+# Called before the wait and again at every poll: the holder may allow a unit whose timer-fired run is already waiting here
+# (systemd joins the holder's `systemctl start` to that run, so this process is the one it waits for).
+run_if_allowed() {
+  local pid="" start="" via=""
+  if [ -r "$HCM_RUNDIR/allow/$UNIT" ]; then
+    pid=$(sed -n 's/^pid=//p' "$HCM_RUNDIR/allow/$UNIT" 2>/dev/null); start=$(sed -n 's/^start=//p' "$HCM_RUNDIR/allow/$UNIT" 2>/dev/null); via="allow marker"
+  elif [ -n "${HYPERCHAT_MAINT_LOCK_PID:-}" ]; then
+    pid=$HYPERCHAT_MAINT_LOCK_PID; start=${HYPERCHAT_MAINT_LOCK_START:-}; via="environment"
+  elif read -r pid start < <(hcm_holder_ancestor); then via="process tree"
   fi
-fi
+  [ -n "$pid" ] || return 0
+  if ! hcm_pid_matches "$pid" "$start"; then
+    [ -n "${STALE_LOGGED:-}" ] || hcm_log "$UNIT: ignoring a stale $via (holder pid $pid is gone)"; STALE_LOGGED=1
+  elif hcm_exclusive_held "$fd"; then run_job "inside the maintenance lock held by pid $pid, $via" "$@"; fi
+  return 0
+}
+run_if_allowed "$@"
 
-# ── the shared lock, in slices of --alert-every, up to --wait ─────────────────────────────────────────────────────────
-t0=$(date +%s); flock_child=""
-# A stop or reboot while waiting: the Persistent= timer has already counted this run, so say loudly that it did not happen.
+# ── the shared lock, polled, up to --wait ─────────────────────────────────────────────────────────────────────────────
+t0=$(date +%s); flock_child=""; contended=0; fails=0; next_alert=$ALERT_EVERY; POLL=${HYPERCHAT_MAINT_JOB_POLL:-5}
+# A stop while waiting (by hand, a reboot, or PostgreSQL stopped under a backup that Requires= it): the Persistent= timer has already counted this run, so say loudly that it did not happen.
 # During a shutdown systemd refuses new start jobs and /run is wiped, so the alert unit may never run: the persistent
 # record (where the sandbox allows it) and this journal line are what hyperchat-maint-boot-check reports at boot.
 stopped_while_waiting() {
   # systemd signals the whole cgroup, so flock may already be dead: under set -e a failing kill would end us with status 1
   if [ -n "$flock_child" ]; then kill "$flock_child" 2>/dev/null || true; fi
-  local text="$UNIT NOT run: stopped (host stop or reboot) after $(( $(date +%s) - t0 ))s waiting for the host maintenance lock; its timer has already counted this run, start the unit by hand after the maintenance"
+  local text="$UNIT NOT run: stopped (by hand, with a service it requires, or by a host stop or reboot) after $(( $(date +%s) - t0 ))s waiting for the host maintenance lock; its timer has already counted this run; unless systemd started it again (a restart of the required service does), start the unit by hand after the maintenance"
   hcm_notrun "$UNIT" "$text" || true
   alert stopped "$text"
   exit 143
 }
 trap stopped_while_waiting TERM INT
-if hcm_exclusive_held "$fd"; then hcm_log "$UNIT: maintenance holds the lock ($(hcm_holder_info | tr '\n' ' ')); waiting $(wait_text)"; fi
+if hcm_exclusive_held "$fd"; then contended=1; hcm_log "$UNIT: maintenance holds the lock ($(hcm_holder_info | tr '\n' ' ')); waiting $(wait_text)"; fi
 while :; do
-  elapsed=$(( $(date +%s) - t0 ))
-  if [ "$WAIT" = 0 ]; then slice=$ALERT_EVERY
-  else left=$(( WAIT - elapsed )); [ "$left" -ge 1 ] || break; slice=$ALERT_EVERY; [ "$slice" -le "$left" ] || slice=$left; fi
+  elapsed=$(( $(date +%s) - t0 )); slice=$POLL
+  if [ "$WAIT" != 0 ]; then left=$(( WAIT - elapsed )); [ "$left" -ge 1 ] || break; [ "$slice" -le "$left" ] || slice=$left; fi
   flock -s -w "$slice" -E 99 "$fd" & flock_child=$!
   frc=0; wait "$flock_child" || frc=$?
   flock_child=""
+  elapsed=$(( $(date +%s) - t0 ))
   case $frc in
-    0) [ "$elapsed" -gt 0 ] && hcm_log "$UNIT: lock granted after ${elapsed}s"
+    0) # a reboot may be what ended the maintenance: a job started now would be killed half-way
+       if [ "$contended" = 1 ] && [ "$(hcm_host_state)" = down ]; then stopped_while_waiting; fi
+       [ "$elapsed" -gt 0 ] && hcm_log "$UNIT: lock granted after ${elapsed}s"
        trap - TERM INT; run_job "" "$@" ;;
-    99) elapsed=$(( $(date +%s) - t0 ))
-        [ "$WAIT" = 0 ] || [ "$elapsed" -lt "$WAIT" ] || break
-        kind=waiting; [ "$elapsed" -ge 10800 ] && kind=overdue
-        alert "$kind" "$UNIT has waited ${elapsed}s for the host maintenance lock ($(hcm_holder_info | tr '\n' ' ')); it keeps waiting $(wait_text) and is not skipped" ;;
+    99) contended=1; fails=0
+        run_if_allowed "$@"
+        if [ "$elapsed" -ge "$next_alert" ] && { [ "$WAIT" = 0 ] || [ "$elapsed" -lt "$WAIT" ]; }; then
+          next_alert=$(( elapsed + ALERT_EVERY ))
+          kind=waiting; [ "$elapsed" -ge 10800 ] && kind=overdue
+          alert "$kind" "$UNIT has waited ${elapsed}s for the host maintenance lock ($(hcm_holder_info | tr '\n' ' ')); it keeps waiting $(wait_text) and is not skipped"
+        fi ;;
     129|130|143) stopped_while_waiting ;;  # flock itself was signalled with the unit (stop or shutdown)
-    *) hcm_die "$EX_LOCKWAIT" "$UNIT: flock failed ($frc)" ;;
+    *) fails=$((fails + 1)); hcm_log "$UNIT: flock failed ($frc), attempt $fails of 5"
+       if [ "$fails" -ge 5 ]; then
+         text="$UNIT NOT run: waiting for the host maintenance lock failed $fails times in a row (flock status $frc); find the cause, then start the unit by hand"
+         hcm_notrun "$UNIT" "$text" || true
+         alert failed "$text"
+         exit "$EX_LOCKWAIT"
+       fi
+       sleep 1 ;;
   esac
 done
 alert exhausted "$UNIT NOT run: the host maintenance lock was held for the whole ${WAIT}s wait ($(hcm_holder_info | tr '\n' ' ')); the unit fails with 73 and its next scheduled run covers the job; start it by hand once the maintenance is over"

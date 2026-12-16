@@ -34,7 +34,7 @@ export HYPERCHAT_MAINT_LOCK="$R/lock/hyperchat-maint.lock" HYPERCHAT_MAINT_JOBS_
 export HYPERCHAT_MAINT_RUNDIR="$R/run" HYPERCHAT_MAINT_STATEDIR="$R/state" HYPERCHAT_MAINT_GROUP="$G"
 export HYPERCHAT_MAINT_ALERT_TEMPLATE="hcmaint-test-alert@" HYPERCHAT_MAINT_LIB="$MB/hyperchat-maint-common.sh"
 ENVLINES="Environment=HYPERCHAT_MAINT_LOCK=$HYPERCHAT_MAINT_LOCK HYPERCHAT_MAINT_JOBS_LOCK=$HYPERCHAT_MAINT_JOBS_LOCK HYPERCHAT_MAINT_RUNDIR=$HYPERCHAT_MAINT_RUNDIR HYPERCHAT_MAINT_GROUP=$G HYPERCHAT_MAINT_ALERT_TEMPLATE=hcmaint-test-alert@ HYPERCHAT_MAINT_LIB=$HYPERCHAT_MAINT_LIB"
-UNITS=(hcmaint-test-pers.timer hcmaint-test-pers.service hcmaint-test-job.service hcmaint-test-tight.service hcmaint-test-user.service hcmaint-test-userroot.service hcmaint-test-onfailure.service hcmaint-test-alert@.service hcmaint-test-pgb.service hyperchat-hcmaint-test-worker-stubborn.service hyperchat-hcmaint-test-worker-nice.service)
+UNITS=(hcmaint-test-pg.service hcmaint-test-pers.timer hcmaint-test-pers.service hcmaint-test-job.service hcmaint-test-tight.service hcmaint-test-user.service hcmaint-test-userroot.service hcmaint-test-onfailure.service hcmaint-test-alert@.service hcmaint-test-pgb.service hyperchat-hcmaint-test-worker-stubborn.service hyperchat-hcmaint-test-worker-nice.service)
 PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); echo "  ok   $*"; }
 fail() { FAIL=$((FAIL + 1)); echo "  FAIL $*" >&2; }
@@ -50,7 +50,7 @@ cleanup() {
   pkill -f "hcmaint-test-holder" 2>/dev/null
   for u in "${UNITS[@]}"; do systemctl stop "$u" 2>/dev/null; systemctl reset-failed "$u" 2>/dev/null; done
   systemctl stop 'hcmaint-test-alert@*' 2>/dev/null
-  rm -f /run/systemd/system/hcmaint-test-*; systemctl daemon-reload
+  rm -rf /run/systemd/system/hcmaint-test-*; rm -f /usr/local/sbin/hcmaint-test-systemctl; systemctl daemon-reload
   if [ "$INSTALLED" = 1 ]; then rm -f /usr/local/sbin/hyperchat-maint-lock /usr/local/sbin/hyperchat-maint-jobwrap /usr/local/sbin/hyperchat-maint-drain /usr/local/sbin/hyperchat-maint-notify; rm -rf /usr/local/lib/hyperchat-maint; fi
   groupdel "$G" 2>/dev/null
   rm -rf "$R"
@@ -252,6 +252,48 @@ check "...and wrote a notrun alert for it" grep -q '^kind=notrun' "$R/run/alert/
 wait_for 10 bash -c "journalctl -u 'hcmaint-test-alert@hcmaint-test-tight.service.service' --no-pager -o cat | grep -q 'NOT RUN before the reboot'" && ok "alert unit rendered the not-run message" || fail "alert unit did not render the not-run message"
 systemctl reset-failed hcmaint-test-tight.service 2>/dev/null
 
+echo "# L2e. PostgreSQL stopped under the lock takes a waiting backup with it (Requires=): reported, and not with an older alert's text"
+PGBA="hcmaint-test-alert@stopped:hyperchat-dev-pgbackup.service.service"
+printf '[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/true\n' >/run/systemd/system/hcmaint-test-pg.service
+mkdir -p /run/systemd/system/hcmaint-test-pgb.service.d
+printf '[Unit]\nAfter=hcmaint-test-pg.service\nRequires=hcmaint-test-pg.service\n' >/run/systemd/system/hcmaint-test-pgb.service.d/cluster.conf
+systemctl daemon-reload; systemctl start hcmaint-test-pg.service
+printf 'kind=notrun\ninstance=x\nhost=h\nat=old\ntext=OLD-TEXT\n' >"$R/run/alert/hyperchat-dev-pgbackup.service"
+bash "$MB/hyperchat-maint-lock" run --reason "hcmaint-test-holder" -- sleep 60 2>"$R/holder.err" & HOLDER=$!
+wait_for 5 test -s "$HYPERCHAT_MAINT_RUNDIR/holder" || fail "holder never took the lock"
+waits() { journalctl -u hcmaint-test-pgb.service --since "@$L2E" --no-pager -o cat | grep -c 'maintenance holds the lock'; }
+L2E=$(date +%s); sleep 1; systemctl start --no-block hcmaint-test-pgb.service
+at_least() { [ "$(waits)" -ge "$1" ]; }
+wait_for 20 at_least 1 || fail "the backup never reached the wait"
+systemctl stop hcmaint-test-pg.service
+expect "stop: systemd ended the waiting backup" 143 "$(status_of hcmaint-test-pgb.service)"
+wait_for 10 bash -c "journalctl -u '$PGBA' --since '@$L2E' --no-pager -o cat | grep -q 'stopped while waiting: hyperchat-dev-pgbackup.service'" && ok "the alert names the unit and what happened" || fail "no usable alert for the stopped backup"
+check "no alert repeated the older text" bash -c "! journalctl -u 'hcmaint-test-alert@*' --since '@$L2E' --no-pager -o cat | grep -q OLD-TEXT"
+systemctl start hcmaint-test-pg.service; systemctl start --no-block hcmaint-test-pgb.service; wait_for 20 at_least 2 || fail "the backup never waited again"
+systemctl restart hcmaint-test-pg.service
+wait_for 20 at_least 3 && ok "restart: systemd started the backup again and it waits again" || fail "the backup was not restarted with PostgreSQL"
+echo "# L2f. the holder allows the backup that is already waiting; and an off-site start queued behind it (After=)"
+kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; pkill -f "^sleep 60$" 2>/dev/null; systemctl stop hcmaint-test-pgb.service 2>/dev/null
+printf '[Unit]\nAfter=hcmaint-test-tight.service\n' >/run/systemd/system/hcmaint-test-job.service.d-after; mkdir -p /run/systemd/system/hcmaint-test-job.service.d
+mv /run/systemd/system/hcmaint-test-job.service.d-after /run/systemd/system/hcmaint-test-job.service.d/after.conf
+mkdir -p /run/systemd/system/hcmaint-test-tight.service.d
+printf "[Service]\nExecStart=\nExecStart=/usr/bin/bash $MB/hyperchat-maint-jobwrap --unit %%n --wait forever -- /usr/bin/bash -c 'date +%%%%s >>$R/marks/tight'\n" >/run/systemd/system/hcmaint-test-tight.service.d/forever.conf
+systemctl daemon-reload
+cat >"$R/kit.sh" <<KIT
+L="bash $MB/hyperchat-maint-lock"
+waiting() { for _ in \$(seq 200); do journalctl -u hcmaint-test-tight.service --since "@\$1" --no-pager -o cat | grep -q 'maintenance holds the lock' && return 0; sleep 0.1; done; return 1; }
+systemctl reset-failed hcmaint-test-tight.service hcmaint-test-job.service 2>/dev/null
+t=\$(date +%s); sleep 1; systemctl start --no-block hcmaint-test-tight.service; waiting \$t || exit 21
+timeout 30 \$L allow hcmaint-test-tight.service -- systemctl start hcmaint-test-tight.service || exit 22
+t=\$(date +%s); sleep 1; systemctl start --no-block hcmaint-test-tight.service; waiting \$t || exit 23
+timeout 30 \$L allow hcmaint-test-job.service -- systemctl start hcmaint-test-job.service || exit 24
+KIT
+: >"$R/marks/tight"; : >"$R/marks/job"
+bash "$MB/hyperchat-maint-lock" run --reason kit -- bash "$R/kit.sh" 2>"$R/kit.err"; expect "a kit that joins a waiting run, then starts a unit ordered after one (21-24 = the step that failed)" 0 $?
+expect "both waiting runs happened" 2 "$(wc -l <"$R/marks/tight")"; expect "the unit ordered after it ran" 1 "$(wc -l <"$R/marks/job")"
+check "the predecessor was let in because of the queued start" grep -q 'queued behind hcmaint-test-tight.service' "$R/kit.err"
+rm -rf /run/systemd/system/hcmaint-test-{pgb,job,tight}.service.d; systemctl daemon-reload
+
 echo "# L2d. no log at all: boot-check finds a run skipped by the reboot from the holder record and the REAL timer stamp"
 cat >/run/systemd/system/hcmaint-test-pers.service <<UNIT
 [Unit]
@@ -268,12 +310,19 @@ OnCalendar=*:*:0/2
 AccuracySec=1s
 Persistent=true
 UNIT
+# the record comes from a real run that an orderly shutdown ends: a systemctl that answers "stopping" to that one question
+printf '#!/bin/sh\n[ "$1" = is-system-running ] && [ -e "%s" ] && { echo stopping; exit 1; }\nexec systemctl "$@"\n' "$R/stopping" >"$MB/sc"
+printf '#!/bin/bash\nexec /bin/sh %s "$@"\n' "$MB/sc" >/usr/local/sbin/hcmaint-test-systemctl; chmod 755 /usr/local/sbin/hcmaint-test-systemctl
+HYPERCHAT_MAINT_SYSTEMCTL=/usr/local/sbin/hcmaint-test-systemctl HYPERCHAT_MAINT_BOOT_ID=the-boot-before HYPERCHAT_MAINT_STATEDIR="$R/state" \
+  bash "$MB/hyperchat-maint-lock" run --reason "live test" -- sleep 60 2>"$R/holder.err" & HOLDER=$!
+wait_for 5 test -s "$R/state/holder.state" || fail "no persistent holder record"
 systemctl daemon-reload; systemctl start hcmaint-test-pers.timer
 # a calendar (realtime) timer, as the forever jobs' are: its trigger is what Persistent= stamps (a monotonic one may not be)
 wait_for 20 bash -c "systemctl show -p LastTriggerUSec --value --timestamp=unix hcmaint-test-pers.timer | grep -qE '^(@[0-9]|[A-Z][a-z]{2} [0-9]{4}-)'" \
   || fail "the test timer never triggered (LastTriggerUSec=$(systemctl show -p LastTriggerUSec --value --timestamp=unix hcmaint-test-pers.timer))"
 now=$(date +%s)
-printf 'boot_id=00000000-0000-0000-0000-000000000000\nsince_epoch=%s\npid=1\nstart=1\nreason=live test\n' $((now - 300)) >"$R/state/holder.state"
+touch "$R/stopping"; kill -TERM "$HOLDER"; wait "$HOLDER" 2>/dev/null; rm -f "$R/stopping" /usr/local/sbin/hcmaint-test-systemctl
+check "the shutdown left the holder record in place" grep -q '^boot_id=the-boot-before$' "$R/state/holder.state"
 rm -f "$R/run/alert/hcmaint-test-pers.service"
 HYPERCHAT_MAINT_FOREVER_TIMERS=hcmaint-test-pers HYPERCHAT_MAINT_BOOT_START=$((now + 5)) HYPERCHAT_MAINT_BOOT=0 HYPERCHAT_MAINT_STATEDIR="$R/state" \
   bash "$MB/hyperchat-maint-drain" boot-check 2>"$R/boot.err"; expect "boot-check with a previous-boot holder record" 0 $?

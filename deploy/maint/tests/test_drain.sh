@@ -175,11 +175,11 @@ check "...naming how to recover" grep -q 'systemctl start hyperchat-dev-offsite.
 check "record cleared once reported" test ! -e "$HYPERCHAT_MAINT_STATEDIR/notrun/hyperchat-dev-offsite.service"
 
 echo "# 13. reboot during maintenance, no log at all: boot-check finds the skipped backup from the holder record + timer stamp"
-reset_units; now=$(date +%s); export HYPERCHAT_MAINT_BOOT_START=$now
+reset_units; now=$(date +%s); export HYPERCHAT_MAINT_BOOT_START=$((now + 3600))
 unit hyperchat-dev-pgbackup.timer active enabled; unit hyperchat-dev-offsite.timer active enabled; unit apt-daily-upgrade.timer active enabled
-echo $((now - 3000)) >"$D/hyperchat-dev-pgbackup.timer.lasttrigger"     # fired 3000 s before this boot: during the maintenance
+echo $((now + 600)) >"$D/hyperchat-dev-pgbackup.timer.lasttrigger"      # fired 10 min into the maintenance; "this boot" starts after 60 min
 echo $((now - 90000)) >"$D/hyperchat-dev-offsite.timer.lasttrigger"     # fired the day before: before the maintenance began
-printf 'boot_id=00000000-0000-0000-0000-000000000000\nsince_epoch=%s\npid=1\nstart=1\nreason=library restart\n' $((now - 3600)) >"$HYPERCHAT_MAINT_STATEDIR/holder.state"
+end_boot_under_lock "library restart"   # the record is the one the real helper leaves
 rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*
 FAKE_JOURNAL_FAIL=1 "$DRAIN" boot-check 2>"$T/err"; expect_rc "boot-check with a previous-boot holder record and no journal" 0 $?
 check "the skipped backup is reported (notrun) from the record + stamp" grep -q '^kind=notrun' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-pgbackup.service"
@@ -190,11 +190,19 @@ check "the unavailable journal is reported too (boot-unverified)" grep -q 'journ
 check "the holder record is consumed" test ! -e "$HYPERCHAT_MAINT_STATEDIR/holder.state"
 echo "# 13b. the same with systemd 255's calendar-form LastTriggerUSec (it ignores --timestamp=unix with --value)"
 touch "$D/datefmt"; rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*
-printf 'boot_id=00000000-0000-0000-0000-000000000000\nsince_epoch=%s\npid=1\nstart=1\nreason=library restart\n' $((now - 3600)) >"$HYPERCHAT_MAINT_STATEDIR/holder.state"
+end_boot_under_lock "library restart"   # the record is the one the real helper leaves
 FAKE_JOURNAL_FAIL=1 "$DRAIN" boot-check 2>/dev/null
 check "the skipped backup is found from the calendar-form stamp too" grep -q 'no log needed' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-pgbackup.service"
 check "...and the off-site copy before the maintenance is still not reported" test ! -e "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
 rm -f "$D/datefmt"
+echo "# 13c. a run that succeeded inside an allow window is not reported, although its timer fired during the maintenance"
+rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*; echo $((now - 5)) >"$D/hyperchat-dev-pgbackup.timer.lasttrigger"
+unit hyperchat-dev-pgbackup.service inactive static; echo success >"$D/hyperchat-dev-pgbackup.service.Result"
+HYPERCHAT_MAINT_BOOT_ID=the-boot-before "$LOCK" run --reason deploy -- sh -c "\"$LOCK\" allow hyperchat-dev-pgbackup.service -- true; sleep 34" 2>/dev/null & h=$!
+wait_for 5 grep -q '^ran=hyperchat-dev-pgbackup.service [0-9]' "$HYPERCHAT_MAINT_STATEDIR/holder.state" || fail "no ran= line recorded"
+sed -i "s/^since_epoch=.*/since_epoch=$((now - 60))/" "$HYPERCHAT_MAINT_STATEDIR/holder.state"
+echo stopping >"$SYSTEM_STATE"; kill -TERM "$h"; wait "$h" 2>/dev/null; echo running >"$SYSTEM_STATE"
+"$DRAIN" boot-check 2>/dev/null; check "no not-run report for it" test ! -e "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-pgbackup.service"
 echo "# 14. no journal and no holder record: fail closed (boot-unverified), stating that no job was waiting on the lock"
 rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*
 FAKE_JOURNAL_FAIL=1 "$DRAIN" boot-check 2>"$T/err"; expect_rc "boot-check with journalctl -b -1 failing" 0 $?
@@ -209,6 +217,9 @@ printf 'systemd[1]: Starting x\nhyperchat-maint-jobwrap: ALERT (stopped): hyperc
 rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*
 FAKE_JOURNAL="$T/journal" "$DRAIN" boot-check 2>/dev/null; expect_rc "boot-check with a persistent journal" 0 $?
 check "the job stopped while waiting is reported from the journal" grep -q '^kind=notrun' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
+echo 'hyperchat-maint-jobwrap: hyperchat-dev-offsite.service: starting job' >>"$T/journal"; rm -f "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
+FAKE_JOURNAL="$T/journal" "$DRAIN" boot-check 2>/dev/null
+check "a job that started after it was stopped is not reported" test ! -e "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
 check "no boot-unverified alert" test ! -e "$HYPERCHAT_MAINT_RUNDIR/alert/boot-unverified"
 unset HYPERCHAT_MAINT_BOOT_START
 

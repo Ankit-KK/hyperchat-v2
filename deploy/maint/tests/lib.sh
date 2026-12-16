@@ -17,7 +17,9 @@ export HYPERCHAT_MAINT_GROUP="hcmaint-test-no-such-group"
 export HYPERCHAT_MAINT_NO_SYSTEMD=1          # hcm_alert writes the detail file and does not call systemctl
 export HYPERCHAT_MAINT_SYSTEMCTL="$T/bin/systemctl"
 export HYPERCHAT_MAINT_LIB="$MAINT/hyperchat-maint-common.sh"
-export HYPERCHAT_MAINT_POLL=0.2
+export HYPERCHAT_MAINT_POLL=0.2 HYPERCHAT_MAINT_JOB_POLL=1
+export SYSTEM_STATE="$T/system-state"; echo running >"$SYSTEM_STATE"      # what `systemctl is-system-running` answers
+export HYPERCHAT_MAINT_BUSCTL="$T/bin/busctl"
 mkdir -p "$T/lock" "$T/bin" "$T/run" "$T/state/notrun"
 printf '#!/bin/sh\n[ -n "${FAKE_JOURNAL_FAIL:-}" ] && exit 1\n[ -n "${FAKE_JOURNAL:-}" ] && { cat "$FAKE_JOURNAL"; exit 0; }\necho "systemd[1]: Started Session 1 of user ubuntu."\n' >"$T/bin/journalctl"; chmod +x "$T/bin/journalctl"
 export HYPERCHAT_MAINT_JOURNALCTL="$T/bin/journalctl"
@@ -47,6 +49,22 @@ lock_state() {  # lock_state LOCKFILE -> free|shared|exclusive, by non-blocking 
 exclusive_held() { [ "$(lock_state "$1")" = exclusive ]; }
 shared_count() {  # processes (other than this shell) holding LOCKFILE open: the jobs, which inherit the wrapper's fd
   find /proc/[0-9]*/fd -maxdepth 1 -lname "$1" 2>/dev/null | grep -vc "^/proc/$$/" || true
+}
+printf '#!/bin/sh\n[ "$1" = is-system-running ] && cat "$SYSTEM_STATE"\nexit 0\n' >"$T/bin/systemctl"
+printf '#!/bin/sh\n[ -e "%s" ] && echo "b true" || echo "b false"\n' "$T/preparing" >"$T/bin/busctl"
+# as-unit CMD...: runs CMD as systemd would start it: no inherited holder environment, not a descendant of the holder
+cat >"$T/bin/as-unit" <<'EOF'
+#!/usr/bin/env bash
+rc=$(mktemp)
+( setsid env -u HYPERCHAT_MAINT_LOCK_PID -u HYPERCHAT_MAINT_LOCK_START bash -c 'f=$1; shift; "$@"; echo $? >"$f"' _ "$rc" "$@" & )
+until [ -s "$rc" ]; do sleep 0.1; done
+r=$(cat "$rc"); rm -f "$rc"; exit "$r"
+EOF
+chmod +x "$T/bin/systemctl" "$T/bin/busctl" "$T/bin/as-unit"
+end_boot_under_lock() {  # end_boot_under_lock REASON: a REAL `run` that an orderly shutdown ends (SIGTERM); leaves its record
+  HYPERCHAT_MAINT_BOOT_ID=the-boot-before "$LOCK" run --reason "$1" -- sleep 33 2>/dev/null & local h=$!
+  wait_for 5 test -s "$HYPERCHAT_MAINT_STATEDIR/holder.state"; echo stopping >"$SYSTEM_STATE"
+  kill -TERM "$h"; wait "$h" 2>/dev/null; echo running >"$SYSTEM_STATE"
 }
 not() { ! "$@"; }
 shared_at_least() { [ "$(shared_count "$1")" -ge "$2" ]; }

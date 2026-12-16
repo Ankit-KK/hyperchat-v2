@@ -19,6 +19,7 @@ title() {  # title KIND -> the fixed heading per kind
     overdue) echo "job OVERDUE: maintenance has held the lock over 3 h" ;;
     exhausted) echo "job NOT RUN, lock held for the whole wait" ;;
     stopped) echo "job NOT RUN, stopped while waiting" ;;
+    failed) echo "job NOT RUN, waiting for the lock failed" ;;
     notrun) echo "job NOT RUN before the reboot, start it by hand" ;;
     boot-unverified) echo "could NOT verify whether a job was skipped by the reboot" ;;
     missing-lock) echo "lock file missing, job ran unguarded" ;;
@@ -35,11 +36,12 @@ render() {  # render FILE: the one place where message text is built
   kind=$(sed -n 's/^kind=//p' "$f" | head -1); inst=$(sed -n 's/^instance=//p' "$f" | head -1)
   host=$(sed -n 's/^host=//p' "$f" | head -1); at=$(sed -n 's/^at=//p' "$f" | head -1)
   text=$(sed -n 's/^text=//p' "$f" | head -1)
-  case $inst in *-dev-*|*dev*) env="[DEV] " ;; *prod*) env="[PRODUCTION] " ;; esac
   if [ -z "$kind" ]; then
     kind=unknown; inst=${INSTANCE:-}
-    text="maintenance interlock alert from ${inst:-an unnamed unit}, details unavailable (its sandbox cannot write /run/hyperchat-maint/alert): a job waited for or gave up on the host maintenance lock, see journalctl -u ${inst:-<unit>} and hyperchat-maint-lock status"
+    case $inst in *:*) kind=${inst%%:*}; inst=${inst#*:} ;; esac   # KIND:UNIT, see hcm_alert
+    text="${inst:-an unnamed unit} (no further details: its sandbox cannot write /run/hyperchat-maint/alert), see journalctl -u ${inst:-the unit} and hyperchat-maint-lock status"
   fi
+  case $inst in *-dev-*|*dev*) env="[DEV] " ;; *prod*) env="[PRODUCTION] " ;; esac
   printf '%s' "${env}[maintenance interlock] $(title "$kind"): ${text:-no text} (${at:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}, ${host:-$(hostname)})" \
     | tr -cd 'A-Za-z0-9 ._:@=()/,+[]-'  # safe characters only, so the JSON needs no escaping
 }
@@ -53,7 +55,7 @@ case ${1:-} in
   --dry-run)
     if [ -n "${2:-}" ]; then render "$2"; else tmp=$(mktemp); sample waiting >"$tmp"; render "$tmp"; rm -f "$tmp"; fi; echo; exit 0 ;;
   --dry-run-all)
-    tmp=$(mktemp); for k in waiting overdue exhausted stopped notrun boot-unverified missing-lock refused paused paused-lost resumed test unknown; do sample "$k" >"$tmp"; render "$tmp"; echo; done
+    tmp=$(mktemp); for k in waiting overdue exhausted stopped failed notrun boot-unverified missing-lock refused paused paused-lost resumed test unknown; do sample "$k" >"$tmp"; render "$tmp"; echo; done
     rm -f "$tmp"; exit 0 ;;
   "") ;;
   -*) echo "usage: hyperchat-maint-notify [INSTANCE | --dry-run [FILE] | --dry-run-all]" >&2; exit 2 ;;
