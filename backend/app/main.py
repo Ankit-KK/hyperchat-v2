@@ -83,6 +83,7 @@ from app.routers import (
 from app.security.audit import security_event
 from app.security.cors import CorsMiddleware
 from app.security.dependencies import SecurityStores, install_security_error_handler
+from app.security.no_store import NoStore
 from app.security.pg_stores import PostgresNonceStore, PostgresObsTokenStore, PostgresPartnerKeyStore
 from app.security.request_limits import RequestLimits
 from app.soundboard.library import HypersoundLibrary
@@ -298,7 +299,6 @@ def create_app() -> FastAPI:
 
     install_security_error_handler(app)
     install_api_error_handler(app)
-    dashboard.install_no_store(app)
 
     @app.exception_handler(StepUpError)
     async def _stepup_error(request: Request, exc: StepUpError) -> JSONResponse:
@@ -362,6 +362,8 @@ def create_app() -> FastAPI:
     # Before the body is read, inside CORS (a browser can read the 429): the connection pool and the request limits.
     app.add_middleware(RequestLimits, enabled=settings.request_limits_enabled,
                        session_cookie=settings.session_cookie_name, agency_cookie=settings.agency_session_cookie_name)
+    # Outside RequestLimits, which answers its 429 itself: private answers are never cached, whoever made them (P-5).
+    app.add_middleware(NoStore)
     # Outermost: preflights are answered before routing, every response gets CORS headers.
     app.add_middleware(CorsMiddleware, allowed_origins=settings.session_tier | settings.admin_tier,
                        admin_origins=settings.admin_tier, public_origins=settings.donor_tier | settings.overlay_tier,
