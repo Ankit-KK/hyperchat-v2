@@ -2030,3 +2030,53 @@ def test_the_fx_settlement_head_adds_its_two_owner_only_writers_and_record_table
         assert {n: v for n, v in snap[k].items() if n not in FX_SETTLEMENT_FNS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(FX_SETTLEMENT_HEAD), FX_SETTLEMENT_HEAD) == []
+
+
+REASONS_HEAD = "0100"  # the admin summary's payout-block reasons (read only)
+FIXTURE_REASONS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REASONS_HEAD}.json"))
+                             .read_text(encoding="utf-8"))
+
+
+def test_the_payout_block_reasons_head_moves_no_payment_expectation():
+    """Head 0100 (two read-only admin readers re-rendered, same signatures and ACL): its expectations are the preceding
+    head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(REASONS_HEAD))
+    assert list(FIXTURE_REASONS["heads"]) == [REASONS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REASONS["heads"][REASONS_HEAD]
+    assert snap == FIXTURE_REASONS["snapshots"][FIXTURE_REASONS["heads"][REASONS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REASONS_HEAD) == FIXTURE_REASONS["behaviours"][
+        FIXTURE_REASONS["behaviour_heads"][REASONS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(REASONS_HEAD) - 1]))
+    assert found(at(REASONS_HEAD), REASONS_HEAD) == []
+
+
+RESERVE_HEAD = "0101"  # platform reserve records
+FIXTURE_RESERVE = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{RESERVE_HEAD}.json"))
+                             .read_text(encoding="utf-8"))
+RESERVE_TABLES = ("ledger_platform_reserve_limits", "ledger_platform_reserve_movements")
+RESERVE_FNS = {"ledger_platform_reserve_limits_set", "ledger_platform_reserve_record",
+               "ledger_platform_reserve_position"}
+
+
+def test_the_platform_reserve_head_adds_its_tables_and_owner_only_functions_and_changes_nothing_else():
+    """Head 0101: two append-only tables (readonly SELECT, no runtime right) and three functions without any non-owner
+    EXECUTE, none a definer; every other expectation is the preceding head's."""
+    heads = list(verify.HEAD_DELTAS)
+    before = snapshot.canonical(after_fields(heads[heads.index(RESERVE_HEAD) - 1]))
+    snap = snapshot.canonical(after_fields(RESERVE_HEAD))
+    assert list(FIXTURE_RESERVE["heads"]) == [RESERVE_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_RESERVE["heads"][RESERVE_HEAD]
+    assert snap == FIXTURE_RESERVE["snapshots"][FIXTURE_RESERVE["heads"][RESERVE_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, RESERVE_HEAD) == FIXTURE_RESERVE["behaviours"][
+        FIXTURE_RESERVE["behaviour_heads"][RESERVE_HEAD]]
+    for k in ("functions", "pins", "fn_acls"):
+        assert set(snap[k]) - set(before[k]) == RESERVE_FNS, k
+        assert {n: v for n, v in snap[k].items() if n not in RESERVE_FNS} == before[k], k
+    assert all(snap["fn_acls"][n] == [] for n in RESERVE_FNS)
+    triggers = {f"{t}.{t}_append_only{s}" for t in RESERVE_TABLES for s in ("", "_truncate")}
+    assert set(snap["triggers"]) - set(before["triggers"]) == triggers
+    assert {n: v for n, v in snap["triggers"].items() if n not in triggers} == before["triggers"]
+    assert all(snap["runtime_rights"][t] == [] for t in RESERVE_TABLES)
+    assert snap["definers"] == before["definers"] and snap["roles"] == before["roles"]
+    assert found(at(RESERVE_HEAD), RESERVE_HEAD) == []

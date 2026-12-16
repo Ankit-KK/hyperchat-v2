@@ -29,6 +29,10 @@ const summary = {
     { scope: "creator", reason: "gate_closed", count: 1 },
     { scope: "donation", reason: "chargeback_open", count: 2 },
   ],
+  payout_gate: [
+    { provider: "razorpay", ok: true, reasons: [] as string[] },
+    { provider: "stripe", ok: false, reasons: ["monitor_stale", "no_reconciler"] },
+  ],
   excluded_reason: "fx_unreconciled",
   eligible_net_inr_paise: 1000000,
   reserved_inr_paise: 50000,
@@ -142,6 +146,29 @@ describe("ledger (shadow)", () => {
     expect(ledgerPaths()).toEqual(["/api/v1/admin/ledger/creators/s1/summary"]);
     const { violations } = await axe.run(document.body, { rules: { region: { enabled: false } } });
     expect(violations).toEqual([]);
+  });
+
+  it.each([
+    ["payout_gate_closed", /the payout gate of a provider the creator was paid through is closed/],
+    ["payout_block", /a payout block is in force for the creator/],
+  ])("explains the batch close's reason %s", async (excluded_reason, text) => {
+    routes["GET /api/v1/admin/ledger/creators/s1/summary"] = () => answer({ ...summary, excluded_reason });
+    await open();
+    await pick();
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByText(/No payout batch can close now/)).toBeNull(); // one provider's gate is open
+  });
+
+  it("says why no batch can close while every provider's gate is closed", async () => {
+    const payout_gate = summary.payout_gate.map((g) => ({ ...g, ok: false, reasons: ["monitor_stale"] }));
+    routes["GET /api/v1/admin/ledger/creators/s1/summary"] = () =>
+      answer({ ...summary, excluded_reason: null, payout_gate });
+    await open();
+    await pick();
+    expect(await screen.findByText(/No payout batch can close now/)).toHaveProperty(
+      "textContent",
+      "No payout batch can close now: the payout gate is closed for every provider (razorpay: monitor stale; stripe: monitor stale).",
+    );
   });
 
   it("lists entries newest first with the exact filters, a foreign amount beside the rupees, and no payment id", async () => {
