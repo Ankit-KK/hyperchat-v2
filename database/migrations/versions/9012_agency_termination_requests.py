@@ -6,8 +6,8 @@ Revision ID: 9012  (placeholder, number at merge)
 Revises: 9011 (the agency profile; both are placeholders, so the chain is one: 0100 -> 9011 -> 9012)
 
 * agency_termination_requests: one request to end ONE partnership, from the agency (its owner account) or from the
-  creator (the creator's owner), with an optional reason. At most one is open per partnership, enforced by a partial
-  unique index. A request alone changes nothing: no effect on accrual, rates, invoices, holds or payouts (the
+  creator (the creator's owner), with an optional reason. At most one is open per partnership AND side, enforced by a
+  partial unique index, so a side's answer never depends on whether the other side has asked (both may be open at once). A request alone changes nothing: no effect on accrual, rates, invoices, holds or payouts (the
   affiliation is not touched until an administrator approves).
 * Append-only in the sense of the repository's records: no row is ever deleted or truncated, whoever asks, and a row's
   content never changes. A guard trigger lets a row move exactly once, from 'open' to 'withdrawn' (the requester),
@@ -19,7 +19,9 @@ Revises: 9011 (the agency profile; both are placeholders, so the chain is one: 0
   the creator side by its own creator, and only the creator's OWNER may ask (not a linked account, not an administrator).
   The agency's access must be 'full' (0080); a partnership that is refused or terminated cannot be asked about.
 * Approval calls 0070's agency_affiliation_terminate in the SAME transaction with the cause agency_request or
-  creator_request, so the effective time is the moment of approval and 0070's step-up (agency.affiliation.terminate on
+  creator_request, taken from the STORED request's side (never from the caller; the grant must carry it), and moves the
+  other side's open request to 'closed' through the trigger below. A request that was withdrawn, decided or closed
+  meanwhile terminates nothing (the caller rolls back, so the grant stays unspent), so the effective time is the moment of approval and 0070's step-up (agency.affiliation.terminate on
   the partnership with {cause}) is the administrator's one passkey. 0070's definer is not redrawn. A refusal is its own
   step-up action, agency.termination_request.refuse, on agency-termination-request:{id}.
 * If the partnership ends another way first (an administrator's termination, an agency closure, a refusal of an
@@ -94,7 +96,7 @@ TABLE_SQL = f"""
         CHECK (CASE WHEN state IN ('approved', 'refused') THEN closed_by_user_id IS NOT NULL AND decision_note IS NOT NULL
                     ELSE closed_by_user_id IS NULL AND decision_note IS NULL END)
     );
-    CREATE UNIQUE INDEX {REQUESTS}_one_open ON public.{REQUESTS} (affiliation_id) WHERE state = 'open';
+    CREATE UNIQUE INDEX {REQUESTS}_one_open_per_side ON public.{REQUESTS} (affiliation_id, side) WHERE state = 'open';
     CREATE INDEX {REQUESTS}_affiliation_idx ON public.{REQUESTS} (affiliation_id, created_at DESC);
     CREATE INDEX {REQUESTS}_state_idx ON public.{REQUESTS} (state, created_at)
 """
@@ -251,7 +253,10 @@ DECIDE_SQL = f"""
         IF NOT FOUND THEN
             RETURN 'not_found';
         END IF;
-        -- the partnership first, then the request: the order a termination by another path takes (its trigger)
+        -- 0070's order: the agency row, then the partnership, then the request last (the trigger of a termination by
+        -- another path takes the same order); a closure holds the agency row FOR UPDATE
+        PERFORM 1 FROM public.agencies g JOIN public.agency_affiliations f ON f.agency_id = g.id
+        WHERE f.id = r.affiliation_id FOR SHARE OF g;
         PERFORM 1 FROM public.agency_affiliations WHERE id = r.affiliation_id FOR UPDATE;
         SELECT * INTO r FROM public.{REQUESTS} WHERE id = p_request FOR UPDATE;
         IF r.state <> 'open' THEN

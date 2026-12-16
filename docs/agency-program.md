@@ -262,9 +262,9 @@ The creator keeps its account, donations and normal operation.
 
 - **A request alone changes nothing:** no effect on the rate in force, accrual, invoices, holds, payouts or the
   partnership's state. Earned commission stays as OD-P5 says (0070).
-- **One open request per partnership**, enforced by a partial unique index (`state = 'open'`); whichever side asked
-  first. The other side's attempt answers 409 `already_open` (it learns only that a request is open, not whose or why),
-  until the first is withdrawn, decided or closed.
+- **One open request per partnership and side**, enforced by a partial unique index (`state = 'open'`). A side's answer
+  never depends on the other side, so neither learns that the other asked; both may be open at once. Approving one ends
+  the partnership and moves the other to `closed` in the same transaction.
 - **The other side never sees a request or its reason:** the agency lists only the agency's own requests and the creator
   reads only the creator's. A requester sees its own request's state, its own reason and the dates, **never the
   administrator's note**. After an approval the other side sees what it sees for any termination: the partnership
@@ -275,8 +275,10 @@ The creator keeps its account, donations and normal operation.
   rewritten or deleted, whoever asks (a guard trigger; no runtime role writes the table).
 - **Who may ask:** the agency's owner account while the agency's portal access is `full`; the creator's owner (the user
   that owns the creator). A partnership that is refused or terminated cannot be asked about (409 `not_requestable`).
-- **Races:** the locks are always taken in one order (agency row, partnership, request). An approval racing another
-  termination ends the partnership exactly once: the loser answers `not_open` or `not_terminable`.
+- **Races:** the locks are always taken in 0070's order (agency row, partnership, request last). An approval racing another
+  termination, a withdrawal or an agency closure ends the partnership exactly once: the loser answers `not_open` or
+  `not_terminable`. The cause comes from the stored request's side; a request decided, withdrawn or closed meanwhile
+  terminates nothing and leaves the grant unspent.
 - A refusal is a step-up action of its own; an approval needs no second passkey (it is 0070's termination).
 - Restore: see `docs/backup-recovery.md` ("Agency termination requests").
 

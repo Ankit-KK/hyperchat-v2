@@ -7828,7 +7828,7 @@ def test_agency_termination_requests_round_trip_and_the_downgrade_refuses_while_
                 "RETURNING id", (gid, invitation, signup, "a" * 64)).fetchone()[0]
             request = conn.execute("INSERT INTO public.agency_termination_requests (affiliation_id, side, "
                                    "agency_account_id) VALUES (%s, 'agency', %s) RETURNING id", (aff, acct)).fetchone()[0]
-            with pytest.raises(Exception, match="agency_termination_requests_one_open"):  # one open per partnership
+            with pytest.raises(Exception, match="agency_termination_requests_one_open_per_side"):  # one open per partnership and side
                 conn.execute("INSERT INTO public.agency_termination_requests (affiliation_id, side, agency_account_id) "
                              "VALUES (%s, 'agency', %s)", (aff, acct))
         try:

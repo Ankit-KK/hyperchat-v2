@@ -4,7 +4,7 @@ Either side of one partnership may ask to end it: the agency's owner (through th
 by the invitation that created it) or the creator's owner (through the creator dashboard). An administrator approves or
 refuses with a note and a passkey. A request alone changes nothing; an approval is 0070's termination (cause
 agency_request or creator_request) in the same transaction, so the time is the moment of approval. The database owns
-every rule (migration 9012); this module validates the request and shapes the answers. The other side never sees a
+every rule (migration 9012; one open request per partnership AND side, so a side never learns whether the other asked); this module validates the request and shapes the answers. The other side never sees a
 request or its reason, and a requester never sees the administrator's note.
 """
 

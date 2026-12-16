@@ -122,12 +122,37 @@ def test_the_creators_owner_asks_and_the_agency_never_sees_it(portal):  # noqa: 
     assert p.b.get(LIST_A, headers=AGENCY).json() == {"requests": []}  # the agency sees no creator request
     assert "request" not in str(p.b.get("/api/v1/agency/invitations", headers=AGENCY).json())
     assert p.b.post(f"/api/v1/agency/termination-requests/{mine['id']}/withdraw", headers=p.h).status_code == 404
-    assert creator_ask(p).status_code == 409  # one open request per partnership
-    assert ask(p).status_code == 409  # whichever side asked first (only that one is open: the database's rule)
+    assert creator_ask(p).status_code == 409  # one open request per partnership and side
+    both = ask(p, "the agency also asks")  # the other side's answer does not depend on the creator's request
+    assert both.status_code == 201, both.text
     done = p.cb.post(creator_url(p.local, "/withdraw"), headers=p.ch)
     assert done.status_code == 200 and done.json()["state"] == "withdrawn"
     assert p.cb.post(creator_url(p.local, "/withdraw"), headers=p.ch).status_code == 404  # nothing open
-    assert ask(p).status_code == 201
+    assert creator_ask(p).status_code == 201
+
+
+def test_a_side_cannot_tell_whether_the_other_side_has_asked(portal):  # noqa: F811
+    asked, quiet = partnership(portal, "tr-blind-a"), partnership(portal, "tr-blind-b")
+    assert creator_ask(asked, "first").status_code == 201  # only on `asked` has the creator asked
+    shape = lambda r: (r.status_code, sorted(r.json()["request"]) if r.status_code == 201 else r.json())  # noqa: E731
+    assert shape(ask(asked, "x")) == shape(ask(quiet, "x"))  # the agency's first answer is identical
+    assert shape(ask(asked, "y")) == shape(ask(quiet, "y"))  # and so is its repeat (409 on both)
+    assert ask(asked, "y").status_code == 409
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.agency_termination_requests WHERE affiliation_id = %s "
+                            "AND state = 'open'", (asked.aff,)).fetchone()[0] == 2  # both sides open at once
+
+
+def test_an_approval_ends_the_partnership_and_closes_the_other_sides_request_with_it(portal):  # noqa: F811
+    p = partnership(portal, "tr-both")
+    a, h = admin(portal, "tr-both-root")
+    mine = ask(p).json()["request"]["id"]
+    theirs = creator_ask(p).json()["request"]["id"]
+    assert a.post(f"{ADM}/{theirs}/approve", json={"note": "the creator's"}, headers=h).status_code == 200
+    assert aff_row(p.aff)[:3] == ("terminated", True, "creator_request")
+    assert request_row(theirs)[0] == "approved" and request_row(mine)[0] == "closed"
+    assert p.b.get(LIST_A, headers=AGENCY).json()["requests"][0]["state"] == "closed"
+    assert a.post(f"{ADM}/{mine}/approve", json={"note": "late"}, headers=h).status_code == 409
 
 
 def test_only_the_creators_owner_may_use_the_creator_routes(portal):  # noqa: F811
@@ -359,6 +384,85 @@ def test_a_new_request_racing_a_termination_never_leaves_an_open_request(portal)
         with fixture_db() as conn:
             assert conn.execute("SELECT count(*) FROM public.agency_termination_requests WHERE affiliation_id = %s "
                                 "AND state = 'open'", (p.aff,)).fetchone()[0] == 0
+
+
+def test_an_approval_racing_a_withdrawal_or_an_agency_closure_terminates_at_most_once(portal):  # noqa: F811
+    admin(portal, "tr-race3-root")
+    admin_user = admin_id("tr-race3-root")
+    for round_ in range(3):
+        p = partnership(portal, f"tr-rw{round_}")
+        with fixture_db() as conn:
+            acct = conn.execute("SELECT id FROM public.agency_accounts WHERE agency_id = %s", (p.agency,)).fetchone()[0]
+        rid = ask(p).json()["request"]["id"]
+        gate, results = threading.Barrier(2), {}
+
+        def decide():
+            with fixture_db() as conn:
+                gate.wait(10)
+                results["decide"] = conn.execute("SELECT public.agency_termination_request_decide(%s, %s, 'approve', "
+                                                 "'race')", (rid, admin_user)).fetchone()[0]
+
+        def withdraw():
+            with fixture_db() as conn:
+                gate.wait(10)
+                results["withdraw"] = conn.execute("SELECT public.agency_termination_request_withdraw(%s, %s, NULL)",
+                                                   (rid, acct)).fetchone()[0]
+
+        threads = [threading.Thread(target=decide), threading.Thread(target=withdraw)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        assert not any(t.is_alive() for t in threads), "a deadlock"
+        outcomes = (results["decide"], results["withdraw"])
+        assert outcomes in (("approved", "not_open"), ("not_open", "withdrawn")), outcomes
+        if outcomes[0] == "approved":  # the approval won: the partnership ended with the requester's cause
+            assert aff_row(p.aff)[:3] == ("terminated", True, "agency_request") and request_row(rid)[0] == "approved"
+        else:  # the withdrawal won: nothing was terminated
+            assert aff_row(p.aff)[:2] == ("pending_identity", False) and request_row(rid)[0] == "withdrawn"
+
+    for round_ in range(3):
+        q = partnership(portal, f"tr-rc{round_}")
+        rid = ask(q).json()["request"]["id"]
+        gate, results = threading.Barrier(2), {}
+
+        def decide_q():
+            with fixture_db() as conn:
+                gate.wait(10)
+                results["decide"] = conn.execute("SELECT public.agency_termination_request_decide(%s, %s, 'approve', "
+                                                 "'race')", (rid, admin_user)).fetchone()[0]
+
+        def close_q():
+            with fixture_db() as conn:
+                gate.wait(10)
+                results["close"] = conn.execute("SELECT public.agency_close(%s, %s, 'agency_request', 'race')",
+                                                (q.agency, admin_user)).fetchone()[0]
+
+        threads = [threading.Thread(target=decide_q), threading.Thread(target=close_q)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        assert not any(t.is_alive() for t in threads), "a deadlock"
+        assert results["close"] == "closed" and results["decide"] in ("approved", "not_open"), results
+        state, ended, cause, _ = aff_row(q.aff)
+        assert (state, ended) == ("terminated", True)
+        assert cause == ("agency_request" if results["decide"] == "approved" else "agency_closed")
+        assert request_row(rid)[0] == ("approved" if results["decide"] == "approved" else "closed")
+
+
+def test_a_request_decided_withdrawn_or_closed_meanwhile_terminates_nothing(portal):  # noqa: F811
+    p = partnership(portal, "tr-stale")
+    a, h = admin(portal, "tr-stale-root")
+    rid = ask(p).json()["request"]["id"]
+    assert p.b.post(f"/api/v1/agency/termination-requests/{rid}/withdraw", headers=p.h).status_code == 200
+    before = aff_row(p.aff)
+    r = a.post(f"{ADM}/{rid}/approve", json={"note": "too late"}, headers=h)
+    assert r.status_code == 409 and aff_row(p.aff) == before == ("pending_identity", False, None, None)
+    with db() as conn:
+        assert conn.execute("SELECT public.agency_termination_request_decide(%s, %s, 'refuse', 'x')",
+                            (rid, admin_id("tr-stale-root"))).fetchone()[0] == "not_open"
+    assert request_row(rid)[0] == "withdrawn"
 
 
 # ── the database ───────────────────────────────────────────────────────────────────────────────────────────────
