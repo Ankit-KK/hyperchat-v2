@@ -24,10 +24,15 @@ RESERVED_SLUGS = frozenset({
     "privacy-policy", "public", "register", "renew-hyperchat-brand-ambassador", "reset-password",
     "reset-password-request", "selected-as-hyperchat-brand-ambassador", "settings", "signup", "sitemap", "static",
     "status", "support", "terms", "terms-and-conditions", "www",
+    # Pages the frontend serves on the public host (the agency invitation link {public}/apply?agency_invite=).
+    "apply",
     # The marketing site's paths and static folders, forwarded on the apex (PDP v2.0 addendum §2.1, owner R6
     # 2026-11-26), plus robots (robots.txt). Any new marketing route needs its name reserved here first.
     "company", "creators", "demo-signup", "features", "images", "intro", "legal-archive", "licenses", "mascot",
-    "partners", "robots", "sculpture", "shipping", "social", "viewer-terms", "whats-new",
+    "partner-program", "partners", "robots", "sculpture", "shipping", "social", "viewer-terms", "whats-new",
+    # The website's other files at the root (404.html, index.html) and its donation prototype, which stays off the
+    # forwarding list (a 404 on the apex) but must never become a creator's page (owner W-1, 2026-12-08).
+    "404", "index", "donation-page-priview",
 })
 ORDER_PREFIX = re.compile(r"[a-z0-9]{1,10}_rp_")  # legacy shape ("sx_rp_"); our order ids stay <= 40 characters
 CREATOR_NAME_MAX = 100
@@ -198,6 +203,7 @@ class AdminService:
             "unclaimed": (409, "The creator has no owner yet"),
             "account_not_configured": (409, "The creator's Razorpay account is not configured on this server"),
             "kyc_required": (409, "The creator's owner has no approved identity verification (KYC)"),
+            "legal_acceptance_required": (409, "The creator's owner has not accepted the current legal documents"),
             "restricted": (409, "The creator has an open KYC restriction"),
             "no_owner": (409, "The creator's owner is missing or inactive"),
             "account_changed": (409, "The creator's Razorpay account changed; please retry"),
@@ -305,10 +311,11 @@ class AdminService:
         security_event("user_sessions_revoked", level=20, user_id=admin.id, target_user_id=user_id, count=revoked)
         return {"sessions_revoked": revoked}
 
-    async def list_invites(self, *, status: str, limit: int) -> dict:
+    async def list_invites(self, *, status: str, limit: int, offset: int) -> dict:
         if status not in ("pending", "all"):
             raise AuthError(400, "status must be 'pending' or 'all'", "bad_status")
-        return {"invites": [public_invite(r) for r in await self.repo.list_invites(status=status, limit=limit)]}
+        rows, total = await self.repo.list_invites(status=status, limit=limit, offset=offset)
+        return {"total": total, "limit": limit, "offset": offset, "invites": [public_invite(r) for r in rows]}
 
     async def revoke_invite(self, admin: User, invite_id: str) -> dict:
         invite_id = _uuid_or_404(invite_id, "Invite")

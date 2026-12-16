@@ -54,6 +54,8 @@ def test_tiers_end_to_end_admin_session_answers_only_to_the_admin_host(env, monk
     with _client(monkeypatch, None) as client:
         assert client.post("/api/v1/auth/login", json={"email": "tier-admin" + DOMAIN} | creds,
                            headers={"origin": FRONT}).status_code == 403  # donor tier: no login
+        r = client.post("/api/v1/auth/login", json={"email": "tier-admin" + DOMAIN} | creds, headers=dash)
+        assert r.status_code == 403 and "set-cookie" not in r.headers  # B9: no admin session off the admin host
         r = client.post("/api/v1/auth/login", json={"email": "tier-admin" + DOMAIN} | creds, headers=admin_host)
         assert r.status_code == 200 and r.json()["user"]["role"] == "admin" and r.json()["csrf_token"]
         assert client.get("/api/v1/admin/users", headers=admin_host).status_code == 200

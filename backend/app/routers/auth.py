@@ -82,7 +82,8 @@ async def login(body: LoginIn, request: Request, response: Response) -> dict:
     svc = auth_service(request)
     if not svc.origin_allowed(request.headers.get("origin")):  # login CSRF protection
         raise AuthError(403, "Request origin not allowed", "bad_origin")
-    user, issued = await svc.login(body.email, body.password, client_ip(request), request.headers.get("user-agent"))
+    user, issued = await svc.login(body.email, body.password, client_ip(request), request.headers.get("user-agent"),
+                                   request.headers.get("origin"))
     return _signed_in(response, request, user, issued)
 
 
@@ -177,7 +178,8 @@ def _safe_path(path: str | None) -> bool:
 def _safe_redirect(target: str | None, settings: Settings) -> str:
     """G3: the absolute Google sign-in success target. A relative path (the original safe-path rule) lands on the
     dashboard URL; an absolute URL only when its origin is allow-listed (HYPERCHAT_GOOGLE_REDIRECT_ORIGINS, default
-    the dashboard URL's origin) and its path passes the same rule; anything else falls back to the dashboard."""
+    the dashboard URL's origin) and its path passes the same rule; anything else falls back to the dashboard host's
+    root ("/dashboard" there is the frontend's internal path segment, which answers 404)."""
     base = settings.dashboard_link_url
     if _safe_path(target):
         return base + target
@@ -185,10 +187,10 @@ def _safe_redirect(target: str | None, settings: Settings) -> str:
         parts = urlsplit(target or "")
         origin = normalize_origin(f"{parts.scheme}://{parts.netloc}")
     except (OriginError, ValueError):
-        return base + "/dashboard"
+        return base + "/"
     path = parts.path or "/"
     if origin not in settings.google_redirect_tier or not _safe_path(path) or parts.fragment:
-        return base + "/dashboard"
+        return base + "/"
     return origin + path + (f"?{parts.query}" if parts.query else "")
 
 
@@ -212,7 +214,8 @@ async def google_callback(request: Request, code: str | None = None, state: str 
     payload = verify_payload(svc.secret, request.cookies.get(OAUTH_COOKIE))
 
     def fail(reason: str) -> RedirectResponse:
-        resp = RedirectResponse(f"{svc.settings.auth_link_url}/auth?error={quote(reason)}", status_code=302)
+        # The auth host's sign-in page is its root: "/auth" is the frontend's internal path segment (answers 404)
+        resp = RedirectResponse(f"{svc.settings.auth_link_url}/?error={quote(reason)}", status_code=302)
         resp.delete_cookie(OAUTH_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
         return resp
 

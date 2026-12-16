@@ -33,8 +33,9 @@ def application(local: str, mobile: str = "+91 90000 11111", youtube: str | None
 
 
 def redeem(token: str, signup_id: str) -> tuple:
+    """0064's redemption, as the owner: since 0078 only agency_signup_redeem (a confirmed application) reaches it."""
     import hashlib
-    with db() as conn:
+    with fixture_db() as conn:
         return conn.execute("SELECT o_result, o_affiliation_id::text FROM public.agency_invitation_redeem(%s, %s, %s, %s)",
                             (hashlib.sha256(token.encode()).hexdigest(), signup_id, *AGREEMENT)).fetchone()
 
@@ -200,14 +201,6 @@ def test_no_runtime_role_writes_invitations_or_affiliations_or_runs_the_match(po
             conn.execute("SELECT token_hash FROM public.agency_invitations")
 
 
-def test_the_signup_form_is_unchanged(portal):  # noqa: F811
-    """CR-07 wiring waits for OD-P1, P2, P3 and P6: the public form still refuses any agency field."""
-    r = portal.post("/api/v1/public/signups", json={"name": "A", "email": "agi-form" + DOMAIN,
-                                                    "mobile_number": "+91 90000 00000", "agency_invite": "x"},
-                    headers=ORIGIN)
-    assert r.status_code == 422
-
-
 # ── the agency dashboard: own aggregates only ─────────────────────────────────────────────────────────────────────
 
 DASH = "/api/v1/agency/dashboard"
@@ -231,7 +224,7 @@ def test_the_dashboard_counts_only_this_agencys_records_by_coarse_status(portal)
     r = b.get(DASH, headers=AGENCY)
     assert r.status_code == 200, r.text
     assert r.json() == {
-        "agency": {"id": agency_id, "name": "Northwind Talent", "status": "active"},
+        "agency": {"id": agency_id, "name": "Northwind Talent", "status": "active", "portal_access": "full"},  # 0080
         "invitations": {"active": 1, "redeemed": 2, "closed": 1, "expired": 0, "revoked": 1, "total": 5},
         # review and identity stages are both "pending": the agency cannot tell an ambiguous match apart
         "affiliations": {"pending": 2, "active": 0, "closed": 1, "total": 3},

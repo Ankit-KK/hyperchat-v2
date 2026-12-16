@@ -148,6 +148,16 @@ async def list_affiliations(request: Request, state: str = "needs_admin_review",
         return {"affiliations": [_iso(r) for r in await cur.fetchall()]}
 
 
+@affiliations_router.get("/margin-warnings")
+async def margin_warnings(request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    """OD-P8-3 renegotiation warnings (admin only): the creator's fee now below the rate in force, or the margin now
+    below zero (or below the owner-approved minimum) at current costs. The alert itself is the 0088 monitor's."""
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT agency_id::text, affiliation_id::text, warning, rate_bp, fee_bp, cost_bp, margin_bp "
+                          "FROM public.agency_commission_margin_warnings()")
+        return {"warnings": await cur.fetchall()}
+
+
 @affiliations_router.get("/{affiliation_id}")
 async def get_affiliation(affiliation_id: str, request: Request,
                           current: CurrentUser = Depends(require_admin)) -> dict:
@@ -191,7 +201,6 @@ async def resolve_affiliation(affiliation_id: str, body: AffiliationDecision, re
 
 # ── admin: the negotiated commission rate of an affiliation (fail-closed; nothing accrues here) ──────────────────
 
-DOMESTIC_BREAK_EVEN_BP = 864  # owner 12-04: flag only (OD-P8 pending), never a refusal
 _RATE_REFUSALS = {
     "not_authorized": (403, "Only an active administrator can set a commission rate"),
     "reason_required": (400, "reason is required (at most 500 characters)"),
@@ -204,6 +213,12 @@ _RATE_REFUSALS = {
     "platform_share_unknown": (409, "The creator's platform fee is not available yet (L-FEE-1): every rate is refused"),
     "zero_fee_creator": (409, "The creator's platform fee is 0 %: no commission can come from it"),
     "above_platform_fee": (409, "The rate is above the creator's platform fee"),
+    # 0081 (OD-P8-2): the margin is calculated from the owner's validated cost inputs, never assumed
+    "no_cost_inputs": (409, "No validated cost inputs are recorded yet: every rate is refused"),
+    "cost_inputs_incomplete": (409, "A payment provider and currency in use has incomplete cost inputs: every rate is "
+                                    "refused until the owner records them"),
+    "loss_not_approved": (409, "This rate is below break-even and the owner has not approved this loss (or the "
+                               "approval is used, withdrawn or does not cover it)"),
 }
 
 
@@ -223,12 +238,13 @@ async def list_commission_rates(affiliation_id: str, request: Request,
         await cur.execute("SELECT 1 FROM public.agency_affiliations WHERE id = %s", (affiliation_id,))
         if await cur.fetchone() is None:
             raise AuthError(404, "Affiliation not found", "not_found")
-        await cur.execute("SELECT id::text, rate_bp, previous_rate_bp, effective_from, set_by::text, reason, "
-                          "created_at FROM public.agency_commission_rates WHERE affiliation_id = %s "
-                          "ORDER BY effective_from DESC", (affiliation_id,))
-        # Non-blocking: above 864 bp HyperChat's margin on a Razorpay domestic donation turns negative (Phase 0 04 §7)
-        rates = [{**_iso(r), "above_domestic_break_even": r["rate_bp"] > DOMESTIC_BREAK_EVEN_BP}
-                 for r in await cur.fetchall()]
+        # 0081: each rate's estimated margin, calculated at the time it was set (no hardcoded break-even)
+        await cur.execute("SELECT r.id::text, r.rate_bp, r.previous_rate_bp, r.effective_from, r.set_by::text, "
+                          "r.reason, r.created_at, m.fee_bp, m.cost_bp, m.break_even_bp, m.margin_bp, "
+                          "m.loss_approval_id::text FROM public.agency_commission_rates r "
+                          "LEFT JOIN public.agency_commission_rate_margins m ON m.rate_id = r.id "
+                          "WHERE r.affiliation_id = %s ORDER BY r.effective_from DESC", (affiliation_id,))
+        rates = [_iso(r) for r in await cur.fetchall()]
         await cur.execute("SELECT ceiling_bp FROM public.agency_commission_policy")
         ceiling = (await cur.fetchone())["ceiling_bp"]
     return {"rates": rates, "ceiling_bp": ceiling}

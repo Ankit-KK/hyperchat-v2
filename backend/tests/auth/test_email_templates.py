@@ -14,7 +14,7 @@ TO = "invitee@example.invalid"
 SITE = "https://www.hyperchat.space"
 
 
-@pytest.mark.parametrize("template", ["invite", "reset-password"])
+@pytest.mark.parametrize("template", ["invite", "reset-password", "creator-activated"])
 def test_every_placeholder_is_filled_and_the_link_appears_only_escaped(template):
     email = render(template, TO, URL)
     for part in (email.html, email.text, email.subject):
@@ -26,7 +26,7 @@ def test_every_placeholder_is_filled_and_the_link_appears_only_escaped(template)
     assert email.subject == SUBJECTS[template]
 
 
-@pytest.mark.parametrize("template", ["invite", "reset-password"])
+@pytest.mark.parametrize("template", ["invite", "reset-password", "creator-activated"])
 def test_plain_text_fallback_carries_the_link_on_line_four(template):
     lines = render(template, TO, URL).text.split("\n")
     assert lines[0] == SUBJECTS[template] and lines[3] == URL
@@ -81,7 +81,7 @@ def _contrast(a, b):
     return (hi + 0.05) / (lo + 0.05)
 
 
-@pytest.mark.parametrize("template", ["invite", "reset-password"])
+@pytest.mark.parametrize("template", ["invite", "reset-password", "creator-activated"])
 def test_text_on_the_white_card_meets_wcag_aa(template):
     html = render(template, TO, URL).html
     card = html.split("<!-- Card -->", 1)[1].split("<!-- Footer -->", 1)[0]
@@ -89,3 +89,24 @@ def test_text_on_the_white_card_meets_wcag_aa(template):
     assert text_colors and all(_contrast(c, "#FFFFFF") >= 4.5 for c in text_colors), text_colors
     for bg in set(re.findall(r'(?:background-color:|fillcolor=")(#[0-9A-Fa-f]{6})', card)) - {"#FFFFFF"}:
         assert _contrast("#FFFFFF", bg) >= 4.5, bg  # white button label
+
+
+def test_the_agency_confirmation_names_the_agency_escaped_and_the_notice_names_none():
+    """0078: confirming an agency-linked application accepts the agreement, so the email names the inviting agency
+    (escaped: the name is the agency's own text); the "not eligible" notice names no agency and no account."""
+    email = render("confirm-application-agency", TO, URL, AgencyName='North<b>wind</b> & "Co"')
+    for part in (email.html, email.text, email.subject):
+        assert "{{" not in part and "}}" not in part
+    assert "North&lt;b&gt;wind&lt;/b&gt; &amp; &quot;Co&quot;" in email.html and "<b>wind" not in email.html
+    assert 'North<b>wind</b> & "Co"' in email.text and email.text.splitlines()[3] == URL
+    assert email.html.count(SAFE) == 4 and "expires in 1 hour" in email.html
+    notice = render("agency-invitation-not-eligible", TO, SITE)
+    assert "{{" not in notice.html and notice.text.splitlines()[3] == SITE
+    assert "not eligible" in notice.html and "agency" in notice.html
+    status = render("agency-application-status", TO, SITE, Status="It's <waiting>.", AsOf="15 December 2026")
+    assert "{{" not in status.html and status.text.splitlines()[3] == SITE
+    assert "&lt;waiting&gt;" in status.html and "It's <waiting>." in status.text
+    for part in (status.html, status.text):
+        assert "15 December 2026" in part and "If you didn't apply, ignore this email" in part
+    with pytest.raises(ValueError, match="unfilled placeholder"):
+        render("confirm-application-agency", TO, URL)  # never sent without the agency's name

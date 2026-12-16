@@ -10,7 +10,8 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: "bg-primary text-primary-foreground hover:opacity-90",
+        // primary-fill: the copper that passes 4.5:1 with the button's charcoal text (tokens.css), hover included
+        primary: "bg-primary-fill text-primary-foreground hover:bg-primary-fill-hover",
         secondary: "border border-border bg-background hover:bg-muted",
         destructive: "bg-destructive text-destructive-foreground hover:opacity-90",
         ghost: "hover:bg-muted",

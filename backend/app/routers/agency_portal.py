@@ -8,7 +8,7 @@ import uuid
 from typing import Literal
 
 import psycopg
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
@@ -54,6 +54,17 @@ class AgencyAcceptIn(BaseModel):
     password: StrictStr = Field(max_length=1024)
 
 
+class AgencyForgotIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: StrictStr = Field(max_length=254)
+
+
+class AgencyResetIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: StrictStr = Field(max_length=256)
+    new_password: StrictStr = Field(max_length=1024)
+
+
 def _signed_in(response: Response, request: Request, token: str, csrf: str) -> dict:
     set_agency_cookie(response, agency_auth(request), token)
     return {"csrf_token": csrf}
@@ -75,6 +86,25 @@ async def agency_accept_invite(body: AgencyAcceptIn, request: Request, response:
     token, csrf = await svc.accept_invite(body.token, body.password, client_ip(request),
                                           request.headers.get("user-agent"))
     return _signed_in(response, request, token, csrf)
+
+
+@portal_router.post("/auth/password/forgot", status_code=202)
+async def agency_forgot_password(body: AgencyForgotIn, request: Request, background: BackgroundTasks) -> dict:
+    """Request an agency owner reset link (migration 0079). The same answer whether or not the address has an agency
+    account; the lookup and the email run after the response. Never touches a HyperChat (creator) account."""
+    svc = agency_auth(request)
+    require_agency_origin(request, required=True)
+    await svc.request_reset(body.email, client_ip(request), background.add_task, request.app.state.auth.sender)
+    return {"message": "If an agency account exists for this email, a reset link has been sent."}
+
+
+@portal_router.post("/auth/password/reset")
+async def agency_reset_password(body: AgencyResetIn, request: Request) -> dict:
+    """Spend a reset link once: sets the new password and signs every agency session of the account out."""
+    svc = agency_auth(request)
+    require_agency_origin(request, required=True)
+    await svc.reset_password(body.token, body.new_password, client_ip(request))
+    return {"message": "Password has been reset. You can now sign in to the partner portal with your new password."}
 
 
 @portal_router.get("/auth/session")
@@ -151,7 +181,10 @@ _AGENCY_SQL = """
            (SELECT CASE WHEN i.accepted_at IS NOT NULL THEN 'accepted' WHEN i.revoked_at IS NOT NULL THEN 'revoked'
                         WHEN i.expires_at <= now() THEN 'expired' ELSE 'pending' END
             FROM public.agency_owner_invites i WHERE i.agency_id = g.id ORDER BY i.created_at DESC, i.id LIMIT 1)
-           AS owner_invite
+           AS owner_invite,
+           EXISTS (SELECT 1 FROM public.agency_for_cause_holds h WHERE h.agency_id = g.id
+                   AND h.affiliation_id IS NULL AND NOT EXISTS
+                   (SELECT 1 FROM public.agency_for_cause_decisions d WHERE d.hold_id = h.id)) AS for_cause_hold_open
     FROM public.agencies g
     JOIN public.agency_applications a ON a.agency_id = g.id
     LEFT JOIN public.agency_accounts acct ON acct.agency_id = g.id
@@ -208,6 +241,45 @@ async def _withdraw(request: Request, invite_id: str, actor_id: str) -> None:
                        invite_id=invite_id)
 
 
+def margin_summary(rows: list[dict]) -> dict:
+    """The one definition of an agency's margin and loss (0081, OD-P8-2): a margin per partnership; the agency's net is
+    their sum, its loss the sum of the negative ones only. Per currency, never mixed, plus an INR total from the
+    recorded INR amounts. Cost is estimated until settlement data exists; donations on a pair without complete costs
+    are counted as cost unknown and left out of the margin."""
+    per_currency: dict[str, dict] = {}
+    inr_by_partnership: dict[str, int] = {}
+    for r in rows:
+        c = per_currency.setdefault(r["currency"], {"net_margin_minor": 0, "loss_minor": 0, "cost_unknown": 0})
+        c["net_margin_minor"] += r["margin_minor"]
+        c["loss_minor"] += min(r["margin_minor"], 0)
+        c["cost_unknown"] += r["cost_unknown"]
+        inr_by_partnership[r["affiliation_id"]] = inr_by_partnership.get(r["affiliation_id"], 0) + r["margin_inr_paise"]
+    return {"by_currency": per_currency, "inr_total": {
+        "net_margin_paise": sum(inr_by_partnership.values()),
+        "loss_paise": sum(v for v in inr_by_partnership.values() if v < 0)}, "cost_estimated": True}
+
+
+@admin_agencies_router.get("/{agency_id}/margins")
+async def agency_margins(agency_id: str, request: Request, current: CurrentUser = Depends(require_admin)) -> dict:
+    """Estimated and actual commission margins of one agency (0081, admin only; nothing of this reaches the agency
+    portal or a creator): per partnership and currency, the summary, and the agency's renegotiation warnings. The cost
+    is estimated on the gross as recognized, before refunds (a provider may keep its fee); platform and commission are
+    net of refunds."""
+    agency_id = _agency_id(agency_id)
+    if not await _agencies(request, "g.id = %s", (agency_id,)):
+        raise AuthError(404, "Agency not found", "not_found")
+    async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute("SELECT affiliation_id::text, currency, donations, cost_unknown, gross_minor, platform_minor, "
+                          "commission_minor, commission_held_minor, cost_minor, margin_minor, gross_inr_paise, "
+                          "platform_inr_paise, commission_inr_paise, commission_held_inr_paise, cost_inr_paise, "
+                          "margin_inr_paise FROM public.agency_commission_margins(%s)", (agency_id,))
+        rows = await cur.fetchall()
+        await cur.execute("SELECT affiliation_id::text, warning, rate_bp, fee_bp, cost_bp, margin_bp "
+                          "FROM public.agency_commission_margin_warnings() WHERE agency_id = %s", (agency_id,))
+        warnings = await cur.fetchall()
+    return {"partnerships": rows, "summary": margin_summary(rows), "warnings": warnings}
+
+
 @admin_agencies_router.post("/{agency_id}/owner-invite", status_code=201)
 async def invite_agency_owner(agency_id: str, request: Request, current: CurrentUser = Depends(require_admin),
                               stepup: StepUp = Depends(step_up("agency.owner.invite"))) -> dict:
@@ -253,14 +325,83 @@ _CLOSE_REFUSALS = {
 }
 
 
+class AgencySuspendIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cause: Literal["agency_request", "admin_decision", "for_cause"]
+    note: StrictStr = Field(min_length=1, max_length=500)
+
+
+class AgencyReinstateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: StrictStr = Field(min_length=1, max_length=500)
+
+
+_STATUS_REFUSALS = {
+    "not_authorized": (403, "Only an active administrator can change an agency's status"),
+    "bad_request": (400, "cause must be agency_request, admin_decision or for_cause"),
+    "reason_required": (400, "note is required (at most 500 characters)"),
+    "not_found": (404, "Agency not found"),
+    "not_active": (409, "Only an active agency can be suspended"),
+    "not_suspended": (409, "Only a suspended agency can be reinstated"),
+    "for_cause_hold": (409, "A for-cause hold is open: only the owner's recorded decision can lift it"),
+}
+
+
+async def _status_change(request: Request, grant, sql: str, params: tuple, done: str) -> None:
+    class _Refused(Exception):
+        pass
+    try:
+        async with request.app.state.db.connection() as conn, conn.transaction(), conn.cursor() as cur:
+            await consume(cur, grant)
+            await cur.execute(sql, params)
+            result = (await cur.fetchone())[0]
+            if result != done:
+                raise _Refused(result)
+    except _Refused as refused:
+        status, message = _STATUS_REFUSALS[str(refused)]
+        raise AuthError(status, message, str(refused)) from None
+
+
+@admin_agencies_router.post("/{agency_id}/suspend")
+async def suspend_agency(agency_id: str, body: AgencySuspendIn, request: Request,
+                         current: CurrentUser = Depends(require_admin),
+                         stepup: StepUp = Depends(step_up("agency.suspend"))) -> dict:
+    """Suspend an active agency (OD-P4; step-up agency.suspend on agency:{id} with {cause}). Its commission keeps being
+    recorded, on hold; it cannot submit invoices and none is approved. Cause for_cause also opens a for-cause hold
+    (OD-P5) that only the owner's recorded decision closes."""
+    agency_id = _agency_id(agency_id)
+    grant = stepup.bind(f"agency:{uid(agency_id)}", {"cause": body.cause})
+    await _status_change(request, grant, "SELECT public.agency_suspend(%s, %s, %s, %s)",
+                         (agency_id, current.user.id, body.cause, body.note), "suspended")
+    security_event("agency_suspended", level=20, user_id=current.user.id, agency_id=agency_id, reason=body.cause,
+                   client_ip=client_ip(request))
+    return {"agency": (await _agencies(request, "g.id = %s", (agency_id,)))[0]}
+
+
+@admin_agencies_router.post("/{agency_id}/reinstate")
+async def reinstate_agency(agency_id: str, body: AgencyReinstateIn, request: Request,
+                           current: CurrentUser = Depends(require_admin),
+                           stepup: StepUp = Depends(step_up("agency.reinstate"))) -> dict:
+    """Reinstate a suspended agency (step-up agency.reinstate on agency:{id}); refused while a for-cause hold is open.
+    Held commission is not released by this: the owner records the release (OD-P4)."""
+    agency_id = _agency_id(agency_id)
+    grant = stepup.bind(f"agency:{uid(agency_id)}", {})
+    await _status_change(request, grant, "SELECT public.agency_reinstate(%s, %s, %s)",
+                         (agency_id, current.user.id, body.note), "reinstated")
+    security_event("agency_reinstated", level=20, user_id=current.user.id, agency_id=agency_id,
+                   client_ip=client_ip(request))
+    return {"agency": (await _agencies(request, "g.id = %s", (agency_id,)))[0]}
+
+
 @admin_agencies_router.post("/{agency_id}/close")
 async def close_agency(agency_id: str, body: AgencyCloseIn, request: Request,
                        current: CurrentUser = Depends(require_admin),
                        stepup: StepUp = Depends(step_up("agency.close"))) -> dict:
     """End the partnership with an agency (step-up agency.close on agency:{id} with {cause}; final): it becomes
     closed, its open partnerships are terminated, its open invitations and owner invitations revoked and its portal
-    sessions revoked, in one transaction (audited with the cause). No commission, hold or invoice effect (OD-P4, OD-P5
-    open)."""
+    sessions revoked, in one transaction (audited with the cause). Commission earned before stays (OD-P5); a closure
+    not for cause leaves the owner a restricted portal (balance and invoice submission), a closure for cause locks the
+    portal and opens a for-cause hold (0080)."""
     agency_id = _agency_id(agency_id)
     grant = stepup.bind(f"agency:{uid(agency_id)}", {"cause": body.cause})
 

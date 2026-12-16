@@ -114,6 +114,24 @@ def test_payment_options_offer_both_gateways_abroad_and_only_razorpay_in_india(b
                                                                          "stripe_minimums": {}}
 
 
+def test_w8_payment_options_offer_stripe_only_while_its_own_readiness_holds(both):
+    """T-GP-33 (W8, migration 0088): in production (a launch gate), Stripe is offered only while
+    payment_launch_readiness().providers.stripe is ready; Razorpay is unaffected."""
+    make_streamer("authtest-at-optw8")
+    both.app_state.payments.stripe_minimums = {"USD": Decimal("5")}
+    asked = []
+
+    async def gate(gateway="razorpay"):
+        asked.append(gateway)
+        return (gateway != "stripe", [] if gateway != "stripe" else ["stripe_monitor_stale"])
+    both.app_state.payments.launch_gate = gate
+    try:
+        assert both.get(f"{P}/authtest-at-optw8/payment-options").json()["gateways"] == ["razorpay"]
+        assert asked == ["stripe"]
+    finally:
+        both.app_state.payments.launch_gate = None
+
+
 def test_a_razorpay_retry_reuses_its_order_and_a_switch_to_stripe_is_refused(both):
     out = pay(both, "authtest-at-rzp")
     orders = len(both.fake.orders)
@@ -196,22 +214,38 @@ def queue(payment_id: str) -> tuple:
                             (payment_id,)).fetchone()
 
 
+def listed(app, headers: dict, pid: str, state: str | None = None) -> tuple | None:
+    """GET /admin/payments/refund-queue (B5): (the filter, the row's state, who confirmed it), or None if not listed."""
+    r = app.get(Q, params={"state": state, "limit": 200} if state else {"limit": 200}, headers=headers)
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store", r.text
+    rows = [x for x in r.json()["refunds"] if x["payment_id"] == pid]
+    return (r.json()["state"], rows[0]["state"], rows[0]["operator_confirmed_by"]) if rows else None
+
+
 def confirm_refund(app, pid: str) -> None:
     """OD-A3 (a): a Stripe (pi_) duplicate reaches operator_confirmed only through the admin route (admin + CSRF), as
     one append-only row recording who, when, why and the partner's reference; never refunded without signed evidence."""
     body = {"reason": "asked the partner to refund (P-5)", "reference": "PARTNER-REF/2026-12-05#1"}
     plain = signed_in(app, "plain-rq" + secrets.token_hex(3) + DOMAIN)
     assert app.post(f"{Q}/{pid}/confirm", json=body, headers=plain).status_code == 403
+    assert app.get(Q, headers=plain).status_code == 403  # B5: the list is admin-only, like the confirm route
     admin = signed_in(app, "boss-rq" + secrets.token_hex(3) + DOMAIN, role="admin")
     assert app.post(f"{Q}/{pid}/confirm", json=body).status_code == 403  # no CSRF token
     assert app.post(f"{Q}/{pid}/confirm", json={**body, "reference": "bad ref"}, headers=admin).status_code == 400
     assert app.post(f"{Q}/pi_TESTnever1/confirm", json=body, headers=admin).status_code == 404
     assert app.post(f"{Q}/cs_test_x/confirm", json=body, headers=admin).status_code == 404
     assert queue(pid)[0] == "queued"
+    assert listed(app, admin, pid) == ("open", "queued", None)
     r = app.post(f"{Q}/{pid}/confirm", json=body, headers=admin)
     assert r.status_code == 200, r.text
     who = r.json()["confirmed_by"]
     assert queue(pid) == ("operator_confirmed", who, body["reference"], body["reason"], True)
+    with db() as conn:  # B5: hyperchat_app reads the confirmation through the view, never from the table
+        assert conn.execute("SELECT state, operator_confirmed_by::text FROM public.payment_refund_queue "
+                            "WHERE payment_id = %s", (pid,)).fetchone() == ("operator_confirmed", who)
+    # B5: a confirmed refund stays on the open list, with who confirmed it, until signed refund evidence arrives
+    assert listed(app, admin, pid) == ("open", "operator_confirmed", who)
+    assert listed(app, admin, pid, "queued") is None and listed(app, admin, pid, "all")[1] == "operator_confirmed"
     assert app.post(f"{Q}/{pid}/confirm", json=body, headers=admin).status_code == 409  # only a queued row
     with fixture_db() as owner:  # append-only for every role, the owner too
         for sql in ("UPDATE public.payment_refund_confirmations SET reason = 'x' WHERE payment_id = %s",
@@ -222,9 +256,17 @@ def confirm_refund(app, pid: str) -> None:
 
 
 def test_refund_confirmations_are_written_only_by_the_definer_for_an_active_admin(both):
-    with db() as conn:  # the runtime role has no table rights at all
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            conn.execute("SELECT 1 FROM public.payment_refund_confirmations")
+    with db() as conn:  # B5: the runtime role reads the queue view; on the confirmations table it has nothing
+        conn.execute("SELECT count(*) FROM public.payment_refund_queue")
+        for rel, held in (("payment_refund_queue", ["SELECT"]), ("payment_refund_confirmations", None)):
+            assert conn.execute("SELECT array_agg(p) FILTER (WHERE has_table_privilege(%s, p)) FROM unnest(ARRAY["
+                                "'SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p",
+                                ("public." + rel,)).fetchone()[0] == held, rel
+        rel = "public.payment_refund_confirmations"  # and the statements themselves are refused
+        for sql in (f"SELECT 1 FROM {rel}", f"INSERT INTO {rel} DEFAULT VALUES", f"UPDATE {rel} SET reason = reason",
+                    f"DELETE FROM {rel}", f"TRUNCATE {rel}"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(sql)
     creator = make_user("rq-creator" + secrets.token_hex(3) + DOMAIN)
     retired = make_user("rq-retired" + secrets.token_hex(3) + DOMAIN, role="admin", is_active=False)
     admin = make_user("rq-admin" + secrets.token_hex(3) + DOMAIN, role="admin")
@@ -408,3 +450,30 @@ def test_a_later_attempt_of_a_visible_own_sound_goes_through_the_locked_recheck(
     with db() as conn:
         assert conn.execute("SELECT hypersound_url FROM public.donations WHERE order_id = %s",
                             (r.json()["order_id"],)).fetchone() == (url,)
+
+
+@pytest.mark.parametrize("change", ["kept", "hidden", "removed"])
+def test_a_later_stripe_attempt_rechecks_an_own_sound_and_never_opens_a_session_for_a_refused_one(both, change):
+    """Stripe to Stripe: the first session is closed by the provider's state and its signed expiry; the new attempt
+    then needs the sound still sellable, before a new session exists. (Needs a database; not run where none exists.)"""
+    slug = f"authtest-at-own-stripe-{change}"
+    sid, url = own_sound_on(both, slug)
+    out = buy_own(both, slug, url, "stripe").json()
+    assert attempt(both, out, "stripe").status_code == 409  # Stripe is expired; its signed expiry has not arrived
+    expire_signed(both, out)
+    with db() as conn:
+        if change == "hidden":
+            hide(conn, slug)
+        elif change == "removed":
+            conn.execute("DELETE FROM public.streamer_soundboard_slots WHERE streamer_slug = %s", (slug,))
+    sessions = len(both.fake_stripe.sessions)
+    r = attempt(both, out, "stripe")
+    if change == "kept":
+        assert r.status_code == 201, r.text
+        assert len(both.fake_stripe.sessions) == sessions + 1
+        with db() as conn:
+            assert conn.execute("SELECT hypersound_url FROM public.donations WHERE order_id = %s",
+                                (r.json()["order_id"],)).fetchone() == (url,)
+    else:
+        assert (r.status_code, r.json()) == (400, {"error": "Invalid HyperSound"})
+        assert len(both.fake_stripe.sessions) == sessions and donations_of(sid) == 1

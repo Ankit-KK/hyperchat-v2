@@ -659,7 +659,7 @@ def test_google_unknown_email_is_rejected_invite_only(app):
     app.app_state.auth.google.identity = GoogleIdentity("google-sub-x", "stranger" + DOMAIN, True)
     state = _google_start(app)
     r = app.get("/api/v1/auth/google/callback", params={"code": "c", "state": state}, follow_redirects=False)
-    assert r.headers["location"] == FRONT + "/auth?error=no_account"
+    assert r.headers["location"] == FRONT + "/?error=no_account"
     assert app.get("/api/v1/auth/session").status_code == 401
 
 
@@ -668,22 +668,22 @@ def test_google_state_mismatch_missing_cookie_and_open_redirect(app):
     app.app_state.auth.google.identity = GoogleIdentity("google-sub-2", "gstate" + DOMAIN, True)
     _google_start(app)
     r = app.get("/api/v1/auth/google/callback", params={"code": "c", "state": "forged"}, follow_redirects=False)
-    assert r.headers["location"] == FRONT + "/auth?error=invalid_state"
+    assert r.headers["location"] == FRONT + "/?error=invalid_state"
     fresh = _new_client(app)
     r = fresh.get("/api/v1/auth/google/callback", params={"code": "c", "state": "x"}, follow_redirects=False)
-    assert r.headers["location"] == FRONT + "/auth?error=invalid_state"
+    assert r.headers["location"] == FRONT + "/?error=invalid_state"
     assert app.app_state.auth.google.seen == []  # no code exchange without a valid state
     state = _google_start(app, redirect="//evil.invalid/x")
     r = app.get("/api/v1/auth/google/callback", params={"code": "c", "state": state}, follow_redirects=False)
-    assert r.headers["location"] == FRONT + "/dashboard"
+    assert r.headers["location"] == FRONT + "/"
 
 
 def test_google_cancel_and_verification_failure(app):
     state = _google_start(app)
     r = app.get("/api/v1/auth/google/callback", params={"error": "access_denied", "state": state},
                 follow_redirects=False)
-    assert r.headers["location"] == FRONT + "/auth?error=google_cancelled"
+    assert r.headers["location"] == FRONT + "/?error=google_cancelled"
     state = _google_start(app)
     app.app_state.auth.google.identity = None
     r = app.get("/api/v1/auth/google/callback", params={"code": "c", "state": state}, follow_redirects=False)
-    assert r.headers["location"] == FRONT + "/auth?error=invalid_id_token"
+    assert r.headers["location"] == FRONT + "/?error=invalid_id_token"

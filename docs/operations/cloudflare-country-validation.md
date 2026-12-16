@@ -35,17 +35,15 @@ Supported path: **zone-level Authenticated Origin Pulls with our own certificate
 which every Cloudflare customer can present), plus the origin firewall.
 
 - Generate our own client certificate for the zone; upload it to Cloudflare (zone-level AOP) and enable AOP.
-- nginx, in the API `server { listen 443 ... }` block (example, not installed anywhere):
-
-  ```nginx
-  ssl_client_certificate /etc/nginx/cloudflare/hyperchat-aop-ca.pem;  # the CA of OUR zone certificate only
-  ssl_verify_client on;
-  ```
-
+- nginx: `deploy/nginx/snippets/hyperchat-cloudflare-origin.conf` holds the certificate check **and** step (3)'s address
+  rules in one file, so the rewrite can never be on without the lock. Both API vhosts carry its `include` commented out;
+  it is installed nowhere. It needs the CA of OUR zone certificate in `/etc/nginx/cloudflare/hyperchat-aop-ca.pem`
+  (`nginx -t` fails without it). Requests without our certificate get 403, one with another certificate 400. The one
+  exception is the TCP peer 127.0.0.1, this host's own website rendering, which never gets a country.
 - Origin firewall: allow 80/443 only from Cloudflare's ranges (the same lists as `CLOUDFLARE_RANGES`), keep SSH as
   it is today. Mind the ACME HTTP-01 path on port 80 (certificate renewal) before restricting 80.
 - Evidence: from a non-Cloudflare host, `curl -sv https://<origin IP>/nginx-health -H 'Host: <api host>'` fails (TCP
-  refused or TLS handshake refused); through Cloudflare the same path answers `ok`.
+  refused by the firewall, or 400 / 403 from nginx); through Cloudflare the same path answers `ok`.
 
 A Cloudflare Tunnel is the register's alternative, but its hop is loopback (`cloudflared` on the host), which this
 code never treats as Cloudflare. Choosing a Tunnel needs a dedicated nginx listener and a small app change first.
@@ -63,27 +61,30 @@ code never treats as Cloudflare. Choosing a Tunnel needs a dedicated nginx liste
 
 nginx's own per-IP zones (`hyperchat_public`, the webhook zone) key on `$binary_remote_addr`, so nginx must restore
 the viewer itself, **and** the app must still see the edge as the right-most hop to know the request came through
-Cloudflare. Example for the API `server` block (not installed anywhere; one `set_real_ip_from` per range):
+Cloudflare. Both halves are in the repository (feature 4.10, LB-7):
 
-```nginx
-set_real_ip_from 173.245.48.0/20;   # ... every range of https://www.cloudflare.com/ips-v4/ and /ips-v6/
-real_ip_header CF-Connecting-IP;
-real_ip_recursive off;
-```
+- **In every location that proxies to the socket (no effect on its own; installed with the next vhost update):**
 
-and in **every** location that proxies to the socket, replace the `X-Forwarded-For` line with:
+  ```nginx
+  proxy_set_header X-Forwarded-For "$proxy_add_x_forwarded_for, $realip_remote_addr";
+  ```
 
-```nginx
-proxy_set_header X-Forwarded-For "$proxy_add_x_forwarded_for, $realip_remote_addr";
-```
+  While nothing rewrites the address, the last two hops are the same peer, so the app sees what it saw before.
+- **In `hyperchat-cloudflare-origin.conf`, not included yet:** `real_ip_header CF-Connecting-IP` and one `set_real_ip_from`
+  per range.
+
+To turn it on (owner's go, after Cloudflare's side of step (1) is ready): a pull request uncomments the `include` in that
+environment's vhost and updates the test that pins it off; then install the CA file, the snippet and the vhost, run
+`nginx -t`, and reload. Turn the application setting on in the same window: with the include on and the setting off, the
+app's own per-IP limits count each Cloudflare edge as one client. To undo it, comment the line again and reload.
 
 `$realip_remote_addr` is the TCP peer before the rewrite (the edge on the Cloudflare path, the client otherwise), so
-the right-most hop stays the address nginx itself saw, exactly as today. Without that change the right-most hop is
-the restored viewer, the app sees no Cloudflare edge, and the country stays unknown (safe, but Stripe never routes).
+the right-most hop stays the address nginx itself saw, exactly as today.
 
-- Before installing: re-fetch both lists and compare with `CLOUDFLARE_RANGES` (update the constant in a PR if they
-  differ); `backend/tests/test_health_proxy_chain.py` pins the current `X-Forwarded-For` line and must be updated
-  in the same PR; the deployment-config CI job (`nginx -t` in a throwaway nginx) must pass.
+- Before installing: re-fetch both lists and compare with `CLOUDFLARE_RANGES` (if they differ, update the constant and the
+  snippet in one PR; `backend/tests/test_health_proxy_chain.py` compares them and pins the `X-Forwarded-For` line).
+- Repository evidence: `tests/e2e/nginx_ratelimit_check.sh` runs the real vhosts with the include off and on (our
+  certificate, no certificate, another certificate, straight to the origin, local rendering) in the deployment-config job.
 - Evidence: nginx access log shows viewer addresses, not Cloudflare addresses, for requests through Cloudflare.
 
 ### (4) Every per-IP limit still counts per viewer

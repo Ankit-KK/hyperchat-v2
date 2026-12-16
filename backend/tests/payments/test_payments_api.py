@@ -3,6 +3,7 @@ fakes for the database-backed parts (creator rows behind the real PublicService,
 the rate limiter), R2 (in-memory) and Razorpay (scripted). tests/payments/test_payments_db.py repeats the
 flows on PostgreSQL, including the completion transaction, idempotency and concurrency."""
 
+import asyncio
 import hashlib
 import logging
 import re
@@ -16,9 +17,11 @@ from fastapi.testclient import TestClient
 
 from app.audio import moderation
 from app.core.config import Settings
+from app.core.errors import ApiError
 from app.payments.accounts import AccountHealth, PaymentAccounts
 from app.payments.razorpay import signature_matches
 from app.payments.service import PaymentService
+from app.payments.stripe import Session, StaticCountry
 from app.public.exchange_rates import BUILT_IN, Rates
 from app.public.service import PublicService
 from app.soundboard.library import HypersoundLibrary
@@ -104,6 +107,10 @@ class FakePaymentRepo:
         self.webhook_secret: str | None = None  # the database's secret (0052); None: not configured
         self.ai_recent: dict[tuple, tuple] = {}
         self.vaani_creators = frozenset()
+        self.viewer = {"required": False, "viewer_version": None, "viewer_sha256": None}  # 0092: switch off
+
+    async def viewer_terms(self):  # migration 0092: the switch and the current Viewer Interaction Terms
+        return dict(self.viewer)
 
     async def payment_settings(self, sid):
         return dict(self.settings[sid])
@@ -1380,3 +1387,81 @@ def test_an_upload_that_expires_during_a_slow_provider_call_is_not_written(clien
     world.razorpay.create_order = slow
     r = checkout(client, amount=200, voice_message_url=url)
     assert r.status_code == 400 and world.repo.donations == []
+
+
+# ── a later payment attempt re-checks the sound by its object key ───────────────────────────────────────────────────
+
+class FakeStripeSessions:
+    """Just what a Stripe attempt needs from the client: a session, and its expiry."""
+
+    def __init__(self) -> None:
+        self.sessions: list[str] = []
+        self.expired: list[str] = []
+
+    async def create_session(self, *, order_id, amount, currency, **_):
+        self.sessions.append(order_id)
+        return Session(f"cs_test_{len(self.sessions)}", f"https://stripe.example.test/pay/{order_id}", amount, currency)
+
+    async def expire_session(self, session_id):
+        self.expired.append(session_id)
+
+
+def later_attempt(world, url: str, gateway: str):
+    """next_attempt for an intent whose first attempt recorded `url`: the answer, or the refusal."""
+    stripe = FakeStripeSessions()
+    service = world.service()
+    service.stripe, service.countries, service.stripe_minimums = stripe, StaticCountry("US"), {"USD": Decimal("1")}
+    src = {"streamer_slug": "creator-a", "currency": "USD" if gateway == "stripe" else "INR",
+           "amount": Decimal("5") if gateway == "stripe" else Decimal("100"), "intent_id": "intent-1",
+           "status_token_hash": "h" * 64, "donor_name": "Ravi", "message": None, "voice_message_url": None,
+           "hypersound_url": url, "media_url": None, "media_type": None, "ai_kind": None, "ai_prompt": None,
+           "ai_seconds": None}
+    try:
+        return asyncio.run(service.next_attempt(src, gateway, "203.0.113.7")), stripe
+    except ApiError as exc:
+        return exc, stripe
+
+
+def refused(answer) -> bool:
+    return isinstance(answer, ApiError) and (answer.status, answer.error) == (400, "Invalid HyperSound")
+
+
+@pytest.mark.parametrize("gateway", ["razorpay", "stripe"])
+def test_a_later_attempt_keeps_a_library_sound_recorded_under_an_earlier_base(world, gateway):
+    """The donation recorded the URL of its day; the board's slots and the library answer under today's base."""
+    url = board_world(world)
+    answer, _ = later_attempt(world, url["Shown"].replace(BASE, OLD), gateway)
+    assert not isinstance(answer, ApiError), answer
+    assert world.repo.donations[-1]["hypersound_url"] == url["Shown"]  # recorded again under the current base
+
+
+@pytest.mark.parametrize("gateway", ["razorpay", "stripe"])
+def test_a_later_attempt_keeps_an_own_sound_recorded_under_an_earlier_base(world, gateway):
+    key = own_key("f")
+    own_row(world, key)  # the slot row names today's base; the donation recorded an earlier one
+    answer, _ = later_attempt(world, f"{OLD}/{key}", gateway)
+    assert not isinstance(answer, ApiError), answer
+    assert world.repo.donations[-1]["hypersound_url"] == world.store.public_url(key)
+    assert world.repo.donations[-1]["soundboard_key"] == key
+
+
+@pytest.mark.parametrize("gateway", ["razorpay", "stripe"])
+@pytest.mark.parametrize("case", ["hidden", "removed", "other_creator", "object_gone", "board_off", "hypersounds_off"])
+def test_a_later_attempt_refuses_a_sound_that_is_no_longer_sellable_before_any_provider_call(world, gateway, case):
+    key = own_key("d", slug="creator-b" if case == "other_creator" else "creator-a")
+    own_row(world, key, visible=case != "hidden")
+    recorded = f"{OLD}/{key}"
+    if case == "removed":
+        world.public_repo.slots = ([], [])
+    if case == "object_gone":
+        del world.store.objects[key]
+    if case == "board_off":
+        world.public_repo.rows["creator-a"]["soundboard_enabled"] = False
+    if case == "hypersounds_off":
+        world.public_repo.rows["creator-a"]["hypersound_enabled"] = False
+    answer, stripe = later_attempt(world, recorded, gateway)
+    if case == "hypersounds_off":
+        assert isinstance(answer, ApiError) and answer.status == 403
+    else:
+        assert refused(answer), answer
+    assert world.razorpay.calls == [] and stripe.sessions == [] and world.repo.donations == []

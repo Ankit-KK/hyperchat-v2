@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { robots } from "./expect";
 
-test("the dashboard shell loads with noindex and runs the session bootstrap", async ({ page }) => {
+test("the dashboard host is noindex and its session bootstrap finishes", async ({ page }) => {
   const response = await page.goto("/");
-  expect(response?.headers()["x-robots-tag"]).toBe("noindex");
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  expect(response?.headers()["x-robots-tag"]).toBe(robots("noindex"));
+  // Signed out, the page goes to the auth host's sign-in; signed in, it stays. Either way the check ends.
   await expect(page.getByText("Checking your session…")).toBeHidden();
 });

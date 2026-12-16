@@ -5,7 +5,8 @@ request. Each method checks permission first, then signs with ObjectStore.presig
 PLAY_SECONDS). Signed URLs are never logged or stored.
 
   public_preview    anonymous viewer: exactly the sounds checkout would sell for this creator now
-                    (library.buyable_sounds). Limited per IP, per IP's distinct sounds and per creator.
+                    (library.buyable_key, the same call checkout makes). Limited per IP, per IP's distinct sounds and
+                    per creator.
   creator_preview   signed-in owner / linked account / admin: any sound on their own board (also hidden ones)
   donation_media    signed-in owner / linked account / admin: the media of one of that creator's paid donations
 """

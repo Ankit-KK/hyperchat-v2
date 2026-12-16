@@ -1,8 +1,8 @@
 # API socket switch (security audit run-5, NV5-2)
 
 Moves each API from loopback TCP (`127.0.0.1:8000` DEV, `:8001` production) to its systemd Unix socket
-(`/run/hyperchat-api.sock`, `/run/hyperchat-prod-api.sock`, `root:www-data 0660`). DEV and production share one VPS,
-and every OS user on it shares 127.0.0.1. The DEV user, or anything running as it, could connect to production's port
+(`/run/hyperchat-api.sock`, `/run/hyperchat-prod-api.sock`, `root:www-data 0660`). DEV and production shared one VPS
+(until 2026-12-07), and every OS user on it shares 127.0.0.1. The DEV user, or anything running as it, could connect to production's port
 and send its own `X-Forwarded-For`. That let it pick the address the sign-in limits, the other per-IP limits and the
 audit records see. After the switch, only nginx (group www-data) and root can connect.
 

@@ -120,17 +120,21 @@ every route, `GET /api/v1/auth/session` included, so a dashboard, auth or public
 administrator is signed in. A request with no `Origin` (not a browser page) is unaffected for reads; every write
 still needs an admin-tier Origin and the CSRF token. The rule is off while the variable is unset, because the flat
 list never distinguished administrators.
+For the same reason a password sign-in by an administrator from any other Origin is refused (403 "Administrators
+sign in on the admin site.", only after the right password) and creates no session (B9, 2026-12-06): a session issued
+on the auth host would be hidden there and that page could not end it.
 
 **Links (G2).** `HYPERCHAT_AUTH_URL` builds invite and password-reset links and the Google sign-in failure page;
 `HYPERCHAT_DASHBOARD_URL` the Google sign-in success target, the KYC return URL and the bot dashboard links;
 `HYPERCHAT_PUBLIC_URL` is for public links (no backend-built link uses it yet). Each defaults to
-`HYPERCHAT_FRONTEND_URL`, and the paths (`/invite`, `/reset-password`, `/auth`, `/kyc/return`, `/dashboard/{slug}`)
-are unchanged.
+`HYPERCHAT_FRONTEND_URL`. Paths: `/invite`, `/reset-password`, `/verify-email`, `/confirm-application`, the Google
+failure page `/?error=` (was `/auth?error=`), `/kyc/return`, and the bot dashboard link `/?streamer={slug}` (was
+`/dashboard/{slug}`): `/auth` and `/dashboard` are the frontend's internal path segments and answer 404 (2026-12-06).
 
 **Google redirect (G3).** `GET /api/v1/auth/google/start?redirect=` takes either a relative path (the original
 safe-path rule; it lands on the dashboard URL) or an absolute URL whose parsed origin is in
 `HYPERCHAT_GOOGLE_REDIRECT_ORIGINS` (default: only the dashboard URL's origin) and whose path passes the same rule.
-Anything else (another host, userinfo, plain http, `//`, a backslash, a fragment) falls back to `/dashboard` on the
+Anything else (another host, userinfo, plain http, `//`, a backslash, a fragment) falls back to `/` on the
 dashboard URL. The callback checks the target again, so a state cookie issued before this change still works.
 
 **Passkeys (G4).** The verifier's `HYPERCHAT_WEBAUTHN_ORIGINS` moves to the admin host before the first passkey is

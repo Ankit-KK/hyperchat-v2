@@ -1,0 +1,11 @@
+[Unit]
+Description=HyperChat v2 ledger poster every 15 minutes (shadow; a pass is bounded)
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=15min
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

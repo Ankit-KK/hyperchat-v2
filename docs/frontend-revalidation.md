@@ -24,7 +24,7 @@ that creator's public data changes. The 60 s expiry stays as the fallback.
 - **Out of scope:** platform-wide changes (platform voice tiers, the platform soundboard, the daily exchange rates)
   are not pushed. They show within the 60 s expiry.
 
-## The route the frontend implements (not built yet)
+## The route the frontend implements (built: `frontend/apps/web/app/api/revalidate/route.ts`)
 
 ```
 POST <HYPERCHAT_FRONTEND_REVALIDATE_URL>        proposed: https://hyperchat.space/api/revalidate (apex host)

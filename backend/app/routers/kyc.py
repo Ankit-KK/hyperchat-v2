@@ -25,7 +25,9 @@ from app.auth.dependencies import CurrentUser, client_ip, require_admin, require
 from app.core.errors import ApiError
 from app.kyc.enforcement import EnforcementService
 from app.kyc.service import KycService
+from app.security.audit import security_event
 from app.stepup.actions import StepUp, step_up
+from app.stepup.grants import StepUpRequired
 
 me_router = APIRouter(prefix="/api/v1/me/kyc", tags=["kyc"])
 webhook_router = APIRouter(prefix="/api/v1/webhooks", tags=["kyc"])
@@ -174,3 +176,54 @@ async def revoke_grace(streamer_id: str, body: GraceRevoke, request: Request,
                        current: CurrentUser = Depends(require_admin)):
     return JSONResponse(await _enforcement(request).revoke_grace(current.user.id, streamer_id, body.reason,
                                                                  client_ip(request)), headers=NO_STORE)
+
+
+# ── PAN identity matching (migration 0082, OD-P9; owner 2026-12-08): a match on an approved creator opens a case for
+#    the owner's manual review and changes nothing else. Any admin sees the queue (never a PAN or a digest); only the
+#    reviewer named in the owner-only policy decides, with step-up. ──
+
+_IDENTITY_REFUSALS = {
+    "bad_request": (400, "decision must be same_person or different_people"),
+    "reason_required": (400, "reason is required (10 to 500 characters)"),
+    "not_found": (404, "Case not found"),
+    "not_open": (409, "This case is already resolved"),
+    "reviewer_unset": (409, "No reviewer is named for identity cases yet"),
+    "reviewer_inactive": (409, "The named reviewer is not an active administrator"),
+    "step_up_required": (403, "Step-up is required for this decision"),
+    "not_reviewer": (403, "Only the named reviewer can resolve identity cases"),
+}
+
+
+class IdentityResolve(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: StrictStr = Field(max_length=32)
+    reason: StrictStr = Field(min_length=10, max_length=500)
+
+
+@enforcement_router.get("/kyc/identity-matches")
+async def identity_matches(request: Request, current: CurrentUser = Depends(require_admin)):
+    """The identity match queue (0082): open cases first, then resolved ones with the decision and reason."""
+    return JSONResponse({"cases": await _service(request).repo.identity_cases()}, headers=NO_STORE)
+
+
+@enforcement_router.post("/kyc/identity-matches/{case_id}/resolve")
+async def resolve_identity_match(case_id: str, body: IdentityResolve, request: Request,
+                                 current: CurrentUser = Depends(require_admin),
+                                 stepup: StepUp = Depends(step_up("kyc.identity_match.resolve"))):
+    """Record the reviewer's decision (step-up kyc.identity_match.resolve on identity-match-case:{id} with
+    {decision}). It records the decision only: any change to either account uses the existing admin actions."""
+    try:
+        case_id = str(uuid.UUID(case_id))
+    except ValueError:
+        raise ApiError(404, "Case not found", "not_found") from None
+    target, params = f"identity-match-case:{case_id}", {"decision": body.decision}
+    grant = stepup.bind(target, params)
+    if grant is None:  # a grant is required even while enforcement is draft (0082, as 0090)
+        raise StepUpRequired("kyc.identity_match.resolve", target, params)
+    result = await _service(request).repo.resolve_identity_case(case_id, body.decision, body.reason, grant)
+    if result != "resolved":
+        status, message = _IDENTITY_REFUSALS[result]
+        raise ApiError(status, message, result)
+    security_event("kyc_identity_case_resolved", level=20, user_id=current.user.id, case_id=case_id,
+                   decision=body.decision, client_ip=client_ip(request))
+    return JSONResponse({"status": "resolved"}, headers=NO_STORE)

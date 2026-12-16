@@ -64,7 +64,7 @@ def test_link_urls_follow_their_setting_and_fall_back_to_the_frontend():
     assert settings(auth_url=AUTH).dashboard_link_url == FRONT
     assert s.google_redirect_tier == {DASH}
     dashboard = links({"streamer_slug": "ankit"}, None, s.dashboard_link_url)
-    assert dashboard == [("📊 Dashboard", f"{DASH}/dashboard/ankit")]
+    assert dashboard == [("📊 Dashboard", f"{DASH}/?streamer=ankit")]
 
 
 # ── CORS ────────────────────────────────────────────────────────────────────────
@@ -241,11 +241,11 @@ def test_obs_gate_uses_the_overlay_tier(monkeypatch):
 
 
 @pytest.mark.parametrize("target, expected", [
-    (None, f"{FRONT}/dashboard"),
+    (None, f"{FRONT}/"),
     ("/dashboard/ankit?tab=alerts", f"{FRONT}/dashboard/ankit?tab=alerts"),
-    ("//evil.example/x", f"{FRONT}/dashboard"),
-    ("/\\evil.example", f"{FRONT}/dashboard"),
-    (f"{EVIL}/x", f"{FRONT}/dashboard"),
+    ("//evil.example/x", f"{FRONT}/"),
+    ("/\\evil.example", f"{FRONT}/"),
+    (f"{EVIL}/x", f"{FRONT}/"),
 ])
 def test_defaults_google_redirect_keeps_the_relative_path_rule(target, expected):
     assert _safe_redirect(target, settings()) == expected
@@ -255,14 +255,14 @@ def test_defaults_google_redirect_keeps_the_relative_path_rule(target, expected)
     ("/onboarding", f"{DASH}/onboarding"),
     (f"{DASH}/onboarding?step=2", f"{DASH}/onboarding?step=2"),
     (f"{DASH}", f"{DASH}/"),
-    (f"{AUTH}/welcome", f"{DASH}/dashboard"),  # not on the allow-list
-    (f"{EVIL}/x", f"{DASH}/dashboard"),
-    ("https://dashboard.hyperchat.space.evil.example/x", f"{DASH}/dashboard"),
-    ("https://dashboard.hyperchat.space@evil.example/x", f"{DASH}/dashboard"),
-    ("http://dashboard.hyperchat.space/x", f"{DASH}/dashboard"),
-    (f"{DASH}//evil.example", f"{DASH}/dashboard"),
-    (f"{DASH}/x#frag", f"{DASH}/dashboard"),
-    ("javascript:alert(1)", f"{DASH}/dashboard"),
+    (f"{AUTH}/welcome", f"{DASH}/"),  # not on the allow-list
+    (f"{EVIL}/x", f"{DASH}/"),
+    ("https://dashboard.hyperchat.space.evil.example/x", f"{DASH}/"),
+    ("https://dashboard.hyperchat.space@evil.example/x", f"{DASH}/"),
+    ("http://dashboard.hyperchat.space/x", f"{DASH}/"),
+    (f"{DASH}//evil.example", f"{DASH}/"),
+    (f"{DASH}/x#frag", f"{DASH}/"),
+    ("javascript:alert(1)", f"{DASH}/"),
 ])
 def test_google_redirect_refuses_an_unlisted_host(target, expected):
     assert _safe_redirect(target, settings(dashboard_url=DASH)) == expected
@@ -271,7 +271,7 @@ def test_google_redirect_refuses_an_unlisted_host(target, expected):
 def test_google_redirect_allow_list_is_configurable():
     s = settings(dashboard_url=DASH, google_redirect_origins=f"{DASH},{AUTH}")
     assert _safe_redirect(f"{AUTH}/welcome", s) == f"{AUTH}/welcome"
-    assert _safe_redirect(f"{FRONT}/x", s) == f"{DASH}/dashboard"
+    assert _safe_redirect(f"{FRONT}/x", s) == f"{DASH}/"
 
 
 def test_a_stored_target_round_trips_through_the_callback(monkeypatch):

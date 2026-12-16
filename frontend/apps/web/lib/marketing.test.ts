@@ -29,6 +29,7 @@ const ADDENDUM_PATHS = [
   "/about",
   "/contact",
   "/shipping",
+  "/partner-program",
   "/favicon.svg",
   "/third-party-notices.txt",
   "/robots.txt",

@@ -26,17 +26,18 @@ from tests.payments.test_activation_db import _revert, _run
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 LEDGER = "hyperchat_ledger"
+POSTER = "hyperchat_ledger_poster"  # migration 0087
 POST = "SELECT public.ledger_post_donation(%s)"
 ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
          "hyperchat_readonly", "hyperchat_payrecovery", "hyperchat_paymonitor", "hyperchat_alertdelivery",
-         "hyperchat_rates", "hyperchat_invoice_scan", LEDGER,  # 0077 (D2): the invoice scanner
+         "hyperchat_rates", "hyperchat_invoice_scan", LEDGER, POSTER,  # 0077 (D2): invoice scanner; 0087: poster
          "public")
 TABLE_PRIVS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 TABLES = ("ledger_entries", "ledger_creator_rates")
 RATE_INSERT = ("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, previous_fee_bp, "
                "previous_tds_bp, actor_user_id, actor_email, reason) VALUES (gen_random_uuid(), 0, 0, now(), 1100, 0, "
                "gen_random_uuid(), 'x@authtest.invalid', 'a runtime rate change')")
-FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_pending(integer)": {LEDGER},
+FUNCTIONS = {"public.ledger_post_donation(uuid)": {LEDGER}, "public.ledger_post_pending(integer)": {LEDGER, POSTER},
              "public.ledger_rule_creator(bigint, integer, integer)": set(),
              "public.ledger_rule_tds(bigint, integer)": set(),
              "public.ledger_entries_append_only()": set(),
@@ -366,7 +367,8 @@ def test_enforced_step_up_refuses_a_rate_change_without_its_grant():
 @pytest.mark.parametrize("column, value", [("mode", "'live'"), ("provider", "'stripe'"), ("account", "'stripe'"),
                                            ("fee_bp", "NULL"), ("tds_bp", "9000")])
 def test_no_authoritative_or_non_razorpay_entry_can_exist(column, value):
-    """Shadow only and Razorpay only are CHECKs, not conventions: not even the owner can write another row."""
+    """Shadow only and each provider with its own account (0083: Stripe joins, with account 'stripe') are CHECKs, not
+    conventions: not even the owner can write a Razorpay row with a Stripe provider or account."""
     did, _ = _paid(_creator())
     _post(did)
     cols = {"donation_id": "gen_random_uuid()", "streamer_id": "streamer_id", "entry_kind": "'gross_recognized'",
@@ -841,22 +843,17 @@ def test_posters_racing_settles_converge_exactly_once():
 
 # ── the Supabase (V1) shadow comparison's V2 read (app.ledger.shadow) ─────────────
 
-def test_the_shadow_comparison_reads_the_ledger_net_of_reversals_as_the_read_only_role():
-    """V2_ROWS on a real ledger: a 99.99 donation refunded to 66.66 is gross 6666 and creator 5933 (the rule on what
-    remains), on its creator and account, read by hyperchat_readonly; a V1 row with those figures is an exact match."""
+def _shadow(sid: str, *payments: str, **tx) -> tuple[dict, dict]:
+    """The comparison of one creator against a synthetic V1 that has each payment as an unpaid INR 99.99 donation:
+    ({payment: row}, the creator's row), read by hyperchat_readonly."""
     from app.ledger import shadow
-    sid = _creator()
-    did, pid = _paid_in(sid, "99.99", "99.99", "INR")
-    assert _post(did) == "recognized"
-    _refund(did, pid, 3333, [])
-    _post(did)
     with fixture_db() as conn:
         slug = conn.execute("SELECT streamer_slug FROM public.streamers WHERE id = %s", (sid,)).fetchone()[0]
-    v1 = {"creators": [{"id": "c1", "slug": slug, "platform_fee": "11"}],
-          "transactions": [{"id": "t1", "creator_id": "c1", "razorpay_payment_id": pid, "razorpay_account": "A",
-                            "currency": "INR", "amount": "66.66", "net_amount": "59.33", "amount_inr": "66.66",
-                            "net_amount_inr": "59.33", "platform_fee": "11", "status": "pending",
-                            "refunded_amount": "0.00"}],
+    v1 = {"creators": [{"id": "c1", "slug": slug, "platform_fee": "11", "status": "active"}],
+          "transactions": [{"id": pid, "creator_id": "c1", "razorpay_payment_id": pid, "razorpay_account": "A",
+                            "currency": "INR", "amount": "99.99", "net_amount": "88.99", "amount_inr": "99.99",
+                            "net_amount_inr": "88.99", "platform_fee": "11", "status": "pending",
+                            "refunded_amount": "0.00", **tx} for pid in payments],
           "payouts": [], "payout_payments": [], "payout_deductions": [], "currency_rates": []}
     inputs = shadow.parse_owner_inputs({
         "format": shadow.INPUTS_FORMAT, "l_fee_2": {"creators": []},
@@ -864,10 +861,54 @@ def test_the_shadow_comparison_reads_the_ledger_net_of_reversals_as_the_read_onl
                                    "v2_account": "primary"}]}})
     with db("hyperchat_readonly") as conn:
         report = shadow.run(conn, v1, inputs)
-        (v2,) = [r for r in conn.execute(shadow.V2_ROWS).fetchall() if r[0] == pid]
-    assert v2[-2:] == (1100, 0)  # the OD-L1 snapshot the L-FX-1 reconciliation recomputes from
-    (period,) = [p for p in report["periods"] if p["creator"] == slug and p["period"] == "unpaid"]
-    (row,) = period["donations"]
-    assert (period["class"], row["donation"], row["v2"]) == (
-        "exact_match", did, {"gross": 6666, "gross_inr": 6666, "creator": 5933, "creator_inr": 5933})
-    assert len(report["digest"]) == 64 and slug not in {b["creator"] for b in report["blocked"]}
+    assert len(report["digest"]) == 64
+    (period,) = [p for p in report["periods"] if p["creator"] == slug]
+    (creator,) = [c for c in report["creators"] if c["creator"] == slug]
+    return {d["payment"]: d for d in period["donations"]}, creator
+
+
+def test_the_shadow_comparison_reads_the_ledger_net_of_reversals_as_the_read_only_role():
+    """V2_ROWS on a real ledger: a 99.99 donation refunded to 66.66 is gross 6666 and creator 5933 (the rule on what
+    remains); V1 without that refund is a mismatch, and with it the open partial-refund question. An untouched one is
+    an exact match."""
+    sid = _creator()
+    (did, pid), (clean, clean_pid) = (_paid_in(sid, "99.99", "99.99", "INR") for _ in range(2))
+    assert _post(did) == _post(clean) == "recognized"
+    _refund(did, pid, 3333, [])
+    _post(did)
+    rows, _ = _shadow(sid, pid, clean_pid)
+    assert (rows[clean_pid]["class"], rows[clean_pid]["donation"]) == ("exact_match", clean)
+    assert (rows[pid]["class"], rows[pid]["donation"], rows[pid]["reversed"]) == ("mismatch", did,
+                                                                                  {"v1": 0, "v2": 3333})
+    assert rows[pid]["v2"] == {"gross": 6666, "gross_inr": 6666, "creator": 5933, "creator_inr": 5933}
+    rows, creator = _shadow(sid, pid, clean_pid, refunded_amount="33.33")
+    assert rows[pid]["reason"] == "partial refund before payout (G5 3.6 item 3)"
+    assert (creator["class"], creator["balance_difference_inr_paise"]["unattributed"]) == ("exact_match", 0)
+
+
+def test_the_shadow_comparison_reads_open_disputes_holds_adjustments_and_instructions():
+    """Every fact that stops or changes a V2 payout reaches the comparison through hyperchat_readonly."""
+    from tests.payments.test_ledger_payout_db import _adjust, _build
+    sid = _creator()
+    (did, pid), (other, other_pid) = (_paid_in(sid, "99.99", "99.99", "INR") for _ in range(2))
+    assert _post(did) == _post(other) == "recognized"
+    rows, creator = _shadow(sid, pid, other_pid)
+    assert {r["class"] for r in rows.values()} == {creator["class"]} == {"exact_match"}
+
+    _evidence(did, pid, "dispute", _ref("dispute"), "open", 9999)
+    _settle(did)
+    rows, _ = _shadow(sid, pid, other_pid)
+    assert (rows[pid]["class"], rows[pid]["withheld"]) == ("unclassified", ["chargeback_open"])
+    assert rows[other_pid]["class"] == "exact_match"
+
+    assert _build(sid)[0] == "instructed"
+    assert "V2 payout instruction" in _shadow(sid, pid, other_pid)[1]["reasons"][0]
+    assert _adjust(sid, "adjustment", -100, _admin())[0] == "recorded"
+    assert "L-ADJ-1" in _shadow(sid, pid, other_pid)[1]["reasons"][0]
+
+    with fixture_db() as conn:
+        user = make_user(f"shadow-{secrets.token_hex(4)}{DOMAIN}", role="streamer")
+        conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s", (user, sid))
+        conn.execute("INSERT INTO public.kyc_payout_holds (user_id, reason) VALUES (%s, 'non_pan_kyc')", (user,))
+    _, creator = _shadow(sid, pid, other_pid)
+    assert (creator["differs"], creator["restrictions"]["v2"]) == (["restriction"], ["kyc: non_pan_kyc"])

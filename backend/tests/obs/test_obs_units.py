@@ -164,7 +164,8 @@ def test_vaani_creators_setting():
 
 def donation(**kw):
     d = dict(id=DID, name="Ravi", amount=Decimal("100"), currency="INR", message="secret words", message_visible=True,
-             moderation_status="approved", payment_status="success", voice_message_url=None,
+             moderation_status="approved", payment_status="success", fully_reversed=False,
+             voice_message_url=None,
              tts_audio_url=TTS, hypersound_url=None, media_url=None, media_type=None, ai_kind=None,
              created_at=datetime(2026, 1, 1, tzinfo=UTC))
     d.update(kw)
@@ -292,6 +293,10 @@ def test_player_page_headers_and_assets(client):
     js = client.get("/obs/player.js")
     assert js.status_code == 200 and js.headers["content-type"].startswith("text/javascript")
     assert "history.replaceState" in js.text and 'credentials: "omit"' in js.text and "location.reload" not in js.text
+    # the fragment is removed only outside OBS: an OBS refresh reloads the current URL, which must keep the token
+    assert 'if (!("obsstudio" in window)) history.replaceState(null, "", location.pathname);' in js.text
+    assert js.text.count("history.replaceState") == 1
+    assert "localStorage" not in js.text and "sessionStorage" not in js.text
     assert client.get("/obs/player.css").status_code == 200
 
 

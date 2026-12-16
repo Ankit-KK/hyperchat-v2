@@ -8,7 +8,8 @@ Migrations: `database/migrations/versions/0001…0017` (the per-revision list is
 | Cluster | Port | Databases | Purpose |
 |---|---|---|---|
 | `17/hyperchat` | 5432 (localhost) | `hyperchat` | Production schema (revision 0009, not head), empty until cutover |
-| `15/restoretest` | 5433 (localhost) | `hyperchat_restore_test` (read-only source), `hyperchat_dev` | Migration source + rehearsal target |
+| `15/restoretest` | 5433 (localhost) | `hyperchat_restore_test` (read-only source); `hyperchat_dev` until 2026-12-07 | Migration source; stopped and kept on the production VPS since DEV moved |
+| `17/hyperchat_dev` (DEV's own host) | 5433 (localhost) | `hyperchat_dev` | DEV since 2026-12-07 |
 
 Roles (no passwords; Unix-socket peer auth through the `hyperchat` ident map):
 `hyperchat_owner` (NOLOGIN, owns everything) · `hyperchat_migrator` (Alembic, `SET ROLE hyperchat_owner`, NOINHERIT) ·

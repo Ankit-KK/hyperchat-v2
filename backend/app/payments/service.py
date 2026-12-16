@@ -18,11 +18,11 @@ import re
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from types import SimpleNamespace
 
 import psycopg
 
 from app.audio.moderation import is_allowed_donor_name, moderate_for_tts, split_word_blocked
+from app.auth.service import AuthError
 from app.audio.text import decode_html_entities
 from app.core.errors import ApiError
 from app.payments import rules, shadow
@@ -56,6 +56,7 @@ from app.public import pricing
 from app.public.exchange_rates import RATE_FRESH_DAYS
 from app.public.service import PublicService, donations_unavailable
 from app.security.audit import security_event
+from app.security.refusals import anonymous_refusal
 from app.soundboard.library import buyable_key
 from app.soundboard.library import HypersoundLibrary
 from app.storage.r2 import ObjectStore, StorageError
@@ -110,6 +111,17 @@ def moderation_hint(facts: dict, creators: frozenset[str]) -> dict:
         media_approval_required=facts["media_approval_required"])}
 
 
+# Migration 0092 (L-C): the Viewer Interaction Terms refusals, with a machine-readable code for the donor page.
+VIEWER_TERMS_SQLSTATES = {"HCL02": "viewer_terms_required", "HCL03": "viewer_terms_version_mismatch"}
+_VIEWER_TERMS_MESSAGES = {
+    "viewer_terms_required": "Please confirm the Viewer Interaction Terms to continue",
+    "viewer_terms_version_mismatch": "The Viewer Interaction Terms have changed. Please review them again",
+}
+
+
+def viewer_terms_refused(code: str) -> AuthError:
+    return AuthError(409, _VIEWER_TERMS_MESSAGES[code], code, code=code)
+
 class PaymentService:
     def __init__(self, *, public: PublicService, repo: PaymentRepository, accounts: PaymentAccounts,
                  client: RazorpayClient, health: AccountHealth, library: HypersoundLibrary,
@@ -130,13 +142,14 @@ class PaymentService:
         self.library, self.store, self.limiter = library, store, limiter
         self._now_ms = now_ms or (lambda: int(time.time() * 1000))
         self.db_shadow = db_shadow  # migration 0052 shadow comparison (app.payments.shadow); off by default
-        # migration 0054 (test 41): production only, app.launch_gate.checkout_readiness; None elsewhere
+        # migration 0054 (test 41) and 0092 (L-C): production only, app.launch_gate.launch_readiness (0054's
+        # checkout_readiness plus the Viewer Interaction Terms switch and version); None elsewhere
         self.launch_gate = launch_gate
 
     async def check_rate(self, action: str, client_ip: str | None) -> None:
         bucket, limit, window = RATE_RULES[action]
         if not await self.limiter.hit_rate_limit(f"ip:{client_ip}", bucket, limit, window):
-            security_event("payment_rejected", reason=f"{action}_rate_limited", client_ip=client_ip)
+            anonymous_refusal("payment_rejected", f"{action}_rate_limited", client_ip)
             raise ApiError(429, "Too many requests. Please try again shortly.", "payment_rate_limited")
 
     # ── POST /api/v1/public/streamers/{slug}/donations ──────────────────────
@@ -173,11 +186,25 @@ class PaymentService:
         prompt = rules.sanitize(body.ai_prompt, limit=5000) if kind.startswith("ai_") else None
         self._refuse_offensive(creator, name, message or prompt)
         attachment = await self._attachment(creator, kind, body, amount_inr, name)
+        await self._viewer_terms(creator, body.viewer_terms)  # migration 0092 (L-C), before any provider call
         routing = {"country": country, "country_source": getattr(self.countries, "source", "unknown"),
-                   "ip_hash": ip_hash(self.ip_pepper, client_ip)}  # OD-S01-3 (a): the intent's routing record
+                   "ip_hash": ip_hash(self.ip_pepper, client_ip),  # OD-S01-3 (a): the intent's routing record
+                   "viewer_terms": body.viewer_terms}
         return await self._start_attempt(creator, body.gateway, {
             "donor_name": name, "amount": amount, "currency": currency, "amount_inr": amount_inr, "message": message,
             **self._attached(attachment), "exchange_rate_inr": rate, "exchange_rate_id": rates.id}, routing=routing)
+
+    async def _viewer_terms(self, creator: dict, confirmed) -> None:
+        """Migration 0092: a confirmation must name the current version and hash; none is needed only while the
+        operator switch is off. The intents trigger checks the same again at insert (the authority)."""
+        terms = await self.repo.viewer_terms()
+        if confirmed is None:
+            if terms["required"]:
+                security_event("payment_rejected", reason="viewer_terms_required",
+                               streamer_slug=creator["streamer_slug"])
+                raise viewer_terms_refused("viewer_terms_required")
+        elif (confirmed.version, confirmed.sha256) != (terms["viewer_version"], terms["viewer_sha256"]):
+            raise viewer_terms_refused("viewer_terms_version_mismatch")
 
     def _stripe_allowed(self, creator: dict, country: str | None) -> None:
         if "stripe" not in gateways(country):  # migration 0058: routing decides
@@ -210,7 +237,7 @@ class PaymentService:
         if not settings["order_prefix"]:  # never expected since migration 0049; the payout system could not match it
             security_event("payment_on_hold", reason="order_prefix_missing", streamer_slug=creator["streamer_slug"])
             raise ApiError(503, ON_HOLD, "payments_on_hold")
-        if self.launch_gate is not None and not (await self.launch_gate())[0]:  # 0054 / SEC-06 not in place
+        if self.launch_gate is not None and not (await self.launch_gate(gateway))[0]:  # 0054 / SEC-06 / W8
             security_event("payment_on_hold", reason="checkout_not_ready", streamer_slug=creator["streamer_slug"])
             raise ApiError(503, ON_HOLD, "checkout_not_ready")
         order_id = rules.new_order_id(settings["order_prefix"], self._now_ms())
@@ -257,6 +284,8 @@ class PaymentService:
             raise rules.bad_request(rules.ATTACHMENT_ERRORS["hypersound"], "hypersound_url_invalid") from None
         except psycopg.Error as exc:
             diag = getattr(exc, "diag", None)
+            if exc.sqlstate in VIEWER_TERMS_SQLSTATES:  # 0092: the terms changed or the switch went on meanwhile
+                raise viewer_terms_refused(VIEWER_TERMS_SQLSTATES[exc.sqlstate]) from None
             if exc.sqlstate == OPEN_ATTEMPT_SQLSTATE or (
                     exc.sqlstate == "23505" and getattr(diag, "constraint_name", None) == OPEN_ATTEMPT_INDEX):
                 raise attempt_open() from None  # migration 0076: a concurrent attempt of the same intent won
@@ -307,6 +336,8 @@ class PaymentService:
         (P-1: an international donor picks either eligible provider), and Stripe's currencies and minimums."""
         creator = await self.public.donation_creator(slug)
         allowed = [g for g in gateways(await self.countries.country(client_ip)) if g != "stripe" or self.stripe]
+        if "stripe" in allowed and self.launch_gate is not None and not (await self.launch_gate("stripe"))[0]:
+            allowed.remove("stripe")  # W8 (T-GP-33): Stripe is offered only while its own readiness holds
         stripe = {c: str(m) for c, m in sorted(self.stripe_minimums.items())} if "stripe" in allowed else {}
         return {"gateways": allowed, "stripe_minimums": stripe}
 
@@ -331,8 +362,7 @@ class PaymentService:
         rules.check_minimum(creator, kind, amount, currency, rates.to_inr)
         fields = {f: src[f] for f in ATTEMPT_FIELDS}
         if kind == "hypersound":  # a new order and row: the sound must still be sellable, as at checkout
-            fields.update(await self._attachment(creator, kind, SimpleNamespace(hypersound_url=src["hypersound_url"]),
-                                                 amount_inr, src["donor_name"]))
+            fields.update(await self._hypersound(creator, src["hypersound_url"], recorded=True))
         return await self._start_attempt(creator, gateway, {
             **fields, "amount": amount, "amount_inr": amount_inr, "exchange_rate_inr": rate,
             "exchange_rate_id": rates.id}, intent_id=src["intent_id"], token_hash=src["status_token_hash"])
@@ -359,6 +389,19 @@ class PaymentService:
                                streamer_slug=creator["streamer_slug"])
                 raise ApiError(422, CONTENT_REFUSED, "content_refused")
 
+    async def _hypersound(self, creator: dict, url: str, *, recorded: bool = False) -> dict:
+        """The sound a donation may carry: sellable now (what a preview allows) and the HyperSound switch on. A later
+        attempt passes the URL its first attempt recorded (matched by object key, see library.buyable_key)."""
+        if not creator["hypersound_enabled"]:
+            raise ApiError(403, "HyperSounds are not enabled for this creator", "hypersound_disabled")
+        key = await buyable_key(creator, url, self.library, self.public.repo, recorded=recorded)
+        if key is None:
+            raise rules.bad_request(rules.ATTACHMENT_ERRORS["hypersound"], "hypersound_url_invalid")
+        attachment = {"hypersound_url": self.library.store.public_url(key)}  # recorded under the current base
+        if key.startswith("soundboards/"):  # the creator can remove it: checked again at the insert
+            attachment["soundboard_key"] = key
+        return attachment
+
     async def _attachment(self, creator: dict, kind: str, body: CheckoutRequest, amount_inr: Decimal,
                           donor: str) -> dict:
         if kind == "text":
@@ -366,15 +409,7 @@ class PaymentService:
         if kind.startswith("ai_"):
             return await self._ai_request(creator, kind.removeprefix("ai_"), body.ai_prompt, donor)
         if kind == "hypersound":
-            if not creator["hypersound_enabled"]:
-                raise ApiError(403, "HyperSounds are not enabled for this creator", "hypersound_disabled")
-            key = await buyable_key(creator, body.hypersound_url, self.library, self.public.repo)  # as previews
-            if key is None:
-                raise rules.bad_request(rules.ATTACHMENT_ERRORS["hypersound"], "hypersound_url_invalid")
-            attachment = {"hypersound_url": self.library.store.public_url(key)}  # recorded under the current base
-            if key.startswith("soundboards/"):  # the creator can remove it: checked again at the insert
-                attachment["soundboard_key"] = key
-            return attachment
+            return await self._hypersound(creator, body.hypersound_url)
         if self.store is None:
             raise ApiError(503, "Uploads are not available", "uploads_not_configured")
         url = body.voice_message_url if kind == "voice" else body.media_url

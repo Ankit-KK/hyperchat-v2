@@ -4,7 +4,9 @@ OBS (OBS token: x-obs-token header, or ?token= for the Media Source URL; Origin 
   GET  /api/v1/obs/session        the player's start-up data (creator, Pusher config, poll interval)
   GET  /api/v1/obs/overlay-config overlay display settings of the TOKEN's creator (= settings-updated)
   GET  /api/v1/obs/leaderboard    {enabled, top_donor{name, total_amount_inr}|null} of the TOKEN's creator
+  GET  /api/v1/obs/alerts/current {alert: {event, data}|null}: the alert a just connected overlay may have missed
   POST /api/v1/obs/audio/claim    atomic queue pop -> 200 {donation_id, kind, audio_url, display} | 204 (Retry-After)
+  POST /api/v1/obs/donations/{id}/picture  the alerts overlay: one signed donor picture of an alert playing now
   GET  /api/v1/obs/audio/next     the same claim for an OBS Media Source -> 302 to the audio file | 204 (P10-D8)
   GET  /obs/player, /obs/player.js the browser-source audio player (token in the URL #fragment, never sent)
 Dashboard (owner / linked account / admin; changes need Origin + CSRF):
@@ -65,6 +67,13 @@ async def leaderboard(request: Request, caller: ObsCaller = Depends(require_obs_
                         headers=NO_STORE)
 
 
+@obs_router.get("/alerts/current")
+async def current_alert(request: Request, caller: ObsCaller = Depends(require_obs_token)):
+    """The token's creator's newest alert of the last 30 seconds as its realtime event, or null."""
+    return JSONResponse(await _service(request).current_alert(caller, request.app.state.security.obs_tokens),
+                        headers=NO_STORE)
+
+
 @obs_router.post("/audio/claim")
 async def claim_audio(request: Request, caller: ObsCaller = Depends(require_obs_token)):
     service = _service(request)
@@ -72,6 +81,12 @@ async def claim_audio(request: Request, caller: ObsCaller = Depends(require_obs_
     if result.item is None:
         return _no_content(result.retry_after)
     return JSONResponse(service.claim_body(result), headers=NO_STORE)
+
+
+@obs_router.post("/donations/{donation_id}/picture")
+async def donation_picture(donation_id: str, request: Request, caller: ObsCaller = Depends(require_obs_token)):
+    """The alerts overlay: one signed donor picture (120 s) for an alert being played now, or 404."""
+    return JSONResponse(await _service(request).picture(caller, donation_id), headers=NO_STORE)
 
 
 @obs_router.get("/audio/next")

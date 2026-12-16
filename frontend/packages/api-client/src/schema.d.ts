@@ -54,8 +54,9 @@ export interface paths {
          * Close Agency
          * @description End the partnership with an agency (step-up agency.close on agency:{id} with {cause}; final): it becomes
          *     closed, its open partnerships are terminated, its open invitations and owner invitations revoked and its portal
-         *     sessions revoked, in one transaction (audited with the cause). No commission, hold or invoice effect (OD-P4, OD-P5
-         *     open).
+         *     sessions revoked, in one transaction (audited with the cause). Commission earned before stays (OD-P5); a closure
+         *     not for cause leaves the owner a restricted portal (balance and invoice submission), a closure for cause locks the
+         *     portal and opens a for-cause hold (0080).
          */
         post: operations["close_agency_api_v1_admin_agencies__agency_id__close_post"];
         delete?: never;
@@ -102,6 +103,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/margins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agency Margins
+         * @description Estimated and actual commission margins of one agency (0081, admin only; nothing of this reaches the agency
+         *     portal or a creator): per partnership and currency, the summary, and the agency's renegotiation warnings. The cost
+         *     is estimated on the gross as recognized, before refunds (a provider may keep its fee); platform and commission are
+         *     net of refunds.
+         */
+        get: operations["agency_margins_api_v1_admin_agencies__agency_id__margins_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agencies/{agency_id}/owner-invite": {
         parameters: {
             query?: never;
@@ -123,6 +147,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/reinstate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reinstate Agency
+         * @description Reinstate a suspended agency (step-up agency.reinstate on agency:{id}); refused while a for-cause hold is open.
+         *     Held commission is not released by this: the owner records the release (OD-P4).
+         */
+        post: operations["reinstate_agency_api_v1_admin_agencies__agency_id__reinstate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agencies/{agency_id}/suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suspend Agency
+         * @description Suspend an active agency (OD-P4; step-up agency.suspend on agency:{id} with {cause}). Its commission keeps being
+         *     recorded, on hold; it cannot submit invoices and none is approved. Cause for_cause also opens a for-cause hold
+         *     (OD-P5) that only the owner's recorded decision closes.
+         */
+        post: operations["suspend_agency_api_v1_admin_agencies__agency_id__suspend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agency-affiliations": {
         parameters: {
             query?: never;
@@ -135,6 +202,27 @@ export interface paths {
          * @description Affiliation records, newest first; state: needs_admin_review (default), pending_identity, refused or all.
          */
         get: operations["list_affiliations_api_v1_admin_agency_affiliations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-affiliations/margin-warnings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Margin Warnings
+         * @description OD-P8-3 renegotiation warnings (admin only): the creator's fee now below the rate in force, or the margin now
+         *     below zero (or below the owner-approved minimum) at current costs. The alert itself is the 0088 monitor's.
+         */
+        get: operations["margin_warnings_api_v1_admin_agency_affiliations_margin_warnings_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -546,6 +634,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audit
+         * @description Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`
+         *     (naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,
+         *     affiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never
+         *     returned, only whether one exists.
+         */
+        get: operations["audit_api_v1_admin_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/creators": {
         parameters: {
             query?: never;
@@ -864,6 +975,223 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/kyc/identity-matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Identity Matches
+         * @description The identity match queue (0082): open cases first, then resolved ones with the decision and reason.
+         */
+        get: operations["identity_matches_api_v1_admin_kyc_identity_matches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/kyc/identity-matches/{case_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Identity Match
+         * @description Record the reviewer's decision (step-up kyc.identity_match.resolve on identity-match-case:{id} with
+         *     {decision}). It records the decision only: any change to either account uses the existing admin actions.
+         */
+        post: operations["resolve_identity_match_api_v1_admin_kyc_identity_matches__case_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Fee Rate
+         * @description Set a creator's platform fee from now or a future time (at most 366 days ahead). Needs a passkey grant for
+         *     exactly this creator, fee, time and reason, even while step-up enforcement is draft.
+         */
+        post: operations["set_fee_rate_api_v1_admin_ledger_creators__streamer_id__fee_rates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/creators/{streamer_id}/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Creator Summary
+         * @description A creator's shadow ledger balance BEFORE payout blocks and exclusions (as of now), their ledger totals per kind
+         *     and component in INR paise, and what would still stop a payout of that balance: the payout blocks in force (scope,
+         *     reason, count; no payment id) and the batch exclusion (account_missing, account_unverified, fx_unreconciled or
+         *     null; the first that applies).
+         */
+        get: operations["creator_summary_api_v1_admin_ledger_creators__streamer_id__summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Entries
+         * @description Ledger entries, newest first, filtered by creator, kind and posting date (naive dates are UTC).
+         */
+        get: operations["entries_api_v1_admin_ledger_entries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/fx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fx Records
+         * @description The provisional FX records (0083), unsettled ones first, with the unsettled count and INR total (L-FX-1).
+         */
+        get: operations["fx_records_api_v1_admin_ledger_fx_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/settlements/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Settlement Batches
+         * @description The stored batches (newest first, at most 1000): the owner compares their SHA-256s with the custody store.
+         */
+        get: operations["settlement_batches_api_v1_admin_ledger_settlements_batches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/settlements/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Settlement */
+        post: operations["import_settlement_api_v1_admin_ledger_settlements_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/settlements/receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Settlement Receipts */
+        get: operations["settlement_receipts_api_v1_admin_ledger_settlements_receipts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/settlements/reconciliations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Settlement Reconciliations
+         * @description Provider-reported net against the receipts. basis `line_sum` is only as complete as what was imported.
+         */
+        get: operations["settlement_reconciliations_api_v1_admin_ledger_settlements_reconciliations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/ledger/settlements/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sync Status */
+        get: operations["sync_status_api_v1_admin_ledger_settlements_sync_get"];
+        put?: never;
+        /** Request Sync */
+        post: operations["request_sync_api_v1_admin_ledger_settlements_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/onboarding": {
         parameters: {
             query?: never;
@@ -1036,6 +1364,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/payments/refund-queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Refund Queue
+         * @description B5 (OD-A3 a): refunds queued for duplicate captures, oldest first. Default `open`: queued, operator_confirmed
+         *     (asked of the partner, no signed refund yet: it stays listed, with evidence_overdue after 7 days) and
+         *     refund_partial. Confirm one with POST .../{payment_id}/confirm.
+         */
+        get: operations["refund_queue_api_v1_admin_payments_refund_queue_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/payments/refund-queue/{payment_id}/confirm": {
         parameters: {
             query?: never;
@@ -1052,6 +1402,130 @@ export interface paths {
          *     the reference. Moves the payment to operator_confirmed only: 'refunded' needs signed refund evidence. Never refunds.
          */
         post: operations["confirm_queued_refund_api_v1_admin_payments_refund_queue__payment_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payouts/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Batches */
+        get: operations["list_batches_api_v1_admin_payouts_batches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payouts/batches/{batch_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Batch
+         * @description The batch and its lines: creator, amount and account last4 only (no bank details).
+         */
+        get: operations["get_batch_api_v1_admin_payouts_batches__batch_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payouts/batches/{batch_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Batch
+         * @description Step-up payout.batch.approve on payout-batch:{id} with {digest}: the line digest the admin reviewed.
+         */
+        post: operations["approve_batch_api_v1_admin_payouts_batches__batch_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payouts/batches/{batch_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Batch
+         * @description Step-up payout.batch.export on payout-batch:{id} with {}: the NEUTRAL CSV export of a manifested batch, EXPORT
+         *     ONLY (nothing is paid, executed or sent anywhere). One export per batch; the first call records it, a later call
+         *     delivers the identical stored bytes again. Every delivery needs its own fresh grant and is audited. The bytes
+         *     exist only in this response: there is no GET for them. Owner account only.
+         */
+        post: operations["export_batch_api_v1_admin_payouts_batches__batch_id__export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payouts/batches/{batch_id}/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Manifest
+         * @description The stored bytes, unchanged, so the file's SHA-256 is the recorded one.
+         */
+        get: operations["download_manifest_api_v1_admin_payouts_batches__batch_id__manifest_get"];
+        put?: never;
+        /**
+         * Build Manifest
+         * @description Step-up payout.manifest.export on payout-batch:{id} with {}: renders and records the shadow manifest.
+         */
+        post: operations["build_manifest_api_v1_admin_payouts_batches__batch_id__manifest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/payouts/batches/{batch_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Batch
+         * @description Step-up payout.batch.reject on payout-batch:{id} with {reason}. Voids every instruction of the batch.
+         */
+        post: operations["reject_batch_api_v1_admin_payouts_batches__batch_id__reject_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1233,6 +1707,47 @@ export interface paths {
         put?: never;
         /** Agency Logout */
         post: operations["agency_logout_api_v1_agency_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/auth/password/forgot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agency Forgot Password
+         * @description Request an agency owner reset link (migration 0079). The same answer whether or not the address has an agency
+         *     account; the lookup and the email run after the response. Never touches a HyperChat (creator) account.
+         */
+        post: operations["agency_forgot_password_api_v1_agency_auth_password_forgot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/auth/password/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agency Reset Password
+         * @description Spend a reset link once: sets the new password and signs every agency session of the account out.
+         */
+        post: operations["agency_reset_password_api_v1_agency_auth_password_reset_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1727,6 +2242,26 @@ export interface paths {
         };
         /** Session */
         get: operations["session_api_v1_auth_session_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/dashboard/streamers/{streamer}/agency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Creator Agency
+         * @description The creator's own agency and the partnership's status and dates; never a commission figure or a reason.
+         */
+        get: operations["creator_agency_api_v1_dashboard_streamers__streamer__agency_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2341,8 +2876,31 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept Terms */
+        /**
+         * Accept Terms
+         * @description Terms (action 'accepted'): the account's own explicit acceptance of the version and hash it was shown.
+         */
         post: operations["accept_terms_api_v1_me_terms_accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/terms/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge Notice
+         * @description Notices (Privacy Policy, Refund Policy; action 'acknowledged'): presented and reviewed. Never consent.
+         */
+        post: operations["acknowledge_notice_api_v1_me_terms_acknowledge_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2383,6 +2941,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/obs/alerts/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current Alert
+         * @description The token's creator's newest alert of the last 30 seconds as its realtime event, or null.
+         */
+        get: operations["current_alert_api_v1_obs_alerts_current_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/obs/audio/claim": {
         parameters: {
             query?: never;
@@ -2414,6 +2992,26 @@ export interface paths {
         get: operations["next_audio_api_v1_obs_audio_next_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/obs/donations/{donation_id}/picture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Donation Picture
+         * @description The alerts overlay: one signed donor picture (120 s) for an alert being played now, or 404.
+         */
+        post: operations["donation_picture_api_v1_obs_donations__donation_id__picture_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2614,6 +3212,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/public/legal/viewer-terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Viewer Terms
+         * @description Migration 0092 (L-C): what the checkout page shows the donor and sends back (docs/legal-acceptance.md).
+         */
+        get: operations["viewer_terms_api_v1_public_legal_viewer_terms_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/public/signups": {
         parameters: {
             query?: never;
@@ -2625,6 +3243,27 @@ export interface paths {
         put?: never;
         /** Create Signup */
         post: operations["create_signup_api_v1_public_signups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/public/signups/agency-invitation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Agency Invitation
+         * @description The form's prefill for an agency link: the inviting agency's name and the agreement to accept. 404 for a link
+         *     that is unknown, used, revoked, expired or from an agency that is not active. Never the invited address.
+         */
+        post: operations["agency_invitation_api_v1_public_signups_agency_invitation_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2643,7 +3282,8 @@ export interface paths {
         /**
          * Confirm Signup
          * @description Redeem a confirmation link (single use, 1 hour). 400 with code email_not_verified when it is unknown, used,
-         *     replaced by a newer one or expired.
+         *     replaced by a newer one or expired. A recorded agency invitation is redeemed in the same transaction; whatever
+         *     its outcome, the answer is the same (OD-P1).
          */
         post: operations["confirm_signup_api_v1_public_signups_confirm_post"];
         delete?: never;
@@ -3284,12 +3924,61 @@ export interface components {
             /** Note */
             note: string;
         };
+        /** AgencyForgotIn */
+        AgencyForgotIn: {
+            /** Email */
+            email: string;
+        };
+        /** AgencyInviteIn */
+        AgencyInviteIn: {
+            /** Agency Invite */
+            agency_invite: string;
+        };
         /** AgencyLoginIn */
         AgencyLoginIn: {
             /** Email */
             email: string;
             /** Password */
             password: string;
+        };
+        /** AgencyPartnership */
+        AgencyPartnership: {
+            /**
+             * Accepted At
+             * Format: date-time
+             */
+            accepted_at: string;
+            /** Agency Name */
+            agency_name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "active" | "closed" | "terminated";
+            /** Terminated At */
+            terminated_at: string | null;
+        };
+        /** AgencyReinstateIn */
+        AgencyReinstateIn: {
+            /** Note */
+            note: string;
+        };
+        /** AgencyResetIn */
+        AgencyResetIn: {
+            /** New Password */
+            new_password: string;
+            /** Token */
+            token: string;
+        };
+        /** AgencySuspendIn */
+        AgencySuspendIn: {
+            /**
+             * Cause
+             * @enum {string}
+             */
+            cause: "agency_request" | "admin_decision" | "for_cause";
+            /** Note */
+            note: string;
         };
         /** AmountTier */
         AmountTier: {
@@ -3329,6 +4018,11 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** ApproveIn */
+        ApproveIn: {
+            /** Digest */
+            digest: string;
+        };
         /** AssertionOptionsIn */
         AssertionOptionsIn: {
             /** Action */
@@ -3355,6 +4049,62 @@ export interface components {
         AudioReplace: {
             /** Audio Key */
             audio_key: string;
+        };
+        /**
+         * AuditEvent
+         * @description The fixed field list of the audit log: an extra column fails the request instead of reaching the answer.
+         */
+        AuditEvent: {
+            /** Action */
+            action: string;
+            /** Actor Id */
+            actor_id: string | null;
+            /**
+             * Actor Type
+             * @enum {string}
+             */
+            actor_type: "account" | "agency" | "moderator" | "operator" | "automatic" | "unknown";
+            /**
+             * Area
+             * @enum {string}
+             */
+            area: "creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** From Status */
+            from_status: string | null;
+            /** Has Note */
+            has_note: boolean;
+            /** Subject Id */
+            subject_id: string | null;
+            /** Subject Type */
+            subject_type: string;
+            /** To Status */
+            to_status: string | null;
+        };
+        /** AuditPage */
+        AuditPage: {
+            /**
+             * Date From
+             * Format: date-time
+             */
+            date_from: string;
+            /**
+             * Date To
+             * Format: date-time
+             */
+            date_to: string;
+            /** Events */
+            events: components["schemas"]["AuditEvent"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
         };
         /** BannedDonor */
         BannedDonor: {
@@ -3468,6 +4218,7 @@ export interface components {
             message?: string | null;
             /** Name */
             name: string;
+            viewer_terms?: components["schemas"]["ViewerTermsConfirmation"] | null;
             /** Voice Message Url */
             voice_message_url?: string | null;
         };
@@ -3492,6 +4243,10 @@ export interface components {
             razorpay_payment_id: string;
             /** Razorpay Signature */
             razorpay_signature: string;
+        };
+        /** CreatorAgency */
+        CreatorAgency: {
+            partnership: components["schemas"]["AgencyPartnership"] | null;
         };
         /** CreatorCreate */
         CreatorCreate: {
@@ -3746,6 +4501,15 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** FeeRateIn */
+        FeeRateIn: {
+            /** Effective From */
+            effective_from?: string | null;
+            /** Fee Bp */
+            fee_bp: number;
+            /** Reason */
+            reason: string;
+        };
         /** Goal */
         Goal: {
             /** Active */
@@ -3794,6 +4558,13 @@ export interface components {
         Hypersounds: {
             /** Sounds */
             sounds: components["schemas"]["Hypersound"][];
+        };
+        /** IdentityResolve */
+        IdentityResolve: {
+            /** Decision */
+            decision: string;
+            /** Reason */
+            reason: string;
         };
         /** ImageReplace */
         ImageReplace: {
@@ -3845,6 +4616,31 @@ export interface components {
         KeyCreate: {
             /** Partner Slug */
             partner_slug: string;
+        };
+        /**
+         * LegalDocument
+         * @description One kind of document for creators and its current version (None: no version is effective yet).
+         */
+        LegalDocument: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "accepted" | "acknowledged";
+            /** Document Key */
+            document_key: string;
+            /** Effective At */
+            effective_at: string | null;
+            /** Public Path */
+            public_path: string | null;
+            /** Published At */
+            published_at: string | null;
+            /** Satisfied */
+            satisfied: boolean;
+            /** Sha256 */
+            sha256: string | null;
+            /** Version */
+            version: string | null;
         };
         /** LoginIn */
         LoginIn: {
@@ -4034,6 +4830,13 @@ export interface components {
             /** Voice Duration Tiers */
             voice_duration_tiers: components["schemas"]["VoiceTier-Output"][];
         };
+        /** PrivacyNotice */
+        PrivacyNotice: {
+            /** Public Path */
+            public_path: string;
+            /** Version */
+            version: string;
+        };
         /** PublicConfig */
         PublicConfig: {
             contact: components["schemas"]["PublicContact"];
@@ -4184,6 +4987,11 @@ export interface components {
             /** Reference */
             reference: string;
         };
+        /** RejectIn */
+        RejectIn: {
+            /** Reason */
+            reason: string;
+        };
         /** ResetIn */
         ResetIn: {
             /** New Password */
@@ -4305,6 +5113,14 @@ export interface components {
         };
         /** SignupRequest */
         SignupRequest: {
+            /** Accept Agreement */
+            accept_agreement?: boolean | null;
+            /** Agency Invite */
+            agency_invite?: string | null;
+            /** Agreement Sha256 */
+            agreement_sha256?: string | null;
+            /** Agreement Version */
+            agreement_version?: string | null;
             /** Email */
             email: string;
             /** Instagram Handle */
@@ -4459,6 +5275,14 @@ export interface components {
             /** Swaps Used */
             swaps_used: number;
         };
+        /** SyncRequest */
+        SyncRequest: {
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "razorpay" | "stripe" | "all";
+        };
         /** TerminationIn */
         TerminationIn: {
             /**
@@ -4474,12 +5298,17 @@ export interface components {
             /** Version */
             version: string;
         };
-        /** TermsAccepted */
-        TermsAccepted: {
-            /** Accepted */
-            accepted: boolean;
-            /** Current Version */
-            current_version: string;
+        /**
+         * TermsRecord
+         * @description Body of POST /api/v1/me/terms/accept and /acknowledge: exactly the version and hash the account was shown.
+         */
+        TermsRecord: {
+            /** Document Key */
+            document_key: string;
+            /** Sha256 */
+            sha256: string;
+            /** Version */
+            version: string;
         };
         /** ThresholdIn */
         ThresholdIn: {
@@ -4557,6 +5386,37 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * ViewerTermsConfirmation
+         * @description Checkout body field: exactly the version and hash the donor was shown and confirmed.
+         */
+        ViewerTermsConfirmation: {
+            /** Sha256 */
+            sha256: string;
+            /** Version */
+            version: string;
+        };
+        /** ViewerTermsDocument */
+        ViewerTermsDocument: {
+            /**
+             * Effective At
+             * Format: date-time
+             */
+            effective_at: string;
+            /** Public Path */
+            public_path: string;
+            /** Sha256 */
+            sha256: string;
+            /** Version */
+            version: string;
+        };
+        /** ViewerTermsStatus */
+        ViewerTermsStatus: {
+            privacy_policy: components["schemas"]["PrivacyNotice"] | null;
+            /** Required */
+            required: boolean;
+            viewer_terms: components["schemas"]["ViewerTermsDocument"] | null;
+        };
         /** VoiceTier */
         "VoiceTier-Input": {
             /** Max Duration Seconds */
@@ -4573,10 +5433,10 @@ export interface components {
         };
         /** TermsStatus */
         app__dashboard__models__TermsStatus: {
-            /** Accepted */
-            accepted: boolean;
-            /** Current Version */
-            current_version: string;
+            /** Complete */
+            complete: boolean;
+            /** Documents */
+            documents: components["schemas"]["LegalDocument"][];
             /** Is Admin */
             is_admin: boolean;
         };
@@ -4780,6 +5640,39 @@ export interface operations {
             };
         };
     };
+    agency_margins_api_v1_admin_agencies__agency_id__margins_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     invite_agency_owner_api_v1_admin_agencies__agency_id__owner_invite_post: {
         parameters: {
             query?: never;
@@ -4793,6 +5686,80 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reinstate_agency_api_v1_admin_agencies__agency_id__reinstate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyReinstateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suspend_agency_api_v1_admin_agencies__agency_id__suspend_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencySuspendIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4844,6 +5811,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    margin_warnings_api_v1_admin_agency_affiliations_margin_warnings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -5167,6 +6156,8 @@ export interface operations {
         parameters: {
             query?: {
                 state?: "submitted" | "under_review" | "approved" | "rejected" | "invalidated" | "all";
+                limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -5560,6 +6551,44 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    audit_api_v1_admin_audit_get: {
+        parameters: {
+            query?: {
+                area?: ("creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments") | null;
+                action?: string | null;
+                actor_id?: string | null;
+                subject_id?: string | null;
+                date_from?: string | null;
+                date_to?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
                 };
             };
             /** @description Validation Error */
@@ -6005,6 +7034,7 @@ export interface operations {
             query?: {
                 status?: string;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -6172,6 +7202,374 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    identity_matches_api_v1_admin_kyc_identity_matches_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    resolve_identity_match_api_v1_admin_kyc_identity_matches__case_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityResolve"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_fee_rate_api_v1_admin_ledger_creators__streamer_id__fee_rates_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeeRateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    creator_summary_api_v1_admin_ledger_creators__streamer_id__summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    entries_api_v1_admin_ledger_entries_get: {
+        parameters: {
+            query?: {
+                streamer_id?: string | null;
+                kind?: ("gross_recognized" | "platform_allocation" | "creator_entitlement" | "tds_withheld" | "agency_commission_accrued" | "component_reversal" | "fx_settlement_adjustment") | null;
+                date_from?: string | null;
+                date_to?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fx_records_api_v1_admin_ledger_fx_get: {
+        parameters: {
+            query?: {
+                streamer_id?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    settlement_batches_api_v1_admin_ledger_settlements_batches_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    import_settlement_api_v1_admin_ledger_settlements_import_post: {
+        parameters: {
+            query: {
+                provider: "razorpay" | "stripe";
+                amount_unit: "minor" | "major";
+                filename: string;
+                expected_sha256?: string | null;
+                dry_run?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    settlement_receipts_api_v1_admin_ledger_settlements_receipts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    settlement_reconciliations_api_v1_admin_ledger_settlements_reconciliations_get: {
+        parameters: {
+            query?: {
+                provider?: ("razorpay" | "stripe") | null;
+                open_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_status_api_v1_admin_ledger_settlements_sync_get: {
+        parameters: {
+            query?: {
+                provider?: ("razorpay" | "stripe") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_sync_api_v1_admin_ledger_settlements_sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -6448,6 +7846,41 @@ export interface operations {
             };
         };
     };
+    refund_queue_api_v1_admin_payments_refund_queue_get: {
+        parameters: {
+            query?: {
+                state?: "open" | "queued" | "operator_confirmed" | "refund_partial" | "refunded" | "resolved" | "all";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     confirm_queued_refund_api_v1_admin_payments_refund_queue__payment_id__confirm_post: {
         parameters: {
             query?: never;
@@ -6460,6 +7893,230 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RefundConfirmation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_batches_api_v1_admin_payouts_batches_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    get_batch_api_v1_admin_payouts_batches__batch_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_batch_api_v1_admin_payouts_batches__batch_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_batch_api_v1_admin_payouts_batches__batch_id__export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_manifest_api_v1_admin_payouts_batches__batch_id__manifest_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    build_manifest_api_v1_admin_payouts_batches__batch_id__manifest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_batch_api_v1_admin_payouts_batches__batch_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectIn"];
             };
         };
         responses: {
@@ -6814,6 +8471,76 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    agency_forgot_password_api_v1_agency_auth_password_forgot_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyForgotIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agency_reset_password_api_v1_agency_auth_password_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyResetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -7697,6 +9424,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignedIn"];
+                };
+            };
+        };
+    };
+    creator_agency_api_v1_dashboard_streamers__streamer__agency_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatorAgency"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -8963,7 +10721,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TermsAccept"];
+                "application/json": components["schemas"]["TermsRecord"];
             };
         };
         responses: {
@@ -8973,7 +10731,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TermsAccepted"];
+                    "application/json": components["schemas"]["app__dashboard__models__TermsStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    acknowledge_notice_api_v1_me_terms_acknowledge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TermsRecord"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["app__dashboard__models__TermsStatus"];
                 };
             };
             /** @description Validation Error */
@@ -9027,6 +10818,26 @@ export interface operations {
             };
         };
     };
+    current_alert_api_v1_obs_alerts_current_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
     claim_audio_api_v1_obs_audio_claim_post: {
         parameters: {
             query?: never;
@@ -9063,6 +10874,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    donation_picture_api_v1_obs_donations__donation_id__picture_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                donation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -9341,6 +11183,26 @@ export interface operations {
             };
         };
     };
+    viewer_terms_api_v1_public_legal_viewer_terms_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ViewerTermsStatus"];
+                };
+            };
+        };
+    };
     create_signup_api_v1_public_signups_post: {
         parameters: {
             query?: never;
@@ -9356,6 +11218,39 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agency_invitation_api_v1_public_signups_agency_invitation_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyInviteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -317,7 +317,8 @@ def test_a_submission_racing_the_closure_sees_it(portal, store):  # noqa: F811
         done.set()
     with db() as conn:
         conn.execute("BEGIN")
-        assert conn.execute("SELECT public.agency_close(%s, %s, 'admin_decision', 'race')",
+        # for cause: 0080 leaves a closure not for cause a restricted portal that may still submit (OD-P5)
+        assert conn.execute("SELECT public.agency_close(%s, %s, 'for_cause', 'race')",
                             (agency_id, actor)).fetchone()[0] == "closed"
         worker = threading.Thread(target=racing)
         worker.start()
@@ -349,3 +350,23 @@ def test_enforced_step_up_needs_a_grant_for_thresholds_and_decisions(portal, sto
     finally:
         set_enforcement("draft")
     assert balance(b)["threshold_minor"] == 1000 and balance(b)["reserved_minor"] == 2000  # nothing changed
+
+
+def test_the_admin_list_pages_with_a_total(portal, store):  # noqa: F811
+    b, headers, agency_id, aff = partner(portal, "ainv-page")
+    eligible(agency_id, aff, 30000)
+    assert threshold(portal, agency_id, 1000).status_code == 201
+    mine = [submit(b, headers, claim(upload(portal, b, headers), 2000, f"PAGE-{n}")).json()["id"] for n in range(3)]
+    a, h = admin(portal, "ainv-page-admin")
+    read = lambda **q: a.get(ADMIN_INV, params=q, headers=h)  # noqa: E731
+    everything = read(limit=200).json()
+    total = everything["total"]
+    assert (everything["limit"], everything["offset"]) == (200, 0) and total >= 3
+    pages = [read(limit=1, offset=n).json() for n in range(total + 1)]
+    ids = [i["id"] for p in pages for i in p["invoices"]]
+    assert {p["total"] for p in pages} == {total} and pages[-1]["invoices"] == []
+    assert len(ids) == len(set(ids)) == total and set(mine) <= set(ids)
+    assert a.post(f"{ADMIN_INV}/{mine[0]}/decision", json={"action": "reject", "reason": "x"}, headers=h).status_code == 200
+    assert read().json()["total"] == total - 1 and read(state="all").json()["total"] >= total  # counts the state shown
+    for bad in ({"offset": -1}, {"limit": 0}, {"limit": 201}):
+        assert read(**bad).status_code == 422
