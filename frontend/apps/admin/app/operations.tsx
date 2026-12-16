@@ -9,6 +9,7 @@ import {
   type AdminDonation,
   type AuditEvent,
   type AuditFilters,
+  type AuditPage,
   type Capture,
   type Ctx,
   type Job,
@@ -324,7 +325,7 @@ function Audit({ ctx }: { ctx: Ctx }) {
   const [form, setForm] = useState(NO_FILTERS);
   const [search, setSearch] = useState(NO_FILTERS);
   const [offset, setOffset] = useState(0);
-  const { data, shownOffset, retry } = useList<{ events: AuditEvent[]; total: number }>(
+  const { data, shownOffset, retry } = useList<AuditPage>(
     ctx,
     () => ops.audit(search, offset),
     [search],
@@ -355,11 +356,13 @@ function Audit({ ctx }: { ctx: Ctx }) {
             ["moderation", "Moderation"],
             ["agencies", "Agencies"],
             ["payments", "Payments"],
+            ["accounts", "Accounts"],
+            ["operations", "Closed operations"],
           ]}
         />
         {(
           [
-            ["subject", "ID of the creator, application or agency (optional)", "text"],
+            ["subject", "ID of the creator, account, application or agency (optional)", "text"],
             ["from", "From (UTC)", "date"],
             ["to", "Until, not included (UTC)", "date"],
           ] as const
@@ -379,7 +382,10 @@ function Audit({ ctx }: { ctx: Ctx }) {
           Show
         </Button>
       </form>
-      <p className="text-sm text-muted-foreground">Without dates: the last 30 days.</p>
+      <p className="text-sm text-muted-foreground">
+        Without dates: the last 30 days.
+        {data && ` Account changes are recorded since ${when(data.accounts_since)}.`}
+      </p>
       {retry}
       {data && data.events.length === 0 && <p className="text-muted-foreground">No recorded changes here.</p>}
       {data && data.events.length > 0 && (

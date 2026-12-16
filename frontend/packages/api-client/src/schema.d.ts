@@ -646,7 +646,7 @@ export interface paths {
          * @description Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`
          *     (naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,
          *     affiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never
-         *     returned, only whether one exists.
+         *     returned, only whether one exists. `accounts_since`: earlier account changes were not recorded.
          */
         get: operations["audit_api_v1_admin_audit_get"];
         put?: never;
@@ -4047,7 +4047,7 @@ export interface components {
              * Area
              * @enum {string}
              */
-            area: "creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments";
+            area: "creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments" | "accounts" | "operations";
             /**
              * Created At
              * Format: date-time
@@ -4066,6 +4066,11 @@ export interface components {
         };
         /** AuditPage */
         AuditPage: {
+            /**
+             * Accounts Since
+             * Format: date-time
+             */
+            accounts_since: string;
             /**
              * Date From
              * Format: date-time
@@ -6537,7 +6542,7 @@ export interface operations {
     audit_api_v1_admin_audit_get: {
         parameters: {
             query?: {
-                area?: ("creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments") | null;
+                area?: ("creators" | "applications" | "kyc" | "moderation" | "agencies" | "payments" | "accounts" | "operations") | null;
                 action?: string | null;
                 actor_id?: string | null;
                 subject_id?: string | null;

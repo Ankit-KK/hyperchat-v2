@@ -110,6 +110,25 @@ ROWS = [
     ("kyc_events", dict(user_id=ACCOUNT, action="admin_refresh", from_status="In Review", to_status="Declined",
                         source="admin_refresh", actor_user_id=ACTOR), ("kyc_refreshed", "account", False)),
     ("kyc_events", dict(user_id=ACCOUNT, action="status_changed", to_status="Declined", source="webhook"), None),
+    ("kyc_account_events", dict(action="pin_moved", account_id=PII, user_id=ACCOUNT, operator=PII, reason=PII),
+     ("provider_pin_moved", "operator", True)),
+    ("streamer_name_changes", dict(id=1, streamer_id=CREATOR, old_name="x", new_name=PII, actor_user_id=ACTOR,
+                                   actor_via="admin"), ("name_changed", "account", False)),
+    ("streamer_name_changes", dict(id=2, streamer_id=CREATOR, old_name="x", new_name=PII, actor_user_id=X,
+                                   actor_via="owner"), None),
+    ("agency_owner_invites", dict(agency_id=AGENCY, email="leak@example.invalid", token_hash="a" * 64,
+                                  invited_by=ACTOR, expires_at=NOW + timedelta(days=1)),
+     ("owner_invited", "account", False)),
+    ("admin_account_events", dict(action="recording_started"), ("recording_started", "automatic", False)),
+    ("admin_account_events", dict(action="account_changed", actor_user_id=ACTOR, proof="session", subject_type="account",
+                                  subject_id=ACCOUNT, related_id=CREATOR,
+                                  changed_fields=["role", "is_active", "streamer_id"], old_role="streamer",
+                                  new_role="user", old_active=True, new_active=False),
+     ("account_changed", "account", False)),
+    ("user_invites", dict(email="leak@example.invalid", role="admin", token_hash="b" * 64, invited_by=ACTOR,
+                          expires_at=NOW + timedelta(days=1)), ("invitation_sent", "account", False)),
+    ("user_invites", dict(email="leak@example.invalid", role="streamer", streamer_id=CREATOR, token_hash="c" * 64,
+                          invited_by=ACTOR, expires_at=NOW + timedelta(days=1), signup_id=APPLICATION), None),
     ("kyc_payout_holds", dict(user_id=ACCOUNT, reason="non_pan_kyc", set_at=NOW, cleared_at=NOW,
                               cleared_reason="admin", cleared_by=ACTOR, clear_note=PII),
      ("payout_hold_cleared", "account", True)),
@@ -191,6 +210,13 @@ def every_table(monkeypatch):
                     async def __aexit__(self, *exc):
                         return None
 
+                # the closed tables' function (its own rows: test_account_history_db)
+                await conn.execute("""
+                    CREATE FUNCTION audit_fixture.admin_closed_history(timestamptz, timestamptz) RETURNS TABLE (
+                        created_at timestamptz, action text, actor_user_id uuid, actor_type text, creator_id uuid)
+                    LANGUAGE sql AS $$ SELECT $2 - interval '1 hour', 'passkey_approved', NULL::uuid, 'operator',
+                                              NULL::uuid $$""")
+
                 args = {"area": None, "action": None, "actor": None, "subject": None, "limit": 200, "offset": 0}
                 return await audit_log.search(Factory, since=NOW - timedelta(days=1), until=NOW + timedelta(days=1),
                                               **{**args, **filters})
@@ -200,19 +226,22 @@ def every_table(monkeypatch):
 
 def test_every_table_shows_its_events_and_never_a_name_a_note_or_a_payment_id(every_table):
     events, total = every_table()
-    expected = [e for _, _, e in ROWS if e]
+    expected = [e for _, _, e in ROWS if e] + [("passkey_approved", "operator", False)]
     assert total == len(expected)
     assert sorted((e["action"], e["actor_type"], e["has_note"]) for e in events) == sorted(expected)
     assert all(set(e) == FIELDS for e in events)
     assert not re.search(r"Personal|leak@|pay_|Declined|In Review", str(events))
     assert {e["area"] for e in events} == set(audit_log.AREAS)
     assert {t for t, _, _ in ROWS} == set(re.findall(r"FROM audit_fixture\.(\w+) t ", audit_log._EVENTS))
+    [change] = every_table(action="account_changed")[0]
+    assert (change["from_status"], change["to_status"]) == ("streamer/active", "user/inactive/creator_link_changed")
+    assert every_table(subject=CREATOR, area="accounts")[1] == 1  # the linked creator finds it
 
 
 def test_an_agency_id_finds_everything_recorded_under_the_agency(every_table):
     events, total = every_table(subject=AGENCY)
-    assert total == 9 and {e["subject_type"] for e in events} == {"agency", "affiliation", "invoice"}
+    assert total == 10 and {e["subject_type"] for e in events} == {"agency", "affiliation", "invoice"}
     assert every_table(subject=AFFILIATION)[1] == 3
     assert every_table(actor=ACTOR, area="kyc")[1] == 2
     # over every area: another alert kind's malformed actor must not fail the list
-    assert every_table(actor=ACTOR)[1] == 8
+    assert every_table(actor=ACTOR)[1] == 12

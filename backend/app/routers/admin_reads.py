@@ -186,6 +186,7 @@ class AuditPage(BaseModel):
     offset: int
     date_from: datetime
     date_to: datetime
+    accounts_since: datetime
     events: list[AuditEvent]
 
 
@@ -205,7 +206,7 @@ async def audit(request: Request, area: Literal[audit_log.AREAS] | None = None,
     """Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`
     (naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,
     affiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never
-    returned, only whether one exists."""
+    returned, only whether one exists. `accounts_since`: earlier account changes were not recorded."""
     admin_service(request)  # 503 without a database
     until = _utc(date_to) if date_to else datetime.now(UTC)
     try:
@@ -220,4 +221,5 @@ async def audit(request: Request, area: Literal[audit_log.AREAS] | None = None,
         actor=str(actor_id) if actor_id else None, subject=str(subject_id) if subject_id else None,
         limit=limit, offset=offset)
     return AuditPage(total=total, limit=limit, offset=offset, date_from=since, date_to=until,
+                     accounts_since=await audit_log.accounts_since(request.app.state.db.connection),
                      events=[AuditEvent(**r) for r in rows])

@@ -54,14 +54,17 @@ RUNTIME_ROLES = ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperch
                  "hyperchat_invoice_scan",  # migration 0077 (D2): the agency invoice PDF scanner
                  "hyperchat_ledger_poster",  # migration 0087: the ledger poster
                  "hyperchat_ledger",  # 0067: NOLOGIN, but its EXECUTE grants are checked like every roles.sql role
-                 "hyperchat_settle")  # migration 0099 (A5): the read-only settlement sync
+                 "hyperchat_settle",  # migration 0099 (A5): the read-only settlement sync
+                 "hyperchat_history")  # migration 0114 (Q-87): NOLOGIN, owns OTHER_OWNER's function
+# The only object hyperchat_owner does not own: a set from 0114 on must restore it to its narrow reader.
+OTHER_OWNER = ("public.admin_closed_history(timestamp with time zone,timestamp with time zone)", "hyperchat_history")
 # T26: what each runtime role may do on every public function and table (per privilege) that existed at any revision
 # up to PROTECTED_THROUGH, and the revision from which that holds (an older set legitimately
 # shows a wider grant: FU-3). Generated from a clean step-by-step migration (tests/backup/protected_objects_gen.py),
 # never from the database being checked. An object the file does not know, or a set newer than PROTECTED_THROUGH, fails
 # the check (unknown_objects); a listed object absent from an older set is simply not there.
 PROTECTED_OBJECTS = Path(__file__).with_name("protected_objects.json")
-PROTECTED_THROUGH = "0099"
+PROTECTED_THROUGH = "0114"
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
 
 
@@ -198,6 +201,20 @@ def _psql_file(pg_bin: Path, target: dict, dbname: str, sql_file: Path) -> None:
 
 # ── the checks ─────────────────────────────────────────────────────────────────────────────────────────────
 
+def not_owned(conn: psycopg.Connection) -> int:
+    """The objects of `public` without their designed owner: hyperchat_owner, or OTHER_OWNER for its one function."""
+    return conn.execute("""
+        SELECT (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'S', 'm', 'p')
+                  AND pg_get_userbyid(c.relowner) <> 'hyperchat_owner'
+                  AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e'))
+             + (SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+                  AND pg_get_userbyid(p.proowner) <>
+                      CASE WHEN p.oid = to_regprocedure(%s) THEN %s ELSE 'hyperchat_owner' END
+                  AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e'))""",
+                        OTHER_OWNER).fetchone()[0]
+
+
 def invariants(conn: psycopg.Connection, bset: BackupSet, head: str | None) -> dict:
     q = lambda sql, *a: conn.execute(sql, a).fetchone()[0]  # noqa: E731
     out: dict = {}
@@ -205,14 +222,7 @@ def invariants(conn: psycopg.Connection, bset: BackupSet, head: str | None) -> d
     out["alembic_version"] = version
     out["alembic_matches_manifest"] = version == bset.manifest.get("alembic_version")
     out["alembic_matches_expected_head"] = head is None or version == head
-    out["objects_not_owned_by_hyperchat_owner"] = q("""
-        SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'S', 'm', 'p')
-          AND pg_get_userbyid(c.relowner) <> 'hyperchat_owner'
-          AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e')""") + q("""
-        SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
-          AND pg_get_userbyid(p.proowner) <> 'hyperchat_owner'
-          AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')""")
+    out["objects_not_owned_by_hyperchat_owner"] = not_owned(conn)
     out["public_table_privileges"] = q("""
         SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a
         WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.grantee = 0""")

@@ -26,9 +26,8 @@ Repository-side backup, verification and recovery for HyperChat V2 (A3).
 PostgreSQL 17 is the only application version. PostgreSQL 15 is used only to restore retained historical sets (every set taken
 before 2026-12-07 is a PostgreSQL 15 dump, and `restore_check` refuses any `pg_restore` of another major): CI keeps that path
 tested (`backend/tests/backup/test_pg15_historical_restore.py` restores a real PG15-format set with the PG15 tools and shows the
-17 tools refuse it; the job fails, never skips, when the PG15 tools are missing). That test builds its PG15 set at the current
-migration head; if a migration ever needs PostgreSQL 16 or later, pin the test to the retained sets' revision (0077) instead of
-dropping it.
+17 tools refuse it; the job fails, never skips, when the PG15 tools are missing). That test builds its PG15 set at the
+retained sets' revision (0077), because migration 0114 needs PostgreSQL 16 or later.
 
 | | Production | DEV |
 |---|---|---|
@@ -120,10 +119,11 @@ DEV moved to PostgreSQL 17, so a DEV host keeps the 15 binaries while any 15 set
 - **`restore_valid`:**
   - a complete single-transaction restore into the **same major version**;
   - the Alembic head equals both the manifest and this checkout's newest migration;
-  - every object is owned by `hyperchat_owner`;
+  - every object is owned by `hyperchat_owner`, except `admin_closed_history()` (from 0114 on: exactly `hyperchat_history`).
+    Its column rights and its one membership are not checked here: run the payment verifier after a restore too;
   - no privileges for `PUBLIC`;
   - every guard trigger (`aaa_`/`aab_`/`aac_`) is enabled;
-  - every runtime role (all nine `roles.sql` login roles but the migrator) exists, and none holds a privilege beyond
+  - every runtime role (every role of `roles.sql` but the owner and the migrator) exists, and none holds a privilege beyond
     `backend/app/backup/protected_objects.json` (T26): per function (EXECUTE) and per table and privilege, the roles
     allowed and the revision from which that holds, so an older set's wider grant is not a leak. The file is
     generated from a clean step-by-step migration (`tests/backup/protected_objects_gen.py`) and a database test
@@ -368,6 +368,7 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 | Passwords changed after the set (the old hash is back) | resets: `password_reset_completed`; a successful change logs no event | every admin: `password_hash = NULL` (they reset by email); tell users to change theirs again |
 | Passkey revocations and recoveries | the operator's records | `python -m app.stepup.operator recover` for every admin |
 | OBS-token revocations | none (no event is logged) | revoke every active OBS token; creators issue new overlay URLs |
+| Records of the admin account history (0114; those written after the set are gone) | the security log lists the same actions for that time | keep the gap: never write them back into `admin_account_events`, they would look like original records |
 | Partner-key revocations | `partner_key_revoked` events | revoke every partner key and issue new ones |
 | Invite revocations | `invite_revoked` events | revoke every unaccepted invite (`accepted_at IS NULL`): they can be sent again |
 | Agency affiliation refusals | `agency_affiliation_resolved` events with `reason=refused` (they name the affiliation) | refuse each again: `POST /api/v1/admin/agency-affiliations/{id}/resolve` with `decision: refuse` |
