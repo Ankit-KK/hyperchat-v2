@@ -1,8 +1,7 @@
 "use client";
 
-import type { ApiResult } from "@hyperchat/api-client";
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import {
   decimalsOf,
   invoices,
@@ -15,9 +14,10 @@ import {
   type Decision,
   type InvoiceBalance,
 } from "../lib/admin";
-import { Retry, when } from "./applications";
+import { when } from "./applications";
 import { useGuard } from "./approval";
 import { useRun } from "./kyc";
+import { Pager, useList } from "./paging";
 
 /**
  * Agency invoices (phase 5h), main's routes only. An approved invoice is a reviewed claim, never a payment: there is no
@@ -35,35 +35,11 @@ const STATES: [string, string][] = [
   ["all", "All"],
 ];
 
-function useList<T>(ctx: Ctx, read: () => Promise<ApiResult<T>>, deps: unknown[]) {
-  const [data, setData] = useState<T | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [asked, setAsked] = useState(0);
-  useEffect(() => {
-    let live = true;
-    void read().then((r) => {
-      if (!live) return;
-      const o = outcomeOf(r);
-      if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
-      setFailed(readProblem(r));
-      if (r.ok) setData(r.data);
-    });
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `read` is rebuilt each render; its inputs are `deps`
-  }, [ctx, asked, ...deps]);
-  const reread = () => setAsked((n) => n + 1);
-  return { data, reread, retry: failed && <Retry text={failed} onRetry={reread} /> };
-}
-
-/** backend/app/routers/agency_invoices.py admin_list_invoices: ORDER BY created_at DESC LIMIT 500, no paging. */
-export const INVOICE_LIST_CAP = 500;
-
 export function Invoices({ ctx }: { ctx: Ctx }) {
   const { guard, panel, cancel } = useGuard(ctx);
   const [state, setState] = useState("submitted");
-  const list = useList(ctx, () => invoices.list(state), [state]);
+  const [offset, setOffset] = useState(0);
+  const list = useList(ctx, () => invoices.list(state, offset), [state], offset);
   const negative = useList(ctx, () => invoices.negative(), []);
   const agencies = useList(ctx, () => partners.allAgencies(), []);
   const names = Object.fromEntries((agencies.data?.agencies ?? []).map((a) => [a.id, a.name]));
@@ -100,6 +76,7 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
           onChange={(e) => {
             cancel();
             setState(e.target.value);
+            setOffset(0);
           }}
           className="h-10 max-w-xs rounded-md border border-border bg-background px-3"
         >
@@ -111,15 +88,6 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
         </select>
       </div>
       {list.retry}
-      {list.data && list.data.invoices.length >= INVOICE_LIST_CAP && (
-        // The API lists at most the newest 500 and takes no page parameters (routers/agency_invoices.py): say so,
-        // never let a cut list look complete.
-        <Alert tone="info">
-          {state === "all"
-            ? `Showing the newest ${INVOICE_LIST_CAP} invoices, the most the API returns. Choose one state to see older ones in it.`
-            : `Showing the newest ${INVOICE_LIST_CAP} invoices in this state, the most the API returns. Older ones are not listed.`}
-        </Alert>
-      )}
       {list.data && list.data.invoices.length === 0 && (
         <p className="text-muted-foreground">No invoices here.</p>
       )}
@@ -136,6 +104,17 @@ export function Invoices({ ctx }: { ctx: Ctx }) {
           />
         ))}
       </ul>
+      {list.data && (
+        <Pager
+          offset={list.shownOffset}
+          count={list.data.invoices.length}
+          total={list.data.total}
+          onPage={(o) => {
+            cancel();
+            setOffset(o);
+          }}
+        />
+      )}
       <Thresholds ctx={ctx} guard={guard} cancel={cancel} agencies={agencies.data?.agencies ?? []} />
     </section>
   );
