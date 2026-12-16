@@ -90,7 +90,8 @@ def test_the_apis_own_request_that_waited_finds_no_session(portal):  # noqa: F81
         a.execute("BEGIN")
         a.execute(REVOKE, (before["id"],))
         pid = a.execute("SELECT pg_backend_pid()").fetchone()[0]
-        repo = AgencyAuthRepository(factory("hyperchat_auth"))
+        # touch_seconds=0: a fresh session is written too, so this request waits for the lock (P-12 writes every 5 minutes)
+        repo = AgencyAuthRepository(factory("hyperchat_auth"), touch_seconds=0)
         t = threading.Thread(target=lambda: answer.update(got=asyncio.run(repo.resolve(before["token_hash"], 7))),
                              daemon=True)
         t.start()
