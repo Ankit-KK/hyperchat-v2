@@ -28,9 +28,13 @@ export function isTermsRefusal(result: ApiResult<unknown>): boolean {
   );
 }
 
-/** A page path of the website (forwarded on this host); anything else falls back to the known page. */
+/**
+ * A page path of the website (forwarded on this host), exactly the shape migration 0091 allows for a registered page
+ * (`legal_documents.public_path`), so the link opens the page whose hash the donor confirms; anything else falls
+ * back to the known page.
+ */
 export const termsHref = (doc: ViewerTermsDocument) =>
-  /^\/[a-z0-9-]+$/.test(doc.public_path) ? doc.public_path : "/viewer-terms";
+  /^\/[a-z0-9][a-z0-9/-]{0,119}$/.test(doc.public_path) ? doc.public_path : "/viewer-terms";
 
 /**
  * The terms state of one donation form. The tick is kept as the hash it was given for, so a new version is never
@@ -65,7 +69,9 @@ export function useViewerTerms() {
     confirmation: ticked && doc ? { version: doc.version, sha256: doc.sha256 } : null,
     /** After a 409: read again past every cache, untick, and say what the donor has to do now. */
     reload: async (): Promise<string> => {
+      const read = status !== null; // the terms were read before: otherwise nothing was ever shown to be "updated"
       const next = termsToConfirm(await load(true));
+      if (next && !read) return "Please read the Viewer Interaction Terms and confirm them before you send.";
       if (next) return "The Viewer Interaction Terms have been updated. Please read them and confirm again.";
       return "Your message could not be sent right now. Please try again in a moment.";
     },

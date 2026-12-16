@@ -1022,10 +1022,10 @@ describe("uploads", () => {
 
 describe("Viewer Interaction Terms (L-C)", () => {
   const HASH = "c0d0299f".padEnd(64, "e");
-  const terms = (required: boolean, version = "2026-10-24", sha256 = HASH) =>
+  const terms = (required: boolean, version = "2026-10-24", sha256 = HASH, path = "/viewer-terms") =>
     ok({
       required,
-      viewer_terms: { version, sha256, public_path: "/viewer-terms", effective_at: "2026-11-06T18:30:00Z" },
+      viewer_terms: { version, sha256, public_path: path, effective_at: "2026-11-06T18:30:00Z" },
       privacy_policy: { version: "2026-10-24", public_path: "/privacy-policy" },
     });
   const refused = (code: string): Result => ({
@@ -1114,6 +1114,36 @@ describe("Viewer Interaction Terms (L-C)", () => {
       });
     },
   );
+
+  it("links the registered page whatever its depth, and the known page for a path 0091 would refuse", async () => {
+    for (const [path, href] of [
+      ["/legal/viewer-terms", "/legal/viewer-terms"],
+      ["/Viewer-Terms", "/viewer-terms"],
+      ["/a/../b", "/viewer-terms"],
+      ["//evil.invalid", "/viewer-terms"],
+    ] as const) {
+      answers.viewerTerms = () => terms(true, "2026-10-24", HASH, path);
+      await fill();
+      await vi.waitFor(() => expect(box()).not.toBeNull());
+      const link = within(box()!.closest("div")!).getByRole("link", { name: "Viewer Interaction Terms" });
+      expect(link.getAttribute("href")).toBe(href);
+      cleanup();
+    }
+  });
+
+  it("does not say the terms were updated when they were never read, after a failed first read", async () => {
+    let current: Result = fail(503, "unavailable");
+    answers.viewerTerms = () => current;
+    answers.checkout = () => refused("viewer_terms_required");
+    await fill();
+    expect(box()).toBeNull();
+    current = terms(true);
+    send();
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Please read the Viewer Interaction Terms and confirm them before you send.",
+    );
+    expect(box()!.checked).toBe(false);
+  });
 
   it("asks for a new tick after a 409 even when the read gives the same version back", async () => {
     answers.viewerTerms = () => terms(true);
