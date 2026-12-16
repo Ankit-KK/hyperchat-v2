@@ -106,6 +106,8 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Reject the SHADOW payout batch ${who} (reason: ${s("reason")}): every instruction in it is voided and a new batch has to be built. Nothing is paid either way.`;
     case "payout.manifest.export":
       return `Build the SHADOW manifest of the payout batch ${who}: a file listing what would be paid, marked as shadow on its first line. Building it pays nothing and sends nothing anywhere.`;
+    case "payments.refund.confirm":
+      return `Record that the refund of the duplicate payment ${who} was made (Razorpay) or asked of the partner (Stripe), reference ${s("reference")}: "${s("reason")}". The payment then reads "confirmed", not "refunded": a refund counts only with the provider's signed evidence. This only records it: it never refunds anything and moves no money.`;
     case "creator.soundboard":
       return p.enabled === true
         ? `Allow ${who} to use the Custom Soundboard. Its owner still has to accept the Custom Soundboard terms.`
