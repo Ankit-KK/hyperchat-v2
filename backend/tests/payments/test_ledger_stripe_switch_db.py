@@ -29,7 +29,8 @@ pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 GATED = "public.ledger_post_stripe_pending_gated(integer)"
 SETTER = "public.ledger_set_stripe_posting(boolean, text, text, text)"
 UNGATED = "public.ledger_post_stripe_pending(integer)"
-WALKERS = {"public.ledger_post_pending(integer)", "public.agency_commission_post_pending(integer)", GATED}
+WALKERS = {"public.ledger_post_pending(integer)", "public.agency_commission_post_pending(integer)", GATED,
+           "public.agency_commission_eligibility_post_pending(integer,bigint)"}  # 9004 (F3): the fourth walker
 REASON = "authtest: M-LB1 suite switch change"
 FOUR = ["creator_entitlement", "gross_recognized", "platform_allocation", "tds_withheld"]
 
@@ -168,7 +169,7 @@ def test_the_switch_is_append_only_for_the_owner_too(sql):
 
 # ── 5. least privilege (L-R1) ───────────────────────────────────────────────────
 
-def test_the_poster_executes_exactly_the_three_walkers():
+def test_the_poster_executes_exactly_the_four_walkers():
     with fixture_db() as conn:
         held = {r[0] for r in conn.execute(
             "SELECT p.oid::regprocedure::text FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace "
