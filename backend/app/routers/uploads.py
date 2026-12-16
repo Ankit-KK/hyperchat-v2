@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.auth.dependencies import client_ip
 from app.core.errors import ApiError
-from app.security.audit import security_event
+from app.security.refusals import anonymous_refusal
 from app.uploads.service import UNAVAILABLE, UploadService
 
 router = APIRouter(prefix="/api/v1/public/streamers", tags=["uploads"])
@@ -37,7 +37,7 @@ def _guard(action: str):
     async def dependency(request: Request) -> UploadService:
         origin = request.headers.get("origin")
         if not origin or origin not in request.app.state.settings.donor_tier:
-            security_event("upload_rejected", reason="bad_origin", client_ip=client_ip(request))
+            anonymous_refusal("upload_rejected", "bad_origin", client_ip(request))
             raise ApiError(403, "Request origin not allowed", "bad_origin")
         service = _service(request)
         service.ensure_available()

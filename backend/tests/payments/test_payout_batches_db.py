@@ -3,6 +3,8 @@ batch close (a creator without a verified payout account is excluded and its ins
 through step-up grants whose user is the actor (SEC-09), rejection and expiry voiding, and the recorded manifest."""
 
 import hashlib
+import json
+import logging
 import secrets
 import uuid
 from datetime import timedelta
@@ -11,6 +13,7 @@ from io import StringIO
 import psycopg
 import pytest
 
+from app.core.logging import JsonFormatter
 from app.payments.payouts import walk
 from tests.integration import DOMAIN, fixture_db, make_streamer, make_user, requires_db, db
 from tests.payments.test_accounting_db import _paid
@@ -448,7 +451,8 @@ def _age_event(batch: int, event: str, interval: str) -> None:
                      "ledger_payout_batch_events_append_only")
 
 
-def test_the_export_is_checksummed_chained_and_re_delivered_as_the_identical_bytes(api, policy):  # noqa: F811
+def test_the_export_is_checksummed_chained_and_re_delivered_as_the_identical_bytes(api, policy, caplog):  # noqa: F811
+    caplog.set_level(logging.INFO, "hyperchat.security")
     a, ha, auth, sid, _, batch = _manifested(api, policy, "payb-x1")
     r = a.post(f"{B}/{batch}/export", headers=ha)  # no grant, even in draft
     assert r.status_code == 403 and r.json()["reason"] == "step_up_required", r.text
@@ -472,6 +476,10 @@ def test_the_export_is_checksummed_chained_and_re_delivered_as_the_identical_byt
     again = _export(a, ha, auth, batch)  # a fresh grant: the identical stored bytes, never a rebuild
     assert again.status_code == 200 and again.content == first.content, again.text
     assert again.headers["x-export-delivery"] == "2" and again.headers["x-export-result"] == "redelivered"
+    lines = [json.loads(JsonFormatter().format(r)) for r in caplog.records
+             if r.getMessage() == "payout_export_delivered"]
+    assert [(e["batch_id"], e["sha256"], e["result"], e["delivery"]) for e in lines] == [  # docs/backup-recovery.md
+        (batch, sha, "exported", 1), (batch, sha, "redelivered", 2)]
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*) FROM public.ledger_payout_exports WHERE batch_id = %s",
                             (batch,)).fetchone()[0] == 1
