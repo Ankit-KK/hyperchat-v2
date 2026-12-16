@@ -247,7 +247,7 @@ def test_genuine_local_health_check_keeps_the_deploy_details(create_app):
     with through_socket(create_app) as local:
         body = local.get("/health").json()
     assert body["service"] == "hyperchat-api" and body["environment"] == "test" and body["release"]
-    assert body["database"] == {"label": "DEV", "status": "disabled"}
+    assert body["database"] == {"label": "DEV", "status": "disabled", "pools": {}}
 
 
 @pytest.mark.parametrize("headers, expected", [
