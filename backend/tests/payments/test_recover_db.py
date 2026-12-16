@@ -95,7 +95,7 @@ def test_two_captures_or_a_mismatch_stop_in_the_tool_and_write_nothing(client):
 
 
 def test_a_partly_refunded_payment_is_not_recovered_and_nothing_is_written(client):
-    """Q92-G3: the capture and a partial refund were both lost. The signed events, sent again, complete it."""
+    """Q92-G3: the capture and a partial refund were both lost. The signed event, sent again, completes it."""
     sid = make_streamer("authtest-rec-refunded")
     out = checkout(client, "authtest-rec-refunded")
     payment = client.fake.captured(out["razorpay_order_id"], 10000)
@@ -106,7 +106,8 @@ def test_a_partly_refunded_payment_is_not_recovered_and_nothing_is_written(clien
         assert (code, printed) == (2, [{"result": "stopped", "reason": "payment_refunded"}])  # before any question
     assert audit(out["order_id"]) == [] and donation(out["order_id"])["payment_status"] == "pending"
     assert totals(sid) == []
-    assert webhook(client, "payment.captured", out, payment.id).json() == {"status": "completed"}
+    late = webhook(client, "payment.captured", out, payment.id, event_id="authtest-rec-refunded")
+    assert late.json() == {"status": "completed"}
 
 
 def test_above_the_threshold_one_operator_types_a_detailed_reason_and_the_amount(client):
