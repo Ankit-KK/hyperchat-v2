@@ -94,6 +94,21 @@ def test_two_captures_or_a_mismatch_stop_in_the_tool_and_write_nothing(client):
         assert audit(out["order_id"]) == [] and donation(out["order_id"])["payment_status"] == "pending"
 
 
+def test_a_partly_refunded_payment_is_not_recovered_and_nothing_is_written(client):
+    """Q92-G3: the capture and a partial refund were both lost. The signed events, sent again, complete it."""
+    sid = make_streamer("authtest-rec-refunded")
+    out = checkout(client, "authtest-rec-refunded")
+    payment = client.fake.captured(out["razorpay_order_id"], 10000)
+    client.fake.refunded[payment.id] = 2500
+    aged(out["order_id"], 20)
+    for _ in range(2):
+        code, printed = recover_cli(client, out["order_id"], [out["order_id"]])
+        assert (code, printed) == (2, [{"result": "stopped", "reason": "payment_refunded"}])  # before any question
+    assert audit(out["order_id"]) == [] and donation(out["order_id"])["payment_status"] == "pending"
+    assert totals(sid) == []
+    assert webhook(client, "payment.captured", out, payment.id).json() == {"status": "completed"}
+
+
 def test_above_the_threshold_one_operator_types_a_detailed_reason_and_the_amount(client):
     """Register tests 36 and 39: above Rs 5,000 a single operator gives a 100+ character reason and types the amount
     exactly; there is no second label, and dual control is never claimed. The alert is critical."""

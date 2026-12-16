@@ -37,7 +37,7 @@ def test_three_lookups_with_hashes_and_never_the_bodies():
     assert [c[2] for c in rz.calls if c[0] == "evidence"] == [f"/orders/{ORDER}", f"/orders/{ORDER}/payments",
                                                               f"/payments/{p.id}"]
     assert ev["payment"] == {"id": p.id, "order_id": ORDER, "status": "captured", "captured": True, "amount": 10000,
-                             "currency": "INR"}
+                             "currency": "INR", "amount_refunded": 0, "refund_status": None}
     assert ev["order"]["status"] == "paid" and ev["payments"] == {"captured": 1}
     assert all(len(h) == 64 for h in ev["sha256"].values()) and PAYER_EMAIL not in str(ev)
     assert recover.agrees(donation(), ev) is None
@@ -72,6 +72,30 @@ def test_the_tool_refuses_a_disagreement_itself(change, amount, currency, reason
     rz = FakeRazorpay()
     rz.captured(ORDER, amount, currency)
     assert recover.agrees(donation(**change), gather(rz)) == reason
+
+
+@pytest.mark.parametrize("answer, reason", [
+    ({"amount_refunded": 2500, "refund_status": "partial"}, "payment_refunded"),
+    ({"amount_refunded": 1, "refund_status": None}, "payment_refunded"),
+    ({"amount_refunded": 0, "refund_status": "partial"}, "payment_refunded"),
+    ({"amount_refunded": None}, "refund_state_unknown"), ({"amount_refunded": "0"}, "refund_state_unknown"),
+    ({"amount_refunded": 0.0}, "refund_state_unknown"), ({"amount_refunded": False}, "refund_state_unknown"),
+    ({"amount_refunded": -1}, "refund_state_unknown"), ("absent", "refund_state_unknown"),
+    ({"amount_refunded": 0, "refund_status": 5}, "refund_state_unknown"),
+])
+def test_a_refunded_payment_or_an_unreadable_refund_state_stops(answer, reason):
+    """Q92-G3: Razorpay keeps a partly refunded payment 'captured'; a recovery credits the full amount."""
+    rz = FakeRazorpay()
+    rz.captured(ORDER, 10000)
+    evidence = rz.evidence
+
+    async def changed(account, path):
+        data, sha, rid = await evidence(account, path)
+        if path.startswith("/payments/"):
+            data = {k: v for k, v in data.items() if k != "amount_refunded"} if answer == "absent" else data | answer
+        return data, sha, rid
+    rz.evidence = changed
+    assert recover.agrees(donation(), gather(rz)) == reason
 
 
 def test_the_typed_amount_is_the_databases_rendering():

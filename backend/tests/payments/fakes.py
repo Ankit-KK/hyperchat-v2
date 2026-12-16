@@ -82,6 +82,7 @@ class FakeRazorpay:
         self.order_payment_lists: dict[str, list[Payment]] = {}
         self.fail: dict[str, str] = {}  # operation -> RazorpayError reason
         self.probe_result = "ok"
+        self.refunded: dict[str, int] = {}  # payment id -> amount_refunded (a partly refunded one stays captured)
         self.calls: list[tuple] = []
         self.barrier: asyncio.Barrier | None = None
 
@@ -123,6 +124,8 @@ class FakeRazorpay:
                 raise RazorpayError("not_found")
             data = {"id": p.id, "entity": "payment", "order_id": p.order_id, "status": p.status,
                     "captured": p.status == "captured", "amount": p.amount, "currency": p.currency,
+                    "amount_refunded": self.refunded.get(p.id, 0),
+                    "refund_status": "partial" if p.id in self.refunded else None,
                     "email": PAYER_EMAIL}
         elif len(parts) == 3:
             data = {"entity": "collection", "items": [
