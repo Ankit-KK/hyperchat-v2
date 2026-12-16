@@ -109,6 +109,21 @@ A viewer address equal to a Cloudflare edge in any of these is a failure (step 3
   stays up past Cloudflare's idle timeout.
 - Provider webhooks (Razorpay, Stripe, Didit, Telegram, Discord) still arrive and verify; bodies are not altered.
 
+### (5a) Cache exclusions (draft, owner 2026-12-16; nothing is set at Cloudflare yet)
+
+1. **At the origin:** every answer under `/api/` is `Cache-Control: no-store` unless its route says otherwise; only the
+   public read routes do (`backend/app/security/no_store.py`, tested on every route).
+2. **At Cloudflare, one cache rule "bypass cache"**, because caching there goes by file ending (`export.csv`, audio):
+
+   ```
+   (http.host in {"api.hyperchat.space" "auth.hyperchat.space" "dashboard.hyperchat.space" "overlay.hyperchat.space" "admin.hyperchat.space"})
+   ```
+
+   Add the partner portal's host when it gets one. The website host `hyperchat.space` keeps the default. No rule may say
+   "cache everything" or ignore the origin's `Cache-Control` on any of these hosts.
+3. **Check:** each of these twice, signed in, must never show `cf-cache-status: HIT`: `/api/v1/auth/session`, a donation
+   export, an invoice download, an administrator's list, `/api/v1/obs/audio/next` with an invented token.
+
 ### (6) `XX` and `T1` give Razorpay only
 
 - Unit evidence: `test_unknown_or_malformed_countries_are_unknown`.
