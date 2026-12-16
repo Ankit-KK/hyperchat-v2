@@ -7,11 +7,13 @@ import { sha256Hex } from "../lib/canonical";
 /** Shadow payout batches with only the network mocked: the real client, guard and approval panel run. */
 type Answer = { status: number; body: unknown; text?: string };
 const requests: { method: string; path: string; body: unknown }[] = [];
+const signals: boolean[] = []; // whether each request carried an abort signal (the manifest download's timeout)
 let routes: Record<string, () => Answer>;
 const answer = (body: unknown, status = 200): Answer => ({ status, body });
 vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
   const url = new URL(String(input));
   const method = init?.method ?? "GET";
+  signals.push(init?.signal instanceof AbortSignal);
   requests.push({
     method,
     path: url.pathname + url.search,
@@ -185,6 +187,65 @@ describe("shadow payout batches", () => {
     expect(screen.getAllByText(/closed: rejected/).length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: /Approve this batch/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Reject the batch…" })).toBeNull();
+  });
+
+  it("reads a manifested batch as not ended: it can still be rejected, and nothing offers an export or a payment", async () => {
+    const manifested = batch({ approvals: 1, closed_as: "manifested", manifest_sha256: "c".repeat(64) });
+    routes["GET /api/v1/admin/payouts/batches"] = () => answer({ mode: "shadow", batches: [manifested] });
+    routes["GET /api/v1/admin/payouts/batches/7"] = detail(manifested);
+    await openBatch();
+    expect(screen.getAllByText(/shadow manifest built, not exported, not paid/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/closed:/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Reject the batch…" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Approve this batch/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Build the shadow manifest/ })).toBeNull();
+    for (const b of screen.getAllByRole("button"))
+      expect(b.textContent).not.toMatch(/export|\bpay (now|out)\b|send (the )?(money|payout)/i);
+  });
+
+  it("shows an exported batch as closed, with nothing paid, and offers no action", async () => {
+    const exported = batch({ approvals: 1, closed_as: "exported", manifest_sha256: "c".repeat(64) });
+    routes["GET /api/v1/admin/payouts/batches"] = () => answer({ mode: "shadow", batches: [exported] });
+    routes["GET /api/v1/admin/payouts/batches/7"] = detail(exported);
+    await openBatch();
+    expect(screen.getAllByText(/closed: exported as a file \(nothing paid\)/).length).toBeGreaterThan(0);
+    expect(
+      screen.queryByRole("button", { name: /Approve this batch|Reject the batch|Build the shadow/ }),
+    ).toBeNull();
+  });
+
+  it("says so when the list is cut at the API's 100 newest, and not otherwise", async () => {
+    render(<PayoutBatches ctx={draft} />);
+    await screen.findByRole("button", { name: "Open batch 7" });
+    expect(screen.queryByText(/Showing the newest 100 batches/)).toBeNull();
+    cleanup();
+    routes["GET /api/v1/admin/payouts/batches"] = () =>
+      answer({ mode: "shadow", batches: Array.from({ length: 100 }, (_, i) => batch({ id: i + 1 })) });
+    render(<PayoutBatches ctx={draft} />);
+    expect(await screen.findByText(/Showing the newest 100 batches/)).toBeTruthy();
+  });
+
+  it("tells every administrator, before any passkey step, that only the owner's recorded account may act", async () => {
+    await openBatch();
+    expect(
+      screen.getByText(
+        /Only the platform owner's recorded account can approve, reject or build the manifest/,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/refused, and only after the passkey step/)).toBeTruthy();
+  });
+
+  it("gives the manifest download a timeout and says so when it hangs", async () => {
+    const csv = "# SHADOW payout manifest\n";
+    const sha = await sha256Hex(csv);
+    routes["GET /api/v1/admin/payouts/batches/7"] = detail(batch({ manifest_sha256: sha }));
+    routes["GET /api/v1/admin/payouts/batches/7/manifest"] = () => {
+      throw new DOMException("timed out", "TimeoutError");
+    };
+    await openBatch();
+    fireEvent.click(await screen.findByRole("button", { name: "Download the shadow manifest (CSV)" }));
+    expect(await screen.findByText(/Could not be loaded. Try again./)).toBeTruthy();
+    expect(signals).toContain(true);
   });
 
   it("downloads the manifest only when its bytes have the recorded checksum", async () => {

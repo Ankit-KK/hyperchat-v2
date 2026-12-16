@@ -3,13 +3,22 @@
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
 import { useId, useState } from "react";
 import { major, outcomeOf, payouts, readProblem, type Ctx } from "../lib/admin";
-import { SHADOW_NOTICE, batchState, manifestMatches, rejectReason } from "../lib/payouts";
+import {
+  OWNER_ONLY_NOTICE,
+  SHADOW_NOTICE,
+  batchState,
+  isEnded,
+  isManifested,
+  manifestMatches,
+  rejectReason,
+} from "../lib/payouts";
 import { when } from "./applications";
 import { useGuard } from "./approval";
 import { useRun } from "./kyc";
 import { useList } from "./paging";
 
 type Guard = ReturnType<typeof useGuard>["guard"];
+const LIST_LIMIT = 100; // the API's own cap, newest first, with no paging
 
 /**
  * Payout batches (backend 0090, #282): SHADOW only. A batch lists what would be paid; approving it (only the owner's
@@ -26,10 +35,16 @@ export function PayoutBatches({ ctx }: { ctx: Ctx }) {
         Payout batches (shadow)
       </h2>
       <Alert tone="info">{SHADOW_NOTICE}</Alert>
+      <p className="text-muted-foreground">{OWNER_ONLY_NOTICE}</p>
       {panel}
       {list.retry}
       {list.data && list.data.batches.length === 0 && (
         <p className="text-muted-foreground">No batches yet.</p>
+      )}
+      {list.data && list.data.batches.length >= LIST_LIMIT && (
+        <p className="text-muted-foreground">
+          Showing the newest {LIST_LIMIT} batches; the API lists no more than that.
+        </p>
       )}
       <ul className="divide-y divide-border rounded-md border border-border">
         {list.data?.batches.map((b) => (
@@ -72,7 +87,8 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
   const b = detail.data?.batch;
   const target = `payout-batch:${id}`;
   const who = `${id} (${b ? `${b.line_count} lines, ${major(b.total_inr_paise, "INR")}` : "…"})`;
-  const open = b && !b.closed_as;
+  const open = b && !isEnded(b);
+  const manifested = !!b && isManifested(b);
 
   async function getManifest() {
     setDownload(null);
@@ -139,45 +155,49 @@ function Batch({ id, ctx, guard, onChanged }: { id: number; ctx: Ctx; guard: Gua
           {open && (
             <div className="space-y-2">
               <div className="flex flex-wrap items-end gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(
-                      () =>
-                        guard(
-                          { action: "payout.batch.approve", target },
-                          { digest: b.line_digest },
-                          (g) => payouts.approve(id, b.line_digest, g),
-                          { who, always: true },
-                        ),
-                      () => "Approved in shadow: a record only. Nothing was paid.",
-                    )
-                  }
-                >
-                  Approve this batch (shadow, pays nothing)…
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(
-                      () =>
-                        guard(
-                          { action: "payout.manifest.export", target },
-                          {},
-                          (g) => payouts.buildManifest(id, g),
-                          { who, always: true },
-                        ),
-                      (d) =>
-                        `Shadow manifest built (checksum ${d.sha256.slice(0, 12)}…). Nothing was sent anywhere.`,
-                    )
-                  }
-                >
-                  Build the shadow manifest…
-                </Button>
+                {!manifested && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(
+                        () =>
+                          guard(
+                            { action: "payout.batch.approve", target },
+                            { digest: b.line_digest },
+                            (g) => payouts.approve(id, b.line_digest, g),
+                            { who, always: true },
+                          ),
+                        () => "Approved in shadow: a record only. Nothing was paid.",
+                      )
+                    }
+                  >
+                    Approve this batch (shadow, pays nothing)…
+                  </Button>
+                )}
+                {!manifested && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(
+                        () =>
+                          guard(
+                            { action: "payout.manifest.export", target },
+                            {},
+                            (g) => payouts.buildManifest(id, g),
+                            { who, always: true },
+                          ),
+                        (d) =>
+                          `Shadow manifest built (checksum ${d.sha256.slice(0, 12)}…). Nothing was sent anywhere.`,
+                      )
+                    }
+                  >
+                    Build the shadow manifest…
+                  </Button>
+                )}
               </div>
               <form
                 method="post"

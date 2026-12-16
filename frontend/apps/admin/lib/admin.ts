@@ -943,7 +943,9 @@ export type PayoutBatch = {
   line_digest: string;
   built_at: string;
   approvals: number;
-  closed_as: string | null; // rejected, expired, exported
+  // The API's one non-approval event of the batch: rejected, expired or exported end it; 'manifested' does not (0097:
+  // a manifested batch can still be rejected), so it is read with manifest_sha256, never as closed.
+  closed_as: string | null;
   manifest_sha256: string | null;
 };
 export type PayoutLine = {
@@ -965,6 +967,7 @@ export type PayoutBatchDetail = {
   lines: PayoutLine[];
   events: PayoutEvent[];
 };
+const MANIFEST_TIMEOUT_MS = 30_000; // the stored file is small; a hung download must not hold the screen
 const batchParams = (id: number) => ({ params: { batch_id: String(id) } });
 
 export const payouts = {
@@ -1001,6 +1004,7 @@ export const payouts = {
       const r = await fetch(`${API_BASE_URL}/api/v1/admin/payouts/batches/${id}/manifest`, {
         credentials: "include",
         cache: "no-store",
+        signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS),
       });
       if (!r.ok) {
         const body = (await r.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
@@ -1015,7 +1019,9 @@ export const payouts = {
         } as ApiResult<{ text: string }>;
       }
       return { ok: true, status: r.status, data: { text: await r.text() } };
-    } catch {
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === "TimeoutError")
+        return { ok: false, error: { kind: "timeout", error: `No answer within ${MANIFEST_TIMEOUT_MS} ms` } };
       return { ok: false, error: { kind: "network", error: "The API could not be reached" } };
     }
   },
