@@ -413,6 +413,11 @@ def cleanup_synthetic_agencies(owner) -> None:
                   ("%" + DOMAIN,))
     agencies = [r[0] for r in owner.execute("SELECT agency_id FROM public.agency_applications "
                                             "WHERE contact_email LIKE %s AND agency_id IS NOT NULL", ("%" + DOMAIN,))]
+    if owner.execute("SELECT to_regclass('public.agency_profiles')").fetchone()[0] is not None:  # 9011
+        owner.execute("ALTER TABLE public.agency_profile_events DISABLE TRIGGER agency_profile_events_append_only")
+        owner.execute("DELETE FROM public.agency_profile_events WHERE agency_id = ANY(%s)", (agencies,))
+        owner.execute("ALTER TABLE public.agency_profile_events ENABLE TRIGGER agency_profile_events_append_only")
+        owner.execute("DELETE FROM public.agency_profiles WHERE agency_id = ANY(%s)", (agencies,))
     if owner.execute("SELECT to_regclass('public.agency_for_cause_holds')").fetchone()[0] is not None:
         for table, where in (  # 0080: append-only for every role; releases and decisions name holds and events
                 ("agency_commission_hold_lift_items", "lift_id IN (SELECT id FROM "

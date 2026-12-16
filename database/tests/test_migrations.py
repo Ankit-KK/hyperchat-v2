@@ -98,6 +98,7 @@ EXPECTED_TABLES = {
     "ledger_payout_exports", "ledger_payout_export_deliveries",  # 0097
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
+    "agency_profiles", "agency_profile_events",  # 9011 (agency profile and contacts)
 }
 
 
@@ -959,7 +960,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_sync_report(uuid,text,text)",
                 "ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)",
                 "ledger_settlement_sync_check_stale()", "ledger_settlement_sync_request(text)",
-                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)")
+                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)",
+                # 9011 (agency profile): app and readonly SELECT on both records, app's EXECUTE on the two definers;
+                # the migration's self-check pins them exactly
+                "agency_profiles", "agency_profile_events", "agency_profile_update(uuid,jsonb)",
+                "agency_profile_logo_set(uuid,jsonb)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7695,6 +7700,75 @@ def test_0100_round_trip_replaces_two_reader_bodies_and_restores_0093s(monkeypat
         assert _ledger_readers() == before
         command.downgrade(cfg, "0093")
         assert _ledger_readers() == before  # the bodies 0093 itself created
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── Partner Program 11.14: the agency profile and contacts (migration 9011) ──
+AGENCY_PROFILE = "9011"
+
+
+def _profile_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relname IN ('agency_profiles', "
+                             "'agency_profile_events')").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname = 'agency_profile_seed'").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN "
+                             "('agency_profile_update', 'agency_profile_logo_set', 'agency_profile_seed')"
+                             ).fetchone()[0])
+
+
+def _approved_agency(conn, name: str, email: str) -> str:
+    gid = conn.execute("INSERT INTO public.agencies (name, country_code) VALUES (%s, 'IN') RETURNING id",
+                       (name,)).fetchone()[0]
+    application = _agency_application(conn, email)
+    conn.execute("UPDATE public.agency_applications SET review_status = 'approved', reviewed_at = now(), "
+                 "agency_id = %s WHERE id = %s", (gid, application))
+    return gid
+
+
+def test_agency_profile_round_trip_seeds_agencies_and_refuses_while_a_change_is_recorded(monkeypatch):
+    """Head-agnostic: down to its base and back. The upgrade backfills a profile for an agency approved before it, a
+    later approval seeds one through the trigger, and the downgrade refuses, changing nothing, while a change is
+    recorded."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_PROFILE).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _profile_state() == (0, 0, 0)
+        with _owner() as conn:
+            old = _approved_agency(conn, "Migtest Profile Old", "migtest9011-old@example.invalid")
+        command.upgrade(cfg, AGENCY_PROFILE)
+        assert _profile_state() == (2, 1, 3)
+        with _owner() as conn:
+            assert conn.execute("SELECT contact_name, contact_email, description FROM public.agency_profiles "
+                                "WHERE agency_id = %s", (old,)).fetchone() == ("Rep", "migtest9011-old@example.invalid",
+                                                                              "d")  # backfilled
+            new = _approved_agency(conn, "Migtest Profile New", "migtest9011-new@example.invalid")
+            assert conn.execute("SELECT count(*) FROM public.agency_profiles WHERE agency_id = %s",
+                                (new,)).fetchone()[0] == 1  # seeded by the trigger at approval
+            acct = conn.execute("INSERT INTO public.agency_accounts (agency_id, email, password_hash) VALUES "
+                                "(%s, 'migtest9011@example.invalid', %s) RETURNING id", (new, "x" * 40)).fetchone()[0]
+            conn.execute("INSERT INTO public.agency_profile_events (agency_id, actor_account_id, fields) "
+                         "VALUES (%s, %s, ARRAY['website'])", (new, acct))
+        try:
+            with pytest.raises(Exception, match="downgrade of 9011 stopped"):
+                command.downgrade(cfg, base)
+            assert _profile_state() == (2, 1, 3)
+        finally:
+            with _owner() as conn:
+                conn.execute("ALTER TABLE public.agency_profile_events DISABLE TRIGGER agency_profile_events_append_only")
+                conn.execute("DELETE FROM public.agency_profile_events WHERE agency_id = %s", (new,))
+                conn.execute("ALTER TABLE public.agency_profile_events ENABLE TRIGGER agency_profile_events_append_only")
+        command.downgrade(cfg, base)
+        assert _profile_state() == (0, 0, 0)
+        with _owner() as conn:
+            conn.execute("DELETE FROM public.agency_accounts WHERE id = %s", (acct,))
+            conn.execute("DELETE FROM public.agency_applications WHERE agency_id = ANY(%s)", ([old, new],))
+            conn.execute("DELETE FROM public.agencies WHERE id = ANY(%s)", ([old, new],))
     finally:
         command.upgrade(cfg, "head")
     assert _version() == HEAD
