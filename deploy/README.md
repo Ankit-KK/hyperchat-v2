@@ -367,6 +367,17 @@ without the header is a local deploy check. No OS user but nginx may be in group
      delivery and the payment monitor run the same, intact release). A FAIL means no alert reaches anyone: fix
      it, or roll back both the release and the migration (`alembic downgrade 0053`), before the window closes.
    Details and the payment monitor: `docs/operations/launch-gate-0054.md`.
+
+   **Required step for a release with the platform-fee route (gate P-3):** it needs migration 0102's protections in the
+   database (a passkey grant and the 366-day limit, checked by the database itself). Both must pass, or the release stops:
+   - before migrating: `bash deploy/tools/check-fee-protections.sh pre <dev|prod> <commit>` (the release carries 0102
+     with both rules);
+   - after migrating: `bash deploy/tools/check-fee-protections.sh post <dev|prod> <commit>` (the database is at 0102 or
+     later **and** really has the protections; the version alone is never enough). Run it again after a restore or a
+     downgrade.
+   The check changes nothing, and whatever it cannot check is a FAIL. It helps only when the release steps call it: the
+   real barrier is the route, which asks the database the same question before every change and refuses (503,
+   `fee_protections_unverified`) without a clear yes.
    Migrations (as root, peer-mapped to hyperchat_migrator):
    `cd .../database && PYTHONDONTWRITEBYTECODE=1 HYPERCHAT_MIGRATION_DSN="postgresql+psycopg://hyperchat_migrator@/<db>?host=/var/run/postgresql&port=<port>" ../venv/bin/alembic upgrade head`
    (no bytecode from root: see "Rules")
@@ -825,6 +836,36 @@ Install order, prerequisites and the operator tool are in [`docs/admin-stepup.md
   application version now (the PostgreSQL 15 binaries remain only for restoring retained historical backup sets).
 
 Every step needs approval; `check_isolation.sh` audits the verifier once installed.
+
+## Settlement sync (A5, migration 0099; not installed, DISABLED)
+
+`hyperchat-settlement-sync.service` and `.timer` (`deploy/systemd/`) run `python -m app.ledger.settlement_sync` under
+its own OS user `hyperchat-settle` and role `hyperchat_settle`. The pass reads settlements through the providers' APIs
+(GET only) and never initiates a payment, refund, settlement, payout or transfer. The sync stays **disabled** until each
+of these is separately approved by the owner (owner requirement 2026-12-14):
+
+1. **Credentials.** A dedicated Razorpay key pair and a Stripe restricted key (`rk_`, read on Payouts and Balance
+   transactions only), used by this unit and nothing else. A Razorpay key cannot be scoped read-only: the client only
+   sends GETs, but the key itself could write.
+2. **Worker isolation.** The unit, its user, role, release tree and env file as below; `check_isolation.sh` passes.
+3. **IP restrictions.** Production provider API keys are IP allow-listed at the provider (mandatory for Razorpay; the
+   Stripe restricted key too where Stripe offers it) to the production host's egress address only. No key is placed
+   on the host before its allow-list is in force.
+4. **Deployment.** The install and enable steps below.
+
+Operator steps (not run; each needs the go above it):
+
+1. Run `deploy/postgres/roles.sql` (creates `hyperchat_settle`) and install the updated `pg_hba.conf` and
+   `pg_ident.conf` (the settle row) **before** the 0099 upgrade: the upgrade refuses without the role, and
+   `check_isolation.sh` fails while `pg_hba` lacks it.
+2. Create the user `hyperchat-settle`, the release tree `/opt/hyperchat-settle` (root:hyperchat-settle 0750) and
+   `/etc/hyperchat-settle/settlement-sync.env` (0640 root:hyperchat-settle) from `deploy/settlement-sync.env.example`.
+3. Confirm the provider IP allow-lists are in force (gate 3); only then write the keys into the env file.
+4. Install the two units, run one pass by hand (`systemctl start hyperchat-settlement-sync.service`) and read its
+   journal and the admin status view (`GET /api/v1/admin/ledger/settlements/sync`); then enable the timer.
+
+Rollback: disable the timer and stop the service; remove the keys from the env file and revoke them at the provider.
+The synced records are append-only evidence and stay.
 
 ## Running commands against a server
 After the nginx incident of 2026-10-28 ([record](../docs/operations/incident-2026-10-28-nginx-config.md)), every

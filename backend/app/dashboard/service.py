@@ -9,6 +9,8 @@ from app.authz.dependencies import StreamerAccess
 from app.core.errors import ApiError
 from app.dashboard import validation as v
 from app.dashboard.models import (
+    AgencyPartnership,
+    CreatorAgency,
     DashboardSettings,
     DisplayNameResult,
     DonationItem,
@@ -85,6 +87,10 @@ class DashboardService:
                                          after=v.cursor_position(cursor))
         items, next_cursor, has_more = v.keyset_page(rows, limit)
         return DonationPage(donations=[DonationItem(**r) for r in items], next_cursor=next_cursor, has_more=has_more)
+
+    async def agency(self, access: StreamerAccess) -> CreatorAgency:
+        row = await self.repo.agency_partnership(access.streamer.id)
+        return CreatorAgency(partnership=AgencyPartnership(**row) if row else None)
 
     async def donation_stats(self, access: StreamerAccess) -> DonationStats:
         """Revenue over every paid donation (any moderation status), bucketed by IST day and month."""
