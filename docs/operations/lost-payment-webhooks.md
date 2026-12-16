@@ -25,7 +25,7 @@ we complete afterwards. Its next attempt answers `duplicate`; nothing is counted
 1. End the lock or the outage first.
 2. Check that the webhook is still enabled at the provider, and enable it if not (an owner's action).
 3. In the provider's delivery log, list the failed deliveries: event type, payment id, refund or dispute id, time.
-   **For Razorpay refunds and disputes this log is the only place that shows them** (gap 1).
+   **For Razorpay refunds and disputes this log is the only place that shows them** (Q92-G4).
 4. Compare with what arrived, as the API's service user with the release venv, read-only:
    `python -B -m app.cli payment-reconcile` (Razorpay payments) and
    `python -B -m app.cli payment-integrity-report` (refunds and disputes of both providers).
@@ -38,7 +38,7 @@ we complete afterwards. Its next attempt answers `duplicate`; nothing is counted
 | Otherwise | the recovery command | the recovery command |
 
 1. **Before recovering a Razorpay payment, open it in the Razorpay Dashboard. If anything was refunded or it is
-   disputed, do not run the command** (gap 2): get the events replayed instead. For Stripe the command checks this.
+   disputed, do not run the command** (Q92-G3): get the events replayed instead. For Stripe the command checks this.
 2. Run it as **root** with the release venv; it asks for the order id to be typed out:
    ```
    python -B -m app.payments.recover --env-file /etc/hyperchat/api.env --order <our order id> \
@@ -61,7 +61,7 @@ Running it twice, or while the webhook arrives, completes the payment once.
 
 | | Razorpay | Stripe |
 |---|---|---|
-| Found by | **nothing automatic** (gap 1). `payment-integrity-report` shows `missing_refund_evidence` only if a later refund or dispute event of the same payment arrives | the Stripe monitor, once its timer is installed: payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` at the next run |
+| Found by | **nothing automatic** (Q92-G4). `payment-integrity-report` shows `missing_refund_evidence` only if a later refund or dispute event of the same payment arrives | the Stripe monitor, once its timer is installed: payout block `reconciler_unmatched` at once, alert `stripe_reconciliation_unmatched` at the next run |
 | Repair | a replay through Razorpay support, within 15 days | resend the event: 15 days (Dashboard), 30 days (CLI) |
 | Meanwhile | **the payout is not blocked**: keep the creator out of any payout by hand | the payout stays blocked |
 
@@ -73,13 +73,23 @@ Running it twice, or while the webhook arrives, completes the payment once.
    §7, dispute mode `hold`.
 
 **Do not use `stripe_reconciler_resolutions` to finish a real refund or dispute.** Only the database owner can write
-it, once per finding. It removes the payout block and the ledger keeps the full amount (gap 3). It is for a finding
+it, once per finding. It removes the payout block and the ledger keeps the full amount (Q92-G5). It is for a finding
 that the owner has checked to be harmless.
 
 ## Open gaps
-1. **Razorpay refunds and disputes that never arrive are not detected** and do not block the payout.
-2. **The Razorpay recovery command ignores `amount_refunded`.** If the payment and its partial refund were both lost,
-   it credits the full amount. (A fully refunded payment is refused: it is no longer `captured`.)
-3. **A refund or dispute that can no longer be resent cannot be recorded** for either provider.
-4. **A Stripe refund that first succeeds and then fails:** if the second event is lost, the monitor does not notice;
-   it compares the id and the amount, not the status.
+Each was shown by a test on PostgreSQL 17 (2026-12-16). Those tests are marked as expected failures with the same
+number, so **CI is green while these gaps are open.** Remove an entry only together with its fix.
+
+- **Q92-G3: Razorpay recovery credits too much.** If the payment and its partial refund were both lost, the recovery
+  command credits the full amount; it does not read `amount_refunded`. (A fully refunded payment is no longer
+  `captured` and is refused.) Fix proposed in PR 406. Test: `test_recovery_of_a_payment_whose_partial_refund_was_lost_too`.
+- **Q92-G4: a Razorpay refund or dispute that never arrives is not detected** and does not block the payout. Tests:
+  `test_a_refund_or_dispute_that_is_never_redelivered_is_found`,
+  `test_a_later_signed_event_shows_a_lost_razorpay_refund_in_the_report_only`.
+- **Q92-G5: a refund or dispute that can no longer be resent cannot be recorded,** for either provider. For Stripe the
+  owner's release then opens the payout with the ledger still at the full amount. Tests:
+  `test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded`,
+  `test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund`.
+- **Q92-G6: a Stripe refund that first succeeds and then fails.** If the second event is lost, the monitor does not
+  notice: it compares the id and the amount, not the status. The creator is paid too little. Test:
+  `test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event_is_lost`.

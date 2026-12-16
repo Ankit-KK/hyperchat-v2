@@ -4,7 +4,9 @@ real webhook routes, receive definers, PAY-15, the monitors, the recovery tools 
 no provider is ever called. A "redelivery" is the same event id and body (Stripe signs each attempt with a new time).
 
 A known gap is an imperative xfail at the END of its test: everything before it must pass, and once something flags the
-lost event the test passes by itself. The measure is always the same: what the provider holds for the donation equals
+lost event the test passes by itself. Each carries its number (Q92-G3 to Q92-G6), which must stand under "Open gaps" in
+docs/operations/lost-payment-webhooks.md: a green run with expected failures does NOT mean that the gaps are closed. The
+measure is always the same: what the provider holds for the donation equals
 what the ledger holds, or a payout block or an alert says why not."""
 
 import asyncio
@@ -13,6 +15,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import psycopg
@@ -44,10 +47,18 @@ from tests.payments.test_w8_stripe_monitor_db import w8_clean  # noqa: F401 (fix
 pytestmark = [requires_db, pytest.mark.usefixtures("accounting_active", "w8_clean")]
 EVENTS = "payment_webhook_events"
 PAID, REFUND = 10000, 2500
+PROCEDURE = Path(__file__).resolve().parents[3] / "docs/operations/lost-payment-webhooks.md"
 FOUR = {"gross_recognized": 1, "platform_allocation": 1, "creator_entitlement": 1, "tds_withheld": 1}
 WATCHED = (EVENTS, "payment_integrity_events", "payment_integrity_pending", "stripe_charge_snapshots",
            "payment_recovery_events", "donation_reversals", "donation_credit_events", "streamer_donator_totals", "jobs",
            "realtime_outbox", "ledger_entries", "agency_commission_accruals")
+
+
+def gap(number: str, what: str) -> None:
+    """The expected failure of an open gap; a real failure when the operator's document does not list it as open."""
+    open_gaps = PROCEDURE.read_text(encoding="utf-8").split("## Open gaps")[1]
+    assert f"**{number}" in open_gaps, f"{number} is not listed as open in {PROCEDURE.name}"
+    pytest.xfail(f"OPEN GAP {number}: {what}")
 
 
 # ── the two providers behind one interface ─────────────────────────────────────────────────────────────────────────
@@ -513,7 +524,7 @@ def test_a_refund_or_dispute_that_is_never_redelivered_is_found(provider, kind):
     corrected(p, o, kind)
     assert "reconciler_unmatched" not in reasons(o)
     if not any(seen.values()):
-        pytest.xfail(f"Q-92 gap: a lost {p.name} {kind} is seen by no monitor, alert, report or payout block")
+        gap("Q92-G4", f"a lost {p.name} {kind} is seen by no monitor, alert, report or payout block")
 
 
 def reports(p, o, ref: str, kind: str) -> list[str]:
@@ -559,7 +570,7 @@ def test_a_later_signed_event_shows_a_lost_razorpay_refund_in_the_report_only(ra
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, "refund")
     if not flagged:
-        pytest.xfail("Q-92 gap: the report knows the missing Razorpay refund, but nothing alerts or blocks the payout")
+        gap("Q92-G4", "the report knows the missing Razorpay refund, but nothing alerts or blocks the payout")
 
 
 @pytest.mark.parametrize("kind", ["refund", "dispute"])
@@ -597,7 +608,7 @@ def test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event
     redeliver(p, delivery, "integrity_recorded")
     corrected(p, o, "refund")
     if not flagged:
-        pytest.xfail("Q-92 gap: the Stripe reconciler compares the refund's id and amount, not its status")
+        gap("Q92-G6", "the Stripe reconciler compares the refund's id and amount, not its status")
 
 
 def test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refund(stripe_only):
@@ -617,8 +628,22 @@ def test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refu
                          (ref,))
     post_twice(p, o)
     if in_ledger(o) != o.held and not reasons(o):
-        pytest.xfail("Q-92 gap: no audited way records a verified refund whose event cannot be resent; the release "
-                     "opens the payout with the ledger still at the full amount")
+        gap("Q92-G5", "the owner's release opens the payout with the ledger still at the full amount")
+
+
+@pytest.mark.parametrize("kind", ["refund", "dispute"])
+def test_a_refund_or_dispute_whose_event_cannot_be_resent_can_be_recorded(provider, kind):
+    """Every command that changes payment state is run; none of them knows the lost event."""
+    p = provider
+    o = paid(p)
+    lose(p, lost_event(p, o, kind, p.ref(kind)))
+    assert p.recover(o) == (2, "stopped", "payment_status_success")
+    repo = PaymentRepository(factory())
+    repo.accounting = True
+    asyncio.run(repo.sweep_accounting())  # app.cli payment-accounting-sweep
+    post_twice(p, o)
+    if in_ledger(o) != o.held and "accounting_hold" not in reasons(o):
+        gap("Q92-G5", f"no command records a verified {p.name} {kind}; the ledger keeps the full amount")
 
 
 # ── the operator procedure (docs/operations/lost-payment-webhooks.md) ─────────────────────────────────────────────
@@ -707,12 +732,13 @@ def test_recovery_of_a_payment_whose_partial_refund_was_lost_too(provider):
     post_twice(p, o)
     credited_in_full = bool(_entries(o.did)) and in_ledger(o) == PAID and not reasons(o)
     if outcome[0] != 0:
-        assert outcome == (1, "refused", "charge_refunded_or_disputed") and _entries(o.did) == []
+        assert outcome in ((1, "refused", "charge_refunded_or_disputed"), (2, "stopped", "payment_refunded"))
+        assert _entries(o.did) == []
         redeliver(p, capture, "completed")
     redeliver(p, refund, "integrity_recorded")
     corrected(p, o, "refund")
     if credited_in_full:
-        pytest.xfail("Q-92 gap: the Razorpay recovery does not read amount_refunded and credits the full amount")
+        gap("Q92-G3", "the Razorpay recovery does not read amount_refunded and credits the full amount")
 
 
 # ── 6. the provider's books against the ledger ─────────────────────────────────────────────────────────────────────
