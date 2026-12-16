@@ -14,6 +14,7 @@ import pytest
 from tests.agency.test_agency_commission_rates_db import admin_id
 from tests.agency.test_agency_invoicing_db import ADMIN_INV, balance, store  # noqa: F401 (store: the fixture)
 from tests.agency.test_agency_payments_db import _forget_switches, approved, enabled, pay, void  # noqa: F401
+from tests.agency.test_agency_portal_db import portal  # noqa: F401 (portal: the fixture `enabled` needs)
 from tests.integration import db, fixture_db, requires_db
 from tests.onboarding.conftest import set_enforcement
 from tests.stepup.test_stepup_db import CONSUME, REFUSED, enrolled, grant, verifier  # noqa: F401
@@ -293,6 +294,8 @@ def test_a_real_backup_and_restore_keeps_the_claims_the_links_and_the_refusals(e
     from tests.integration import PG_HOST, target
     pg_bin = _pg_bin(_server_major())
     if pg_bin is None:
+        if os.environ.get("CI"):
+            pytest.fail("CI must run the real backup and restore: no PostgreSQL binaries matching the test server")
         pytest.skip("no PostgreSQL binaries matching the test server")
     _, _, _, one, a, h = approved(enabled, "apc-bk1", "XT")
     _, _, _, other, _, _ = approved(enabled, "apc-bk2", "XU")
