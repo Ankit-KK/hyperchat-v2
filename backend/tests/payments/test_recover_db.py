@@ -110,6 +110,20 @@ def test_a_partly_refunded_payment_is_not_recovered_and_nothing_is_written(clien
     assert late.json() == {"status": "completed"}
 
 
+def test_a_fully_refunded_payment_is_not_recovered_and_nothing_is_written(client):
+    """Razorpay then calls the payment 'refunded', no longer 'captured': no captured payment is left to recover."""
+    sid = make_streamer("authtest-rec-fullref")
+    out = checkout(client, "authtest-rec-fullref")
+    payment = client.fake.captured(out["razorpay_order_id"], 10000, status="refunded")
+    client.fake.refunded[payment.id] = 10000
+    aged(out["order_id"], 20)
+    for _ in range(2):
+        code, printed = recover_cli(client, out["order_id"], [out["order_id"]])
+        assert (code, printed) == (2, [{"result": "stopped", "reason": "captured_payments_0"}])
+    assert audit(out["order_id"]) == [] and donation(out["order_id"])["payment_status"] == "pending"
+    assert totals(sid) == []
+
+
 def test_above_the_threshold_one_operator_types_a_detailed_reason_and_the_amount(client):
     """Register tests 36 and 39: above Rs 5,000 a single operator gives a 100+ character reason and types the amount
     exactly; there is no second label, and dual control is never claimed. The alert is critical."""

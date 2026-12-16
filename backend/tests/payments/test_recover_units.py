@@ -3,6 +3,7 @@ Razorpay lookups of design §8.1, the tool's own agreement check, and that it st
 on any provider error, several or no captures, or a disagreement. test_recover_db.py runs it against PostgreSQL."""
 
 import asyncio
+import dataclasses
 from decimal import Decimal
 
 import pytest
@@ -96,6 +97,17 @@ def test_a_refunded_payment_or_an_unreadable_refund_state_stops(answer, reason):
         return data, sha, rid
     rz.evidence = changed
     assert recover.agrees(donation(), gather(rz)) == reason
+
+
+def test_a_fully_refunded_payment_stops():
+    """It reads 'refunded', so the order's list holds no captured payment. Were it captured in the list and refunded
+    a moment later, the payment's own answer stops it."""
+    rz = FakeRazorpay()
+    p = rz.captured(ORDER, 10000, status="refunded")
+    with pytest.raises(recover.Stop, match="captured_payments_0"):
+        gather(rz)
+    rz.order_payment_lists[ORDER] = [dataclasses.replace(p, status="captured")]
+    assert recover.agrees(donation(), gather(rz)) == "not_captured"
 
 
 def test_the_typed_amount_is_the_databases_rendering():

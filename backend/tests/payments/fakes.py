@@ -125,7 +125,7 @@ class FakeRazorpay:
             data = {"id": p.id, "entity": "payment", "order_id": p.order_id, "status": p.status,
                     "captured": p.status == "captured", "amount": p.amount, "currency": p.currency,
                     "amount_refunded": self.refunded.get(p.id, 0),
-                    "refund_status": "partial" if p.id in self.refunded else None,
+                    "refund_status": {0: None, p.amount: "full"}.get(self.refunded.get(p.id, 0), "partial"),
                     "email": PAYER_EMAIL}
         elif len(parts) == 3:
             data = {"entity": "collection", "items": [
