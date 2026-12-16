@@ -1,11 +1,16 @@
 """The Supabase (V1) shadow comparison (app.ledger.shadow) on synthetic V1 exports: pure, no database, no Supabase."""
 
+import contextlib
 import copy
 import csv
+import datetime
+import hashlib
 import json
 from decimal import Decimal
 
 import pytest
+from psycopg._queries import PostgresQuery
+from psycopg.adapt import Transformer
 
 from app.ledger import shadow
 from app.ledger.check import creator_share
@@ -19,6 +24,7 @@ OWNER = {"format": shadow.INPUTS_FORMAT,
 ACCOUNTS = shadow.parse_owner_inputs(OWNER)
 PERIOD = "2026-11-01..2026-11-30"
 ZERO = dict.fromkeys(shadow.CLASSES, 0)
+AS_OF = ("--as-of", "2026-12-01T00:00:00+05:30")
 
 
 def _owner(**fees):
@@ -27,11 +33,18 @@ def _owner(**fees):
                                                                         for k, v in fees.items()]}})
 
 
+def _creator(slug, net, **over):
+    """A V2 creator row whose ledger nets to `net`, all of it payable, under an open rule without holdback or reserve."""
+    return {"slug": slug, "status": "active", "kyc_holds": [], "other_inr": 0, "adjustments": 0, "instructed": 0,
+            "creator_inr": net, "eligible": net, "reserved": 0, "withheld": 0, "adjusted": 0, "waived": 0,
+            "instructed_before": 0, "payable": net, "max_fee_bp": 1100, "ledger_at": net, "due_at_once": True,
+            "other_payable": False, "gate": [], **over}
+
+
 def _compare(v1, v2, inputs, postings=(), **creator):
     """shadow.compare with V2's creator rows derived from the donations; `creator` overrides them on every creator."""
     slugs = {c["slug"] for c in v1["creators"]} | {r["slug"] for r in v2}
-    creators = [{"slug": s, "status": "active", "kyc_holds": [], "other_inr": 0, "adjustments": 0, "instructed": 0,
-                 "creator_inr": sum(r["creator_inr"] for r in v2 if r["slug"] == s), **creator} for s in sorted(slugs)]
+    creators = [_creator(s, sum(r["creator_inr"] for r in v2 if r["slug"] == s), **creator) for s in sorted(slugs)]
     return shadow.compare(v1, v2, creators, inputs, list(postings))
 
 
@@ -103,7 +116,8 @@ def test_a_matched_donation_on_another_creator_account_or_currency_is_a_mismatch
     period = _only(report)
     assert (period["class"], period["donations"][0]["differs"]) == ("mismatch", differs)
     assert report["blocked"][0] == {"creator": "alpha", "period": PERIOD, "payout": "p1", "class": "mismatch"}
-    assert [b["creator"] for b in report["blocked"][1:]] == (["beta"] if differs == ["creator_identity"] else [])
+    assert [(b["creator"], b["period"]) for b in report["blocked"][1:]] == (
+        [("beta", "creator"), ("alpha", "payable"), ("beta", "payable")] if differs == ["creator_identity"] else [])
 
 
 # ── L-FX-1 (owner 2026-12-05): explained only when fully reconciled, otherwise blocking ──
@@ -158,7 +172,8 @@ def test_an_unexplained_foreign_difference_is_a_mismatch_that_blocks_the_creator
     assert (row["class"], row["differs"], row["reason"]) == (
         "mismatch", differs, "foreign difference not reconciled (L-FX-1)")
     assert "fx" not in row and not report["ok"]
-    assert report["blocked"] == [{"creator": "alpha", "period": PERIOD, "payout": "p1", "class": "mismatch"}]
+    assert report["blocked"] == [{"creator": "alpha", "period": PERIOD, "payout": "p1", "class": "mismatch"},
+                                 {"creator": "alpha", "period": "payable", "payout": None, "class": "mismatch"}]
 
 
 @pytest.mark.parametrize("v2, differs", [
@@ -273,16 +288,16 @@ def test_the_parsed_owner_inputs_keep_only_live_accounts():
 
 
 def test_the_cli_refuses_without_owner_inputs_before_it_reads_anything(tmp_path, capsys):
-    assert shadow.main(["--export", str(tmp_path)]) == 2
+    assert shadow.main([*AS_OF, "--export", str(tmp_path)]) == 2
     assert "no owner inputs given" in capsys.readouterr().err
-    assert shadow.main(["--export", str(tmp_path), "--owner-inputs", str(tmp_path / "absent.json")]) == 2
+    assert shadow.main([*AS_OF, "--export", str(tmp_path), "--owner-inputs", str(tmp_path / "absent.json")]) == 2
     assert "does not exist" in capsys.readouterr().err
     (tmp_path / "bad.json").write_text("{", encoding="utf-8")
-    assert shadow.main(["--export", str(tmp_path), "--owner-inputs", str(tmp_path / "bad.json")]) == 2
+    assert shadow.main([*AS_OF, "--export", str(tmp_path), "--owner-inputs", str(tmp_path / "bad.json")]) == 2
     assert "unreadable" in capsys.readouterr().err
     (tmp_path / "ok.json").write_text(json.dumps(OWNER), encoding="utf-8")
     assert shadow.load_owner_inputs(tmp_path / "ok.json") == ACCOUNTS
-    assert shadow.main(["--export", str(tmp_path), "--owner-inputs", str(tmp_path / "ok.json")]) == 2  # no export
+    assert shadow.main([*AS_OF, "--export", str(tmp_path), "--owner-inputs", str(tmp_path / "ok.json")]) == 2  # no export
     assert "missing export file" in capsys.readouterr().err
 
 
@@ -529,14 +544,15 @@ def test_a_balance_no_listed_donation_explains_is_a_mismatch():
     _blocked(report, "mismatch", period="creator", payout=None)
 
 
-def test_a_balance_difference_is_split_into_its_parts_and_a_donations_mismatch_blocks_only_its_period():
+def test_a_balance_difference_is_split_into_its_parts_and_a_donations_mismatch_blocks_its_period_and_the_payable():
     v1 = _export(_usd(), _tx("t2", "pay_2"), _tx("t3-unpaid", "pay_3"))
     report = _compare(v1, [_usd_v2(), _v2("pay_2", creator=8902), _v2("pay_3")], ACCOUNTS)
     row = _creator_row(report)
     assert row["balance_difference_inr_paise"] == {"total": 459, "explained": 456, "unattributed": 0,
                                                    "blocked_donations": 3}
     assert row["class"] == "explained_difference"
-    assert report["blocked"] == [{"creator": "alpha", "period": PERIOD, "payout": "p1", "class": "mismatch"}]
+    assert report["blocked"] == [{"creator": "alpha", "period": PERIOD, "payout": "p1", "class": "mismatch"},
+                                 {"creator": "alpha", "period": "payable", "payout": None, "class": "mismatch"}]
 
 
 @pytest.mark.parametrize("v2, reason", [({"adjustments": 1}, "L-ADJ-1"), ({"instructed": 1}, "V2 payout instruction")])
@@ -569,10 +585,9 @@ def _beside_a_clean_creator(v1_status="active", v2=(), postings=(), **inputs):
     v1 = _export(_tx("t1", "pay_1"))
     if v1_status is not None:
         v1["creators"].append({"id": "c2", "slug": "beta", "platform_fee": "0" if inputs else "11", "status": v1_status})
-    plain = {"status": "active", "kyc_holds": [], "other_inr": 0, "adjustments": 0, "instructed": 0, "creator_inr": 0}
-    creators = [{"slug": "alpha", **plain, "creator_inr": 8899}]
+    creators = [_creator("alpha", 8899)]
     if v2 is not None:
-        creators.append({"slug": "beta", **plain, **dict(v2)})
+        creators.append(_creator("beta", 0, **dict(v2)))
     return shadow.compare(v1, [_v2("pay_1")], creators, _owner(**inputs) if inputs else ACCOUNTS,
                           list(postings))
 
@@ -757,9 +772,211 @@ def test_an_unknown_creator_or_payout_refuses():
         _compare(_export(_tx("t1", "pay_1"), payouts=()), [], ACCOUNTS)
 
 
-def test_the_v2_reads_are_selects_and_the_report_names_no_payout_amount():
+def test_the_v2_reads_are_selects():
     for sql in (shadow.V2_ROWS.lower(), shadow.V2_CREATORS.lower()):
         assert sql.lstrip().startswith("select") and not any(
             w in sql for w in ("insert", "update", "delete", "truncate", "call ", "for update", "for share"))
-    report = _compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], ACCOUNTS)
-    assert "payable" not in repr(report) and "instruction" not in repr(report)
+
+
+# ── gate P-9 item 5: the payable balance ──
+
+def _payable(report, slug="alpha"):
+    (row,) = [p for p in report["payable"] if p["creator"] == slug]
+    return row
+
+
+def _one(**creator):
+    """One INR donation both systems agree on (creator share 8899); `creator` overrides V2's figures."""
+    return _compare(_export(_tx("t1", "pay_1")), [_v2("pay_1")], ACCOUNTS, **creator)
+
+
+def test_an_equal_payable_balance_is_an_exact_match():
+    report = _one()
+    assert report["ok"] and _payable(report) == {
+        "creator": "alpha", "class": "exact_match", "differs": [], "reasons": [], "not_payable_now": [],
+        "difference_inr_paise": {"total": 0, "explained": 0, "unexplained": 0}}
+
+
+@pytest.mark.parametrize("over, reason", [
+    ({"eligible": 8800, "withheld": 99, "payable": 8800}, "withheld"),
+    ({"eligible": 8800, "payable": 8800, "due_at_once": False}, "not due"),
+    ({"eligible": 8800, "payable": 8800, "due_at_once": None}, "not due"),  # no rule in force
+    ({"reserved": 99, "payable": 8800}, "creator reserve"),
+    ({"adjusted": -99, "payable": 8800}, "adjustments"),
+    ({"waived": 99}, "fee waivers"),
+    ({"instructed_before": 99, "payable": 8800}, "instructed before"),
+    ({"adjusted": -9000, "payable": -101}, "carry-forward")])
+def test_each_part_without_a_v1_counterpart_blocks_and_is_named_without_its_amount(over, reason):
+    report = _one(**over)
+    row = _payable(report)
+    assert row["class"] == "unclassified" and f"{reason}: not zero" in row["reasons"] and row["differs"] == []
+    _blocked(report, "unclassified", period="payable", payout=None)
+
+
+def test_parts_that_cancel_out_still_show():
+    """The payable equals V1's figure, but only because a reserve and an adjustment cancel."""
+    report = _one(reserved=99, adjusted=99)
+    assert _payable(report)["reasons"] == ["creator reserve: not zero", "adjustments: not zero"] and not report["ok"]
+
+
+def test_v1_deductions_are_named():
+    report = _compare(_export(_tx("t1", "pay_1"), deductions=("50.00",)), [_v2("pay_1")], ACCOUNTS)
+    assert _payable(report)["reasons"] == ["V1 deductions: not zero"]
+    _blocked(report, "unclassified", period="payable", payout=None)
+
+
+@pytest.mark.parametrize("over, differs", [
+    ({"payable": 8898}, ["parts"]),                                   # the figure is not the sum of its parts
+    ({"eligible": 8800, "payable": 8800}, ["ledger_total"]),          # money neither paid nor held back by any rule
+    ({"eligible": 9000, "payable": 9000}, ["ledger_total"]),          # more than the ledger holds
+    ({"eligible": 9000, "payable": 9000, "due_at_once": False}, ["ledger_total"]),
+    ({"creator_inr": 8900, "ledger_at": 8900, "eligible": 8900, "payable": 8900}, ["payable"])])  # V1 says 8899
+def test_a_figure_that_does_not_reconcile_is_a_mismatch(over, differs):
+    report = _one(**over)
+    assert (_payable(report)["class"], _payable(report)["differs"]) == ("mismatch", differs)
+    _blocked(report, "mismatch", period="payable", payout=None)
+
+
+@pytest.mark.parametrize("figure", shadow.PAYABLE_FIGURES)
+def test_a_missing_figure_is_never_zero(figure):
+    report = _beside_a_clean_creator("active", {figure: None})
+    row = _payable(report, "beta")
+    assert row["class"] == "unclassified" and row["reasons"] == ["V2 has no payable figure"]
+    assert "difference_inr_paise" not in row
+    _blocked(report, "unclassified", period="payable", payout=None, creator="beta")
+
+
+@pytest.mark.parametrize("over, reason", [
+    ({"gate": ["monitor_stale", "evaluation_backlog"]}, "payout gate closed: monitor_stale, evaluation_backlog"),
+    ({"gate": None}, "payout gate not readable"),
+    ({"max_fee_bp": 1101}, "a fee above the 11 % ceiling"),
+    ({"other_payable": True}, "another provider's money is payable; V1 has none"),
+    ({"creator_inr": 9000}, "V2 ledger entries posted after the as-of time")])
+def test_what_makes_the_figure_unreliable_blocks(over, reason):
+    report = _one(**over)
+    assert _payable(report)["class"] == "unclassified" and _payable(report)["reasons"] == [reason]
+    _blocked(report, "unclassified", period="payable", payout=None)
+
+
+def test_the_payable_is_cumulative_and_not_compared_with_one_v1_payout():
+    """Two paid V1 periods of 8899 each; V2's one payable balance is 17798."""
+    v1 = _periods_export(OCT, NOV)
+    report = _compare(v1, _periods_v2(2), ACCOUNTS)
+    assert len(v1["payouts"]) == 2 and report["ok"] and _payable(report)["class"] == "exact_match"
+    half = _compare(v1, _periods_v2(2), ACCOUNTS, creator_inr=8899, ledger_at=8899, eligible=8899, payable=8899)
+    assert _payable(half)["differs"] == ["payable"] and not half["ok"]
+
+
+def test_an_fx_difference_both_rates_explain_is_explained_in_the_payable_too():
+    report = _compare(_export(_usd()), [_usd_v2()], ACCOUNTS)
+    row = _payable(report)
+    assert row["class"] == "explained_difference" and report["ok"]
+    assert row["difference_inr_paise"] == {"total": 456, "explained": 456, "unexplained": 0}
+
+
+def test_a_creator_only_v2_knows_is_compared_with_nothing_and_an_excluded_one_is_not_compared():
+    assert _payable(_beside_a_clean_creator(None, {}), "beta")["class"] == "exact_match"
+    earned = dict.fromkeys(("creator_inr", "ledger_at", "eligible", "payable"), 5)
+    assert _payable(_beside_a_clean_creator(None, earned), "beta")["differs"] == ["payable"]
+    excluded = _beside_a_clean_creator("active", earned, beta="exclude")
+    assert [p["creator"] for p in excluded["payable"]] == ["alpha"] and excluded["ok"]
+
+
+def test_what_else_stops_a_payout_now_is_listed():
+    assert _payable(_one(status="suspended", kyc_holds=["non_pan_kyc"]))["not_payable_now"] == [
+        "creator suspended", "kyc: non_pan_kyc"]
+    blocked = _compare(_export(_tx("t1", "pay_1")), [_v2("pay_1", withheld=["refund_pending"])], ACCOUNTS)
+    assert _payable(blocked)["not_payable_now"] == ["a donation with an open payout block"] and not blocked["ok"]
+    behind = _beside_a_clean_creator("active", {}, postings=[_posting("reversal_behind")])
+    assert _payable(behind, "beta")["not_payable_now"] == ["the ledger is incomplete"]
+    assert behind["not_checked_here"] == ["payout account missing or unverified", "settlement FX"]
+
+
+def test_the_report_names_no_balance_and_no_held_amount():
+    """Every figure has its own recognisable amount: none of them, and no sum of them, may be in the report."""
+    figures = {"eligible": 7000001, "withheld": 600007, "reserved": 50021, "adjusted": 4001, "waived": 3001,
+               "instructed_before": 2003, "creator_inr": 7700019, "ledger_at": 7700019}
+    figures["payable"] = 7000001 - 50021 + 4001 - 2003
+    net = "77000.19"
+    v1 = _export(_tx("t1", "pay_1", amount="86517.07", net=net))
+    report = _compare(v1, [_v2("pay_1", gross=8651707, creator=7700019)], ACCOUNTS, due_at_once=False, **figures)
+    row = _payable(report)
+    assert len(row["reasons"]) == 6 and row["differs"] == []  # all parts are there
+    text = json.dumps([row, report["creators"], report["blocked"], report["v2_ledger"]])
+    for name, amount in {**figures, "not due": 7700019 - 7000001 - 600007}.items():
+        assert str(amount) not in text, name
+    assert set(row["difference_inr_paise"].values()) == {0}
+
+
+# ── the record of the read: as-of time, snapshot, input hashes ──
+
+@pytest.mark.parametrize("value", ["", "yesterday", "2026-12-01", "2026-12-01T00:00:00"])
+def test_an_as_of_without_an_offset_refuses(value, tmp_path, capsys):
+    assert shadow.main(["--as-of", value, "--export", str(tmp_path)]) == 2
+    assert "--as-of must be an ISO 8601 time with an offset" in capsys.readouterr().err
+
+
+class _Conn:
+    """Answers the reads of shadow.run in order and keeps the statements; no database."""
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), []
+
+    def transaction(self):
+        return contextlib.nullcontext()
+
+    def cursor(self, **kw):
+        return contextlib.nullcontext(self)
+
+    def execute(self, query, params=None):
+        self.calls.append((query, params))
+        return self
+
+    def fetchall(self):
+        return self.answers.pop(0)
+
+
+READ_AT = datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc)
+
+
+def _run(as_of, creators=None):
+    creators = [{"id": "s1", "read_at": READ_AT, "head": "0111", **_creator("alpha", 8899)}] if creators is None else creators
+    conn = _Conn([_v2("pay_1")], creators, [], [])
+    return conn, shadow.run(conn, _export(_tx("t1", "pay_1")), ACCOUNTS, as_of, {"creators.csv": "ab"})
+
+
+def test_the_run_reads_the_figures_at_the_given_time_and_records_it():
+    conn, report = _run(shadow._as_of("2026-12-02T05:30:00+05:30"))  # exactly the snapshot's time
+    assert report["ok"] and report["inputs"] == {"creators.csv": "ab"} and report["v2_read"] == {
+        "as_of": "2026-12-02T00:00:00+00:00", "read_at": "2026-12-02T00:00:00+00:00", "migration_head": "0111"}
+    (params,) = [p for q, p in conn.calls if q is shadow.V2_CREATORS]
+    assert params == {"as_of": READ_AT}
+    assert "REPEATABLE READ, READ ONLY" in conn.calls[0][0] and len(conn.calls) == 5
+    assert report["digest"] != _run(READ_AT - datetime.timedelta(seconds=1))[1]["digest"]
+
+
+def test_a_future_as_of_and_an_empty_v2_refuse():
+    with pytest.raises(shadow.InputError, match="in the future"):
+        _run(READ_AT + datetime.timedelta(microseconds=1))
+    with pytest.raises(shadow.InputError, match="no creator"):
+        _run(READ_AT, creators=[])
+
+
+def test_the_creator_read_calls_the_payout_calculation_itself_and_binds_only_the_as_of_time():
+    query = PostgresQuery(Transformer())
+    query.convert(shadow.V2_CREATORS, {"as_of": READ_AT})
+    assert len(query.params) == 1 and b"%" not in query.query
+    assert "public.ledger_payout_figures(s.id, %(as_of)s)" in shadow.V2_CREATORS
+
+
+def test_every_input_file_is_hashed(tmp_path, monkeypatch, capsys):
+    """The command passes the hash of each file it read; a run without a database ends in exit 2 after that."""
+    _write(tmp_path, _export(_tx("t1", "pay_1")))
+    (tmp_path / "ok.json").write_text(json.dumps(OWNER), encoding="utf-8")
+    seen = {}
+    monkeypatch.setattr(shadow.psycopg, "connect", lambda conninfo: contextlib.nullcontext(seen.setdefault("c", conninfo)))
+    monkeypatch.setattr(shadow, "run", lambda conn, v1, inputs, as_of, files: seen.update(files) or {"ok": True})
+    assert shadow.main([*AS_OF, "--export", str(tmp_path), "--owner-inputs", str(tmp_path / "ok.json")]) == 0
+    assert "statement_timeout=120s" in seen.pop("c")
+    assert seen == {"owner_inputs": hashlib.sha256((tmp_path / "ok.json").read_bytes()).hexdigest(),
+                    **{f"{n}.csv": hashlib.sha256((tmp_path / f"{n}.csv").read_bytes()).hexdigest()
+                       for n in shadow.V1_FILES}}

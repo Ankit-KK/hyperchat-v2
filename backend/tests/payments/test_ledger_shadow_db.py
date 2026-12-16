@@ -1,5 +1,6 @@
 """The shadow comparison (app.ledger.shadow) against PostgreSQL: a paid donation the ledger lacks is never a zero balance,
-every V2 creator is reported, all reads share one snapshot, and a run reads only. Synthetic data only."""
+every V2 creator is reported, its payable
+balance is the payout calculation's own, all reads share one snapshot, and a run reads only. Synthetic data only."""
 
 import json
 
@@ -11,13 +12,22 @@ from app.ledger import shadow
 from tests.integration import db, fixture_db, make_streamer, requires_db
 from tests.payments.test_accounting_db import _apply, _creator, _evidence, _paid, _ref, _settle
 from tests.payments.test_ledger_db import _post
+from tests.payments.test_ledger_payout_db import _adjust, _admin, rule  # noqa: F401 (fixture)
 from tests.payments.test_ledger_shadow_units import OWNER, _write
 from tests.payments.test_ledger_stripe_db import _rate, _spost, _stripe_paid
+from tests.payments.test_reversals_b_db import _monitor_ran, _resolve_mismatches
 from tests.payments.test_stripe_db import stripe  # noqa: F401 (the fixture sapp needs)
 from tests.payments.test_stripe_reversals_db import paid, ref, refund, sapp, send  # noqa: F401 (fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("env", "accounting_active")]
 CLEAN_SLUG = "authtest-shadow-clean"
+
+
+@pytest.fixture(autouse=True)
+def gate_open():
+    """A closed payout gate blocks every creator: fresh monitor runs and no mismatch left by another suite."""
+    _resolve_mismatches()
+    _monitor_ran()
 
 
 def _slug(sid: str) -> str:
@@ -45,12 +55,22 @@ def clean():
     return CLEAN_SLUG, pid
 
 
-def _run(v1: dict, conn=None) -> dict:
-    inputs = shadow.parse_owner_inputs(OWNER)
+def _now():
+    with fixture_db() as conn:
+        return conn.execute("SELECT now()").fetchone()[0]
+
+
+def _run(v1: dict, conn=None, as_of=None) -> dict:
+    inputs, as_of = shadow.parse_owner_inputs(OWNER), as_of or _now()
     if conn is not None:
-        return shadow.run(conn, v1, inputs)
+        return shadow.run(conn, v1, inputs, as_of)
     with db("hyperchat_readonly") as conn:
-        return shadow.run(conn, v1, inputs)
+        return shadow.run(conn, v1, inputs, as_of)
+
+
+def _payable(report: dict, slug: str) -> dict:
+    (row,) = [p for p in report["payable"] if p["creator"] == slug]
+    return row
 
 
 def _row(report: dict, slug: str) -> dict:
@@ -250,12 +270,84 @@ def test_a_write_inside_the_runs_transaction_is_refused(clean, monkeypatch):
         _run(_v1({clean[0]: [clean[1]]}), conn)
 
 
+# ── the payable balance (gate P-9 item 5) ───────────────────────────────────
+
+def test_the_payable_balance_is_the_payout_calculations_own_figure(clean):
+    sid = _creator()
+    slug, (did, pid) = _slug(sid), _paid(sid)
+    assert _post(did) == "recognized"
+    as_of = _now()
+    with fixture_db() as conn:
+        want = conn.execute("SELECT o_eligible_net, o_reserved, o_held, o_adjustments, o_waived, o_instructed_before, "
+                            "o_balance, o_max_fee_bp FROM public.ledger_payout_figures(%s, %s)", (sid, as_of)).fetchone()
+    with db("hyperchat_readonly") as conn:
+        cur = conn.execute(shadow.V2_CREATORS, {"as_of": as_of})
+        (row,) = [r for r in (dict(zip([c.name for c in cur.description], v)) for v in cur) if r["slug"] == slug]
+    assert tuple(row[k] for k in ("eligible", "reserved", "withheld", "adjusted", "waived", "instructed_before",
+                                  "payable", "max_fee_bp")) == want
+    assert (row["payable"], row["ledger_at"], row["due_at_once"], row["other_payable"], row["gate"]) == (
+        8900, 8900, True, False, [])
+    report = _run(_v1({clean[0]: [clean[1]], slug: [pid]}), as_of=as_of)
+    assert report["ok"] and _payable(report, slug)["class"] == "exact_match"
+    assert report["v2_read"]["migration_head"] and report["v2_read"]["as_of"] < report["v2_read"]["read_at"]
+
+
+@pytest.mark.parametrize("values, reason", [
+    ({"reserve_bp": 1000, "reserve_days": 30}, "creator reserve: not zero"), ({"holdback_days": 7}, "not due: not zero"),
+    ({"payable": False}, "not due: not zero"), ({"requires_funds_control": True}, "not due: not zero")])
+def test_a_payout_rule_that_holds_money_back_blocks(clean, rule, values, reason):  # noqa: F811
+    v1 = _v1({clean[0]: [clean[1]]})
+    assert _run(v1)["ok"]
+    rule(**values)
+    report = _run(v1)
+    assert _payable(report, clean[0])["reasons"] == [reason] and not report["ok"]
+
+
+def test_a_held_donation_is_withheld_and_blocks(clean):
+    sid = _creator()
+    slug, (did, pid) = _slug(sid), _paid(sid)
+    assert _post(did) == "recognized" and _apply(did, None, hold="H-CONFLICT") == "hold"
+    row = _payable(_run(_v1({clean[0]: [clean[1]], slug: [pid]})), slug)
+    assert row["reasons"] == ["withheld: not zero"] and row["differs"] == []
+    assert "a donation with an open payout block" in row["not_payable_now"]
+
+
+@pytest.mark.parametrize("kind, reasons", [("adjustment", ["adjustments: not zero"]),
+                                           ("fee_waiver", ["adjustments: not zero", "fee waivers: not zero"])])
+def test_an_adjustment_blocks(clean, kind, reasons):
+    sid = _creator()
+    slug, (did, pid) = _slug(sid), _paid(sid)
+    assert _post(did) == "recognized"  # a waiver is limited to the platform share of posted donations
+    assert _adjust(sid, kind, 500, _admin())[0] == "recorded"
+    row = _payable(_run(_v1({clean[0]: [clean[1]], slug: [pid]})), slug)
+    assert (row["class"], row["reasons"]) == ("unclassified", reasons)
+
+
+def test_an_entry_posted_after_the_as_of_time_is_not_in_the_figure_and_blocks(clean):
+    sid = _creator()
+    slug, (did, pid) = _slug(sid), _paid(sid)
+    before = _now()
+    assert _post(did) == "recognized"
+    row = _payable(_run(_v1({clean[0]: [clean[1]], slug: [pid]}), as_of=before), slug)
+    assert row["differs"] == ["payable"] and "V2 ledger entries posted after the as-of time" in row["reasons"]
+
+
+def test_a_closed_payout_gate_blocks(clean):
+    v1 = _v1({clean[0]: [clean[1]]})
+    _monitor_ran(ok=False)
+    report = _run(v1)
+    assert _payable(report, clean[0])["reasons"] == ["payout gate closed: monitor_stale"] and not report["ok"]
+    _monitor_ran()
+    assert _run(v1)["ok"]
+
+
 # ── the command ─────────────────────────────────────────────────────────────
 
 def _main(tmp_path, v1) -> int:
     _write(tmp_path, v1)
     (tmp_path / "owner.json").write_text(json.dumps(OWNER), encoding="utf-8")
-    return shadow.main(["--export", str(tmp_path), "--owner-inputs", str(tmp_path / "owner.json")])
+    return shadow.main(["--export", str(tmp_path), "--owner-inputs", str(tmp_path / "owner.json"),
+                        "--as-of", _now().isoformat()])
 
 
 def test_the_command_exits_1_while_a_donation_is_missing_and_0_once_it_is_posted(clean, tmp_path, capsys):
@@ -266,6 +358,14 @@ def test_the_command_exits_1_while_a_donation_is_missing_and_0_once_it_is_posted
     report = json.loads(capsys.readouterr().out)
     assert did in json.dumps(report["v2_ledger"]) and "Fan" not in json.dumps(report)  # ids, never the donor
     assert _post(did) == "recognized" and _main(tmp_path, v1) == 0
+
+
+def test_a_read_that_takes_too_long_ends_the_run_without_a_report(clean, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(shadow, "V2_CREATORS", "SELECT pg_sleep(30)")
+    monkeypatch.setattr(shadow, "STATEMENT_TIMEOUT", "200ms")
+    assert _main(tmp_path, _v1({clean[0]: [clean[1]]})) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and "QueryCanceled 57014" in out.err
 
 
 @pytest.mark.parametrize("read", ["V2_ROWS", "V2_CREATORS", "V2_NOT_POSTED"])

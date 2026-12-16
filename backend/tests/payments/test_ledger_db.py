@@ -875,7 +875,7 @@ def _shadow(sid: str, *payments: str, **tx) -> tuple[dict, dict]:
         "l_acct_1": {"accounts": [{"label": "A", "key_id": "rzp_live_TESTaaaaaa", "live": True,
                                    "v2_account": "primary"}]}})
     with db("hyperchat_readonly") as conn:
-        report = shadow.run(conn, v1, inputs)
+        report = shadow.run(conn, v1, inputs, conn.execute("SELECT now()").fetchone()[0])
     assert len(report["digest"]) == 64
     (period,) = [p for p in report["periods"] if p["creator"] == slug]
     (creator,) = [c for c in report["creators"] if c["creator"] == slug]

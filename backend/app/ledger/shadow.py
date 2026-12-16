@@ -1,10 +1,10 @@
 """The read-only Supabase (V1) shadow comparison against the V2 shared ledger (Razorpay, shadow), for G5.
-python -m app.ledger.shadow --export DIR --owner-inputs FILE
+python -m app.ledger.shadow --export DIR --owner-inputs FILE --as-of TIME
 reads a V1 file export (DIR/<name>.csv, the G5 shape), the owner's inputs (FILE, below) and V2's ledger_entries as
 hyperchat_readonly, prints one canonical JSON report with its sha256 digest, and exits 0 when the run is clean (every
 compared creator-period is an exact match or an explained difference), 1 otherwise, 2 without any report when the input
 is refused or the database cannot be read. It
-never connects to Supabase, writes nothing anywhere and produces no payout figure. docs/operations/ledger-shadow-g5.md
+never connects to Supabase, writes nothing anywhere and prints no payout figure. docs/operations/ledger-shadow-g5.md
 lists the V1 fields it reads and what is still unverified.
 
 Per creator and V1 payout period (a V1 transaction in no payout is in period "unpaid"; a V2 donation that no V1
@@ -46,6 +46,20 @@ in "one_system": unclassified with the facts when it has a donation (also one th
 adjustment, an instruction or a restriction, else "one_system_idle", which is reported but does not block. A creator
 that is not clean is listed under "blocked" too, with the period "creator". Only differences are printed, never a
 balance or a payout figure.
+"payable" (gate P-9 item 5) checks V2's payable balance, ledger_payout_figures(creator, TIME) itself and no second copy
+of it, for every V2 creator the owner did not exclude. It is cumulative, so it is compared with ALL of V1's creator
+shares, never with one V1 payout: payable plus what V2 instructed before, against V1's shares less its deductions. Each
+part that V1 has no counterpart for is named "not zero" (never its amount) and makes the creator unclassified, so parts
+that cancel out still show: withheld, not due (holdback or a closed provider rule), creator reserve, adjustments, fee
+waivers, V1 deductions, instructed before, a negative balance (carry-forward), and another provider's payable money. A
+mismatch is: a figure whose parts do not add up, ledger money that the figure neither pays nor withholds although the
+rule in force holds nothing back (or a figure above the ledger), or a difference from V1 that FX does not explain. A
+missing figure, a closed payout gate, a fee above the 11 % ceiling and an entry posted after TIME are unclassified. A
+creator that is not clean is under "blocked" with the period "payable". "not_payable_now" says what else stops a payout
+at the moment; "not_checked_here" what this tool cannot see.
+TIME (ISO 8601 with an offset, not in the future) must be the moment the V1 export was cut at: the export has no known
+transaction time, so it is always compared whole. "v2_read" records TIME, the snapshot's time and the migration head,
+"inputs" the sha256 of every input file.
 "v2_ledger" separates a genuine zero from missing data: every paid V2 donation, Razorpay or Stripe, whose ledger
 entries are missing, behind PAY-15, held or invalid is listed by creator, provider, state and donation id
 (POSTING_STATES says which states are incomplete). "zero_creators" are only those with nothing missing and no net
@@ -76,6 +90,7 @@ The owner's inputs, FILE, are one JSON object; the run is refused while it, or a
 import argparse
 import csv
 import datetime
+import hashlib
 import json
 import pathlib
 import re
@@ -90,7 +105,7 @@ from psycopg.rows import dict_row
 from app.ledger import check
 from app.ledger.check import ROLE, creator_share, with_digest
 
-COMPARE_VERSION = "S1.3"
+COMPARE_VERSION = "S1.4"
 INPUTS_FORMAT = "hyperchat-shadow-owner-inputs/1"
 # shortcut: provisional V1 column names from G5 (2026-12-03) section F.2, since no V1 payout export or reader exists in
 # the repo; confirm them against the real export when it arrives (G5 3.6 item 1). A missing column refuses the run.
@@ -107,10 +122,14 @@ CUSTOM_FEES = (Decimal(0), Decimal(10))
 FEE_DECISIONS = ("keep", "11", "exclude")
 KEY_ID = re.compile(r"rzp_(live|test)_[A-Za-z0-9]{6,32}")
 FIGURES = ("gross", "gross_inr", "creator", "creator_inr")
+PAYABLE_FIGURES = ("eligible", "reserved", "withheld", "adjusted", "waived", "instructed_before", "payable", "ledger_at")
 CLASSES = ("exact_match", "explained_difference", "mismatch", "unclassified", "excluded")
 CLEAN = ("exact_match", "explained_difference", "excluded")
 IDLE = "one_system_idle"  # a creator only one system has, with nothing to compare: reported, never blocking
 OD_L4_REQUIRED = 2
+FEE_CEILING_BP = 1100  # 0075: the payout build blocks a creator above it
+STATEMENT_TIMEOUT = "120s"  # a long read must not hold up a migration; a timeout ends the run without a report
+NOT_CHECKED_HERE = ("payout account missing or unverified", "settlement FX")
 PAYOUT_STATUSES = ("paid", "draft")  # G5 3.6 item 8; any other is unclassified
 
 
@@ -140,7 +159,9 @@ V2_ROWS = f"""
     ORDER BY l.provider_payment_id
 """
 
-# per V2 creator: the ledger total on its own (not from V2_ROWS, so a donation lost there shows) and what stops a payout
+# per V2 creator: the ledger total on its own (not from V2_ROWS, so a donation lost there shows), what stops a payout, and
+# the payout calculation's own figures at as_of. ledger_at is their control sum: the function's time cut and none of its
+# other conditions. LEFT JOIN: a creator without a figure stays in the list and is never read as zero
 V2_CREATORS = f"""
     SELECT s.id::text AS id, s.streamer_slug AS slug, s.status,
            ARRAY(SELECT h.reason FROM public.kyc_payout_holds h WHERE h.user_id = s.user_id AND h.cleared_at IS NULL
@@ -153,8 +174,20 @@ V2_CREATORS = f"""
            (SELECT count(*) FROM public.ledger_adjustments a WHERE a.streamer_id = s.id) AS adjustments,
            (SELECT count(*) FROM public.ledger_payout_instructions i
             WHERE i.streamer_id = s.id AND i.outcome = 'instructed' AND NOT EXISTS
-                  (SELECT 1 FROM public.ledger_payout_instruction_voids v WHERE v.instruction_id = i.id)) AS instructed
-    FROM public.streamers s ORDER BY s.streamer_slug
+                  (SELECT 1 FROM public.ledger_payout_instruction_voids v WHERE v.instruction_id = i.id)) AS instructed,
+           f.o_eligible_net AS eligible, f.o_reserved AS reserved, f.o_held AS withheld, f.o_adjustments AS adjusted,
+           f.o_waived AS waived, f.o_instructed_before AS instructed_before, f.o_balance AS payable,
+           f.o_max_fee_bp AS max_fee_bp,
+           (SELECT {_net('amount_inr_paise', 'creator')} FROM public.ledger_entries l
+            WHERE l.streamer_id = s.id AND l.provider = 'razorpay' AND l.posted_at <= %(as_of)s) AS ledger_at,
+           (SELECT r.payable AND NOT r.requires_funds_control AND r.holdback_days = 0 FROM public.ledger_payout_rules r
+            WHERE r.id = (f.o_rules ->> 'razorpay')::bigint) AS due_at_once,
+           EXISTS (SELECT 1 FROM public.ledger_payout_rules r JOIN jsonb_each_text(f.o_rules) x ON x.value::bigint = r.id
+                   WHERE x.key <> 'razorpay' AND r.payable AND NOT r.requires_funds_control) AS other_payable,
+           (SELECT g.reasons FROM public.payment_payout_gate() g WHERE g.provider = 'razorpay') AS gate,
+           now() AS read_at, (SELECT string_agg(version_num, ',') FROM public.alembic_version) AS head
+    FROM public.streamers s LEFT JOIN LATERAL public.ledger_payout_figures(s.id, %(as_of)s) f ON true
+    ORDER BY s.streamer_slug
 """
 
 # every paid V2 donation, of any provider, with no recognition in the ledger. behind: app.ledger.check's own rule (its
@@ -429,6 +462,47 @@ def _compare_creator(slug: str, v1_status: str | None, v1_total: int, explained:
                                              "blocked_donations": difference - explained - unattributed}}
 
 
+def _compare_payable(v2: dict, v1_total: int, v1_deducted: int, explained: int, incomplete: Counter,
+                     open_blocks: bool) -> dict:
+    """V2's payable balance of one creator against V1 (gate P-9 item 5; the rules are in the module docstring)."""
+    row = {"creator": v2["slug"], "differs": [], "reasons": []}
+    now = [f"creator {v2['status']}"] if v2["status"] != "active" else []
+    now += [f"kyc: {reason}" for reason in v2["kyc_holds"]]
+    now += ["the ledger is incomplete"] if incomplete else []
+    now += ["a donation with an open payout block"] if open_blocks else []
+    if v2["gate"] is None or v2["gate"]:
+        row["reasons"].append("payout gate " + (f"closed: {', '.join(v2['gate'])}" if v2["gate"] else "not readable"))
+    if any(v2[k] is None for k in PAYABLE_FIGURES):
+        row["reasons"].append("V2 has no payable figure")
+        return {**row, "class": "unclassified", "not_payable_now": now}
+    not_due = v2["ledger_at"] - v2["eligible"] - v2["withheld"]
+    if v2["payable"] != v2["eligible"] - v2["reserved"] + v2["adjusted"] - v2["instructed_before"]:
+        row["differs"].append("parts")
+    if v2["other_payable"]:  # the figure sums every provider, so it cannot be set against Razorpay's ledger alone
+        row["reasons"].append("another provider's money is payable; V1 has none")
+    elif not_due < 0 or (not_due and v2["due_at_once"]):
+        row["differs"].append("ledger_total")
+    parts = {"withheld": v2["withheld"], "not due": not_due if not v2["other_payable"] else 0,
+             "creator reserve": v2["reserved"], "adjustments": v2["adjusted"], "fee waivers": v2["waived"],
+             "V1 deductions": v1_deducted, "instructed before": v2["instructed_before"],
+             "carry-forward": min(v2["payable"], 0)}
+    row["reasons"] += [f"{name}: not zero" for name, amount in parts.items() if amount]
+    if (v2["max_fee_bp"] or 0) > FEE_CEILING_BP:
+        row["reasons"].append("a fee above the 11 % ceiling")
+    if v2["creator_inr"] != v2["ledger_at"]:
+        row["reasons"].append("V2 ledger entries posted after the as-of time")
+    # (payable + instructed before) - (V1's shares - its deductions), less the parts named above: printed with them it
+    # would reveal a withheld or reserved amount
+    difference = v2["ledger_at"] - v1_total
+    if difference != explained:
+        row["differs"].append("payable")
+    return {**row, "not_payable_now": now,
+            "class": "mismatch" if row["differs"] else "unclassified" if row["reasons"]
+            else "explained_difference" if explained else "exact_match",
+            "difference_inr_paise": {"total": difference, "explained": explained,
+                                     "unexplained": difference - explained}}
+
+
 def _od_l4(periods: list[dict], ok: bool, complete: bool) -> dict:
     """The V1 payout periods in order, each clean or not, and the trailing run of adjacent clean periods. None is clean
     while any V2 ledger data is incomplete: a missing donation has no V1 period to block."""
@@ -586,11 +660,20 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], v2_creators: list[di
     blocked = [{k: b[k] for k in ("creator", "period", "payout", "class")} for b in out if b["class"] not in CLEAN]
     blocked += [{"creator": c["creator"], "period": "creator", "payout": None, "class": c["class"]} for c in every
                 if c["class"] not in (*CLEAN, IDLE)]
+    deducted, open_blocks = Counter(), {r["slug"] for r in v2_rows if r["withheld"]}
+    for p, amounts in deductions.items():
+        if p in payouts:
+            deducted[slug_of(payouts[p]["creator_id"])] += sum(amounts)
+    payable = [_compare_payable(c, v1_total[s], deducted[s], explained[s], incomplete.get(s, Counter()), s in open_blocks)
+               for s, c in sorted(v2_by_slug.items()) if fees.get(s) != "exclude"]
+    blocked += [{"creator": c["creator"], "period": "payable", "payout": None, "class": c["class"]} for c in payable
+                if c["class"] not in CLEAN]
     ok = bool(compared) and not blocked and not incomplete  # incomplete data blocks for an excluded creator too
     od_l4 = _od_l4(out, ok, not incomplete)
     for b in out:
         del b["range"]
     return {"compare_version": COMPARE_VERSION, "mode": "shadow, read-only", "periods": out, "creators": every,
+            "payable": payable, "not_checked_here": list(NOT_CHECKED_HERE),
             "one_system": [{"creator": c["creator"], "class": c["class"],
                             "missing_in": "V2" if c["creator"] in v1_status else "V1"}
                            for c in every if c["creator"] not in v1_status or c["creator"] not in v2_by_slug],
@@ -608,33 +691,62 @@ def compare(v1: dict[str, list[dict]], v2_rows: list[dict], v2_creators: list[di
             "blocked": blocked, "od_l4": od_l4, "ok": ok}
 
 
-def run(conn: psycopg.Connection, v1: dict, inputs: dict) -> dict:
+def run(conn: psycopg.Connection, v1: dict, inputs: dict, as_of: datetime.datetime, files: dict | None = None) -> dict:
     """Every V2 read in one REPEATABLE READ, read-only snapshot, then the comparison: a donation posted meanwhile is
-    seen by all of the reads or by none."""
+    seen by all of the reads or by none. files: {input file: sha256}, for the record."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         rows = cur.execute(V2_ROWS).fetchall()
-        creators = cur.execute(V2_CREATORS).fetchall()
+        creators = cur.execute(V2_CREATORS, {"as_of": as_of}).fetchall()
         not_posted = cur.execute(V2_NOT_POSTED).fetchall()
         ledger_rows = cur.execute(check.LEDGER_ROWS).fetchall()
+    if not creators:
+        raise InputError("V2 has no creator: nothing to compare")
+    read_at, head = creators[0]["read_at"], creators[0]["head"]
+    if as_of > read_at:
+        raise InputError("--as-of is in the future")
     postings = posting_states(not_posted, ledger_rows, {c["id"]: c["slug"] for c in creators})
-    return with_digest(compare(v1, rows, creators, inputs, postings))
+    return with_digest({**compare(v1, rows, creators, inputs, postings), "inputs": files or {},
+                        "v2_read": {"as_of": _utc(as_of), "read_at": _utc(read_at), "migration_head": head}})
+
+
+def _utc(t: datetime.datetime) -> str:
+    return t.astimezone(datetime.timezone.utc).isoformat()
+
+
+def _as_of(value: str) -> datetime.datetime:
+    try:
+        t = datetime.datetime.fromisoformat(value.strip())
+    except ValueError:
+        t = None
+    if t is None or t.tzinfo is None:
+        raise InputError(f"--as-of must be an ISO 8601 time with an offset, got {value!r}")
+    return t
+
+
+def _sha256(path: pathlib.Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m app.ledger.shadow", description=__doc__.splitlines()[0])
     ap.add_argument("--export", required=True, type=pathlib.Path, help="directory of the V1 CSV export")
     ap.add_argument("--owner-inputs", type=pathlib.Path, help="the owner's L-ACCT-1 and L-FEE-2 JSON file")
+    ap.add_argument("--as-of", required=True, help="the time the V1 export was cut at (ISO 8601 with an offset)")
     args = ap.parse_args(argv)
     try:
+        as_of = _as_of(args.as_of)
         inputs = load_owner_inputs(args.owner_inputs)
         v1 = read_export(args.export)
+        files = {"owner_inputs": _sha256(args.owner_inputs),
+                 **{f"{name}.csv": _sha256(args.export / f"{name}.csv") for name in V1_FILES}}
         from app.core.config import get_settings
         params = conninfo_to_dict(get_settings().db_conninfo())
         params.pop("password", None)  # peer authentication as the read-only role, as the ledger checker does
-        params.update(user=ROLE, application_name="hyperchat-ledger-shadow")
+        params.update(user=ROLE, application_name="hyperchat-ledger-shadow",
+                      options=f"-c statement_timeout={STATEMENT_TIMEOUT}")
         with psycopg.connect(make_conninfo(**params)) as conn:
-            report = run(conn, v1, inputs)
+            report = run(conn, v1, inputs, as_of, files)
     except InputError as e:
         print(f"refused: {e}", file=sys.stderr)
         return 2

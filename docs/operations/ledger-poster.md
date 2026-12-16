@@ -77,7 +77,7 @@ SELECT enabled, changed_at, operator, approval_reference FROM public.ledger_stri
 1. The poster keeps `ledger_entries` current with PAY-15, at most one timer interval behind.
 2. `python -m app.ledger.check` (as `hyperchat_readonly`) proves L1–L6 on what was posted. A donation the poster has
    not reached yet is reported as `behind`, not as a violation. Run it before each comparison.
-3. `python -m app.ledger.shadow --export DIR --owner-inputs FILE` (W6, `docs/operations/ledger-shadow-g5.md`) joins
+3. `python -m app.ledger.shadow --export DIR --owner-inputs FILE --as-of TIME` (W6, `docs/operations/ledger-shadow-g5.md`) joins
    V1's export to these entries per creator and V1 payout period.
 4. **OD-L4 (two clean shadow periods)** is met when the report's trailing run of clean, consecutive periods is at
    least 2. For a period to count, the poster must have run through its end and the checker must be clean.
