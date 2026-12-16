@@ -2030,3 +2030,22 @@ def test_the_fx_settlement_head_adds_its_two_owner_only_writers_and_record_table
         assert {n: v for n, v in snap[k].items() if n not in FX_SETTLEMENT_FNS} == before[k], k
     assert snap["roles"] == before["roles"]
     assert found(at(FX_SETTLEMENT_HEAD), FX_SETTLEMENT_HEAD) == []
+
+
+REASONS_HEAD = "0100"  # the admin summary's payout-block reasons (read only)
+FIXTURE_REASONS = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{REASONS_HEAD}.json"))
+                             .read_text(encoding="utf-8"))
+
+
+def test_the_payout_block_reasons_head_moves_no_payment_expectation():
+    """Head 0100 (two read-only admin readers re-rendered, same signatures and ACL): its expectations are the preceding
+    head's exactly; pinned by its fixture."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(REASONS_HEAD))
+    assert list(FIXTURE_REASONS["heads"]) == [REASONS_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_REASONS["heads"][REASONS_HEAD]
+    assert snap == FIXTURE_REASONS["snapshots"][FIXTURE_REASONS["heads"][REASONS_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, REASONS_HEAD) == FIXTURE_REASONS["behaviours"][
+        FIXTURE_REASONS["behaviour_heads"][REASONS_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(REASONS_HEAD) - 1]))
+    assert found(at(REASONS_HEAD), REASONS_HEAD) == []

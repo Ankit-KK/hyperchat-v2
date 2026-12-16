@@ -7666,3 +7666,35 @@ def test_0098_round_trip_restores_0083s_unsettled_reader_and_the_downgrade_refus
         _clear_fx_0098()
         command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+# ── 0100: the admin summary's payout-block reasons and the FX readers' settled marker ──
+def _ledger_readers() -> dict:
+    """{name: (md5(prosrc), everything else the catalog holds about it)} of 0093's three readers."""
+    with _owner() as conn:
+        return {r[0]: r[1:] for r in conn.execute(
+            "SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile, "
+            "pg_get_function_identity_arguments(oid), pg_get_function_result(oid) FROM pg_proc WHERE proname IN "
+            "('ledger_admin_summary', 'ledger_admin_entries', 'ledger_admin_fx') "
+            "AND pronamespace = 'public'::regnamespace")}
+
+
+def test_0100_round_trip_replaces_two_reader_bodies_and_restores_0093s(monkeypatch):
+    """0100 changes the body of two readers and nothing else about them; the downgrade restores both. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, "0099")
+        before = _ledger_readers()
+        command.upgrade(cfg, "0100")
+        after = _ledger_readers()
+        assert {n for n in before if before[n][0] != after[n][0]} == {"ledger_admin_summary", "ledger_admin_fx"}
+        assert {n: v[1:] for n, v in after.items()} == {n: v[1:] for n, v in before.items()}
+        command.downgrade(cfg, "0099")
+        assert _ledger_readers() == before
+        command.downgrade(cfg, "0093")
+        assert _ledger_readers() == before  # the bodies 0093 itself created
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
