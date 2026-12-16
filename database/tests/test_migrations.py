@@ -7678,7 +7678,8 @@ def test_0098_round_trip_restores_0083s_unsettled_reader_and_the_downgrade_refus
 @pytest.mark.parametrize("missing", ["REVOKE hyperchat_history FROM hyperchat_owner",
                                      "GRANT hyperchat_history TO hyperchat_owner WITH SET FALSE"])
 def test_0114_stops_and_changes_nothing_without_its_membership(monkeypatch, missing):
-    """roles.sql runs before the upgrade (Q-87): without the membership it grants, the whole upgrade is rolled back."""
+    """roles.sql runs before the upgrade (Q-87): without the membership it grants, the whole upgrade is rolled back. It
+    fails while the reader holds CREATE on the schema (Q-89), which the rollback takes away with every other right."""
     monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
     cfg = _cfg()
     command.upgrade(cfg, "head")
@@ -7690,6 +7691,10 @@ def test_0114_stops_and_changes_nothing_without_its_membership(monkeypatch, miss
             with pytest.raises(Exception, match="permission denied to set role"):
                 command.upgrade(cfg, "0114")
             assert _version() == base and "admin_account_events" not in _tables()
+            with _owner() as conn:
+                assert conn.execute("SELECT has_schema_privilege('hyperchat_history', 'public', 'CREATE'), count(*) FROM "
+                                    "pg_shdepend WHERE refobjid = 'hyperchat_history'::regrole AND dbid = (SELECT oid FROM "
+                                    "pg_database WHERE datname = current_database())").fetchone() == (False, 0)
         finally:
             admin.execute("GRANT hyperchat_history TO hyperchat_owner WITH ADMIN FALSE, INHERIT FALSE, SET TRUE")
             command.upgrade(cfg, "head")

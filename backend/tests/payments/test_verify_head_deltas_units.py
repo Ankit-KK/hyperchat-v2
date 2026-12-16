@@ -2143,3 +2143,8 @@ def test_a_role_may_hold_create_on_the_schema_only_between_its_own_grant_and_rev
                 [usage, f"DO $$ BEGIN {give}; END $$", take], [usage, *(s.replace(HISTORY, "hyperchat_app") for s in (give, take))]):
         assert schema_usage_problems(bad, delta), bad
     assert schema_usage_problems([give, take], verify.HEAD_DELTAS["0099"])  # a head that gives no role a function
+    # Q-89 approves it for this role and this schema only: no later head may name another function owner
+    assert {(h, r) for h, d in verify.HEAD_DELTAS.items() for r in d["owners"].values()} == {(ACCOUNT_HISTORY_HEAD, HISTORY)}
+    assert schema_usage_problems([usage, give.replace("public", "zz"), take.replace("public", "zz")], delta)
+    statements, _ = _head_inputs(ACCOUNT_HISTORY_HEAD)  # the migration itself
+    assert [s for s in statements if "CREATE ON SCHEMA" in s] == [give, take]
