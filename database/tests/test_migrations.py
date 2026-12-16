@@ -99,6 +99,7 @@ EXPECTED_TABLES = {
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
     "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",  # 0101 (platform reserve)
+    "stepup_actor_records",  # 9013 (recorded administrator = passkey holder)
 }
 
 
@@ -963,7 +964,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)",
                 # 0101 (platform reserve): readonly SELECT on its two tables (its functions are owner-only); the
                 # migration's self-check pins it and test_0101 the round trip
-                "ledger_platform_reserve_limits", "ledger_platform_reserve_movements")
+                "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",
+                # 9013: readonly SELECT on the records; the migration's self-check pins it
+                "stepup_actor_records")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7751,4 +7754,62 @@ def test_0101_round_trip_and_the_downgrade_refuses_while_a_reserve_row_exists(mo
     finally:
         _clear_reserve()
         command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 9013: the recorded administrator is the passkey holder ──
+def _actor_guard() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.stepup_actor_records') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname = 'stepup_actor_guard'").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE proname = 'stepup_actor_guard'").fetchone()[0])
+
+
+def test_9013_round_trip_and_the_downgrade_refuses_while_a_proven_name_is_recorded(monkeypatch):
+    """Down and back keeps every row; rows from before the upgrade get no record (never guessed); a proven record stops
+    the downgrade and an unproven one does not. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision("9013").down_revision
+    event = ("INSERT INTO public.application_events (signup_id, action, actor_user_id) VALUES (%s, 'note', %s) "
+             "RETURNING id::text")
+    ids = ()
+    try:
+        command.downgrade(cfg, base)
+        assert _actor_guard() == (False, 0, 0)
+        with _owner() as conn:
+            uid = conn.execute("INSERT INTO public.users (email, role) VALUES ('migtest9013@example.invalid', 'admin') "
+                               "RETURNING id::text").fetchone()[0]
+            app = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('M', "
+                               "'migtest9013@example.invalid', '+91 90000 00009') RETURNING id::text").fetchone()[0]
+            ids = (uid, app)
+            old = conn.execute(event, (app, uid)).fetchone()[0]
+        command.upgrade(cfg, "9013")
+        assert _actor_guard() == (True, 14, 1)
+        with _owner() as conn:
+            new = conn.execute(event, (app, uid)).fetchone()[0]
+            assert conn.execute("SELECT source_id, grant_id FROM public.stepup_actor_records WHERE source_id IN (%s, %s)",
+                                (old, new)).fetchall() == [(new, None)]
+            conn.execute("INSERT INTO public.stepup_actor_records (source_table, source_id, actor_user_id, grant_id) "
+                         "VALUES ('migtest9013', 'x', %s, gen_random_uuid())", (uid,))
+        with pytest.raises(Exception, match="downgrade of 9013 refused"):
+            command.downgrade(cfg, base)
+        assert _version() == "9013" and _actor_guard() == (True, 14, 1)
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.stepup_actor_records DISABLE TRIGGER USER")
+            conn.execute("DELETE FROM public.stepup_actor_records WHERE source_table = 'migtest9013'")
+            conn.execute("ALTER TABLE public.stepup_actor_records ENABLE TRIGGER USER")
+        command.downgrade(cfg, base)
+        assert _actor_guard() == (False, 0, 0)
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*) FROM public.application_events WHERE signup_id = %s",
+                                (app,)).fetchone()[0] == 2
+    finally:
+        command.upgrade(cfg, "head")
+        if ids:
+            with _owner() as conn:
+                conn.execute("DELETE FROM public.application_events WHERE signup_id = %s", (ids[1],))
+                conn.execute("DELETE FROM public.user_signups WHERE id = %s", (ids[1],))
+                conn.execute("DELETE FROM public.users WHERE id = %s", (ids[0],))
     assert _version() == HEAD
