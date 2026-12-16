@@ -846,6 +846,9 @@ it, a migration must act as that role, so `roles.sql` grants one more membership
 `hyperchat_owner`, as it can do everything the owner may. A membership belongs to the whole cluster, the head to one database, so the order matters.
 No step below has a failure to ignore; if one fails, stop and go to "Undo".
 
+**0114 needs PostgreSQL 16 or later.** Before 16 a membership has no `INHERIT FALSE` of its own, so `roles.sql` does not grant
+it there. On a PostgreSQL 15 server 0114 stops and changes nothing; migrations before it stay applied.
+
 1. With the **current** release, at the current head: `python -B -m app.payments.operator verify` and
    `bash deploy/check_isolation.sh <dev|prod>` give their usual result. Take the backup.
    **From here to step 5 run neither:** the current release's checks would report the new membership, and the new
