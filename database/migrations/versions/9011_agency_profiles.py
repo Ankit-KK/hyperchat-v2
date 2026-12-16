@@ -3,7 +3,7 @@
 sees only its own organisation).
 
 Revision ID: 9011  (placeholder, number at merge)
-Revises: 0100
+Revises: 0101
 
 * agency_profiles: one row per agency, seeded from the approved application (website, social links, description; the
   contact starts as the application's representative and contact address). The owner may change the website, social
@@ -29,7 +29,7 @@ import pathlib
 from alembic import op
 
 revision = "9011"
-down_revision = "0100"
+down_revision = "0101"
 branch_labels = None
 depends_on = None
 

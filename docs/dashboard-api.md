@@ -16,7 +16,8 @@ repository, service) and `backend/app/routers/dashboard.py`.
 - **Scoping:** every query filters by the creator's id, so a donation or moderator id that belongs
   to another creator (or is not a UUID) is a 404 and nothing is changed.
 - **Caching:** every response under `/api/v1/dashboard/` and `/api/v1/me/terms` (success *and*
-  error) has `Cache-Control: no-store`. Other APIs are unaffected.
+  error) has `Cache-Control: no-store`. So has every other path under `/api/`
+  that does not set its own (`app/security/no_store.py`); only the public read routes are left alone.
 - **Format:** snake_case JSON with fixed field sets; request bodies reject unknown fields (422) and
   use strict JSON types (`"true"`, `1` or `"3"` are not booleans/integers).
 - **No side effects outside the database:** no Pusher, TTS/music/SFX, Telegram, Discord, OBS or

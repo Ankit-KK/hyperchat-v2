@@ -85,6 +85,7 @@ from app.routers import (
 from app.security.audit import security_event
 from app.security.cors import CorsMiddleware
 from app.security.dependencies import SecurityStores, install_security_error_handler
+from app.security.no_store import NoStore
 from app.security.pg_stores import PostgresNonceStore, PostgresObsTokenStore, PostgresPartnerKeyStore
 from app.soundboard.library import HypersoundLibrary
 from app.stepup.client import StepupClient
@@ -290,7 +291,6 @@ def create_app() -> FastAPI:
 
     install_security_error_handler(app)
     install_api_error_handler(app)
-    dashboard.install_no_store(app)
 
     @app.exception_handler(StepUpError)
     async def _stepup_error(request: Request, exc: StepUpError) -> JSONResponse:
@@ -354,6 +354,7 @@ def create_app() -> FastAPI:
     app.include_router(kyc.enforcement_router)
     # Before any route reads or parses a body (run-6 NV6-3); inside CORS, so a 413 still carries its headers.
     app.add_middleware(BodyLimit)
+    app.add_middleware(NoStore)  # private answers are never cached, whoever made them (gate P-5)
     # Outermost: preflights are answered before routing, every response gets CORS headers.
     app.add_middleware(CorsMiddleware, allowed_origins=settings.session_tier | settings.admin_tier,
                        admin_origins=settings.admin_tier, public_origins=settings.donor_tier | settings.overlay_tier,
