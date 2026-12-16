@@ -99,7 +99,21 @@ class Razorpay:
 
     def recover(self, o) -> tuple:
         code, printed = rz_recovery.recover_cli(self.client, o.order_id, [o.order_id])
-        return code, printed[-1]["result"]
+        return code, printed[-1]["result"], printed[-1].get("refusal") or printed[-1].get("reason")
+
+    def resent(self, delivery):
+        """The same body under another event id header: the signed body alone must be enough to know it."""
+        return "authtest-q92-" + secrets.token_hex(8), delivery[1]
+
+    def refunded_at_the_provider(self, o) -> None:
+        """GET /payments/{id} of a partly refunded payment: still 'captured', with amount_refunded."""
+        fake, evidence = self.client.fake, self.client.fake.evidence
+
+        async def with_refund(account, path):
+            data, sha, rid = await evidence(account, path)
+            return (data | {"amount_refunded": REFUND, "refund_status": "partial"} if path.startswith("/payments/")
+                    else data), sha, rid
+        fake.evidence = with_refund
 
 
 class Stripe:
@@ -149,7 +163,15 @@ class Stripe:
 
     def recover(self, o) -> tuple:
         code, result = w8._recover(o.api, o.order_id)
-        return code, result["result"]
+        return code, result["result"], result.get("refusal") or result.get("reason")
+
+    def resent(self, delivery):
+        """Stripe's event id is part of the signed body; only the signature's time is new."""
+        return delivery
+
+    def refunded_at_the_provider(self, o) -> None:
+        charge = next(c for path, c in o.api.objects.items() if path.startswith("/charges/"))
+        charge["amount_refunded"] = REFUND
 
 
 @pytest.fixture(params=[Razorpay, Stripe], ids=["razorpay", "stripe"])
@@ -450,10 +472,13 @@ def test_a_capture_that_is_never_redelivered_is_alerted_once_recovered_and_a_lat
     with db() as conn:  # the monitor only reports
         assert conn.execute("SELECT payment_status FROM public.donations WHERE id = %s", (o.did,)).fetchone() == (
             "pending",)
-    assert p.recover(o) == (0, "recovered")
+    assert p.recover(o) == (0, "recovered", None)
     post_twice(p, o)
     recognized_once(o)
     entries, totals = _entries(o.did), rz.totals(o.sid)
+    assert p.recover(o) == (2, "stopped", "payment_status_success")  # the operator runs it again
+    post_twice(p, o)
+    assert (_entries(o.did), rz.totals(o.sid)) == (entries, totals)
     redeliver(p, delivery, "already_paid")
     redeliver(p, delivery, "duplicate")
     post_twice(p, o)
@@ -586,10 +611,108 @@ def test_the_owners_release_of_a_stripe_finding_does_not_hide_an_unrecorded_refu
         conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) SELECT id, 'authtest: the "
                      "event can no longer be resent' FROM public.stripe_reconciler_findings WHERE provider_ref = %s",
                      (ref,))
+        with pytest.raises(psycopg.errors.UniqueViolation), conn.transaction():  # once per finding
+            conn.execute("INSERT INTO public.stripe_reconciler_resolutions (finding_id, reason) SELECT id, 'authtest: "
+                         "the same release again' FROM public.stripe_reconciler_findings WHERE provider_ref = %s",
+                         (ref,))
     post_twice(p, o)
     if in_ledger(o) != o.held and not reasons(o):
         pytest.xfail("Q-92 gap: no audited way records a verified refund whose event cannot be resent; the release "
                      "opens the payout with the ledger still at the full amount")
+
+
+# ── the operator procedure (docs/operations/lost-payment-webhooks.md) ─────────────────────────────────────────────
+
+@pytest.mark.parametrize("first", ["recovery", "webhook"])
+def test_the_recovery_command_racing_a_late_redelivery_completes_the_payment_once(provider, first):
+    """Both are inside their transactions at the same time; whoever is second finds the donation paid."""
+    p = provider
+    o = p.order()
+    delivery = p.capture(o)
+    lose(p, delivery)
+    with ThreadPoolExecutor(2) as pool:
+        with locked(EVENTS if first == "recovery" else "realtime_outbox"):
+            started = [pool.submit(p.recover, o) if first == "recovery" else pool.submit(p.deliver, delivery)]
+            waiting(1)
+            started.append(pool.submit(p.deliver, delivery) if first == "recovery" else pool.submit(p.recover, o))
+            waiting(2)
+        results = [s.result(60) for s in started]
+    recovery, answer = results if first == "recovery" else results[::-1]
+    assert answer.status_code == 200
+    assert (recovery, answer.json()["status"]) == (((0, "recovered", None), "already_paid") if first == "recovery"
+                                                   else ((0, "already_paid", None), "completed"))
+    post_twice(p, o)
+    recognized_once(o)
+    assert in_ledger(o) == PAID
+
+
+@pytest.mark.parametrize("kind", ["capture", "refund", "dispute"])
+def test_an_operators_resend_done_twice_and_racing_a_late_retry_counts_once(provider, kind):
+    p = provider
+    o = p.order() if kind == "capture" else paid(p)
+    delivery = p.capture(o) if kind == "capture" else lost_event(p, o, kind, p.ref(kind))
+    lose(p, delivery)
+    with ThreadPoolExecutor(2) as pool:
+        with locked():
+            racing = [pool.submit(p.deliver, d) for d in (delivery, p.resent(delivery))]
+            waiting(2)
+        racing = [r.result(60) for r in racing]
+    assert sorted(r.json()["status"] for r in racing) == sorted([
+        "duplicate", "completed" if kind == "capture" else "integrity_recorded"])
+    redeliver(p, p.resent(delivery), "duplicate")
+    corrected(p, o, kind)
+
+
+@pytest.mark.parametrize("kind", ["refund", "dispute"])
+def test_the_opening_event_resent_after_the_final_one_changes_no_entry(provider, kind):
+    """An operator resends every failed event of a refund or dispute, in any order."""
+    p = provider
+    o, ref = paid(p), p.ref(kind)
+    opening = p.refund(o, ref, status="pending") if kind == "refund" else p.dispute(o, ref, "open")
+    final = lost_event(p, o, kind, ref)
+    for delivery in (opening, final):
+        lose(p, delivery)
+    redeliver(p, final, "integrity_recorded")
+    corrected(p, o, kind)
+    entries = _entries(o.did)
+    redeliver(p, opening, "integrity_recorded")
+    corrected(p, o, kind)
+    assert _entries(o.did) == entries
+
+
+def test_recovery_refuses_a_payment_with_a_recorded_refund_and_the_resend_completes_it(provider):
+    """The capture was lost, its refund was not: only the resend of the capture is left (OD-S08-4)."""
+    p = provider
+    o = p.order()
+    capture = p.capture(o)
+    lose(p, capture)
+    assert p.deliver(lost_event(p, o, "refund", p.ref("refund"))).status_code == 200
+    for _ in range(2):
+        assert p.recover(o) == (1, "refused", "evidence_present")
+    post_twice(p, o)
+    assert _entries(o.did) == []
+    redeliver(p, capture, "completed")
+    corrected(p, o, "refund")
+
+
+def test_recovery_of_a_payment_whose_partial_refund_was_lost_too(provider):
+    """One lock can lose both events. The provider's own answer to the recovery names the refunded amount."""
+    p = provider
+    o = p.order()
+    capture, refund = p.capture(o), lost_event(p, o, "refund", p.ref("refund"))
+    for delivery in (capture, refund):
+        lose(p, delivery)
+    p.refunded_at_the_provider(o)
+    outcome = p.recover(o)
+    post_twice(p, o)
+    credited_in_full = bool(_entries(o.did)) and in_ledger(o) == PAID and not reasons(o)
+    if outcome[0] != 0:
+        assert outcome == (1, "refused", "charge_refunded_or_disputed") and _entries(o.did) == []
+        redeliver(p, capture, "completed")
+    redeliver(p, refund, "integrity_recorded")
+    corrected(p, o, "refund")
+    if credited_in_full:
+        pytest.xfail("Q-92 gap: the Razorpay recovery does not read amount_refunded and credits the full amount")
 
 
 # ── 6. the provider's books against the ledger ─────────────────────────────────────────────────────────────────────
@@ -604,7 +727,7 @@ def test_after_every_kind_of_loss_and_recovery_the_ledger_equals_the_provider(pr
     redeliver(p, captures[retried.order_id], "completed")
     redeliver(p, captures[unanswered.order_id], "completed")
     redeliver(p, captures[unanswered.order_id], "duplicate")
-    assert p.recover(recovered) == (0, "recovered")
+    assert p.recover(recovered) == (0, "recovered", None)
     refund = lost_event(p, refunded, "refund", p.ref("refund"))
     lose(p, refund)
     redeliver(p, refund, "integrity_recorded")
