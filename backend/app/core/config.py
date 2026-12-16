@@ -27,11 +27,13 @@ _R2_ACCOUNT = re.compile(r"^[A-Za-z0-9]{1,64}\Z")  # becomes part of a host name
 _R2_BUCKET = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\Z")
 RAZORPAY_ACCOUNTS = ("primary",)  # values of streamers.razorpay_account (D6: secondary retired)
 PUSHER_GROUPS = (1, 2, 3, 4)  # configurable Pusher apps (streamers.pusher_group 5..10 use group 1)
-# Email category -> its DEV/test sending domain (each verified separately in Resend). Production domains are an
-# owner decision not yet made: until then no category may be activated in production.
+# Email category -> its DEV/test sending domain (each verified separately in Resend). Production takes each category's
+# owner-approved domain from HYPERCHAT_EMAIL_<CATEGORY>_VERIFIED_DOMAIN instead, and none of these.
 EMAIL_DEV_DOMAINS = {"onboarding": "onboarding.quicktestspace.site", "authentication": "auth.quicktestspace.site",
                      "notifications": "notifications.quicktestspace.site",
                      "payments": "payments.quicktestspace.site", "support": "support.quicktestspace.site"}
+_EMAIL_DEV_ZONES = {d.partition(".")[2] for d in EMAIL_DEV_DOMAINS.values()}  # refused in production with every subdomain
+_EMAIL_DOMAIN = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")
 # One plain ASCII address (no display name, list, wildcard or whitespace): an allowlist entry and an allowed recipient.
 EMAIL_ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 _PUSHER_APP_ID = re.compile(r"^[0-9]{1,20}\Z")
@@ -209,6 +211,14 @@ class Settings(BaseSettings):
     # The loop checks every poll whether a fetch is due (24 h after the newest one), so a failure retries next poll.
     exchange_rates_enabled: bool = False
     exchange_rates_poll_seconds: int = Field(default=3600, ge=60, le=86400)
+    # Ledger poster (app.ledger.poster, shadow only): its own unit and role hyperchat_ledger_poster. Off by default. One pass
+    # runs each step's pending writer in batches of ledger_poster_batch postings, at most ledger_poster_max_batches.
+    ledger_poster_enabled: bool = False
+    ledger_poster_batch: int = Field(default=100, ge=1, le=1000)
+    ledger_poster_max_batches: int = Field(default=10, ge=1, le=100)
+    # M-LB1 gate 2: the poster calls the gated Stripe walker only when true. Gate 1, the owner's switch in the database
+    # (ledger_stripe_posting_switch, no row = off), still decides whether anything is posted.
+    ledger_poster_stripe_enabled: bool = False
 
     email_backend: Literal["disabled", "resend"] = "disabled"
     # Used only by the opt-in delivery check (tests/e2e/smoke_integrations.py); the API sends per category (below).
@@ -221,6 +231,7 @@ class Settings(BaseSettings):
     email_onboarding_from: str = ""
     email_onboarding_resend_api_key: SecretStr | None = None
     email_onboarding_verified_domain: str = ""  # set by the operator only after Resend shows the domain verified
+    # (in production it must also be the sending domain the owner approved for this category; nothing is built in)
     email_authentication_from: str = ""
     email_authentication_resend_api_key: SecretStr | None = None
     email_authentication_verified_domain: str = ""
@@ -267,6 +278,9 @@ class Settings(BaseSettings):
     # Partner G2 (migration 9004): the agency commission eligibility writer (python -m app.agency.eligibility, run by
     # the ledger poster's unit). Off by default; the database also refuses while its 'eligibility' switch record is off.
     agency_eligibility_enabled: bool = False
+    # Partner item 12 (migration 9005): the admin payment-record routes. Off by default (503); the database also refuses
+    # while its 'payments' switch record is off. A record moves no money.
+    agency_payments_enabled: bool = False
 
     # ── Razorpay (app.payments): one account, 'primary' (D6); test vs live is the environment's job.
     #    Checkout is "on hold" until its key id and key secret are set; webhooks are refused (401) until its
@@ -295,6 +309,16 @@ class Settings(BaseSettings):
     # an attempt can no longer be paid before a gateway switch, and for the card-country risk signal (P-2). The checkout
     # key above should itself be a restricted key with only Checkout Session write. Unset = no switch away from Stripe.
     stripe_readonly_key: SecretStr | None = None
+    # A5 / migration 0099 (app.ledger.settlement_sync, its own unit and role hyperchat_settle): settlement credentials,
+    # used for reads only. Unset (default) = the sync refuses to run and contacts nobody. The Stripe key must be a
+    # restricted key (rk_) with read access to payouts and balance transactions only. A Razorpay key CANNOT be scoped
+    # read-only: the client only sends GETs, but the key itself could write, so it is a dedicated key stored only in
+    # the sync unit's environment file (owner input).
+    settlement_sync_razorpay_key_id: SecretStr | None = None
+    settlement_sync_razorpay_key_secret: SecretStr | None = None
+    settlement_sync_stripe_key: SecretStr | None = None
+    settlement_sync_interval_hours: int = Field(default=6, ge=1, le=168)
+    settlement_sync_lookback_days: int = Field(default=7, ge=1, le=90)  # the first sync's window (no watermark yet)
     # OD-S01-3 (a): the pepper of the routing record's IP hash (HMAC-SHA256); unset = no IP hash is stored
     routing_ip_pepper: SecretStr | None = None
 
@@ -328,6 +352,14 @@ class Settings(BaseSettings):
         pepper = _secret_value(self.routing_ip_pepper)
         if pepper and len(pepper) < 32:
             raise ValueError("Refusing to start: HYPERCHAT_ROUTING_IP_PEPPER needs at least 32 characters")
+        sync = _secret_value(self.settlement_sync_stripe_key)
+        if sync and (not sync.startswith("rk_") or key_mode(sync) != expected):
+            raise ValueError(f"Refusing to start: HYPERCHAT_SETTLEMENT_SYNC_STRIPE_KEY must be a {expected}-mode "
+                             "Stripe restricted key (rk_) here, never a secret key")
+        rzp = _secret_value(self.settlement_sync_razorpay_key_id)
+        if rzp and not rzp.startswith("rzp_live_" if expected == "live" else "rzp_test_"):
+            raise ValueError(f"Refusing to start: HYPERCHAT_SETTLEMENT_SYNC_RAZORPAY_KEY_ID must be a {expected}-mode "
+                             "Razorpay key here")
         return self
 
     # ── Didit identity verification (KYC PR3, app.kyc). Creator OWNERS verify their identity; starting one is
@@ -419,6 +451,9 @@ class Settings(BaseSettings):
     # this is true AND the database state is 'active' (read inside each evaluation transaction); with it true the API
     # refuses to start unless the database carries migration 0035 (app/payments/switch.py).
     payment_accounting_enabled: bool = False
+    # W4 B (OD-3 (a), migration 0084): a processed refund at or above this INR amount (in paise, pro rata of the
+    # donation's amount_inr) alerts as an error, below it as info; a full refund is always an error. app.paymonitor.
+    payment_refund_alert_inr_paise: int = Field(500_000, ge=0, le=10**12)
     # Payment authenticity P3 (migration 0052): also check each webhook with the database's signer and integrity
     # parser and alert on any difference (app/payments/shadow.py). OFF by default; switch it on only after the
     # owner has provisioned the webhook secret (etl.razorpay_webhook_secret). The answer is always today's.
@@ -732,24 +767,30 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_email_categories(self) -> "Settings":
-        """Every activated category needs its own key and a sender on its own, operator-verified domain. Variable
-        names only in the refusal, never values."""
+        """Every activated category needs its own key and a sender on its own, operator-verified domain: the category's
+        DEV domain, or in production the configured one, never a DEV domain. Variable names only in the refusal, never
+        values."""
         active = self.email_categories
         unknown = [c for c in active if c not in EMAIL_DEV_DOMAINS]
         if unknown:
             raise ValueError(f"Refusing to start: unknown HYPERCHAT_EMAIL_ACTIVE_CATEGORIES entries: {unknown}")
-        if active and self.app_env == "production":
-            raise ValueError("Refusing to start: no email category is approved for production yet "
-                             "(HYPERCHAT_EMAIL_ACTIVE_CATEGORIES must be empty)")
         keys: dict[str, str] = {}
         for category in active:
             sender, key, verified = self.email_category(category)
             name, domain = f"HYPERCHAT_EMAIL_{category.upper()}", EMAIL_DEV_DOMAINS[category]
+            shown = domain
+            if self.app_env == "production":
+                if not _EMAIL_DOMAIN.fullmatch(verified):
+                    raise ValueError(f"Refusing to start: {name}_VERIFIED_DOMAIN is missing or not a domain name (the "
+                                     "approved production sending domain, verified in Resend)")
+                if any(verified == zone or verified.endswith(f".{zone}") for zone in _EMAIL_DEV_ZONES):
+                    raise ValueError(f"Refusing to start: {name}_VERIFIED_DOMAIN is a DEV domain (production)")
+                domain, shown = verified, f"{name}_VERIFIED_DOMAIN"
             address = parseaddr(sender)[1].strip().lower()
             if verified != domain:
                 raise ValueError(f"Refusing to start: {name}_VERIFIED_DOMAIN must be {domain} (verified in Resend)")
             if address.rpartition("@")[2] != domain or not address.partition("@")[0]:
-                raise ValueError(f"Refusing to start: {name}_FROM must be an address on {domain}")
+                raise ValueError(f"Refusing to start: {name}_FROM must be an address on {shown}")
             if not key.startswith("re_"):
                 raise ValueError(f"Refusing to start: {name}_RESEND_API_KEY is missing or not a Resend key")
             if key in keys:

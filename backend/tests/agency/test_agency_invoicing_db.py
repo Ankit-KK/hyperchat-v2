@@ -102,7 +102,7 @@ def test_nothing_is_submittable_by_default(portal, store):  # noqa: F811
     r = submit(b, headers, claim(doc, 100, "INV-1"))
     assert (r.status_code, r.json()["code"], r.json()["maximum_eligible_minor"]) == (422, "below_threshold", 0)
     assert balance(b) == {"currency": "INR", "eligible_minor": 0, "reserved_minor": 0, "available_minor": 0,
-                          "threshold_minor": 5000}
+                          "threshold_minor": 5000, "paid_minor": 0}
     portal.app_state.invoice_store = None  # no private store configured: 503, never the public media store
     assert b.post(f"{INV}/documents", json={"size": 100}, headers=headers).status_code == 503
     assert submit(b, headers, claim(doc, 100, "INV-1")).status_code == 503
@@ -170,10 +170,7 @@ def test_review_approval_invalidation_and_no_paid_state(portal, store):  # noqa:
     assert balance(b)["reserved_minor"] == 7000  # approved keeps the reservation: no payment exists to consume it
     link = b.get(f"{INV}/{invoice}/document", headers=AGENCY).json()
     assert link["expires_in"] == 60 and "attachment" in link["url"]
-    with fixture_db() as conn:  # OD-P7: there is no paid state, in the CHECK or the transition guard
-        assert "paid" not in conn.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = "
-                                          "'public.agency_invoices'::regclass AND conname = 'agency_invoices_state_check'"
-                                          ).fetchone()[0]
+    with fixture_db() as conn:  # 9005: 'paid' only with a live payment record, never set directly (the guard)
         with pytest.raises((psycopg.errors.CheckViolation, psycopg.errors.InsufficientPrivilege)):
             conn.execute("UPDATE public.agency_invoices SET state = 'paid' WHERE id = %s", (invoice,))
     with fixture_db() as conn:
@@ -353,3 +350,23 @@ def test_enforced_step_up_needs_a_grant_for_thresholds_and_decisions(portal, sto
     finally:
         set_enforcement("draft")
     assert balance(b)["threshold_minor"] == 1000 and balance(b)["reserved_minor"] == 2000  # nothing changed
+
+
+def test_the_admin_list_pages_with_a_total(portal, store):  # noqa: F811
+    b, headers, agency_id, aff = partner(portal, "ainv-page")
+    eligible(agency_id, aff, 30000)
+    assert threshold(portal, agency_id, 1000).status_code == 201
+    mine = [submit(b, headers, claim(upload(portal, b, headers), 2000, f"PAGE-{n}")).json()["id"] for n in range(3)]
+    a, h = admin(portal, "ainv-page-admin")
+    read = lambda **q: a.get(ADMIN_INV, params=q, headers=h)  # noqa: E731
+    everything = read(limit=200).json()
+    total = everything["total"]
+    assert (everything["limit"], everything["offset"]) == (200, 0) and total >= 3
+    pages = [read(limit=1, offset=n).json() for n in range(total + 1)]
+    ids = [i["id"] for p in pages for i in p["invoices"]]
+    assert {p["total"] for p in pages} == {total} and pages[-1]["invoices"] == []
+    assert len(ids) == len(set(ids)) == total and set(mine) <= set(ids)
+    assert a.post(f"{ADMIN_INV}/{mine[0]}/decision", json={"action": "reject", "reason": "x"}, headers=h).status_code == 200
+    assert read().json()["total"] == total - 1 and read(state="all").json()["total"] >= total  # counts the state shown
+    for bad in ({"offset": -1}, {"limit": 0}, {"limit": 201}):
+        assert read(**bad).status_code == 422

@@ -1,0 +1,23 @@
+{
+  "_note": "SYNTHETIC test data (A5 settlement sync): every id and amount is invented. Pages are 2 items (tests patch the page sizes). po_TEST000000001 settles in USD (refund, Stripe fee and adjustment lines, plus its own payout transaction, which is left out); po_TEST000000002 in EUR.",
+  "payouts": [
+    {"object": "list", "has_more": true, "data": [
+      {"id": "po_TEST000000001", "object": "payout", "amount": 2625, "currency": "usd", "status": "paid", "automatic": true, "arrival_date": 1796256000, "created": 1796169600, "balance_transaction": "txn_TESTPO0000001"}]},
+    {"object": "list", "has_more": false, "data": [
+      {"id": "po_TEST000000002", "object": "payout", "amount": 2883, "currency": "eur", "status": "in_transit", "automatic": true, "arrival_date": 1796259600, "created": 1796173200, "balance_transaction": "txn_TESTPO0000002"}]}
+  ],
+  "balance_transactions:po_TEST000000001": [
+    {"object": "list", "has_more": true, "data": [
+      {"id": "txn_TESTCH0000001", "object": "balance_transaction", "amount": 5000, "fee": 175, "net": 4825, "currency": "usd", "reporting_category": "charge", "type": "charge", "status": "available", "created": 1796083200, "available_on": 1796169600, "exchange_rate": null, "source": {"id": "ch_TESTCHARGE001", "object": "charge", "payment_intent": "pi_TESTINTENT0001", "billing_details": {"email": "must-never-be-copied@example.invalid"}}},
+      {"id": "txn_TESTRE0000001", "object": "balance_transaction", "amount": -2000, "fee": 0, "net": -2000, "currency": "usd", "reporting_category": "refund", "type": "refund", "status": "available", "created": 1796086800, "available_on": 1796169600, "exchange_rate": null, "source": {"id": "re_TESTREFUND001", "object": "refund", "payment_intent": "pi_TESTINTENT0000"}}]},
+    {"object": "list", "has_more": false, "data": [
+      {"id": "txn_TESTFE0000001", "object": "balance_transaction", "amount": -150, "fee": 0, "net": -150, "currency": "usd", "reporting_category": "fee", "type": "stripe_fee", "status": "available", "created": 1796090400, "available_on": 1796169600, "exchange_rate": null, "source": null},
+      {"id": "txn_TESTAD0000001", "object": "balance_transaction", "amount": -50, "fee": 0, "net": -50, "currency": "usd", "reporting_category": "other_adjustment", "type": "adjustment", "status": "available", "created": 1796094000, "available_on": 1796169600, "exchange_rate": null, "source": null},
+      {"id": "txn_TESTPO0000001", "object": "balance_transaction", "amount": -2625, "fee": 0, "net": -2625, "currency": "usd", "reporting_category": "payout", "type": "payout", "status": "available", "created": 1796169600, "available_on": 1796169600, "exchange_rate": null, "source": {"id": "po_TEST000000001", "object": "payout"}}]}
+  ],
+  "balance_transactions:po_TEST000000002": [
+    {"object": "list", "has_more": false, "data": [
+      {"id": "txn_TESTCH0000002", "object": "balance_transaction", "amount": 3000, "fee": 117, "net": 2883, "currency": "eur", "reporting_category": "charge", "type": "charge", "status": "available", "created": 1796097600, "available_on": 1796173200, "exchange_rate": null, "source": {"id": "ch_TESTCHARGE002", "object": "charge", "payment_intent": "pi_TESTINTENT0002"}},
+      {"id": "txn_TESTPO0000002", "object": "balance_transaction", "amount": -2883, "fee": 0, "net": -2883, "currency": "eur", "reporting_category": "payout", "type": "payout", "status": "available", "created": 1796173200, "available_on": 1796173200, "exchange_rate": null, "source": {"id": "po_TEST000000002", "object": "payout"}}]}
+  ]
+}

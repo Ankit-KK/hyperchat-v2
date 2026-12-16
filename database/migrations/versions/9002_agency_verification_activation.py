@@ -3,7 +3,7 @@ country is enabled (9001), so no agency can be verified; 0082's cross-creator id
 policy is disabled (as shipped), so no affiliation can be activated.
 
 Revision ID: 9002  (placeholder, number at merge)
-Revises: 9001 (international agency support), on the Partner stack 0078-0082
+Revises: 9001 (international agency support)
 
 Lock order (every writer here): the agencies row FOR UPDATE, then 0074's per-agency advisory lock (0080's order for
 every payability writer), then the affiliation row, then 0082's identity lock (kyc_identity_match_cases_open). No other
@@ -85,8 +85,8 @@ _HOLDS = _load("0080_agency_suspension_holds.py")  # the final decide body and t
 _COUNTRIES = _load("9001_agency_payout_countries.py")
 # 0080's order for every payability writer: the agencies row, then 0074's per-agency advisory lock
 _ADVISORY = f"PERFORM pg_advisory_xact_lock({_INVOICING.LOCK_SPACE}, hashtext(g.id::text));"
-RUNTIME = _COUNTRIES.RUNTIME
-EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
+RUNTIME = _COUNTRIES.RUNTIME  # the one register of roles (L-R1)
+EVERYONE = _COUNTRIES.EVERYONE
 OLD_ACTIONS = _previous_actions()
 VERIFY_ACTION, ACTIVATE_ACTION = "agency.verification.record", "agency.affiliation.activate"
 ACTIONS = OLD_ACTIONS + (VERIFY_ACTION, ACTIVATE_ACTION)  # app.stepup.canonical.ACTIONS

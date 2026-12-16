@@ -24,7 +24,15 @@ exists.
   the programme is closed until the operator configures the owner's terms.
 - One open or approved application per address. A repeat gets the same `201 {"status": "received"}` and stores
   nothing. A rejected applicant may apply again; the new application is a new row and the old one keeps its history.
-- The form creates no account, no agency and sends no email.
+- The form creates no account and no agency.
+- **Emails** (template `agency-application-status`, category `onboarding`). After every accepted form the address is
+  told the status of its newest application, at most 3 times an hour. So a repeat gets the current status by email,
+  while the answer on the site stays the same for everyone. An approval or a rejection sends one more. The email never
+  gives the rejection reason, the organisation's name or anything another application or agency could be guessed from.
+  All are sent after the response: a failed one is logged (`agency_application_notice_failed`) and not retried.
+  **Unconfirmed addresses** (owner decision Q-59, 2026-12-15): the form may email an address nobody has confirmed yet,
+  for these transactional application emails only, never marketing, and only with the limits above: the Origin check, 5
+  forms per hour per client address and 3 emails per hour per email address.
 
 Admin review (admin session and CSRF, admin tier):
 
@@ -112,11 +120,11 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
 - **Hold lifts** are owner-only, through `agency_commission_hold_lift(agency, basis, event, decision, donations[],
   expected_count, expected_net_minor, note)`, bound to explicit accruals.
   - The count and net (one currency) must match the owner's expected figures.
-  - Every accrual must have an affiliation proven active at checkout (`agency_affiliation_was_active`, a G7 seam that
-    answers false today). Every lift is therefore refused until G7.
+  - Every accrual must have an affiliation proven active at checkout (`agency_affiliation_was_active`, proven from
+    the activation record since 9002). Nothing can be activated today, so every lift is still refused in practice.
   - `affiliation_not_active` is lifted only by the basis `active_at_checkout` (no event or decision; the agency active
     or restricted): a donation checked out while the partnership was active but posted after its termination. That
-    basis lifts nothing else, and it too needs the G7 proof, so it is refused today.
+    basis lifts nothing else, and it needs the same proof.
   - `agency_commission_held(agency)` lists what is still blocked and why.
 - **For the funds work:**
   - `agency_commission_block_reason(donation)`: NULL, or `unknown_accrual` | `for_cause_hold` | `withheld` |
@@ -178,6 +186,19 @@ SQL for the session's agency:
 Review stages are not visible: an ambiguous match waiting for an admin and a clean one waiting for the KYC check are both
 `pending`, and a refusal is `closed`, so the agency learns nothing about another person. No creator name, KYC detail,
 donation or money figure appears (CR-20); commission figures come with the ledger lane.
+
+## The creator's view
+
+`GET /api/v1/dashboard/streamers/{streamer}/agency` (the creator's owner, a linked account or an administrator, as every
+creator route) returns that creator's own partnership, or `null` when it did not join through an agency:
+
+- `agency_name`;
+- `status`: `pending`, `active`, `closed` (refused) or `terminated`. Review stages are one `pending`, as for the agency;
+- `accepted_at`: when the creator accepted the partnership agreement;
+- `terminated_at`: when an administrator ended the partnership.
+
+It never shows a commission figure, the cause of a refusal or termination, a match result, another creator or anything
+about the agency beyond its name. It is read only: a termination request is not built (11.16).
 
 ## Commission rates (migration 0068, fail-closed)
 
@@ -303,7 +324,7 @@ payment record and no payout instruction (OD-P7). `approved` is a reviewed claim
   `POST /api/v1/admin/agency-invoices/{id}/decision` `{action: review | approve | reject | invalidate, reason}`.
   `submitted -> under_review -> approved -> invalidated`; `submitted | under_review -> rejected`. Rejection and
   invalidation need a reason and release the reservation exactly once; a guard trigger allows only these transitions
-  and never changes an invoice's amount, currency or document. `GET /api/v1/admin/agency-invoices?state=` lists them;
+  and never changes an invoice's amount, currency or document. `GET /api/v1/admin/agency-invoices?state=&limit=&offset=` lists them with the total;
   `GET /api/v1/admin/agency-invoices/negative-balances` lists agencies a reversal took below zero (computed on read, not a stored flag).
 - **Documents**: a separate private store (`HYPERCHAT_INVOICE_STORE_BUCKET`, `..._ACCESS_KEY_ID`,
   `..._SECRET_ACCESS_KEY`; its own bucket, never the public media bucket, through the `ObjectStore` interface only).
@@ -321,7 +342,7 @@ Placeholders for open decisions (each refuses, never guesses):
 | G7: agency identity and payment-detail verification | built (9002); no country is enabled (9001), so nothing can be verified and approval is refused (`agency_unverified`) |
 | D6 / OD-P5: termination and submitted invoices | `agency_close` (0070) is unchanged; a suspended or closed agency cannot submit; review of submitted invoices continues; a suspended agency's invoice is not approved |
 | D7 / OD-L3: a reversal after a reservation | a negative balance refuses submission and is listed for review; nothing is invalidated automatically |
-| OD-P7: partial payments (and payment itself) | not built: no `paid` state |
+| OD-P7: partial payments (and payment itself) | built fail-closed (9005): full payment records only, never partial; switched off |
 
 
 ## International agencies (migration 9001, fail-closed: no country enabled)
@@ -399,7 +420,7 @@ eligibility writer counts only donations at or after `activated_at`.
 An accrual counts toward the agency's invoice balance only once `agency_commission_eligibility` holds its row. The
 writer `agency_commission_eligibility_post(donation)` (and the paged `agency_commission_eligibility_post_pending(max,
 after)`, run page by page by
-`python -m app.agency.eligibility --max N` as `hyperchat_ledger` from the ledger poster's unit) writes it when **all**
+`python -m app.agency.eligibility --max N` as `hyperchat_ledger_poster` from the ledger poster's unit) writes it when **all**
 hold, otherwise it returns the first reason and writes nothing:
 
 | Condition | Reason when not |
@@ -421,8 +442,73 @@ insert, whose foreign key takes FOR KEY SHARE there), 0074's per-agency lock (an
 then the ledger poster's per-donation lock, only tried: when it is held the result is `busy`, nothing is written and the
 next pass retries. A page visits at most `max` accruals (one transaction) and returns the last id visited, so locks stay
 bounded and a permanently ineligible accrual never starves a later one. The payout rule and the holdback are read with
-`clock_timestamp()` after the locks. `busy` joins the reasons. The writer's role is one constant, `hyperchat_ledger` (0073's posters' role), until the poster's
-LOGIN role (`hyperchat_ledger_poster`, 0087) is in the chain. It writes records only; no code path sends money.
+`clock_timestamp()` after the locks. `busy` joins the reasons. Only `hyperchat_ledger_poster` (0087) may
+run the pending walker; no role may run the single-donation writer. It writes records only; no code path sends money.
 
 Evidence needed before anything is eligible: W9 settlement ingestion (Razorpay settlement id + UTR reconciled to bank
 credits; Stripe transfers) re-rendering the seam, and the owner's decision record turning the switch on.
+
+## Agency payment records and `paid` (Partner item 12, migration 9005, fail-closed)
+
+A payment record writes down what an administrator paid **by hand**. It moves no money, calls no provider, and no code
+path here sends money. Paying any agency still needs the owner's separate approval.
+
+- `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, method, reference, note?, payout_line_ref?}` (201;
+  step-up `agency.invoice.pay` on `agency-invoice:{id}` with `{method, reference}`) moves `approved` to `paid` for the
+  invoice's **full** amount and currency (OD-P7: never partial).
+  - The route answers 503 while `HYPERCHAT_AGENCY_PAYMENTS_ENABLED` is false (the default). The database refuses on
+    its own while its `payments` switch record (9004) is off.
+  - It refuses (409 unless noted) when:
+    - the payments switch is off (`payments_disabled`);
+    - the invoice is not approved (`invalid_state`);
+    - 0080 holds the agency's funds (`agency_suspended`, `for_cause_hold`);
+    - the portal is `none` (`agency_closed`);
+    - the agency is not verified (`agency_unverified`);
+    - the country or the currency is not enabled (`country_not_enabled`, `currency_not_enabled`);
+    - the available balance is negative (`negative_balance`, OD-L3: review first);
+    - the reference was recorded before: held by a live payment of any invoice, in any method (`reference_in_use`:
+      one transfer pays one invoice) or recorded for ANOTHER invoice, voided or not (`reference_other_invoice`).
+      References are compared case-insensitively and stored as typed;
+    - the invoice has a voided payment (`correction_required`): its next record is a correction, below;
+    - a field is invalid (400 `bad_request`): `paid_on` is in the future or before the invoice date, or the method is
+      unknown.
+  - A `restricted` agency (closed not for cause) may be paid (OD-P5, owner 2026-12-05).
+- `POST .../payment/void` `{reason}` (step-up `agency.invoice.payment.void` on `agency-invoice:{id}` with
+  `{action: void}`) moves `paid` back to `approved`.
+  - The payment row stays; a sibling void record marks it. Voiding does not reverse the bank transfer, and the
+    record and its void are never changed.
+  - After a void the invoice's next payment record is a correction (below), never a plain record: every replacement
+    is linked to the voided one and carries a reason. That also covers a transfer the bank returned and a second real
+    one (the reason says so).
+  - A void is re-applied after a whole-database restore (docs/backup-recovery.md).
+- `POST .../payment/correct` `{corrects_payment_id, correction_reason, paid_on, method, reference, note?}` (201; step-up
+  `agency.invoice.payment.correct` on `agency-invoice:{id}` with `{method, reference, corrects}`, so a plain payment
+  grant cannot be used) records a NEW payment that replaces the newest voided payment of the same invoice. It carries
+  either that payment's own reference (a wrong date: the bank transfer was never reversed, so its reference stays
+  usable) or a reference never recorded before (a mistyped reference). A reason is required. It never initiates a bank
+  transfer.
+  - The same checks as a payment, then: the corrected record belongs to this invoice (404 `correction_target_invalid`),
+    is voided (`correction_target_live`), has no replacement yet (`already_corrected`) and is the newest such record
+    (`correction_not_latest`, so the chain never forks); the reference is not held live (`reference_in_use`) and was
+    never recorded for another invoice (`reference_other_invoice`).
+  - The corrected record and its void are never changed. The replacement links to them (`corrects_payment_id`), at
+    most one per voided record: a further correction replaces the replacement once it is voided.
+  - **One live payment per reference, one invoice per reference**, as database invariants for every writer (the claim
+    table `agency_invoice_payment_references`, derived from the payments and voids): a reference ever recorded for
+    another invoice stays refused there, even voided. A reference typed on the wrong invoice by mistake therefore has
+    no path to the right invoice: this is an open owner question (Q-93 follow-up), not a decision.
+- The guard allows `approved -> paid` only with a live payment record, and `paid -> approved` only once that record is
+  voided. `paid` is otherwise final.
+- `agency_invoice_balance` gains `paid_minor`: `available = eligible - reserved - paid`.
+- The portal and admin invoice lists show a paid invoice's `payment` (`paid_on`, `method`, `reference`).
+- `agency_invoices_payable(as_of)` is read-only. Only `hyperchat_ledger` (NOLOGIN) may run it and nothing calls it.
+  - It lists approved invoices where: the payments switch is on, there is no funds hold, the portal is `full` or
+    `restricted`, the agency is verified, the country and currency are enabled, and the balance is `>= 0`.
+- Agency payments are never combined with creator payout batches: no code here reads or writes the payout batch or
+  export tables (0090, 0097). `payout_line_ref` is optional free text that nothing reads.
+- Locks, in 0080's order: the agencies row FOR SHARE, then 0074's per-agency lock, then the invoice row, then a lock
+  on the upper-cased reference (record, correction and void alike), so two agencies never record the same reference at
+  once; the claim table keeps the rule for any writer that does not take the lock.
+- A payment recorded after a backup is lost in a restore and must be recorded again as the first action after the
+  restore (the payment switches on only for that), before any agency payment or payout batch
+  (docs/backup-recovery.md).

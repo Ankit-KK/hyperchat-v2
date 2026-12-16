@@ -23,7 +23,7 @@ from tests.agency.test_agency_portal_db import portal  # noqa: F401 (the fixture
 from tests.agency.test_agency_suspension_holds_db import _decide
 from tests.integration import DOMAIN, db, fixture_db, make_user, requires_db
 from tests.payments.test_accounting_db import _apply
-from tests.payments.test_ledger_db import LEDGER, _post, _refund, as_role
+from tests.payments.test_ledger_db import LEDGER, POSTER, _post, _refund, as_role
 
 pytestmark = [requires_db, pytest.mark.usefixtures("accounting_active")]
 POST = "SELECT public.agency_commission_eligibility_post(%s)"
@@ -32,12 +32,12 @@ LEDGER_LOCK = 1818582885  # 0067's per-donation key space (the poster's)
 
 
 def post(did: str) -> str:
-    with as_role(LEDGER) as conn:
+    with fixture_db() as conn:  # the owner: no role may call the single-donation writer
         return conn.execute(POST, (did,)).fetchone()[0]
 
 
 def page(limit: int, after=None) -> dict:
-    with as_role(LEDGER) as conn:
+    with as_role(POSTER) as conn:
         return conn.execute(PAGE, (limit, after)).fetchone()[0]
 
 
@@ -245,7 +245,7 @@ def _start(statement: str, args: tuple) -> tuple[threading.Thread, threading.Eve
 
 def test_an_open_eligibility_transaction_never_blocks_an_accrual_but_holds_a_suspension(portal):  # noqa: F811
     aff, streamer, agency, did, _ = ready(portal, "elig-lock")
-    with as_role(LEDGER) as conn:
+    with fixture_db() as conn:
         conn.execute("BEGIN")
         assert conn.execute(POST, (did,)).fetchone()[0] == "eligible"  # the agencies row FOR SHARE, held to commit
         # 0073's accrual insert (its foreign key takes FOR KEY SHARE on the agency) goes through at once
@@ -301,7 +301,7 @@ def test_the_walker_pages_by_accruals_visited(portal):  # noqa: F811
 
 def test_the_pending_runner_bounds_and_grants(portal):  # noqa: F811
     assert page(5) == {"counts": {"disabled": 1}, "last": None}
-    with as_role(LEDGER) as conn, pytest.raises(psycopg.errors.InvalidParameterValue):
+    with as_role(POSTER) as conn, pytest.raises(psycopg.errors.InvalidParameterValue):
         conn.execute(PAGE, (0, None))
     with db() as conn:
         for sql in ("SELECT public.agency_commission_eligibility_post(gen_random_uuid())",
@@ -311,13 +311,17 @@ def test_the_pending_runner_bounds_and_grants(portal):  # noqa: F811
                     "SELECT 1 FROM public.agency_finance_switches"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(sql)
+    for role, sql in ((POSTER, "SELECT public.agency_commission_eligibility_post(gen_random_uuid())"),
+                      (LEDGER, "SELECT public.agency_commission_eligibility_post_pending(1, NULL)")):
+        with as_role(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(sql)  # the poster runs the walker only, as 0087 grants it
     switch(False)
     with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):  # append-only, the owner too
         conn.execute("UPDATE public.agency_finance_switches SET enabled = true WHERE reason = 'test'")
 
 
 def test_the_cli_is_off_by_default_and_refuses_another_role(capsys):
-    off = SimpleNamespace(agency_eligibility_enabled=False, db_user="hyperchat_ledger")
+    off = SimpleNamespace(agency_eligibility_enabled=False, db_user="hyperchat_ledger_poster")
     assert asyncio.run(cli.run_cli(off, [])) == 0 and "disabled" in capsys.readouterr().out
     api = SimpleNamespace(agency_eligibility_enabled=True, db_user="hyperchat_app")
     assert asyncio.run(cli.run_cli(api, [])) == 2
