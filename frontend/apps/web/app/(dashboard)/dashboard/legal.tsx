@@ -57,10 +57,13 @@ type State =
   | { kind: "review"; status: LegalStatus; creators: CreatorRef[] }
   | { kind: "unavailable"; title: string; text: string };
 
-/** The one read the screen decides on: the creator list, and the legal status only for an account that has one. */
-async function load() {
+/**
+ * The one read the screen decides on: the creator list, and the legal status only for an account that has one.
+ * `alive`: false once the screen is gone, so nothing further is asked for it.
+ */
+async function load(alive: () => boolean) {
   const list = await creatorApi.creators();
-  const terms = list.ok && list.data.streamers.length ? await legalApi.status() : null;
+  const terms = list.ok && list.data.streamers.length && alive() ? await legalApi.status() : null;
   return { list, terms };
 }
 
@@ -74,6 +77,13 @@ export function LegalGate({
   const [state, setState] = useState<State>({ kind: "loading" });
   const [note, setNote] = useState<string | null>(null);
   const open = useRef(false);
+  const mounted = useRef(false); // an answer that arrives after the screen has gone is dropped
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   /** `blocked`: a creator route just refused, so no answer opens the dashboard until the creator retries. */
   const apply = useCallback(({ list, terms }: Awaited<ReturnType<typeof load>>, blocked: boolean) => {
@@ -97,13 +107,14 @@ export function LegalGate({
     async (blocked = false) => {
       open.current = false;
       setState({ kind: "loading" });
-      apply(await load(), blocked);
+      const answer = await load(() => mounted.current);
+      if (mounted.current) apply(answer, blocked);
     },
     [apply],
   );
 
   useEffect(() => {
-    void load().then((r) => apply(r, false)); // the state starts as loading
+    void load(() => mounted.current).then((r) => mounted.current && apply(r, false)); // starts as loading
     return onLegalBlock(() => {
       if (!open.current) return; // already on this screen
       setNote("Please review the current legal documents to keep using your dashboard.");

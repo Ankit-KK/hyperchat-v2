@@ -310,6 +310,19 @@ describe("who the screen asks (the creator list decides, as the API gates only c
     expect(screen.getByText("the dashboard")).toBeTruthy();
   });
 
+  it("asks for nothing and shows nothing once the screen has gone", async () => {
+    let answer: (r: Result) => void = () => {};
+    creators = () => new Promise<Result>((resolve) => (answer = resolve)) as unknown as Result;
+    const { unmount } = render(
+      <PublicOriginProvider value="https://quicktestspace.site">
+        <LegalGate>{() => <p>the dashboard</p>}</LegalGate>
+      </PublicOriginProvider>,
+    );
+    unmount();
+    await act(async () => answer(list([PAGE])));
+    expect(names()).toEqual([]); // the legal status is not read for a screen that is gone
+  });
+
   it("asks an account that was given a creator page once a creator call refuses", async () => {
     creators = () => list([]);
     show();
