@@ -416,13 +416,14 @@ without the header is a local deploy check. No OS user but nginx may be in group
      `HYPERCHAT_*_ORIGINS` lines of `/etc/hyperchat/api.env` (both lists must be equal). After it, `nginx -T` must show
      `zone=hyperchat_app_address`, and 130 quick requests to `/api/v1/auth/session` must end in 429 with `Retry-After: 1`.
      Order: website, API, then nginx. Back: the saved files, `nginx -t`, again a **restart**;
-   - **The limit for session cookies (`rate=600r/s` in `hyperchat-app-limit-zone.conf`) is temporary and configurable, not
+   - **The limit for session cookies (`rate=600r/s` in `hyperchat-app-limit-zone.conf` and `hyperchat-prod-app-limit-zone.conf`) is temporary and configurable, not
      an approved production capacity.** It counts every request carrying a session cookie. nginx cannot check the cookie,
      so this is not authenticated traffic. Do not raise it before all of these are done, in this order:
      1. the API's limits are on (`HYPERCHAT_REQUEST_LIMITS_ENABLED=true`) and the API is restarted;
-     2. they are verified on that server: 300 quick requests with an invented session cookie to the API's own socket, past
-        nginx, must end in 429 with `Retry-After` and `Cache-Control: no-store`, and the security log must show
-        `request_limited` (`docs/operations/request-limits.md`);
+     2. they are verified on that server, past nginx, as root (production: `hyperchat-prod-api.sock`):
+        `curl -s --unix-socket /run/hyperchat-api.sock -D - -o /dev/null -H 'Cookie: __Host-hc_session=invented' 'http://localhost/api/v1/auth/session?n=[1-300]' | grep -iE '^(HTTP|retry-after|cache-control)' | sort | uniq -c`
+        must show 429 answers with `Retry-After` and only `no-store`, and the API's log must show the security event
+        `request_limited`: that event is the proof, since another limit could also answer 429;
      3. a controlled measurement on the intended production infrastructure gives the value, with headroom;
      4. the owner approves that value. The limits per address, per IPv6 /64 block and per account in the API stay as they are;
    - if `nginx -t` fails: restore the backups (remove snippets that did not exist before), confirm
