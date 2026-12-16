@@ -1031,7 +1031,12 @@ export interface paths {
          */
         get: operations["creator_fee_rates_api_v1_admin_ledger_creators__streamer_id__fee_rates_get"];
         put?: never;
-        post?: never;
+        /**
+         * Set Fee Rate
+         * @description Set a creator's platform fee from now or a future time (at most 366 days ahead). Needs a passkey grant for
+         *     exactly this creator, fee, time and reason, even while step-up enforcement is draft.
+         */
+        post: operations["set_fee_rate_api_v1_admin_ledger_creators__streamer_id__fee_rates_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4503,6 +4508,15 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** FeeRateIn */
+        FeeRateIn: {
+            /** Effective From */
+            effective_from?: string | null;
+            /** Fee Bp */
+            fee_bp: number;
+            /** Reason */
+            reason: string;
+        };
         /** Goal */
         Goal: {
             /** Active */
@@ -7270,6 +7284,43 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_fee_rate_api_v1_admin_ledger_creators__streamer_id__fee_rates_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeeRateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
