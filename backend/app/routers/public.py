@@ -16,6 +16,7 @@ from fastapi import APIRouter, Query, Request, Response
 from app.auth.dependencies import client_ip
 from app.core.errors import ApiError
 from app.public.models import (
+    AgencyCount,
     Goal,
     PublicConfig,
     PublicContact,
@@ -37,7 +38,7 @@ metrics_router = APIRouter(prefix="/api/v1/metrics", tags=["public"])
 config_router = APIRouter(prefix="/api/v1/public", tags=["public"])
 
 CACHE_SECONDS = {"profile": 60, "creators": 60, "pricing": 60, "soundboard": 60, "goal": 10,
-                 "platform": 300, "showcase": 60, "config": 300, "legal": 60}
+                 "platform": 300, "showcase": 60, "agencies": 300, "config": 300, "legal": 60}
 
 
 def _service(request: Request) -> PublicService:
@@ -101,6 +102,14 @@ async def platform_metrics(request: Request, response: Response) -> PlatformMetr
 async def showcase_metrics(request: Request, response: Response) -> ShowcaseMetrics:
     result = await _service(request).showcase_metrics()
     _cache(response, "showcase")
+    return result
+
+
+@metrics_router.get("/agencies", response_model=AgencyCount)
+async def agency_count(request: Request, response: Response) -> AgencyCount:
+    """The number of approved, active partner agencies marked real; nothing else about them is public."""
+    result = await _service(request).agency_count()
+    _cache(response, "agencies")
     return result
 
 

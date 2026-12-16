@@ -106,8 +106,9 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
 append-only and keeps the administrator, the approval and the reason.
 
 - An agency is **not classified** until an administrator marks it: no default, no backfill.
-- The public figures (`/api/v1/metrics/*`) leave out the creators of every agency not marked `real`. A refused
-  partnership excludes nobody; an ended one still does. Creators without an agency are always counted.
+- The public figures (`/api/v1/metrics/*`) leave out the creators of every agency not marked `real`,
+  and the agency count leaves out those agencies. A refused partnership excludes nobody; an ended one still does.
+  Creators without an agency are always counted.
 - Nothing else reads it: affiliations, commission, accruals, invoices, holds and payouts are the same for all. Only
   administrators see it, never the agency or its creators.
 
