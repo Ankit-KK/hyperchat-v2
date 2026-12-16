@@ -97,6 +97,7 @@ EXPECTED_TABLES = {
     "ledger_stripe_posting_switch",  # 0096 (M-LB1)
     "ledger_payout_exports", "ledger_payout_export_deliveries",  # 0097
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
+    "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
 }
 
 
@@ -948,7 +949,17 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_payout_exports", "ledger_payout_export_deliveries", "ledger_payout_export_batch(bigint)",
                 # 0098 (A1): readonly SELECT on the FX settlement records (its definers are owner-only);
                 # the migration's self-check pins it and test_0098 the round trip
-                "ledger_fx_settlements")
+                "ledger_fx_settlements",
+                # 0099 (A5 settlement sync): readonly SELECT on the three sync records; hyperchat_settle's EXECUTE on
+                # its five writers, the worker's on the stale check, app's on the three admin definers; the
+                # migration's self-check pins them exactly
+                "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",
+                "ledger_settlement_sync_start(text,integer,integer,integer)",
+                "ledger_settlement_sync_apply(uuid,text,text,text,text,bigint,jsonb)",
+                "ledger_settlement_sync_report(uuid,text,text)",
+                "ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)",
+                "ledger_settlement_sync_check_stale()", "ledger_settlement_sync_request(text)",
+                "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.

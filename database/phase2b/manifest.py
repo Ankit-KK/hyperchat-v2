@@ -4,9 +4,10 @@
     python database/phase2b/manifest.py --captures <dir> --check <file>     # fail unless the captures reproduce <file>
 
 The verifier report (<head>.verify.json) is NOT in the manifest: it carries verify.py's own component texts, which change
-when Phase 2B closes, while the catalog itself does not. A manifest is per head, so a later migration adds a head and
-never invalidates a committed one; --check compares every head the committed file names (a head it lacks is listed,
-not failed).
+when Phase 2B closes, while the catalog itself does not. A manifest is per head: a later migration alone adds a head
+and leaves the committed ones valid. A new role in deploy/postgres/roles.sql does not: that file runs before the first
+head and <head>.cat.json lists every role, so every digest of that file changes and the manifest must be captured again
+(0099's hyperchat_settle). --check compares every head the committed file names (a head it lacks is listed, not failed).
 
 Phase 2B closes only when two independent venues agree (owner 2026-12-14): the committed venue-A manifest (GitHub-hosted
 runner) must equal the committed venue-C manifest (disposable OCI VM) head for head before I10_BASELINE_CONFIRMED may

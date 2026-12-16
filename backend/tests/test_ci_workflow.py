@@ -1,5 +1,6 @@
 """The CI workflow (.github/workflows/ci.yml): triggers, concurrency, stable check names. Pins what the Actions-minutes
-optimization must not lose. Six checks since 2026-12-09: the PostgreSQL 15 compatibility job was retired (PostgreSQL 17 is the
+optimization must not lose. Since 2026-12-15 the database job runs as three parts behind one unchanged check name.
+Six gate checks since 2026-12-09, seven with the Phase 2B I10 reference: the PostgreSQL 15 compatibility job was retired (PostgreSQL 17 is the
 only application version); PG15 stays only as installed tools for the historical backup-restore tests (see
 tests/backup/test_pg15_historical_restore.py and the integration job)."""
 
@@ -17,7 +18,8 @@ WORKFLOW = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text(encoding
 CHECK_NAMES = {
     "unit": "Unit tests (no database)",
     "deploy-config": "Deployment configuration (nginx syntax + rate limits)",
-    "integration": "Database + integration tests (PostgreSQL 17)",
+    "integration": "PostgreSQL 17 part: ${{ matrix.part }}",
+    "integration-result": "Database + integration tests (PostgreSQL 17)",  # the gate check, name unchanged
     "frontend": "Frontend (lint, typecheck, tests, build, guards)",
     "dependency-audit": "Dependency audit (pip-audit + pnpm audit)",
     "secret-scan": "Secret scan (gitleaks, full history)",
@@ -47,7 +49,7 @@ def test_check_names_are_stable_and_every_suite_still_runs():
     assert WORKFLOW["jobs"]["integration"]["services"]["postgres"]["image"].endswith("postgres:17")
     assert WORKFLOW["jobs"]["integration"]["env"]["HYPERCHAT_TEST_VERIFY_ADMIN"] == \
         "host=localhost port=5432 user=postgres dbname=postgres"  # 6a-2: the per-test verify template copies need the superuser
-    assert len(WORKFLOW["jobs"]) == 7 and "postgres15" not in WORKFLOW["jobs"]  # the merge gate is these seven checks
+    assert len(WORKFLOW["jobs"]) == 8 and "postgres15" not in WORKFLOW["jobs"]  # seven gate checks + the database parts
     assert "nginx_ratelimit_check.sh" in str(WORKFLOW["jobs"]["deploy-config"]["steps"])
     # DEV's own host (Ubuntu 24.04, nginx 1.24): the DEV files are checked on that nginx too
     dev_only = [s for s in WORKFLOW["jobs"]["deploy-config"]["steps"] if "HYPERCHAT_NGINX_DEV_ONLY=1" in str(s.get("run", ""))]
@@ -60,13 +62,40 @@ def test_check_names_are_stable_and_every_suite_still_runs():
     assert "pip-audit --no-deps --disable-pip" in audit and "pnpm audit --audit-level high" in audit
 
 
-def test_the_integration_job_fails_when_database_tests_are_skipped():  # audit T-8
-    steps = WORKFLOW["jobs"]["integration"]["steps"]
-    pytest_runs = [s for s in steps if "python -m pytest" in str(s.get("run", ""))]
-    assert len(pytest_runs) == 2 and all(s["run"].endswith(" --junitxml=junit.xml") for s in pytest_runs)
-    guard = steps[-1]  # last, after both reports exist; runs even when a pytest step failed
-    assert guard["run"] == "python tests/ci_guard.py ../database/junit.xml junit.xml"
-    assert guard["working-directory"] == "backend" and guard["if"] == "${{ !cancelled() }}"
+def test_the_integration_result_needs_every_part_and_fails_when_database_tests_are_skipped():  # audit T-8
+    job = WORKFLOW["jobs"]["integration"]
+    parts = {p["part"]: p for p in job["strategy"]["matrix"]["include"]}
+    runs = [s for s in job["steps"] if "python -m pytest" in str(s.get("run", ""))]
+    assert len(runs) == 2 and all(s["run"].endswith(" --junitxml=junit.xml") for s in runs)
+    upload = job["steps"][-1]  # the report is kept even when a pytest step failed; none at all is an error
+    assert upload["uses"].startswith("actions/upload-artifact@") and upload["if"] == "${{ !cancelled() }}"
+    assert upload["with"]["name"] == "junit-${{ matrix.part }}" and upload["with"]["if-no-files-found"] == "error"
+    assert upload["with"]["path"] == "${{ matrix.dir }}/junit.xml"
+    result = WORKFLOW["jobs"]["integration-result"]
+    assert result["needs"] == "integration" and result["if"] == "${{ always() }}"  # skipped would count as passed
+    assert 'test "${{ needs.integration.result }}" = success' in [s.get("run") for s in result["steps"]]
+    assert not any("continue-on-error" in x for x in (job, result, *job["steps"], *result["steps"]))
+    guard = result["steps"][-1]
+    reports = [f"reports/junit-{part}/junit.xml" for part in parts]  # one per part: a new part must be read too
+    assert guard["run"].split() == ["python3", "backend/tests/ci_guard.py", *reports]
+    assert guard["if"] == "${{ !cancelled() }}"
+
+
+def test_the_database_parts_cover_every_test_exactly_once():
+    """The backend parts are one directory and everything but that directory, so no test is dropped or run twice."""
+    job = WORKFLOW["jobs"]["integration"]
+    assert job["strategy"]["fail-fast"] is False
+    assert job["strategy"]["matrix"] == {"include": [
+        {"part": "database", "dir": "database"},
+        {"part": "backend-payments", "dir": "backend", "tests": "tests/payments"},
+        {"part": "backend-rest", "dir": "backend", "tests": "--ignore=tests/payments"}]}
+    assert (REPO / "backend/tests/payments").is_dir()
+    suites = {s["working-directory"]: s for s in job["steps"] if "python -m pytest" in str(s.get("run", ""))}
+    assert {d: s["if"] for d, s in suites.items()} == {d: f"matrix.dir == '{d}'" for d in ("database", "backend")}
+    assert suites["database"]["run"] == "python -m pytest -q -rs --junitxml=junit.xml"
+    assert suites["backend"]["run"].count("${{ matrix.tests }}") == 1
+    capture = next(s for s in job["steps"] if "ci-identity-capture.sh" in str(s.get("run", "")))
+    assert capture["if"] == "matrix.dir == 'backend'"
 
 
 def test_the_database_job_captures_the_ci_identity_right_before_the_backend_suites():
@@ -218,8 +247,8 @@ def test_the_database_job_installs_matching_postgresql_tools_and_fails_on_a_tool
     runs = [s.get("run", "") for s in spec["steps"]]
     install = runs.index(f"sudo bash .github/scripts/pgdg-install.sh {major}")
     assert install < next(i for i, r in enumerate(runs) if "setup-test-db.sh" in r)
-    guard = spec["steps"][-1]
-    assert guard["run"].startswith("python tests/ci_guard.py") and "!cancelled()" in guard["if"]
+    guard = WORKFLOW["jobs"]["integration-result"]["steps"][-1]
+    assert guard["run"].startswith("python3 backend/tests/ci_guard.py") and "!cancelled()" in guard["if"]
     assert sum("--junitxml=junit.xml" in r for r in runs) >= 1
     script = (REPO / ".github/scripts/pgdg-install.sh").read_text(encoding="utf-8")
     assert "FPR=B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8" in script and "Signed-By: $KEYRING" in script

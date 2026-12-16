@@ -261,9 +261,25 @@ jobs:
           retention-days: 90
 
   integration:
-    name: Database + integration tests (PostgreSQL 17)
+    # Three parts, each with its own PostgreSQL server and freshly migrated database. As one job the suites took 44 to
+    # 58 minutes depending on the runner, and a slow runner was cancelled at 60 with 96% of the backend tests done. The
+    # two backend parts are tests/payments and everything else, so a new test always lands in exactly one of them.
+    # integration-result below is the check that decides: it needs every part and reads every report.
+    name: "PostgreSQL 17 part: ${{ matrix.part }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false  # a failure in one part never hides the results of the others
+      matrix:
+        include:
+          - part: database
+            dir: database
+          - part: backend-payments
+            dir: backend
+            tests: tests/payments
+          - part: backend-rest
+            dir: backend
+            tests: --ignore=tests/payments
     services:
       postgres:
         image: mirror.gcr.io/library/postgres:17  # Docker Hub's official image via its public mirror (see deploy-config)
@@ -308,14 +324,42 @@ jobs:
       - name: Create roles and the test database, migrate to head
         run: bash .github/scripts/setup-test-db.sh hyperchat_ci python
       - name: Database tests (migration round trip, role privileges, ETL mapping)
+        if: matrix.dir == 'database'
         working-directory: database
         run: python -m pytest -q -rs --junitxml=junit.xml
       - name: CI identity capture (OD-14; the verifier DB tests compare the server against it)
+        if: matrix.dir == 'backend'
         run: bash .github/scripts/ci-identity-capture.sh 17
       - name: Backend tests (unit + end-to-end against the database)
+        if: matrix.dir == 'backend'
         working-directory: backend
-        run: python -m pytest -q -ra --durations=25 --timeout=300 --timeout-method=signal -o faulthandler_timeout=240 --junitxml=junit.xml
+        run: python -m pytest -q -ra --durations=25 --timeout=300 --timeout-method=signal -o faulthandler_timeout=240 ${{ matrix.tests }} --junitxml=junit.xml
+      - name: Keep the test report for the skip guard
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-${{ matrix.part }}
+          path: ${{ matrix.dir }}/junit.xml
+          if-no-files-found: error
+          overwrite: true  # a re-run of one failed part replaces its report
+          retention-days: 1
+
+  integration-result:
+    name: Database + integration tests (PostgreSQL 17)
+    needs: integration
+    if: ${{ always() }}  # a skipped check would count as passed: this one always runs and fails unless every part passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every part passed (a failed, cancelled, timed-out or skipped part fails here)
+        run: test "${{ needs.integration.result }}" = success
+      - name: Collect the test reports of every part
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: junit-*
+          path: reports
       - name: Skip guard (a test skipped for a missing database fails the job, never passes green)
         if: ${{ !cancelled() }}
-        working-directory: backend
-        run: python tests/ci_guard.py ../database/junit.xml junit.xml
+        run: python3 backend/tests/ci_guard.py reports/junit-database/junit.xml reports/junit-backend-payments/junit.xml reports/junit-backend-rest/junit.xml

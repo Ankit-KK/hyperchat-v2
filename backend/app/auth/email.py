@@ -30,13 +30,16 @@ SUBJECTS = {"reset-password": "Reset your HyperChat password", "invite": "You're
             "agency-owner-invite": "Your HyperChat Partner Program account",
             "confirm-application-agency": "Confirm your HyperChat creator application (agency invitation)",
             "agency-invitation-not-eligible": "About your HyperChat agency invitation",
-            "agency-reset-password": "Reset your HyperChat partner portal password"}
+            "agency-reset-password": "Reset your HyperChat partner portal password",
+            "agency-application-status": "Your HyperChat Partner Program application",
+            "creator-activated": "Your HyperChat page is live"}
 # Every invitation, an admin's included, is onboarding; a password reset is authentication (owner decision). An
 # account's address check is authentication; an application's is onboarding (migration 0051).
 TEMPLATE_CATEGORY = {"reset-password": "authentication", "invite": "onboarding", "verify-email": "authentication",
                      "confirm-application": "onboarding", "agency-owner-invite": "onboarding",
                      "confirm-application-agency": "onboarding", "agency-invitation-not-eligible": "onboarding",
-                     "agency-reset-password": "authentication"}
+                     "agency-reset-password": "authentication", "agency-application-status": "onboarding",
+                     "creator-activated": "onboarding"}
 assert TEMPLATE_CATEGORY.keys() == SUBJECTS.keys() and set(TEMPLATE_CATEGORY.values()) <= EMAIL_DEV_DOMAINS.keys()
 _MESSAGE_ID = re.compile(r"^[A-Za-z0-9._-]{1,100}\Z")  # Resend ids are UUIDs; anything else is not logged
 
@@ -85,6 +88,12 @@ TEXTS = {
                                        "application, so the invitation can't be used and an application made through "
                                        "it is not accepted. Your existing account or application is unchanged. The "
                                        "agency is only told that the invitation is not eligible, never why."),
+    "agency-application-status": ("HyperChat:",
+                                  "{Status}\n\nStatus on {AsOf}. If you didn't apply, ignore this email. Questions? "
+                                  "Use the support contact on the HyperChat website."),
+    "creator-activated": ("Your HyperChat creator page is now live. Open this link to go to your dashboard:",
+                          "Your checks are complete and your public page is open to your supporters. You're receiving "
+                          "this because this address owns the HyperChat creator account."),
 }
 
 

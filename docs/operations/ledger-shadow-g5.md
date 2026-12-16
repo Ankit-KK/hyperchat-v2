@@ -8,10 +8,12 @@ L-ACCT-1). The module docstring is the full contract; this page lists what the r
 python -m app.ledger.shadow --export DIR --owner-inputs FILE
 ```
 
-- Exit `0`: the run is clean. `1`: something is blocked or unclassified. `2`: the input is refused and nothing was compared.
-- The tool never connects to Supabase, writes nothing, and prints no payout figure.
-- V2 is read as `hyperchat_readonly` in one `REPEATABLE READ, READ ONLY` snapshot.
+- Exit `0`: the run is clean. `1`: something is blocked or unclassified. `2`: the input is refused or the database could not be read; nothing was compared and no report is printed.
+- The tool never connects to Supabase, writes nothing, and prints no payout figure or balance, only differences.
+- V2 is read as `hyperchat_readonly` in one `REPEATABLE READ, READ ONLY` snapshot. A donation posted while it runs is seen by all reads or by none.
 - The tests use synthetic fixtures only.
+
+**Gate P-9 bars real use (owner, 2026-12-15).** Until all its items are met the tool is not used on real data, no period it reports counts toward the two clean periods of OD-L4, and no ledger cutover decision relies on it. Items 1 to 4 (every creator is compared) are met here. Item 5, V2's payable balance, is not. Meeting the gate does not itself allow a run on real data: that is a separate owner go.
 
 ## The V1 export it reads (DIR/<name>.csv)
 
@@ -20,9 +22,9 @@ yet. A missing file or column refuses the run.
 
 | File | Columns | Used for |
 |---|---|---|
-| `creators.csv` | `id`, `slug`, `platform_fee` | maps V1 creators to V2 streamer slugs; detects 0 % and 10 % creators |
+| `creators.csv` | `id`, `slug`, `platform_fee`, `status` | maps V1 creators to V2 streamer slugs; detects 0 % and 10 % creators; any `status` but `active` is a V1 payout restriction |
 | `transactions.csv` | `id`, `creator_id`, `razorpay_payment_id`, `razorpay_account`, `currency`, `amount`, `net_amount`, `amount_inr`, `net_amount_inr`, `platform_fee`, `status`, `refunded_amount` | the per-donation figures, joined on `razorpay_payment_id` = V2 `provider_payment_id` |
-| `payouts.csv` | `id`, `creator_id`, `period_start`, `period_end` | the creator-periods and the OD-L4 calendar |
+| `payouts.csv` | `id`, `creator_id`, `period_start`, `period_end`, `status`, `net_amount` | the creator-periods, the OD-L4 calendar, paid or draft, and the INR total V1 pays |
 | `payout_payments.csv` | `payout_id`, `transaction_id` | which transactions a payout paid |
 | `payout_deductions.csv` | `payout_id`, `amount` | a deduction makes its period unclassified (L-ADJ-1) |
 | `currency_rates.csv` | `currency`, `rate` | the V1 static rates an L-FX-1 explanation must reproduce |
@@ -62,9 +64,48 @@ The full definitions are in the docstring.
 - **`mismatch`**: any other difference, including an unexplained foreign one.
 - **`unclassified`**: an open decision or missing evidence.
 
+## What is compared
+
+| Compared | V1 | V2 | Not clean when |
+|---|---|---|---|
+| Donations | gross and creator share | `ledger_entries`, net of reversals | any figure, currency, creator or account differs |
+| Refunds and disputes | `refunded_amount` (a `refunded` row with none counts in full) | `donation_reversals.applied_reversed_paise` (refunds and lost disputes) | the amounts differ: `mismatch`. A partial refund that agrees stays `unclassified` (item 3 below) |
+| Open disputes and holds | none: V1 records no disputes | `payment_payout_blocks` | V2 withholds the donation: `unclassified`, with the reasons |
+| Payouts, paid and draft | `net_amount` and the links | none: V2 has paid nothing | the total is not its donations less deductions, a donation is in two payouts or in another creator's payout: `mismatch`. A linked transaction is not in the export, the status is unknown, or V1 paid a donation refunded since: `unclassified` |
+| Creator balance | sum of the creator share | the creator's ledger total, read on its own | money that no compared donation carries: `mismatch`. V2 adjustments: `unclassified` (L-ADJ-1) |
+| V2 instructions | V1 still pays everyone | unvoided `instructed` rows | any exists: `unclassified`, because the same money would be instructed twice |
+| Restrictions | creator `status` | creator not `active`, or an open KYC payout hold | on one side only: `mismatch`. On both: `unclassified`, because the reasons cannot be compared |
+
+The last three rows are per creator. `creators` holds every creator of either system, also one with no donation or payout, except those the owner excluded (L-FEE-2). One that is not clean is listed under `blocked` with the period `creator`. `balance_difference_inr_paise` splits V2 minus V1 into what FX explains, what the blocked donations carry, and what nothing explains.
+
+**A creator only one system has** is always listed in `one_system`. With a donation (also one the ledger lacks), a payout, a balance, an adjustment, an instruction or a restriction it is `unclassified` and blocks. With none of these it is `one_system_idle`: reported, not blocking. A V2 creator still in onboarding is not `active`, so it counts as restricted and blocks.
+
 Every `mismatch` or `unclassified` creator-period is listed under `blocked`, because it blocks that creator's payout for the period.
 
-**OD-L4:** `od_l4` lists the V1 payout periods in order, each clean or not. It counts the trailing run of adjacent clean periods. It is `met` only when that run is at least 2 and the whole run is clean.
+**OD-L4:** `od_l4` lists the V1 payout periods in order, each clean or not. It counts the trailing run of adjacent clean periods. It is `met` only when that run is at least 2 and the whole run is clean. A clean period with a draft payout is not over: it neither counts nor breaks the run.
+
+## Zero balance or missing data
+
+No ledger entry is a zero balance only when nothing is missing. `v2_ledger` lists every paid V2 donation, Razorpay or Stripe, that is not plainly posted, by creator, provider (`razorpay` or `stripe`), state, count and donation id (no donor data):
+
+| State | Figures | Meaning |
+|---|---|---|
+| `not_posted` | incomplete | paid, but not in the ledger: the poster has not run, or refused it. The same rule as `behind` in `python -m app.ledger.check` |
+| `outside_poster_scope` | incomplete | paid, but without the account, order id or payment id (for Stripe also the intent) that its poster needs, so no poster takes it |
+| `reversal_behind` | incomplete | accounting changed the refund or dispute amount and the ledger has not followed, or refused to |
+| `held_behind` | incomplete | accounting holds the donation and the ledger does not equal the amount accounting applied |
+| `invalid` | incomplete | its entries break a rule of `app.ledger.check` |
+| `held` | complete | accounting holds the donation, and the ledger equals the amount accounting applied |
+
+- **Any incomplete donation blocks the whole run** (`ok` false, exit `1`), also when V1 does not know the creator or the owner excluded them.
+- While one exists, no period is clean, so none counts toward the two clean periods of OD-L4.
+- `zero_creators` lists the creators whose balance is really zero: nothing is missing, what is posted nets to zero for Razorpay and for Stripe, and there is no adjustment.
+- Imported legacy donations are not missing: the ledger never holds them (PAY15-D8).
+
+## Not compared
+
+- **V2's payable balance** (`ledger_payout_figures`: holdback, reserve, carry-forward). Only the database owner may execute it. Comparing it needs a read-only grant, so a migration.
+- **Stripe amounts.** V1 never took Stripe. A Stripe donation that is missing or incomplete in the ledger still blocks, also while the switch for Stripe posting is off. A creator known only to V2 whose only fact is a complete Stripe balance is `one_system_idle`, but not in `zero_creators`.
 
 ## Still unverified (each closes against the real export, G5 §3.6)
 
@@ -76,3 +117,4 @@ Every `mismatch` or `unclassified` creator-period is listed under `blocked`, bec
 6. V2's ledger admits only account `primary` (0067). A second live V1 account mapped to anything else can never match until the ledger widens.
 7. **Settlement FX:** not in the ledger yet (NEW-L1, W9, G4). The explained class reconciles V1's static rate against V2's provisional ECB snapshot. It does not reconcile against the settled INR.
 8. **`v2_only`:** V2 is read live while the export is a snapshot. A V2 donation made after the export, or not yet linked in V1, shows as `v2_only` and keeps the run not-ok until the export covers it.
+9. **Status values and the payout total.** The tool assumes `active` for creators, `paid` and `draft` for payouts, and that `net_amount` is the INR total after deductions. Any other value or rule blocks; it is never read as clean.
