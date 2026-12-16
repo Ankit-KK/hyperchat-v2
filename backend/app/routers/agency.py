@@ -5,7 +5,7 @@ ClipWave route accepts anything defined here.
 """
 
 import psycopg
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
@@ -14,6 +14,7 @@ from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
 from app.core.errors import ApiError
 from app.security.audit import security_event
+from app.security.refusals import anonymous_refusal
 from app.stepup.actions import StepUp, step_up, uid
 
 public_router = APIRouter(prefix="/api/v1/public", tags=["agency"])
@@ -41,7 +42,7 @@ async def _guard(request: Request) -> AgencyApplicationService:
     ip = client_ip(request)
     origin = request.headers.get("origin")
     if not origin or origin not in request.app.state.settings.donor_tier:
-        security_event("agency_application_rejected", reason="bad_origin", client_ip=ip)
+        anonymous_refusal("agency_application_rejected", "bad_origin", ip)
         raise ApiError(403, "Request origin not allowed", "bad_origin")
     service = getattr(request.app.state, "agency_applications", None)
     if service is None:
@@ -52,13 +53,13 @@ async def _guard(request: Request) -> AgencyApplicationService:
         security_event("agency_application_failed", reason="database_error", client_ip=ip)
         raise UNAVAILABLE from None
     if not allowed:
-        security_event("agency_application_rejected", reason="rate_limited", client_ip=ip)
+        anonymous_refusal("agency_application_rejected", "rate_limited", ip)
         raise ApiError(429, "Too many applications. Please try again later.", "rate_limited")
     return service
 
 
 @public_router.post("/agency-applications", status_code=201)
-async def create_agency_application(body: AgencyApplicationRequest, request: Request,
+async def create_agency_application(body: AgencyApplicationRequest, request: Request, background: BackgroundTasks,
                                     service: AgencyApplicationService = Depends(_guard)):
     """Apply to the Partner Program. The terms accepted must be exactly the configured version and text hash. A
     repeat for an address with an open or approved application gets the same answer and stores nothing."""
@@ -76,7 +77,9 @@ async def create_agency_application(body: AgencyApplicationRequest, request: Req
         raise UNAVAILABLE from None
     if created:
         security_event("agency_application_received", level=20, application_id=created, client_ip=ip)
-    return JSONResponse({"status": "received"}, status_code=201, headers=NO_STORE)
+    # for a repeat too: only the address's owner learns anything, and only after the response
+    background.add_task(service.send_status, body.contact_email, ip, request.app.state.auth)
+    return JSONResponse({"status": "received"}, status_code=201, headers=NO_STORE, background=background)
 
 
 @admin_router.get("")
@@ -95,17 +98,23 @@ async def get_agency_application(application_id: str, request: Request,
 
 
 @admin_router.post("/{application_id}/approve")
-async def approve_agency_application(application_id: str, request: Request,
+async def approve_agency_application(application_id: str, request: Request, background: BackgroundTasks,
                                      current: CurrentUser = Depends(require_admin),
                                      stepup: StepUp = Depends(step_up("agency.application.approve"))) -> dict:
     """Approve: one active agency is created in the same transaction. Grants no payout, rate or invoice right."""
     svc = _service(request)
     params = await svc.approval_params(application_id)
     grant = stepup.bind(f"agency-application:{uid(application_id) or application_id}", params)
-    return await svc.approve(current.user, application_id, client_ip(request), grant)
+    result = await svc.approve(current.user, application_id, client_ip(request), grant)
+    background.add_task(svc.send_notice, result["application"]["contact_email"], "approved", request.app.state.auth)
+    return result
 
 
 @admin_router.post("/{application_id}/reject")
 async def reject_agency_application(application_id: str, body: AgencyApplicationReject, request: Request,
+                                    background: BackgroundTasks,
                                     current: CurrentUser = Depends(require_admin)) -> dict:
-    return await _service(request).reject(current.user, application_id, body.reason, client_ip(request))
+    svc = _service(request)
+    result = await svc.reject(current.user, application_id, body.reason, client_ip(request))
+    background.add_task(svc.send_notice, result["application"]["contact_email"], "rejected", request.app.state.auth)
+    return result

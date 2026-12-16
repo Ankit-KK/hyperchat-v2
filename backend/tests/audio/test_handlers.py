@@ -38,7 +38,7 @@ def donation(**kw) -> dict:
                media_url=None, media_type=None, ai_kind=None, ai_prompt=None, ai_seconds=None,
                streamer_slug="creator-a",
                streamer_name="Creator A", tts_enabled=True, min_tts_amount_inr=None,
-               tts_voice_id="moss_audio_creator", el_voice_id=None, tts_language_boost="Hindi", transcribed=False)
+               tts_voice_id="moss_audio_creator", el_voice_id=None, tts_language_boost="Hindi", transcribed=False, fully_reversed=False)
     row.update(kw)
     return row
 
@@ -137,7 +137,10 @@ SILENCE_URL = f"{BASE}/{SILENCE_KEY}"
 @pytest.mark.parametrize("row, reason", [
     (None, "donation_missing"), (donation(payment_status="pending"), "not_approved"),
     (donation(payment_status="failed"), "not_approved"), (donation(moderation_status="rejected"), "not_approved"),
-    (donation(moderation_status="pending"), "not_approved"), (donation(tts_audio_url="https://x/y.mp3"), "already_has_audio"),
+    (donation(moderation_status="pending"), "not_approved"), (donation(fully_reversed=True), "reversed"),
+    (donation(fully_reversed=True, ai_kind="sfx", ai_prompt="airhorn", ai_seconds=5), "reversed"),
+    (donation(fully_reversed=True, hypersound_url="https://x/y.mp3"), "reversed"),
+    (donation(tts_audio_url="https://x/y.mp3"), "already_has_audio"),
 ])
 def test_ineligible_donations_are_skipped(row, reason):
     w = World()

@@ -214,6 +214,78 @@ describe("alerts overlay", () => {
     expect(ask.url).not.toContain(TOKEN);
   });
 
+  const missed = (event_id: string, name: string) => ({
+    event: "audio-now-playing",
+    data: {
+      event_id,
+      v: 1,
+      donation: { id: `d-${event_id}`, name, amount: 150, currency: "INR", message: null, kind: "tts" },
+    },
+  });
+
+  it("shows an alert that started before it connected, once: not for the late live copy, a reconnect or a reload", async () => {
+    answers["/api/v1/obs/alerts/current"] = () => json({ alert: missed("m1", "Early") });
+    const { AlertsOverlay, SHOW_MS } = await import("./alerts/alerts");
+    render(<AlertsOverlay />);
+    const ws = await live();
+    expect(screen.getByText(/Early sent/)).toBeTruthy();
+    const ask = fetches.find((c) => path(c) === "/api/v1/obs/alerts/current")!;
+    expect(new Headers(ask.init.headers).get("x-obs-token")).toBe(TOKEN);
+    vi.useFakeTimers();
+    act(() => ws.receive("audio-now-playing", missed("m0", "Next").data, CH.alerts));
+    act(() => vi.advanceTimersByTime(SHOW_MS));
+    vi.useRealTimers();
+    expect(screen.queryByText(/ sent /)).toBeNull();
+    act(() => ws.receive("audio-now-playing", missed("m1", "Early").data, CH.alerts)); // the live copy, late
+    ws.receive("pusher_internal:subscription_succeeded", {}, CH.alerts); // a reconnect reads it again
+    await flush();
+    expect(screen.queryByText(/ sent /)).toBeNull();
+    expect(JSON.stringify({ ...sessionStorage, ...localStorage })).not.toContain(TOKEN);
+  });
+
+  it("does not repeat the last alert after OBS reloads the source, and shows a new one", async () => {
+    answers["/api/v1/obs/alerts/current"] = () => json({ alert: missed("r1", "Seen") });
+    const { AlertsOverlay } = await import("./alerts/alerts");
+    const reload = () => {
+      cleanup();
+      forgetToken();
+      FakeSocket.all = [];
+      window.history.replaceState(null, "", `/alerts#token=${TOKEN}`);
+      render(<AlertsOverlay />);
+    };
+    reload();
+    await live();
+    expect(screen.getByText(/Seen sent/)).toBeTruthy();
+    reload();
+    const ws = await live();
+    expect(screen.queryByText(/ sent /)).toBeNull();
+    act(() => ws.receive("audio-now-playing", missed("r1", "Seen").data, CH.alerts)); // its live copy, late
+    expect(screen.queryByText(/ sent /)).toBeNull();
+    answers["/api/v1/obs/alerts/current"] = () => json({ alert: missed("r2", "Newer") });
+    reload();
+    await live();
+    expect(screen.getByText(/Newer sent/)).toBeTruthy();
+  });
+
+  it("keeps a live alert that arrives while the missed one is being read", async () => {
+    const { AlertsOverlay } = await import("./alerts/alerts");
+    render(<AlertsOverlay />);
+    const ws = await live();
+    let answer!: (r: Response) => void;
+    vi.stubGlobal("fetch", (url: string) =>
+      new URL(url).pathname === "/api/v1/obs/alerts/current"
+        ? new Promise<Response>((r) => (answer = r))
+        : Promise.resolve(json(settings)),
+    );
+    ws.receive("pusher_internal:subscription_succeeded", {}, CH.alerts);
+    await flush();
+    act(() => ws.receive("audio-now-playing", missed("n2", "Live").data, CH.alerts));
+    answer(json({ alert: missed("n1", "Older") }));
+    await flush();
+    expect(screen.getByText(/Live sent/)).toBeTruthy();
+    expect(screen.queryByText(/Older/)).toBeNull();
+  });
+
   it("leaves a text-only alert when the picture is refused, and asks nothing for a donation without one", async () => {
     answers["/api/v1/obs/donations/d2/picture"] = () => json({ error: "Picture not found" }, 404);
     const { AlertsOverlay } = await import("./alerts/alerts");

@@ -26,6 +26,12 @@ REVERSED_INR = (f"(CASE WHEN COALESCE(dr.applied_reversed_paise, 0) <= 0 OR COAL
                 f"{_CAPTURED}), {_CAPTURED}) / 100 END)::numeric(12,2)")
 NET_INR = f"(d.amount_inr - {REVERSED_INR})"
 
+# REQ-P1 (owner 2026-12-14): the whole captured amount is reversed, so the donation is never played, replayed or shown on
+# stream again; a partly reversed one is (REQ-P2). The same applied figure as above, so it is false while nothing is
+# applied (accounting off, an imported row, an open dispute) and keeps the frozen value while held.
+FULLY_REVERSED = ("EXISTS (SELECT 1 FROM public.donation_reversals fr WHERE fr.donation_id = d.id "
+                  "AND fr.applied_reversed_paise >= fr.captured_paise)")
+
 # PAY-15 stage 5 (D6, D2; S5-D1, S5-D2): the creator's coarse per-donation flag. A hold wins over an applied reversal,
 # which wins over an open dispute; no hold code, F-BOTH or provider detail is ever exposed. under_review and reversed
 # come from the accounting state; dispute_open (OD-12, W4 B) from the current evidence (payment_integrity_current, which

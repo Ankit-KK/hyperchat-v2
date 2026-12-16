@@ -34,8 +34,12 @@ REMOVES = {
     ("POST", "/api/v1/admin/ledger/settlements/import"): "Settlement imports",
     # 0097: a restore forgets an export, which would let the same batch be exported (and paid from) twice
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "Payout exports",
+    # 0067: a restore loses a fee change, and later donations would be posted at the earlier fee
+    ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "Creator platform-fee changes",
 }
 GRANTS_OR_NEUTRAL = {
+    # 0099: records a read-only sync request; a restore loses only the request (the unit syncs again on schedule)
+    ("POST", "/api/v1/admin/ledger/settlements/sync"): "requests a read-only settlement sync",
     ("POST", "/api/v1/admin/creators"): "creates a creator",
     ("POST", "/api/v1/admin/creators/{streamer_id}/owner"): "assigns an owner to an unclaimed creator",
     ("POST", "/api/v1/admin/creators/{streamer_id}/activate"): "grants",
