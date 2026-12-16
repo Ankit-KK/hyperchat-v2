@@ -32,6 +32,7 @@ from app.realtime import outbox
 
 QUEUE_WINDOW_HOURS = 24
 MAX_SKIPS = 10
+REPLAY_COOLDOWN_SECONDS = 10  # REQ-P3: one replay of a donation per this many seconds (double clicks, repeated requests)
 RETRY_HINT_SECONDS = 60  # a 204 says when the next item is due if that is within this many seconds
 _DONATION = """d.id::text AS id, d.streamer_id::text AS streamer_id, d.donor_name AS name, d.amount,
     d.currency::text AS currency, d.message, d.message_visible, d.moderation_status, d.payment_status,
@@ -67,6 +68,10 @@ class ClaimResult:
 
 class NotReplayable(Exception):
     """Only the creator's own paid + approved, not fully reversed donations with audio can be replayed."""
+
+
+class ReplayedJustNow(Exception):
+    """This donation was already replayed within REPLAY_COOLDOWN_SECONDS."""
 
 
 class ReplayRateLimited(Exception):
@@ -154,6 +159,13 @@ class AudioQueue:
             if d["payment_status"] != "success" or d["moderation_status"] not in ("approved", "auto_approved") \
                     or not (d["hypersound_url"] or d["voice_message_url"] or d["tts_audio_url"]):
                 raise NotReplayable()
+            # Replays of one donation queue up on its row lock above; this later statement sees the audit row the one
+            # before committed (clock_timestamp(), append-only for the runtime roles: 0054).
+            await cur.execute("SELECT EXISTS (SELECT 1 FROM public.moderation_actions m WHERE m.donation_id = %s "
+                              "AND m.action_type = 'replay' AND m.created_at > now() - make_interval(secs => %s)) "
+                              "AS again", (donation_id, REPLAY_COOLDOWN_SECONDS))
+            if (await cur.fetchone())["again"]:
+                raise ReplayedJustNow()
             # migration 0054: only this definer re-arms audio_played_at (with its rate and its audit row)
             await cur.execute("SELECT public.donation_audio_replay(%s, %s, %s, %s) AS outcome",
                               (streamer_id, donation_id, actor_user_id, actor_label))

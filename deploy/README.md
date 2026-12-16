@@ -367,6 +367,17 @@ without the header is a local deploy check. No OS user but nginx may be in group
      delivery and the payment monitor run the same, intact release). A FAIL means no alert reaches anyone: fix
      it, or roll back both the release and the migration (`alembic downgrade 0053`), before the window closes.
    Details and the payment monitor: `docs/operations/launch-gate-0054.md`.
+
+   **Required step for a release with the platform-fee route (gate P-3):** it needs migration 0102's protections in the
+   database (a passkey grant and the 366-day limit, checked by the database itself). Both must pass, or the release stops:
+   - before migrating: `bash deploy/tools/check-fee-protections.sh pre <dev|prod> <commit>` (the release carries 0102
+     with both rules);
+   - after migrating: `bash deploy/tools/check-fee-protections.sh post <dev|prod> <commit>` (the database is at 0102 or
+     later **and** really has the protections; the version alone is never enough). Run it again after a restore or a
+     downgrade.
+   The check changes nothing, and whatever it cannot check is a FAIL. It helps only when the release steps call it: the
+   real barrier is the route, which asks the database the same question before every change and refuses (503,
+   `fee_protections_unverified`) without a clear yes.
    Migrations (as root, peer-mapped to hyperchat_migrator):
    `cd .../database && PYTHONDONTWRITEBYTECODE=1 HYPERCHAT_MIGRATION_DSN="postgresql+psycopg://hyperchat_migrator@/<db>?host=/var/run/postgresql&port=<port>" ../venv/bin/alembic upgrade head`
    (no bytecode from root: see "Rules")

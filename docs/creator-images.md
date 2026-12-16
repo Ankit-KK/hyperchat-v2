@@ -71,8 +71,13 @@ of the whole image is used. A profile upload with a crop is refused (400).
 
 - **Rate limit**: 20 upload attempts per creator per day (both kinds together, refused ones included), in
   `public.rate_limits` (`creator:<uuid>`, bucket `upload:creator-image`, 24 h window). 429 beyond that.
-- **Refusals are logged**: a 400, 413, 415 or 422 from the upload itself writes one `creator_image_rejected` security
-  event with the fixed reason code and the creator id, never the file or its name.
+- **Refusals are logged, within a limit**: a 400, 413, 415 or 422 from the upload itself, an incomplete crop rectangle
+  and the rate limit (`rate_limited`) write a `creator_image_rejected` security event with the fixed reason code and the
+  creator id, never the file or its name. Only the first 5 refusals per creator and reason in an hour are logged
+  like this, because some checks run before the rate limit and the rate limit itself can be hit without end. Further ones
+  are counted, and the count is logged without a creator (at 1, 10, 100, ... and as a total). This happens in the memory of
+  each API process (`app/security/refusals.py`), never in the database, for at most 1,000 creators per reason; more are only
+  counted. The answers and the 20 attempts do not depend on it. FastAPI's own 422 for an invalid crop number is not logged.
 - **One upload at a time** per creator and kind: 409 `image_upload_in_progress` while another one is writing.
 - **Decode slots**: at most 2 images are processed at once per API process; a third gets 503 `image_busy`
   (try again). Each slot may hold one pooled database connection while it writes.
