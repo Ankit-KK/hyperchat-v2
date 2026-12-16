@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from app.auth.dependencies import auth_service, client_ip, enforce_csrf, optional_user, require_admin_assurance
 from app.authz.dependencies import StreamerAccess, require_streamer_access
+from app.legal.access import require_legal_acceptance
 from app.realtime.auth import RATE_CONFIG, RATE_IP, RealtimeService
 from app.security.dependencies import SecurityError
 from app.security.obs_token import is_obs_origin_allowed, own_origin, validate_obs_token
@@ -85,6 +86,7 @@ async def pusher_auth(request: Request):
                      admin=current.user.role == "admin")  # AuthError 403 (bad_origin / bad_csrf)
         body = await svc.authorize_session(current.user, socket_id, channel, slug, suffix,
                                            assure_admin=lambda: require_admin_assurance(request, current.session),
+                                           require_legal=lambda: require_legal_acceptance(request, current.user),
                                            tag=tag, session_id=current.session.id)
     return JSONResponse(body, headers=NO_STORE)
 

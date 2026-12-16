@@ -1,0 +1,20 @@
+[Unit]
+Description=HyperChat v2 DEV website (web, admin, agency): one shared budget, never above the backend
+Documentation=file:deploy/README.md
+Before=slices.target
+
+# Hard limits for the three Next.js servers together (deploy/README.md "DEV website on Oracle"). The host has 2 CPUs
+# and about 12 GB of memory; PostgreSQL, the API, the worker and the backups run outside this slice, unlimited by it.
+# CPUQuota=100% is at most one of the two CPUs; CPUWeight=20 yields to every unit at the default weight (100) under
+# contention. IOWeight is set but not relied on: the host's disk scheduler is "none", which may ignore it.
+[Slice]
+MemoryAccounting=yes
+MemoryHigh=1280M
+MemoryMax=1536M
+MemorySwapMax=256M
+CPUAccounting=yes
+CPUQuota=100%
+CPUWeight=20
+IOWeight=20
+TasksAccounting=yes
+TasksMax=512

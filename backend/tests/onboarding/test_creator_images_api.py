@@ -15,6 +15,7 @@ from tests.integration import (identifier,
     ORIGIN,
     csrf_headers,
     db,
+    fixture_db,
     make_streamer,
     make_user,
     new_browser,
@@ -156,6 +157,37 @@ def test_rate_limit_20_per_creator_per_day(imgs):
     r = put(imgs, sid, "profile", png((300, 300)), h)
     assert r.status_code == 429 and r.json()["error"]
     assert pointers(sid) == (None, None)
+
+
+def contents() -> dict[str, str]:
+    """A digest of every table of the application, read as the owner, without `sessions`: its last-seen time is
+    written by the sign-in check of every request, not by a refusal."""
+    with fixture_db() as conn:
+        tables = [t for (t,) in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public' "
+                                             "AND tablename <> 'sessions' ORDER BY 1").fetchall()]
+        return {t: conn.execute(f'SELECT count(*) || coalesce(md5(string_agg(x::text, chr(10) ORDER BY x::text)), \'\') '
+                                f'FROM public."{t}" AS x').fetchone()[0] for t in tables}
+
+
+def test_logging_a_refusal_writes_nothing_to_the_database(imgs):
+    sid, _, h = creator(imgs)
+    before = contents()
+    assert len(before) > 50
+    for _ in range(30):  # refused before the upload quota: no table changes at all
+        assert put(imgs, sid, "profile", b"GIF89a", h, ctype="image/gif").status_code == 415
+        assert put(imgs, sid, "background", b"x", h, params={"crop_x": 1}).status_code == 400
+    assert contents() == before
+    with db() as conn:
+        conn.execute("INSERT INTO public.rate_limits (ip_address, endpoint, request_count, window_start) "
+                     "VALUES (%s, %s, 20, now())", (f"creator:{sid}", RATE_BUCKET))
+    before = contents()
+    for _ in range(30):
+        assert put(imgs, sid, "profile", png((100, 100)), h).status_code == 429
+    after = contents()
+    assert {t for t in after if after[t] != before[t]} <= {"rate_limits"}
+    with fixture_db() as conn:  # the quota row that main writes too, and no other
+        assert conn.execute("SELECT endpoint, request_count FROM public.rate_limits WHERE ip_address = %s",
+                            (f"creator:{sid}",)).fetchall() == [(RATE_BUCKET, 50)]
 
 
 def test_failed_upload_keeps_the_pointer_and_deletes_its_objects(imgs):

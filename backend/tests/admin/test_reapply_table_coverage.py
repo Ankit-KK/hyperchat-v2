@@ -28,8 +28,18 @@ REMOVES = {
     # 0074: a restore makes an invalidated invoice approved again and a raised threshold lower again
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/decision"): "Agency invoice invalidations and threshold raises",
     ("POST", "/api/v1/admin/agencies/{agency_id}/invoice-thresholds"): "Agency invoice invalidations and threshold raises",
+    # 0090: a restore reopens a rejected payout batch and un-voids its instructions
+    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/reject"): "Payout batch rejections",
+    # 0094: settlement evidence is added, not removed; a restore loses the imports after its point (re-import the files)
+    ("POST", "/api/v1/admin/ledger/settlements/import"): "Settlement imports",
+    # 0097: a restore forgets an export, which would let the same batch be exported (and paid from) twice
+    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "Payout exports",
+    # 0067: a restore loses a fee change, and later donations would be posted at the earlier fee
+    ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "Creator platform-fee changes",
 }
 GRANTS_OR_NEUTRAL = {
+    # 0099: records a read-only sync request; a restore loses only the request (the unit syncs again on schedule)
+    ("POST", "/api/v1/admin/ledger/settlements/sync"): "requests a read-only settlement sync",
     ("POST", "/api/v1/admin/creators"): "creates a creator",
     ("POST", "/api/v1/admin/creators/{streamer_id}/owner"): "assigns an owner to an unclaimed creator",
     ("POST", "/api/v1/admin/creators/{streamer_id}/activate"): "grants",
@@ -50,6 +60,9 @@ GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/agencies/{agency_id}/owner-invite"): "grants (an invite)",
     ("POST", "/api/v1/admin/kyc/identity-matches/{case_id}/resolve"): "records the owner's decision only (0082: no account changes)",
     ("POST", "/api/v1/admin/users/{user_id}/kyc/refresh"):"reconciles with Didit; the KYC witness covers its result",
+    # 0090 (shadow payouts): a restore loses an approval or a manifest, which only fails closed (approve again)
+    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/approve"): "grants (an approval)",
+    ("POST", "/api/v1/admin/payouts/batches/{batch_id}/manifest"): "records a shadow manifest (no money moves)",
 }
 
 

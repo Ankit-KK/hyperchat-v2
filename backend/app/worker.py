@@ -42,6 +42,7 @@ from app.jobs.runner import Worker
 from app.onboarding.auto_activate import AutoActivator
 from app.onboarding.auto_invite import AutoInviter
 from app.payments.accounts import PaymentAccounts
+from app.ledger.settlement_sync import stale_watch as settlement_stale_watch
 from app.public.exchange_rates import stale_watch
 from app.public.revalidate import Revalidator
 from app.realtime.outbox import OutboxQueue
@@ -113,7 +114,8 @@ def build_auto_activator(settings: Settings, connection_factory) -> AutoActivato
         return None
     accounts = frozenset(PaymentAccounts.from_settings(settings).summary()["payments"])  # as admin activation checks
     return AutoActivator(connection_factory, single_connection_factory(settings.db_conninfo(role="lifecycle")),
-                         accounts, poll_seconds=settings.auto_activation_poll_seconds)
+                         accounts, sender_from_settings(settings), dashboard_url=settings.dashboard_link_url,
+                         poll_seconds=settings.auto_activation_poll_seconds)
 
 
 def build_notifier(settings: Settings, connection_factory) -> AlertNotifier:
@@ -188,10 +190,13 @@ async def run(settings: Settings, stop: asyncio.Event | None = None) -> int:
                 publisher.run(stop), build_notifier(settings, db.connection).run(stop),
                 *([inviter.run(stop)] if inviter else []), *([activator.run(stop)] if activator else []),
                 *([revalidator.run(stop)] if revalidator else []),
-                stale_watch(db.connection, stop))  # migration 0065: the database alerts stale rates itself
+                stale_watch(db.connection, stop),  # migration 0065: the database alerts stale rates itself
+                settlement_stale_watch(db.connection, stop))  # migration 0099 (A5): stale settlement syncs
         finally:
             if inviter is not None:
                 await inviter.sender.aclose()
+            if activator is not None:
+                await activator.sender.aclose()
             if revalidator is not None:
                 await revalidator.client.aclose()
     finally:

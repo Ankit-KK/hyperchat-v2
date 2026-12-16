@@ -59,7 +59,7 @@ its donations ("short") leaves its newest rows partly or not credited, so a late
 the total holds. The reconciliation reports how many buckets are short and by how much. Imported donations are never
 reversed automatically (D17 PAY15-D8).
 
-Evidence: `backend/tests/payments/test_legacy_cutover_etl_db.py` (CI, PostgreSQL 15 and 17). It covers exact, short,
+Evidence: `backend/tests/payments/test_legacy_cutover_etl_db.py` (CI, PostgreSQL 17; it also ran on PostgreSQL 15 until the PG15 job was retired on 2026-12-09, when DEV had moved to 17). It covers exact, short,
 above-sum, no-total and total-only buckets, case variants of one name, and paid-but-rejected / pending / unpaid rows.
 On that load the verifier reports exactly one finding, the I10 `baseline_unverified` that every database at head
 reports until Phase 2B pins the I10 baseline (`I10_BASELINE_CONFIRMED = False`). It reports the same after the D1

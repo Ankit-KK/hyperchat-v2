@@ -346,9 +346,11 @@ def test_verified_mismatch_fails_the_donation_and_answers_200(client, amount, cu
                                                                           "payment.captured")
 
 
-def test_a_failed_settle_rolls_back_the_completion_too(client, monkeypatch):
+def test_a_transiently_failed_settle_rolls_back_the_completion_too(client, monkeypatch):
     """Coordinator Q1(a): the receive definer and the API's accounting settle are ONE transaction; if the settle fails
-    nothing is committed (no paid donation with unsettled accounting) and Razorpay's redelivery completes it."""
+    transiently nothing is committed (no paid donation with unsettled accounting) and Razorpay's redelivery completes
+    it. Since 0084 (OD-7) any other settle error keeps the delivery and blocks the donation instead
+    (tests/payments/test_reversals_b_db.py)."""
     sid = make_streamer("authtest-pay-settle")
     out = checkout(client, "authtest-pay-settle")
     payment = client.fake.captured(out["razorpay_order_id"], 10000)
@@ -357,7 +359,7 @@ def test_a_failed_settle_rolls_back_the_completion_too(client, monkeypatch):
     original = PaymentRepository._settle_accounting
 
     async def broken(self, cur, donation_id):
-        raise psycopg.errors.InsufficientPrivilege("injected settle failure")
+        raise psycopg.errors.SerializationFailure("injected transient settle failure")
     monkeypatch.setattr(PaymentRepository, "_settle_accounting", broken)
     with pytest.raises(psycopg.Error):
         webhook(client, "payment.captured", out, payment.id, event_id="authtest-settle-1")
