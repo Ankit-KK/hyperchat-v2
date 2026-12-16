@@ -37,7 +37,8 @@ most every 5 minutes, an idle session can end up to 5 minutes early (administrat
 
 A process counts a real creator as a stranger after its own start, after a new sign-in, and after 10 minutes without a
 request from that session, until PostgreSQL has accepted the session once there. About 20 addresses that send invented
-session cookies pass nginx's limit for sessions (it cannot tell them from real ones) and can use up the 50/s for all
+session cookies pass nginx's limit for requests carrying a session cookie (it cannot check the cookie, so that is not
+authenticated traffic) and can use up the 50/s for all
 strangers in both processes (each address gets 5/s in each). **During such a flood those creators may get 429** until a
 request of theirs fits or the flood ends. Creators the process already knows are not affected: their requests do not count
 as a stranger's. Payments, webhooks, public pages and OBS are not limited here. The sign of it is `request_limited` with
@@ -78,7 +79,8 @@ A second API server needs a budget of its own first: it adds 14 `hyperchat_app`,
 1. The frontend change first (it understands the new 429).
 2. `deploy/postgres/roles.sql`: the new connection limits count at once, nothing restarts.
 3. The API release, with `HYPERCHAT_REQUEST_LIMITS_ENABLED` unset. Watch the pools in `/health` on the server's socket.
-4. Switch the limits on, restart the API.
+4. Switch the limits on, restart the API. Only when they are on and verified may the nginx limit for requests carrying a
+   session cookie be raised (`deploy/README.md`).
 
 Back: unset the switch; `HYPERCHAT_DB_POOL_GENERAL=4` with payments and OBS at 0 gives one pool as before;
 `HYPERCHAT_SESSION_TOUCH_SECONDS=0` and `HYPERCHAT_RATE_LIMIT_MEMORY_SECONDS=0` write on every request as before. Put
