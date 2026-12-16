@@ -335,7 +335,8 @@ def test_cr11_only_the_agency_functions_touch_agency_identities(portal):
     # 9011 (profile): both definers check that the signed-in owner account is active and read its agency
     assert touching - {"agency_invitation_create", "agency_invitation_revoke", "agency_close",
                        "agency_session_agency_open", "agency_invoice_submit", "agency_profile_update",
-                       "agency_profile_logo_set"} == {
+                       "agency_profile_logo_set", "agency_termination_request_create_agency",
+                       "agency_termination_request_withdraw"} == {  # 9012: the same account check, then the request
         "agency_owner_invite_issue", "agency_owner_invite_accept", "agency_owner_invite_withdraw",
         "agency_password_reset_issue", "agency_password_reset_redeem",
         "agency_for_cause_holds_guard"}  # 0080: an agency-wide hold on a closed agency revokes its own sessions
