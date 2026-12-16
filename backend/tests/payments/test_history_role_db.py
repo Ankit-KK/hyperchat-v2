@@ -110,6 +110,7 @@ GRANT_EDGE = f"GRANT {HISTORY} TO {OWNER} WITH "
      HOLDS + "function:public.ledger_post_donation(p_donation uuid)::EXECUTE"),
     (f"ALTER FUNCTION public.ledger_post_donation(uuid) OWNER TO {HISTORY}",
      HOLDS + "function:public.ledger_post_donation(p_donation uuid)::OWNER"),
+    (f"ALTER FUNCTION public.ledger_post_donation(uuid) OWNER TO {HISTORY}", "ownership:ledger_post_donation"),
     (f"ALTER TABLE public.users OWNER TO {HISTORY}", HOLDS + "other:table public.users::o"),
     (f"CREATE SCHEMA zz AUTHORIZATION {HISTORY}", HOLDS + "other:schema zz::o"),
     (f"ALTER DEFAULT PRIVILEGES FOR ROLE {OWNER} IN SCHEMA public GRANT SELECT ON TABLES TO {HISTORY}",

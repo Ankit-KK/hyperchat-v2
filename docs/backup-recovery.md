@@ -120,7 +120,8 @@ DEV moved to PostgreSQL 17, so a DEV host keeps the 15 binaries while any 15 set
 - **`restore_valid`:**
   - a complete single-transaction restore into the **same major version**;
   - the Alembic head equals both the manifest and this checkout's newest migration;
-  - every object is owned by `hyperchat_owner`, except `admin_closed_history()` (from 0114 on: exactly `hyperchat_history`);
+  - every object is owned by `hyperchat_owner`, except `admin_closed_history()` (from 0114 on: exactly `hyperchat_history`).
+    Its column rights and its one membership are not checked here: run the payment verifier after a restore too;
   - no privileges for `PUBLIC`;
   - every guard trigger (`aaa_`/`aab_`/`aac_`) is enabled;
   - every runtime role (every role of `roles.sql` but the owner and the migrator) exists, and none holds a privilege beyond
