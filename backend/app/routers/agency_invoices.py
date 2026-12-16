@@ -423,14 +423,16 @@ _PAYMENT_REFUSALS = {
     "country_not_enabled": (409, "Agency payouts are not enabled in this agency's country"),
     "currency_not_enabled": (409, "Agency payouts are not enabled in this currency for the agency's country"),
     "negative_balance": (409, "The agency's balance is negative: review it before paying"),
-    "reference_voided": (409, "This reference belongs to a voided payment of this invoice: reuse it with a correction"),
+    "reference_voided": (409, "This reference belongs to a voided payment of this invoice: use a correction"),
     "reference_in_use": (409, "This reference is already recorded for a live payment"),
     "reference_other_invoice": (409, "This reference was recorded for another invoice and cannot be used for this one"),
     "reason_required": (400, "A reason is required to void or correct a payment"),
     "correction_target_invalid": (404, "The payment to correct was not found on this invoice"),
     "correction_target_live": (409, "Only a voided payment can be corrected"),
     "already_corrected": (409, "This voided payment already has a correction"),
-    "correction_reference_mismatch": (409, "A correction keeps the corrected payment's reference"),
+    "correction_not_latest": (409, "Correct the newest voided payment of this invoice"),
+    "correction_required": (409, "This invoice has a voided payment: record the next payment as a correction of it, "
+                                 "with a reason (a returned transfer and a second real one included)"),
 }
 
 

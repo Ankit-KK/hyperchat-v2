@@ -123,10 +123,13 @@ def test_a_full_payment_its_void_and_no_reused_reference(enabled, store):  # noq
     assert void(a, h, invoice, "").status_code == 422
     r = void(a, h, invoice)
     assert r.status_code == 200 and r.json()["state"] == "approved", r.text
+    voided = r.json()["payment_id"]
     assert balance(b)["paid_minor"] == 0 and balance(b)["reserved_minor"] == 3000
-    assert pay(a, h, invoice).json()["code"] == "reference_voided"  # never reused for that invoice
-    assert pay(a, h, invoice, "utr0001").json()["code"] == "reference_voided"  # in any case
-    r = pay(a, h, invoice, "UTR0003")
+    for ref in ("UTR0001", "utr0001", "UTR0003"):  # after a void the next record is a linked, reasoned correction
+        assert pay(a, h, invoice, ref).json()["code"] == "correction_required"
+    r = a.post(f"{ADMIN_INV}/{invoice}/payment/correct", headers=h, json={
+        "corrects_payment_id": voided, "correction_reason": "mistyped reference", "paid_on": date.today().isoformat(),
+        "method": "bank_transfer", "reference": "UTR0003"})
     assert r.status_code == 201, r.text
     with fixture_db() as conn:
         assert conn.execute("SELECT count(*), count(v.payment_id) FROM public.agency_invoice_payments p LEFT JOIN "

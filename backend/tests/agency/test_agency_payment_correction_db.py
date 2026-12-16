@@ -103,7 +103,8 @@ def test_repeated_corrections_chain_and_each_voided_record_has_one_replacement(e
                             (ids[:2],)).fetchone()[0] == 2
 
 
-@pytest.mark.parametrize("case", ["live_target", "unknown", "other_invoice", "other_reference", "no_reference_swap"])
+@pytest.mark.parametrize("case", ["live_target", "unknown", "other_invoice", "plain_after_void", "new_reference",
+                                  "no_reference_swap"])
 def test_a_correction_that_does_not_fit_is_refused(enabled, store, case):  # noqa: F811
     _, _, _, invoice, a, h = approved(enabled, f"apc-no-{case[:6]}", "XC" if case != "other_invoice" else "XD")
     if case == "live_target":
@@ -119,15 +120,20 @@ def test_a_correction_that_does_not_fit_is_refused(enabled, store, case):  # noq
         _, _, _, other, _, _ = approved(enabled, "apc-no-other2", "XE")
         r = correct(a, h, other, voided)
         assert (r.status_code, r.json()["code"]) == (404, "correction_target_invalid")
-    elif case == "other_reference":
-        r = correct(a, h, invoice, voided, reference="UTR-DIFFERENT")
-        assert (r.status_code, r.json()["code"]) == (409, "correction_reference_mismatch")
-        assert pay(a, h, invoice, "UTR-DIFFERENT").status_code == 201  # a fresh reference is a plain record
+    elif case == "plain_after_void":  # the likeliest mistake, a mistyped reference, is not fixed by a plain record
+        for ref in ("UTR-DIFFERENT", "UTR0001"):
+            r = pay(a, h, invoice, ref)
+            assert (r.status_code, r.json()["code"]) == (409, "correction_required")
+    elif case == "new_reference":  # a mistyped reference: linked, with a reason, under a reference never used before
+        r = correct(a, h, invoice, voided, reference="UTR-DIFFERENT", reason="mistyped reference")
+        assert r.status_code == 201 and r.json()["corrects_payment_id"] == voided, r.text
+        assert [c[0] for c in claims(invoice)] == ["UTR-DIFFERENT", "UTR0001"]  # the old one stays bound, voided
+        assert [c[2] for c in claims(invoice)] == [r.json()["payment_id"], None]
     else:  # a correction reuses the reference only: another method with the same reference is the same bank transfer
         r = correct(a, h, invoice, voided, method="wire")
         assert r.status_code == 201, r.text
-    if case != "no_reference_swap":
-        assert len(rows(invoice)) == (2 if case == "other_reference" else 1)
+    if case in {"unknown", "other_invoice", "plain_after_void"}:
+        assert len(rows(invoice)) == 1
 
 
 def test_a_reference_ever_recorded_is_refused_on_another_invoice_even_voided(enabled, store):  # noqa: F811
@@ -141,10 +147,37 @@ def test_a_reference_ever_recorded_is_refused_on_another_invoice_even_voided(ena
     for ref, method in (("UTR-DUP", "bank_transfer"), ("utr-dup", "wire")):  # voided: still bound to the first invoice
         r = pay(a, h, second, ref, method=method)
         assert (r.status_code, r.json()["code"]) == (409, "reference_other_invoice")
-    assert pay(a, h, first, "UTR-DUP").json()["code"] == "reference_voided"  # its own invoice: through a correction only
+    assert pay(a, h, first, "UTR-DUP").json()["code"] == "correction_required"  # its own invoice: a correction only
     assert correct(a, h, first, live, "utr-dup").status_code == 201
     assert pay(a, h, second, "UTR-DUP").json()["code"] == "reference_in_use"  # live again, on the first invoice
     assert claims(second) == []  # nothing recorded on the other invoice, ever
+
+
+def test_a_new_reference_in_a_correction_is_refused_when_used_elsewhere_live_or_voided(enabled, store):  # noqa: F811
+    _, _, _, first, a, h = approved(enabled, "apc-new1", "XP")
+    _, _, _, second, _, _ = approved(enabled, "apc-new2", "XQ")
+    _, _, _, third, _, _ = approved(enabled, "apc-new3", "XR")
+    pay(a, h, second, "UTR-ELSEWHERE-LIVE")
+    pay(a, h, third, "UTR-ELSEWHERE-VOIDED")
+    void(a, h, third)
+    voided = paid_and_voided(a, h, first, "UTR-FIRST")
+    r = correct(a, h, first, voided, "utr-elsewhere-live")
+    assert (r.status_code, r.json()["code"]) == (409, "reference_in_use")
+    r = correct(a, h, first, voided, "UTR-ELSEWHERE-VOIDED")
+    assert (r.status_code, r.json()["code"]) == (409, "reference_other_invoice")
+    assert len(rows(first)) == 1
+    assert correct(a, h, first, voided, "UTR-NEVER-USED").status_code == 201
+
+
+def test_a_replacement_chain_never_forks(enabled, store):  # noqa: F811
+    _, _, _, invoice, a, h = approved(enabled, "apc-fork", "XS")
+    first = paid_and_voided(a, h, invoice, "UTR-F1")
+    second = correct(a, h, invoice, first, "UTR-F2").json()["payment_id"]
+    assert correct(a, h, invoice, first, "UTR-F3").json()["code"] == "invalid_state"  # the invoice is paid again
+    void(a, h, invoice)
+    assert correct(a, h, invoice, first, "UTR-F3").json()["code"] == "already_corrected"  # not the replaced record
+    assert correct(a, h, invoice, second, "UTR-F3").status_code == 201
+    assert [r[5] for r in rows(invoice)][1:] == [first, second]  # one line: first <- second <- third
 
 
 def test_two_corrections_at_once_create_one_live_record(enabled, store):  # noqa: F811
@@ -178,6 +211,7 @@ def test_the_database_keeps_both_rules_without_the_lock(enabled, store):  # noqa
     _, _, _, first, a, h = approved(enabled, "apc-raw1", "XI")
     _, _, _, second, _, _ = approved(enabled, "apc-raw2", "XJ")
     live = pay(a, h, first, "UTR-RAW").json()["payment_id"]
+    assert pay(a, h, second, "UTR-SEC").status_code == 201
     insert = ("INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, "
               "method, reference, corrects_payment_id, correction_reason, recorded_by) SELECT i.id, i.agency_id, "
               "i.currency, i.amount_minor, current_date, %s::text, %s::text, %s::uuid, %s::text, %s::uuid "
@@ -199,14 +233,16 @@ def test_the_database_keeps_both_rules_without_the_lock(enabled, store):  # noqa
         attempt(first, "UTR-RAW")
     with pytest.raises(psycopg.errors.CheckViolation):  # a correction names a record of the same invoice
         attempt(second, "UTR-RAW", live, "x")
-    with pytest.raises(psycopg.errors.CheckViolation):  # ... with the same reference
-        attempt(first, "UTR-OTHER", live, "x")
-    attempt(first, "utr-raw", live, "direct correction")  # the allowed shape
+    with pytest.raises(psycopg.errors.UniqueViolation):  # a new reference held live by another invoice
+        attempt(first, "utr-sec", live, "x")
+    with pytest.raises(psycopg.errors.CheckViolation):  # a plain record for an invoice with a voided payment
+        attempt(first, "UTR-NEW")
+    attempt(first, "UTR-NEWREF", live, "mistyped reference")  # the allowed shapes: a reference never recorded before
     with pytest.raises(psycopg.errors.UniqueViolation):  # at most one replacement per voided record
         attempt(first, "UTR-RAW", live, "again")
     with pytest.raises(psycopg.errors.CheckViolation):  # only a voided record is corrected (the replacement is live)
         attempt(first, "UTR-RAW", rows(first)[1][0], "again")
-    assert len(rows(first)) == 2 and claims(second) == []
+    assert len(rows(first)) == 2 and len(claims(second)) == 1
 
 
 def test_the_claim_table_equals_what_a_restore_of_the_two_records_would_rebuild(enabled, store):  # noqa: F811
@@ -243,6 +279,64 @@ def test_each_state_a_restore_can_leave_keeps_the_reference_with_its_invoice(ena
     assert pay(a, h, other, "UTR-RS").json()["code"] == "reference_other_invoice"  # state 2: before the correction
     assert correct(a, h, one, live, "UTR-RS", "re-applied after a restore").status_code == 201  # re-applied
     assert pay(a, h, other, "UTR-RS").json()["code"] == "reference_in_use"  # state 3: the final state
+
+
+def test_a_real_backup_and_restore_keeps_the_claims_the_links_and_the_refusals(enabled, store):  # noqa: F811
+    """pg_dump of the database holding payment -> void -> correction (a mistyped reference), pg_restore into a fresh
+    database: the records, their links and the claim table come back identical, the claims still equal what the two
+    append-only records rebuild, and the restored database still refuses the old and the new reference on another
+    invoice and a plain record for the corrected invoice, for a writer with no lock at all."""
+    import os
+    import secrets
+    import subprocess
+    from tests.backup.test_restore_check import _pg_bin, _server_major
+    from tests.integration import PG_HOST, target
+    pg_bin = _pg_bin(_server_major())
+    if pg_bin is None:
+        pytest.skip("no PostgreSQL binaries matching the test server")
+    _, _, _, one, a, h = approved(enabled, "apc-bk1", "XT")
+    _, _, _, other, _, _ = approved(enabled, "apc-bk2", "XU")
+    first = paid_and_voided(a, h, one, "UTR-BK-OLD")
+    second = correct(a, h, one, first, "UTR-BK-NEW", "mistyped reference").json()["payment_id"]
+    source = (rows(one), claims(one))
+    name, port = target()
+    user = os.environ.get("PGUSER", "postgres")
+    scratch = f"hc_corrbackup_{secrets.token_hex(4)}"
+    dump = os.path.join(os.environ.get("TMPDIR", os.environ.get("TEMP", "/tmp")), scratch + ".dump")
+    conn = dict(host=PG_HOST, port=port, user=user)
+    subprocess.run([str(pg_bin / "pg_dump"), "-h", PG_HOST, "-p", str(port), "-U", user, "-Fc", "-f", dump, name],
+                   check=True, capture_output=True)
+    try:
+        with psycopg.connect(dbname="postgres", autocommit=True, **conn) as admin:
+            admin.execute(f'CREATE DATABASE "{scratch}" OWNER hyperchat_owner')
+        subprocess.run([str(pg_bin / "pg_restore"), "--exit-on-error", "-h", PG_HOST, "-p", str(port), "-U", user,
+                        "-d", scratch, dump], check=True, capture_output=True)
+        with psycopg.connect(dbname=scratch, autocommit=True, **conn) as restored:
+            assert restored.execute("SELECT id::text, reference, paid_on, method, amount_minor, corrects_payment_id::text, "
+                                    "correction_reason, recorded_by::text, recorded_at FROM "
+                                    "public.agency_invoice_payments WHERE invoice_id = %s ORDER BY recorded_at, id",
+                                    (one,)).fetchall() == source[0]
+            assert restored.execute("SELECT reference_key, first_payment_id::text, live_payment_id::text FROM "
+                                    "public.agency_invoice_payment_references WHERE invoice_id = %s ORDER BY "
+                                    "reference_key", (one,)).fetchall() == source[1] == [
+                ("UTR-BK-NEW", second, second), ("UTR-BK-OLD", first, None)]
+            assert restored.execute("SELECT count(*) FROM public.agency_invoice_payment_voids WHERE payment_id = %s",
+                                    (first,)).fetchone() == (1,)
+            insert = ("INSERT INTO public.agency_invoice_payments (invoice_id, agency_id, currency, amount_minor, paid_on, "
+                      "method, reference, corrects_payment_id, correction_reason, recorded_by) SELECT i.id, i.agency_id, "
+                      "i.currency, i.amount_minor, current_date, 'wire', %s::text, %s::uuid, %s::text, p.recorded_by "
+                      "FROM public.agency_invoices i, public.agency_invoice_payments p WHERE i.id = %s AND p.id = %s")
+            for invoice, ref, corrects, why, error in (
+                    (other, "UTR-BK-OLD", None, None, psycopg.errors.CheckViolation),  # voided, bound to `one`
+                    (other, "utr-bk-new", None, None, psycopg.errors.UniqueViolation),  # live on `one`
+                    (one, "UTR-BK-ANOTHER", None, None, psycopg.errors.CheckViolation)):  # plain after a void
+                with pytest.raises(error):
+                    restored.execute(insert, (ref, corrects, why, invoice, second))
+    finally:
+        with psycopg.connect(dbname="postgres", autocommit=True, **conn) as admin:
+            admin.execute(f'DROP DATABASE IF EXISTS "{scratch}" WITH (FORCE)')
+        if os.path.exists(dump):
+            os.remove(dump)
 
 
 def test_an_enforced_passkey_grant_is_bound_to_the_correction(verifier, enabled, store):  # noqa: F811

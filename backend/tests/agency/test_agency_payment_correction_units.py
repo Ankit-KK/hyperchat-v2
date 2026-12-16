@@ -99,7 +99,7 @@ def test_every_refusal_the_database_can_answer_has_a_message():
         "9005_agency_invoice_payments.py"
     answered = set(re.findall(r"'([a-z_]+)'::text, NULL::uuid", migration.read_text(encoding="utf-8")))
     answered |= {"reference_other_invoice", "reference_voided", "correction_target_live", "correction_target_invalid",
-                 "already_corrected"}  # also answered from the triggers' messages
+                 "already_corrected", "correction_required", "correction_not_latest"}  # the triggers' messages too
     assert answered - {"paid", "voided"} <= set(routes._PAYMENT_REFUSALS), answered - set(routes._PAYMENT_REFUSALS)
 
 

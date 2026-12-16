@@ -25,31 +25,37 @@ Revises: 9004 (the funds-control eligibility writer and the finance switches)
   concurrent second insert waits on the row and then fails, with or without the advisory lock. (A partial unique index
   cannot see the void table, and the payments are append-only, so a flag on them cannot be cleared.) Rebuildable from
   the two append-only tables.
-* Triggers (the owner's, executable by nobody): a BEFORE INSERT guard on a correction (same invoice, same reference,
-  the target is voided); an AFTER INSERT claim of the reference (first time: bound and live; again: refused while live
-  ('reference_in_use'), for another invoice ('reference_other_invoice'), or voided without a correction
-  ('reference_voided'); a correction takes it live again); and a release when a void is written.
-* A CORRECTION is a NEW payment record with corrects_payment_id (the voided record of the SAME invoice, same reference,
-  unique: at most one replacement per voided record, so a further correction replaces the replacement once it is
-  voided) and a correction_reason. It is the only way to reuse a voided reference, and only for the same invoice:
-  a reference ever recorded for another invoice stays refused there, voided or not. Voiding and correcting record what
-  an administrator did; neither initiates a bank transfer.
+* Triggers (the owner's, executable by nobody): a BEFORE INSERT guard (once an invoice has a voided payment a plain
+  record is refused, 'correction_required': every replacement is a linked, reasoned correction; a correction names the
+  invoice's newest voided payment that has no replacement, so the chain never forks); an AFTER INSERT claim of the
+  reference (first time: bound and live; again: refused while live ('reference_in_use') or for another invoice
+  ('reference_other_invoice'); a voided reference of the same invoice goes live again by a correction); and a release
+  when a void is written.
+* A CORRECTION is a NEW payment record with corrects_payment_id (the newest voided record of the SAME invoice that has
+  no replacement; unique: at most one replacement per voided record, so a further correction replaces the replacement
+  once it is voided) and a correction_reason. It carries either the corrected record's own reference (a wrong date,
+  amount-free fix) or a reference never recorded before (a mistyped reference); a reference ever recorded for another
+  invoice stays refused there, live or voided. It is also the only record after a void: a transfer the bank returned
+  and a second real one are corrections too, with the reason saying so. Voiding and correcting record what an
+  administrator did; neither initiates a bank transfer.
 * agency_invoice_payment_record(invoice, actor, paid_on, method, reference, note, payout_line_ref) (SECURITY DEFINER,
   EXECUTE hyperchat_app): an active admin, step-up agency.invoice.pay on agency-invoice:{id} with {method, reference}.
   Refuses unless the payments switch is on, the invoice is approved, 0080 holds no funds (agency_funds_hold NULL:
   'agency_suspended', 'for_cause_hold'), the portal is 'full' or 'restricted' (closed not for cause: OD-P5, owner
   2026-12-05, legitimate pre-termination commission stays payable; 'none' refuses with 'agency_closed'), the agency
   is verified (9002), its country is enabled in the invoice currency (9001), the available balance is >= 0 (OD-L3:
-  review first) and the reference was never recorded before, in any method or case (live anywhere: 'reference_in_use';
-  ever recorded for another invoice: 'reference_other_invoice'; voided on this invoice: 'reference_voided', the
-  correction below). Paying any agency still needs the owner's separate approval: this only records.
+  review first), the invoice has no voided payment ('correction_required': the correction below is the only record
+  then) and the reference was never recorded before, in any method or case (live anywhere: 'reference_in_use'; ever
+  recorded for another invoice: 'reference_other_invoice'). Paying any agency still needs the owner's separate
+  approval: this only records.
 * agency_invoice_payment_correct(invoice, actor, corrects, paid_on, method, reference, reason, note, payout_line_ref)
   (SECURITY DEFINER, EXECUTE hyperchat_app): step-up agency.invoice.payment.correct on agency-invoice:{id} with {method,
   reference, corrects}: bound to the corrected record, so a plain pay grant can never be used for a correction. A reason
   is required. The same checks as the record, then: the corrected record belongs to this invoice ('correction_target_
-  invalid'), is voided ('correction_target_live'), has no replacement yet ('already_corrected') and has this reference
-  ('correction_reference_mismatch'); no live payment holds the reference ('reference_in_use'). Both public definers
-  call one internal writer (agency_invoice_payment_write).
+  invalid'), is voided ('correction_target_live'), has no replacement yet ('already_corrected') and is the newest such
+  record ('correction_not_latest'); the reference is its own or a new one: no live payment holds it ('reference_in_use')
+  and it was never recorded for another invoice ('reference_other_invoice'). Both public definers call one internal
+  writer (agency_invoice_payment_write).
 * agency_invoice_payment_void(invoice, actor, reason): step-up agency.invoice.payment.void; paid -> approved.
 * agency_invoice_balance(agency) gains paid_minor (last column): available = eligible - reserved - paid.
 * agency_invoices_payable(as_of) (STABLE definer, EXECUTE hyperchat_ledger, NOLOGIN: nothing calls it): the invoices an
@@ -237,14 +243,26 @@ TRIGGER_SQL = f"""
     CREATE FUNCTION {CORR_GUARD} RETURNS trigger LANGUAGE plpgsql {DEFINER} AS $$
     BEGIN
         IF NEW.corrects_payment_id IS NULL THEN
-            RETURN NEW;
+            IF EXISTS (SELECT 1 FROM public.agency_invoice_payments p JOIN public.agency_invoice_payment_voids v
+                       ON v.payment_id = p.id WHERE p.invoice_id = NEW.invoice_id) THEN
+                RAISE EXCEPTION 'correction_required: an invoice with a voided payment gets a linked correction, '
+                    'with a reason, as its next record' USING ERRCODE = 'check_violation';
+            END IF;
         ELSIF NOT EXISTS (SELECT 1 FROM public.agency_invoice_payments c WHERE c.id = NEW.corrects_payment_id
-                          AND c.invoice_id = NEW.invoice_id AND upper(c.reference) = upper(NEW.reference)) THEN
-            RAISE EXCEPTION 'correction_target_invalid: a correction replaces a payment of the same invoice, with its '
-                'reference' USING ERRCODE = 'check_violation';
+                          AND c.invoice_id = NEW.invoice_id) THEN
+            RAISE EXCEPTION 'correction_target_invalid: a correction replaces a payment of the same invoice'
+                USING ERRCODE = 'check_violation';
         ELSIF NOT EXISTS (SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = NEW.corrects_payment_id)
         THEN
             RAISE EXCEPTION 'correction_target_live: only a voided payment is corrected' USING ERRCODE = 'check_violation';
+        ELSIF EXISTS (SELECT 1 FROM public.agency_invoice_payments n JOIN public.agency_invoice_payment_voids nv
+                          ON nv.payment_id = n.id
+                      JOIN public.agency_invoice_payments c ON c.id = NEW.corrects_payment_id
+                      WHERE n.invoice_id = NEW.invoice_id AND n.id <> c.id AND (n.recorded_at, n.id) > (c.recorded_at, c.id)
+                        AND NOT EXISTS (SELECT 1 FROM public.agency_invoice_payments r WHERE r.corrects_payment_id = n.id))
+        THEN
+            RAISE EXCEPTION 'correction_not_latest: a correction replaces the newest voided payment of the invoice'
+                USING ERRCODE = 'check_violation';
         END IF;
         RETURN NEW;
     END $$;
@@ -263,7 +281,7 @@ TRIGGER_SQL = f"""
         ELSIF r.invoice_id <> NEW.invoice_id THEN
             RAISE EXCEPTION 'reference_other_invoice: this reference was recorded for another invoice'
                 USING ERRCODE = 'check_violation';
-        ELSIF NEW.corrects_payment_id IS NULL THEN
+        ELSIF NEW.corrects_payment_id IS NULL THEN  -- unreachable through the guard; kept for the claim's own sake
             RAISE EXCEPTION 'reference_voided: a voided reference is reused only by a correction'
                 USING ERRCODE = 'check_violation';
         END IF;
@@ -355,13 +373,14 @@ WRITE_SQL = f"""
         PERFORM pg_advisory_xact_lock({REFERENCE_LOCK}, hashtext(upper(ref)));
         SELECT * INTO rc FROM public.agency_invoice_payment_references WHERE reference_key = upper(ref);
         IF p_corrects IS NULL THEN
-            IF FOUND THEN
+            IF EXISTS (SELECT 1 FROM public.agency_invoice_payments p JOIN public.agency_invoice_payment_voids v
+                       ON v.payment_id = p.id WHERE p.invoice_id = i.id) THEN  -- every replacement is a correction
+                RETURN QUERY SELECT 'correction_required'::text, NULL::uuid; RETURN;
+            ELSIF rc.reference_key IS NOT NULL THEN
                 IF rc.live_payment_id IS NOT NULL THEN  -- one transfer pays one invoice (OD-P7): any invoice, any method
                     RETURN QUERY SELECT 'reference_in_use'::text, NULL::uuid; RETURN;
-                ELSIF rc.invoice_id <> i.id THEN  -- ever recorded for ANOTHER invoice, voided or not
-                    RETURN QUERY SELECT 'reference_other_invoice'::text, NULL::uuid; RETURN;
-                END IF;
-                RETURN QUERY SELECT 'reference_voided'::text, NULL::uuid; RETURN;  -- only a correction reuses it
+                END IF;  -- ever recorded for ANOTHER invoice, voided or not (a voided one of this invoice: see above)
+                RETURN QUERY SELECT 'reference_other_invoice'::text, NULL::uuid; RETURN;
             END IF;
         ELSE
             SELECT * INTO cp FROM public.agency_invoice_payments WHERE id = p_corrects AND invoice_id = i.id;
@@ -371,10 +390,18 @@ WRITE_SQL = f"""
                 RETURN QUERY SELECT 'correction_target_live'::text, NULL::uuid; RETURN;
             ELSIF EXISTS (SELECT 1 FROM public.agency_invoice_payments r WHERE r.corrects_payment_id = cp.id) THEN
                 RETURN QUERY SELECT 'already_corrected'::text, NULL::uuid; RETURN;
-            ELSIF upper(cp.reference) <> upper(ref) THEN
-                RETURN QUERY SELECT 'correction_reference_mismatch'::text, NULL::uuid; RETURN;
-            ELSIF rc.live_payment_id IS NOT NULL THEN
-                RETURN QUERY SELECT 'reference_in_use'::text, NULL::uuid; RETURN;
+            ELSIF EXISTS (SELECT 1 FROM public.agency_invoice_payments n JOIN public.agency_invoice_payment_voids nv
+                              ON nv.payment_id = n.id
+                          WHERE n.invoice_id = i.id AND n.id <> cp.id AND (n.recorded_at, n.id) > (cp.recorded_at, cp.id)
+                            AND NOT EXISTS (SELECT 1 FROM public.agency_invoice_payments r
+                                            WHERE r.corrects_payment_id = n.id)) THEN
+                RETURN QUERY SELECT 'correction_not_latest'::text, NULL::uuid; RETURN;
+            ELSIF rc.reference_key IS NOT NULL THEN  -- the reference row: its own or a new reference only
+                IF rc.live_payment_id IS NOT NULL THEN
+                    RETURN QUERY SELECT 'reference_in_use'::text, NULL::uuid; RETURN;
+                ELSIF rc.invoice_id <> i.id THEN
+                    RETURN QUERY SELECT 'reference_other_invoice'::text, NULL::uuid; RETURN;
+                END IF;
             END IF;
         END IF;
         IF p_corrects IS NULL THEN
@@ -399,7 +426,8 @@ WRITE_SQL = f"""
                 RETURN;
             WHEN check_violation THEN
                 IF SQLERRM LIKE 'reference_other_invoice%' OR SQLERRM LIKE 'reference_voided%'
-                   OR SQLERRM LIKE 'correction_target_%' THEN
+                   OR SQLERRM LIKE 'correction_target_%' OR SQLERRM LIKE 'correction_required%'
+                   OR SQLERRM LIKE 'correction_not_latest%' THEN
                     RETURN QUERY SELECT split_part(SQLERRM, ':', 1), NULL::uuid; RETURN;
                 END IF;
                 RAISE;
