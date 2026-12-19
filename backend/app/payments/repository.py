@@ -348,8 +348,8 @@ class PaymentRepository:
 
     async def integrity_report(self, since) -> list[dict]:
         """Current state per dispute / refund (payment_integrity_current), oldest deadline first. Read-only."""
-        async with self._conn() as conn:
-            await conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        async with self._conn() as conn, conn.transaction():
+            await conn.execute("SET TRANSACTION READ ONLY")
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute("""
                     SELECT c.provider_ref, c.kind, c.account, c.match_type, c.donation_id::text AS donation_id,
@@ -371,8 +371,8 @@ class PaymentRepository:
         """PAY-15 stage 5 (D6): the accounting state an operator reviews, read-only and complete (not limited by
         --since): held donations, F-BOTH review items, imported donations with evidence (D8, report only). Ids, enums
         and amounts only, never donor names or evidence payloads."""
-        async with self._conn() as conn:
-            await conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        async with self._conn() as conn, conn.transaction():
+            await conn.execute("SET TRANSACTION READ ONLY")
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute("""
                     SELECT r.donation_id::text AS donation_id, d.order_id, s.streamer_slug, r.hold,
@@ -432,8 +432,8 @@ class PaymentRepository:
         consistent (S = P), pending_refunds (P < S <= P + Q), missing_refund_evidence (S > P + Q: Razorpay reports
         more refunded than our refund evidence, a likely missed webhook), snapshot_behind (S < P), no_snapshot.
         Ids, amounts and times only. Nothing here is read by any money path."""
-        async with self._conn() as conn:
-            await conn.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        async with self._conn() as conn, conn.transaction():
+            await conn.execute("SET TRANSACTION READ ONLY")
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(self.REFUND_SNAPSHOT_SQL)
                 rows = await cur.fetchall()
