@@ -764,6 +764,26 @@ to, so after a restart both run the same code; never restart one without the oth
 - **Realtime:** at least once. A publish whose `published` write was lost is sent again with the same `event_id`,
   which the overlays deduplicate.
 
+## Host maintenance interlock (deploy/maint; not installed)
+
+One host lock instead of fixed guard windows: a maintenance operation (deploy, controlled restart, PostgreSQL
+maintenance, nginx change, reboot) runs under `hyperchat-maint-lock run --wait 600 -- CMD` and holds
+`/run/lock/hyperchat-maint.lock` exclusively (`hyperchat-maint-lock allow UNIT -- systemctl start UNIT`, inside the
+run, lets its own pre/post-deploy units run inside the lock); every scheduled job (off-site, pgcheck, apt, certbot as
+root; cleanup and rates as service users on `/run/lock/hyperchat-maint-jobs.lock`) runs behind `hyperchat-maint-jobwrap`
+through a systemd drop-in, and `hyperchat-pgbackup.sh` re-runs itself through the wrapper because the S0-6 monitor pins
+its unit. A job due during maintenance takes the lock shared and therefore waits, alerting through
+`hyperchat-maint-alert@`: backups, off-site copies and security updates wait until the lock is free (never skipped),
+the rest for a bounded time and then fail loudly, their next scheduled run covering them. The continuous financial jobs
+(poster, payment monitors, invscan, settlement sync, worker) are paused and drained with
+`hyperchat-maint-drain pause|resume` (timers stopped, running passes never interrupted, a bounded wait refuses with
+nothing changed, exact state restore, a failed operation leaves them paused and alerts; the worker only as an opt-in,
+SIGTERM-only step with a database-idle gate). Files, the per-job table, installation, verification and rollback:
+[deploy/maint/README.md](maint/README.md); tests `backend/tests/maint/test_maint_interlock.py` and
+`deploy/maint/tests/`. **The guard windows of every kit stay until the interlock has been installed on DEV,
+overlap-tested there and the owner has approved replacing them** (analysis `MAINTENANCE-INTERLOCKS-ANALYSIS-20261214`,
+owner approval of the repository work 2026-12-14).
+
 ## Isolation audit and the pg_hba fix (S0)
 `pg_hba.conf` in this repository listed only migrator / app / worker / readonly until S0, and `setup_cluster.sh`
 inserted the HyperChat line only once, so a cluster set up earlier keeps the old line: `hyperchat_lifecycle`

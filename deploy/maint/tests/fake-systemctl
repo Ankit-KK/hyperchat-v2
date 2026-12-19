@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# A stand-in for systemctl used by test_drain.sh (HYPERCHAT_MAINT_SYSTEMCTL). Unit state lives in files under
+# $FAKE_SYSTEMD_DIR: <unit>.active (active|inactive|...; the file's existence means the unit is installed) and
+# <unit>.enabled (enabled|disabled|static). Every stop/start is appended to calls.log so a test can prove what was
+# never done (no `stop <financial>.service`).
+set -u
+D=${FAKE_SYSTEMD_DIR:?}
+prop() { cat "$D/$1.$2" 2>/dev/null; }
+case ${1:-} in
+  is-system-running) cat "${SYSTEM_STATE:?}" ;;
+  show) u=${!#}  # show -p PROP --value [--timestamp=unix] UNIT
+    case $3 in
+      LastTriggerUSec) if [ -e "$D/$u.lasttrigger" ]; then  # systemd 255 prints the calendar form even with --timestamp=unix
+          if [ -e "$D/datefmt" ]; then date -u -d "@$(cat "$D/$u.lasttrigger")" '+%a %Y-%m-%d %H:%M:%S UTC'; else echo "@$(cat "$D/$u.lasttrigger")"; fi
+        else echo "n/a"; fi ;;
+      LoadState) if [ -e "$D/$u.active" ]; then echo loaded; else echo not-found; fi ;;
+      MainPID) if [ "$(prop "$u" active)" = active ] && [ "${u##*.}" = service ]; then echo 4242; else echo 0; fi ;;
+      ActiveState) prop "$u" active || echo inactive ;;
+      *) prop "$u" "$3" ;;   # After, Job, Result: <unit>.<property>
+    esac ;;
+  kill) shift; while [ "${1#--}" != "$1" ]; do shift; done; u=${1:?}; echo "kill $u" >>"$D/calls.log"; [ -e "$D/$u.active" ] || exit 5
+    if [ -e "$D/$u.ignoreterm" ]; then :; elif [ -e "$D/$u.slowstop" ]; then ( sleep "$(cat "$D/$u.slowstop")"; echo inactive >"$D/$u.active" ) & else echo inactive >"$D/$u.active"; fi ;;
+  is-active) u=${2:?}; s=$(prop "$u" active); echo "${s:-inactive}"; [ "$s" = active ] ;;
+  is-enabled) u=${2:?}; [ -e "$D/$u.active" ] || { echo "Failed to get unit file state for $u: No such file or directory" >&2; exit 1; }
+    s=$(prop "$u" enabled); echo "${s:-disabled}"; [ "$s" = enabled ] ;;
+  stop) shift; nb=""; [ "${1:-}" = --no-block ] && { nb=" --no-block"; shift; }; u=${1:?}; echo "stop$nb $u" >>"$D/calls.log"; [ -e "$D/$u.active" ] || exit 5
+    if [ -e "$D/$u.slowstop" ]; then ( sleep "$(cat "$D/$u.slowstop")"; echo inactive >"$D/$u.active" ) & else echo inactive >"$D/$u.active"; fi ;;
+  start) u=${!#}
+    case $u in hyperchat-maint-alert@*) echo "$*" >>"$D/alerts.log"; [ ! -e "$D/alert-fails" ]; exit ;; esac; echo "start $u" >>"$D/calls.log"; [ -e "$D/$u.active" ] || exit 5
+    if [ "${u##*.}" = timer ] || [ -e "$D/$u.startable" ]; then echo active >"$D/$u.active"; else exit 1; fi ;;
+  *) echo "other $*" >>"$D/calls.log"; exit 1 ;;
+esac
