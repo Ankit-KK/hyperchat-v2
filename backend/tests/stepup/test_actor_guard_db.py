@@ -302,6 +302,11 @@ def test_a_name_without_a_grant_is_recorded_as_not_proven_and_a_missing_name_is_
         assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
         hidden = conn.execute(EVENT, (app, None)).fetchone()[0]
     assert records(hidden) == [("application_events", spend[1], g["grant_id"])]
+    with db() as conn, conn.transaction():  # a row created in a passkey transaction is not decided by its administrator
+        assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
+        created = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('A', %s, "
+                               "'+91 90000 41170') RETURNING id::text", ("actor-created" + DOMAIN,)).fetchone()[0]
+    assert records(created) == []
 
 
 def test_the_record_outlives_the_account_and_a_later_change_of_the_name_is_recorded_too():

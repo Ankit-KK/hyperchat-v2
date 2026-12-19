@@ -44,6 +44,10 @@ _SPEC.loader.exec_module(_ROLES)
 EVERYONE = _ROLES.everyone()
 
 GUARD, RECORDS = "stepup_actor_guard", "stepup_actor_records"
+# (table, column): an insert or a change of the column is checked. Two columns name the administrator who DECIDED on a
+# row someone else created: only their change is checked, so a row created in a passkey transaction is not recorded as
+# decided by that administrator.
+DECIDED_LATER = {("user_signups", "reviewed_by"), ("kyc_payout_holds", "cleared_by")}
 GUARDED = (
     ("user_signups", "reviewed_by"), ("application_events", "actor_user_id"), ("user_invites", "invited_by"),
     ("creator_status_events", "actor_user_id"),
@@ -127,7 +131,8 @@ def upgrade() -> None:
     op.execute(f"GRANT SELECT ON public.{RECORDS} TO hyperchat_readonly")
     op.execute(f"REVOKE ALL ON FUNCTION public.{GUARD}() FROM {EVERYONE}")
     for table, column in GUARDED:
-        op.execute(f"CREATE TRIGGER {GUARD} AFTER INSERT OR UPDATE OF {column} ON public.{table} "
+        events = f"UPDATE OF {column}" if (table, column) in DECIDED_LATER else f"INSERT OR UPDATE OF {column}"
+        op.execute(f"CREATE TRIGGER {GUARD} AFTER {events} ON public.{table} "
                    f"FOR EACH ROW EXECUTE FUNCTION public.{GUARD}('{column}')")
     op.execute(SELF_CHECK_SQL)
 
