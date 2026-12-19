@@ -48,7 +48,7 @@ _USER_COLS = ("id::text, email::text, username, role, streamer_id::text, is_acti
               "failed_login_attempts, locked_until, email_verified_at, legacy_supabase_user_id IS NOT NULL AS legacy")
 # The signed-in user of every request is read on the general role: never its password hash (Q-16, migration 0118).
 # A user read this way has password_hash None; whatever needs the hash reads it on hyperchat_auth.
-_SESSION_USER_COLS = _USER_COLS.replace("password_hash", "NULL::text AS password_hash")
+_SESSION_USER_COLS = _USER_COLS.replace("password_hash, ", "")  # the SQL does not even name the column
 
 
 NEEDS_EMAIL_PROOF = "needs_email_proof"  # password_sign_in: the 0051 imported-account gate holds under the lock
@@ -145,7 +145,7 @@ class AuthRepository:
     async def user_by_id(self, user_id: str) -> User | None:
         """The signed-in user of a request, without its password hash (general role)."""
         row = await self._one(f"SELECT {_SESSION_USER_COLS} FROM public.users WHERE id = %s", (user_id,))
-        return User(**row) if row else None
+        return User(**row, password_hash=None) if row else None
 
     async def password_hash(self, user_id: str) -> str | None:
         row = await self._auth_one("SELECT password_hash FROM public.users WHERE id = %s", (user_id,))
