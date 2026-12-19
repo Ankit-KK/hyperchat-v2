@@ -147,6 +147,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Get Profile
+         * @description An agency's profile and the recent changes (when, and which fields: never a value).
+         */
+        get: operations["admin_get_profile_api_v1_admin_agencies__agency_id__profile_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agencies/{agency_id}/reinstate": {
         parameters: {
             query?: never;
@@ -1914,6 +1934,52 @@ export interface paths {
          */
         get: operations["agency_me_api_v1_agency_me_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agency/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Profile
+         * @description The signed-in owner's own agency profile (never another agency's).
+         */
+        get: operations["get_profile_api_v1_agency_profile_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Profile
+         * @description Change the website, social links, description or the one contact; only what is sent changes. The organisation's
+         *     name and everything verification relies on are not fields here (422). `changed` names the fields that did change.
+         */
+        patch: operations["patch_profile_api_v1_agency_profile_patch"];
+        trace?: never;
+    };
+    "/api/v1/agency/profile/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Logo
+         * @description Set or replace the logo: the request body is the image (JPEG, PNG or WebP up to 5 MB), validated and re-encoded
+         *     as a creator's profile picture is, stored privately and shown as a signed link valid ten minutes.
+         */
+        put: operations["put_logo_api_v1_agency_profile_logo_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4245,6 +4311,18 @@ export interface components {
             /** Razorpay Signature */
             razorpay_signature: string;
         };
+        /**
+         * Contact
+         * @description The agency's one contact. Sent whole: it replaces the stored contact.
+         */
+        Contact: {
+            /** Email */
+            email: string;
+            /** Name */
+            name: string;
+            /** Phone */
+            phone?: string | null;
+        };
         /** CreatorAgency */
         CreatorAgency: {
             partnership: components["schemas"]["AgencyPartnership"] | null;
@@ -4837,6 +4915,19 @@ export interface components {
             public_path: string;
             /** Version */
             version: string;
+        };
+        /**
+         * ProfilePatch
+         * @description Only the fields sent change. Unknown fields (the organisation name, country, type, the logo) are refused.
+         */
+        ProfilePatch: {
+            contact?: components["schemas"]["Contact"] | null;
+            /** Description */
+            description?: string | null;
+            /** Social Links */
+            social_links?: string[] | null;
+            /** Website */
+            website?: string | null;
         };
         /** PublicConfig */
         PublicConfig: {
@@ -5694,6 +5785,37 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_get_profile_api_v1_admin_agencies__agency_id__profile_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -8837,6 +8959,79 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    get_profile_api_v1_agency_profile_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    patch_profile_api_v1_agency_profile_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfilePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_logo_api_v1_agency_profile_logo_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

@@ -133,7 +133,7 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
   - `agency_portal_access(agency)`.
   - None of these replaces eligibility or the G7/G8 checks.
 
-Not built yet: a second agency user.
+Not built yet: a second agency user. The organisation's name is changed by an administrator only (no route yet).
 
 ## Creator invitations, affiliations and existing-creator protection (G03; G04's email/account half)
 
@@ -178,6 +178,47 @@ Admin: `GET /api/v1/admin/agency-affiliations?state=needs_admin_review|pending_i
 (with events), `POST .../{id}/resolve` `{decision: clear|refuse, note}`. Clearing needs step-up
 `agency.affiliation.clear` on `agency-affiliation:{id}` with `{}` and moves it to `pending_identity`; refusing closes it.
 A refusal is re-applied after a whole-database restore (docs/backup-recovery.md).
+
+## The agency profile and contacts (migration 9011, placeholder number; PDP 2.0 section 4.2 "Organization settings")
+
+An agency owner sees and edits only its own organisation. There is no directory and no public page: the profile is
+private to the owner and to administrators.
+
+| Route | Who | Effect |
+|---|---|---|
+| `GET /api/v1/agency/profile` | agency session | the owner's own profile: `organization` (name, country, status: read only), `website`, `social_links`, `description`, `contact` (`name`, `email`, `phone`), `logo` (a signed link or `null`) |
+| `PATCH /api/v1/agency/profile` | agency session + CSRF | changes only the fields sent; answers the profile and `changed` (the field names that really changed) |
+| `PUT /api/v1/agency/profile/logo` | agency session + CSRF | the request body is the image; sets or replaces the logo |
+| `GET /api/v1/admin/agencies/{id}/profile` | admin | the same profile and the last 50 changes (when, and which fields: never a value) |
+
+- **Editable:** `website` (https only, up to 300 characters, `null` removes it), `social_links` (up to 5 https links, `[]`
+  removes them), `description` (1-2000 characters, line breaks allowed) and **one** contact, sent whole as
+  `contact: {name, email, phone?}` (a phone is digits, spaces, `+`, `()` and `-`). These are the application form's
+  rules (`app.agency.applications`), shared by both.
+- **Read only:** the organisation's name, country and type and the representative. Creators accepted a named agency, so a
+  name change stays with an administrator and is not built here. Any other field in a `PATCH` is refused (422).
+- **The contact address is a profile field only.** It never changes the sign-in address (`agency_accounts.email`) or the
+  application's address (the owner invitation's), and the two stay as they were.
+- **Access `full` only** (an active or suspended agency; `agency_portal_access`, 0080). A restricted agency gets the
+  existing 403 `agency_restricted` (these routes are not on the restricted allow-list), a locked-out one has no session.
+  The database checks the same rule again.
+- **Logo:** the picture checks and re-encoding of a creator's profile picture (`app.onboarding.images.process`, kind
+  `profile`: JPEG, PNG or WebP up to 5 MB, 40 megapixels, EXIF orientation, no metadata kept) into WebP variants of 1024
+  and 256 pixels at `agency-assets/<agency uuid>/logo/<sha256>.webp` in the **private media bucket** (no public URL, no
+  new bucket, no new setting). The original is never stored. Every response shows a freshly signed link valid **10
+  minutes** (`expires_in`); the generic picture signer never signs an agency logo. A replaced logo's objects are deleted
+  (never an object the new logo shares); a failed upload deletes what it created. Ten upload attempts per agency per day
+  (refused ones included). Without the media store: 503.
+- **Audit:** every change writes one `agency_profile_events` row (append-only for every role): the agency, the owner
+  account and the **names** of the changed fields (`website`, `social_links`, `description`, `contact_name`,
+  `contact_email`, `contact_phone`, `logo`), never a value. A request that changes nothing writes nothing.
+- **Database:** `agency_profiles` (one row per agency, seeded from the approved application by a trigger and, for older
+  agencies, by the migration) and `agency_profile_events`; no runtime role writes either. The two definers
+  `agency_profile_update` and `agency_profile_logo_set` (EXECUTE `hyperchat_app` only) check an active owner account and
+  portal access, lock the agency row `FOR SHARE` and then the profile row. The logo keys must be this agency's own
+  `agency-assets/<its uuid>/logo/<sha256>.webp`.
+- A restore keeps no record of a profile change made after its point; the owner changes it again. Nothing here removes
+  an authority, so there is no re-apply row.
 
 ## The agency dashboard
 

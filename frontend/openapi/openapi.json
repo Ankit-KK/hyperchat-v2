@@ -1367,6 +1367,43 @@
         "title": "ConfirmRequest",
         "type": "object"
       },
+      "Contact": {
+        "additionalProperties": false,
+        "description": "The agency's one contact. Sent whole: it replaces the stored contact.",
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "minLength": 5,
+            "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "pattern": "^[+(]?[0-9][0-9 ()-]{3,30}[0-9]$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          }
+        },
+        "required": [
+          "name",
+          "email"
+        ],
+        "title": "Contact",
+        "type": "object"
+      },
       "CreatorAgency": {
         "additionalProperties": false,
         "properties": {
@@ -3304,6 +3341,64 @@
           "public_path"
         ],
         "title": "PrivacyNotice",
+        "type": "object"
+      },
+      "ProfilePatch": {
+        "additionalProperties": false,
+        "description": "Only the fields sent change. Unknown fields (the organisation name, country, type, the logo) are refused.",
+        "properties": {
+          "contact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Contact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "social_links": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Social Links"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
+          }
+        },
+        "title": "ProfilePatch",
         "type": "object"
       },
       "PublicConfig": {
@@ -5770,6 +5865,47 @@
           }
         },
         "summary": "Invite Agency Owner",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/admin/agencies/{agency_id}/profile": {
+      "get": {
+        "description": "An agency's profile and the recent changes (when, and which fields: never a value).",
+        "operationId": "admin_get_profile_api_v1_admin_agencies__agency_id__profile_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Get Profile",
         "tags": [
           "agency"
         ]
@@ -10762,6 +10898,84 @@
           }
         },
         "summary": "Agency Me",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/profile": {
+      "get": {
+        "description": "The signed-in owner's own agency profile (never another agency's).",
+        "operationId": "get_profile_api_v1_agency_profile_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Profile",
+        "tags": [
+          "agency"
+        ]
+      },
+      "patch": {
+        "description": "Change the website, social links, description or the one contact; only what is sent changes. The organisation's\nname and everything verification relies on are not fields here (422). `changed` names the fields that did change.",
+        "operationId": "patch_profile_api_v1_agency_profile_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfilePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Profile",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/profile/logo": {
+      "put": {
+        "description": "Set or replace the logo: the request body is the image (JPEG, PNG or WebP up to 5 MB), validated and re-encoded\nas a creator's profile picture is, stored privately and shown as a signed link valid ten minutes.",
+        "operationId": "put_logo_api_v1_agency_profile_logo_put",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Put Logo",
         "tags": [
           "agency"
         ]
