@@ -41,6 +41,7 @@ COLUMNS = {
     "kyc_restrictions.created_by": WITH_EVENT, "kyc_restrictions.lifted_by": "nothing writes it yet",
     "kyc_identity_match_resolutions.reviewer_user_id": FROM_GRANT,
     "kyc_identity_matching_policy.reviewer_user_id": "the owner's setting, no runtime writer",
+    "ledger_payout_approval_policy.approver_user_id": "the owner's setting, no runtime writer",
     "ledger_payout_batch_events.actor_user_id": FROM_GRANT, "ledger_payout_manifests.actor_user_id": FROM_GRANT,
     "ledger_payout_exports.actor_user_id": FROM_GRANT, "ledger_payout_export_deliveries.actor_user_id": FROM_GRANT,
     "ledger_settlement_batches.imported_by": FROM_GRANT, "ledger_settlement_sync_requests.requested_by": FROM_GRANT,
@@ -83,6 +84,7 @@ UNGUARDED_FUNCTIONS = {
     "ledger_creator_rate_set": COLUMNS["ledger_creator_rates.actor_user_id"],
     "ledger_shadow_adjustment_record": COLUMNS["ledger_adjustments.actor_user_id"],
     "payment_refund_confirm": COLUMNS["payment_refund_confirmations.actor_user_id"],
+    "donation_audio_replay": "a creator or moderator replays an alert; no passkey action, records only a label",
 }
 FIND_COLUMNS = """
     SELECT c.relname || '.' || a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
@@ -149,11 +151,14 @@ def test_no_runtime_role_writes_a_record_or_calls_the_guard_and_the_history_is_a
     uid = other_admin("actor-acl")
     for role in ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_stepup",
                  "hyperchat_readonly"):
-        with pytest.raises(REFUSED), db(role) as conn:
-            conn.execute(write, (uid,))
+        with pytest.raises((REFUSED, psycopg.errors.ReadOnlySqlTransaction)), db(role) as conn:
+            conn.execute(write, (uid,))  # readonly connects read-only; its missing grant is checked below
         with fixture_db() as conn:
             assert not conn.execute("SELECT has_function_privilege(%s, 'public.stepup_actor_guard()', 'EXECUTE')",
                                     (role,)).fetchone()[0], role
+    with fixture_db() as conn:
+        assert conn.execute("SELECT has_table_privilege('hyperchat_readonly', 'public.stepup_actor_records', 'INSERT')"
+                            ).fetchone()[0] is False
     for sql in ("UPDATE public.stepup_actor_records SET grant_id = NULL", "DELETE FROM public.stepup_actor_records",
                 "TRUNCATE public.stepup_actor_records"):  # the schema owner neither
         with fixture_db() as conn, pytest.raises(REFUSED), conn.transaction():
@@ -302,8 +307,9 @@ def test_a_name_without_a_grant_is_recorded_as_not_proven_and_a_missing_name_is_
         assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
         hidden = conn.execute(EVENT, (app, None)).fetchone()[0]
     assert records(hidden) == [("application_events", spend[1], g["grant_id"])]
+    _, again = approved(mode, "actor-draft-c", "application.reopen", f"application:{app}", {})
     with db() as conn, conn.transaction():  # a row created in a passkey transaction is not decided by its administrator
-        assert conn.execute(CONSUME, spend).fetchone()[0] == "ok"
+        assert conn.execute(CONSUME, again).fetchone()[0] == "ok"
         created = conn.execute("INSERT INTO public.user_signups (name, email, mobile_number) VALUES ('A', %s, "
                                "'+91 90000 41170') RETURNING id::text", ("actor-created" + DOMAIN,)).fetchone()[0]
     assert records(created) == []
