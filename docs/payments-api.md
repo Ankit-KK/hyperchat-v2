@@ -269,7 +269,7 @@ credited at most once.
 
 **How it verifies each order:**
 - With the order's **own** account keys, it calls `GET /orders/{id}/payments`, the call the status poll makes. Nothing from a client is used.
-- **`verified`:** exactly one captured payment that pays exactly this order (order id, `captured`, exact subunit amount, currency). Reported: check the webhook delivery log, resend it from the Razorpay dashboard, and only then recover (§6a).
+- **`verified`:** exactly one captured payment that pays exactly this order (order id, `captured`, exact subunit amount, currency). Reported: follow `docs/operations/lost-payment-webhooks.md` (delivery log, replay through Razorpay support, and only then recover, §6a).
 - **`no_capture`:** none, `created`, `authorized`, `failed` or `refunded`. Nothing changes; an order is never failed or expired here.
 - **`multiple`** (more than one capture) and **`mismatch`:** reported and logged (`payment_reconcile_exception`), never applied, never refunded.
 - **`inconclusive`:** the account is not configured here. Reported.
@@ -293,7 +293,10 @@ Run as root with the release venv: `--env-file /etc/hyperchat/api.env --order <o
 1. The tool reads the donation as `hyperchat_readonly`.
 2. With the order's own account key it makes the three lookups of design §8.1: `GET /orders/{id}`,
    `GET /orders/{id}/payments` (exactly one captured payment, else it stops) and `GET /payments/{id}`. It keeps the
-   SHA-256 of each raw response, never the bodies.
+   SHA-256 of each raw response, never the bodies. A payment with any refund stops here (`payment_refunded`), and so
+   does one whose refund state cannot be read (`refund_state_unknown`): a partly refunded payment is still `captured`
+   at Razorpay, and a recovery credits the full amount. Razorpay must send its signed events again. The tool alone
+   checks this, not the database; and Razorpay's payment does not say whether it is disputed, so look in the Dashboard.
 3. It asks for the order id typed out.
 4. Above the provisional Rs 5,000 it needs a reason of 100+ characters and the amount typed exactly as stored
    (`6000.00 INR`). This is a single-operator enhanced review: there is **no second label, and dual control is never
@@ -316,9 +319,11 @@ auto-approved). It also writes one `payment_recovered` operator alert, the off-h
 `critical` above the threshold. The credit event's actor is `hyperchat_payrecovery`.
 
 Exit codes:
-- `0`: recovered or already paid;
+- `0`: recovered, or a webhook completed it while the command ran (`already_paid`);
 - `1`: refused by the database;
-- `2`: stopped in the tool, with nothing written.
+- `2`: stopped in the tool, with nothing written. A second run after a success stops here (`payment_status_success`).
+
+When to use it, and what to do for lost refunds and disputes: `docs/operations/lost-payment-webhooks.md`.
 
 ## 7. Dispute and provider-refund evidence (C1, migration 0029)
 **Record only.** Provider-initiated disputes (chargebacks) and refunds made at Razorpay are stored as evidence.
