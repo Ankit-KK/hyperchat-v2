@@ -93,3 +93,23 @@ number, so **CI is green while these gaps are open.** Remove an entry only toget
 - **Q92-G6: a Stripe refund that first succeeds and then fails.** If the second event is lost, the monitor does not
   notice: it compares the id and the amount, not the status. The creator is paid too little. Test:
   `test_a_stripe_refund_that_failed_after_it_succeeded_is_found_when_that_event_is_lost`.
+
+## Provider keys of the processes that read (Q-106, 0128 being built)
+No process here may change anything at a provider. Each reads through a client that sends nothing but a GET of a
+listed path and refuses everything else before it is sent (`ReadOnlyRazorpayClient`, `ReadOnlyStripeClient`).
+
+| Process | Stripe key | Razorpay key |
+|---|---|---|
+| Payment monitor and reconciler (`app.paymonitor`, OS user and database role `hyperchat_paymonitor`) | restricted `rk_` key with read rights only, credential `stripe-monitor-key` | the account's key |
+| Owner's record of a lost refund or dispute (API, owner account and passkey; being built) | restricted `rk_` key with read rights only, credential `stripe-evidence-key` (may be the same Dashboard key) | the account's key |
+
+- **Stripe:** the `rk_` prefix proves the key is restricted, not that it can only read. The read rights are set in the
+  Dashboard when the key is created; the client's own GET-only rule is the second guard.
+- **Razorpay has no read-only key.** Both processes hold the one key that can also create orders and refunds. The
+  client refuses any other request, but a fault elsewhere in the same process that opens its own connection with that
+  key is not stopped by it. This is the remaining risk.
+- **What "two sources" still means** (design section 2): the monitor and the owner's record are separate programs with
+  separate OS users and database roles. The monitor's role can only write findings; the owner's record is written only
+  through a function that requires an open finding of the monitor with the same id, payment, amount, currency and
+  status. A fault in the API process alone cannot invent a refund. **It does not mean separate credentials:** with
+  Razorpay, and with Stripe if one Dashboard key is used for both, one leaked key serves both.
