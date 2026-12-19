@@ -34,7 +34,7 @@ import time
 from app.core.config import RAZORPAY_ACCOUNTS, Settings, get_settings
 from app.core.logging import configure_logging
 from app.payments.accounts import PaymentAccounts
-from app.payments.razorpay import RazorpayClient, RazorpayError
+from app.payments.razorpay import RazorpayError, ReadOnlyRazorpayClient
 
 log = logging.getLogger("hyperchat.paymonitor")
 ROLE = "hyperchat_paymonitor"
@@ -136,7 +136,7 @@ class Monitor:
 async def run_stripe(settings: Settings, *, key: str | None = None, client=None) -> int:
     """W8: the Stripe monitor and reconciler with its own read-only restricted key (OD-S2; never an sk_ key)."""
     from app.cli import connection_factory
-    from app.payments.stripe import StripeClient, credential, expected_mode, restricted_key
+    from app.payments.stripe import ReadOnlyStripeClient, credential, expected_mode, restricted_key
     from app.payments.stripe_monitor import StripeMonitor
     if client is None:
         mode = expected_mode(settings.app_env)
@@ -145,7 +145,7 @@ async def run_stripe(settings: Settings, *, key: str | None = None, client=None)
             print(f"refused: the Stripe monitor needs its read-only {mode}-mode rk_ key (credential "
                   "stripe-monitor-key)", file=sys.stderr)
             return 2
-        client = StripeClient(key)
+        client = ReadOnlyStripeClient(key)
     summary = await StripeMonitor(connection_factory(settings), client).run_once()
     print(f"stripe monitor: checked {summary['checked']}, alerted {summary['alerted']}, looked up "
           f"{summary['looked_up']}, expiry alerted {summary['expiry_alerted']}, findings alerted "
@@ -161,7 +161,7 @@ async def run(settings: Settings, provider: str = "razorpay") -> int:
         return await run_stripe(settings)
     from app.cli import connection_factory  # the CLI's one-connection factory
     summary = await Monitor(connection_factory(settings), PaymentAccounts.from_settings(settings),
-                            RazorpayClient(),
+                            ReadOnlyRazorpayClient(),
                             refund_alert_inr_paise=settings.payment_refund_alert_inr_paise).run_once()
     print(f"payment monitor: checked {summary['checked']}, alerted {summary['alerted']}, looked up "
           f"{summary['looked_up']}, no order {summary['no_order']}, error {summary['error'] or 'none'}, reversals "
