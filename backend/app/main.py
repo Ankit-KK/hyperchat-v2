@@ -58,6 +58,7 @@ from app.routers import (
     agency_invitations,
     agency_invoices,
     agency_portal,
+    agency_roster,
     admin_ledger,
     admin_reads,
     auth,
@@ -320,6 +321,7 @@ def create_app() -> FastAPI:
     app.include_router(agency.admin_router)
     app.include_router(agency_portal.portal_router)
     app.include_router(agency_portal.admin_agencies_router)
+    app.include_router(agency_roster.router)
     app.include_router(agency_invitations.invitations_router)
     app.include_router(agency_invitations.affiliations_router)
     app.include_router(agency_invoices.portal_invoices_router)

@@ -1775,6 +1775,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agency/creators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Creators
+         * @description This agency's creators, newest partnership first: display name, onboarding state and partnership state with the
+         *     dates. Never a donation or any money figure, a KYC detail, a reason or another agency's creator; a partnership
+         *     still in review or refused shows no name (an existing creator's identity is never revealed).
+         */
+        get: operations["list_creators_api_v1_agency_creators_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agency/dashboard": {
         parameters: {
             query?: never;
@@ -8564,6 +8586,38 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    list_creators_api_v1_agency_creators_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
