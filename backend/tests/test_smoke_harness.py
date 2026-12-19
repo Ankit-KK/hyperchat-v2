@@ -1849,7 +1849,7 @@ def test_cleanup_never_touches_the_shared_address(run_db, tmp_path):
         app.execute("DELETE FROM public.rate_limits WHERE ip_address = %s", (f"ip:{ADDR}",))
 
 
-# ── the donation delete: one verified transaction; the credit guard is never left disabled ───────────────────────
+# ── the donation delete: one verified transaction; the credit guard is never touched ────────────────────────────────
 
 def _guard_enabled():
     with fixture_db() as other:  # a second connection: what everyone else sees
@@ -1861,10 +1861,22 @@ def _donations_of(owner, ids):
     return owner.execute("SELECT count(*) FROM public.donations WHERE id = ANY(%s::uuid[])", (ids,)).fetchone()[0]
 
 
+class Recording(FailingConn):
+    """The owner connection, recording every statement."""
+
+    def __init__(self, conn):
+        super().__init__(conn, None)
+        self.sql = []
+
+    def execute(self, sql, args=()):
+        self.sql.append(sql)
+        return self.conn.execute(sql, args)
+
+
 @requires_db
 @pytest.mark.parametrize("fail_on", ["DELETE FROM public.donations", "DELETE FROM public.jobs",
                                      "SELECT id::text, order_id"])
-def test_a_failure_after_the_guard_is_lifted_restores_it_and_deletes_nothing(run_db, fail_on):
+def test_a_failure_inside_the_donation_delete_deletes_nothing_and_the_guard_stays_on(run_db, fail_on):
     owner, app = run_db
     started = _now(owner)
     ids = _seed_run(owner, app)
@@ -1873,8 +1885,103 @@ def test_a_failure_after_the_guard_is_lifted_restores_it_and_deletes_nothing(run
     with pytest.raises(psycopg.errors.QueryCanceled):
         sp.delete_donations(FailingConn(owner, fail_on), r, started)
     assert _guard_enabled() == ("O",) and _donations_of(owner, [ids["donation"]]) == 1
-    assert sp.delete_donations(owner, r, started) == 1 and _guard_enabled() == ("O",)
+    rec = Recording(owner)
+    assert sp.delete_donations(rec, r, started) == 1 and _guard_enabled() == ("O",)
     assert _donations_of(owner, [ids["donation"]]) == 0
+    assert not [q for q in rec.sql if re.search(r"ALTER\s+TABLE|TRIGGER|session_replication_role", q, re.I)], rec.sql
+
+
+def _credit(owner, donation):
+    """Approve (credit, through the 0031 writer) as the owner: what a run must never do."""
+    owner.execute("UPDATE public.donations SET moderation_status = 'approved' WHERE id = %s", (donation,))
+    assert owner.execute("SELECT credited_inr FROM public.donations WHERE id = %s", (donation,)).fetchone()[0] > 0
+
+
+def _uncredit(owner, donation):
+    """Test teardown: reject it (the writer debits it), so the guard lets the teardown delete it."""
+    owner.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE id = %s", (donation,))
+
+
+@requires_db
+def test_a_credited_donation_of_the_run_stops_the_delete_loudly_and_the_guard_stays_on(run_db):
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    r = sp.resolve(owner, TAG, started, DOMAIN)
+    _credit(owner, ids["donation"])
+    try:
+        with pytest.raises(sp.CleanupError, match="is credited"):
+            sp.delete_donations(owner, r, started)
+        assert _guard_enabled() == ("O",) and _donations_of(owner, [ids["donation"]]) == 1
+    finally:
+        _uncredit(owner, ids["donation"])
+
+
+@requires_db
+def test_a_run_creator_with_any_credit_history_refuses_the_whole_cleanup(run_db):
+    """Credited then debited (net 0, nothing credited now): its credit events would still be orphaned."""
+    owner, app = run_db
+    started = _now(owner)
+    ids = _seed_run(owner, app)
+    _credit(owner, ids["donation"])
+    _uncredit(owner, ids["donation"])
+    before = _counts(owner)
+    with pytest.raises(sp.CleanupRefused, match="donation_credit_events"):
+        sp.cleanup(app, owner, DOMAIN, started, tag=TAG)
+    assert _counts(owner) == before and _guard_enabled() == ("O",)
+
+
+ORPHANS = ("SELECT count(*) FROM public.donation_credit_events e "
+           "WHERE NOT EXISTS (SELECT 1 FROM public.streamers s WHERE s.id = e.streamer_id)")
+
+
+@requires_db
+def test_a_run_against_the_database_leaves_no_orphaned_credit_history(run_db):
+    """A run's money comes from the permanent fixture; its own donations stay uncredited. After the cleanup no credit
+    event names a creator that no longer exists, and the fixture is untouched."""
+    import smoke_fixture as sf
+    owner, app = run_db
+    slug = "smokefixture-harness"
+    with owner.transaction():
+        sf.create(owner, slug)
+    try:
+        orphans = owner.execute(ORPHANS).fetchone()[0]
+        started = _now(owner)
+        ids = _seed_run(owner, app)
+        run_creators = [ids["a"]]
+        assert sp.cleanup(app, owner, DOMAIN, started, tag=TAG)["creators"] == 0
+        assert owner.execute(ORPHANS).fetchone()[0] == orphans
+        assert owner.execute("SELECT count(*) FROM public.donation_credit_events WHERE streamer_id = ANY(%s::uuid[])",
+                             (run_creators,)).fetchone()[0] == 0
+        assert sf.problems(owner, slug) == [] and _guard_enabled() == ("O",)
+    finally:
+        _drop_fixture(owner, slug)
+
+
+def _drop_fixture(owner, slug):
+    """Test teardown of a scratch fixture: debit through the writer (reject), then delete; the guard stays on."""
+    owner.execute("UPDATE public.donations SET moderation_status = 'rejected' WHERE order_id LIKE %s", (slug + "-%",))
+    owner.execute("DELETE FROM public.jobs WHERE dedupe_key IN (SELECT id::text FROM public.donations "
+                  "WHERE order_id LIKE %s)", (slug + "-%",))
+    owner.execute("DELETE FROM public.donations WHERE order_id LIKE %s", (slug + "-%",))
+    owner.execute("DELETE FROM public.streamers WHERE streamer_slug = %s", (slug,))
+
+
+def test_no_smoke_script_ever_disables_a_trigger_or_a_guard():
+    """CI grep guard: nothing under tests/e2e may switch a database guard off (owner decision 2026-12-14)."""
+    root = Path(__file__).resolve().parents[2] / "tests" / "e2e"
+    pattern = re.compile(r"DISABLE\s+(TRIGGER|RULE|ROW\s+LEVEL)|session_replication_role|NO\s+FORCE\s+ROW", re.I)
+    hits = [f"{f.name}:{n}" for f in sorted(root.iterdir()) if f.suffix in (".py", ".sh", ".sql")
+            for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1) if pattern.search(line)]
+    assert not hits, hits
+    assert len([f for f in root.iterdir() if f.suffix == ".py"]) >= 5  # the guard really scanned the suites
+
+
+def test_the_suite_never_writes_a_credited_donation_of_its_own():
+    src = (Path(__file__).resolve().parents[2] / "tests" / "e2e" / "smoke_dev_backend.py").read_text(encoding="utf-8")
+    calls = re.findall(r"make_donation\(([^)]*)\)", src)
+    assert calls and not [c for c in calls if "approved" in c], calls
+    assert 'if moderation not in ("pending", "rejected")' in src
 
 
 @requires_db
