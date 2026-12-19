@@ -1061,6 +1061,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Fee Rate
+         * @description Set a creator's platform fee from now or a future time (at most 366 days ahead). Needs a passkey grant for
+         *     exactly this creator, fee, time and reason, even while step-up enforcement is draft.
+         */
+        post: operations["set_fee_rate_api_v1_admin_ledger_creators__streamer_id__fee_rates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/ledger/creators/{streamer_id}/summary": {
         parameters: {
             query?: never;
@@ -1072,8 +1093,9 @@ export interface paths {
          * Creator Summary
          * @description A creator's shadow ledger balance BEFORE payout blocks and exclusions (as of now), their ledger totals per kind
          *     and component in INR paise, and what would still stop a payout of that balance: the payout blocks in force (scope,
-         *     reason, count; no payment id) and the batch exclusion (account_missing, account_unverified, fx_unreconciled or
-         *     null; the first that applies).
+         *     reason, count; no payment id), the batch exclusion (account_missing, account_unverified, fx_unreconciled,
+         *     payout_gate_closed, payout_block or null; the first that applies) and the payout gate per provider (while none is
+         *     ok, the whole batch is refused).
          */
         get: operations["creator_summary_api_v1_admin_ledger_creators__streamer_id__summary_get"];
         put?: never;
@@ -4535,6 +4557,15 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** FeeRateIn */
+        FeeRateIn: {
+            /** Effective From */
+            effective_from?: string | null;
+            /** Fee Bp */
+            fee_bp: number;
+            /** Reason */
+            reason: string;
+        };
         /** Goal */
         Goal: {
             /** Active */
@@ -7332,6 +7363,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_fee_rate_api_v1_admin_ledger_creators__streamer_id__fee_rates_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeeRateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

@@ -895,6 +895,18 @@
     "hyperchat_ledger"
    ]
   },
+  "public.ledger_platform_reserve_limits_set(bigint,bigint,bigint,timestamp with time zone,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_platform_reserve_position(timestamp with time zone)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.ledger_platform_reserve_record(text,bigint,text,text,text,text)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.ledger_post_donation(uuid)": {
    "from": "0001",
    "roles": [
@@ -3753,6 +3765,54 @@
    }
   },
   "ledger_payout_rules": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_platform_reserve_limits": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "ledger_platform_reserve_movements": {
    "DELETE": {
     "from": "0001",
     "roles": []

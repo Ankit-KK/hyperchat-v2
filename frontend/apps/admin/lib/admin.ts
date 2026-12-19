@@ -944,14 +944,18 @@ export type LedgerTotal = {
 };
 /** A payout block in force for the creator (0084): its scope and reason, and how many; never a payment id. */
 export type LedgerPayoutBlock = { scope: "creator" | "donation"; reason: string; count: number };
-/** What 0090's batch close would record instead of paying the creator; the first that applies, or null. */
-export type LedgerExclusion = "account_missing" | "account_unverified" | "fx_unreconciled";
+/** A provider's payout gate (0084): while no provider is ok, the batch close refuses the whole batch. */
+export type LedgerPayoutGate = { provider: string; ok: boolean; reasons: string[] };
+/** What the batch close would record instead of paying the creator; the first that applies, or null. */
+export type LedgerExclusion =
+  "account_missing" | "account_unverified" | "fx_unreconciled" | "payout_gate_closed" | "payout_block";
 export type LedgerSummary = {
   mode: string;
   streamer_id: string;
   as_of: string;
   basis: string;
   payout_blocks: LedgerPayoutBlock[];
+  payout_gate: LedgerPayoutGate[];
   excluded_reason: LedgerExclusion | null;
   eligible_net_inr_paise: number;
   reserved_inr_paise: number;
