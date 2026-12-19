@@ -77,9 +77,34 @@ async def buyable_sounds(creator: dict, library: "HypersoundLibrary", repo) -> d
     both use this, so what can be heard is exactly what can be bought."""
     sounds = (await library.sounds()).sounds
     base = library.store.public_url("")
-    # only library objects, because OBS plays nothing else (app.obs.media)
+    # library objects, and with a usable board the creator's own sounds on it: what app.obs.media will serve
     allowed = {s.audio_url: unquote(s.audio_url.removeprefix(base)) for s in sounds}
     if creator["soundboard_enabled"]:  # usable board (as the public board): only what it shows
         platform, own = await repo.soundboard_slots(creator["streamer_slug"])
-        allowed = soundboard.sellable(allowed, platform, own)
+        allowed = soundboard.sellable(allowed, platform, own, creator["streamer_slug"])
     return allowed
+
+
+def recorded_keys(url: str) -> list[str]:
+    """The object keys a recorded donation URL can name, whatever public base it was written under: its last path
+    segments, as `hypersounds/<name>` or `soundboards/<slug>/<file>`. Candidates only: the caller must find one among
+    the keys that are sellable now."""
+    tail = url.partition("?")[0].partition("#")[0].split("/")
+    return [unquote("/".join(tail[-n:])) for n in (3, 2) if len(tail) > n and tail[-n] in ("hypersounds", "soundboards")]
+
+
+async def buyable_key(creator: dict, url: str, library: "HypersoundLibrary", repo, *, recorded: bool = False
+                      ) -> str | None:
+    """The object key behind one sound, or None. A donor's URL is looked up as the lists show it. With recorded=True
+    (a later payment attempt: the URL the first attempt stored, under whatever base was current then) it is matched by
+    object key instead, so a changed public base cannot refuse a sound that is still for sale. A creator's own sound
+    must also exist in this bucket (the library ones are listed from it): a row can name an object never stored here."""
+    allowed = await buyable_sounds(creator, library, repo)
+    key = (next((k for k in recorded_keys(url) if k in allowed.values()), None) if recorded else allowed.get(url))
+    if key is not None and key.startswith("soundboards/"):
+        try:
+            if await library.store.head_object(key) is None:
+                return None
+        except StorageError:
+            raise ApiError(502, UNAVAILABLE, "library_head_failed") from None
+    return key

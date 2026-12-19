@@ -24,6 +24,7 @@ from app.jobs.queue import enqueue
 from app.legal import viewer
 from app.payments import accounting, rules
 from app.realtime import outbox
+from app.soundboard.repository import SoundboardRepository
 
 log = logging.getLogger("hyperchat.payments")
 # OD-7 (W4 B): a settle error of these classes is the connection's or the server's, not the evidence's: it fails the
@@ -48,6 +49,10 @@ HEALTH_MESSAGES = {  # streamer_payment_health.error_message: never a secret or 
     "invalid_key": "razorpay rejected the credentials",
     "network_error": "razorpay api unreachable",
 }
+
+
+class SoundRemoved(Exception):
+    """The creator's own sound left their board before the donation could be written."""
 
 
 class PaymentRepository:
@@ -98,6 +103,15 @@ class PaymentRepository:
         row = {"payment_provider": "razorpay", "intent_id": None, **row}
         routing = row.pop("routing", None)
         async with self._conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            if row.get("soundboard_key"):
+                # The creator's soundboard lock (every hide, delete, replace and swap takes it): either this donation
+                # commits first, and its audio is then kept, or the removal does and nothing is written.
+                await SoundboardRepository._lock(cur, row["streamer_id"])
+                await cur.execute("SELECT 1 FROM public.streamer_soundboard_slots s JOIN public.streamers c "
+                                  "ON c.streamer_slug = s.streamer_slug WHERE c.id = %s AND s.is_visible "
+                                  "AND s.audio_key = %s", (row["streamer_id"], row["soundboard_key"]))
+                if await cur.fetchone() is None:
+                    raise SoundRemoved()
             if routing is not None and row["intent_id"] is None:  # migration 0076: a new donation intent (OD-S01-3)
                 terms = routing.get("viewer_terms")  # 0092: checked and stamped by the intents trigger
                 await cur.execute("INSERT INTO public.donation_intents (streamer_id, status_token_hash, country, "
