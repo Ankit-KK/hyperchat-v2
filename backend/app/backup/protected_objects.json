@@ -297,6 +297,24 @@
     "hyperchat_app"
    ]
   },
+  "public.alert_channel_result(boolean,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.alert_delivery_health()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_readonly"
+   ]
+  },
+  "public.alert_next_attempt_at()": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_readonly"
+   ]
+  },
   "public.auth_guard_admin_identity_link()": {
    "from": "0001",
    "roles": []
@@ -1592,7 +1610,29 @@
     "hyperchat_app"
    ]
   },
+  "public.system_alert_acknowledge(uuid,text,text)": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.system_alert_batch_delivered(uuid[],text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_alertdelivery"
+   ]
+  },
+  "public.system_alert_channel_wait(double precision)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_alertdelivery"
+   ]
+  },
   "public.system_alert_claim(integer,double precision)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_alertdelivery"
+   ]
+  },
+  "public.system_alert_claim_batch()": {
    "from": "0001",
    "roles": [
     "hyperchat_alertdelivery"
@@ -1602,6 +1642,13 @@
    "from": "0001",
    "roles": [
     "hyperchat_alertdelivery"
+   ]
+  },
+  "public.system_alert_delivery_status(timestamp with time zone,jsonb)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app",
+    "hyperchat_readonly"
    ]
   },
   "public.system_alert_rearm(uuid,text,text)": {
@@ -2357,6 +2404,28 @@
     "roles": [
      "hyperchat_readonly"
     ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "alert_delivery_state": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": []
    },
    "TRUNCATE": {
     "from": "0001",
@@ -6127,5 +6196,5 @@
    }
   }
  },
- "through": "0101"
+ "through": "0107"
 }

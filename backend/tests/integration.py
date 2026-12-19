@@ -132,6 +132,13 @@ def fixture_db() -> psycopg.Connection:
     return conn
 
 
+def wipe_alerts() -> None:
+    """Empty system_alerts and a channel that never failed (migrations 0054, 0107: no runtime role writes either)."""
+    with fixture_db() as conn:
+        conn.execute("DELETE FROM public.system_alerts")
+        conn.execute("DELETE FROM public.alert_delivery_state")  # as after the migration: created on first use
+
+
 def moderate(did: str, status: str, role: str = "hyperchat_app") -> None:
     """Fixture: change a donation's moderation_status as `role`, writing the moderation_actions audit row the 0055
     guard now requires of a runtime role (as dashboard.moderate() does, in one transaction). role=None runs as the

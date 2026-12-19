@@ -23,6 +23,7 @@ const verifySession = vi.fn(async () => ({ ok: true, data: { aal: 2 } }));
 vi.mock("../lib/stepup", () => ({ verifySession, registerPasskey: vi.fn() }));
 // The screens have their own tests (screens.test.tsx); here only whether the shell lets them show.
 vi.mock("./applications", () => ({ Applications: () => <p>applications screen</p> }));
+vi.mock("./alert-delivery-banner", () => ({ AlertDeliveryBanner: () => null }));
 vi.mock("./invites", () => ({ Invites: () => <p>invitations screen</p> }));
 const { AdminShell } = await import("./admin-shell");
 

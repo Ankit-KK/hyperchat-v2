@@ -6644,9 +6644,33 @@
         ]
       }
     },
+    "/api/v1/admin/alert-delivery": {
+      "get": {
+        "description": "Is anybody being told (docs/alerting.md): when delivery last worked or since when it fails, and how many alerts\nwait, need manual resolution, expired or were acknowledged. Counts and times only.",
+        "operationId": "alert_delivery_health_api_v1_admin_alert_delivery_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Alert Delivery Health Api V1 Admin Alert Delivery Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Alert Delivery Health",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/alerts": {
       "get": {
-        "description": "Operator failure alerts (docs/alerting.md), newest first: source, severity, kind, reason code, entity ids,\ncreated_at and notified_at (null = not delivered); optionally one kind and/or one delivery state.",
+        "description": "Operator failure alerts (docs/alerting.md), newest first: source, severity, kind, reason code, entity ids,\ncreated_at, notified_at (null = not delivered) and `delivery`: its status (pending_delivery, scheduled_retry with\nnext_attempt_at, delivered, manual_resolution_required, manually_resolved with who, when and why), decided by the\ndatabase rule the delivery itself follows; optionally one kind and/or delivered or not.",
         "operationId": "list_alerts_api_v1_admin_alerts_get",
         "parameters": [
           {
