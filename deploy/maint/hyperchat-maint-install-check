@@ -29,7 +29,7 @@ check_mode() { # check_mode PATH EXPECTED_"owner group mode"
 }
 
 echo "== drop-ins vs the host's units"
-if [ -n "$REPO" ]; then src="$REPO/deploy/maint/dropins"; else src=/etc/systemd/system; fi
+if [ -n "$REPO" ]; then src="$REPO/deploy/maint/dropins"; else src=${HYPERCHAT_MAINT_UNITDIR:-/etc/systemd/system}; fi   # the variable is for the tests
 found=0
 for d in "$src"/*.service.d; do
   [ -d "$d" ] || continue

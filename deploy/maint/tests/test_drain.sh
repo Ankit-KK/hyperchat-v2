@@ -239,6 +239,42 @@ check "reported although its trigger is older than the second maintenance, and a
 check "the unverified report no longer says 'skipped: none'" grep -q 'skipped: hyperchat-dev-pgbackup.service' "$HYPERCHAT_MAINT_RUNDIR/alert/boot-unverified"
 check "both records are consumed" bash -c "! ls '$HYPERCHAT_MAINT_STATEDIR'/holder.state* 2>/dev/null"
 echo inactive >"$D/hyperchat-dev-pgbackup.service.active"
+echo "# 16b. the off-site copy queued behind that backup: inactive with a job pending, reported as well; unreadable stays unread"
+rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/* "$HYPERCHAT_MAINT_STATEDIR"/notrun/*; echo activating >"$D/hyperchat-dev-pgbackup.service.active"
+unit hyperchat-dev-offsite.service inactive static; echo 4711 >"$D/hyperchat-dev-offsite.service.Job"
+unit apt-daily-upgrade.service inactive static; touch "$D/apt-daily-upgrade.service.Job-fails"
+end_boot_under_lock "second maintenance"
+check "recorded as waiting" grep -qx 'waiting=hyperchat-dev-offsite.service' "$HYPERCHAT_MAINT_STATEDIR/holder.state"
+check "a pending job that cannot be read is unread" grep -qx 'unread=apt-daily-upgrade.service' "$HYPERCHAT_MAINT_STATEDIR/holder.state"
+"$DRAIN" boot-check 2>/dev/null
+check "boot-check reports the off-site copy" grep -q '^kind=notrun' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
+check "...and the backup" grep -q '^kind=notrun' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-pgbackup.service"
+rm -f "$D"/*.Job "$D"/*-fails; echo inactive >"$D/hyperchat-dev-pgbackup.service.active"
+echo "# 16c. a failing systemctl call in the boot check is 'undetermined', never the end of it"
+for p in LastTriggerUSec LoadState; do
+  rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*; echo $((now + 600)) >"$D/hyperchat-dev-pgbackup.timer.lasttrigger"; rm -f "$D/hyperchat-dev-offsite.timer.lasttrigger"
+  end_boot_under_lock "library restart"; touch "$D/hyperchat-dev-offsite.timer.$p-fails"
+  "$DRAIN" boot-check 2>/dev/null; expect_rc "$p fails for one timer: boot-check completes" 0 $?
+  check "$p: the backup found before it is alerted" grep -q '^kind=notrun' "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-pgbackup.service"
+  check "$p: the unreadable one is undetermined" grep -q 'hyperchat-dev-offsite.*could not be read' "$HYPERCHAT_MAINT_RUNDIR/alert/boot-undetermined"
+  rm -f "$D"/*-fails
+done
+rm -f "$HYPERCHAT_MAINT_RUNDIR"/alert/*; printf 'kind=notrun\ntext=recorded earlier\n' >"$HYPERCHAT_MAINT_STATEDIR/notrun/hyperchat-dev-offsite.service"
+mkdir -p "$T/nocut"; printf '#!/bin/sh\nexit 1\n' >"$T/nocut/cut"; chmod +x "$T/nocut/cut"
+env -u HYPERCHAT_MAINT_BOOT_START PATH="$T/nocut:$PATH" "$DRAIN" boot-check 2>/dev/null; rc=$?
+check "any other failure (exit $rc): what was recorded still goes out" test "$rc" != 0 -a -e "$HYPERCHAT_MAINT_RUNDIR/alert/hyperchat-dev-offsite.service"
+check "...with a could-not-determine alert" grep -q 'failed half-way' "$HYPERCHAT_MAINT_RUNDIR/alert/boot-undetermined"
+echo "# 16d. a maintenance that starts during the boot check keeps its own record"
+echo $((now + 600)) >"$D/hyperchat-dev-offsite.timer.lasttrigger"; end_boot_under_lock "library restart"
+cat >"$D/on-LastTriggerUSec" <<EOF
+#!/usr/bin/env bash
+rm -f "\$0"; setsid "$LOCK" run --reason during-boot-check -- sleep 38 >/dev/null 2>&1 &
+for _ in \$(seq 50); do grep -q during-boot-check "$HYPERCHAT_MAINT_STATEDIR/holder.state" 2>/dev/null && exit 0; sleep 0.1; done
+EOF
+chmod +x "$D/on-LastTriggerUSec"; "$DRAIN" boot-check 2>/dev/null
+check "the new maintenance's record is still there" grep -q '^reason=during-boot-check$' "$HYPERCHAT_MAINT_STATEDIR/holder.state"
+check "...and the old one was read and removed" bash -c "! ls '$HYPERCHAT_MAINT_STATEDIR'/holder.state.unread-* 2>/dev/null"
+pkill -x -f 'sleep 38'; wait_for 8 test ! -e "$HYPERCHAT_MAINT_STATEDIR/holder.state" || fail "the new maintenance never ended"
 echo "# 17. a record is removed when its alert was sent, not when it was queued"
 export HYPERCHAT_MAINT_NO_SYSTEMD=0 HYPERCHAT_MAINT_BOOT_TRIES=3; NR="$HYPERCHAT_MAINT_STATEDIR/notrun/hyperchat-dev-offsite.service"
 rm -f "$HYPERCHAT_MAINT_STATEDIR"/notrun/*; printf 'unit=hyperchat-dev-offsite.service\nat=x\ntext=stopped while waiting\n' >"$NR"; touch "$D/alert-fails"; : >"$D/alerts.log"

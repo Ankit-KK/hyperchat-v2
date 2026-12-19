@@ -110,24 +110,43 @@ hcm_boot_id() { echo "${HYPERCHAT_MAINT_BOOT_ID:-$(cat /proc/sys/kernel/random/b
 # hcm_host_state -> down (a shutdown or reboot is queued or under way) | up | unknown. `systemctl reboot` returns as soon as
 # the reboot is queued, and logind may delay it for its inhibitors: PreparingForShutdown is already true then, while
 # is-system-running says "stopping" only once the shutdown job exists. Late in a shutdown neither may answer: once "down" was
-# seen (by anyone who can write the marker, which the reboot wipes with /run), "unknown" means down until somebody sees "up".
+# seen (by anyone who can write the marker, which the reboot wipes with /run), "unknown" means down until somebody sees "up",
+# for at most 30 minutes: no shutdown takes longer, and a host whose logind is broken must not refuse its backups for good.
+# "up" needs both answers: logind that does not answer may be about to reboot the host while systemd still says "running".
 hcm_host_state() {
   local s; s=$(hcm_ask_host_state)
   case $s in
     down) hcm_mark_down ;;
     up) rm -f "$HCM_RUNDIR/going-down" 2>/dev/null || true ;;
-    *) if [ -e "$HCM_RUNDIR/going-down" ]; then s=down; fi ;;
+    *) if [ -n "$(find "$HCM_RUNDIR/going-down" -mmin -30 2>/dev/null)" ]; then s=down; fi ;;
   esac
+  echo "$s"
+}
+# hcm_settled_host_state: the same, asking again for a few seconds while the answer is unknown (logind restarting)
+hcm_settled_host_state() {
+  local s i
+  for i in 1 2 3; do s=$(hcm_host_state); [ "$s" = unknown ] && [ "$i" -lt 3 ] || break; sleep 1; done
   echo "$s"
 }
 hcm_mark_down() { { : >"$HCM_RUNDIR/going-down"; } 2>/dev/null || true; }
 hcm_ask_host_state() {
-  if [ "$(timeout 5 "$HCM_BUSCTL" get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager PreparingForShutdown 2>/dev/null)" = "b true" ]; then echo down; return; fi
+  local preparing
+  preparing=$(timeout 5 "$HCM_BUSCTL" get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager PreparingForShutdown 2>/dev/null) || preparing=""
+  if [ "$preparing" = "b true" ]; then echo down; return; fi
   case $(timeout 5 "$HCM_SYSTEMCTL" is-system-running 2>/dev/null) in
     stopping) echo down ;;
-    running|degraded|starting|initializing|maintenance) echo up ;;
+    running|degraded|starting|initializing|maintenance) if [ "$preparing" = "b false" ]; then echo up; else echo unknown; fi ;;
     *) echo unknown ;;
   esac
+}
+
+# hcm_set_aside_holder: renames a holder record of a previous boot, so that whoever reads (and then deletes) it never touches
+# the record of a maintenance that starts meanwhile. Check and rename are one step under a lock on the state directory.
+hcm_set_aside_holder() {
+  ( flock -w 10 9 || true
+    hs="$HCM_STATEDIR/holder.state"
+    if [ -e "$hs" ] && ! grep -qx "boot_id=$(hcm_boot_id)" "$hs"; then mv -f "$hs" "$hs.unread-$(date +%s)-$BASHPID"; fi
+  ) 9<"$HCM_STATEDIR"
 }
 
 # hcm_holder_ancestor -> prints "PID START" when this process descends from the live holder on record. The exported

@@ -181,19 +181,23 @@ holders_report() {  # on a busy refusal: say who holds what
 
 persist_holder() {  # /var/lib/hyperchat-maint/holder.state: survives a reboot, so boot-check can tell, without any log, that a
   # maintenance held the lock when the host went down (and since when); cleanup removes it unless the host is going down
-  local tmp u hs="$HCM_STATEDIR/holder.state"
+  local tmp u a jid hs="$HCM_STATEDIR/holder.state"
   install -d -m 0700 -o "$HCM_OWNER_UID" "$HCM_STATEDIR"
-  # a record of the previous boot that boot-check has not read yet is not overwritten
-  if [ -e "$hs" ] && ! grep -qx "boot_id=$(hcm_boot_id)" "$hs"; then mv -f "$hs" "$hs.unread-$(date +%s)-$$"; fi
+  hcm_set_aside_holder   # a record of the previous boot that boot-check has not read yet is not overwritten
   tmp=$(mktemp "$HCM_STATEDIR/.holder.XXXXXX")
   { echo "boot_id=$(hcm_boot_id)"; echo "since_epoch=$1"; echo "pid=$$"
     echo "start=$2"; echo "reason=$(hcm_safe_text "$REASON")"
-    # we hold the lock exclusively, so a must-not-skip job that is activating now has been waiting since an EARLIER
-    # maintenance: its trigger is older than since_epoch and only this line tells boot-check about it
+    # We hold the lock exclusively, so a must-not-skip job that is activating now has been waiting since an EARLIER
+    # maintenance, and one that is not started but has a job pending is queued behind such a job (off-site after pgbackup):
+    # their triggers are older than since_epoch and only these lines tell boot-check about them.
     for u in $HCM_FOREVER; do
-      case $("$HCM_SYSTEMCTL" show -p ActiveState --value "$u.service" 2>/dev/null) in
-        activating) echo "waiting=$u.service" ;;
+      a=$("$HCM_SYSTEMCTL" show -p ActiveState --value "$u.service" 2>/dev/null) || a=""
+      case $a in
         "") echo "unread=$u.service" ;;
+        activating) echo "waiting=$u.service" ;;
+        inactive|failed)
+          if ! jid=$("$HCM_SYSTEMCTL" show -p Job --value "$u.service" 2>/dev/null); then echo "unread=$u.service"
+          elif [ -n "$jid" ] && [ "$jid" != 0 ]; then echo "waiting=$u.service"; fi ;;
       esac
     done; } >"$tmp"
   chmod 0600 "$tmp"; mv -f "$tmp" "$hs"
@@ -204,11 +208,11 @@ cleanup() {
   if [ -n "${WROTE_HOLDER:-}" ] && [ -f "$HCM_RUNDIR/holder" ] && grep -qx "pid=$$" "$HCM_RUNDIR/holder"; then rm -f "$HCM_RUNDIR/holder"; fi
   if [ -n "${WROTE_HOLDER:-}" ] && grep -qx "pid=$$" "$HCM_STATEDIR/holder.state" 2>/dev/null; then
     # an orderly reboot ends this run with SIGTERM or after `systemctl reboot` returned: boot-check needs the record then.
-    # Ended by a signal with the host state unreadable, it is kept as well: a false alarm at boot beats a lost backup.
-    # The going-down marker then also keeps a job that is granted our lock from starting.
-    hst=$(hcm_host_state)
-    if [ "$hst" = unknown ] && [ "${SIGNALLED:-0}" = 1 ]; then hcm_mark_down; hst="unknown, taken as down"; fi
-    if [ "$hst" != up ] && [ "$hst" != unknown ]; then hcm_log "host state $hst: keeping $HCM_STATEDIR/holder.state for the boot check"
+    # With the host state unreadable it is kept as well: a false alarm at boot beats a lost backup. Ended by a signal on top
+    # of that, the going-down marker also keeps a job that is granted our lock from starting.
+    hst=$(hcm_settled_host_state)
+    if [ "$hst" = unknown ] && [ "${SIGNALLED:-0}" = 1 ]; then hcm_mark_down; fi
+    if [ "$hst" != up ]; then hcm_log "host state $hst: keeping $HCM_STATEDIR/holder.state for the boot check"
     else rm -f "$HCM_STATEDIR/holder.state"; fi
   fi
   grep -lx "by=$$" "$HCM_RUNDIR"/allow/* 2>/dev/null | xargs -r rm -f || true
@@ -274,7 +278,7 @@ cmd_run() {
     break
   done
   trap - TERM INT HUP
-  if [ "$SIGNALLED" = 0 ] && [ "$(hcm_host_state)" = down ]; then  # e.g. `run -- systemctl reboot`, which returns at once
+  if [ "$SIGNALLED" = 0 ] && [ "$(hcm_settled_host_state)" = down ]; then  # e.g. `run -- systemctl reboot`, which returns at once
     hcm_log "command exited $rc; the host is going down: keeping the lock until it does, so no waiting job starts now"
     while [ "$(hcm_host_state)" = down ]; do sleep 1; done
   fi

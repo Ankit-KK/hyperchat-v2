@@ -8,7 +8,9 @@ D=${FAKE_SYSTEMD_DIR:?}
 prop() { cat "$D/$1.$2" 2>/dev/null; }
 case ${1:-} in
   is-system-running) cat "${SYSTEM_STATE:?}" ;;
-  show) u=${!#}  # show -p PROP --value [--timestamp=unix] UNIT
+  show) u=${!#}  # show -p PROP --value [--timestamp=unix] UNIT; <unit>.<prop>-fails: the call fails; on-<prop>: a hook
+    [ ! -e "$D/$u.$3-fails" ] || exit 1
+    if [ -x "$D/on-$3" ]; then "$D/on-$3"; fi
     case $3 in
       LastTriggerUSec) if [ -e "$D/$u.lasttrigger" ]; then  # systemd 255 prints the calendar form even with --timestamp=unix
           if [ -e "$D/datefmt" ]; then date -u -d "@$(cat "$D/$u.lasttrigger")" '+%a %Y-%m-%d %H:%M:%S UTC'; else echo "@$(cat "$D/$u.lasttrigger")"; fi
@@ -16,7 +18,7 @@ case ${1:-} in
       LoadState) if [ -e "$D/$u.active" ]; then echo loaded; else echo not-found; fi ;;
       MainPID) if [ "$(prop "$u" active)" = active ] && [ "${u##*.}" = service ]; then echo 4242; else echo 0; fi ;;
       ActiveState) prop "$u" active || echo inactive ;;
-      *) prop "$u" "$3" ;;   # After, Job, Result: <unit>.<property>
+      *) prop "$u" "$3" || true ;;   # After, Job, Result: <unit>.<property>
     esac ;;
   kill) shift; while [ "${1#--}" != "$1" ]; do shift; done; u=${1:?}; echo "kill $u" >>"$D/calls.log"; [ -e "$D/$u.active" ] || exit 5
     if [ -e "$D/$u.ignoreterm" ]; then :; elif [ -e "$D/$u.slowstop" ]; then ( sleep "$(cat "$D/$u.slowstop")"; echo inactive >"$D/$u.active" ) & else echo inactive >"$D/$u.active"; fi ;;

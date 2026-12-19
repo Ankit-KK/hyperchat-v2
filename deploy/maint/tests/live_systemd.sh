@@ -306,11 +306,16 @@ t=\$(date +%s); sleep 1; systemctl start --no-block hcmaint-test-tight.service; 
 timeout 30 \$L allow hcmaint-test-tight.service -- systemctl start hcmaint-test-tight.service || exit 22
 t=\$(date +%s); sleep 1; systemctl start --no-block hcmaint-test-tight.service; waiting \$t || exit 23
 printf 'pid=2147483000\\nstart=1\\n' >$R/run/allow/hcmaint-test-tight.service   # a stale marker must not stop the predecessor fix
+# what a second maintenance (its own lock and state) records of the waiting unit and of the one queued behind it
+systemctl start --no-block hcmaint-test-job.service; sleep 0.5
+HYPERCHAT_MAINT_LOCK=$R/lock/second HYPERCHAT_MAINT_JOBS_LOCK=$R/lock/second-jobs HYPERCHAT_MAINT_RUNDIR=$R/run2 HYPERCHAT_MAINT_STATEDIR=$R/state2 \\
+  HYPERCHAT_MAINT_FOREVER_TIMERS="hcmaint-test-tight hcmaint-test-job hcmaint-test-pg" \$L run -- cp $R/state2/holder.state $R/second.state
 timeout 30 \$L allow hcmaint-test-job.service -- systemctl start hcmaint-test-job.service || exit 24
 KIT
 : >"$R/marks/tight"; : >"$R/marks/job"
 bash "$MB/hyperchat-maint-lock" run --reason kit -- bash "$R/kit.sh" 2>"$R/kit.err"; expect "a kit that joins a waiting run, then starts a unit ordered after one (21-24 = the step that failed)" 0 $?
 expect "both waiting runs happened" 2 "$(wc -l <"$R/marks/tight")"; expect "the unit ordered after it ran" 1 "$(wc -l <"$R/marks/job")"
+expect "a second maintenance records the waiting and the queued unit, and not the third" "waiting=hcmaint-test-tight.service waiting=hcmaint-test-job.service" "$(grep -E '^(waiting|unread)=' "$R/second.state" | tr '\n' ' ' | sed 's/ $//')"
 check "the predecessor was let in because of the queued start" grep -q 'queued behind hcmaint-test-tight.service' "$R/kit.err"
 rm -rf /run/systemd/system/hcmaint-test-{pgb,job,tight}.service.d; systemctl daemon-reload
 

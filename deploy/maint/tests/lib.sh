@@ -62,7 +62,7 @@ shared_count() {  # processes (other than this shell) holding LOCKFILE open: the
   find /proc/[0-9]*/fd -maxdepth 1 -lname "$1" 2>/dev/null | grep -vc "^/proc/$$/" || true
 }
 printf '#!/bin/sh\n[ "$1" = is-system-running ] && cat "$SYSTEM_STATE"\nexit 0\n' >"$T/bin/systemctl"
-printf '#!/bin/sh\n[ -e "%s" ] && echo "b true" || echo "b false"\n' "$T/preparing" >"$T/bin/busctl"
+printf '#!/bin/sh\n[ -e "%s" ] && exit 1\n[ -e "%s" ] && echo "b true" || echo "b false"\n' "$T/busctl-fails" "$T/preparing" >"$T/bin/busctl"
 # as-unit CMD...: runs CMD as systemd would start it: no inherited holder environment, not a descendant of the holder
 cat >"$T/bin/as-unit" <<'EOF'
 #!/usr/bin/env bash

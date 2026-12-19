@@ -157,7 +157,7 @@ while :; do
   elapsed=$(( $(date +%s) - t0 ))
   case $frc in
     0) # a reboot may be what ended the maintenance: a job started now would be killed half-way
-       if [ "$contended" = 1 ] && [ "$(hcm_host_state)" = down ]; then stopped_while_waiting; fi
+       if [ "$contended" = 1 ] && [ "$(hcm_settled_host_state)" = down ]; then stopped_while_waiting; fi
        [ "$elapsed" -gt 0 ] && hcm_log "$UNIT: lock granted after ${elapsed}s"
        trap - TERM INT; run_job "" "$@" ;;
     99) contended=1; fails=0

@@ -246,13 +246,14 @@ from three independent sources (owner requirement 2026-12-14):
 1. **No log needed.** `hyperchat-maint-lock run` keeps `/var/lib/hyperchat-maint/holder.state` (boot id, since when,
    reason) while it holds the lock and removes it at the end, **except when the host is going down** (logind's
    `PreparingForShutdown` or systemd's `stopping`): an orderly reboot ends the run with SIGTERM, and the record must
-   outlive it. Once "going down" was seen, no answer at all counts as going down too, until a clear "running". If the previous
+   outlive it. Once "going down" was seen, no answer at all counts as going down too, until a clear "running" (for 30 minutes at most). The record is also kept when the
+   state cannot be read: logind not answering is "unknown" even while systemd still says "running". If the previous
    boot left the record, the boot check reads each forever-job timer's `LastTriggerUSec`
    (systemd's own `Persistent=` stamp): a trigger after the maintenance took the lock and before this boot started is a run
    that waited and never happened, alerted as `notrun`, unless the record says the unit succeeded inside an `allow` window
    (`ran=`). A timer whose last trigger cannot be read is alerted as could-not-determine. This covers
    `hyperchat-dev-pgbackup`, whose sandbox cannot write outside the backup directory. With back-to-back maintenance the
-   record also lists the jobs that were already waiting when it began (`waiting=`): they are reported although their trigger
+   record also lists the jobs that were already waiting, or queued behind a waiting one, when it began (`waiting=`): they are reported although their trigger
    is older.
 2. `/var/lib/hyperchat-maint/notrun/<unit>` records the wrapper writes when it is stopped while waiting or the wait itself
    fails, removed when the unit next runs (off-site and

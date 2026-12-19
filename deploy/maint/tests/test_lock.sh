@@ -251,7 +251,18 @@ echo running >"$SYSTEM_STATE"
 wait_for 5 grep -q stopping "$SYSTEM_STATE"; sleep 1.5; check "reboot queued: held" exclusive_held "$HYPERCHAT_MAINT_LOCK"
 echo running >"$SYSTEM_STATE"; wait "$holder"; expect_rc "reboot cancelled: the run ends" 0 $?
 check "...record and down marker are gone" test ! -e "$REC" -a ! -e "$HYPERCHAT_MAINT_RUNDIR/going-down"
-rm -f "$REC"
+echo "# 11d. logind does not answer while systemd still says running: unknown, so the record is kept"
+rm -f "$REC"; touch "$T/busctl-fails"
+"$LOCK" run --reason reboot -- true 2>/dev/null
+check "not signalled: the record stays" test -s "$REC"
+check "...and without a signal nothing is marked as going down" test ! -e "$HYPERCHAT_MAINT_RUNDIR/going-down"
+rm -f "$REC"; "$LOCK" run -- sleep 37 2>/dev/null & holder=$!; wait_for 3 test -s "$REC"; kill -TERM "$holder"; wait "$holder" 2>/dev/null
+check "signalled: the record stays and the host is taken as going down" test -s "$REC" -a -e "$HYPERCHAT_MAINT_RUNDIR/going-down"
+touch -d '-31 minutes' "$HYPERCHAT_MAINT_RUNDIR/going-down"
+"$LOCK" run -- sleep 1.5 2>/dev/null & holder=$!; wait_for 3 exclusive_held "$HYPERCHAT_MAINT_LOCK"
+"$WRAP" --unit "$U" --wait forever -- true 2>/dev/null; expect_rc "a marker older than any shutdown does not refuse jobs for good" 0 $?
+wait "$holder"; rm -f "$T/busctl-fails" "$REC"; "$LOCK" run -- true 2>/dev/null
+check "logind answers again: the next run leaves no record" test ! -e "$REC"
 
 echo "# 12. --job-timeout bounds the job, not the wait"
 "$WRAP" --unit "$U" --wait 1 --job-timeout 1 -- sleep 5 2>/dev/null; expect_rc "job killed by timeout" 124 $?
@@ -282,5 +293,23 @@ HYPERCHAT_BACKUP_ENV=test HYPERCHAT_MAINT_JOBWRAP="$WRAP" bash "$PGB" 2>"$T/pgb.
 check "test runs never go through the wrapper" not grep -q 'starting job' "$T/pgb.err"
 HYPERCHAT_BACKUP_ENV=dev HYPERCHAT_BACKUP_RUN_AS=nobody HYPERCHAT_MAINT_JOBWRAP="$T/no-such-wrapper" bash "$PGB" 2>"$T/pgb.err" || true
 check "no wrapper installed: the script runs as before" bash -c "! grep -q 'starting job' '$T/pgb.err' && grep -q 'backup refused' '$T/pgb.err'"
+
+echo "# 16. the install check on an installed host asks for the unit's own group, not for /etc/group membership (stubs)"
+IC="$T/ic"; mkdir -p "$IC/bin" "$IC/units/hyperchat-rates.service.d"; DI="$IC/units/hyperchat-rates.service.d/50-hyperchat-maint.conf"
+cp "$MAINT/dropins/hyperchat-rates.service.d/50-hyperchat-maint.conf" "$DI"
+cat >"$IC/bin/systemctl" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *LoadState*) echo loaded ;;
+  *"-p User"*) echo nobody ;;
+  *SupplementaryGroups*) sed -n 's/^SupplementaryGroups=//p' "$DI" ;;
+  cat*) echo "# /etc/systemd/system/x"; cat "$MAINT/../systemd/hyperchat-rates.service" ;;
+esac
+EOF
+printf '#!/bin/sh\nexit 0\n' >"$IC/bin/systemd-analyze"; chmod +x "$IC/bin"/*
+ic() { PATH="$IC/bin:$PATH" HYPERCHAT_MAINT_UNITDIR="$IC/units" bash "$MAINT/hyperchat-maint-install-check" 2>&1 | grep 'hyperchat-rates.service:'; }
+ic >"$T/ic.out"; check "a user that is no member passes when the drop-in gives the group" bash -c "grep -q 'PASS hyperchat-rates.service: gets group hyperchat-maint' '$T/ic.out' && ! grep -q '^FAIL' '$T/ic.out'"
+sed -i '/^SupplementaryGroups=/d' "$DI"; ic >"$T/ic.out"
+check "without SupplementaryGroups= it fails" grep -q 'FAIL hyperchat-rates.service: runs as nobody without SupplementaryGroups=hyperchat-maint' "$T/ic.out"
 
 summary

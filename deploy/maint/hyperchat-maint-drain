@@ -57,7 +57,7 @@ WRAPPED_UNITS=${HYPERCHAT_MAINT_WRAPPED_UNITS:-"hyperchat-dev-pgbackup hyperchat
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 sc() { "$HCM_SYSTEMCTL" "$@"; }
 boot_id() { hcm_boot_id; }
-load_state() { sc show -p LoadState --value "$1" 2>/dev/null || echo not-found; }   # loaded | not-found | ...
+load_state() { sc show -p LoadState --value "$1" 2>/dev/null || echo unreadable; }   # loaded | not-found | ... (unreadable is never taken for absent)
 active_state() { sc is-active "$1" 2>/dev/null || true; }                            # active | inactive | failed | ...
 enabled_state() { sc is-enabled "$1" 2>/dev/null || true; }                          # enabled | disabled | static | ...
 is_busy() { local s; s=$(active_state "$1"); case " $BUSY_STATES " in *" $s "*) return 0 ;; *) return 1 ;; esac; }
@@ -246,12 +246,13 @@ cmd_resume() {
 # `hyperchat-maint-lock status`, and leaves hyperchat-maint-boot-check.service failed.
 report() { hcm_notrun "$1" "$3" "$2" || hcm_alert "$1" "$2" "$3" || true; }   # report KEY KIND TEXT
 deliver_records() {
-  local tries=${HYPERCHAT_MAINT_BOOT_TRIES:-5} i f k kind text left=""
+  local tries=${HYPERCHAT_MAINT_BOOT_TRIES:-5} i f k kind text rec left=""
   for ((i = 1; i <= tries; i++)); do
     left=""
     for f in "$HCM_STATEDIR"/notrun/*; do
       [ -f "$f" ] || continue
-      k=${f##*/}; kind=$(sed -n 's/^kind=//p' "$f"); text=$(sed -n 's/^text=//p' "$f")
+      k=${f##*/}; rec=$(cat "$f" 2>/dev/null) || continue   # settled meanwhile: the job has started
+      kind=$(sed -n 's/^kind=//p' <<<"$rec"); text=$(sed -n 's/^text=//p' <<<"$rec")
       case ${kind:=notrun} in notrun) [[ $text == *"systemctl start "* ]] || text="${text:-$k was stopped while waiting for the host maintenance lock}; start it by hand: systemctl start $k" ;; esac
       if HCM_ALERT_WAIT=1 hcm_alert "$k" "$kind" "$text"; then rm -f "$f"; else left="$left $k"; fi
     done
@@ -264,9 +265,18 @@ deliver_records() {
 }
 
 cmd_boot_check() {
-  local f n found=0 u units="" hs since="" hb bstart last undetermined="" from1="" ran jc jrc=0 state
+  local rc
   need_root
   install -d -m 0700 -o "$HCM_OWNER_UID" "$HCM_STATEDIR"; install -d -m 0755 -o "$HCM_OWNER_UID" "$HCM_STATEDIR/notrun" "$HCM_RUNDIR" "$HCM_RUNDIR/alert"
+  # what was recorded is delivered whatever happens to the collection
+  set +e; ( set -e; collect_records ); rc=$?; set -e
+  [ "$rc" = 0 ] || report boot-undetermined boot-unverified "the boot check itself failed half-way (status $rc): whether a backup, off-site copy or security update was skipped by the reboot could NOT be determined; see journalctl -u hyperchat-maint-boot-check.service"
+  deliver_records || exit 1
+  exit "$rc"
+}
+
+collect_records() {
+  local f n found=0 u units="" hs since="" hb bstart last undetermined="" from1="" ran jc jrc=0 state
   # every state file of a previous boot means timers came back although recorded as paused
   for f in "$HCM_STATEDIR"/drain-*.state; do
     [ -r "$f" ] || continue
@@ -284,7 +294,8 @@ cmd_boot_check() {
   #  (3) the previous boot's journal ("ALERT (stopped)" lines). When that journal is unavailable (volatile, rotated, vacuumed,
   #      or journalctl -b -1 fails) the check fails closed: it says it could not verify from the journal, with what (1) found.
   bstart=${HYPERCHAT_MAINT_BOOT_START:-$(( $(date +%s) - $(cut -d. -f1 /proc/uptime) ))}
-  for hs in "$HCM_STATEDIR"/holder.state "$HCM_STATEDIR"/holder.state.unread-*; do
+  hcm_set_aside_holder   # a maintenance may start, and write its own record, while we read
+  for hs in "$HCM_STATEDIR"/holder.state.unread-*; do
     [ -r "$hs" ] && [ "$(sed -n 's/^boot_id=//p' "$hs")" != "$(boot_id)" ] || continue
     since=$(sed -n 's/^since_epoch=//p' "$hs"); hb=$(sed -n 's/^reason=//p' "$hs")
     for u in $HCM_FOREVER; do
@@ -297,7 +308,7 @@ cmd_boot_check() {
       [ "$(load_state "$u.timer")" = not-found ] && continue
       # systemd 255 (DEV, Ubuntu 24.04) ignores --timestamp=unix with --value and prints "Mon 2026-12-14 13:17:58 UTC";
       # 259 prints "@1797022667"; both are read, anything else (n/a, empty) is undetermined
-      last=$(sc show -p LastTriggerUSec --value --timestamp=unix "$u.timer" 2>/dev/null)
+      last=$(sc show -p LastTriggerUSec --value --timestamp=unix "$u.timer" 2>/dev/null) || last=""
       case $last in @*) last=${last#@} ;; ""|n/a) last="" ;; *) last=$(date -u -d "$last" +%s 2>/dev/null || true) ;; esac
       if ! [[ $last =~ ^[0-9]+$ ]] || ! [[ $since =~ ^[0-9]+$ ]] || grep -qx "unread=$u.service" "$hs"; then undetermined="$undetermined $u"; continue; fi
       if [ -n "$ran" ] && [ "$ran" -ge "$last" ]; then continue; fi   # it succeeded inside an allow window after that trigger
@@ -330,8 +341,7 @@ cmd_boot_check() {
     hcm_log "boot check: previous-boot journal unavailable; reported as boot-unverified"
   fi
   [ -z "$units" ] || hcm_log "boot check: jobs not run before the reboot:$units"
-  deliver_records || exit 1
-  exit 0
+  return 0
 }
 iso() { date -u -d "@$1" +%FT%TZ 2>/dev/null || echo "$1"; }
 
