@@ -143,7 +143,7 @@ DEV moved to PostgreSQL 17, so a DEV host keeps the 15 binaries while any 15 set
 - **`live_operation_approved`:** always `false`. The tool never approves resuming live operation, never acknowledges
   a restore and never installs or replaces a witness. `live_operation_blockers` lists what remains, e.g.
   `kyc_witness_inconsistent`, `sessions_revoke_required`, `authority_reapply_required`, `stepup_state_unconfirmed`
-  (or `stepup_enforcement_behind`), `external_reconciliation_required`, `owner_approval_required`.
+  (or `stepup_enforcement_behind`), `transcription_restart_required`, `external_reconciliation_required`, `owner_approval_required`.
 
 **Exit codes:** 0 structurally valid with the witness consistent / not applicable; 3 structurally valid but the
 witness inconsistent, missing or not checked; 1 not structurally valid, or the check failed.
@@ -393,6 +393,33 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 
 `restore_check` also checks that the restored state matches the set's own manifest (`stepup_matches_manifest`).
 
+### Transcription after a restore (mandatory, every kind of restore; migration 0116)
+A donation gets at most 3 transcription requests and 3 provider calls, for good. A restore loses the records made after
+the set, and a set from before 0116 has none. So the history counts as used up: **every donation in the restored
+database is excluded for good** (owner decisions 2026-12-15, Q-88). Transcripts in the set stay readable; voice messages,
+playback and donations are not affected.
+
+The database notices most restores by itself and answers "stopped": another server, another database,
+`pg_restore --clean`, point-in-time recovery, a promotion, and a set from before 0116. It **cannot** notice a disk or VM
+snapshot, a copy of the data files or a data-only restore into existing tables. Therefore these steps are not optional.
+If a proof fails, leave the key out and the worker stopped.
+
+| Step | What | Proof |
+|---|---|---|
+| 1 | Before the restore: stop API and worker, and take `HYPERCHAT_SARVAM_API_KEY` out of the environment file **[APPROVAL]** | Both units are inactive; `grep -c '^HYPERCHAT_SARVAM_API_KEY=.' <file>` prints 0 (never print the value) |
+| 2 | Restore the set. If it is older than 0116, upgrade it to the release's revision | `alembic current` shows that revision |
+| 3 | As the owner role: `SELECT public.transcription_state()` | `stopped` is true. If it is false, the restore was not noticed (a snapshot): record it and go on |
+| 4 | As the owner role: `SELECT public.transcription_restart()` **[APPROVAL]** | `transcription_state()`: `restarted_at` is later than the restore, `stopped` is false and `donations_after` is 0 |
+| 5 | Start API and worker, still without the key | A transcription request answers 503 |
+| 6 | Put the key back only with a separate approval **[APPROVAL]** | The written approval |
+
+- **First activation:** steps 3 to 6. All voice messages received before it are excluded for good.
+- **A planned move** by dump and restore, or `pg_upgrade`, stops transcription too.
+- **Going back to an older release:** take the key out first (step 1). Keep the database at 0116: the older worker gets no
+  transcription job, and the records stay. The downgrade of 0116 refuses while a request or call is recorded; that is
+  intended, so never delete records to force it.
+- **A release older than 0116 on a database older than 0116** knows no limit. Never give it the key.
+
 ### Database corruption (server alive)
 1. **Contain:**
    - `systemctl stop hyperchat[-prod]-api hyperchat[-prod]-worker` **[APPROVAL]**.
@@ -414,6 +441,7 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
      admin revoke, deactivation) is live again otherwise. Rotating `HYPERCHAT_AUTH_SECRET` does **not** end sessions:
      sessions are found by the hash of their token, and the secret only signs CSRF tokens and the OAuth state.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
+   - **Transcription [APPROVAL]:** "Transcription after a restore", above.
 6. **Start the services [APPROVAL]:** verifier first, then API, worker, cleanup. **Hold media deletion first:** set `HYPERCHAT_MEDIA_CLEANUP_HOLD=true` in the environment's `api.env` before the cleanup timer can run: a restored database may not name files that exist in the bucket, and media has no backup. Clear it only after the data is checked.
 7. **Check:** `/health`, `check_isolation.sh`, the KYC admin view `witness.problem`, a test donation path (DEV first).
 
@@ -447,6 +475,7 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
      admin revoke, deactivation) is live again otherwise. Rotating `HYPERCHAT_AUTH_SECRET` does **not** end sessions:
      sessions are found by the hash of their token, and the secret only signs CSRF tokens and the OAuth state.
    - **Authority [APPROVAL]:** the mandatory re-apply step ("After every whole-database restore", above).
+   - **Transcription [APPROVAL]:** "Transcription after a restore", above. Leave `HYPERCHAT_SARVAM_API_KEY` out of the new `api.env` until its last step.
 8. **DNS:** TLS (certbot), DNS to the new IP.
 9. **Services [APPROVAL]:** verifier socket, API, worker, cleanup and backup timers.
 10. **Checks:** `check_isolation.sh`, smoke tests (`deploy/README.md`).
@@ -475,7 +504,7 @@ it. A line with `refused_fields` had a value the logger refused; only the field'
 3. If a migration completed but the release must go back:
    - code rollback first;
    - `alembic downgrade` only by explicit decision (several downgrades refuse once data depends on them, e.g. 0023 after enforcement left draft);
-   - otherwise restore the pre-deploy set **[APPROVAL]** and handle the witness, the sessions step, the authority step and reconciliation as above.
+   - otherwise restore the pre-deploy set **[APPROVAL]** and handle the witness, the sessions step, the authority step and reconciliation as above, and transcription.
 
 ### KYC witness mismatch
 `kyc_enforcement_witness_mismatch` (critical) or `witness.problem` in the admin view:

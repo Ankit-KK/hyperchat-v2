@@ -4,7 +4,7 @@ moderation   the deterministic TTS safety filter (ported from legacy _shared/mod
 text         TTS text: sanitising, HTML-entity decoding, emoji names, hype lines, audio tags
 providers    MiniMax, ElevenLabs (speech, sound effects, music), Sarvam (transcription) over httpx
 silence      the silent fallback MP3
-handlers     the donation_audio and voice_transcription job handlers
+handlers     the donation_audio and transcription job handlers
 repository   SQL used by the handlers
 transcriptions  the dashboard transcription endpoints' use-cases
 data/        vendored data: moderation dictionaries, hype lines, pinned CLDR Hindi emoji names

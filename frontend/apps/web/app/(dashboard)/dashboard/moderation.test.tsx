@@ -368,6 +368,34 @@ describe("the queue", () => {
     expect(screen.getByText("great stream")).toBeTruthy();
     expect(names().filter((n) => n === "requestTranscription")).toHaveLength(1);
   });
+
+  // the API's three refusals (app/audio/transcriptions.py REFUSALS): the creator sees each one as it is
+  it.each([
+    [409, "This voice message is too old to be transcribed. You can still play it."],
+    [
+      409,
+      "This voice message was already tried the maximum number of times and cannot be transcribed again.",
+    ],
+    [503, "Transcription is not available right now."],
+  ])("says why a voice message cannot be transcribed (%i %s)", async (status, text) => {
+    answers.queue = () =>
+      ok({
+        donations: [item({ message: null, voice_message_url: "https://b/v.webm" })],
+        pending_count: 1,
+        next_cursor: null,
+        has_more: false,
+      });
+    answers.transcription = () => ok({ status: "none", transcript: null });
+    answers.requestTranscription = () => fail(status, text);
+    await open();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Transcript" }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Transcribe" }));
+    });
+    expect(screen.getByText(text)).toBeTruthy();
+  });
 });
 
 describe("bans and moderators", () => {
