@@ -119,9 +119,9 @@ async def lifespan(app: FastAPI):
     app.state.hypersounds = HypersoundLibrary(store)
     payment_accounts = PaymentAccounts.from_settings(settings)
     if app.state.db.enabled:
-        auth_db = single_connection_factory(settings.db_conninfo(role="auth")) if settings.db_auth_user else None
-        if auth_db is None:  # migration 0024: without it the general role cannot write admin credentials/sessions
-            log.error("HYPERCHAT_DB_AUTH_USER is not set: administrators cannot sign in")
+        if not settings.db_auth_user:  # 0024 and Q-16: the general role may not read or write sign-in secrets
+            raise PreconditionError("Refusing to start: HYPERCHAT_DB_AUTH_USER is not set (nobody could sign in)")
+        auth_db = single_connection_factory(settings.db_conninfo(role="auth"))
         app.state.auth = AuthService.from_settings(settings, AuthRepository(app.state.db.connection, auth_db))
         app.state.authz = AuthzRepository(app.state.db.connection)
         lifecycle = single_connection_factory(settings.db_conninfo(role="lifecycle")) \

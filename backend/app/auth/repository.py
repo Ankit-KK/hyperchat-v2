@@ -46,6 +46,9 @@ class Session:
 
 _USER_COLS = ("id::text, email::text, username, role, streamer_id::text, is_active, password_hash, "
               "failed_login_attempts, locked_until, email_verified_at, legacy_supabase_user_id IS NOT NULL AS legacy")
+# The signed-in user of every request is read on the general role: never its password hash (Q-16, migration 0118).
+# A user read this way has password_hash None; whatever needs the hash reads it on hyperchat_auth.
+_SESSION_USER_COLS = _USER_COLS.replace("password_hash", "NULL::text AS password_hash")
 
 
 NEEDS_EMAIL_PROOF = "needs_email_proof"  # password_sign_in: the 0051 imported-account gate holds under the lock
@@ -135,12 +138,18 @@ class AuthRepository:
 
     # ── users ──────────────────────────────────────────────────────────────
     async def user_by_email(self, email: str) -> User | None:
-        row = await self._one(f"SELECT {_USER_COLS} FROM public.users WHERE email = %s", (email,))
+        """With its password hash: hyperchat_auth (Q-16)."""
+        row = await self._auth_one(f"SELECT {_USER_COLS} FROM public.users WHERE email = %s", (email,))
         return User(**row) if row else None
 
     async def user_by_id(self, user_id: str) -> User | None:
-        row = await self._one(f"SELECT {_USER_COLS} FROM public.users WHERE id = %s", (user_id,))
+        """The signed-in user of a request, without its password hash (general role)."""
+        row = await self._one(f"SELECT {_SESSION_USER_COLS} FROM public.users WHERE id = %s", (user_id,))
         return User(**row) if row else None
+
+    async def password_hash(self, user_id: str) -> str | None:
+        row = await self._auth_one("SELECT password_hash FROM public.users WHERE id = %s", (user_id,))
+        return row["password_hash"] if row else None
 
     async def google_sign_in(self, user_id: str, subject: str, email: str | None, session: tuple,
                              by_identity: bool = False) -> Session | str | None:
@@ -468,7 +477,8 @@ class AuthRepository:
 
     # ── Google identities ──────────────────────────────────────────────────
     async def user_by_identity(self, provider: str, subject: str) -> User | None:
-        row = await self._one(f"""
+        """Sign-in identities are read on hyperchat_auth only (Q-16)."""
+        row = await self._auth_one(f"""
             SELECT {', '.join('u.' + c.strip() for c in _USER_COLS.split(','))}
             FROM public.user_identities i JOIN public.users u ON u.id = i.user_id
             WHERE i.provider = %s AND i.provider_subject = %s
