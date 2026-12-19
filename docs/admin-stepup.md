@@ -123,6 +123,8 @@ answer carries the exact `{action, target, params}` to approve.
 | `POST /api/v1/admin/agency-affiliations/{id}/resolve`, decision `clear` only | `agency.affiliation.clear` | `agency-affiliation:{id}` | `{}` (migration 0064) |
 | `POST /api/v1/admin/agencies/{id}/suspend` | `agency.suspend` | `agency:{id}` | `{cause}` as sent (migration 0080) |
 | `POST /api/v1/admin/agencies/{id}/reinstate` | `agency.reinstate` | `agency:{id}` | `{}` (migration 0080) |
+| `POST /api/v1/admin/agency-termination-requests/{id}/approve` | `agency.affiliation.terminate` | `agency-affiliation:{id}` | `{cause}`: `agency_request` or `creator_request`, whichever side the request came from (the one passkey of 0070's termination, called in the same transaction by `agency_termination_request_decide`, migration 9012) |
+| `POST /api/v1/admin/agency-termination-requests/{id}/refuse` | `agency.termination_request.refuse` | `agency-termination-request:{id}` | `{}` (migration 9012 adds the action and anchors `agency_termination_request_decide`) |
 | `POST /api/v1/admin/kyc/identity-matches/{id}/resolve` | `kyc.identity_match.resolve` | `identity-match-case:{id}` | `{decision}`. Required in `draft` too (migration 0082) |
 | `POST /api/v1/admin/agency-affiliations/{id}/commission-rates` | `agency.commission.set` | `agency-affiliation:{id}` | `{rate_bp, effective_from}`: the rate in basis points and its start as epoch seconds, as the database receives them (anchored in `agency_commission_rate_set`) |
 | `POST /api/v1/admin/agency-affiliations/{id}/terminate` | `agency.affiliation.terminate` | `agency-affiliation:{id}` | `{cause}` as sent (migration 0070 adds the action and anchors `agency_affiliation_terminate`) |

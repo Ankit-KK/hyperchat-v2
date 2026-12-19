@@ -413,6 +413,19 @@ def cleanup_synthetic_agencies(owner) -> None:
                   ("%" + DOMAIN,))
     agencies = [r[0] for r in owner.execute("SELECT agency_id FROM public.agency_applications "
                                             "WHERE contact_email LIKE %s AND agency_id IS NOT NULL", ("%" + DOMAIN,))]
+    if owner.execute("SELECT to_regclass('public.agency_termination_requests')").fetchone()[0] is not None:  # 9012
+        for trigger in ("agency_termination_requests_guard",):  # append-only for every role: lifted only here, as the owner
+            owner.execute(f"ALTER TABLE public.agency_termination_requests DISABLE TRIGGER {trigger}")
+        owner.execute("DELETE FROM public.agency_termination_requests WHERE affiliation_id IN (SELECT id FROM "
+                      "public.agency_affiliations WHERE agency_id = ANY(%s))", (agencies,))
+        owner.execute("DELETE FROM public.agency_termination_requests WHERE creator_user_id IN (SELECT id FROM "
+                      "public.users WHERE email::text LIKE %s)", ("%" + DOMAIN,))
+        owner.execute("ALTER TABLE public.agency_termination_requests ENABLE TRIGGER agency_termination_requests_guard")
+    if owner.execute("SELECT to_regclass('public.agency_profiles')").fetchone()[0] is not None:  # 9011
+        owner.execute("ALTER TABLE public.agency_profile_events DISABLE TRIGGER agency_profile_events_append_only")
+        owner.execute("DELETE FROM public.agency_profile_events WHERE agency_id = ANY(%s)", (agencies,))
+        owner.execute("ALTER TABLE public.agency_profile_events ENABLE TRIGGER agency_profile_events_append_only")
+        owner.execute("DELETE FROM public.agency_profiles WHERE agency_id = ANY(%s)", (agencies,))
     if owner.execute("SELECT to_regclass('public.agency_for_cause_holds')").fetchone()[0] is not None:
         for table, where in (  # 0080: append-only for every role; releases and decisions name holds and events
                 ("agency_commission_hold_lift_items", "lift_id IN (SELECT id FROM "

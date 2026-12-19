@@ -23,6 +23,7 @@ REMOVES = {
     ("POST", "/api/v1/admin/creators/{streamer_id}/kyc/grace/revoke"): "The KYC witness catches only restrictions, grace",
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/resolve"): "Agency affiliation refusals",
     ("POST", "/api/v1/admin/agency-affiliations/{affiliation_id}/terminate"): "Agency partnership terminations",
+    ("POST", "/api/v1/admin/agency-termination-requests/{request_id}/approve"): "Agency partnership terminations",  # 9012
     ("POST", "/api/v1/admin/agencies/{agency_id}/close"): "Agency closures",
     ("POST", "/api/v1/admin/agencies/{agency_id}/suspend"): "Agency suspensions",  # 0080
     # 0074: a restore makes an invalidated invoice approved again and a raised threshold lower again
@@ -45,6 +46,8 @@ GRANTS_OR_NEUTRAL = {
     ("POST", "/api/v1/admin/creators/{streamer_id}/activate"): "grants",
     ("POST", "/api/v1/admin/creators/{streamer_id}/reactivate"): "grants",
     ("POST", "/api/v1/admin/agencies/{agency_id}/reinstate"): "grants (0080: refused while a for-cause hold is open)",
+    # 9012: a refusal changes no partnership; a restore reopens the request and an administrator decides again
+    ("POST", "/api/v1/admin/agency-termination-requests/{request_id}/refuse"): "decides a request; changes no partnership",
     ("POST", "/api/v1/admin/applications/{signup_id}/approve"): "creates a creator",
     ("POST", "/api/v1/admin/applications/{signup_id}/reject"): "an application holds no authority",
     ("POST", "/api/v1/admin/applications/{signup_id}/reopen"): "an application holds no authority",
