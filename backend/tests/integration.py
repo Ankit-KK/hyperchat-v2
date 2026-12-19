@@ -132,6 +132,13 @@ def fixture_db() -> psycopg.Connection:
     return conn
 
 
+def wipe_alerts() -> None:
+    """Empty system_alerts and a channel that never failed (migrations 0054, 0107: no runtime role writes either)."""
+    with fixture_db() as conn:
+        conn.execute("DELETE FROM public.system_alerts")
+        conn.execute("DELETE FROM public.alert_delivery_state")  # as after the migration: created on first use
+
+
 def moderate(did: str, status: str, role: str = "hyperchat_app") -> None:
     """Fixture: change a donation's moderation_status as `role`, writing the moderation_actions audit row the 0055
     guard now requires of a runtime role (as dashboard.moderate() does, in one transaction). role=None runs as the
@@ -424,6 +431,12 @@ def cleanup_synthetic_agencies(owner) -> None:
             owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
             owner.execute(f"DELETE FROM public.{table} WHERE {where}", (agencies,))
             owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
+    if owner.execute("SELECT to_regclass('public.agency_classification_events')").fetchone()[0] is not None:  # 0108
+        owner.execute("ALTER TABLE public.agency_classification_events DISABLE TRIGGER "
+                      "agency_classification_events_append_only")
+        owner.execute("DELETE FROM public.agency_classification_events WHERE agency_id = ANY(%s)", (agencies,))
+        owner.execute("ALTER TABLE public.agency_classification_events ENABLE TRIGGER "
+                      "agency_classification_events_append_only")
     if owner.execute("SELECT to_regclass('public.agency_invitations')").fetchone()[0] is not None:
         affiliations = "(SELECT id FROM public.agency_affiliations WHERE agency_id = ANY(%s))"
         owner.execute(f"DELETE FROM public.agency_affiliation_events WHERE affiliation_id IN {affiliations}",

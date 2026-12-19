@@ -405,6 +405,31 @@
         "title": "AgencyApplicationRequest",
         "type": "object"
       },
+      "AgencyClassifyIn": {
+        "additionalProperties": false,
+        "properties": {
+          "classification": {
+            "enum": [
+              "real",
+              "test"
+            ],
+            "title": "Classification",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "classification",
+          "reason"
+        ],
+        "title": "AgencyClassifyIn",
+        "type": "object"
+      },
       "AgencyCloseIn": {
         "additionalProperties": false,
         "properties": {
@@ -5531,6 +5556,61 @@
         ]
       }
     },
+    "/api/v1/admin/agencies/{agency_id}/classification": {
+      "post": {
+        "description": "Mark an agency real or test, in any status (step-up agency.classify on agency:{id} with {classification}).\nPublic statistics count only real agencies and their creators; commission, invoices, holds and payouts never read\nthis. The history is kept with the reason.",
+        "operationId": "classify_agency_api_v1_admin_agencies__agency_id__classification_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agency_id",
+            "required": true,
+            "schema": {
+              "title": "Agency Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgencyClassifyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Classify Agency Api V1 Admin Agencies  Agency Id  Classification Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Classify Agency",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
     "/api/v1/admin/agencies/{agency_id}/close": {
       "post": {
         "description": "End the partnership with an agency (step-up agency.close on agency:{id} with {cause}; final): it becomes\nclosed, its open partnerships are terminated, its open invitations and owner invitations revoked and its portal\nsessions revoked, in one transaction (audited with the cause). Commission earned before stays (OD-P5); a closure\nnot for cause leaves the owner a restricted portal (balance and invoice submission), a closure for cause locks the\nportal and opens a for-cause hold (0080).",
@@ -6644,9 +6724,33 @@
         ]
       }
     },
+    "/api/v1/admin/alert-delivery": {
+      "get": {
+        "description": "Is anybody being told (docs/alerting.md): when delivery last worked or since when it fails, and how many alerts\nwait, need manual resolution, expired or were acknowledged. Counts and times only.",
+        "operationId": "alert_delivery_health_api_v1_admin_alert_delivery_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Alert Delivery Health Api V1 Admin Alert Delivery Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Alert Delivery Health",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v1/admin/alerts": {
       "get": {
-        "description": "Operator failure alerts (docs/alerting.md), newest first: source, severity, kind, reason code, entity ids,\ncreated_at and notified_at (null = not delivered); optionally one kind and/or one delivery state.",
+        "description": "Operator failure alerts (docs/alerting.md), newest first: source, severity, kind, reason code, entity ids,\ncreated_at, notified_at (null = not delivered) and `delivery`: its status (pending_delivery, scheduled_retry with\nnext_attempt_at, delivered, manual_resolution_required, manually_resolved with who, when and why), decided by the\ndatabase rule the delivery itself follows; optionally one kind and/or delivered or not.",
         "operationId": "list_alerts_api_v1_admin_alerts_get",
         "parameters": [
           {

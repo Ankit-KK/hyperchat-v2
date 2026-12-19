@@ -41,6 +41,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agencies/{agency_id}/classification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Classify Agency
+         * @description Mark an agency real or test, in any status (step-up agency.classify on agency:{id} with {classification}).
+         *     Public statistics count only real agencies and their creators; commission, invoices, holds and payouts never read
+         *     this. The history is kept with the reason.
+         */
+        post: operations["classify_agency_api_v1_admin_agencies__agency_id__classification_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/agencies/{agency_id}/close": {
         parameters: {
             query?: never;
@@ -470,6 +492,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/alert-delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Alert Delivery Health
+         * @description Is anybody being told (docs/alerting.md): when delivery last worked or since when it fails, and how many alerts
+         *     wait, need manual resolution, expired or were acknowledged. Counts and times only.
+         */
+        get: operations["alert_delivery_health_api_v1_admin_alert_delivery_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/alerts": {
         parameters: {
             query?: never;
@@ -480,7 +523,9 @@ export interface paths {
         /**
          * List Alerts
          * @description Operator failure alerts (docs/alerting.md), newest first: source, severity, kind, reason code, entity ids,
-         *     created_at and notified_at (null = not delivered); optionally one kind and/or one delivery state.
+         *     created_at, notified_at (null = not delivered) and `delivery`: its status (pending_delivery, scheduled_retry with
+         *     next_attempt_at, delivered, manual_resolution_required, manually_resolved with who, when and why), decided by the
+         *     database rule the delivery itself follows; optionally one kind and/or delivered or not.
          */
         get: operations["list_alerts_api_v1_admin_alerts_get"];
         put?: never;
@@ -3915,6 +3960,16 @@ export interface components {
             /** Website */
             website?: string | null;
         };
+        /** AgencyClassifyIn */
+        AgencyClassifyIn: {
+            /**
+             * Classification
+             * @enum {string}
+             */
+            classification: "real" | "test";
+            /** Reason */
+            reason: string;
+        };
         /** AgencyCloseIn */
         AgencyCloseIn: {
             /**
@@ -5534,6 +5589,43 @@ export interface operations {
             };
         };
     };
+    classify_agency_api_v1_admin_agencies__agency_id__classification_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agency_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgencyClassifyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     close_agency_api_v1_admin_agencies__agency_id__close_post: {
         parameters: {
             query?: never;
@@ -6276,6 +6368,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    alert_delivery_health_api_v1_admin_alert_delivery_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
