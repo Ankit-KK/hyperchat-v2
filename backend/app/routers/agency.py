@@ -14,6 +14,7 @@ from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
 from app.core.errors import ApiError
 from app.security.audit import security_event
+from app.security.refusals import anonymous_refusal
 from app.stepup.actions import StepUp, step_up, uid
 
 public_router = APIRouter(prefix="/api/v1/public", tags=["agency"])
@@ -41,7 +42,7 @@ async def _guard(request: Request) -> AgencyApplicationService:
     ip = client_ip(request)
     origin = request.headers.get("origin")
     if not origin or origin not in request.app.state.settings.donor_tier:
-        security_event("agency_application_rejected", reason="bad_origin", client_ip=ip)
+        anonymous_refusal("agency_application_rejected", "bad_origin", ip)
         raise ApiError(403, "Request origin not allowed", "bad_origin")
     service = getattr(request.app.state, "agency_applications", None)
     if service is None:
@@ -52,7 +53,7 @@ async def _guard(request: Request) -> AgencyApplicationService:
         security_event("agency_application_failed", reason="database_error", client_ip=ip)
         raise UNAVAILABLE from None
     if not allowed:
-        security_event("agency_application_rejected", reason="rate_limited", client_ip=ip)
+        anonymous_refusal("agency_application_rejected", "rate_limited", ip)
         raise ApiError(429, "Too many applications. Please try again later.", "rate_limited")
     return service
 

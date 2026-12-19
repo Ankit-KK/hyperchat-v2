@@ -56,6 +56,7 @@ from app.public import pricing
 from app.public.exchange_rates import RATE_FRESH_DAYS
 from app.public.service import PublicService, donations_unavailable
 from app.security.audit import security_event
+from app.security.refusals import anonymous_refusal
 from app.soundboard.library import buyable_sounds
 from app.soundboard.library import HypersoundLibrary
 from app.storage.r2 import ObjectStore, StorageError
@@ -148,7 +149,7 @@ class PaymentService:
     async def check_rate(self, action: str, client_ip: str | None) -> None:
         bucket, limit, window = RATE_RULES[action]
         if not await self.limiter.hit_rate_limit(f"ip:{client_ip}", bucket, limit, window):
-            security_event("payment_rejected", reason=f"{action}_rate_limited", client_ip=client_ip)
+            anonymous_refusal("payment_rejected", f"{action}_rate_limited", client_ip)
             raise ApiError(429, "Too many requests. Please try again shortly.", "payment_rate_limited")
 
     # ── POST /api/v1/public/streamers/{slug}/donations ──────────────────────

@@ -98,6 +98,7 @@ EXPECTED_TABLES = {
     "ledger_payout_exports", "ledger_payout_export_deliveries",  # 0097
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
+    "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",  # 0101 (platform reserve)
     "alert_delivery_state",  # 0107 (ALERT-1)
 }
 
@@ -961,6 +962,9 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)",
                 "ledger_settlement_sync_check_stale()", "ledger_settlement_sync_request(text)",
                 "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)",
+                # 0101 (platform reserve): readonly SELECT on its two tables (its functions are owner-only); the
+                # migration's self-check pins it and test_0101 the round trip
+                "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",
                 # 0107 (ALERT-1): the delivery role's EXECUTE on the batch pair, app and readonly on the counts;
                 # test_0107 pins the round trip
                 "system_alert_claim_batch()", "system_alert_batch_delivered(uuid[],text,text)", "alert_delivery_health()",
@@ -7670,6 +7674,88 @@ def test_0098_round_trip_restores_0083s_unsettled_reader_and_the_downgrade_refus
         assert _fx_0098() == before
     finally:
         _clear_fx_0098()
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0100: the admin summary's payout-block reasons and the FX readers' settled marker ──
+def _ledger_readers() -> dict:
+    """{name: (md5(prosrc), everything else the catalog holds about it)} of 0093's three readers."""
+    with _owner() as conn:
+        return {r[0]: r[1:] for r in conn.execute(
+            "SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile, "
+            "pg_get_function_identity_arguments(oid), pg_get_function_result(oid) FROM pg_proc WHERE proname IN "
+            "('ledger_admin_summary', 'ledger_admin_entries', 'ledger_admin_fx') "
+            "AND pronamespace = 'public'::regnamespace")}
+
+
+def test_0100_round_trip_replaces_two_reader_bodies_and_restores_0093s(monkeypatch):
+    """0100 changes the body of two readers and nothing else about them; the downgrade restores both. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, "0099")
+        before = _ledger_readers()
+        command.upgrade(cfg, "0100")
+        after = _ledger_readers()
+        assert {n for n in before if before[n][0] != after[n][0]} == {"ledger_admin_summary", "ledger_admin_fx"}
+        assert {n: v[1:] for n, v in after.items()} == {n: v[1:] for n, v in before.items()}
+        command.downgrade(cfg, "0099")
+        assert _ledger_readers() == before
+        command.downgrade(cfg, "0093")
+        assert _ledger_readers() == before  # the bodies 0093 itself created
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0101: platform reserve records ──
+_RESERVE = ("ledger_platform_reserve_movements", "ledger_platform_reserve_limits")
+
+
+def _reserve_objects() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relname = ANY(%s)", (list(_RESERVE),)).fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ledger\\_platform\\_reserve%'"
+                             ).fetchone()[0])
+
+
+def _clear_reserve() -> None:
+    with _owner() as conn, conn.transaction():
+        for t in _RESERVE:
+            if conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{t}",)).fetchone()[0]:
+                conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER USER")
+                conn.execute(f"DELETE FROM public.{t}")
+                conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER USER")
+
+
+def test_0101_round_trip_and_the_downgrade_refuses_while_a_reserve_row_exists(monkeypatch):
+    """0101 adds two tables and three owner-only functions; the downgrade refuses while a limits or a movement row
+    exists (a limits row alone is enough) and otherwise removes everything. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, "0100")
+        assert _reserve_objects() == (0, 0)
+        command.upgrade(cfg, "0101")
+        assert _reserve_objects() == (2, 3)
+        with _owner() as conn:
+            conn.execute("SELECT public.ledger_platform_reserve_limits_set(0, 10, 10, NULL, 'migration test 0101')")
+        with pytest.raises(Exception, match="downgrade of 0101 refused"):
+            command.downgrade(cfg, "0100")
+        with _owner() as conn:
+            assert conn.execute("SELECT o_result FROM public.ledger_platform_reserve_record('fund', 5, "
+                                "'migration test 0101', 'e', repeat('a', 64), 'MIGTEST0101')").fetchone()[0] == "recorded"
+        with pytest.raises(Exception, match="downgrade of 0101 refused"):
+            command.downgrade(cfg, "0100")
+        assert _version() == "0101" and _reserve_objects() == (2, 3)
+        _clear_reserve()
+        command.downgrade(cfg, "0100")
+        assert _reserve_objects() == (0, 0)
+    finally:
+        _clear_reserve()
         command.upgrade(cfg, "head")
     assert _version() == HEAD
 

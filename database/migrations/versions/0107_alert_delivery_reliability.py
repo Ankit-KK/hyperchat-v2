@@ -1,7 +1,7 @@
 """ALERT-1: an operator alert is never lost because the Discord channel was wrong or down (docs/alerting.md).
 
 Revision ID: 0107
-Revises: 0099
+Revises: 0101 (temporary)
 Create Date: 2026-12-15
 
 TEMPORARY down_revision: the final order is 0106 -> 0107 (owner 2026-12-15). The real parent, the verifier pins and the
@@ -41,7 +41,7 @@ import types
 from alembic import op
 
 revision = "0107"
-down_revision = "0099"  # TEMPORARY: 0106 at its turn (see above)
+down_revision = "0101"  # TEMPORARY: 0106 at its turn (see above)
 branch_labels = None
 depends_on = None
 
