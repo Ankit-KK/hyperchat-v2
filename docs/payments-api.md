@@ -293,7 +293,10 @@ Run as root with the release venv: `--env-file /etc/hyperchat/api.env --order <o
 1. The tool reads the donation as `hyperchat_readonly`.
 2. With the order's own account key it makes the three lookups of design §8.1: `GET /orders/{id}`,
    `GET /orders/{id}/payments` (exactly one captured payment, else it stops) and `GET /payments/{id}`. It keeps the
-   SHA-256 of each raw response, never the bodies.
+   SHA-256 of each raw response, never the bodies. A payment with any refund stops here (`payment_refunded`), and so
+   does one whose refund state cannot be read (`refund_state_unknown`): a partly refunded payment is still `captured`
+   at Razorpay, and a recovery credits the full amount. Razorpay must send its signed events again. The tool alone
+   checks this, not the database; and Razorpay's payment does not say whether it is disputed, so look in the Dashboard.
 3. It asks for the order id typed out.
 4. Above the provisional Rs 5,000 it needs a reason of 100+ characters and the amount typed exactly as stored
    (`6000.00 INR`). This is a single-operator enhanced review: there is **no second label, and dual control is never
