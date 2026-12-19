@@ -21,24 +21,24 @@ from tests.integration import fixture_db, requires_db
 
 EVIDENCE = re.compile(r"payment_integrity_(events|current)")
 
-# Functions by name (all overloads), views by name. Reasons in plain words; "yes" ones are changed by 0128.
+# Functions by name (all overloads), views by name: the 12 database readers at head (CI, 2026-12-19). Reasons in plain
+# words; "yes" ones are changed by 0128. Readers reached only through these (the accounting, the 0085 missing-refund
+# check, the payout_blocks view) need no entry of their own: they see what these see.
 READERS = {
     # the current state itself
     "payment_integrity_current": ("yes", "the current state per id: an owner record newer than the signed evidence "
                                          "is the current state (design section 3)"),
     # the signed path: writes or guards signed evidence only
-    "payment_evidence_guard": ("no", "guards the signed table itself; owner records have their own table"),
     "razorpay_webhook_receive": ("no", "files signed evidence; a late event is stored and the view ranks it"),
     "stripe_webhook_receive": ("no", "files signed evidence; a late event is stored and the view ranks it"),
     # reached through the view only
     "donation_accounting_core": ("view", "the accounting reads the current state"),
-    "donation_accounting_apply": ("view", "the accounting reads the current state"),
-    "payment_accounting_set_state": ("view", "the missing-refund check (0085) reads the current state"),
     "payment_refund_queue": ("view", "the refund queue reads the current state"),
+    "payment_accounting_resolve_both": ("view", "the H-BOTH release re-derives the reversal from the current state"),
     # direct readers that must count owner records
     "payment_evidence_fp": ("yes", "the evidence fingerprint must change when an owner record is added, or the "
                                    "accounting is never re-evaluated"),
-    "payment_payout_blocks": ("yes", "evaluation_pending takes the newest evidence time from the signed table"),
+    "payment_payout_block_rows": ("yes", "evaluation_pending takes the newest evidence time from the signed table"),
     "payment_reversal_monitor": ("yes", "provider, withdrawn funds and refund-failed-after-processed are read from "
                                         "the signed table"),
     "payment_reconciler_record": ("yes", "a finding ends only when current evidence, owner records included, "
