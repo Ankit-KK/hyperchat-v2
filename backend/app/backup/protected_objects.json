@@ -211,6 +211,40 @@
    "from": "0001",
    "roles": []
   },
+  "public.agency_invoice_payment_correct(uuid,uuid,uuid,date,text,text,text,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_invoice_payment_correction_guard()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_invoice_payment_record(uuid,uuid,date,text,text,text,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_invoice_payment_reference_claim()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_invoice_payment_reference_release()": {
+   "from": "0001",
+   "roles": []
+  },
+  "public.agency_invoice_payment_void(uuid,uuid,text)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
+  "public.agency_invoice_payment_write(uuid,uuid,uuid,text,date,text,text,text,text)": {
+   "from": "0001",
+   "roles": []
+  },
   "public.agency_invoice_scan_next()": {
    "from": "0001",
    "roles": [
@@ -238,6 +272,12 @@
   "public.agency_invoices_guard()": {
    "from": "0001",
    "roles": []
+  },
+  "public.agency_invoices_payable(timestamp with time zone)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_ledger"
+   ]
   },
   "public.agency_margin_cost_inputs_guard()": {
    "from": "0001",
@@ -2208,6 +2248,80 @@
    }
   },
   "agency_invoice_events": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_invoice_payment_references": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_invoice_payment_voids": {
+   "DELETE": {
+    "from": "0001",
+    "roles": []
+   },
+   "INSERT": {
+    "from": "0001",
+    "roles": []
+   },
+   "SELECT": {
+    "from": "0001",
+    "roles": [
+     "hyperchat_app",
+     "hyperchat_readonly"
+    ]
+   },
+   "TRUNCATE": {
+    "from": "0001",
+    "roles": []
+   },
+   "UPDATE": {
+    "from": "0001",
+    "roles": []
+   }
+  },
+  "agency_invoice_payments": {
    "DELETE": {
     "from": "0001",
     "roles": []
@@ -6258,5 +6372,5 @@
    }
   }
  },
- "through": "0105"
+ "through": "0106"
 }

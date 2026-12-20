@@ -375,7 +375,7 @@ Placeholders for open decisions (each refuses, never guesses):
 | G7: agency identity and payment-detail verification | built (0104); no country is enabled (0103), so nothing can be verified and approval is refused (`agency_unverified`) |
 | D6 / OD-P5: termination and submitted invoices | `agency_close` (0070) is unchanged; a suspended or closed agency cannot submit; review of submitted invoices continues; a suspended agency's invoice is not approved |
 | D7 / OD-L3: a reversal after a reservation | a negative balance refuses submission and is listed for review; nothing is invalidated automatically |
-| OD-P7: partial payments (and payment itself) | not built: no `paid` state |
+| OD-P7: partial payments (and payment itself) | built fail-closed (0106): full payment records only, never partial; switched off |
 
 
 ## International agencies (migration 0103, fail-closed: no country enabled)
@@ -480,3 +480,68 @@ run the pending walker; no role may run the single-donation writer. It writes re
 
 Evidence needed before anything is eligible: W9 settlement ingestion (Razorpay settlement id + UTR reconciled to bank
 credits; Stripe transfers) re-rendering the seam, and the owner's decision record turning the switch on.
+
+## Agency payment records and `paid` (Partner item 12, migration 0106, fail-closed)
+
+A payment record writes down what an administrator paid **by hand**. It moves no money, calls no provider, and no code
+path here sends money. Paying any agency still needs the owner's separate approval.
+
+- `POST /api/v1/admin/agency-invoices/{id}/payment` `{paid_on, method, reference, note?, payout_line_ref?}` (201;
+  step-up `agency.invoice.pay` on `agency-invoice:{id}` with `{method, reference}`) moves `approved` to `paid` for the
+  invoice's **full** amount and currency (OD-P7: never partial).
+  - The route answers 503 while `HYPERCHAT_AGENCY_PAYMENTS_ENABLED` is false (the default). The database refuses on
+    its own while its `payments` switch record (0105) is off.
+  - It refuses (409 unless noted) when:
+    - the payments switch is off (`payments_disabled`);
+    - the invoice is not approved (`invalid_state`);
+    - 0080 holds the agency's funds (`agency_suspended`, `for_cause_hold`);
+    - the portal is `none` (`agency_closed`);
+    - the agency is not verified (`agency_unverified`);
+    - the country or the currency is not enabled (`country_not_enabled`, `currency_not_enabled`);
+    - the available balance is negative (`negative_balance`, OD-L3: review first);
+    - the reference was recorded before: held by a live payment of any invoice, in any method (`reference_in_use`:
+      one transfer pays one invoice) or recorded for ANOTHER invoice, voided or not (`reference_other_invoice`).
+      References are compared case-insensitively and stored as typed;
+    - the invoice has a voided payment (`correction_required`): its next record is a correction, below;
+    - a field is invalid (400 `bad_request`): `paid_on` is in the future or before the invoice date, or the method is
+      unknown.
+  - A `restricted` agency (closed not for cause) may be paid (OD-P5, owner 2026-12-05).
+- `POST .../payment/void` `{reason}` (step-up `agency.invoice.payment.void` on `agency-invoice:{id}` with
+  `{action: void}`) moves `paid` back to `approved`.
+  - The payment row stays; a sibling void record marks it. Voiding does not reverse the bank transfer, and the
+    record and its void are never changed.
+  - After a void the invoice's next payment record is a correction (below), never a plain record: every replacement
+    is linked to the voided one and carries a reason. That also covers a transfer the bank returned and a second real
+    one (the reason says so).
+  - A void is re-applied after a whole-database restore (docs/backup-recovery.md).
+- `POST .../payment/correct` `{corrects_payment_id, correction_reason, paid_on, method, reference, note?}` (201; step-up
+  `agency.invoice.payment.correct` on `agency-invoice:{id}` with `{method, reference, corrects}`, so a plain payment
+  grant cannot be used) records a NEW payment that replaces the newest voided payment of the same invoice. It carries
+  either that payment's own reference (a wrong date: the bank transfer was never reversed, so its reference stays
+  usable) or a reference never recorded before (a mistyped reference). A reason is required. It never initiates a bank
+  transfer.
+  - The same checks as a payment, then: the corrected record belongs to this invoice (404 `correction_target_invalid`),
+    is voided (`correction_target_live`), has no replacement yet (`already_corrected`) and is the newest such record
+    (`correction_not_latest`, so the chain never forks); the reference is not held live (`reference_in_use`) and was
+    never recorded for another invoice (`reference_other_invoice`).
+  - The corrected record and its void are never changed. The replacement links to them (`corrects_payment_id`), at
+    most one per voided record: a further correction replaces the replacement once it is voided.
+  - **One live payment per reference, one invoice per reference**, as database invariants for every writer (the claim
+    table `agency_invoice_payment_references`, derived from the payments and voids): a reference ever recorded for
+    another invoice stays refused there, even voided. A reference typed on the wrong invoice by mistake therefore has
+    no path to the right invoice: this is an open owner question (Q-93 follow-up), not a decision.
+- The guard allows `approved -> paid` only with a live payment record, and `paid -> approved` only once that record is
+  voided. `paid` is otherwise final.
+- `agency_invoice_balance` gains `paid_minor`: `available = eligible - reserved - paid`.
+- The portal and admin invoice lists show a paid invoice's `payment` (`paid_on`, `method`, `reference`).
+- `agency_invoices_payable(as_of)` is read-only. Only `hyperchat_ledger` (NOLOGIN) may run it and nothing calls it.
+  - It lists approved invoices where: the payments switch is on, there is no funds hold, the portal is `full` or
+    `restricted`, the agency is verified, the country and currency are enabled, and the balance is `>= 0`.
+- Agency payments are never combined with creator payout batches: no code here reads or writes the payout batch or
+  export tables (0090, 0097). `payout_line_ref` is optional free text that nothing reads.
+- Locks, in 0080's order: the agencies row FOR SHARE, then 0074's per-agency lock, then the invoice row, then a lock
+  on the upper-cased reference (record, correction and void alike), so two agencies never record the same reference at
+  once; the claim table keeps the rule for any writer that does not take the lock.
+- A payment recorded after a backup is lost in a restore and must be recorded again as the first action after the
+  restore (the payment switches on only for that), before any agency payment or payout batch
+  (docs/backup-recovery.md).

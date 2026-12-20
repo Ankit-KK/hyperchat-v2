@@ -518,6 +518,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/agency-invoices/{invoice_id}/payment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Invoice Payment
+         * @description approved -> paid, for the invoice's full amount (step-up agency.invoice.pay on agency-invoice:{id} with
+         *     {method, reference}). 503 while HYPERCHAT_AGENCY_PAYMENTS_ENABLED is false; the database refuses on its own while
+         *     its 'payments' switch record is off.
+         */
+        post: operations["record_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Correct Invoice Payment
+         * @description approved -> paid again, by a NEW record that replaces a voided payment of this invoice and reuses its reference
+         *     (step-up agency.invoice.payment.correct on agency-invoice:{id} with {method, reference, corrects}: the passkey
+         *     approval is bound to the corrected record, so a plain payment grant cannot be used). A reason is required. The
+         *     voided record and its void are never changed; no bank transfer is initiated.
+         */
+        post: operations["correct_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_correct_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/agency-invoices/{invoice_id}/payment/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Void Invoice Payment
+         * @description paid -> approved (step-up agency.invoice.payment.void on agency-invoice:{id} with {action: void}). The payment
+         *     record stays, voided by a sibling event; its reference is reused only by a correction of this invoice.
+         */
+        post: operations["void_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_void_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/alerts": {
         parameters: {
             query?: never;
@@ -4343,6 +4409,36 @@ export interface components {
             /** Razorpay Signature */
             razorpay_signature: string;
         };
+        /**
+         * CorrectionIn
+         * @description A NEW payment record replacing a voided one of the same invoice, with the same reference. Nothing is sent to
+         *     a bank; the voided record and its void stay as they are.
+         */
+        CorrectionIn: {
+            /** Correction Reason */
+            correction_reason: string;
+            /**
+             * Corrects Payment Id
+             * Format: uuid
+             */
+            corrects_payment_id: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "bank_transfer" | "wire" | "other";
+            /** Note */
+            note?: string | null;
+            /**
+             * Paid On
+             * Format: date
+             */
+            paid_on: string;
+            /** Payout Line Ref */
+            payout_line_ref?: string | null;
+            /** Reference */
+            reference: string;
+        };
         /** CreatorAgency */
         CreatorAgency: {
             partnership: components["schemas"]["AgencyPartnership"] | null;
@@ -4870,6 +4966,28 @@ export interface components {
             expected_owner_id: string;
             /** User Id */
             user_id: string;
+        };
+        /**
+         * PaymentIn
+         * @description What an administrator paid by hand: the record moves no money and calls no provider.
+         */
+        PaymentIn: {
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "bank_transfer" | "wire" | "other";
+            /** Note */
+            note?: string | null;
+            /**
+             * Paid On
+             * Format: date
+             */
+            paid_on: string;
+            /** Payout Line Ref */
+            payout_line_ref?: string | null;
+            /** Reference */
+            reference: string;
         };
         /** PayoutHoldClear */
         PayoutHoldClear: {
@@ -5550,6 +5668,11 @@ export interface components {
             max_duration_seconds: number;
             /** Min Amount */
             min_amount: number;
+        };
+        /** VoidIn */
+        VoidIn: {
+            /** Reason */
+            reason: string;
         };
         /** TermsStatus */
         app__dashboard__models__TermsStatus: {
@@ -6378,7 +6501,7 @@ export interface operations {
     admin_list_invoices_api_v1_admin_agency_invoices_get: {
         parameters: {
             query?: {
-                state?: "submitted" | "under_review" | "approved" | "rejected" | "invalidated" | "all";
+                state?: "submitted" | "under_review" | "approved" | "paid" | "rejected" | "invalidated" | "all";
                 limit?: number;
                 offset?: number;
             };
@@ -6479,6 +6602,117 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    correct_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_correct_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    void_invoice_payment_api_v1_admin_agency_invoices__invoice_id__payment_void_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoidIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -101,6 +101,8 @@ EXPECTED_TABLES = {
     "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",  # 0101 (platform reserve)
     "agency_currency_precision", "agency_payout_countries",  # 0103 (international agencies)
     "agency_finance_switches",  # 0105 (G2 eligibility writer)
+    "agency_invoice_payments", "agency_invoice_payment_voids",  # 0106 (agency payment records)
+    "agency_invoice_payment_references",  # 0106 (derived: one row per reference ever recorded)
 }
 
 
@@ -975,7 +977,14 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)", "agency_affiliation_activate(uuid,uuid)",
                 # 0105 (G2): readonly SELECT on the switches, the pending walker for the ledger poster only
                 "agency_finance_switches",
-                "agency_commission_eligibility_post_pending(integer,bigint)")
+                "agency_commission_eligibility_post_pending(integer,bigint)",
+                # 0106 (payment records): app and readonly SELECT on both records, readonly alone on the derived
+                # reference table, app's EXECUTE on record, correct and void, hyperchat_ledger's on the payable
+                # predicate; the self-check pins them exactly
+                "agency_invoice_payments", "agency_invoice_payment_voids", "agency_invoice_payment_references",
+                "agency_invoice_payment_record(uuid,uuid,date,text,text,text,text)",
+                "agency_invoice_payment_correct(uuid,uuid,uuid,date,text,text,text,text,text)",
+                "agency_invoice_payment_void(uuid,uuid,text)", "agency_invoices_payable(timestamp with time zone)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7939,4 +7948,32 @@ def test_agency_eligibility_round_trip_and_the_downgrade_refuses_while_a_switch_
             conn.execute("ALTER TABLE public.agency_finance_switches DISABLE TRIGGER agency_finance_switches_append_only")
             conn.execute("DELETE FROM public.agency_finance_switches WHERE reason = 'migration test'")
             conn.execute("ALTER TABLE public.agency_finance_switches ENABLE TRIGGER agency_finance_switches_append_only")
+        command.upgrade(cfg, "head")
+
+
+# ── Partner Program item 12: agency payment records (migration 0106) ──
+AGENCY_PAYMENTS = "0106"
+
+
+def _payments_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_invoice_payments') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%paid%' FROM pg_constraint "
+                             "WHERE conname = 'agency_invoices_state_check'").fetchone()[0],
+                conn.execute("SELECT count(*) FROM information_schema.routines WHERE routine_name = "
+                             "'agency_invoice_balance' AND specific_schema = 'public'").fetchone()[0])
+
+
+def test_agency_payments_round_trip_restores_its_base(monkeypatch):
+    """Head-agnostic: down to its base (no 'paid', the 0080 balance) and back."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_PAYMENTS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _payments_state() == (False, False, 1)
+        command.upgrade(cfg, AGENCY_PAYMENTS)
+        assert _payments_state() == (True, True, 1)
+    finally:
         command.upgrade(cfg, "head")

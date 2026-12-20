@@ -38,6 +38,10 @@ REMOVES = {
     ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "Creator platform-fee changes",
     # 0104: a restore makes a revoked agency verification current again
     ("POST", "/api/v1/admin/agencies/{agency_id}/verification"): "Agency verification revocations",
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/void"): "Agency payment voids",
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct"): "Agency payment corrections",
+    # a payment lost in a restore is not neutral: the invoice reads approved again and could be paid twice
+    ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment"): "Agency payment records",
 }
 GRANTS_OR_NEUTRAL = {
     # 0099: records a read-only sync request; a restore loses only the request (the unit syncs again on schedule)
