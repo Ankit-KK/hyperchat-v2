@@ -5,7 +5,13 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { failure, type Outcome } from "../../../components/forms";
 import { usePublicOrigin } from "../../../components/public-origin";
-import { creatorApi, type Checklist, type CreatorRef, type KycStatus } from "./creator-api";
+import {
+  creatorApi,
+  type Checklist,
+  type CreatorAgency,
+  type CreatorRef,
+  type KycStatus,
+} from "./creator-api";
 import { Images } from "./images";
 import { Interactions } from "./interactions";
 import { Moderation } from "./moderation";
@@ -126,6 +132,7 @@ export function CreatorHome({ account, creators: given }: { account?: ReactNode;
         <div key={current.id} className="space-y-8">
           <PageLink creator={current} />
           <OnboardingChecklist creator={current} />
+          <AgencyCard creator={current} />
           <PoliciesCard />
           <KycCard />
         </div>
@@ -264,6 +271,55 @@ export function OnboardingChecklist({ creator }: { creator: CreatorRef }) {
           </li>
         ))}
       </ol>
+    </section>
+  );
+}
+
+const AGENCY_STATES: Record<string, string> = {
+  pending: "Being reviewed",
+  active: "Active",
+  closed: "Closed with the agency",
+  terminated: "Ended by HyperChat",
+};
+const agencyDay = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "Asia/Kolkata",
+  });
+
+/** Read only. Nothing is shown for a creator who did not join through an agency. */
+export function AgencyCard({ creator }: { creator: CreatorRef }) {
+  const [agency, setAgency] = useState<CreatorAgency["partnership"]>(null);
+  const [problem, setProblem] = useState<Outcome>(null);
+
+  useEffect(() => {
+    let live = true;
+    void creatorApi.agency(creator.id).then((r) => {
+      if (!live) return;
+      if (!r.ok) return setProblem(failure(r));
+      setAgency(r.data.partnership);
+    });
+    return () => {
+      live = false;
+    };
+  }, [creator.id]);
+
+  if (problem) return <Alert tone={problem.tone}>{problem.text}</Alert>;
+  if (!agency) return null;
+  return (
+    <section aria-labelledby="agency-heading" className="max-w-xl space-y-1">
+      <h2 id="agency-heading" className="text-lg font-semibold">
+        Your agency
+      </h2>
+      <p className="text-sm">
+        {agency.agency_name} · {AGENCY_STATES[agency.status] ?? agency.status}
+      </p>
+      <p className="text-sm text-muted-foreground">
+        You accepted the partnership on {agencyDay(agency.accepted_at)}.
+        {agency.terminated_at ? ` It ended on ${agencyDay(agency.terminated_at)}.` : ""}
+      </p>
     </section>
   );
 }

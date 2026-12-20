@@ -39,6 +39,7 @@ const cast = <T>(result: ApiResult<unknown>) => result as ApiResult<T>;
 export type Interaction = Schemas["DonationItem"];
 export type InteractionStats = Schemas["DonationStats"];
 export type Settings = Schemas["DashboardSettings"];
+export type CreatorAgency = Schemas["CreatorAgency"];
 export type SettingsPatch = Schemas["SettingsPatch"];
 export type QueueItem = Schemas["QueueItem"];
 export type QueueStatus = "pending" | "approved" | "rejected" | "all";
@@ -197,6 +198,9 @@ export const creatorApi = watched({
       params: { streamer },
       query: cursor ? { limit: "20", cursor } : { limit: "20" },
     }),
+  /** The creator's own agency partnership: its name, status and dates; the API gives no commission or reason. */
+  agency: (streamer: string) =>
+    browserApi.get("/api/v1/dashboard/streamers/{streamer}/agency", { params: { streamer } }),
   stats: (streamer: string) =>
     browserApi.get("/api/v1/dashboard/streamers/{streamer}/donations/stats", { params: { streamer } }),
   exportCsv,
