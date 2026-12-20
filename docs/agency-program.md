@@ -24,7 +24,15 @@ exists.
   the programme is closed until the operator configures the owner's terms.
 - One open or approved application per address. A repeat gets the same `201 {"status": "received"}` and stores
   nothing. A rejected applicant may apply again; the new application is a new row and the old one keeps its history.
-- The form creates no account, no agency and sends no email.
+- The form creates no account and no agency.
+- **Emails** (template `agency-application-status`, category `onboarding`). After every accepted form the address is
+  told the status of its newest application, at most 3 times an hour. So a repeat gets the current status by email,
+  while the answer on the site stays the same for everyone. An approval or a rejection sends one more. The email never
+  gives the rejection reason, the organisation's name or anything another application or agency could be guessed from.
+  All are sent after the response: a failed one is logged (`agency_application_notice_failed`) and not retried.
+  **Unconfirmed addresses** (owner decision Q-59, 2026-12-15): the form may email an address nobody has confirmed yet,
+  for these transactional application emails only, never marketing, and only with the limits above: the Origin check, 5
+  forms per hour per client address and 3 emails per hour per email address.
 
 Admin review (admin session and CSRF, admin tier):
 
@@ -154,7 +162,7 @@ Existing-creator protection, email/account half (`agency_creator_match`, owner o
 | `ambiguous` | only a folded form of the address (case, Unicode compatibility forms, dots and `+tags` of the local part), the mobile number (last 10 digits), YouTube channel or Instagram handle matches an account or application | `needs_admin_review` |
 | `none` | no match | `pending_identity` |
 
-The KYC identity half (CR-07..CR-11 "plus verified KYC identity") is built fail-closed (migration 9002, "Agency
+The KYC identity half (CR-07..CR-11 "plus verified KYC identity") is built fail-closed (migration 0104, "Agency
 verification and affiliation activation" below): an affiliation becomes `active` only through
 `agency_affiliation_activate`, which follows 0082's requirement exactly. In one transaction, as the schema owner, it
 calls `kyc_identity_match_cases_open(<creator owner's user id>)` (the 0082 advisory lock, held to commit), reads
@@ -178,6 +186,19 @@ SQL for the session's agency:
 Review stages are not visible: an ambiguous match waiting for an admin and a clean one waiting for the KYC check are both
 `pending`, and a refusal is `closed`, so the agency learns nothing about another person. No creator name, KYC detail,
 donation or money figure appears (CR-20); commission figures come with the ledger lane.
+
+## The creator's view
+
+`GET /api/v1/dashboard/streamers/{streamer}/agency` (the creator's owner, a linked account or an administrator, as every
+creator route) returns that creator's own partnership, or `null` when it did not join through an agency:
+
+- `agency_name`;
+- `status`: `pending`, `active`, `closed` (refused) or `terminated`. Review stages are one `pending`, as for the agency;
+- `accepted_at`: when the creator accepted the partnership agreement;
+- `terminated_at`: when an administrator ended the partnership.
+
+It never shows a commission figure, the cause of a refusal or termination, a match result, another creator or anything
+about the agency beyond its name. It is read only: a termination request is not built (11.16).
 
 ## Commission rates (migration 0068, fail-closed)
 
@@ -303,7 +324,7 @@ payment record and no payout instruction (OD-P7). `approved` is a reviewed claim
   `POST /api/v1/admin/agency-invoices/{id}/decision` `{action: review | approve | reject | invalidate, reason}`.
   `submitted -> under_review -> approved -> invalidated`; `submitted | under_review -> rejected`. Rejection and
   invalidation need a reason and release the reservation exactly once; a guard trigger allows only these transitions
-  and never changes an invoice's amount, currency or document. `GET /api/v1/admin/agency-invoices?state=` lists them;
+  and never changes an invoice's amount, currency or document. `GET /api/v1/admin/agency-invoices?state=&limit=&offset=` lists them with the total;
   `GET /api/v1/admin/agency-invoices/negative-balances` lists agencies a reversal took below zero (computed on read, not a stored flag).
 - **Documents**: a separate private store (`HYPERCHAT_INVOICE_STORE_BUCKET`, `..._ACCESS_KEY_ID`,
   `..._SECRET_ACCESS_KEY`; its own bucket, never the public media bucket, through the `ObjectStore` interface only).
@@ -318,13 +339,13 @@ Placeholders for open decisions (each refuses, never guesses):
 | Funds-control rule (02 §8; reconciler, OD-L2 holdback) | nothing writes `agency_commission_eligibility`: every balance is 0 |
 | D2: PDF validation and malware scan (owner APPROVED 2026-12-05; migration 0077, not installed) | only the scanner (`docs/agency-invoice-scan.md`, off by default, nothing installed on a server) marks a document `clean` (or `rejected`, final), after it re-hashes the quarantined bytes (the upload URL stays valid up to 5 minutes) and the database checks its evidence; until it runs, no invoice reaches `under_review` and no document is served |
 | Rejected-invoice corrections (PDP open item) | an invoice number and a document SHA-256 stay used after rejection or invalidation (UNIQUE per agency): a corrected invoice needs a new number and document |
-| G7: agency identity and payment-detail verification | built (9002); no country is enabled (9001), so nothing can be verified and approval is refused (`agency_unverified`) |
+| G7: agency identity and payment-detail verification | built (0104); no country is enabled (0103), so nothing can be verified and approval is refused (`agency_unverified`) |
 | D6 / OD-P5: termination and submitted invoices | `agency_close` (0070) is unchanged; a suspended or closed agency cannot submit; review of submitted invoices continues; a suspended agency's invoice is not approved |
 | D7 / OD-L3: a reversal after a reservation | a negative balance refuses submission and is listed for review; nothing is invalidated automatically |
 | OD-P7: partial payments (and payment itself) | not built: no `paid` state |
 
 
-## International agencies (migration 9001, fail-closed: no country enabled)
+## International agencies (migration 0103, fail-closed: no country enabled)
 
 PDP v2.0: global applications and dashboards from launch; agency payouts are enabled **country by country** after
 verification; money is never INR-assumed.
@@ -346,7 +367,7 @@ Evidence needed before a country row is written (G2 / tax): the per-country corr
 withholding / tax treatment, the invoicing currency and who bears FX, and tax counsel's sign-off.
 
 
-## Agency verification and affiliation activation (G7, migration 9002, fail-closed)
+## Agency verification and affiliation activation (G7, migration 0104, fail-closed)
 
 **Verification** (PDP v2.0 §3.3 step 6). `agency_payee_verifications` is an append-only event log, `verified` or
 `revoked`; the newest event decides, and only for the agency's current country (`agency_verified`). Payment details
@@ -357,7 +378,7 @@ the call.
 `POST /api/v1/admin/agencies/{id}/verification` `{action: verify|revoke, fields, evidence, reason}` (201; step-up
 `agency.verification.record` on `agency:{id}` with `{action}`). `verify` needs an agency that is active or
 `restricted` (0080: closed not for cause, so it may still invoice what it earned, OD-P5; suspended and closed for cause
-are refused) whose country is enabled (9001), every field the country row requires (`required_fields`: `{field: true}` or `{field: [allowed]}`) and
+are refused) whose country is enabled (0103), every field the country row requires (`required_fields`: `{field: true}` or `{field: [allowed]}`) and
 non-empty evidence. `revoke` needs a current verification and a reason; approval (and payment) stop at once.
 `GET .../verification` returns `{verified, events, payouts}`. Refusals: `country_not_enabled`, `agency_inactive`,
 `missing_required_field`, `country_misconfigured`, `not_verified`, `reason_required`, `bad_request` (422 / 409 / 404).

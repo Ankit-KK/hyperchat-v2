@@ -459,7 +459,7 @@ def _approvable(app, local: str, amount: int = 7000) -> tuple:
                      "legal_name, registered_address, payout_method, account_last4, bank_code) SELECT g.id, "
                      "'{\"fixture\": true}', %s, g.country_code, 'Northwind Talent LLP', '1 MG Road', 'bank_transfer', "
                      "'1234', 'HDFC0001234' FROM public.agencies g WHERE g.id = %s",
-                     (make_user(local + "-ver" + DOMAIN, role="admin"), agency_id))  # complete since 9002
+                     (make_user(local + "-ver" + DOMAIN, role="admin"), agency_id))  # complete since 0104
     return b, headers, agency_id, aff, invoice, a, h
 
 

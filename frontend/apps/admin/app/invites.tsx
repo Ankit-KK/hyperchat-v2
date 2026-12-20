@@ -2,10 +2,11 @@
 
 import type { ApiResult } from "@hyperchat/api-client";
 import { Alert, Button, Input, Label } from "@hyperchat/ui";
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { admin, outcomeOf, readProblem, type Ctx, type Invite } from "../lib/admin";
-import { Retry, when } from "./applications";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { admin, outcomeOf, type Ctx, type Invite } from "../lib/admin";
+import { when } from "./applications";
 import { SecretLink, useGuard } from "./approval";
+import { Pager, useList } from "./paging";
 
 /**
  * Account invitations: the open (or all) invitations, revoking one (asked first), and a new one (POST /auth/invites).
@@ -21,36 +22,21 @@ const STATE: Record<string, string> = {
   expired: "Expired",
 };
 
-/**
- * backend/app/routers/admin.py list_invites: limit up to 200 and no offset, so the newest 200 are all it can return;
- * the screen asks for 200 and says so when they all come back.
- */
-export const INVITE_LIST_CAP = 200;
-
 export function Invites({ ctx }: { ctx: Ctx }) {
   const [status, setStatus] = useState<"pending" | "all">("pending");
-  const [invites, setInvites] = useState<Invite[] | null>(null);
+  const [offset, setOffset] = useState(0);
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState<string | null>(null);
-  const [asked, setAsked] = useState(0);
   const filter = useId();
-  const [failed, setFailed] = useState<string | null>(null);
   const { guard, panel, active } = useGuard(ctx);
-
-  useEffect(() => {
-    let live = true;
-    void admin.invites(status).then((r) => {
-      if (!live) return;
-      const o = outcomeOf(r);
-      if (o.kind === "signedOut" || o.kind === "passkey") return ctx.recheck();
-      setFailed(readProblem(r));
-      if (r.ok) setInvites(r.data.invites);
-    });
-    return () => {
-      live = false;
-    };
-  }, [status, asked, ctx]);
+  const { data, shownOffset, reread, retry } = useList(
+    ctx,
+    () => admin.invites(status, offset),
+    [status],
+    offset,
+  );
+  const invites = data?.invites;
 
   async function run<T>(send: () => Promise<ApiResult<T>>, done: string, after?: (data: T) => void) {
     if (busy) return false;
@@ -63,7 +49,7 @@ export function Invites({ ctx }: { ctx: Ctx }) {
       ctx.recheck();
       return false;
     }
-    setAsked((n) => n + 1); // read again whatever the answer
+    reread(); // read again whatever the answer
     if (o.kind === "done") {
       if (r.ok && after) after(r.data);
       setNote({ tone: "info", text: done });
@@ -97,7 +83,7 @@ export function Invites({ ctx }: { ctx: Ctx }) {
         }
       />
       {panel}
-      {failed && <Retry text={failed} onRetry={() => setAsked((n) => n + 1)} />}
+      {retry}
       <div aria-live="polite">{note && <Alert tone={note.tone}>{note.text}</Alert>}</div>
       {link && <SecretLink url={link} onDone={() => setLink(null)} />}
       <div className="flex flex-col gap-1">
@@ -105,19 +91,16 @@ export function Invites({ ctx }: { ctx: Ctx }) {
         <select
           id={filter}
           value={status}
-          onChange={(e) => setStatus(e.target.value as "pending" | "all")}
+          onChange={(e) => {
+            setStatus(e.target.value as "pending" | "all");
+            setOffset(0);
+          }}
           className="h-10 max-w-xs rounded-md border border-border bg-background px-3"
         >
           <option value="pending">Open invitations</option>
           <option value="all">All invitations</option>
         </select>
       </div>
-      {invites && invites.length >= INVITE_LIST_CAP && (
-        <Alert tone="info">
-          Showing the newest {INVITE_LIST_CAP} invitations, the most the API returns. Older ones are not
-          listed.
-        </Alert>
-      )}
       {invites && invites.length === 0 && <p className="text-muted-foreground">No invitations here.</p>}
       {invites && invites.length > 0 && (
         <ul className="divide-y divide-border rounded-md border border-border">
@@ -130,6 +113,9 @@ export function Invites({ ctx }: { ctx: Ctx }) {
             />
           ))}
         </ul>
+      )}
+      {data && (
+        <Pager offset={shownOffset} count={data.invites.length} total={data.total} onPage={setOffset} />
       )}
     </section>
   );

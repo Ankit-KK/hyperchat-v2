@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { fileURLToPath } from "node:url";
 import { marketingOrigin, marketingRewrites } from "./lib/marketing";
 
 // The production API may only be built into the production deployment (frontend/README.md). The host name is
@@ -20,7 +21,15 @@ if (process.env.VERCEL_ENV === "production") {
 // Build time: the marketing website's deployment that serves the apex allow-list (lib/marketing.ts).
 const MARKETING_ORIGIN = marketingOrigin(process.env.MARKETING_ORIGIN, process.env.VERCEL_ENV);
 
+// DEV on Oracle (deploy/README.md, "DEV website on Oracle"): the build workflow sets NEXT_OUTPUT_STANDALONE=1
+// for a self-contained server.js, traced from the frontend workspace root. Unset: unchanged (next start works).
+const STANDALONE = process.env.NEXT_OUTPUT_STANDALONE === "1";
+
 const config: NextConfig = {
+  ...(STANDALONE && {
+    output: "standalone" as const,
+    outputFileTracingRoot: fileURLToPath(new URL("../..", import.meta.url)),
+  }),
   poweredByHeader: false,
   reactStrictMode: true,
   transpilePackages: ["@hyperchat/api-client", "@hyperchat/ui"],

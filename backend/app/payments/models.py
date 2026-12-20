@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.legal.viewer import ViewerTermsConfirmation
+
 
 class CheckoutRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -20,6 +22,8 @@ class CheckoutRequest(BaseModel):
     ai_prompt: str | None = Field(default=None, max_length=5000)  # sanitised; at most 500 characters after that
     # migration 0058: which gateway the donor picked; routing (app.payments.stripe.gateways) decides if it is allowed
     gateway: Literal["razorpay", "stripe"] = "razorpay"
+    # migration 0092 (L-C): the Viewer Interaction Terms version and hash the donor confirmed (app.legal.viewer)
+    viewer_terms: ViewerTermsConfirmation | None = None
 
 
 class ConfirmRequest(BaseModel):

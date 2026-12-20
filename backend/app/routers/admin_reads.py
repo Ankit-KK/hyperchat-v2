@@ -1,24 +1,28 @@
-"""/api/v1/admin read-only views for operators: creators, donations, payment integrity and jobs (admins only).
+"""/api/v1/admin read-only views for operators: creators, donations, payment integrity, jobs and the audit log
+(admins only).
 
 GET only, so no CSRF or step-up. Every answer is `Cache-Control: no-store`. Nothing here returns a key, token, hash,
 password, job payload or job result.
 """
 
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from pydantic import BaseModel, ConfigDict
 
 from app import alerts
+from app.admin import audit_log
 from app.auth.dependencies import CurrentUser, require_admin
 from app.auth.service import AuthError
 from app.core.config import get_settings
 from app.dashboard import validation as v
 from app.dashboard.models import DonationItem, DonationPage
-from app.db.pool import single_connection_factory
 from app.jobs.queue import KINDS, JobQueue
 from app.onboarding import auto_activate, checklist
 from app.payments import integrity
+from app.payments.attempts import AttemptStore
 from app.payments.repository import PaymentRepository
 from app.routers.admin import admin_service
 
@@ -68,8 +72,7 @@ async def payment_integrity(request: Request, since: date | None = None,
     """The payment-integrity-report CLI's report (disputes, refunds, accounting holds, refund snapshots), read-only,
     plus `needs_attention` (the CLI's exit 1)."""
     admin_service(request)  # 503 without a database
-    # A short-lived connection of its own: the report sets its session READ ONLY, which must never reach the pool.
-    repo = PaymentRepository(single_connection_factory(get_settings().db_conninfo()))
+    repo = PaymentRepository(request.app.state.db.connection)  # each report is one READ ONLY transaction
     summary = integrity.report(await repo.integrity_report(since), await repo.accounting_report(),
                                await repo.refund_snapshot_report())
     summary["captured_without_donation"] = await alerts.Alerts(request.app.state.db.connection).open_captures()
@@ -84,6 +87,26 @@ async def captured_without_donation(request: Request, current: CurrentUser = Dep
     dashboard, then resolved with POST .../{payment_id}/resolve."""
     admin_service(request)  # 503 without a database
     return {"captured_without_donation": await alerts.Alerts(request.app.state.db.connection).open_captures()}
+
+
+REFUND_QUEUE_VIEWS = {"open": ("queued", "operator_confirmed", "refund_partial"), "queued": ("queued",),
+                      "operator_confirmed": ("operator_confirmed",), "refund_partial": ("refund_partial",),
+                      "refunded": ("refunded",), "resolved": ("resolved",), "all": None}
+
+
+RefundQueueView = Literal["open", "queued", "operator_confirmed", "refund_partial", "refunded", "resolved", "all"]
+
+
+@router.get("/payments/refund-queue")
+async def refund_queue(request: Request, state: RefundQueueView = "open",
+                       limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
+                       current: CurrentUser = Depends(require_admin)) -> dict:
+    """B5 (OD-A3 a): refunds queued for duplicate captures, oldest first. Default `open`: queued, operator_confirmed
+    (asked of the partner, no signed refund yet: it stays listed, with evidence_overdue after 7 days) and
+    refund_partial. Confirm one with POST .../{payment_id}/confirm."""
+    admin_service(request)  # 503 without a database
+    rows = await AttemptStore(request.app.state.db.connection).refund_queue(REFUND_QUEUE_VIEWS[state], limit, offset)
+    return {"state": state, "limit": limit, "offset": offset, "refunds": rows}
 
 
 @router.get("/jobs")
@@ -138,3 +161,61 @@ async def onboarding_auto_activation(request: Request, limit: int = Query(50, ge
     newest first (creator id, slug, current status, time, PAN status, whether a payout hold covered it)."""
     admin_service(request)  # 503 without a database
     return await auto_activate.admin_view(request.app.state.db.connection, limit=limit, offset=offset)
+
+
+class AuditEvent(BaseModel):
+    """The fixed field list of the audit log: an extra column fails the request instead of reaching the answer."""
+    model_config = ConfigDict(extra="forbid")
+    created_at: datetime
+    area: Literal[audit_log.AREAS]
+    action: str
+    actor_type: Literal["account", "agency", "moderator", "operator", "automatic", "unknown"]
+    actor_id: UUID | None
+    subject_type: str
+    subject_id: UUID | None
+    from_status: str | None
+    to_status: str | None
+    has_note: bool
+
+
+class AuditPage(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    date_from: datetime
+    date_to: datetime
+    events: list[AuditEvent]
+
+
+AUDIT_DEFAULT, AUDIT_LONGEST = timedelta(days=30), timedelta(days=366)
+
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+@router.get("/audit", response_model=AuditPage)
+async def audit(request: Request, area: Literal[audit_log.AREAS] | None = None,
+                action: str | None = Query(None, pattern=r"^[a-z_]{1,64}$"), actor_id: UUID | None = None,
+                subject_id: UUID | None = None, date_from: datetime | None = None, date_to: datetime | None = None,
+                limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
+                current: CurrentUser = Depends(require_admin)) -> AuditPage:
+    """Recorded changes, newest first (docs/admin-audit-log.md): from `date_from` up to, not including, `date_to`
+    (naive dates are UTC). Default: the last 30 days; at most a year. `subject_id` is a creator, account, application,
+    affiliation, invoice or agency id (an agency: everything recorded under it). No text search, and notes are never
+    returned, only whether one exists."""
+    admin_service(request)  # 503 without a database
+    until = _utc(date_to) if date_to else datetime.now(UTC)
+    try:
+        since = _utc(date_from) if date_from else until - AUDIT_DEFAULT
+        valid = timedelta(0) < until - since <= AUDIT_LONGEST
+    except OverflowError:  # a date at the edge of the calendar
+        valid = False
+    if not valid:
+        raise AuthError(400, "The date range must be positive and at most a year", "bad_range")
+    rows, total = await audit_log.search(
+        request.app.state.db.connection, since=since, until=until, area=area, action=action,
+        actor=str(actor_id) if actor_id else None, subject=str(subject_id) if subject_id else None,
+        limit=limit, offset=offset)
+    return AuditPage(total=total, limit=limit, offset=offset, date_from=since, date_to=until,
+                     events=[AuditEvent(**r) for r in rows])

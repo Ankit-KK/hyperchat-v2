@@ -166,7 +166,7 @@ async def agency_dashboard(request: Request, principal: AgencyPrincipal = Depend
 
 
 async def payout_availability(cur, agency_id: str) -> dict:
-    """9001: whether agency payouts are enabled in the agency's country ("payments not yet available in your country"
+    """0103: whether agency payouts are enabled in the agency's country ("payments not yet available in your country"
     otherwise) and in which currencies. Never the evidence or the required verification fields."""
     await cur.execute("SELECT o_available, o_reason, o_currencies FROM public.agency_payout_availability(%s)",
                       (agency_id,))
@@ -438,7 +438,7 @@ async def close_agency(agency_id: str, body: AgencyCloseIn, request: Request,
     return {"agency": rows[0]}
 
 
-# ── admin: agency (payee) verification, G7 (migration 9002) ─────────────────────────────────────────────────────────
+# ── admin: agency (payee) verification, G7 (migration 0104) ─────────────────────────────────────────────────────────
 
 class VerificationIn(BaseModel):
     """Masked payment details only: never a full account number (an unknown field is refused)."""
@@ -480,7 +480,7 @@ async def get_agency_verification(agency_id: str, request: Request,
         events = [_iso(r) for r in await cur.fetchall()]
     async with request.app.state.db.connection() as conn, conn.cursor() as cur:
         payouts = await payout_availability(cur, agency_id)
-    # as agency_verified (9002): the newest event, for the agency's current country
+    # as agency_verified (0104): the newest event, for the agency's current country
     verified = bool(events) and events[0]["action"] == "verified" and events[0]["country_code"] == agency["country_code"]
     return {"verified": verified, "events": events, "payouts": payouts}
 

@@ -157,6 +157,10 @@ intent's advisory lock) and refuses a Stripe attempt for an India-routed or unkn
   shows `operator_confirmed_by` and `refund_reference`. A payment already resolved through the older
   captured-without-donation resolve route (`pay_` only) shows `resolved` with that resolution's reason, actor and
   refund id, and cannot be confirmed again (409).
+  Operators list the queue with `GET /api/v1/admin/payments/refund-queue` (admin session, `no-store`; B5): oldest
+  first, `state` = `open` (default: `queued`, `operator_confirmed` and `refund_partial`, so a confirmed refund stays
+  listed until signed evidence arrives), one state, or `all`; `limit` 1-200, `offset`. The API role has SELECT on
+  the view only (migration 0089) and no privilege on `payment_refund_confirmations`.
 - **Stripe eligibility (OD-F1, OD-G1)**: `HYPERCHAT_STRIPE_CURRENCY_MINIMUMS` lists the only currencies Stripe takes
   and each minimum; nothing is built in and INR refuses to start. Stripe itself stays off until it is approved.
 - **Card country (P-2)**: `donations.card_country`, set once on a Stripe attempt, is a review signal only: nothing reads
@@ -289,7 +293,11 @@ Run as root with the release venv: `--env-file /etc/hyperchat/api.env --order <o
 1. The tool reads the donation as `hyperchat_readonly`.
 2. With the order's own account key it makes the three lookups of design §8.1: `GET /orders/{id}`,
    `GET /orders/{id}/payments` (exactly one captured payment, else it stops) and `GET /payments/{id}`. It keeps the
-   SHA-256 of each raw response, never the bodies.
+   SHA-256 of each raw response, never the bodies. A payment with any refund stops here (`payment_refunded`), and so
+   does one whose refund state cannot be read (`refund_state_unknown`, also when `refund_status` or `amount_refunded`
+   is absent: only an explicit `null` with `0` passes): a partly refunded payment is still `captured`
+   at Razorpay, and a recovery credits the full amount. Razorpay must send its signed events again. The tool alone
+   checks this, not the database; and Razorpay's payment does not say whether it is disputed, so look in the Dashboard.
 3. It asks for the order id typed out.
 4. Above the provisional Rs 5,000 it needs a reason of 100+ characters and the amount typed exactly as stored
    (`6000.00 INR`). This is a single-operator enhanced review: there is **no second label, and dual control is never
@@ -683,6 +691,36 @@ reversal (the switch off), every figure equals the gross figure exactly.
   ```
   The override becomes the reference; the next daily fetch is compared with it.
 - **Read the current rates:** `SELECT * FROM public.exchange_rates ORDER BY id DESC LIMIT 1` (as `hyperchat_readonly`).
+
+## Stripe in the shared ledger (W7, migration 0083; NEW-L1, owner 2026-12-05)
+Shadow only: nothing here pays or settles (P-8).
+- **Who posts:** `ledger_post_stripe_donation(uuid) -> text` and `ledger_post_stripe_pending(integer) -> jsonb`, which
+  are EXECUTE `hyperchat_ledger` only. They sit beside 0067's Razorpay posters, use the same OD-L1 rule and snapshots,
+  the same cumulative reversals from PAY-15 (Stripe refunds through 0071) and the same exactly-once keys. Their scope
+  is a paid Stripe attempt of a W1 donation intent. The ledger poster process (its own session) calls them. Results:
+  `recognized`, `reversed`, `recognized_reversed`, `unchanged`, `held`, `absent`, `imported`, `not_paid`,
+  `out_of_scope`, `refused_rule_bounds`, `refused_fx_unverified`.
+- **Provisional FX:** a non-INR donation is posted at its checkout-time ECB conversion (`amount_inr`). The conversion
+  must be proved against `exchange_rates`, else `refused_fx_unverified` and nothing is written. Each posted donation
+  gets one append-only `ledger_fx_provisional` row (`hyperchat_readonly` may read it).
+- **Settlement FX (A1, migration 0098):** `ledger_fx_settlements` holds one append-only record per
+  non-INR donation: provider, original currency and amount, the provisional INR and rate, the actual settled INR and
+  rate (`settled / amount`, 8 places), the signed difference and the evidence (its line, match and reference). The
+  record is the settled marker, a zero difference included. Only a non-zero difference also writes a
+  `fx_settlement_adjustment` entry (component `fx`, INR only: the signed `amount_inr_paise` with `amount_minor` 0,
+  `source_version` = the record's id); 0083's non-zero CHECK is unchanged. `ledger_fx_settle(donation)` and
+  `ledger_fx_settle_pending(max)` are owner-only definers (no role executes them yet). Razorpay is settled from the
+  settlement records' current evidence: each line's newest match, while it is still an `exact`/`fx_difference` match
+  of this donation's INR payment line, at the line's GROSS (fees and tax are never FX); the record cites that match. Stripe returns `awaiting_settlement_record` until M-A4's evidence exists.
+  Re-recording the same values is a no-op (`already_settled`); different values, or two lines that disagree, are
+  refused, nothing is overwritten, and a critical `fx_settlement_conflict` alert is raised (once per donation
+  and reason per day). The walker raises it on its own: each pass also re-checks donations whose evidence disagrees
+  or whose record no longer matches newer evidence (skipping one alerted in the last day, so none starves the rest). Creator figures are unchanged: no payout figure, share or creator surface reads the records.
+- **L-FX-1:** `ledger_fx_unsettled(streamer, as_of)` (owner-only) lists the provisional conversions that no settlement
+  record explains yet: since 0098, every recognized non-INR donation on either gateway without a record (a bare fx
+  entry explains nothing). They block those donations' payouts: the payout path (`ledger_payout_figures`, 0075) must block on
+  this function. 0083 does not touch 0075; its Stripe rule stays non-payable.
+- **Checker:** `app.ledger.check` L7 requires one matching FX record per non-INR Stripe recognition.
 
 ## Configuration (`/etc/hyperchat/api.env`, names only; see `deploy/api.env.example`)
 `HYPERCHAT_RAZORPAY_PRIMARY_{KEY_ID,KEY_SECRET,WEBHOOK_SECRET}`; W1 (§1a): `HYPERCHAT_STRIPE_CURRENCY_MINIMUMS`,
