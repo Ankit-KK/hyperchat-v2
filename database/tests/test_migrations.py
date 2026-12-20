@@ -98,10 +98,11 @@ EXPECTED_TABLES = {
     "ledger_payout_exports", "ledger_payout_export_deliveries",  # 0097
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
-    "agency_currency_precision", "agency_payout_countries",  # 9001 (international agencies)
-    "agency_finance_switches",  # 9004 (G2 eligibility writer)
-    "agency_invoice_payments", "agency_invoice_payment_voids",  # 9005 (agency payment records)
-    "agency_invoice_payment_references",  # 9005 (derived: one row per reference ever recorded)
+    "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",  # 0101 (platform reserve)
+    "agency_currency_precision", "agency_payout_countries",  # 0103 (international agencies)
+    "agency_finance_switches",  # 0105 (G2 eligibility writer)
+    "agency_invoice_payments", "agency_invoice_payment_voids",  # 0106 (agency payment records)
+    "agency_invoice_payment_references",  # 0106 (derived: one row per reference ever recorded)
 }
 
 
@@ -964,15 +965,20 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 "ledger_settlement_sync_finish(uuid,boolean,text,timestamp with time zone,integer)",
                 "ledger_settlement_sync_check_stale()", "ledger_settlement_sync_request(text)",
                 "ledger_settlement_sync_overview()", "ledger_settlement_discrepancies_list(text)",
-                # 9001 (international agencies): app and readonly SELECT on the currencies, readonly on the countries,
+                # 0101 (platform reserve): readonly SELECT on its two tables (its functions are owner-only); the
+                # migration's self-check pins it and test_0101 the round trip
+                "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",
+                # 0102 (creator fee hardening): the rate history reader (EXECUTE hyperchat_app); test_0102 pins it
+                "ledger_admin_creator_rates(uuid,uuid,integer,integer)",
+                # 0103 (international agencies): app and readonly SELECT on the currencies, readonly on the countries,
                 # the availability reader for app; the migration's self-check pins them exactly
                 "agency_currency_precision", "agency_payout_countries", "agency_payout_availability(uuid)",
-                # 9002 (G7): the verification and activation definers for app; the self-check pins them exactly
+                # 0104 (G7): the verification and activation definers for app; the self-check pins them exactly
                 "agency_verification_record(uuid,uuid,text,jsonb,jsonb,text)", "agency_affiliation_activate(uuid,uuid)",
-                # 9004 (G2): readonly SELECT on the switches, the pending walker for the ledger poster only
+                # 0105 (G2): readonly SELECT on the switches, the pending walker for the ledger poster only
                 "agency_finance_switches",
                 "agency_commission_eligibility_post_pending(integer,bigint)",
-                # 9005 (payment records): app and readonly SELECT on both records, readonly alone on the derived
+                # 0106 (payment records): app and readonly SELECT on both records, readonly alone on the derived
                 # reference table, app's EXECUTE on record, correct and void, hyperchat_ledger's on the payable
                 # predicate; the self-check pins them exactly
                 "agency_invoice_payments", "agency_invoice_payment_voids", "agency_invoice_payment_references",
@@ -7687,8 +7693,148 @@ def test_0098_round_trip_restores_0083s_unsettled_reader_and_the_downgrade_refus
     assert _version() == HEAD
 
 
-# ── Partner Program: international agency support (migration 9001) ──
-AGENCY_COUNTRIES = "9001"
+# ── 0100: the admin summary's payout-block reasons and the FX readers' settled marker ──
+def _ledger_readers() -> dict:
+    """{name: (md5(prosrc), everything else the catalog holds about it)} of 0093's three readers."""
+    with _owner() as conn:
+        return {r[0]: r[1:] for r in conn.execute(
+            "SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile, "
+            "pg_get_function_identity_arguments(oid), pg_get_function_result(oid) FROM pg_proc WHERE proname IN "
+            "('ledger_admin_summary', 'ledger_admin_entries', 'ledger_admin_fx') "
+            "AND pronamespace = 'public'::regnamespace")}
+
+
+def test_0100_round_trip_replaces_two_reader_bodies_and_restores_0093s(monkeypatch):
+    """0100 changes the body of two readers and nothing else about them; the downgrade restores both. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, "0099")
+        before = _ledger_readers()
+        command.upgrade(cfg, "0100")
+        after = _ledger_readers()
+        assert {n for n in before if before[n][0] != after[n][0]} == {"ledger_admin_summary", "ledger_admin_fx"}
+        assert {n: v[1:] for n, v in after.items()} == {n: v[1:] for n, v in before.items()}
+        command.downgrade(cfg, "0099")
+        assert _ledger_readers() == before
+        command.downgrade(cfg, "0093")
+        assert _ledger_readers() == before  # the bodies 0093 itself created
+    finally:
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0101: platform reserve records ──
+_RESERVE = ("ledger_platform_reserve_movements", "ledger_platform_reserve_limits")
+
+
+def _reserve_objects() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relname = ANY(%s)", (list(_RESERVE),)).fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE proname LIKE 'ledger\\_platform\\_reserve%'"
+                             ).fetchone()[0])
+
+
+def _clear_reserve() -> None:
+    with _owner() as conn, conn.transaction():
+        for t in _RESERVE:
+            if conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f"public.{t}",)).fetchone()[0]:
+                conn.execute(f"ALTER TABLE public.{t} DISABLE TRIGGER USER")
+                conn.execute(f"DELETE FROM public.{t}")
+                conn.execute(f"ALTER TABLE public.{t} ENABLE TRIGGER USER")
+
+
+def test_0101_round_trip_and_the_downgrade_refuses_while_a_reserve_row_exists(monkeypatch):
+    """0101 adds two tables and three owner-only functions; the downgrade refuses while a limits or a movement row
+    exists (a limits row alone is enough) and otherwise removes everything. Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, "0100")
+        assert _reserve_objects() == (0, 0)
+        command.upgrade(cfg, "0101")
+        assert _reserve_objects() == (2, 3)
+        with _owner() as conn:
+            conn.execute("SELECT public.ledger_platform_reserve_limits_set(0, 10, 10, NULL, 'migration test 0101')")
+        with pytest.raises(Exception, match="downgrade of 0101 refused"):
+            command.downgrade(cfg, "0100")
+        with _owner() as conn:
+            assert conn.execute("SELECT o_result FROM public.ledger_platform_reserve_record('fund', 5, "
+                                "'migration test 0101', 'e', repeat('a', 64), 'MIGTEST0101')").fetchone()[0] == "recorded"
+        with pytest.raises(Exception, match="downgrade of 0101 refused"):
+            command.downgrade(cfg, "0100")
+        assert _version() == "0101" and _reserve_objects() == (2, 3)
+        _clear_reserve()
+        command.downgrade(cfg, "0100")
+        assert _reserve_objects() == (0, 0)
+    finally:
+        _clear_reserve()
+        command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── 0102: the creator fee needs its grant in the database; the rate history reader ──
+def _fee_functions() -> dict:
+    with _owner() as conn:
+        return {r[0]: r[1:] for r in conn.execute(
+            "SELECT proname, md5(prosrc), pg_get_userbyid(proowner), proacl::text, proconfig, prosecdef, provolatile, "
+            "pg_get_function_identity_arguments(oid), pg_get_function_result(oid) FROM pg_proc WHERE proname IN "
+            "('ledger_creator_rate_set', 'ledger_admin_creator_rates') AND pronamespace = 'public'::regnamespace")}
+
+
+def test_0102_round_trip_changes_one_body_adds_one_reader_and_restores_0067s(monkeypatch):
+    """0102 changes the body of ledger_creator_rate_set and nothing else about it, and adds the history reader with the
+    same owner and settings; the downgrade restores 0067's body exactly. A rate stored without a grant and one that
+    starts after more than 366 days (0102's limit for new changes) survive both ways unchanged. (Entries and figures: backend/tests/payments/test_ledger_creator_fee_db.py.) Head-agnostic."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    sid = None
+    rows = "SELECT to_jsonb(r) FROM public.ledger_creator_rates r WHERE r.streamer_id = %s"
+    try:
+        command.downgrade(cfg, "0101")
+        before = _fee_functions()
+        assert set(before) == {"ledger_creator_rate_set"}
+        with _owner() as conn:
+            sid = conn.execute("INSERT INTO public.streamers (streamer_slug, streamer_name, status, kyc_track) VALUES "
+                               "('authtest-fee-0102', 'Fee 0102 test', 'active', 'legacy') RETURNING id").fetchone()[0]
+            with conn.transaction():
+                conn.execute("SELECT set_config('hyperchat.ledger_rate_writer', 'ledger_creator_rate_set', true)")
+                conn.execute("INSERT INTO public.ledger_creator_rates (streamer_id, fee_bp, tds_bp, effective_from, "
+                             "previous_fee_bp, previous_tds_bp, actor_user_id, actor_email, reason) VALUES (%s, 1000, "
+                             "0, now(), 1100, 0, gen_random_uuid(), 'mig@authtest.invalid', 'test: no grant recorded'), "
+                             "(%s, 900, 0, now() + interval '800 days', 1000, 0, gen_random_uuid(), "
+                             "'mig@authtest.invalid', 'test: far beyond the later limit')", (sid, sid))
+            stored = conn.execute(rows, (sid,)).fetchall()
+        assert len(stored) == 2
+        command.upgrade(cfg, "0102")
+        after = _fee_functions()
+        old, new = before["ledger_creator_rate_set"], after["ledger_creator_rate_set"]
+        assert old[0] != new[0] and old[1:] == new[1:]
+        reader = after["ledger_admin_creator_rates"]
+        assert reader[1:6] == (*new[1:5], "s")  # owner, ACL, settings, definer; STABLE
+        with _owner() as conn:
+            assert conn.execute(rows, (sid,)).fetchall() == stored
+        command.downgrade(cfg, "0101")
+        assert _fee_functions() == before
+        with _owner() as conn:
+            assert conn.execute(rows, (sid,)).fetchall() == stored
+    finally:
+        try:
+            with _owner() as conn, conn.transaction():
+                conn.execute("ALTER TABLE public.ledger_creator_rates DISABLE TRIGGER ledger_creator_rates_append_only")
+                conn.execute("DELETE FROM public.ledger_creator_rates WHERE streamer_id = %s", (sid,))
+                conn.execute("ALTER TABLE public.ledger_creator_rates ENABLE TRIGGER ledger_creator_rates_append_only")
+                conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
+        finally:  # a failed clean-up must not leave later tests on 0101
+            command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── Partner Program: international agency support (migration 0103) ──
+AGENCY_COUNTRIES = "0103"
 
 
 def _countries_state() -> tuple:
@@ -7712,7 +7858,7 @@ def test_agency_countries_round_trip_and_the_downgrade_refuses_while_a_country_e
             conn.execute("INSERT INTO public.agency_payout_countries (country_code, payouts_enabled, currencies, "
                          "evidence, reason, recorded_by) VALUES ('ZZ', false, '{}', '{\"t\": 1}', "
                          "'migration test', 'test')")
-        with pytest.raises(Exception, match="downgrade of 9001 stopped"):
+        with pytest.raises(Exception, match="downgrade of 0103 stopped"):
             command.downgrade(cfg, base)
         assert _countries_state() == (True, 2)
     finally:
@@ -7724,8 +7870,8 @@ def test_agency_countries_round_trip_and_the_downgrade_refuses_while_a_country_e
         command.upgrade(cfg, "head")
 
 
-# ── Partner Program G7: agency verification and affiliation activation (migration 9002) ──
-AGENCY_VERIFICATION = "9002"
+# ── Partner Program G7: agency verification and affiliation activation (migration 0104) ──
+AGENCY_VERIFICATION = "0104"
 
 
 def _verification_state() -> tuple:
@@ -7756,7 +7902,7 @@ def test_agency_verification_round_trip_and_the_downgrade_refuses_while_an_event
                                 ).fetchone()[0]
             conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by, action, "
                          "reason) VALUES (%s, '{\"t\": 1}', %s, 'revoked', 'migration test')", (agency, user))
-        with pytest.raises(Exception, match="downgrade of 9002 stopped"):
+        with pytest.raises(Exception, match="downgrade of 0104 stopped"):
             command.downgrade(cfg, base)
         assert _verification_state() == (2, True, True)
     finally:
@@ -7769,8 +7915,8 @@ def test_agency_verification_round_trip_and_the_downgrade_refuses_while_an_event
         command.upgrade(cfg, "head")
 
 
-# ── Partner Program G2: the funds-control eligibility writer (migration 9004) ──
-AGENCY_ELIGIBILITY = "9004"
+# ── Partner Program G2: the funds-control eligibility writer (migration 0105) ──
+AGENCY_ELIGIBILITY = "0105"
 
 
 def _eligibility_state() -> tuple:
@@ -7794,7 +7940,7 @@ def test_agency_eligibility_round_trip_and_the_downgrade_refuses_while_a_switch_
         with _owner() as conn:
             conn.execute("INSERT INTO public.agency_finance_switches (switch, enabled, evidence, reason) "
                          "VALUES ('eligibility', false, '{\"t\": 1}', 'migration test')")
-        with pytest.raises(Exception, match="downgrade of 9004 stopped"):
+        with pytest.raises(Exception, match="downgrade of 0105 stopped"):
             command.downgrade(cfg, base)
         assert _eligibility_state() == (True, True)
     finally:
@@ -7805,8 +7951,8 @@ def test_agency_eligibility_round_trip_and_the_downgrade_refuses_while_a_switch_
         command.upgrade(cfg, "head")
 
 
-# ── Partner Program item 12: agency payment records (migration 9005) ──
-AGENCY_PAYMENTS = "9005"
+# ── Partner Program item 12: agency payment records (migration 0106) ──
+AGENCY_PAYMENTS = "0106"
 
 
 def _payments_state() -> tuple:

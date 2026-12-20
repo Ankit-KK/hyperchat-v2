@@ -170,7 +170,7 @@ def test_review_approval_invalidation_and_no_paid_state(portal, store):  # noqa:
     assert balance(b)["reserved_minor"] == 7000  # approved keeps the reservation: no payment exists to consume it
     link = b.get(f"{INV}/{invoice}/document", headers=AGENCY).json()
     assert link["expires_in"] == 60 and "attachment" in link["url"]
-    with fixture_db() as conn:  # 9005: 'paid' only with a live payment record, never set directly (the guard)
+    with fixture_db() as conn:  # 0106: 'paid' only with a live payment record, never set directly (the guard)
         with pytest.raises((psycopg.errors.CheckViolation, psycopg.errors.InsufficientPrivilege)):
             conn.execute("UPDATE public.agency_invoices SET state = 'paid' WHERE id = %s", (invoice,))
     with fixture_db() as conn:

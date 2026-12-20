@@ -1,4 +1,4 @@
-"""Partner Program item 12 (9005): the correction of a voided agency payment, against real PostgreSQL. A correction is a NEW
+"""Partner Program item 12 (0106): the correction of a voided agency payment, against real PostgreSQL. A correction is a NEW
 payment record linked to the voided one (neither it nor its void ever changes), for the same invoice and the same
 reference only; a reference ever recorded stays bound to its invoice, and no reference is live twice, for every writer:
 the definers' locks, the derived claim table and its triggers (checked here with the locks out of the way). The passkey

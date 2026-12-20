@@ -252,6 +252,9 @@ def test_the_invariants_check_every_runtime_role_per_object_privilege_and_revisi
             conn.execute("ROLLBACK")
 
 
+# One Python + Alembic process per revision, about 2.8 s each in CI (287-291 s at 0101-0108), grows with every
+# migration: 900 s leaves room for about 320 revisions. Only this test; the 300 s default stays for all others.
+@pytest.mark.timeout(900)
 @requires_db
 @pytest.mark.timeout(900)  # migrates a disposable database one revision at a time: ~5 minutes on a loaded runner
 def test_the_protected_objects_file_matches_a_clean_migration_through_0059(env):

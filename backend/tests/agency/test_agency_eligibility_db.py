@@ -1,4 +1,4 @@
-"""Partner Program G2 (9004): the funds-control eligibility writer, fail-closed. Nothing is eligible while the switch
+"""Partner Program G2 (0105): the funds-control eligibility writer, fail-closed. Nothing is eligible while the switch
 record is off or the funds-control seam returns NULL; when every condition holds, exactly one eligibility row is
 written. 0080's block reason and funds hold are read, never the agency status; and never for a donation checked out
 before the partnership was active, even one 0073 stored 'accrued' because it posted after the activation (no

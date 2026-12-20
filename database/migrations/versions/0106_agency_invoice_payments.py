@@ -1,10 +1,10 @@
 """Partner Program item 12: agency payment records, the 'paid' state and its void path (OD-P7: one full payment per
-invoice, never partial). Fail-closed: the 'payments' switch record (9004) is off, no country is enabled (9001) and no
-agency is verified (9002), so nothing can be paid. A payment record writes down what an administrator did by hand: it
+invoice, never partial). Fail-closed: the 'payments' switch record (0105) is off, no country is enabled (0103) and no
+agency is verified (0104), so nothing can be paid. A payment record writes down what an administrator did by hand: it
 moves no money and calls no provider; no code path here sends money.
 
-Revision ID: 9005  (placeholder, number at merge)
-Revises: 9004 (the funds-control eligibility writer and the finance switches)
+Revision ID: 0106
+Revises: 0105 (the funds-control eligibility writer and the finance switches)
 
 * agency_invoices: state 'paid'; the guard (0077's body, the newest) adds approved -> paid, only with a live payment record, and
   paid -> approved, only once that payment is voided. 'paid' is otherwise final (never invalidated).
@@ -43,7 +43,7 @@ Revises: 9004 (the funds-control eligibility writer and the finance switches)
   Refuses unless the payments switch is on, the invoice is approved, 0080 holds no funds (agency_funds_hold NULL:
   'agency_suspended', 'for_cause_hold'), the portal is 'full' or 'restricted' (closed not for cause: OD-P5, owner
   2026-12-05, legitimate pre-termination commission stays payable; 'none' refuses with 'agency_closed'), the agency
-  is verified (9002), its country is enabled in the invoice currency (9001), the available balance is >= 0 (OD-L3:
+  is verified (0104), its country is enabled in the invoice currency (0103), the available balance is >= 0 (OD-L3:
   review first), the invoice has no voided payment ('correction_required': the correction below is the only record
   then) and the reference was never recorded before, in any method or case (live anywhere: 'reference_in_use'; ever
   recorded for another invoice: 'reference_other_invoice'). Paying any agency still needs the owner's separate
@@ -82,8 +82,8 @@ import pathlib
 
 from alembic import op
 
-revision = "9005"
-down_revision = "9004"
+revision = "0106"
+down_revision = "0105"
 branch_labels = None
 depends_on = None
 
@@ -92,7 +92,7 @@ DEFINER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
 
 def _load(name: str):
     path = pathlib.Path(__file__).with_name(name)
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9005", path)
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_0106", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -111,8 +111,8 @@ def _previous_actions() -> tuple:
 M74 = _load("0074_agency_invoicing.py")
 M77 = _load("0077_agency_invoice_scan.py")
 M80 = _load("0080_agency_suspension_holds.py")  # the balance's newest body (NEW_BALANCE)
-M9004 = _load("9004_agency_commission_eligibility_writer.py")
-RUNTIME = M9004.RUNTIME
+M0105 = _load("0105_agency_commission_eligibility_writer.py")
+RUNTIME = M0105.RUNTIME
 EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
 PAYABLE_ROLE = "hyperchat_ledger"  # NOLOGIN: no process reads the payable list; never the poster's login role
 LOCK_SPACE = M74.LOCK_SPACE
@@ -306,7 +306,7 @@ TRIGGER_SQL = f"""
 """
 
 # the agency may be paid: no funds hold, portal full or restricted, verified, its country enabled in this currency
-# (9001/9002), payments switched on
+# (0103/0104), payments switched on
 _PAYABLE_AGENCY = """public.agency_finance_switch_on('payments') AND public.agency_funds_hold(g.id) IS NULL
               AND public.agency_portal_access(g.id) IN ('full', 'restricted') AND public.agency_verified(g.id)
               AND EXISTS (SELECT 1 FROM public.agency_payout_availability(g.id) a
@@ -539,7 +539,7 @@ SELF_CHECK_SQL = f"""
             END IF;
         END LOOP;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '9005 stopped: unexpected privileges: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '0106 stopped: unexpected privileges: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """
@@ -591,7 +591,7 @@ def downgrade() -> None:
             SELECT (SELECT count(*) FROM public.agency_invoice_payments)
                  + (SELECT count(*) FROM public.agency_invoices WHERE state = 'paid') INTO n;
             IF n > 0 THEN
-                RAISE EXCEPTION 'downgrade of 9005 stopped: % payment record(s) or paid invoice(s) (nothing was '
+                RAISE EXCEPTION 'downgrade of 0106 stopped: % payment record(s) or paid invoice(s) (nothing was '
                                 'changed); the operational rollback is a restore', n;
             END IF;
         END $$

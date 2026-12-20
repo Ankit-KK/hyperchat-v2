@@ -1,4 +1,4 @@
-"""Partner Program item 12 (9005): agency payment records, the 'paid' state and its void path, fail-closed and records
+"""Partner Program item 12 (0106): agency payment records, the 'paid' state and its void path, fail-closed and records
 only (no code path sends money). Off by default twice: the route answers 503 while HYPERCHAT_AGENCY_PAYMENTS_ENABLED is
 false, and the database refuses while its 'payments' switch record is off. One full payment per invoice (OD-P7); a
 void returns it to approved and its reference is never reused for that invoice; 0080's funds hold and portal access
@@ -50,7 +50,7 @@ def enabled(portal):  # noqa: F811
 
 
 def verified(agency_id: str, local: str) -> None:
-    """TEST-ONLY: a complete payee verification for the agency's current country (9002)."""
+    """TEST-ONLY: a complete payee verification for the agency's current country (0104)."""
     with fixture_db() as conn:
         conn.execute("INSERT INTO public.agency_payee_verifications (agency_id, evidence, verified_by, country_code, "
                      "legal_name, registered_address, payout_method, account_last4, bank_code) SELECT g.id, "

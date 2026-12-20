@@ -1,4 +1,4 @@
-"""Partner Program item 12 (9005): the correction of a voided agency payment, without a database. The request model needs a
+"""Partner Program item 12 (0106): the correction of a voided agency payment, without a database. The request model needs a
 reason and a target; the passkey grant is bound to the correction (method, reference and the corrected record) and to its
 own action, so a plain payment grant never fits; nothing in the payment code can move money."""
 
@@ -96,7 +96,7 @@ def test_the_routes_answer_503_while_payments_are_switched_off():
 
 def test_every_refusal_the_database_can_answer_has_a_message():
     migration = Path(__file__).resolve().parents[3] / "database" / "migrations" / "versions" / \
-        "9005_agency_invoice_payments.py"
+        "0106_agency_invoice_payments.py"
     answered = set(re.findall(r"'([a-z_]+)'::text, NULL::uuid", migration.read_text(encoding="utf-8")))
     answered |= {"reference_other_invoice", "reference_voided", "correction_target_live", "correction_target_invalid",
                  "already_corrected", "correction_required", "correction_not_latest"}  # the triggers' messages too
@@ -109,7 +109,7 @@ def test_no_payment_code_can_reach_a_bank_or_a_provider():
     source = Path(routes.__file__).read_text(encoding="utf-8")
     block = source[source.index("# ── admin: agency payment records"):]
     migration = (Path(__file__).resolve().parents[3] / "database" / "migrations" / "versions"
-                 / "9005_agency_invoice_payments.py").read_text(encoding="utf-8").lower()
+                 / "0106_agency_invoice_payments.py").read_text(encoding="utf-8").lower()
     for word in ("razorpay", "stripe", "httpx", "requests", "smtp", "payout_instruction", "ledger_payout"):
         assert word not in block.lower(), word
         assert word not in migration, word

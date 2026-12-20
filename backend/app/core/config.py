@@ -129,7 +129,20 @@ class Settings(BaseSettings):
     db_label: str = "DEV"
     db_connect_timeout: int = 5
     db_pool_min: int = 1
-    db_pool_max: int = 4
+    db_pool_max: int = 4  # the worker's and alert delivery's one pool
+    # The API's pools, per process (gate P-12; budget in docs/operations/request-limits.md). payments / obs 0: they use
+    # the general pool, which should then be 4 again. auth and agency connect as hyperchat_auth.
+    db_pool_general: int = Field(3, ge=1, le=20)
+    db_pool_payments: int = Field(2, ge=0, le=20)
+    db_pool_obs: int = Field(2, ge=0, le=20)
+    db_pool_auth: int = Field(2, ge=1, le=20)
+    db_pool_agency: int = Field(2, ge=1, le=20)
+    # Gate P-12: limits per account and for strangers, in the memory of each API process. Off until the rollout.
+    request_limits_enabled: bool = False
+    # A session's last use is written at most once in this many seconds (administrators: 60 at most); 0: every request.
+    session_touch_seconds: int = Field(300, ge=0, le=3600)
+    # A key over its limit is refused from memory until its window ends, at most this long; 0: always ask PostgreSQL.
+    rate_limit_memory_seconds: int = Field(60, ge=0, le=60)
 
     # ── Server-to-server security (app.security). Optional so the app still boots without
     #    them; every mechanism fails closed when its secret is missing. ──────────────────
@@ -275,10 +288,10 @@ class Settings(BaseSettings):
     # Owner decision D2 (migration 0077): the invoice PDF scanner (python -m app.agency.invoice_scan, its own unit and
     # role). Off by default: then, or without the store, every invoice document stays quarantined.
     invoice_scan_enabled: bool = False
-    # Partner G2 (migration 9004): the agency commission eligibility writer (python -m app.agency.eligibility, run by
+    # Partner G2 (migration 0105): the agency commission eligibility writer (python -m app.agency.eligibility, run by
     # the ledger poster's unit). Off by default; the database also refuses while its 'eligibility' switch record is off.
     agency_eligibility_enabled: bool = False
-    # Partner item 12 (migration 9005): the admin payment-record routes. Off by default (503); the database also refuses
+    # Partner item 12 (migration 0106): the admin payment-record routes. Off by default (503); the database also refuses
     # while its 'payments' switch record is off. A record moves no money.
     agency_payments_enabled: bool = False
 

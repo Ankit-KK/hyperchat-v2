@@ -82,7 +82,7 @@ SEEDED_TABLES = ("alembic_version", "kyc_enforcement", "stepup_enforcement", "pa
 # Tables a migration seeds with fixed content: a fresh target holds exactly these rows, and a changed or extra row
 # means the target is in use. (table, compared columns, the seeded rows)
 EXACT_SEEDS = (
-    # 9001 (international agencies): the two-decimal currencies agency money may use
+    # 0103 (international agencies): the two-decimal currencies agency money may use
     ("agency_currency_precision", ("currency", "minor_digits"),
      frozenset((c, 2) for c in ("AED", "AUD", "CAD", "EUR", "GBP", "INR", "PHP", "USD"))),
 )

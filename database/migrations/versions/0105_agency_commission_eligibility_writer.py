@@ -2,8 +2,8 @@
 row), and the funds-control evidence is a SEAM returning NULL until W9 (settlement ingestion) re-renders it, so nothing
 becomes invoice-eligible. It writes records only: no code path here sends money.
 
-Revision ID: 9004  (placeholder, number at merge)
-Revises: 9002 (agency verification and affiliation activation)
+Revision ID: 0105
+Revises: 0104 (agency verification and affiliation activation)
 
 * agency_finance_switches: owner-only, append-only decision records for 'eligibility' and 'payments' (F4); the newest
   row per switch is in force; NO ROW = OFF. agency_finance_switch_on(switch) reads it (internal).
@@ -20,7 +20,7 @@ Revises: 9002 (agency verification and affiliation activation)
     EVERY accrual, 'accrued' ones included ('not_active_at_checkout'). 0073 judges the hold when it POSTS, so a
     donation checked out before the activation but posted after it is stored 'accrued' with no hold and 0080's block
     reason is NULL for it: only this check keeps it out (never retroactive, PDP §3.2 item 7) / the agency is
-    verified (9002, 'agency_unverified') / the ledger recognized the gross ('not_recognized'), PAY-15 holds nothing
+    verified (0104, 'agency_unverified') / the ledger recognized the gross ('not_recognized'), PAY-15 holds nothing
     ('held'), no open dispute ('disputed', 0075's F-OPEN), no PAY-15 reversal the ledger has not mirrored
     ('reversal_pending') and no ledger reversal the commission has not mirrored ('commission_reversal_pending') / the
     0075 payout rule in force for the provider is payable ('no_rule', 'not_payable') and its holdback has passed
@@ -57,8 +57,8 @@ import pathlib
 
 from alembic import op
 
-revision = "9004"
-down_revision = "9002"
+revision = "0105"
+down_revision = "0104"
 branch_labels = None
 depends_on = None
 
@@ -66,17 +66,18 @@ DEFINER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
 
 
 def _load(name: str):
-    path = pathlib.Path(__file__).with_name(name)
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9004", path)
+    path = pathlib.Path(__file__).parent / name
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.stem}_for_0105", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-RUNTIME = _load("9001_agency_payout_countries.py").RUNTIME
+_ROLES = _load("../runtime_roles.py")  # the one list of database roles (L-R1)
+RUNTIME = _ROLES.ALL_RUNTIME  # every runtime role
 LEDGER_LOCK = _load("0067_ledger_foundation.py").LOCK_SPACE  # ledger_post_donation's key space: one poster per donation
 AGENCY_LOCK = _load("0074_agency_invoicing.py").LOCK_SPACE  # 0074's per-agency reservation lock
-EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
+EVERYONE = _ROLES.everyone()
 POSTER_ROLE = "hyperchat_ledger_poster"  # 0087: the ONE role that runs the walker
 SWITCHES = ("eligibility", "payments")
 POST = "public.agency_commission_eligibility_post(uuid)"
@@ -244,7 +245,7 @@ SELF_CHECK_SQL = f"""
             END LOOP;
         END LOOP;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '9004 stopped: unexpected privileges: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '0105 stopped: unexpected privileges: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """
@@ -270,7 +271,7 @@ def downgrade() -> None:
         DO $$
         BEGIN
             IF EXISTS (SELECT 1 FROM public.agency_finance_switches) THEN
-                RAISE EXCEPTION 'downgrade of 9004 stopped: % finance switch record(s) (nothing was changed); '
+                RAISE EXCEPTION 'downgrade of 0105 stopped: % finance switch record(s) (nothing was changed); '
                                 'the operational rollback is a restore', (SELECT count(*) FROM public.agency_finance_switches);
             END IF;
         END $$

@@ -1,9 +1,9 @@
 """Partner Program G7: agency (payee) verification with revocation, and creator affiliation activation. Fail-closed: no
-country is enabled (9001), so no agency can be verified; 0082's cross-creator identity verdict is 'unavailable' while its
+country is enabled (0103), so no agency can be verified; 0082's cross-creator identity verdict is 'unavailable' while its
 policy is disabled (as shipped), so no affiliation can be activated.
 
-Revision ID: 9002  (placeholder, number at merge)
-Revises: 9001 (international agency support)
+Revision ID: 0104
+Revises: 0103 (international agency support)
 
 Lock order (every writer here): the agencies row FOR UPDATE, then 0074's per-agency advisory lock (0080's order for
 every payability writer), then the affiliation row, then 0082's identity lock (kyc_identity_match_cases_open). No other
@@ -21,12 +21,12 @@ invoice):
 * agency_verification_record(agency, actor, action, fields, evidence, reason) (SECURITY DEFINER, EXECUTE hyperchat_app):
   an active admin, step-up agency.verification.record on agency:{id} with {action}. 'verify' needs an agency that is
   active or 'restricted' (0080: closed not for cause, so it may still invoice what it earned, OD-P5) whose country row
-  (9001) is enabled, every field that country requires (required_fields: {field: true} or
+  (0103) is enabled, every field that country requires (required_fields: {field: true} or
   {field: [allowed values]}) and non-empty evidence (document references, reviewer notes). 'revoke' needs a current
   verification and a reason; it immediately blocks approval (and payment).
 * agency_invoice_decide is re-created from 0080's final body (DECIDE_SQL) with ONE change: approval asks
   agency_verified (the newest event, the agency's country) instead of "any verification row exists".
-* agency_payout_availability (9001) is re-created: available needs the country AND a current verification; the reason
+* agency_payout_availability (0103) is re-created: available needs the country AND a current verification; the reason
   'unverified' sits between 'country_not_enabled' and 'ok'.
 
 Affiliation activation (CR-07..CR-11, Phase 0 doc 04 §3 check 3):
@@ -54,8 +54,8 @@ import pathlib
 
 from alembic import op
 
-revision = "9002"
-down_revision = "9001"
+revision = "0104"
+down_revision = "0103"
 branch_labels = None
 depends_on = None
 
@@ -63,8 +63,8 @@ DEFINER = "SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp"
 
 
 def _load(name: str):
-    path = pathlib.Path(__file__).with_name(name)
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_9002", path)
+    path = pathlib.Path(__file__).parent / name
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.stem}_for_0104", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -82,11 +82,12 @@ def _previous_actions() -> tuple:
 
 _INVOICING = _load("0074_agency_invoicing.py")
 _HOLDS = _load("0080_agency_suspension_holds.py")  # the final decide body and the G7 seam this redraws
-_COUNTRIES = _load("9001_agency_payout_countries.py")
+_COUNTRIES = _load("0103_agency_payout_countries.py")
 # 0080's order for every payability writer: the agencies row, then 0074's per-agency advisory lock
 _ADVISORY = f"PERFORM pg_advisory_xact_lock({_INVOICING.LOCK_SPACE}, hashtext(g.id::text));"
-RUNTIME = _COUNTRIES.RUNTIME  # the one register of roles (L-R1)
-EVERYONE = _COUNTRIES.EVERYONE
+_ROLES = _load("../runtime_roles.py")  # the one list of database roles (L-R1)
+RUNTIME = _ROLES.ALL_RUNTIME  # every runtime role
+EVERYONE = _ROLES.everyone()
 OLD_ACTIONS = _previous_actions()
 VERIFY_ACTION, ACTIVATE_ACTION = "agency.verification.record", "agency.affiliation.activate"
 ACTIONS = OLD_ACTIONS + (VERIFY_ACTION, ACTIVATE_ACTION)  # app.stepup.canonical.ACTIONS
@@ -106,7 +107,7 @@ _Q = lambda xs: ", ".join(f"'{x}'" for x in xs)  # noqa: E731
 
 _OLD_APPROVAL = "IF NOT EXISTS (SELECT 1 FROM public.agency_payee_verifications WHERE agency_id = i.agency_id) THEN"
 _NEW_APPROVAL = "IF NOT public.agency_verified(i.agency_id) THEN"
-assert _HOLDS.DECIDE_SQL.count(_OLD_APPROVAL) == 1, "0080's decide changed: re-derive 9002's"
+assert _HOLDS.DECIDE_SQL.count(_OLD_APPROVAL) == 1, "0080's decide changed: re-derive 0104's"
 DECIDE_SQL = _HOLDS.DECIDE_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION").replace(
     _OLD_APPROVAL, _NEW_APPROVAL)
 OLD_DECIDE_SQL = _HOLDS.DECIDE_SQL.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
@@ -194,7 +195,7 @@ RECORD_SQL = f"""
         END IF;
         SELECT x.payouts_enabled, x.required_fields INTO c FROM public.agency_payout_countries x
         WHERE x.country_code = g.country_code ORDER BY x.created_at DESC, x.id DESC LIMIT 1;
-        IF NOT COALESCE(c.payouts_enabled, false) THEN  -- 9001: no enabled country, no verification
+        IF NOT COALESCE(c.payouts_enabled, false) THEN  -- 0103: no enabled country, no verification
             RETURN QUERY SELECT 'country_not_enabled'::text, NULL::uuid; RETURN;
         END IF;
         FOR k, v IN SELECT e.key, e.value FROM jsonb_each(c.required_fields) e LOOP
@@ -349,7 +350,7 @@ SELF_CHECK_SQL = f"""
             END IF;
         END LOOP;
         IF cardinality(bad) > 0 THEN
-            RAISE EXCEPTION '9002 stopped: unexpected privileges: %', array_to_string(bad, '; ');
+            RAISE EXCEPTION '0104 stopped: unexpected privileges: %', array_to_string(bad, '; ');
         END IF;
     END $$
 """
@@ -384,7 +385,7 @@ def downgrade() -> None:
             SELECT (SELECT count(*) FROM public.agency_payee_verifications)
                  + (SELECT count(*) FROM public.agency_affiliations WHERE activated_at IS NOT NULL) INTO n;
             IF n > 0 THEN
-                RAISE EXCEPTION 'downgrade of 9002 stopped: % verification or activation row(s) (nothing was changed); '
+                RAISE EXCEPTION 'downgrade of 0104 stopped: % verification or activation row(s) (nothing was changed); '
                                 'the operational rollback is a restore', n;
             END IF;
         END $$

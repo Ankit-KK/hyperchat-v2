@@ -121,7 +121,7 @@ Isolation rules (tested in `backend/tests/agency/test_agency_portal_db.py`):
   expected_count, expected_net_minor, note)`, bound to explicit accruals.
   - The count and net (one currency) must match the owner's expected figures.
   - Every accrual must have an affiliation proven active at checkout (`agency_affiliation_was_active`, proven from
-    the activation record since 9002). Nothing can be activated today, so every lift is still refused in practice.
+    the activation record since 0104). Nothing can be activated today, so every lift is still refused in practice.
   - `affiliation_not_active` is lifted only by the basis `active_at_checkout` (no event or decision; the agency active
     or restricted): a donation checked out while the partnership was active but posted after its termination. That
     basis lifts nothing else, and it needs the same proof.
@@ -162,7 +162,7 @@ Existing-creator protection, email/account half (`agency_creator_match`, owner o
 | `ambiguous` | only a folded form of the address (case, Unicode compatibility forms, dots and `+tags` of the local part), the mobile number (last 10 digits), YouTube channel or Instagram handle matches an account or application | `needs_admin_review` |
 | `none` | no match | `pending_identity` |
 
-The KYC identity half (CR-07..CR-11 "plus verified KYC identity") is built fail-closed (migration 9002, "Agency
+The KYC identity half (CR-07..CR-11 "plus verified KYC identity") is built fail-closed (migration 0104, "Agency
 verification and affiliation activation" below): an affiliation becomes `active` only through
 `agency_affiliation_activate`, which follows 0082's requirement exactly. In one transaction, as the schema owner, it
 calls `kyc_identity_match_cases_open(<creator owner's user id>)` (the 0082 advisory lock, held to commit), reads
@@ -339,13 +339,13 @@ Placeholders for open decisions (each refuses, never guesses):
 | Funds-control rule (02 §8; reconciler, OD-L2 holdback) | nothing writes `agency_commission_eligibility`: every balance is 0 |
 | D2: PDF validation and malware scan (owner APPROVED 2026-12-05; migration 0077, not installed) | only the scanner (`docs/agency-invoice-scan.md`, off by default, nothing installed on a server) marks a document `clean` (or `rejected`, final), after it re-hashes the quarantined bytes (the upload URL stays valid up to 5 minutes) and the database checks its evidence; until it runs, no invoice reaches `under_review` and no document is served |
 | Rejected-invoice corrections (PDP open item) | an invoice number and a document SHA-256 stay used after rejection or invalidation (UNIQUE per agency): a corrected invoice needs a new number and document |
-| G7: agency identity and payment-detail verification | built (9002); no country is enabled (9001), so nothing can be verified and approval is refused (`agency_unverified`) |
+| G7: agency identity and payment-detail verification | built (0104); no country is enabled (0103), so nothing can be verified and approval is refused (`agency_unverified`) |
 | D6 / OD-P5: termination and submitted invoices | `agency_close` (0070) is unchanged; a suspended or closed agency cannot submit; review of submitted invoices continues; a suspended agency's invoice is not approved |
 | D7 / OD-L3: a reversal after a reservation | a negative balance refuses submission and is listed for review; nothing is invalidated automatically |
-| OD-P7: partial payments (and payment itself) | built fail-closed (9005): full payment records only, never partial; switched off |
+| OD-P7: partial payments (and payment itself) | built fail-closed (0106): full payment records only, never partial; switched off |
 
 
-## International agencies (migration 9001, fail-closed: no country enabled)
+## International agencies (migration 0103, fail-closed: no country enabled)
 
 PDP v2.0: global applications and dashboards from launch; agency payouts are enabled **country by country** after
 verification; money is never INR-assumed.
@@ -367,7 +367,7 @@ Evidence needed before a country row is written (G2 / tax): the per-country corr
 withholding / tax treatment, the invoicing currency and who bears FX, and tax counsel's sign-off.
 
 
-## Agency verification and affiliation activation (G7, migration 9002, fail-closed)
+## Agency verification and affiliation activation (G7, migration 0104, fail-closed)
 
 **Verification** (PDP v2.0 §3.3 step 6). `agency_payee_verifications` is an append-only event log, `verified` or
 `revoked`; the newest event decides, and only for the agency's current country (`agency_verified`). Payment details
@@ -378,7 +378,7 @@ the call.
 `POST /api/v1/admin/agencies/{id}/verification` `{action: verify|revoke, fields, evidence, reason}` (201; step-up
 `agency.verification.record` on `agency:{id}` with `{action}`). `verify` needs an agency that is active or
 `restricted` (0080: closed not for cause, so it may still invoice what it earned, OD-P5; suspended and closed for cause
-are refused) whose country is enabled (9001), every field the country row requires (`required_fields`: `{field: true}` or `{field: [allowed]}`) and
+are refused) whose country is enabled (0103), every field the country row requires (`required_fields`: `{field: true}` or `{field: [allowed]}`) and
 non-empty evidence. `revoke` needs a current verification and a reason; approval (and payment) stop at once.
 `GET .../verification` returns `{verified, events, payouts}`. Refusals: `country_not_enabled`, `agency_inactive`,
 `missing_required_field`, `country_misconfigured`, `not_verified`, `reason_required`, `bad_request` (422 / 409 / 404).
@@ -415,7 +415,7 @@ No retroactive commission (PDP §3.2 item 7): accruals held before activation ar
 eligibility writer counts only donations at or after `activated_at`.
 
 
-## Funds-control eligibility writer (G2, migration 9004, fail-closed)
+## Funds-control eligibility writer (G2, migration 0105, fail-closed)
 
 An accrual counts toward the agency's invoice balance only once `agency_commission_eligibility` holds its row. The
 writer `agency_commission_eligibility_post(donation)` (and the paged `agency_commission_eligibility_post_pending(max,
@@ -430,7 +430,7 @@ hold, otherwise it returns the first reason and writes nothing:
 | 0080 blocks nothing (`agency_commission_block_reason` is NULL: no unlifted hold, no for-cause hold, no withheld decision) | `blocked:<reason>` |
 | the agency's funds are not held (`agency_funds_hold` is NULL; OD-P4: a suspension holds eligibility) | `funds_held:<hold>` |
 | the partnership was active at the donation's checkout (`agency_affiliation_was_active`), for every accrual, `accrued` ones included: 0073 judges it at posting, so a checkout before the activation posted after it is stored `accrued` with no hold | `not_active_at_checkout` |
-| the agency is verified (9002) | `agency_unverified` |
+| the agency is verified (0104) | `agency_unverified` |
 | the ledger recognized it; no PAY-15 hold, open dispute or unmirrored reversal (ledger or commission) | `not_recognized`, `held`, `disputed`, `reversal_pending`, `commission_reversal_pending` |
 | the 0075 payout rule in force is payable and its holdback has passed | `no_rule`, `not_payable`, `holdback` |
 | bank-reconciled funds-control evidence exists (`agency_funds_control_evidence`, a seam returning NULL until W9) | `funds_unconfirmed` |
@@ -448,7 +448,7 @@ run the pending walker; no role may run the single-donation writer. It writes re
 Evidence needed before anything is eligible: W9 settlement ingestion (Razorpay settlement id + UTR reconciled to bank
 credits; Stripe transfers) re-rendering the seam, and the owner's decision record turning the switch on.
 
-## Agency payment records and `paid` (Partner item 12, migration 9005, fail-closed)
+## Agency payment records and `paid` (Partner item 12, migration 0106, fail-closed)
 
 A payment record writes down what an administrator paid **by hand**. It moves no money, calls no provider, and no code
 path here sends money. Paying any agency still needs the owner's separate approval.
@@ -457,7 +457,7 @@ path here sends money. Paying any agency still needs the owner's separate approv
   step-up `agency.invoice.pay` on `agency-invoice:{id}` with `{method, reference}`) moves `approved` to `paid` for the
   invoice's **full** amount and currency (OD-P7: never partial).
   - The route answers 503 while `HYPERCHAT_AGENCY_PAYMENTS_ENABLED` is false (the default). The database refuses on
-    its own while its `payments` switch record (9004) is off.
+    its own while its `payments` switch record (0105) is off.
   - It refuses (409 unless noted) when:
     - the payments switch is off (`payments_disabled`);
     - the invoice is not approved (`invalid_state`);

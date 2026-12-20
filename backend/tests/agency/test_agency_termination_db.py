@@ -146,7 +146,7 @@ def test_closing_terminates_every_non_final_state_the_check_allows(portal):  # n
     states = sorted(set(re.findall(r"'([a-z_]+)'", check)) - {"refused", "terminated"})
     assert "needs_admin_review" in states and "pending_identity" in states
     b, headers, agency_id = owner(portal, "atm-every")
-    activator = make_user("atm-every-act" + DOMAIN, role="admin")  # 'active' (9002) carries its activation record
+    activator = make_user("atm-every-act" + DOMAIN, role="admin")  # 'active' (0104) carries its activation record
     affs = {}
     for i, state in enumerate(states):
         _, token = invite(b, headers, f"atm-every-{i}" + DOMAIN)

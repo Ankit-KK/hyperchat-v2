@@ -445,7 +445,7 @@ def cleanup_synthetic_agencies(owner) -> None:
                               "(SELECT id FROM public.agency_invoices WHERE agency_id = ANY(%s))", (agencies,))  # derived
                 for table, where in (("agency_invoice_payment_voids", "payment_id IN (SELECT id FROM "
                                       "public.agency_invoice_payments WHERE agency_id = ANY(%s))"),
-                                     ("agency_invoice_payments", "agency_id = ANY(%s)")):  # 9005: append-only
+                                     ("agency_invoice_payments", "agency_id = ANY(%s)")):  # 0106: append-only
                     owner.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
                     owner.execute(f"DELETE FROM public.{table} WHERE {where}", (agencies,))
                     owner.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")

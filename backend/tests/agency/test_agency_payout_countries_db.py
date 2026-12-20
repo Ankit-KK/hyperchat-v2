@@ -1,4 +1,4 @@
-"""Partner Program (9001): international agency support, fail-closed. No country is enabled by default; a country row
+"""Partner Program (0103): international agency support, fail-closed. No country is enabled by default; a country row
 is an owner-only record (written here as the owner, TEST-ONLY, in user-assigned ISO codes X? so no other suite sees it).
 
 Covered: every agency starts 'country_not_enabled'; the newest country row is in force; a country row needs known,
@@ -56,7 +56,7 @@ def test_no_country_is_enabled_by_default_and_the_newest_row_decides(portal):  #
     assert availability(str(uuid.uuid4())) == (False, "not_found", [])
     relocate(agency_id, "XA")
     country("XA", True, ("INR", "USD"))
-    assert availability(agency_id) == (False, "unverified", ["INR", "USD"])  # 9002: the country, then a verification
+    assert availability(agency_id) == (False, "unverified", ["INR", "USD"])  # 0104: the country, then a verification
     ab, ah = admin(portal, "apc-default-root")
     r = ab.get(f"{AG}/{agency_id}", headers=ah)
     assert r.status_code == 200 and r.json()["payouts"] == {"available": False, "reason": "unverified",

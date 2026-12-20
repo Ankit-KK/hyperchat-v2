@@ -34,7 +34,9 @@ REMOVES = {
     ("POST", "/api/v1/admin/ledger/settlements/import"): "Settlement imports",
     # 0097: a restore forgets an export, which would let the same batch be exported (and paid from) twice
     ("POST", "/api/v1/admin/payouts/batches/{batch_id}/export"): "Payout exports",
-    # 9002: a restore makes a revoked agency verification current again
+    # 0067: a restore loses a fee change, and later donations would be posted at the earlier fee
+    ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "Creator platform-fee changes",
+    # 0104: a restore makes a revoked agency verification current again
     ("POST", "/api/v1/admin/agencies/{agency_id}/verification"): "Agency verification revocations",
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/void"): "Agency payment voids",
     ("POST", "/api/v1/admin/agency-invoices/{invoice_id}/payment/correct"): "Agency payment corrections",

@@ -1,6 +1,6 @@
 """Partner Program invoicing (migration 0074): per-agency thresholds, invoice submission with a reservation, and admin
 review. Fail-closed: NOTHING HERE MAKES AN INVOICE PAYABLE or moves money. An administrator may record a payment made by
-hand (migration 9005), switched off by default.
+hand (migration 0106), switched off by default.
 
 The database definers decide every rule (balance, threshold, reservation, transitions, step-up); these routes only
 authenticate, check the uploaded document's metadata in the PRIVATE invoice store, and map the definers' results.
@@ -40,7 +40,7 @@ UPLOAD_LIMIT = ("agency:invoice-upload", 30, 24 * 3600)  # per agency per day
 SUBMIT_LIMIT = ("agency:invoice-submit", 30, 24 * 3600)
 _INVOICE_COLUMNS = ("id::text, currency, amount_minor, invoice_number, invoice_date, state, document_state, "
                     "decision_reason, decided_at, created_at")
-# 9005: the live (not voided) payment of a paid invoice, or null: what was paid by hand, never an account detail
+# 0106: the live (not voided) payment of a paid invoice, or null: what was paid by hand, never an account detail
 _PAYMENT = ("(SELECT jsonb_build_object('paid_on', p.paid_on, 'method', p.method, 'reference', p.reference) "
             "FROM public.agency_invoice_payments p WHERE p.invoice_id = i.id AND NOT EXISTS "
             "(SELECT 1 FROM public.agency_invoice_payment_voids v WHERE v.payment_id = p.id)) AS payment")
@@ -137,7 +137,7 @@ def clean_key(agency_id: str, document_id: str) -> str:
 
 
 async def _known_currency(cur, currency: str) -> bool:
-    """9001: agency money uses only the currencies with a recorded precision (a trigger refuses any other)."""
+    """0103: agency money uses only the currencies with a recorded precision (a trigger refuses any other)."""
     await cur.execute("SELECT 1 FROM public.agency_currency_precision WHERE currency = %s", (currency,))
     return await cur.fetchone() is not None
 
@@ -386,7 +386,7 @@ async def admin_invoice_document(invoice_id: str, request: Request,
     return await _document_link(request, row[0], invoice_id)
 
 
-# ── admin: agency payment records (Partner item 12, migration 9005; OD-P7: one full payment per invoice) ───────────
+# ── admin: agency payment records (Partner item 12, migration 0106; OD-P7: one full payment per invoice) ───────────
 
 class PaymentIn(BaseModel):
     """What an administrator paid by hand: the record moves no money and calls no provider."""

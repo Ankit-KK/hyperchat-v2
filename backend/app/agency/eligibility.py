@@ -1,4 +1,4 @@
-"""Partner Program G2 (9004): one pass of the agency commission eligibility writer. The ledger poster's unit calls it
+"""Partner Program G2 (0105): one pass of the agency commission eligibility writer. The ledger poster's unit calls it
 after its postings (coordinator Q3); nothing schedules it here. Off by default (HYPERCHAT_AGENCY_ELIGIBILITY_ENABLED),
 and the database refuses on its own while the 'eligibility' switch record is off or funds control is unconfirmed.
 
@@ -13,7 +13,7 @@ import logging
 import sys
 
 log = logging.getLogger(__name__)
-ROLE = "hyperchat_ledger_poster"  # 9004 POSTER_ROLE: the only role with EXECUTE on the pending walker
+ROLE = "hyperchat_ledger_poster"  # 0105 POSTER_ROLE: the only role with EXECUTE on the pending walker
 MAX = 1000
 
 
