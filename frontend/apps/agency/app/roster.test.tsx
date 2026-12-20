@@ -97,6 +97,24 @@ describe("the agency's creators", () => {
   });
 });
 
+describe("a failed later page", () => {
+  it.each([
+    ["creators", Creators, () => ok({ total: 60, creators: [creator()] })],
+    ["agreements", Agreements, () => ok({ total: 60, agreements: [agreement()] })],
+  ] as const)("keeps the %s on screen under their own page numbers", async (name, Screen, first) => {
+    answers[name] = first;
+    render(<Screen signedOut={signedOut} />);
+    const next = await screen.findByRole("button", { name: "Next" });
+    answers[name] = () => ({ ok: false, error: { kind: "http", status: 500, error: "boom" } });
+    await act(async () => {
+      fireEvent.click(next);
+    });
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByText("1 to 1 of 60")).toBeTruthy();
+    expect(screen.queryByText(/^51 to/)).toBeNull();
+  });
+});
+
 describe("the agency's agreements", () => {
   it("shows the rate in force, the schedule and what was accepted", async () => {
     render(<Agreements signedOut={signedOut} />);

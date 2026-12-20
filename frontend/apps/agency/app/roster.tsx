@@ -1,5 +1,6 @@
 "use client";
 
+import type { ApiResult } from "@hyperchat/api-client";
 import { Button } from "@hyperchat/ui";
 import { useCallback, useState } from "react";
 import { agency, type Agreement, type RosterCreator } from "../lib/api";
@@ -27,6 +28,10 @@ const PARTNERSHIP: Record<string, string> = {
 const NO_NAME = "Name not shown";
 /** Basis points as a percentage. A rate that is not there is said in words, never shown as 0. */
 const percent = (bp: number) => `${bp / 100}%`;
+
+/** The rows say which page they are: after a failed read the last page stays on screen, under its own numbers. */
+const at = <T extends object>(offset: number, read: Promise<ApiResult<T>>) =>
+  read.then((r): ApiResult<T & { offset: number }> => (r.ok ? { ...r, data: { ...r.data, offset } } : r));
 
 function Pages({
   offset,
@@ -62,7 +67,7 @@ function Pages({
 
 export function Creators({ signedOut }: { signedOut: () => void }) {
   const [offset, setOffset] = useState(0);
-  const load = useCallback(() => agency.creators(PAGE, offset), [offset]);
+  const load = useCallback(() => at(offset, agency.creators(PAGE, offset)), [offset]);
   const { data, failed, reload } = useRead(load, signedOut);
   return (
     <section aria-labelledby="creators-heading" className="space-y-3">
@@ -89,14 +94,16 @@ export function Creators({ signedOut }: { signedOut: () => void }) {
           </li>
         ))}
       </ul>
-      {data && <Pages offset={offset} count={data.creators.length} total={data.total} onPage={setOffset} />}
+      {data && (
+        <Pages offset={data.offset} count={data.creators.length} total={data.total} onPage={setOffset} />
+      )}
     </section>
   );
 }
 
 export function Agreements({ signedOut }: { signedOut: () => void }) {
   const [offset, setOffset] = useState(0);
-  const load = useCallback(() => agency.agreements(PAGE, offset), [offset]);
+  const load = useCallback(() => at(offset, agency.agreements(PAGE, offset)), [offset]);
   const { data, failed, reload } = useRead(load, signedOut);
   return (
     <section aria-labelledby="agreements-heading" className="space-y-3">
@@ -135,7 +142,9 @@ export function Agreements({ signedOut }: { signedOut: () => void }) {
           </li>
         ))}
       </ul>
-      {data && <Pages offset={offset} count={data.agreements.length} total={data.total} onPage={setOffset} />}
+      {data && (
+        <Pages offset={data.offset} count={data.agreements.length} total={data.total} onPage={setOffset} />
+      )}
     </section>
   );
 }
