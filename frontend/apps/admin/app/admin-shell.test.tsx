@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,7 +22,10 @@ vi.mock("../lib/api", () => ({
 const verifySession = vi.fn(async () => ({ ok: true, data: { aal: 2 } }));
 vi.mock("../lib/stepup", () => ({ verifySession, registerPasskey: vi.fn() }));
 // The screens have their own tests (screens.test.tsx); here only whether the shell lets them show.
-vi.mock("./applications", () => ({ Applications: () => <p>applications screen</p> }));
+vi.mock("./applications", async (original) => ({
+  ...(await original<typeof import("./applications")>()),
+  Applications: () => <p>applications screen</p>,
+}));
 vi.mock("./invites", () => ({ Invites: () => <p>invitations screen</p> }));
 const { AdminShell } = await import("./admin-shell");
 
@@ -48,6 +51,7 @@ beforeEach(() => {
     login: () => ok(admin),
     "GET /api/v1/auth/mfa/status": () => status(),
     "POST /api/v1/auth/logout": () => ok({ success: true }),
+    "GET /api/v1/auth/mfa/credentials": () => ok({ credentials: [] }),
   };
 });
 afterEach(cleanup);
@@ -76,7 +80,15 @@ describe("admin shell", () => {
       fireEvent.submit(screen.getByRole("button", { name: "Sign in" }).closest("form")!);
     });
     expect(await screen.findByRole("heading", { name: "Administration" })).toBeTruthy();
-    expect(calls).toEqual(["session", "login", "session", "GET /api/v1/auth/mfa/status"]);
+    await waitFor(() =>
+      expect(calls).toEqual([
+        "session",
+        "login",
+        "session",
+        "GET /api/v1/auth/mfa/status",
+        "GET /api/v1/auth/mfa/credentials",
+      ]),
+    );
   });
 
   it("stays closed without the assurance the API asks for, and offers the passkey", async () => {
@@ -120,5 +132,37 @@ describe("admin shell", () => {
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(home()).toBeNull();
     expect(calls).toContain("POST /api/v1/auth/logout");
+  });
+});
+
+describe("own passkeys", () => {
+  it("adds each passkey's dates to the list", async () => {
+    answers["GET /api/v1/auth/mfa/credentials"] = () =>
+      ok({
+        credentials: [
+          {
+            fingerprint: "SHA256:ab",
+            status: "active",
+            created_at: "2026-12-01T10:00:00Z",
+            approved_at: "2026-12-02T10:00:00Z",
+            last_used_at: null,
+            revoked_at: null,
+          },
+        ],
+      });
+    render(<AdminShell />);
+    const dates = await screen.findByText(/^Added .* · approved /);
+    expect(dates.textContent).not.toMatch(/last used|revoked/);
+  });
+
+  it("keeps the list and opens administration when the dates cannot be read", async () => {
+    answers["GET /api/v1/auth/mfa/credentials"] = () => ({
+      ok: false,
+      error: { kind: "http", status: 503, error: "unavailable" },
+    });
+    render(<AdminShell />);
+    expect(await screen.findByRole("heading", { name: "Administration" })).toBeTruthy();
+    expect(screen.getByText("SHA256:ab")).toBeTruthy();
+    expect(screen.queryByText(/^Added /)).toBeNull();
   });
 });
