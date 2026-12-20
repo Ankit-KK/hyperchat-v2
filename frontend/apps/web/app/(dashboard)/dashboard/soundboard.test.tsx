@@ -38,7 +38,7 @@ const { SoundboardView } = await import("./soundboard");
 
 const creator = { id: "c1", slug: "tsukii", name: "Tsukii" };
 const terms = (over: object = {}) => ({
-  current_version: "soundboard-2026-10-13",
+  current_version: "soundboard-2026-12-20",
   eligible: true,
   accepted: true,
   accepted_at: "2026-12-01T10:00:00Z",
@@ -124,11 +124,6 @@ describe("Custom Soundboard closed, or on a version whose text is not held here"
   it.each([
     ["not enabled", terms({ eligible: false, usable: false }), "The Custom Soundboard is not available yet."],
     [
-      "not accepted",
-      terms({ accepted: false, accepted_at: null, usable: false }),
-      "The Custom Soundboard is not available yet.",
-    ],
-    [
       "revoked",
       terms({ revoked: true, usable: false, can_accept: false }),
       "switched off for this creator by HyperChat",
@@ -139,6 +134,17 @@ describe("Custom Soundboard closed, or on a version whose text is not held here"
     expect(await screen.findByText(new RegExp(text.replace(".", "\\.")))).toBeTruthy();
     expect(screen.queryAllByRole("button")).toEqual([]);
     expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(names()).toEqual(["soundboardTerms"]);
+  });
+
+  it("not accepted: says so, offers the owner the unticked acceptance and does not read the board", async () => {
+    answers.soundboardTerms = () => ok(terms({ accepted: false, accepted_at: null, usable: false }));
+    render(<SoundboardView creator={creator} />);
+    expect(await screen.findByText(/The Custom Soundboard is not available yet\./)).toBeTruthy();
+    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
+    const buttons = screen.getAllByRole("button") as HTMLButtonElement[];
+    expect(buttons.map((button) => button.textContent)).toEqual(["Accept the terms"]);
+    expect(buttons[0]!.disabled).toBe(true);
     expect(names()).toEqual(["soundboardTerms"]);
   });
 
@@ -413,6 +419,9 @@ describe("Custom Soundboard terms: the owner's acceptance", () => {
     answers.soundboardTerms = () => ok(pending({ current_version: "soundboard-2026-10-13" }));
     render(<SoundboardView creator={creator} />);
     expect(await screen.findByText(/terms are being updated/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Accept the terms" })).toBeNull();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(names()).toEqual(["soundboardTerms"]);
+    expect(accepts()).toEqual([]);
   });
 });
