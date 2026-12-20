@@ -224,6 +224,26 @@ def test_a_replaced_link_is_not_shown_even_while_it_still_works(on):
     assert new_token in reveal(b, h, base, new).text and recorded(sid)[0][0] == new
 
 
+def test_a_link_made_before_a_page_is_claimed_ends_when_it_is_claimed(on):
+    """Q-126 R2, SEC1 2026-12-20: the owner-change trigger also fires on NULL -> user (invite acceptance claims an
+    unowned page with auth/repository.py's UPDATE ... AND user_id IS NULL), so a link that existed before the claim
+    stops working at the claim. Run as the runtime role that makes the claim; the trigger's definer covers it."""
+    _, _, sid, uid, _ = creator(on, "claim")
+    token = secrets.token_urlsafe(32)
+    with fixture_db() as conn:
+        conn.execute("UPDATE public.streamers SET user_id = NULL WHERE id = %s", (sid,))
+        conn.execute("INSERT INTO public.obs_tokens (streamer_id, token_hash, is_active) VALUES (%s, %s, true)",
+                     (sid, sha256_hex(token)))
+    assert accepted(token)
+    with db() as conn:
+        assert conn.execute("UPDATE public.streamers SET user_id = %s WHERE id = %s AND user_id IS NULL",
+                            (uid, sid)).rowcount == 1
+    assert not accepted(token)
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.obs_tokens WHERE streamer_id = %s AND (is_active "
+                            "OR revoked_at IS NULL OR revoked_at > now())", (sid,)).fetchone()[0] == 0
+
+
 def test_a_revoked_an_expired_and_an_older_link_are_not_shown(on):
     b, h, sid, _, base = creator(on, "ended")
     revoked, _ = make_link(b, h, base)
