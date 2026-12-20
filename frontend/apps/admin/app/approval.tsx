@@ -77,6 +77,10 @@ export function describe({ action, params }: StepUpAction, who = "this creator")
       return `Reject the agency application of ${who}, with the reason given. No email is sent, and they may apply again.`;
     case "agency.owner.invite":
       return `Email an owner invitation for ${who} to ${s("email")}. Any earlier open owner invitation stops working. The owner account is created only if they accept within 7 days.`;
+    case "agency.suspend":
+      return `Suspend ${who} (cause: ${s("cause")}). Its commission keeps being recorded but is held, it cannot submit invoices and none is approved.${p.cause === "for_cause" ? " A for-cause hold opens that only the owner's recorded decision can close." : ""}`;
+    case "agency.reinstate":
+      return `Reinstate ${who}: it can submit invoices again. Held commission is not released by this; the owner records that.`;
     case "agency.close":
       return `Close ${who} for good (cause: ${s("cause")}). It can never reopen; every partnership it has with a creator ends; its open invitations are withdrawn; everyone signed in to its portal is signed out and cannot sign in again. No money moves: invoices already submitted stay reviewable and nothing it has earned is cancelled.`;
     case "agency.affiliation.clear":
