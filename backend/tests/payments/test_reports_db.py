@@ -15,6 +15,9 @@ from tests.agency.test_agency_commission_rates_db import admin, affiliation
 from tests.agency.test_agency_portal_db import AGENCY, PASSWORD, owner, portal  # noqa: F401 (portal: the fixture)
 from tests.integration import db, fixture_db, make_streamer, new_browser, requires_db
 from tests.payments.test_ledger_db import LEDGER, _paid_in, _post, as_role
+from tests.payments.test_payout_batches_db import _admin_session, policy  # noqa: F401
+from tests.stepup.test_mfa_api import ceremony
+from tests.stepup.test_sec_a_f_db import GRANT, api  # noqa: F401 (api: the fixture)
 
 pytestmark = [requires_db, pytest.mark.usefixtures("accounting_active")]
 ADM = "/api/v1/admin/reports"
@@ -192,7 +195,7 @@ def test_a_correction_needs_a_recorded_owner_and_a_passkey(portal):  # noqa: F81
     rid = made.json()["report_id"]
     reason = {"reason": "a correction without a passkey"}
     r = a.post(f"{ADM}/{rid}/correct", json=reason, headers=h)
-    assert r.status_code == 403 and r.json()["error"] == "step_up_required", r.text
+    assert r.status_code == 403 and r.json()["reason"] == "step_up_required", r.text
     with db() as conn:  # no recorded owner in this database unless a test wrote one
         result = conn.execute("SELECT o_result FROM public.report_correct(%s, %s)", (rid, "no passkey grant here"))
         assert result.fetchone()[0] in ("owner_unset", "owner_inactive", "step_up_required")
@@ -201,3 +204,37 @@ def test_a_correction_needs_a_recorded_owner_and_a_passkey(portal):  # noqa: F81
         for sql in ("UPDATE public.report_versions SET reason = 'x'", "DELETE FROM public.report_versions"):
             with pytest.raises(REFUSED):
                 conn.execute(sql)
+
+
+def test_the_recorded_owner_corrects_the_newest_version_and_the_old_one_stays(api, policy):  # noqa: F811
+    switch_on()
+    day = today_ist() - timedelta(days=8)
+    noon = datetime(day.year, day.month, day.day, 12, tzinfo=UTC) - IST
+    posted_donation(noon)
+    a, h, auth, owner_id = _admin_session(api, "rep-own")
+    policy(owner_id)
+    made = a.post(ADM, json={"kind": "platform", "from": str(day), "to": str(day)}, headers=h)
+    assert made.status_code == 201, made.text
+    first = made.json()["report_id"]
+
+    def correct(rid: str):
+        grant = ceremony(a, h, auth, "report.correct", f"report:{rid}", {})["grant_id"]
+        return a.post(f"{ADM}/{rid}/correct", json={"reason": "a late entry belongs to that day"},
+                      headers={**h, GRANT: grant})
+
+    same = correct(first)
+    assert same.status_code == 200 and same.json()["result"] == "unchanged", same.text
+    posted_donation(noon, "500")  # the ledger for that day is now different
+    fixed = correct(first)
+    assert fixed.status_code == 200 and (fixed.json()["result"], fixed.json()["version"]) == ("corrected", 2), fixed.text
+    old, new = (a.get(f"{ADM}/{r}").json()["report"] for r in (first, fixed.json()["report_id"]))
+    assert old["version"] == 1 and old["data_sha256"] != new["data_sha256"] and new["reason"]
+    assert correct(first).json()["error"] == "Only the newest version of a report can be corrected"
+
+
+def test_a_csv_cell_cannot_start_a_formula():
+    with fixture_db() as conn:
+        for text in ("=1+1", "+1", "-1", "@cmd", "\t=1"):
+            cell = conn.execute("SELECT public.report_csv_cell(%s)", (text,)).fetchone()[0]
+            assert cell.startswith('"\''), (text, cell)
+        assert conn.execute("SELECT public.report_csv_cell(%s)", ('a "b"\nc',)).fetchone()[0] == '"a ""b"" c"'
