@@ -450,6 +450,33 @@ export type EnforcementPreview = {
   creators: { streamer_id: string; streamer_slug: string; block_now: Block; block_when_active: Block }[];
 };
 
+/** 0082: two creator owners sharing a PAN fingerprint; the API gives no PAN and no digest. */
+export type IdentityCase = {
+  case_id: string;
+  opened_at: string;
+  user_low: string;
+  email_low: string;
+  creators_low: string[];
+  user_high: string;
+  email_high: string;
+  creators_high: string[];
+  decision: string | null; // same_person, different_people; null while open
+  reason: string | null;
+  reviewer_user_id: string | null;
+  resolved_at: string | null;
+};
+export const identityMatches = {
+  list: async () => cast<{ cases: IdentityCase[] }>(await adminApi.get("/api/v1/admin/kyc/identity-matches")),
+  /** Step-up kyc.identity_match.resolve, asked for even while enforcement is draft. */
+  resolve: async (id: string, body: { decision: string; reason: string }, grant: string | null) =>
+    cast<{ result?: string }>(
+      await adminApi.post("/api/v1/admin/kyc/identity-matches/{case_id}/resolve", body, {
+        params: { case_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
+};
+
 export const kyc = {
   creator: async (id: string) =>
     cast<CreatorKyc>(await adminApi.get("/api/v1/admin/creators/{streamer_id}/kyc", creator(id))),
