@@ -2516,6 +2516,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dashboard/streamers/{streamer}/obs-tokens/confirm/google": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Start Google Confirmation */
+        get: operations["start_google_confirmation_api_v1_dashboard_streamers__streamer__obs_tokens_confirm_google_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dashboard/streamers/{streamer}/obs-tokens/{token_id}": {
         parameters: {
             query?: never;
@@ -2951,6 +2968,23 @@ export interface paths {
         };
         /** Showcase Metrics */
         get: operations["showcase_metrics_api_v1_metrics_showcase_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/obs-links/google/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Google Confirmation Callback */
+        get: operations["google_confirmation_callback_api_v1_obs_links_google_callback_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10069,6 +10103,37 @@ export interface operations {
             };
         };
     };
+    start_google_confirmation_api_v1_dashboard_streamers__streamer__obs_tokens_confirm_google_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                streamer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     revoke_obs_token_api_v1_dashboard_streamers__streamer__obs_tokens__token_id__delete: {
         parameters: {
             query?: never;
@@ -10864,6 +10929,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShowcaseMetrics"];
+                };
+            };
+        };
+    };
+    google_confirmation_callback_api_v1_obs_links_google_callback_get: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                state?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -12521,6 +12521,46 @@
         ]
       }
     },
+    "/api/v1/dashboard/streamers/{streamer}/obs-tokens/confirm/google": {
+      "get": {
+        "operationId": "start_google_confirmation_api_v1_dashboard_streamers__streamer__obs_tokens_confirm_google_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "streamer",
+            "required": true,
+            "schema": {
+              "title": "Streamer",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Google Confirmation",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
     "/api/v1/dashboard/streamers/{streamer}/obs-tokens/{token_id}": {
       "delete": {
         "operationId": "revoke_obs_token_api_v1_dashboard_streamers__streamer__obs_tokens__token_id__delete",
@@ -13621,6 +13661,69 @@
         "summary": "Showcase Metrics",
         "tags": [
           "public"
+        ]
+      }
+    },
+    "/api/v1/obs-links/google/callback": {
+      "get": {
+        "operationId": "google_confirmation_callback_api_v1_obs_links_google_callback_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Google Confirmation Callback",
+        "tags": [
+          "obs"
         ]
       }
     },

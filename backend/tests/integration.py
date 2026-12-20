@@ -678,11 +678,13 @@ class FakeGoogle:
     def __init__(self) -> None:
         self.identity: GoogleIdentity | None = None
         self.seen = []
+        self.asked = []  # (redirect_uri, claims) of each authorization URL (Q-126's confirmation)
 
-    def authorization_url(self, state, nonce, verifier) -> str:
+    def authorization_url(self, state, nonce, verifier, *, redirect_uri=None, claims=None) -> str:
+        self.asked.append((redirect_uri, claims))
         return "https://accounts.google.invalid/auth?state=" + state
 
-    async def exchange(self, code, verifier, nonce) -> GoogleIdentity:
+    async def exchange(self, code, verifier, nonce, *, redirect_uri=None) -> GoogleIdentity:
         self.seen.append((code, verifier, nonce))
         if self.identity is None:
             raise GoogleAuthError("invalid_id_token")

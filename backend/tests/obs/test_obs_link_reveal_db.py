@@ -13,6 +13,7 @@ import re
 import secrets
 import subprocess
 import threading
+import time
 from urllib.parse import parse_qs, urlparse
 
 import psycopg
@@ -422,3 +423,118 @@ def test_a_real_restore_accepts_no_link_of_the_backup_and_the_step_ends_them_all
             assert run(store.validate(sha256_hex(fresh))) is None
         finally:
             admin.execute(f'DROP DATABASE IF EXISTS "{copy}" WITH (FORCE)')
+
+
+# ── Q-126: a fresh Google sign-in (auth_time at most 5 minutes old) confirms a Google account ──────────
+
+CALLBACK = "/api/v1/obs-links/google/callback"
+
+
+def google_on(app, enabled=True):
+    s = app.app_state.auth.settings
+    s.obs_link_google_confirm_enabled = enabled
+    s.obs_link_google_redirect_uri = "https://testserver" + CALLBACK
+
+
+def link_google(uid, subject):
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.user_identities (user_id, provider, provider_subject) VALUES (%s, 'google', %s)",
+                     (uid, subject))
+
+
+def google_creator(app, name):
+    b, h, sid, uid, base = creator(app, name)
+    link_google(uid, f"sub-{name}")
+    return b, h, sid, uid, base
+
+
+def confirm_with_google(app, b, base, subject, auth_time):
+    from app.auth.google import GoogleIdentity
+    start = b.get(f"{base}/confirm/google", follow_redirects=False)
+    assert start.status_code == 302, start.text
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+    assert app.app_state.auth.google.asked[-1] == ("https://testserver" + CALLBACK,
+                                                   {"id_token": {"auth_time": {"essential": True}}})
+    app.app_state.auth.google.identity = GoogleIdentity(subject=subject, email="g@example.invalid",
+                                                        email_verified=True, auth_time=auth_time)
+    back = b.get(CALLBACK, params={"code": "c", "state": state}, follow_redirects=False)
+    assert back.status_code == 302 and back.headers["cache-control"] == "no-store"
+    return parse_qs(urlparse(back.headers["location"]).query)["obs_link_confirm"][0]
+
+
+def test_a_fresh_google_sign_in_shows_the_link_once(on):
+    import httpx
+    google_on(on)
+    b, h, sid, uid, base = google_creator(on, "gfresh")
+    token_id, token = make_link(b, h, base)
+    assert refused(reveal(b, h, base, token_id), 403, "obs_link_google_confirmation_required")
+    assert confirm_with_google(on, b, base, "sub-gfresh", int(time.time()) - 30) == "done"
+    jar = httpx.Cookies(b.cookies)
+    shown = reveal(b, h, base, token_id)
+    assert shown.status_code == 200 and token in shown.json()["player_url"]
+    assert recorded(sid) == [(token_id, uid)]
+    assert refused(reveal(b, h, base, token_id), 403, "obs_link_google_confirmation_required")  # the browser forgot it
+    b.cookies = jar  # the same confirmation sent again
+    assert refused(reveal(b, h, base, token_id), 403, "obs_link_confirmation_used")
+    assert recorded(sid) == [(token_id, uid)]
+
+
+@pytest.mark.parametrize("auth_time,reason", [
+    (None, "auth_time_missing"), (-1, "auth_time_invalid"), ("future", "auth_time_in_future"),
+    ("stale", "auth_time_stale")])
+def test_missing_invalid_future_or_stale_auth_time_confirms_nothing(on, auth_time, reason):
+    google_on(on)
+    name = "gtime-" + reason.split("_")[-1]
+    b, h, sid, _, base = google_creator(on, name)
+    token_id, _ = make_link(b, h, base)
+    when = {"future": int(time.time()) + 120, "stale": int(time.time()) - 301}.get(auth_time, auth_time)
+    assert confirm_with_google(on, b, base, f"sub-{name}", when) == reason
+    assert refused(reveal(b, h, base, token_id), 403, "obs_link_google_confirmation_required")
+    assert recorded(sid) == []
+
+
+def test_only_the_owners_own_google_account_session_and_creator_count(on):
+    import httpx
+    google_on(on)
+    b, h, sid, uid, base = google_creator(on, "gbind")
+    token_id, _ = make_link(b, h, base)
+    link_google(make_user(f"9015-gother{DOMAIN}"), "sub-gother")
+    assert confirm_with_google(on, b, base, "sub-gother", int(time.time())) == "not_the_owners_google_account"
+    assert confirm_with_google(on, b, base, "sub-unknown", int(time.time())) == "not_the_owners_google_account"
+    assert confirm_with_google(on, b, base, "sub-gbind", int(time.time())) == "done"
+    jar = httpx.Cookies(b.cookies)
+    slug2 = "authtest-9015-gbind2"
+    make_streamer(slug2, user_id=uid)  # a second creator of the same owner
+    base2 = f"/api/v1/dashboard/streamers/{slug2}/obs-tokens"
+    token2, _ = make_link(b, h, base2)
+    assert refused(reveal(b, h, base2, token2), 403, "obs_link_confirmation_not_yours")
+    other, oh = browser(on, f"9015-gbind{DOMAIN}")  # the same account, another session
+    for c in jar.jar:  # only the confirmation: its own session cookie stays
+        if c.name == "hc_obs_confirm":
+            other.cookies.jar.set_cookie(c)
+    assert refused(reveal(other, oh, base, token_id), 403, "obs_link_confirmation_not_yours")
+    assert recorded(sid) == []
+    with fixture_db() as conn:  # unlinked from Google after confirming: the account is no longer that Google's
+        conn.execute("DELETE FROM public.user_identities WHERE user_id = %s", (uid,))
+    link_google(uid, "sub-gbind-new")
+    assert refused(reveal(b, h, base, token_id), 403, "obs_link_confirmation_not_yours")
+    assert recorded(sid) == []
+
+
+def test_with_the_switch_off_a_google_account_is_never_shown_a_link(on):
+    google_on(on, enabled=False)
+    b, h, sid, _, base = google_creator(on, "goff")
+    token_id, _ = make_link(b, h, base)
+    assert refused(b.get(f"{base}/confirm/google", follow_redirects=False), 404, "obs_link_google_confirm_disabled")
+    assert refused(b.get(CALLBACK, params={"code": "c", "state": "s"}), 404, "obs_link_google_confirm_disabled")
+    assert refused(reveal(b, h, base, token_id), 403, "obs_link_google_confirmation_required")
+    assert recorded(sid) == []
+    assert on.app_state.auth.settings.__class__().obs_link_google_confirm_enabled is False  # the default
+
+
+def test_a_linked_account_or_moderator_cannot_start_a_confirmation(on):
+    google_on(on)
+    b, h, sid, _, base = google_creator(on, "gwho")
+    make_user(f"9015-gwho-linked{DOMAIN}", streamer_id=sid)
+    other, _ = browser(on, f"9015-gwho-linked{DOMAIN}")
+    assert refused(other.get(f"{base}/confirm/google", follow_redirects=False), 403, "obs_link_owner_only")

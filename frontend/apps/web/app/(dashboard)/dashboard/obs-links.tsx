@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { failure, type Outcome } from "../../../components/forms";
 import { creatorApi, type CreatorRef, type ObsLinks, type ObsToken } from "./creator-api";
 import { siblingOrigin } from "../../../lib/hosts";
+import { API_ORIGIN } from "../../../lib/api";
 import { when } from "./interactions";
 
 export const GRACE_SECONDS = 60; // backend/app/obs/tokens.py: a replaced link keeps working this long
@@ -240,6 +241,18 @@ function FreshLinks({
   );
 }
 
+/** Q-126: refusals a fresh Google sign-in answers (backend/app/obs/service.py REVEAL_REFUSALS). */
+const GOOGLE_CONFIRM = new Set([
+  "obs_link_google_confirmation_required",
+  "obs_link_confirmation_used",
+  "obs_link_confirmation_not_yours",
+  "obs_link_confirmation_invalid",
+]);
+
+/** Google, then back to the dashboard: a full navigation (the API sets the confirmation, HttpOnly, for 5 minutes). */
+export const googleConfirmUrl = (creator: string) =>
+  `${API_ORIGIN}/api/v1/dashboard/streamers/${encodeURIComponent(creator)}/obs-tokens/confirm/google`;
+
 const STATE_LABEL: Record<string, string> = {
   active: "In use",
   revoking: "Stops working soon",
@@ -261,6 +274,7 @@ function TokenRow({
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(null);
   const [links, setLinks] = useState<Urls | null>(null);
+  const [google, setGoogle] = useState(false);
 
   async function reveal() {
     if (busy) return;
@@ -268,6 +282,7 @@ function TokenRow({
     setOutcome(null);
     const r = await creatorApi.revealObsLink(creator.id, token.id);
     setBusy(false);
+    setGoogle(!r.ok && r.error.kind === "http" && GOOGLE_CONFIRM.has(r.error.code ?? ""));
     if (!r.ok) return setOutcome(failure(r));
     setLinks(r.data);
   }
@@ -336,6 +351,14 @@ function TokenRow({
         ))}
       {links && <FreshLinks links={links} title="This is your OBS link." onDone={() => setLinks(null)} />}
       {outcome && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
+      {google && (
+        <p>
+          <a className="underline" href={googleConfirmUrl(creator.id)}>
+            Confirm with Google
+          </a>{" "}
+          (a new Google sign-in within the last 5 minutes), then come back and get this link again.
+        </p>
+      )}
     </li>
   );
 }

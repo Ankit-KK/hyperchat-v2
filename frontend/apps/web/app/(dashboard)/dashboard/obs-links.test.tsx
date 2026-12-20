@@ -18,7 +18,7 @@ vi.mock("./creator-api", () => ({
     ]),
   ),
 }));
-const { ObsLinksView, GRACE_SECONDS, overlayLinks } = await import("./obs-links");
+const { ObsLinksView, GRACE_SECONDS, overlayLinks, googleConfirmUrl } = await import("./obs-links");
 
 const creator = { id: "c1", slug: "tsukii", name: "Tsukii" };
 const SECRET = "obs_secret_token_value_1234567890";
@@ -221,6 +221,32 @@ describe("OBS links", () => {
       fireEvent.click(screen.getByRole("button", { name: "Get this link again" }));
     });
     expect(screen.getByText("Sign out and sign in again to see this link")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Confirm with Google" })).toBeNull();
+  });
+
+  it("sends a Google account to a fresh Google sign-in, by a full page link to the API only", async () => {
+    answers.obsTokens = () => ok({ tokens: [token({ can_show: true })] });
+    answers.revealObsLink = () => ({
+      ok: false,
+      error: {
+        kind: "http",
+        status: 403,
+        error: "Confirm with a fresh Google sign-in to see this link",
+        code: "obs_link_google_confirmation_required",
+      },
+    });
+    const href = window.location.href;
+    await open();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Get this link again" }));
+    });
+    expect(screen.getByText("Confirm with a fresh Google sign-in to see this link")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Confirm with Google" }) as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe(googleConfirmUrl("c1"));
+    expect(new URL(link.href).pathname).toBe("/api/v1/dashboard/streamers/c1/obs-tokens/confirm/google");
+    expect(new URL(link.href).search + new URL(link.href).hash).toBe(""); // no secret, no query
+    expect(sessionStorage.length + localStorage.length).toBe(0);
+    expect(window.location.href).toBe(href);
   });
 
   it("revokes a link only after a confirmation", async () => {

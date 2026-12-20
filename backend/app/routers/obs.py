@@ -14,6 +14,9 @@ Dashboard (owner / linked account / admin; changes need Origin + CSRF):
   GET    /api/v1/dashboard/streamers/{streamer}/obs-tokens              list (never the token)
   DELETE /api/v1/dashboard/streamers/{streamer}/obs-tokens/{token_id}   revoke now
   POST   /api/v1/dashboard/streamers/{streamer}/obs-tokens/{token_id}/reveal   the links again (owner only, Q-42)
+  GET    /api/v1/dashboard/streamers/{streamer}/obs-tokens/confirm/google     a fresh Google sign-in first (Q-126)
+Google (the confirmation's callback, app.obs.confirm):
+  GET    /api/v1/obs-links/google/callback
   POST   /api/v1/dashboard/streamers/{streamer}/donations/{donation_id}/replay
 """
 
@@ -24,7 +27,9 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from app.authz.dependencies import StreamerAccess, require_streamer_access
 from app.audio.silence import silent_mp3
+from app.auth.tokens import sign_payload, verify_payload
 from app.core.errors import ApiError
+from app.obs import confirm
 from app.obs.media import SILENCE_PATH
 from app.obs.service import ObsService
 from app.security.dependencies import ObsCaller, require_obs_token
@@ -110,10 +115,69 @@ async def list_obs_tokens(request: Request, access: StreamerAccess = Depends(req
     return await _service(request).list_tokens(access)
 
 
+STATE_PURPOSE, CONFIRM_PURPOSE = "obs-link-google-state", "obs-link-confirm"  # never the sign-in's OAuth cookie
+
+
+def _google_confirm(request: Request):
+    """(Google client, its confirmation callback, the signing secret) when the Q-126 switch is on; None otherwise."""
+    auth = getattr(request.app.state, "auth", None)
+    settings = getattr(auth, "settings", None)
+    if auth is None or auth.google is None or not getattr(settings, "obs_link_google_confirm_enabled", False) \
+            or not settings.obs_link_google_redirect_uri:
+        return None
+    return auth.google, settings.obs_link_google_redirect_uri, auth.secret
+
+
+def _signed(request: Request, cookie: str, purpose: str) -> dict | None:
+    google = _google_confirm(request)
+    payload = verify_payload(google[2], request.cookies.get(cookie)) if google else None
+    return payload if payload is not None and payload.get("p") == purpose else None
+
+
 @dashboard_router.post("/obs-tokens/{token_id}/reveal")
 async def reveal_obs_link(token_id: str, request: Request, access: StreamerAccess = Depends(require_streamer_access)):
     api_base = own_origin(request.headers.get("host")) or str(request.base_url)
-    return JSONResponse(await _service(request).reveal_link(access, token_id, api_base), headers=NO_STORE)
+    google = _google_confirm(request) is not None
+    body = await _service(request).reveal_link(access, token_id, api_base,
+                                               _signed(request, confirm.CONFIRM_COOKIE, CONFIRM_PURPOSE), google)
+    resp = JSONResponse(body, headers=NO_STORE)
+    resp.delete_cookie(confirm.CONFIRM_COOKIE, path=confirm.CONFIRM_PATH, secure=True, httponly=True,
+                       samesite="strict")  # spent: the browser forgets it too
+    return resp
+
+
+@dashboard_router.get("/obs-tokens/confirm/google")
+async def start_google_confirmation(request: Request, access: StreamerAccess = Depends(require_streamer_access)):
+    google = _google_confirm(request)
+    if google is None:
+        raise ApiError(404, "Google confirmation is not enabled", "obs_link_google_confirm_disabled")
+    url, state = await _service(request).google_confirm_start(access, google[0], google[1])
+    resp = RedirectResponse(url, status_code=302, headers=NO_STORE)
+    resp.set_cookie(confirm.STATE_COOKIE, sign_payload(google[2], {**state, "p": STATE_PURPOSE}, confirm.STATE_SECONDS),
+                    max_age=confirm.STATE_SECONDS, path=confirm.CALLBACK_PATH, secure=True, httponly=True,
+                    samesite="lax")  # lax: Google's redirect back is a top-level navigation from another site
+    return resp
+
+
+@player_router.get(confirm.CALLBACK_PATH)
+async def google_confirmation_callback(request: Request, code: str | None = None, state: str | None = None):
+    google = _google_confirm(request)
+    if google is None:
+        raise ApiError(404, "Google confirmation is not enabled", "obs_link_google_confirm_disabled")
+    target = request.app.state.auth.settings.dashboard_link_url + "/"
+    try:
+        conf = await _service(request).google_confirm_callback(
+            _signed(request, confirm.STATE_COOKIE, STATE_PURPOSE), code, state, google[0], google[1])
+    except ApiError as exc:
+        resp = RedirectResponse(f"{target}?obs_link_confirm={exc.reason}", status_code=302, headers=NO_STORE)
+    else:
+        resp = RedirectResponse(f"{target}?obs_link_confirm=done", status_code=302, headers=NO_STORE)
+        resp.set_cookie(confirm.CONFIRM_COOKIE,
+                        sign_payload(google[2], {**conf, "p": CONFIRM_PURPOSE}, confirm.CONFIRM_SECONDS),
+                        max_age=confirm.CONFIRM_SECONDS, path=confirm.CONFIRM_PATH, secure=True, httponly=True,
+                        samesite="strict")
+    resp.delete_cookie(confirm.STATE_COOKIE, path=confirm.CALLBACK_PATH, secure=True, httponly=True, samesite="lax")
+    return resp
 
 
 @dashboard_router.delete("/obs-tokens/{token_id}")
