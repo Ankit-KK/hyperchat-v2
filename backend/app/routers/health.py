@@ -34,5 +34,5 @@ async def health(request: Request) -> dict:
         "service": "hyperchat-api",
         "release": settings.release,
         "environment": settings.app_env,
-        "database": {"label": settings.db_label, "status": db_status},
+        "database": {"label": settings.db_label, "status": db_status, "pools": request.app.state.db.stats()},
     }
