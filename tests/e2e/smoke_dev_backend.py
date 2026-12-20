@@ -670,7 +670,7 @@ try:
         r = owner_a.get(base + "/soundboard")
         check(S, "dashboard soundboard read (pre-D3 release)", r.status_code == 200, r.text[:200])
     else:
-        SB_VERSION = "soundboard-2026-10-13"
+        SB_VERSION = "soundboard-2026-12-20"
         st = sb_terms.json()
         check(S, "D3 status before eligibility: not eligible, not accepted, owner may accept",
               sb_terms.status_code == 200 and st.get("current_version") == SB_VERSION and st.get("eligible") is False
@@ -1245,7 +1245,7 @@ try:
             c.execute("UPDATE public.streamers SET soundboard_enabled = true, razorpay_account = 'primary' "
                       "WHERE id = %s", (ids["d13"],))
             c.execute("INSERT INTO public.soundboard_tnc_acceptances (streamer_slug, streamer_id, user_id, "
-                      "terms_version) VALUES (%s, %s, %s, 'soundboard-2026-10-13')",
+                      "terms_version) VALUES (%s, %s, %s, 'soundboard-2026-12-20')",
                       (slug_d13, ids["d13"], ids["d13old"]))
             c.execute("INSERT INTO public.obs_tokens (streamer_id, token_hash) VALUES (%s, %s)",
                       (ids["d13"], sha256_hex(secrets.token_urlsafe(32))))
@@ -1305,7 +1305,7 @@ try:
               st.get("eligible") is True and st.get("usable") is False and st.get("can_accept") is True
               and httpx.get(public_sb, timeout=15).json().get("soundboard_enabled") is False, str(st))
         r = d13_new.write("POST", f"/api/v1/dashboard/streamers/{slug_d13}/soundboard/terms/accept",
-                          json={"version": "soundboard-2026-10-13"})
+                          json={"version": "soundboard-2026-12-20"})
         check(S, "D13 the new owner accepts and the soundboard is usable again",
               r.status_code == 200 and r.json().get("usable") is True
               and httpx.get(public_sb, timeout=15).json().get("soundboard_enabled") is True, r.text[:200])
