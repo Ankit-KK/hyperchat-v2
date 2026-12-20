@@ -65,14 +65,23 @@ class PostgresObsTokenStore:
 
 
 class PostgresPartnerKeyStore:
-    """public.partner_api_keys, looked up by key_hash; revoked keys never match. Records last use."""
+    """public.partner_api_keys, looked up by key_hash; revoked keys never match. Records last use at most once in
+    `touch_seconds`, in a statement of its own (AuthRepository.active_session says why)."""
 
-    def __init__(self, connection_factory) -> None:
-        self._conn = connection_factory
+    def __init__(self, connection_factory, *, touch_seconds: int = 300) -> None:
+        self._conn, self._touch = connection_factory, touch_seconds
 
     async def find_active_by_hash(self, key_hash: str) -> PartnerKey | None:
         async with self._conn() as conn, conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute("UPDATE public.partner_api_keys SET last_used_at = now() "
-                              "WHERE key_hash = %s AND revoked IS FALSE RETURNING id::text, partner_slug", (key_hash,))
+            params = {"th": key_hash, "touch": self._touch}
+            live = "key_hash = %(th)s AND revoked IS FALSE"
+            due = "(last_used_at IS NULL OR last_used_at < now() - make_interval(secs => %(touch)s))"
+            read = f"SELECT id::text, partner_slug, {due} AS due FROM public.partner_api_keys WHERE {live}"
+            await cur.execute(read, params)
             row = await cur.fetchone()
+            if row and row["due"]:
+                await cur.execute(f"UPDATE public.partner_api_keys SET last_used_at = now() WHERE {live} AND {due}",
+                                  params)
+                await cur.execute(read, params)
+                row = await cur.fetchone()
         return PartnerKey(row["id"], row["partner_slug"]) if row else None
