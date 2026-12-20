@@ -281,11 +281,13 @@ BUILD_PLATFORM_SQL = r"""
               COALESCE((SELECT bool_and(g.o_minor + g.m_minor = g.c_minor AND g.o_inr + g.m_inr = g.c_inr) FROM g), true)
                   AS movement_ok
         ), fx AS (
-            SELECT COALESCE(sum(f.amount_inr_paise) FILTER (WHERE NOT x.opening), 0)::bigint AS prov_inr,
-                   (SELECT count(*) FROM public.ledger_fx_provisional f2 JOIN e x2 ON x2.id = f2.ledger_entry_id
-                    WHERE NOT EXISTS (SELECT 1 FROM public.ledger_fx_settlements s
-                                      WHERE s.donation_id = f2.donation_id AND s.recorded_at < p_end)) AS unsettled
-            FROM public.ledger_fx_provisional f JOIN e x ON x.id = f.ledger_entry_id
+            -- 0098: every recognized non-INR donation on both gateways is provisional until its settlement record exists
+            -- (the same rule as ledger_fx_unsettled); ledger_fx_provisional holds Stripe's alone
+            SELECT COALESCE(sum(x.amount_inr_paise) FILTER (WHERE NOT x.opening), 0)::bigint AS prov_inr,
+                   count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM public.ledger_fx_settlements s
+                                                      WHERE s.donation_id = x.donation_id
+                                                        AND s.recorded_at < p_end)) AS unsettled
+            FROM e x WHERE x.entry_kind = 'gross_recognized' AND x.currency <> 'INR'
         ), px AS (
             SELECT COALESCE(sum(p.total_inr_paise) FILTER (WHERE p.recorded_at >= p_start), 0)::bigint AS in_period,
                    COALESCE(sum(p.total_inr_paise), 0)::bigint AS cumulative,
