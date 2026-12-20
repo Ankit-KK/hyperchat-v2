@@ -297,12 +297,12 @@ def test_the_check_rule_holds_without_the_trigger(on):
 @pytest.mark.parametrize("role", ["hyperchat_app", "hyperchat_auth", "owner"])
 def test_a_new_owner_never_sees_the_previous_owners_link(on, role):
     b, h, sid, _, base = creator(on, f"move{role[-3:]}")
-    token_id, token = make_link(b, h, base)
     countdown_id, countdown = make_link(b, h, base)
-    with db() as conn:  # a replaced link still inside its 60 second countdown ends too
-        conn.execute("UPDATE public.obs_tokens SET revoked_at = now() + interval '50 seconds' WHERE id = %s",
-                     (countdown_id,))
-    assert accepted(token) and accepted(countdown)
+    token_id, token = make_link(b, h, base)  # the first one is now inside its 60 second countdown
+    with db() as conn:
+        assert conn.execute("SELECT id::text, revoked_at IS NULL FROM public.obs_tokens WHERE streamer_id = %s "
+                            "ORDER BY created_at", (sid,)).fetchall() == [(countdown_id, False), (token_id, True)]
+    assert accepted(token) and accepted(countdown)  # the store the overlay, player and realtime auth all use
     assert on.get("/api/v1/obs/session", headers={"x-obs-token": token}).status_code == 200
     new = make_user(f"9015-new{DOMAIN}")
     with (fixture_db() if role == "owner" else db(role)) as conn:
@@ -448,9 +448,11 @@ def test_a_real_restore_accepts_no_link_of_the_backup_and_the_step_ends_them_all
 
 
 
-def test_no_link_is_shown_until_a_restore_is_verified_and_then_only_new_ones(on):
-    """Q-126 R3: without this database's row in obs_link_restore_checks (a restored database) nothing is shown, the
-    API cannot write the row, and the restore step writes it only after ending every link."""
+def test_no_link_is_shown_until_a_restore_is_verified(on):
+    """Q-126 R3: without this database's row in obs_link_restore_checks (as in a restored database) nothing is shown,
+    and no runtime role can write the row. The restore step that writes it is proven on a real restored copy
+    (test_a_real_restore_accepts_no_link_of_the_backup_and_the_step_ends_them_all): it would end every link of this
+    shared test database here."""
     b, h, sid, _, base = creator(on, "unverified")
     old_id, old = make_link(b, h, base)
     with fixture_db() as conn:
@@ -465,17 +467,14 @@ def test_no_link_is_shown_until_a_restore_is_verified_and_then_only_new_ones(on)
                 conn.execute("SET default_transaction_read_only = off")
                 conn.execute("INSERT INTO public.obs_link_restore_checks (home, revoked, still_usable) "
                              "VALUES (public.obs_link_home(), 0, 0)")
-        with fixture_db() as conn:
+        with fixture_db() as conn:  # --check-only records nothing
             assert obs_links.run(conn, check_only=True)["reveal_verified"] is False
-            result = obs_links.run(conn, check_only=False)
-        assert result["still_usable"] == 0 and result["revoked"] >= 1 and result["reveal_verified"] is True
-        assert not accepted(old) and refused(reveal(b, h, base, old_id), 410, "obs_link_ended")
-        new_id, new = make_link(b, h, base)
-        assert new in reveal(b, h, base, new_id).text
+        assert accepted(old)  # the gate hides links; it never ends one by itself
     finally:
         with fixture_db() as conn:
             conn.execute("INSERT INTO public.obs_link_restore_checks (home, revoked, still_usable) VALUES (%s, 0, 0) "
                          "ON CONFLICT (home) DO NOTHING", (home,))
+    assert old in reveal(b, h, base, old_id).text  # this database verified again
     with fixture_db() as conn, pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
         conn.execute("UPDATE public.obs_link_restore_checks SET revoked = 1")
 
