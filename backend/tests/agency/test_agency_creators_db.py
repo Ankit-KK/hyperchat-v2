@@ -1,7 +1,9 @@
 """Partner Program 11.12: the agency's creator roster. Read only; an agency sees only its own partnerships, never a money
 figure, a reason or an existing creator's identity. Real app, scratch database, synthetic rows only."""
 
-from tests.agency.test_agency_commission_rates_db import _mobile, admin
+import hashlib
+
+from tests.agency.test_agency_commission_rates_db import admin
 from tests.agency.test_agency_invitations_db import application, invite, redeem
 from tests.agency.test_agency_portal_db import AGENCY, PASSWORD, owner, portal  # noqa: F401 (portal: the fixture)
 from tests.integration import DOMAIN, fixture_db, make_streamer, new_browser, requires_db
@@ -13,10 +15,16 @@ URL = "/api/v1/agency/creators"
 AFF = "/api/v1/admin/agency-affiliations"
 
 
+def mobile(local: str) -> str:
+    """One number per creator: the shared helper sums character codes, so "a1" and "b0" collide and the second reads as an
+    ambiguous match (needs_admin_review)."""
+    return f"+91 96{int(hashlib.sha256(local.encode()).hexdigest(), 16) % 10**8:08d}"
+
+
 def creator(app, b, headers, local: str, streamer: bool = False) -> tuple[str, str, str]:
     """One redeemed invitation of this agency: (invitation id, affiliation id, signup id)."""
     iid, token = invite(b, headers, local + DOMAIN)
-    sid = application(local, mobile=_mobile(local))
+    sid = application(local, mobile=mobile(local))
     state, aff = redeem(token, sid)
     assert state == "pending_identity"
     if streamer:
