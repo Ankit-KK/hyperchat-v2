@@ -92,17 +92,21 @@ class _Settings:
     settlement_sync_interval_hours, settlement_sync_lookback_days = 6, 7
 
 
-def test_with_no_credential_the_sync_refuses_and_contacts_nobody(monkeypatch, capsys):
+def test_with_no_credential_the_sync_reports_both_missing_and_contacts_no_provider(monkeypatch, capsys):
     def no_network(*a, **kw):
         raise AssertionError("a network client was built")
     monkeypatch.setattr(httpx, "AsyncClient", no_network)
-    called = []
+    calls = []
 
-    def factory():
-        called.append(1)
-        raise AssertionError("the database was contacted")
-    assert asyncio.run(settlement_sync.run_cli(_Settings(), factory)) == 2
-    assert called == [] and "no settlement sync credential" in capsys.readouterr().err
+    async def record(self, sql: str, args: tuple) -> dict:
+        calls.append((sql.split("(")[0].split(".")[-1], args))
+        return {"result": "recorded"}
+    monkeypatch.setattr(settlement_sync.SettlementSync, "_call", record)
+    assert asyncio.run(settlement_sync.run_cli(_Settings(), lambda: None)) == 2
+    # 0131: the only database calls are the two credential reports (a removed key reads missing, never present)
+    assert calls == [("ledger_settlement_sync_config_report", ("razorpay", False)),
+                     ("ledger_settlement_sync_config_report", ("stripe", False))]
+    assert "no settlement sync credential" in capsys.readouterr().err
 
 
 def test_the_sync_refuses_any_role_but_its_own(capsys):

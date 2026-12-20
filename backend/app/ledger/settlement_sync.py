@@ -17,8 +17,8 @@ Migration 0131: the owner's per-provider switch in the database is authoritative
 run then ends as failed with 'switched_off'). Each pass also reports which credentials the unit has, so the admin
 overview can say present, missing or unknown.
 
-Runs only as hyperchat_settle (EXECUTE on its six definers, no table access). With no credential set it refuses
-(exit 2) and makes no network or database call. Exit 0: every provider succeeded, was not due or is switched off;
+Runs only as hyperchat_settle (EXECUTE on its six definers, no table access). With no credential set it reports both
+providers' credentials as missing and refuses (exit 2) without any provider call. Exit 0: every provider succeeded, was not due or is switched off;
 1: a provider failed.
 """
 
@@ -99,8 +99,8 @@ class SettlementSync:
 
 async def stale_watch(connection_factory, stop: asyncio.Event, every_seconds: float = 3600) -> None:
     """The worker's hourly watchdog (as 0065's rates): the database alerts settlement_sync_stale once a day for a
-    provider that has run but not succeeded within its window, so a stopped sync unit is noticed too. A provider that
-    never ran (no credential) is never stale."""
+    provider switched on (0131) with no success within its window since its last success or switching-on, so a
+    stopped sync unit is noticed too. A provider switched off is never stale."""
     while not stop.is_set():
         try:
             async with connection_factory() as conn, conn.cursor() as cur:
@@ -122,18 +122,18 @@ async def run_cli(settings, connection_factory=None) -> int:
         print(f"refused: HYPERCHAT_DB_USER must be {ROLE}", file=sys.stderr)
         return 2
     clients = configured_clients(settings)
-    if not clients:
-        print("refused: no settlement sync credential is set (HYPERCHAT_SETTLEMENT_SYNC_*); nothing was contacted",
-              file=sys.stderr)
-        return 2
     if connection_factory is None:
         from app.cli import connection_factory as factory
         connection_factory = factory(settings)
     sync = SettlementSync(connection_factory)
-    # 0131: the database cannot see this environment, so the unit says which credentials it has (with none at all it
-    # refused above and contacted nobody: the overview keeps its last report, or unknown)
+    # 0131: the database cannot see this environment, so the unit says which credentials it has, also when it has none
+    # (a removed key then reads 'missing', never a stale 'present')
     for provider in ("razorpay", "stripe"):
         await sync._call("SELECT public.ledger_settlement_sync_config_report(%s, %s)", (provider, provider in clients))
+    if not clients:
+        print("refused: no settlement sync credential is set (HYPERCHAT_SETTLEMENT_SYNC_*); no provider was contacted",
+              file=sys.stderr)
+        return 2
     outcomes = {}
     for provider, client in clients.items():
         outcomes[provider] = await sync.run_provider(provider, client, settings.settlement_sync_interval_hours,

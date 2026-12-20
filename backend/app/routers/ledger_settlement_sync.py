@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictStr
 
 from app.auth.dependencies import CurrentUser, client_ip, require_admin
 from app.auth.service import AuthError
@@ -54,7 +54,7 @@ class SyncRequest(BaseModel):
 class SwitchRequest(BaseModel):
     provider: Literal["razorpay", "stripe"]
     enabled: bool
-    reason: str = Field(min_length=10, max_length=500)
+    reason: StrictStr = Field(min_length=10, max_length=500)  # the database also requires it trimmed
 
 
 class _Refused(Exception):

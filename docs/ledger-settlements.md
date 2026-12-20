@@ -138,6 +138,9 @@ A restore drops the batches imported and the receipts entered after its point. T
 
 Until then those payments read as unsettled and every payout stays blocked (L-FX-1): fail closed.
 
+The settlement sync switch (0131) comes back as it was at the backup's point: the owner checks it in the status view
+before the sync unit's timer is started again.
+
 ## Checker
 `python -m app.ledger.check` (version L1.4) adds **L8**: every match that names a ledger entry names the real
 `gross_recognized` entry of its donation, for the line's provider and payment id. Findings are match ids.
@@ -256,8 +259,9 @@ provider that is off.
 - **Switched off during a run:** the run's next settlement answers `disabled`, the process stops reading and the run
   ends as failed with `switched_off` (one `settlement_sync_failed` alert). Settlements applied before it stay, as for
   any partial run.
-- **Manual request:** a provider that is off answers `disabled` before any passkey is asked for. `all` records a
-  request for the providers that are on.
+- **Manual request:** in the database, a provider that is off answers `disabled` before any grant is used. Over HTTP
+  the route asks for the passkey first, then rolls back, so the grant stays unspent. `all` records a request for the
+  providers that are on.
 
 **Who changes it.** Only the owner's one named account changes the switch: the account recorded in 0090's payout
 approval policy, which must be an active administrator. The owner needs a passkey grant for exactly this change
@@ -282,7 +286,7 @@ can hold at once:
 | Field | Meaning |
 |---|---|
 | `enabled`, `enabled_changed_at` | the switch; `false` and `null` when no row exists |
-| `credentials`, `credentials_reported_at` | `present` or `missing`, as the sync unit last reported its own env file. The database cannot see that file, so with no report this is `unknown`, never `present`. A unit with no credential at all contacts nothing, so it reports nothing. |
+| `credentials`, `credentials_reported_at` | `present` or `missing`, as the sync unit last reported its own env file on each pass (also with no credential at all, so a removed key reads `missing`). The database cannot see that file, so before any report this is `unknown`, never `present`. |
 | `running` | the newest run event is a start less than 30 minutes old (0099's retry window; after that a start treats the run as dead) |
 | `failed` | the newest finished run failed (`last_error` says why) |
 | `stale` | switched on, and no success within the longer of 24 hours and 3 times the interval, counted from the later of the last success and the switching-on. A provider that is off is never stale. |
