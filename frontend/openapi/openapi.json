@@ -10753,6 +10753,61 @@
         ]
       }
     },
+    "/api/v1/agency/agreements": {
+      "get": {
+        "description": "The agency's own agreements, newest first: what each creator accepted (version, SHA-256 of the text, when) and the\napproved commission rate per creator (the one in force and the schedule). Never a margin, cost, ceiling, reason or\ndonation figure; a partnership in review or refused is not listed.",
+        "operationId": "list_agreements_api_v1_agency_agreements_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agreements",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
     "/api/v1/agency/auth/invites/accept": {
       "post": {
         "description": "Accept the owner invitation: creates the agency owner account (a new, separate identity) and signs it in.",
@@ -10970,6 +11025,61 @@
           }
         },
         "summary": "Agency Session",
+        "tags": [
+          "agency"
+        ]
+      }
+    },
+    "/api/v1/agency/creators": {
+      "get": {
+        "description": "This agency's creators, newest partnership first: display name, onboarding state and partnership state with the\ndates. Never a donation or any money figure, a KYC detail, a reason or another agency's creator; a partnership\nstill in review or refused shows no name (an existing creator's identity is never revealed).",
+        "operationId": "list_creators_api_v1_agency_creators_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Creators",
         "tags": [
           "agency"
         ]
