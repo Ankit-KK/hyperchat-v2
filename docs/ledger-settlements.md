@@ -195,3 +195,51 @@ all read at one database time (`as_of`). Read-only, `no-store`, active administr
 
 `changes_active` refuses nothing by itself: `ledger_creator_rate_set` keeps its own passkey rule (0102). Only a later
 migration that records L-FEE-2 can make it `true`.
+
+## Fee and tax evidence, the settlement lines read, discrepancy currencies (0130)
+
+Read only, and it changes no figure: nothing in the ledger, the matcher, FX or reconciliation reads a line's fee or tax.
+
+**Whether the provider reported each value.** Every line now records `fee_reported` and `tax_reported`:
+
+| Stored | Meaning | The read returns |
+|---|---|---|
+| `true` | the provider gave a value, **0 included** | `status: reported`, `minor` = the value |
+| `false` | the cell was blank or the column absent (stored as 0, a CHECK says so) | `status: not_reported_by_provider`, `minor: null` |
+| `NULL` | stored before 0130, when a blank was also stored as 0 | `status: unverified_historical`, `minor: null`, the stored value apart as `unverified_stored_minor` |
+
+- Stripe's report has no tax column, so a Stripe line's tax is always `not_reported_by_provider`, old or new. It is never
+  assumed to be 0.
+- Nothing is backfilled and no stored line changes.
+- Lines are immutable, so **the first write stands**. A later report that omits a reported value does not erase it: an equal
+  amount is a no-op, and a different one is a refused `line_conflict`, as before.
+- The reverse also holds: a value first stored as not reported stays not reported, even when a later report gives it.
+- `ledger_settlement_row_ok` refuses a row whose flags are missing or not JSON booleans, and a row that says a value was not
+  reported but carries a non-zero one.
+
+**The read**: `GET /api/v1/admin/ledger/settlements/{provider}/{settlement_ref}/lines?limit=&offset=`, for an active admin
+only (`ledger_admin_settlement_lines`, 0093's style, `no-store`).
+
+- `lines` are returned by line, paged (at most 200).
+- `totals_by_currency` covers the whole settlement. A fee or tax total is given only when every line's value is
+  `reported`; otherwise it is `null`, with the count of lines in each status.
+- `provider_hold` comes from the newest state that reported a hold; a later state that omits it does not erase it.
+  - `status` is `on_hold`, `not_on_hold` or `not_reported_by_provider`.
+  - `reason` is always `null`, with `reason_status: not_reported_by_provider`: neither provider gives a reason.
+- `hyperchat_hold` covers the matched donation. It uses `payout_blocks_in_force(creator, now())`, the payout build's own
+  predicate (this donation's blocks and the creator-wide ones), and `agency_commission_block_reason`.
+  - With no matched donation: `status: no_linked_donation`, `reasons: null`.
+- `payout_gate` is `payment_payout_gate()` for the provider.
+- Every hold is labelled with its `source`. Nothing is released or changed.
+
+**Discrepancy currencies.** `reported_currency` and `computed_currency` are written when the row is made:
+
+| Code | Amounts | Currency |
+|---|---|---|
+| `total_mismatch` | both in the settlement's currency | that currency |
+| `unmatched`, `unexplained` | INR paise | `INR` |
+| `line_conflict` | a **count** of lines | never (a CHECK) |
+| any other code | none | none |
+
+`/settlements/sync` lists them with `amount_kind` (`money`, `count`, `none`) and `currency_status` (`recorded`,
+`not_applicable`, or `unknown` for a row stored before 0130).

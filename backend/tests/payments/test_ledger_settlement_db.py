@@ -64,12 +64,14 @@ def _when(hours_ago: float = 1) -> str:
 
 def _line(ref: str, pid: str | None, gross: int, *, kind: str = "payment", settlement: str = "setl_TEST1",
           currency: str = "INR", fee: int = 0, tax: int = 0, utr: str | None = "UTRTEST1", settled=True, on_hold=None,
-          status: str | None = None, when: str | None = None, **extra) -> dict:
+          status: str | None = None, when: str | None = None, fee_reported: bool = True, tax_reported: bool = True,
+          **extra) -> dict:
     """A parsed row. By default the line is SETTLED an hour ago; pass settled=False/None for a pending one."""
     when = when or _when()
     return {"settlement_ref": settlement, "utr": utr, "line_ref": ref, "kind": kind, "provider_payment_id": pid,
             "currency": currency, "gross_minor": gross, "fee_minor": fee, "tax_minor": tax,
-            "net_minor": gross - fee - tax, "customer_facing_minor": None, "customer_facing_currency": None,
+            "net_minor": gross - fee - tax, "fee_reported": fee_reported, "tax_reported": tax_reported,
+            "customer_facing_minor": None, "customer_facing_currency": None,
             "exchange_rate": None, "occurred_at": when, "settled": settled, "on_hold": on_hold,
             "provider_status": status, "available_on": None, "settled_at": when if settled else None, **extra}
 
@@ -662,20 +664,23 @@ def test_an_import_and_a_receipt_change_no_ledger_entry_payout_rule_instruction_
 # 0098 (A1): the only readers outside the family, by exact signature. They write FX settlement records only (and a
 # difference's fx entry and alert); test_ledger_fx_settlement_db pins that they touch no payout table, rule or function.
 FX_SETTLEMENT_READERS = ("ledger_fx_settle(uuid)", "ledger_fx_settle_pending(integer)")
+# 0130: the admin's read-only view of a settlement's lines; it returns them and writes or authorizes nothing
+ADMIN_SETTLEMENT_READERS = ("ledger_admin_settlement_lines(uuid, text, text, integer, integer)",)
 
 
 def test_no_function_outside_the_settlement_family_reads_the_settlement_tables():
     """A settlement, a receipt or a reconciliation never authorizes a creator or agency payout. Nothing reads them today
     (0075's eligibility is its own rules); a later payout PR may add a BLOCK on them, never an authorization, and edits
     this guard in the same reviewed change. 0098 (A1) did so for its two FX settlement writers only: they record the
-    actual settlement rate and authorize nothing. Any other reader still fails here."""
+    actual settlement rate and authorize nothing; 0130 for its admin read, which only returns them. Any other reader
+    still fails here."""
     with fixture_db() as conn:
         readers = conn.execute("SELECT p.proname || '(' || oidvectortypes(p.proargtypes) || ')' FROM pg_proc p "
                                "WHERE p.pronamespace = 'public'::regnamespace "
                                "AND p.proname NOT LIKE 'ledger\\_settlement\\_%%' "
                                "AND p.prosrc ~* 'ledger_settlement_(batches|states|lines|line_states|matches|receipts|"
                                "reconciliations|policy)\\M'").fetchall()
-    assert sorted(r[0] for r in readers) == sorted(FX_SETTLEMENT_READERS)
+    assert sorted(r[0] for r in readers) == sorted(FX_SETTLEMENT_READERS + ADMIN_SETTLEMENT_READERS)
 
 
 def test_checker_l8_catches_a_match_that_names_no_real_recognition(importer):

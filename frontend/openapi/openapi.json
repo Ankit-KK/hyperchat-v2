@@ -9050,6 +9050,88 @@
         ]
       }
     },
+    "/api/v1/admin/ledger/settlements/{provider}/{settlement_ref}/lines": {
+      "get": {
+        "description": "One settlement's lines (0130), by line, with the totals per currency over all of them. Fee and tax each carry a\nstatus: reported (0 included), not_reported_by_provider (amount null; Stripe's tax always) or unverified_historical\n(stored before 0130: amount null, the stored value apart as unverified_stored_minor). A total is given only when\nevery line's value is reported. Each line's provider hold and\nHyperChat hold are labelled by source; neither provider gives a hold reason. Read only: nothing is released.",
+        "operationId": "settlement_lines_api_v1_admin_ledger_settlements__provider___settlement_ref__lines_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "razorpay",
+                "stripe"
+              ],
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "settlement_ref",
+            "required": true,
+            "schema": {
+              "title": "Settlement Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 100000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Settlement Lines Api V1 Admin Ledger Settlements  Provider   Settlement Ref  Lines Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Settlement Lines",
+        "tags": [
+          "ledger"
+        ]
+      }
+    },
     "/api/v1/admin/onboarding": {
       "get": {
         "description": "Onboarding progress (Stage 5 Phase A, read-only): every creator's checklist (app.onboarding.checklist), its\napplication id and invitation delivery; optionally one status and/or only creators a condition blocks. Ids and\nslugs only: never the applicant's name, email or phone.",

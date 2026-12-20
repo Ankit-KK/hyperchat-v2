@@ -2622,6 +2622,26 @@ HEAD_DELTAS = {
         definers=frozenset({"ledger_admin_creator_fee"}),
         fn_acls={"ledger_admin_creator_fee": frozenset({"hyperchat_app"})},
     ),
+    "0130": _delta(
+        "settlement fee and tax evidence (0130 on 0129; allocated by the owner 2026-12-20, round 13, Option A): two "
+        "nullable flags per settlement line say whether the provider reported its fee and its tax (NULL = stored "
+        "before 0130, never backfilled), and two nullable currencies per discrepancy, written when it is made. "
+        "ledger_settlement_row_ok, ledger_settlement_import and ledger_settlement_sync_apply are re-rendered (same "
+        "signatures, definers and ACLs) to require and store the flags and the currencies; "
+        "ledger_settlement_discrepancies_list is re-created with four more result columns (same signature and ACL); "
+        "ledger_admin_settlement_lines is a new read-only definer (an active admin only, EXECUTE hyperchat_app). No "
+        "trigger, role, table grant, stored row, ledger entry, payout block or calculation changes.",
+        functions={"ledger_admin_settlement_lines": _fn(
+            "p_actor uuid, p_provider text, p_ref text, p_limit integer, p_offset integer", "record", "plpgsql",
+            _SPT_ONLY, volatile="s")},
+        pins={"ledger_settlement_row_ok": "485aafd529f887259877541a66bf4642",  # re-pinned; md5(prosrc), PostgreSQL 17
+              "ledger_settlement_import": "bd05aea75da390b9dacdb25191a14ba1",
+              "ledger_settlement_sync_apply": "07c44ca3e9d5038f2de494a7ae2dfc67",
+              "ledger_settlement_discrepancies_list": "f6048f95ebff6143d1bb0ff4ddd8a6ac",
+              "ledger_admin_settlement_lines": "b0f4d1eaffabcd02e96c41a418223ce8"},
+        definers=frozenset({"ledger_admin_settlement_lines"}),
+        fn_acls={"ledger_admin_settlement_lines": frozenset({"hyperchat_app"})},
+    ),
 }
 EXPECTED_HEADS = tuple(HEAD_DELTAS)  # the heads verify accepts, in revision order
 assert list(EXPECTED_HEADS) == sorted(EXPECTED_HEADS) and EXPECTED_HEADS[0] == EXPECTED_HEAD

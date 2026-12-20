@@ -1,4 +1,4 @@
-"""Read-only admin views over the SHADOW ledger (migrations 0093, 0102 and 0129).
+"""Read-only admin views over the SHADOW ledger (migrations 0093, 0102, 0129 and 0130).
 
 GET only: no CSRF, no step-up, no write path. Every answer is `Cache-Control: no-store` and says mode "shadow": nothing
 here pays anyone. Each route runs one SECURITY DEFINER reader as hyperchat_app (the app role holds no table privilege on
@@ -25,6 +25,8 @@ _REFUSALS = {
     "bad_request": (400, "Check the filters: the kind, the dates (from not after to) and the page size"),
     "not_found": (404, "Creator not found"),
 }
+_SETTLEMENT_REFUSALS = {**_REFUSALS, "bad_request": (400, "Check the settlement reference and the page size"),
+                        "not_found": (404, "Settlement not found")}
 
 
 def _no_store(response: Response) -> None:
@@ -45,12 +47,12 @@ def _utc(value: datetime | None) -> datetime | None:
     return None if value is None else (value if value.tzinfo else value.replace(tzinfo=UTC))
 
 
-async def _read(request: Request, sql: str, args: tuple) -> dict:
+async def _read(request: Request, sql: str, args: tuple, refusals: dict = _REFUSALS) -> dict:
     async with request.app.state.db.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(sql, args)
         row = await cur.fetchone()
     if row["o_result"] != "ok":
-        status, message = _REFUSALS[row["o_result"]]
+        status, message = refusals[row["o_result"]]
         raise AuthError(status, message, row["o_result"])
     return row["o_data"]
 
@@ -85,6 +87,19 @@ async def creator_fee(streamer_id: str, request: Request, current: CurrentUser =
     so a screen shows the fee and offers no change."""
     return await _read(request, "SELECT o_result, o_data FROM public.ledger_admin_creator_fee(%s, %s)",
                        (current.user.id, _creator(streamer_id)))
+
+
+@router.get("/settlements/{provider}/{settlement_ref}/lines")
+async def settlement_lines(provider: Literal["razorpay", "stripe"], settlement_ref: str, request: Request,
+                           limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000),
+                           current: CurrentUser = Depends(require_admin)) -> dict:
+    """One settlement's lines (0130), by line, with the totals per currency over all of them. Fee and tax each carry a
+    status: reported (0 included), not_reported_by_provider (amount null; Stripe's tax always) or unverified_historical
+    (stored before 0130: amount null, the stored value apart as unverified_stored_minor). A total is given only when
+    every line's value is reported. Each line's provider hold and
+    HyperChat hold are labelled by source; neither provider gives a hold reason. Read only: nothing is released."""
+    return await _read(request, "SELECT o_result, o_data FROM public.ledger_admin_settlement_lines(%s, %s, %s, %s, %s)",
+                       (current.user.id, provider, settlement_ref, limit, offset), _SETTLEMENT_REFUSALS)
 
 
 @router.get("/entries")

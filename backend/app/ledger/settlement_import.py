@@ -116,6 +116,11 @@ def _need(header: list[str], required: tuple) -> None:
         raise SettlementFileError("missing_column", ", ".join(missing))
 
 
+def _given(row: dict, column: str) -> bool:
+    """0130: whether the provider put a value in this cell (a missing column or a blank cell is not a value)."""
+    return (row.get(column) or "").strip() != ""
+
+
 def _amount(cell: str, unit: str, currency: str, number: int, column: str, *, blank_zero: bool = False) -> int:
     """One amount in minor units: `minor` is an integer, `major` a decimal of at most two places in a two-decimal
     currency (anything else is refused: a zero- or three-decimal currency is not guessed)."""
@@ -191,6 +196,8 @@ def parse_razorpay(data: bytes, unit: str) -> Parsed:
         amount = _amount(r["amount"], unit, currency, number, "amount")
         fee = _amount(r.get("fee", ""), unit, currency, number, "fee", blank_zero=True)
         tax = _amount(r.get("tax", ""), unit, currency, number, "tax", blank_zero=True)
+        # 0130: a blank cell is still 0 in the arithmetic above (unchanged), but it is recorded as not reported
+        fee_reported, tax_reported = _given(r, "fee"), _given(r, "tax")
         if credit < 0 or debit < 0 or (credit > 0) == (debit > 0):  # exactly one side
             raise SettlementFileError("bad_row", f"row {number}, column credit")
         if kind in ("payment", "refund"):  # the compared kinds: the documented arithmetic is enforced
@@ -226,6 +233,7 @@ def parse_razorpay(data: bytes, unit: str) -> Parsed:
             "utr": _ref(r["settlement_utr"], number, "settlement_utr", _UTR) if r.get("settlement_utr") else None,
             "line_ref": entity, "kind": kind, "provider_payment_id": payment_id, "currency": currency,
             "gross_minor": gross, "fee_minor": fee, "tax_minor": tax, "net_minor": net,
+            "fee_reported": fee_reported, "tax_reported": tax_reported,
             "customer_facing_minor": None, "customer_facing_currency": None, "exchange_rate": None,
             "occurred_at": settled_at or _when(r.get("created_at", ""), number, "created_at"),
             "settled": settled, "on_hold": _flag(r.get("on_hold", ""), number, "on_hold"), "provider_status": None,
@@ -263,6 +271,8 @@ def parse_stripe(data: bytes, unit: str) -> Parsed:
             "line_ref": _ref(r["balance_transaction_id"], number, "balance_transaction_id"), "kind": kind,
             "provider_payment_id": _ref(intent, number, "payment_intent_id") if intent else None,
             "currency": currency, "gross_minor": gross, "fee_minor": fee, "tax_minor": 0, "net_minor": gross - fee,
+            # 0130: the report has no tax column, so its tax is never reported (stored 0, read as not reported)
+            "fee_reported": _given(r, "fee"), "tax_reported": False,
             "customer_facing_minor": facing, "customer_facing_currency": facing_currency,
             "exchange_rate": rate or None,
             "occurred_at": _when(r.get("created") or r.get("available_on", ""), number, "created"),
