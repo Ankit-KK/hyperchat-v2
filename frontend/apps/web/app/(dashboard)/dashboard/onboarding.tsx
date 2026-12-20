@@ -31,6 +31,7 @@ const CONDITION_LABELS: Record<string, string> = {
   no_restriction: "No restriction on the account",
   razorpay_account: "Payment account ready",
   lifecycle_eligible: "Ready to go live",
+  legal_accepted: "Legal documents reviewed",
 };
 const STATE_LABELS: Record<string, string> = {
   ok: "Done",
@@ -59,14 +60,15 @@ const SECTIONS: [Section, string][] = [
  * shown only when chosen; while the creator pages load, fail or do not exist there is no navigation, so it is shown
  * below that message, and sign-out is always reachable. It does not depend on the chosen creator.
  */
-export function CreatorHome({ account }: { account?: ReactNode }) {
-  const [creators, setCreators] = useState<CreatorRef[] | null>(null);
+export function CreatorHome({ account, creators: given }: { account?: ReactNode; creators?: CreatorRef[] }) {
+  const [creators, setCreators] = useState<CreatorRef[] | null>(given ?? null);
   const [chosen, setChosen] = useState<string | null>(null);
   const [section, setSection] = useState<Section>("setup");
   const [problem, setProblem] = useState<Outcome>(null);
   const switcher = useId();
 
   useEffect(() => {
+    if (given) return; // the legal screen's list: only the creators it decided on are shown
     let live = true;
     void creatorApi.creators().then((r) => {
       if (!live) return;
@@ -76,7 +78,7 @@ export function CreatorHome({ account }: { account?: ReactNode }) {
     return () => {
       live = false;
     };
-  }, []);
+  }, [given]);
 
   const alone = (message: ReactNode) => (
     <div className="space-y-8">
@@ -324,8 +326,8 @@ export function AgencyCard({ creator }: { creator: CreatorRef }) {
 
 /**
  * W-3 (owner 2026-12-08): the website's Creator Terms and Privacy are the canonical policies; this card links to them
- * by the public host's full address and V2 never shows its own copy. Recording acceptance is package L-B: it waits for
- * the legal-acceptance API (migration 0091), so nothing here writes to today's /me/terms.
+ * by the public host's full address and V2 never shows its own copy. The account's own records of them are taken by
+ * the legal screen in front of the dashboard (legal.tsx, migration 0091), never here.
  */
 export function PoliciesCard() {
   const home = usePublicOrigin();

@@ -743,6 +743,12 @@
    "from": "0001",
    "roles": []
   },
+  "public.ledger_admin_creator_rates(uuid,uuid,integer,integer)": {
+   "from": "0001",
+   "roles": [
+    "hyperchat_app"
+   ]
+  },
   "public.ledger_admin_entries(uuid,uuid,text,timestamp with time zone,timestamp with time zone,integer,integer)": {
    "from": "0001",
    "roles": [
@@ -6127,5 +6133,5 @@
    }
   }
  },
- "through": "0101"
+ "through": "0102"
 }

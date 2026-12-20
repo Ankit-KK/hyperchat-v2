@@ -251,7 +251,7 @@ describe("Creator Terms and Privacy (W-3)", () => {
     expect(card.getByRole("link", { name: "Privacy" }).getAttribute("target")).toBe("_blank");
   });
 
-  it("records no acceptance (package L-B waits for the new API) and shows no policy text of its own", async () => {
+  it("records no acceptance on this card (the legal screen does that) and shows no policy text of its own", async () => {
     await home();
     expect(screen.queryByRole("button", { name: /Accept/ })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: /Creator Terms/ })).toBeNull();

@@ -28,6 +28,10 @@ ACTIVATE = {"action": "creator.activate", "target": "creator:3f2b9a10-0c1d-4e5f-
 
 @pytest.fixture
 def verifier(env):
+    return make_verifier()
+
+
+def make_verifier() -> Verifier:
     name, port = target()
     settings = StepupSettings(webauthn_rp_id=RP, webauthn_origins=ORIGIN, db_host=PG_HOST, db_port=int(port),
                               db_name=name)
@@ -94,6 +98,33 @@ def consume(role: str, g: dict, uid: str, sid: str, **override) -> str:
     with db(role) as conn:
         return conn.execute("SELECT public.stepup_consume(%(grant)s, %(user)s, %(session)s, %(action)s, %(target)s, "
                             "%(params_hash)s)", args).fetchone()[0]
+
+
+_APPROVERS: dict[str, tuple] = {}  # user id -> (verifier, session id, authenticator)
+
+
+def approver(uid: str) -> tuple:
+    """An existing administrator's (verifier, session id, authenticator), enrolled once."""
+    if uid not in _APPROVERS:
+        v, sid = make_verifier(), admin_session(uid)
+        auth, fp = register(v, uid, sid)
+        with fixture_db() as conn:
+            email = conn.execute("SELECT email::text FROM public.users WHERE id = %s", (uid,)).fetchone()[0]
+        assert approve(email, fp) == "ok"
+        _APPROVERS[uid] = (v, sid, auth)
+    return _APPROVERS[uid]
+
+
+def spend(conn, uid: str, g: dict) -> str:
+    """Consume the administrator's grant in conn's open transaction, as a route does."""
+    return conn.execute("SELECT public.stepup_consume(%s, %s, %s, %s, %s, %s)", (
+        g["grant_id"], uid, approver(uid)[1], g["action"], g["target"], g["params_hash"])).fetchone()[0]
+
+
+def present(conn, uid: str, action: str, target_: str, params: dict) -> None:
+    """Approve exactly this with the administrator's passkey and consume the grant in conn's open transaction."""
+    v, sid, auth = approver(uid)
+    assert spend(conn, uid, grant(v, uid, sid, auth, {"action": action, "target": target_, "params": params})) == "ok"
 
 
 @contextmanager
