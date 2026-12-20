@@ -228,6 +228,14 @@ const page = (offset: number, more: Record<string, string> = {}) => ({
 });
 
 export const creators = {
+  /** Step-up creator.fee_rate.set, asked for even while enforcement is draft. Prospective only. */
+  setFeeRate: async (id: string, body: import("./fee").FeeBody, grant: string | null) =>
+    cast<{ rate_id: number; streamer_id: string; fee_bp: number; effective_from: string | null }>(
+      await adminApi.post("/api/v1/admin/ledger/creators/{streamer_id}/fee-rates", body, {
+        params: { streamer_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
   list: async (q: string, status: string, offset: number) =>
     cast<{ total: number; creators: Creator[] }>(
       await adminApi.get(
