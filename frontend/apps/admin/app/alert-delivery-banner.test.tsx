@@ -20,8 +20,9 @@ const healthy = () => ({
   oldest_waiting_at: null,
   needs_manual_resolution: 0,
   expired: 0,
-  given_up_before_upgrade: 1,
+  given_up_before_upgrade: 1, // a non-critical one: given up, but it raises no banner
   acknowledged: 0,
+  critical_unsendable: 0,
 });
 const recheck = vi.fn();
 const show = async (over: object | null) => {
@@ -60,7 +61,17 @@ describe("AlertDeliveryBanner", () => {
   });
 
   it("names critical alerts that need the owner even when delivery works again", async () => {
-    expect(await show({ needs_manual_resolution: 2 })).toContain("need the owner's decision: 2.");
+    expect(await show({ needs_manual_resolution: 2, critical_unsendable: 2 })).toContain(
+      "need the owner's decision: 2.",
+    );
+  });
+
+  it("names critical alerts the old delivery gave up on before the upgrade, and only critical ones", async () => {
+    const text = await show({ given_up_before_upgrade: 3, critical_unsendable: 2 });
+    expect(text).toContain("given up by the delivery before the upgrade");
+    expect(text).toContain("need the owner's decision: 2.");
+    cleanup();
+    expect(await show({ given_up_before_upgrade: 3, critical_unsendable: 0 })).toBe("");
   });
 
   it("never reads a failed check as healthy, and a lost session goes back to the shell", async () => {

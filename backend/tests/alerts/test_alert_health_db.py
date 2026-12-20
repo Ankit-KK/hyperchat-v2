@@ -25,4 +25,29 @@ def test_the_admin_health_route_gives_counts_only(app, alerts_clean):
     body = r.json()
     assert body.pop("failing_since") and body.pop("last_active_at") and body.pop("oldest_waiting_at")
     assert body == {"last_error": "discord_not_found", "last_success_at": None, "waiting": 3, "waiting_critical": 2,
-                    "needs_manual_resolution": 1, "expired": 1, "given_up_before_upgrade": 0, "acknowledged": 1}
+                    "needs_manual_resolution": 1, "expired": 1, "given_up_before_upgrade": 0, "acknowledged": 1,
+                    "critical_unsendable": 1}
+
+
+def test_every_critical_alert_nothing_sends_any_more_is_counted_until_it_is_acknowledged(alerts_clean):
+    """12-15 review (owner requirement): no unresolved critical alert disappears from the banner's count, whatever the
+    reason it ended: given up by 0054 before the upgrade, a row without a kind, or one with no context at all. A
+    non-critical one is not counted; an acknowledged one leaves the count."""
+    from tests.integration import fixture_db
+    given_up = add(ago="12 days", delivery_state="given_up_before_upgrade", delivery_attempts=5)[0]
+    add("error", "12 days", delivery_state="given_up_before_upgrade", delivery_attempts=5)  # not critical
+    add()  # still waiting: sendable, not counted here
+    with fixture_db() as conn:
+        for context in ("'{}'::jsonb", "NULL"):  # an old row without a kind, and one with no context
+            conn.execute("INSERT INTO public.system_alerts (source, severity, message, context) VALUES "
+                         f"('payments', 'critical', 'refund_required', {context})")
+
+    def counts() -> tuple:
+        with fixture_db() as conn:
+            h = conn.execute("SELECT public.alert_delivery_health()").fetchone()[0]
+        return h["critical_unsendable"], h["given_up_before_upgrade"], h["waiting"], h["waiting_critical"]
+
+    assert counts() == (3, 2, 1, 1)
+    acknowledge(given_up)
+    assert counts() == (2, 1, 1, 1)
+

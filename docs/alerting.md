@@ -108,6 +108,12 @@ A failed send is the channel's fault, never the alert's. Before 0107 each alert 
 | `expired` | any other alert. Not sent again, still listed as undelivered |
 | `given_up_before_upgrade` | 0054 had given it up before 0107 was installed. Not sent again, still listed; a critical one still counts for readiness |
 
+**The admin banner** (every admin screen, from `GET /api/v1/admin/alert-delivery`) names every critical alert that
+nothing will send any more and nobody acknowledged (`critical_unsendable`): one that reached nobody for 7 days, one 0054
+gave up on before 0107 (five failed tries, or one refused try), and an old row without a `kind` or with no context.
+It is counted with `system_alert_delivery_status`, the same rule as the list and readiness, so they cannot disagree.
+A non-critical one raises no banner. An acknowledgement ends it.
+
 **Owner actions** (through the migrator; no role holds EXECUTE; each writes an audit alert with the operator and reason):
 - `SELECT public.system_alert_acknowledge(<alert id>, '<operator>', '<reason, 10-200 characters>')` ends an open alert whose delivery ended: readiness no longer counts it as undelivered and shows it in `alerts_acknowledged`. It changes only the delivery record (`delivery_acknowledged_at`, `_by`, `_reason`). It never closes or hides a refund case, a hold or any other record; those have their own actions.
 - `SELECT public.system_alert_rearm(...)` sends an `expired` or `given_up_before_upgrade` alert again. Its earlier attempts, error and end stay in `delivery_history`. A `needs_manual_resolution` alert cannot be re-armed.

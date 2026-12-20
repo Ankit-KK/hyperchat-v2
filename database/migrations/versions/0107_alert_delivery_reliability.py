@@ -1,11 +1,8 @@
 """ALERT-1: an operator alert is never lost because the Discord channel was wrong or down (docs/alerting.md).
 
 Revision ID: 0107
-Revises: 0101 (temporary)
+Revises: 0106
 Create Date: 2026-12-15
-
-TEMPORARY down_revision: the final order is 0106 -> 0107 (owner 2026-12-15). The real parent, the verifier pins and the
-snapshots are set once, when 0106 is on main; payment_launch_readiness is then re-derived from its newest body.
 
 Before: an alert had its own budget (0054: five tries in about 7.5 minutes, one try for a 4xx), so every alert raised
 while the channel was broken was given up. From here the CHANNEL carries the fault (alert_delivery_state, at most
@@ -41,7 +38,7 @@ import types
 from alembic import op
 
 revision = "0107"
-down_revision = "0101"  # TEMPORARY: 0106 at its turn (see above)
+down_revision = "0106"
 branch_labels = None
 depends_on = None
 
@@ -359,18 +356,24 @@ CREATE FUNCTION {HEALTH} RETURNS jsonb LANGUAGE sql STABLE {SEC} AS $$
         'last_success_at', s.last_success_at, 'last_active_at', s.last_active_at,
         'waiting', c.waiting, 'waiting_critical', c.waiting_critical, 'oldest_waiting_at', c.oldest,
         'needs_manual_resolution', c.manual, 'expired', c.expired, 'given_up_before_upgrade', c.given_up,
-        'acknowledged', c.acknowledged)
+        'acknowledged', c.acknowledged, 'critical_unsendable', c.critical_unsendable)
     FROM (
-        SELECT count(*) FILTER (WHERE x.state IS NULL) AS waiting,
-               count(*) FILTER (WHERE x.state IS NULL AND x.severity = 'critical') AS waiting_critical,
-               min(x.created_at) FILTER (WHERE x.state IS NULL) AS oldest,
-               count(*) FILTER (WHERE x.state = 'needs_manual_resolution') AS manual,
-               count(*) FILTER (WHERE x.state = 'expired') AS expired,
-               count(*) FILTER (WHERE x.state = 'given_up_before_upgrade') AS given_up,
-               count(*) FILTER (WHERE x.state = 'acknowledged') AS acknowledged
-        FROM (SELECT a.severity, a.created_at, CASE {STATUS} WHEN 'manually_resolved' THEN 'acknowledged'
-                          WHEN 'manual_resolution_required' THEN a.context ->> 'delivery_state' END AS state
-              FROM public.system_alerts a WHERE a.notified_at IS NULL AND a.context ? 'kind') x) c
+        SELECT count(*) FILTER (WHERE x.status IN ('pending_delivery', 'scheduled_retry')) AS waiting,
+               count(*) FILTER (WHERE x.status IN ('pending_delivery', 'scheduled_retry')
+                                  AND x.severity = 'critical') AS waiting_critical,
+               min(x.created_at) FILTER (WHERE x.status IN ('pending_delivery', 'scheduled_retry')) AS oldest,
+               count(*) FILTER (WHERE x.status = 'manual_resolution_required'
+                                  AND x.state = 'needs_manual_resolution') AS manual,
+               count(*) FILTER (WHERE x.status = 'manual_resolution_required' AND x.state = 'expired') AS expired,
+               count(*) FILTER (WHERE x.status = 'manual_resolution_required'
+                                  AND x.state = 'given_up_before_upgrade') AS given_up,
+               count(*) FILTER (WHERE x.status = 'manually_resolved') AS acknowledged,
+               -- every critical alert nothing will send any more and nobody resolved, whatever the reason it ended
+               -- (the one status rule: also an old row without a kind or with no context at all)
+               count(*) FILTER (WHERE x.status = 'manual_resolution_required'
+                                  AND x.severity = 'critical') AS critical_unsendable
+        FROM (SELECT a.severity, a.created_at, {STATUS} AS status, a.context ->> 'delivery_state' AS state
+              FROM public.system_alerts a WHERE a.notified_at IS NULL) x) c
     LEFT JOIN public.alert_delivery_state s ON true
 $$
 """
