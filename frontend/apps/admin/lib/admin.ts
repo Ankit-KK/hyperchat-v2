@@ -561,6 +561,35 @@ export type SystemAlert = {
   context: Record<string, unknown> | null;
   created_at: string;
   notified_at: string | null;
+  delivery: DeliveryStatus;
+};
+/** Where the Discord message of an alert stands, decided by the database (migration 0107); never recomputed here. */
+export type DeliveryStatus = {
+  status:
+    "pending_delivery" | "scheduled_retry" | "delivered" | "manual_resolution_required" | "manually_resolved";
+  attempts: number;
+  next_attempt_at: string | null;
+  last_error: string | null;
+  ended_because: string | null;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  resolved_reason: string | null;
+};
+/** Counts and times only (GET /api/v1/admin/alert-delivery). */
+export type AlertDelivery = {
+  failing_since: string | null;
+  last_error: string | null;
+  last_success_at: string | null;
+  last_active_at: string | null;
+  waiting: number;
+  waiting_critical: number;
+  oldest_waiting_at: string | null;
+  needs_manual_resolution: number;
+  expired: number;
+  given_up_before_upgrade: number;
+  acknowledged: number;
+  /** Every critical alert nothing will send any more and nobody resolved (also one 0054 gave up on). */
+  critical_unsendable: number;
 };
 export type Capture = {
   id: string;
@@ -648,6 +677,7 @@ export const ops = {
         query: { limit: "50", offset: String(offset), ...(kind ? { kind } : {}) },
       }),
     ),
+  alertDelivery: async () => cast<AlertDelivery>(await adminApi.get("/api/v1/admin/alert-delivery")),
   audit: async (f: AuditFilters, offset: number) =>
     cast<{ events: AuditEvent[]; total: number }>(
       await adminApi.get("/api/v1/admin/audit", {

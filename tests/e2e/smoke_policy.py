@@ -24,7 +24,7 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                "0076", "0077", "0078", "0079", "0080", "0081", "0082",
                "0083", "0084", "0085", "0086", "0087", "0088", "0089", "0090", "0091", "0092", "0093", "0094",
                "0095", "0096", "0097", "0098", "0099", "0100", "0101", "0102",
-               "0103", "0104", "0105", "0106")  # ledger L1, agency rates, F8 monitor, termination, Stripe reversals A,
+               "0103", "0104", "0105", "0106", "0107")  # ledger L1, agency rates, F8 monitor, termination, Stripe reversals A,
                # ledger L2, commission accrual, invoicing, ledger payout shadow (W5), W1 intents and attempts,
                # invoice scan (D2), agency signups wiring (0078), agency password reset (0079),
                # agency suspension and holds (0080), agency margins (0081), PAN identity matching (0082),
@@ -38,7 +38,7 @@ KNOWN_HEADS = ("0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "
                # A5 settlement sync (0099), payout-block reasons in the admin summary (0100),
                # platform reserve records (0101), creator fee hardening (0102), agency payout countries (0103),
                # agency verification (G7, 0104), agency eligibility writer (G2, 0105),
-               # agency payment records (0106)
+               # agency payment records (0106), alert delivery reliability (0107)
 # 0018 D6, 0019 D13, 0020-0023 KYC PR1-PR4, 0024 admin auth boundary, 0025-0028 admin step-up (S1-S3, A5),
 # 0029 payment integrity evidence (C1), 0030 donation history guard (D16), 0036 creator pricing limits (PAY-14),
 # 0037 SEC-A step-up anchors + NV-3 applicant address, 0038 onboarding invite guard exception (PDP v1.1),
