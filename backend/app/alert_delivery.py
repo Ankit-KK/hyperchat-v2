@@ -1,7 +1,7 @@
 """Operator alert delivery: python -m app.alert_delivery (deploy/systemd/hyperchat-alert-delivery.service).
 
 Migration 0054: alerts are delivered by their own process, OS user and database role (HYPERCHAT_DB_USER=
-hyperchat_alertdelivery), whose only rights are system_alert_claim and system_alert_delivered. The API and worker
+hyperchat_alertdelivery), whose only rights are the claim and delivered definers (0054, 0107). The API and worker
 credential (hyperchat_app) can therefore never mark an alert delivered, give it up or send it again. The worker keeps
 recording alerts (app.alerts.AlertNotifier with scan=True, no delivery).
 

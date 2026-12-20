@@ -10,6 +10,7 @@ import { Creators } from "./creators";
 import { Invites } from "./invites";
 import { Onboarding } from "./onboarding";
 import { Kyc } from "./kyc";
+import { AlertDeliveryBanner } from "./alert-delivery-banner";
 import { Operations } from "./operations";
 import { Invoices } from "./invoices";
 import { Partners } from "./partners";
@@ -326,6 +327,7 @@ function AdminHome({
       <h2 id="admin-home" className="sr-only">
         Administration
       </h2>
+      <AlertDeliveryBanner ctx={ctx} />
       <nav aria-label="Administration sections">
         <ul className="flex flex-wrap gap-2 border-b border-border">
           {(

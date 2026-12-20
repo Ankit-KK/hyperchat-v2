@@ -473,6 +473,17 @@ def test_fresh_start_cutover_load_reconciles_and_verifies(verify_db, legacy_db):
     _assert_verified(_verify(verify_db), "after a writer debit on a migrated donation")
 
 
+def test_the_load_refuses_a_target_where_alert_delivery_already_ran(verify_db):
+    """0107 leaves alert_delivery_state empty; the row of a first delivery is a used target like any other."""
+    with psycopg.connect(_dsn(verify_db, "hyperchat_migrator"), autocommit=True) as c:
+        c.execute("SET ROLE hyperchat_owner")
+        assert c.execute("SELECT count(*) FROM public.alert_delivery_state").fetchone()[0] == 0
+        c.execute("INSERT INTO public.alert_delivery_state DEFAULT VALUES")
+    with psycopg.connect(_dsn(verify_db, "hyperchat_migrator")) as tgt:
+        with pytest.raises(SystemExit, match="not fresh.*alert_delivery_state"):
+            rehearsal.Loader(None, tgt).prepare_target()
+
+
 def test_a_fresh_target_holds_exactly_the_seeds_the_load_expects(verify_db):
     """EXACT_SEEDS is the migrations' own content: a fresh database at head matches it row for row."""
     with psycopg.connect(_dsn(verify_db, "hyperchat_migrator"), autocommit=True) as c:

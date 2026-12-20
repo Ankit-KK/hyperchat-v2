@@ -89,6 +89,8 @@ ACTIONS = {
     "agency.invoice.pay": "action",
     "agency.invoice.payment.void": "action",
     "agency.invoice.payment.correct": "action",
+    # migration 0108: an admin marks an agency real or test (public statistics only; no money moves)
+    "agency.classify": "action",
 }
 _KEY = re.compile(r"^[a-z0-9_]{1,32}\Z")
 _TARGET = re.compile(r"^[A-Za-z0-9._:@+\-]{1,200}\Z")
