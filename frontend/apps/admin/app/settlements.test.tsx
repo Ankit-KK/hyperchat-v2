@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Only the network is mocked: the real client, guard and approval panel run. */
@@ -90,7 +90,8 @@ describe("settlements", () => {
     expect(stripe.getByText("The last run failed: provider_unavailable")).toBeTruthy();
     expect(stripe.getByText(/data is stale/)).toBeTruthy();
     expect(screen.getByText(/provider fees, the FX rate applied and payment\s+hold reasons/)).toBeTruthy();
-    expect(screen.getByText(/does not say whether the sync unit is switched on/)).toBeTruthy();
+    expect(screen.getByText(/Sync is disabled\. This screen is read only/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /sync|store|import|check the file/i })).toBeNull();
     expect(screen.getByText("123.45 USD")).toBeTruthy();
     expect(screen.getByText("receipt missing")).toBeTruthy();
     expect(screen.getAllByText("not given")).toHaveLength(2); // never a zero for an unknown amount
@@ -98,50 +99,56 @@ describe("settlements", () => {
     expect(posts()).toEqual([]);
   });
 
-  it("asks for the passkey before a sync even in draft, and sends nothing without it", async () => {
-    let first = true;
-    routes[`POST ${BASE}/sync`] = () =>
-      first
-        ? ((first = false),
-          answer(
-            {
-              error: "Approve this action with your passkey",
-              code: null,
-              reason: "step_up_required",
-              step_up: {
-                action: "ledger.settlement.sync",
-                target: "settlement-sync:razorpay",
-                params: { provider: "razorpay" },
-              },
-            },
-            403,
-          ))
-        : answer({ result: "requested" }, 202);
+  it.each([
+    ["succeeded", "succeeded"],
+    ["started", "started, not finished"],
+  ])("does not call a %s run a failure, even with an older failure on record", async (outcome, words) => {
+    routes[`GET ${BASE}/sync`] = () =>
+      answer({
+        providers: [
+          state("razorpay", {
+            last_run_at: "2026-12-12T10:00:00Z",
+            last_outcome: outcome,
+            last_error: "provider_unavailable",
+          }),
+        ],
+        discrepancies: [],
+      });
     await open();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Request a Razorpay sync…" }));
-    });
-    expect(await screen.findByRole("button", { name: "Approve with passkey" })).toBeTruthy();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    });
-    expect(posts()).toHaveLength(1); // only the refused first try
-    expect(screen.queryByText(/Sync requested/)).toBeNull();
+    const card = within(screen.getByRole("region", { name: "Razorpay sync" }));
+    expect(card.getByText(new RegExp(`· ${words}$`))).toBeTruthy();
+    expect(card.queryByText(/failed|provider_unavailable/)).toBeNull();
   });
 
-  it("checks a file without storing it", async () => {
-    routes[`POST ${BASE}/import`] = () =>
-      answer({ result: "preview", rows: 3, sha256: "a".repeat(64), writes: false });
+  const row = (over: object) => ({
+    provider: "razorpay",
+    stage: "bank_credit",
+    settlement_ref: "po_1",
+    receipt_id: null,
+    basis: "line_sum",
+    currency: "INR",
+    provider_net_minor: 10000,
+    receipt_total_minor: 500,
+    diff_minor: null,
+    class: "unreconcilable",
+    computed_at: "2026-12-12T11:00:00Z",
+    ...over,
+  });
+
+  it("gives no currency to a receipt total on an unreconcilable row", async () => {
+    routes[`GET ${BASE}/reconciliations`] = () => answer({ reconciliations: [row({})] });
     await open();
-    const file = new File(["a,b\n"], "report.csv", { type: "text/csv" });
-    fireEvent.change(screen.getByLabelText("Report file (up to 10 MB)"), { target: { files: [file] } });
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Check the file" }));
-    });
-    expect(screen.getByText("Checked: 3 rows can be read. Nothing was stored.")).toBeTruthy();
-    expect(posts()[0]!.path).toBe(
-      `${BASE}/import?provider=razorpay&amount_unit=minor&filename=report.csv&dry_run=true`,
-    );
+    expect(screen.getByText("100.00 INR")).toBeTruthy(); // the lines' own net
+    expect(screen.getByText("not shown: currency unknown")).toBeTruthy();
+    expect(screen.queryByText("5.00 INR")).toBeNull();
+  });
+
+  it("never prints a null currency for mixed lines", async () => {
+    routes[`GET ${BASE}/reconciliations`] = () =>
+      answer({ reconciliations: [row({ currency: null, provider_net_minor: null })] });
+    await open();
+    expect(screen.getByText("not shown: currency unknown")).toBeTruthy();
+    expect(screen.queryByText(/null|NaN/)).toBeNull();
   });
 
   it("says the data is unavailable when the sync read fails", async () => {
