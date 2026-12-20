@@ -83,6 +83,10 @@ describe("routes", () => {
     expect(siblingOrigin("http://dashboard.localhost:3000", "auth")).toBe("http://auth.localhost:3000");
     expect(siblingOrigin("https://quicktestspace.site", "auth")).toBeNull();
     expect(siblingOrigin("https://my-app.vercel.app", "dashboard")).toBeNull();
+    expect(siblingOrigin("https://dashboard.quicktestspace.site", "overlay")).toBe(
+      "https://overlay.quicktestspace.site",
+    );
+    expect(siblingOrigin("https://auth.quicktestspace.site", "overlay")).toBeNull();
   });
 
   it("does not block slugs that merely start like an internal segment", () => {
@@ -109,12 +113,13 @@ describe("headers", () => {
     expect(csp).not.toContain("unsafe-eval");
     expect(csp).toContain("connect-src 'self' https://api.quicktestspace.site wss://*.pusher.com;");
     expect(csp).toContain("frame-ancestors 'none'");
-    // Pusher's websocket only on the dashboard host (live moderation); auth and overlay connect to the API alone.
-    for (const zone of ["auth", "overlay"] as const) {
-      expect(securityHeaders(zone, opts)["Content-Security-Policy"]).toContain(
-        "connect-src 'self' https://api.quicktestspace.site;",
-      );
-    }
+    // Pusher's websocket on the dashboard (live moderation) and the overlay (live alerts); auth reaches the API alone.
+    expect(securityHeaders("auth", opts)["Content-Security-Policy"]).toContain(
+      "connect-src 'self' https://api.quicktestspace.site;",
+    );
+    expect(securityHeaders("overlay", opts)["Content-Security-Policy"]).toContain(
+      "connect-src 'self' https://api.quicktestspace.site wss://*.pusher.com;",
+    );
     expect(securityHeaders("public", opts)["Content-Security-Policy"]).not.toContain("pusher");
     expect(securityHeaders("public", { ...opts, dev: true })["Content-Security-Policy"]).toContain(
       "'unsafe-eval'",
@@ -143,6 +148,16 @@ describe("headers", () => {
     }
     for (const zone of ["auth", "overlay"] as const) {
       expect(securityHeaders(zone, media)["Content-Security-Policy"]).not.toContain("media-src");
+    }
+    // The overlay's donor pictures: signed on the media bucket, so img-src is exactly that origin (no https: wildcard).
+    expect(securityHeaders("overlay", media)["Content-Security-Policy"]).toContain(
+      "img-src 'self' https://acct.r2.cloudflarestorage.com;",
+    );
+    expect(securityHeaders("overlay", opts)["Content-Security-Policy"]).toContain("img-src 'self';");
+    for (const zone of ["public", "auth", "dashboard"] as const) {
+      expect(securityHeaders(zone, media)["Content-Security-Policy"]).toContain(
+        "img-src 'self' data: blob: https:;",
+      );
     }
     expect(securityHeaders("public", opts)["Content-Security-Policy"]).toContain("media-src 'self' blob:;");
     expect(mediaOriginOf("http://acct.r2.cloudflarestorage.com/b")).toBeNull();

@@ -75,11 +75,14 @@ SEEDED_TABLES = ("alembic_version", "kyc_enforcement", "stepup_enforcement", "pa
                  "exchange_rates",  # 0050: V2-only; a worker with the rates loop on may already have fetched
                  "agency_commission_policy",  # 0068: the singleton ceiling row the migration seeds (1100 since 0081)
                  "ledger_payout_rules", "ledger_review_thresholds",  # 0075: the default rule and threshold seeds
-                 "kyc_identity_matching_policy")  # 0082: the disabled singleton policy row
+                 "kyc_identity_matching_policy",  # 0082: the disabled singleton policy row
+                 "payment_recovery_policy",  # 0088: the single enhanced-review threshold row the migration seeds
+                 "legal_document_kinds",  # 0091: the document kinds (never a document or an acceptance)
+                 "ledger_settlement_policy")  # 0094: the grace-days singleton row
 # Tables a migration seeds with fixed content: a fresh target holds exactly these rows, and a changed or extra row
 # means the target is in use. (table, compared columns, the seeded rows)
 EXACT_SEEDS = (
-    # 9001 (international agencies): the two-decimal currencies agency money may use
+    # 0103 (international agencies): the two-decimal currencies agency money may use
     ("agency_currency_precision", ("currency", "minor_digits"),
      frozenset((c, 2) for c in ("AED", "AUD", "CAD", "EUR", "GBP", "INR", "PHP", "USD"))),
 )

@@ -10,6 +10,7 @@ limited in app.soundboard.playback). Each route declares its response model (fix
 Cache-Control header. Per-IP rate limiting is done by Nginx (deploy/nginx/snippets/hyperchat-public-*).
 """
 
+import psycopg
 from fastapi import APIRouter, Query, Request, Response
 
 from app.auth.dependencies import client_ip
@@ -25,6 +26,8 @@ from app.public.models import (
     ShowcaseMetrics,
     Soundboard,
 )
+from app.legal import viewer
+from app.legal.viewer import ViewerTermsStatus
 from app.public.service import PublicService
 from app.security.audit import security_event
 from app.soundboard.models import PlayRequest, PlayUrl
@@ -34,7 +37,7 @@ metrics_router = APIRouter(prefix="/api/v1/metrics", tags=["public"])
 config_router = APIRouter(prefix="/api/v1/public", tags=["public"])
 
 CACHE_SECONDS = {"profile": 60, "creators": 60, "pricing": 60, "soundboard": 60, "goal": 10,
-                 "platform": 300, "showcase": 60, "config": 300}
+                 "platform": 300, "showcase": 60, "config": 300, "legal": 60}
 
 
 def _service(request: Request) -> PublicService:
@@ -124,3 +127,17 @@ async def play_sound(slug: str, body: PlayRequest, request: Request, response: R
     result = await playback.public_preview(slug, body.sound_url, client_ip(request))
     response.headers["Cache-Control"] = "no-store"
     return PlayUrl(**result)
+
+
+@config_router.get("/legal/viewer-terms", response_model=ViewerTermsStatus)
+async def viewer_terms(request: Request, response: Response) -> ViewerTermsStatus:
+    """Migration 0092 (L-C): what the checkout page shows the donor and sends back (docs/legal-acceptance.md)."""
+    db = getattr(request.app.state, "db", None)
+    if db is None or not db.enabled:
+        raise ApiError(503, "Service unavailable", "legal_not_configured")
+    try:
+        row = await viewer.current(db.connection)
+    except psycopg.Error:
+        raise ApiError(503, "Service unavailable", "legal_registry_unavailable") from None
+    _cache(response, "legal")
+    return viewer.status(row)

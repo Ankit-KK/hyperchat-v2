@@ -38,7 +38,7 @@ def test_health_details_for_the_deploy_checks_on_the_server(app_factory, address
         body = local.get("/health").json()
     assert body["status"] == "ok" and body["service"] == "hyperchat-api"
     assert body["environment"] == "test" and body["release"]
-    assert body["database"] == {"label": "DEV", "status": "disabled"}
+    assert body["database"] == {"label": "DEV", "status": "disabled", "pools": {}}
 
 
 def test_docs_disabled_by_default(client):

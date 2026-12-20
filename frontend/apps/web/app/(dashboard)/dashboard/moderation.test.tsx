@@ -46,7 +46,7 @@ vi.mock("./live-updates", () => ({
     return () => {};
   },
 }));
-const { Moderation, POLL_MS } = await import("./moderation");
+const { LIVE_GAP_MS, Moderation, POLL_MS } = await import("./moderation");
 
 const creator = { id: "c1", slug: "tsukii", name: "Tsukii" };
 const names = () => calls.map((c) => c.name);
@@ -184,6 +184,29 @@ describe("the queue", () => {
     });
     await vi.waitFor(() => expect(count("queue")).toBe(before + 3));
     expect(screen.getByText(/Live updates are off/)).toBeTruthy();
+  });
+
+  it("groups live events: the first at once, then one reload per gap, the last one never lost", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => void render(<Moderation creator={creator} />));
+    const before = count("queue");
+    const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    await act(async () => {
+      for (let n = 0; n < 10; n++) liveChange();
+    });
+    expect(count("queue")).toBe(before + 1);
+    await pass(LIVE_GAP_MS - 1);
+    expect(count("queue")).toBe(before + 1);
+    await pass(1);
+    expect(count("queue")).toBe(before + 2); // the nine others, as one
+    await pass(LIVE_GAP_MS);
+    expect(count("queue")).toBe(before + 2); // nothing new: no reload
+    await act(async () => liveChange());
+    expect(count("queue")).toBe(before + 3);
+    await act(async () => liveChange());
+    cleanup(); // leaving the tab ends it
+    await pass(LIVE_GAP_MS);
+    expect(count("queue")).toBe(before + 3);
   });
 
   it("polls every minute whatever the live state does (reconnects must not reset it)", async () => {
@@ -440,5 +463,37 @@ describe("bans and moderators", () => {
       "c1",
       { mod_name: "Kabir", discord_user_id: "998877" },
     ]);
+  });
+});
+
+describe("stored donor text", () => {
+  it("is shown decoded, as text only, while the API still gets back exactly what it sent", async () => {
+    answers.queue = () =>
+      ok({
+        donations: [
+          item({
+            donor_name: "Ravi &amp; Co",
+            message: "I &lt;3 &#x27;it&#x27; &amp;lt;b&amp;gt;",
+            ai_kind: "sfx",
+            ai_prompt: "rain &amp; thunder",
+          }),
+        ],
+        pending_count: 1,
+        next_cursor: null,
+        has_more: false,
+      });
+    answers.bans = () =>
+      ok({ banned_donors: [{ ...ban, donor_name: "Sp&amp;m" }], total: 1, truncated: false });
+    render(<Moderation creator={creator} />);
+    expect(await screen.findByText("Ravi & Co")).toBeTruthy();
+    expect(screen.getByText("I <3 'it' &lt;b&gt;")).toBeTruthy(); // &amp; last: never turned into markup
+    expect(screen.getByText("Prompt: rain & thunder")).toBeTruthy();
+    expect(document.querySelector("b")).toBeNull();
+    expect(await screen.findByText("Sp&m")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ban donor…" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Ban Ravi & Co" }));
+    });
+    expect(calls.find((c) => c.name === "moderate")!.args).toEqual(["c1", "d1", "ban_donor", undefined]);
   });
 });

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.auth.tokens import new_hex_token, sha256_hex
+from tests.integration import accept_legal
 from tests.integration import (
     DOMAIN,
     ORIGIN,
@@ -61,8 +62,9 @@ def entry_of(resp, cid: str) -> dict:
     return entry
 
 
-def accept(app, repo, sid: str, email: str):
-    """The applicant accepts the application's invitation (the real route) and signs in."""
+def accept(app, repo, sid: str, email: str, legal: bool = True):
+    """The applicant accepts the application's invitation (the real route) and signs in. legal=True: the account also
+    holds its records of the current legal documents (migration 0091), as the dashboard's first sign-in asks."""
     admin = make_user(f"chk-inviter-{sid[:8]}" + DOMAIN, role="admin")
     token = new_hex_token(32)
     assert asyncio.run(repo.issue_invite(sid, admin, sha256_hex(token), 7))[0] == "ok"
@@ -73,6 +75,8 @@ def accept(app, repo, sid: str, email: str):
     assert login(owner, email).status_code == 200
     with db() as conn:
         uid = conn.execute("SELECT id::text FROM public.users WHERE email = %s", (email,)).fetchone()[0]
+    if legal:
+        accept_legal(uid)
     return owner, uid
 
 
@@ -84,10 +88,10 @@ def test_the_checklist_follows_each_step_and_never_activates(app, repo, approved
         "ownership_confirmed": ("missing", "no_owner"), "kyc_approved": ("missing", "no_owner"),
         "pan_policy": ("missing", "kyc_not_approved"), "profile_picture": ("missing", None),
         "background": ("missing", None), "no_restriction": ("ok", None), "razorpay_account": ("ok", None),
-        "lifecycle_eligible": ("blocked", "no_owner")}
+        "lifecycle_eligible": ("blocked", "no_owner"), "legal_accepted": ("missing", "no_owner")}
     assert (fresh["status"], fresh["track"], fresh["qualifies_for_auto_activation"]) == ("pending", "standard", True)
 
-    owner, uid = accept(app, repo, sid, email)
+    owner, uid = accept(app, repo, sid, email, legal=False)
     r = owner.get(ME)
     assert r.headers["cache-control"] == "no-store"
     claimed = entry_of(r, cid)
@@ -95,6 +99,9 @@ def test_the_checklist_follows_each_step_and_never_activates(app, repo, approved
     assert rows(claimed)["ownership_confirmed"] == ("ok", None)
     assert rows(claimed)["kyc_approved"] == ("missing", "owner_kyc_required")
     assert rows(claimed)["lifecycle_eligible"] == ("blocked", "kyc_required")
+    assert rows(claimed)["legal_accepted"] == ("missing", "legal_acceptance_required")  # migration 0091
+    accept_legal(uid)
+    assert rows(entry_of(owner.get(ME), cid))["legal_accepted"] == ("ok", None)
 
     verify(uid)  # the owner's Didit verification, recorded as the signed webhook records it
     update_streamer(cid, brand_logo_url="/assets/streamers/chk/logo.png",

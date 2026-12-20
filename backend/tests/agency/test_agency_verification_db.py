@@ -1,6 +1,6 @@
-"""Partner Program G7 (9002): agency verification with revocation, and creator affiliation activation, fail-closed.
+"""Partner Program G7 (0104): agency verification with revocation, and creator affiliation activation, fail-closed.
 
-Covered: nothing is verifiable while the agency's country is not enabled (9001); a country's required fields; masked
+Covered: nothing is verifiable while the agency's country is not enabled (0103); a country's required fields; masked
 details only (a stray key such as a full account number refuses the call); the newest event decides, for the agency's
 current country; a closed-not-for-cause ('restricted') agency may still be verified; a revocation stops invoice approval
 at once, and a revocation and an approval never interleave (0074's lock); activation refuses until the creator is

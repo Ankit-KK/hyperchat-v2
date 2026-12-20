@@ -13,6 +13,7 @@ OBS browser source  …/obs/player#token=obs_…   (the token stays in the #frag
         tx: SKIP LOCKED pop + audio_played_at + outbox audio-now-playing  → 200 item | 204 (Retry-After)
   one reused <audio> element plays the item
 Alerts overlay (frontend, Phase 13) ◄── audio-now-playing / vaani-celebration on private-{slug}-alerts
+  GET  /api/v1/obs/alerts/current              the alert it may have missed while connecting (obs-alert-recovery.md)
   POST /api/v1/obs/donations/{id}/picture      the donor picture of the alert playing now: one signed URL, 120 s
 OBS Media Source (compatibility):  GET /api/v1/obs/audio/next?token=obs_…  → 302 to the audio file | 204
 ```
@@ -49,17 +50,24 @@ events keep identifiers.
 `POST /api/v1/obs/audio/claim` (and `GET /api/v1/obs/audio/next`), one transaction:
 
 ```sql
-UPDATE donations SET audio_played_at = now() WHERE id = (
-  SELECT id FROM donations
-  WHERE streamer_id = <the token's creator> AND audio_played_at IS NULL AND payment_status = 'success'
-    AND moderation_status IN ('approved', 'auto_approved')
-    AND audio_scheduled_at <= now() AND audio_scheduled_at >= now() - interval '24 hours'
-    AND (hypersound_url IS NOT NULL OR voice_message_url IS NOT NULL OR tts_audio_url IS NOT NULL)
-  ORDER BY audio_scheduled_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-RETURNING …;                                -- index donations_audio_queue_idx
+SELECT id FROM donations                    -- index donations_audio_queue_idx
+WHERE streamer_id = <the token's creator> AND audio_played_at IS NULL AND payment_status = 'success'
+  AND moderation_status IN ('approved', 'auto_approved')
+  AND audio_scheduled_at <= now() AND audio_scheduled_at >= now() - interval '24 hours'
+  AND (hypersound_url IS NOT NULL OR voice_message_url IS NOT NULL OR tts_audio_url IS NOT NULL)
+  AND NOT <fully reversed>
+ORDER BY audio_scheduled_at, id LIMIT 1 FOR UPDATE SKIP LOCKED;
+UPDATE donations SET audio_played_at = now() WHERE id = <it> AND NOT <fully reversed> RETURNING …;
 + realtime_outbox 'audio-now-playing' {kind}  (same transaction)
 ```
 
+- **Reversed donations (REQ-P1, REQ-P2):** a donation whose whole captured amount is reversed (processed refunds or a
+  lost dispute; `app.payments.figures.FULLY_REVERSED`) is not claimed, not replayed (409), not announced (`audio-ready`,
+  `audio-now-playing` and `vaani-celebration` are skipped as `reversed`) and its picture is not signed. A partly reversed
+  one stays eligible, subject to moderation. The claim and the replay judge this in a statement that starts after they
+  hold the donation's row lock, which every writer of `donation_reversals` takes first, so a reversal at the same moment
+  is either seen or waits. The figure is the applied reversal: nothing is applied for an open dispute, an imported
+  donation, a hold that began before anything was applied, or while payment accounting is off.
 - **Audio choice (legacy order):** the hypersound, else the voice message, else the TTS file.
 - **Servable URLs:** only exactly one of these:
   - `<public base>/hypersounds/<one segment>.mp3`
@@ -69,13 +77,15 @@ RETURNING …;                                -- index donations_audio_queue_idx
   - `<public base>/system/silence.mp3`
 - **Anything else is skipped:** other hosts (legacy R2, Supabase storage), other creators' objects, query strings,
   fragments, `..` and encoded separators. Up to 10 such items are skipped per claim.
-- **Follow-up, slug immutability:** ownership of soundboard and voice objects is checked against the creator's current
-  slug. No application path renames a slug, but the database does not forbid it. After a rename, that creator's earlier
-  voice messages and soundboard audio are no longer served. Enforcing immutability needs a migration (not done).
+- **Slug immutability (migration 0086, E8):** ownership of soundboard and voice objects is checked against the
+  creator's slug, so the slug never changes: a trigger refuses any change of `streamer_slug` on `streamers` and on every
+  slug-keyed table (soundboard slots, swap log, terms acceptances, API keys), for every role. No owner decision provides
+  a change path; one would need its own decision and migration.
 - **Answer:**
   - `200 {donation_id, kind: hypersound|voice|tts|silence, audio_url, display}`. `display` is the `audio-now-playing` donation object.
   - `204` with `Retry-After` when the next item is due within 60 s (for example, the 10 s auto-approve delay).
-- **Replay:** `POST /api/v1/dashboard/streamers/{streamer}/donations/{id}/replay`. It sets `audio_played_at = NULL` and
+- **Replay:** `POST /api/v1/dashboard/streamers/{streamer}/donations/{id}/replay`
+  (paid, approved, not fully reversed, with audio). It sets `audio_played_at = NULL` and
   `audio_scheduled_at = now()`, writes a `moderation_actions` row (`replay`, `dashboard`), and writes `donation-updated {action: replay}` and `audio-ready`, all in one transaction.
 
 ## Realtime events (added to the Phase 9 contract)
@@ -98,7 +108,8 @@ creator id (`tts-audio/<creator id>/…`, Phase 8 key layout); they are sent on 
   - shows the AI sound effect / AI music label from `donation.ai_kind` (`sfx` / `music`, migration 0047); the donor's
     prompt is never in an overlay payload
   - plays the celebration on `vaani-celebration`
-  - does not replay missed alerts after a reconnect
+  - after each (re)subscription, reads `GET /api/v1/obs/alerts/current` and shows an alert it missed in the last
+    30 seconds, once (`docs/obs-alert-recovery.md`)
 - **Settings, leaderboard and goal:** as in Phase 9 (`settings-updated`, `leaderboard-updated`, public `goal-progress`), with initial
   state from the OBS-token endpoints `GET /api/v1/obs/overlay-config` and `GET /api/v1/obs/leaderboard` (the token's
   creator) and, for the goal, the public `GET /api/v1/public/streamers/{slug}/goal`.
@@ -129,7 +140,8 @@ The `Origin` must be absent, allow-listed, or the API's own origin (the player i
   - claim / next: 120 per minute per token
   - session: 30 per minute per token
   - donor picture: 30 per minute per token
-  - replay: 30 per hour per creator
+  - replay: 30 per hour per creator, and one per donation every 10 seconds (REQ-P3): a repeated or simultaneous request
+    gets 409 and changes nothing; it still counts towards the API's 30 requests
 
 ## Player
 

@@ -156,7 +156,7 @@ async def resolve_captured_without_donation(payment_id: str, body: CaptureResolu
         payment_id, reason=body.reason, refund_id=body.refund_id, actor_user_id=current.user.id)
     if done is None:
         raise AuthError(404, "No open captured-without-donation payment with this id", "not_found")
-    security_event("admin_capture_resolved", actor_user_id=current.user.id, payment_id=payment_id, reason=body.reason)
+    security_event("admin_capture_resolved", user_id=current.user.id, payment_id=payment_id, reason=body.reason)
     return done
 
 
@@ -187,7 +187,7 @@ async def confirm_queued_refund(payment_id: str, body: RefundConfirmation, reque
     if row["result"] != "confirmed":
         status, message = _REFUND_ERRORS.get(row["result"], (409, "Not confirmed"))
         raise AuthError(status, message, row["result"])
-    security_event("admin_refund_confirmed", actor_user_id=current.user.id, payment_id=payment_id)
+    security_event("admin_refund_confirmed", user_id=current.user.id, payment_id=payment_id)
     return {"payment_id": payment_id, "state": "operator_confirmed", "confirmation_id": row["confirmation_id"],
             "confirmed_at": row["confirmed_at"], "confirmed_by": current.user.id, "reference": body.reference}
 
@@ -344,8 +344,9 @@ async def payment_health(request: Request, response: Response, current: CurrentU
 
 @router.get("/invites")
 async def list_invites(request: Request, status: str = "pending", limit: int = Query(50, ge=1, le=200),
+                       offset: int = Query(0, ge=0, le=100_000),
                        current: CurrentUser = Depends(require_admin)) -> dict:
-    return await admin_service(request).list_invites(status=status, limit=limit)
+    return await admin_service(request).list_invites(status=status, limit=limit, offset=offset)
 
 
 @router.post("/invites/{invite_id}/revoke")

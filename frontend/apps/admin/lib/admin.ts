@@ -1,6 +1,6 @@
 "use client";
 
-import type { ApiResult } from "@hyperchat/api-client";
+import type { ApiResult, components } from "@hyperchat/api-client";
 import { adminApi } from "./api";
 import { grantHeaders } from "./stepup";
 
@@ -110,9 +110,9 @@ export const admin = {
         init: grantHeaders(grant),
       }),
     ),
-  invites: async (status: "pending" | "all") =>
-    cast<{ invites: Invite[] }>(
-      await adminApi.get("/api/v1/admin/invites", { query: { status, limit: "200" } }),
+  invites: async (status: "pending" | "all", offset: number) =>
+    cast<{ invites: Invite[]; total: number }>(
+      await adminApi.get("/api/v1/admin/invites", page(offset, { status })),
     ),
   revokeInvite: async (inviteId: string) =>
     cast<{ success: boolean }>(
@@ -565,6 +565,8 @@ export type PaymentHealth = {
   status: string;
   checked_at: string;
 };
+export type AuditEvent = components["schemas"]["AuditEvent"];
+export type AuditFilters = { area: string; subject: string; from: string; to: string };
 export type Resolution = { reason: "refunded" | "not_charged" | "duplicate"; refund_id?: string };
 
 export const ops = {
@@ -584,6 +586,19 @@ export const ops = {
     cast<{ alerts: SystemAlert[] }>(
       await adminApi.get("/api/v1/admin/alerts", {
         query: { limit: "50", offset: String(offset), ...(kind ? { kind } : {}) },
+      }),
+    ),
+  audit: async (f: AuditFilters, offset: number) =>
+    cast<{ events: AuditEvent[]; total: number }>(
+      await adminApi.get("/api/v1/admin/audit", {
+        query: {
+          limit: "50",
+          offset: String(offset),
+          ...(f.area ? { area: f.area } : {}),
+          ...(f.subject ? { subject_id: f.subject } : {}),
+          ...(f.from ? { date_from: f.from } : {}),
+          ...(f.to ? { date_to: f.to } : {}),
+        },
       }),
     ),
   health: async () => cast<PaymentHealth>(await adminApi.get("/api/v1/admin/payments/health")),
@@ -826,9 +841,9 @@ export type InvoiceBalance = {
 export type Decision = "review" | "approve" | "reject" | "invalidate";
 
 export const invoices = {
-  list: async (state: string) =>
-    cast<{ invoices: AgencyInvoice[] }>(
-      await adminApi.get("/api/v1/admin/agency-invoices", { query: { state } }),
+  list: async (state: string, offset: number) =>
+    cast<{ invoices: AgencyInvoice[]; total: number }>(
+      await adminApi.get("/api/v1/admin/agency-invoices", page(offset, { state })),
     ),
   negative: async () =>
     cast<{
@@ -871,6 +886,111 @@ export const invoices = {
     ),
 };
 const agencyIdParams = (id: string) => ({ params: { agency_id: id } });
+
+// ── The shadow ledger (0093): read only. Nothing here is paid; every answer says mode "shadow". ──
+export type LedgerKind =
+  | "gross_recognized"
+  | "platform_allocation"
+  | "creator_entitlement"
+  | "tds_withheld"
+  | "agency_commission_accrued"
+  | "component_reversal"
+  | "fx_settlement_adjustment";
+export type LedgerTotal = {
+  entry_kind: string;
+  component: string;
+  entries: number;
+  amount_inr_paise: number;
+};
+/** A payout block in force for the creator (0084): its scope and reason, and how many; never a payment id. */
+export type LedgerPayoutBlock = { scope: "creator" | "donation"; reason: string; count: number };
+/** A provider's payout gate (0084): while no provider is ok, the batch close refuses the whole batch. */
+export type LedgerPayoutGate = { provider: string; ok: boolean; reasons: string[] };
+/** What the batch close would record instead of paying the creator; the first that applies, or null. */
+export type LedgerExclusion =
+  "account_missing" | "account_unverified" | "fx_unreconciled" | "payout_gate_closed" | "payout_block";
+export type LedgerSummary = {
+  mode: string;
+  streamer_id: string;
+  as_of: string;
+  basis: string;
+  payout_blocks: LedgerPayoutBlock[];
+  payout_gate: LedgerPayoutGate[];
+  excluded_reason: LedgerExclusion | null;
+  eligible_net_inr_paise: number;
+  reserved_inr_paise: number;
+  adjustments_inr_paise: number;
+  instructed_before_inr_paise: number;
+  balance_inr_paise: number;
+  retained_platform_inr_paise: number;
+  waived_inr_paise: number;
+  held_inr_paise: number;
+  totals: LedgerTotal[];
+  unsettled_fx: number;
+};
+export type LedgerEntry = {
+  id: number;
+  donation_id: string;
+  streamer_id: string;
+  entry_kind: string;
+  component: string;
+  currency: string;
+  amount_minor: number;
+  amount_inr_paise: number;
+  provider: string;
+  source_version: number;
+  fee_bp: number | null;
+  tds_bp: number | null;
+  rate_bp: number | null;
+  posted_at: string;
+};
+export type LedgerFxRecord = {
+  donation_id: string;
+  streamer_id: string;
+  currency: string;
+  amount_minor: number;
+  amount_inr_paise: number;
+  exchange_rate_inr: number;
+  rate_date: string;
+  rate_source: string;
+  recorded_at: string;
+  settled: boolean;
+};
+export type LedgerFx = {
+  mode: string;
+  limit: number;
+  unsettled_count: number;
+  unsettled_inr_paise: number;
+  records: LedgerFxRecord[];
+};
+
+export const ledger = {
+  summary: async (streamerId: string) =>
+    cast<LedgerSummary>(
+      await adminApi.get("/api/v1/admin/ledger/creators/{streamer_id}/summary", {
+        params: { streamer_id: streamerId },
+      }),
+    ),
+  entries: async (f: { streamer: string; kind: LedgerKind | ""; from: string; to: string }, offset: number) =>
+    cast<{ mode: string; limit: number; offset: number; entries: LedgerEntry[] }>(
+      await adminApi.get("/api/v1/admin/ledger/entries", {
+        query: {
+          limit: "50",
+          offset: String(offset),
+          ...(f.streamer ? { streamer_id: f.streamer } : {}),
+          ...(f.kind ? { kind: f.kind } : {}),
+          ...(f.from ? { date_from: `${f.from}T00:00:00Z` } : {}),
+          ...(f.to ? { date_to: `${f.to}T23:59:59Z` } : {}),
+        },
+      }),
+    ),
+  fx: async (streamer: string) =>
+    cast<LedgerFx>(
+      await adminApi.get("/api/v1/admin/ledger/fx", {
+        query: { limit: "50", ...(streamer ? { streamer_id: streamer } : {}) },
+      }),
+    ),
+};
 
 /** Integer minor units as a readable amount, with the currency's own number of decimals (INR 2, JPY 0). */
 export function decimalsOf(currency: string) {
