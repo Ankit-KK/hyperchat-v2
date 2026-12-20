@@ -99,6 +99,7 @@ EXPECTED_TABLES = {
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
     "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",  # 0101 (platform reserve)
+    "agency_currency_precision", "agency_payout_countries",  # 0103 (international agencies)
 }
 
 
@@ -965,7 +966,10 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # migration's self-check pins it and test_0101 the round trip
                 "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",
                 # 0102 (creator fee hardening): the rate history reader (EXECUTE hyperchat_app); test_0102 pins it
-                "ledger_admin_creator_rates(uuid,uuid,integer,integer)")
+                "ledger_admin_creator_rates(uuid,uuid,integer,integer)",
+                # 0103 (international agencies): app and readonly SELECT on the currencies, readonly on the countries,
+                # the availability reader for app; the migration's self-check pins them exactly
+                "agency_currency_precision", "agency_payout_countries", "agency_payout_availability(uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7812,3 +7816,40 @@ def test_0102_round_trip_changes_one_body_adds_one_reader_and_restores_0067s(mon
         finally:  # a failed clean-up must not leave later tests on 0101
             command.upgrade(cfg, "head")
     assert _version() == HEAD
+
+
+# ── Partner Program: international agency support (migration 0103) ──
+AGENCY_COUNTRIES = "0103"
+
+
+def _countries_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT to_regclass('public.agency_payout_countries') IS NOT NULL").fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%currency_known'").fetchone()[0])
+
+
+def test_agency_countries_round_trip_and_the_downgrade_refuses_while_a_country_exists(monkeypatch):
+    """Head-agnostic: down to its base revision and back. A country row blocks the downgrade; the seed never does."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(AGENCY_COUNTRIES).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _countries_state() == (False, 0)
+        command.upgrade(cfg, AGENCY_COUNTRIES)
+        assert _countries_state() == (True, 2)
+        with _owner() as conn:
+            conn.execute("INSERT INTO public.agency_payout_countries (country_code, payouts_enabled, currencies, "
+                         "evidence, reason, recorded_by) VALUES ('ZZ', false, '{}', '{\"t\": 1}', "
+                         "'migration test', 'test')")
+        with pytest.raises(Exception, match="downgrade of 0103 stopped"):
+            command.downgrade(cfg, base)
+        assert _countries_state() == (True, 2)
+    finally:
+        with _owner() as conn, conn.transaction():
+            conn.execute("ALTER TABLE public.agency_payout_countries DISABLE TRIGGER "
+                         "agency_payout_countries_append_only")
+            conn.execute("DELETE FROM public.agency_payout_countries WHERE reason = 'migration test'")
+            conn.execute("ALTER TABLE public.agency_payout_countries ENABLE TRIGGER agency_payout_countries_append_only")
+        command.upgrade(cfg, "head")

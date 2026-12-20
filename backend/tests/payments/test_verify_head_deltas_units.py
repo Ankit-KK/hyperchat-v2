@@ -2105,3 +2105,22 @@ def test_the_fee_hardening_head_re_pins_the_rate_definer_and_adds_one_reader_onl
     assert set(snap["definers"]) - set(before["definers"]) == {reader}
     assert all(snap[k] == before[k] for k in ("triggers", "runtime_rights", "roles"))
     assert found(at(FEE_HEAD), FEE_HEAD) == []
+
+
+COUNTRIES_HEAD = "0103"  # Partner Program international agency support
+FIXTURE_COUNTRIES = json.loads((Path(__file__).with_name(f"verify_head_snapshot_{COUNTRIES_HEAD}.json")).read_text(
+    encoding="utf-8"))
+
+
+def test_the_payout_countries_head_moves_no_payment_expectation():
+    """Head 0103 (Partner item 14, fail-closed): new partner tables, triggers and a reader only, none a payment object;
+    its expectations are the preceding head's exactly (head-agnostic)."""
+    heads = list(verify.HEAD_DELTAS)
+    snap = snapshot.canonical(after_fields(COUNTRIES_HEAD))
+    assert list(FIXTURE_COUNTRIES["heads"]) == [COUNTRIES_HEAD]
+    assert snapshot.digest(snap) == FIXTURE_COUNTRIES["heads"][COUNTRIES_HEAD]
+    assert snap == FIXTURE_COUNTRIES["snapshots"][FIXTURE_COUNTRIES["heads"][COUNTRIES_HEAD]]
+    assert snapshot.behaviour(i10_problems, snap, COUNTRIES_HEAD) == FIXTURE_COUNTRIES["behaviours"][
+        FIXTURE_COUNTRIES["behaviour_heads"][COUNTRIES_HEAD]]
+    assert snap == snapshot.canonical(after_fields(heads[heads.index(COUNTRIES_HEAD) - 1]))
+    assert found(at(COUNTRIES_HEAD), COUNTRIES_HEAD) == []
