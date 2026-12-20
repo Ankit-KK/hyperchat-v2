@@ -99,6 +99,7 @@ EXPECTED_TABLES = {
     "ledger_fx_settlements",  # 0098 (A1 settlement FX)
     "ledger_settlement_sync_requests", "ledger_settlement_sync_runs", "ledger_settlement_discrepancies",  # 0099
     "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",  # 0101 (platform reserve)
+    "report_settings", "report_versions",  # 9021 (monthly reports)
 }
 
 
@@ -965,7 +966,11 @@ def test_0027_stepup_enforcement_round_trip(monkeypatch):
                 # migration's self-check pins it and test_0101 the round trip
                 "ledger_platform_reserve_limits", "ledger_platform_reserve_movements",
                 # 0102 (creator fee hardening): the rate history reader (EXECUTE hyperchat_app); test_0102 pins it
-                "ledger_admin_creator_rates(uuid,uuid,integer,integer)")
+                "ledger_admin_creator_rates(uuid,uuid,integer,integer)",
+                # 9021 (monthly reports): readonly SELECT on the two tables; the ledger role's two timer doors and
+                # the app's six definers; the migration's self-check pins them exactly
+                "report_settings", "report_versions", "report_generate_month(text,uuid,date)", "report_due(timestamp with time zone)",
+                "report_request_range(uuid,text,uuid,date,date)", "report_correct(uuid,text)", "report_admin_list(uuid,text,uuid,integer,integer)", "report_admin_get(uuid,uuid)", "agency_statement_list(uuid,integer,integer)", "agency_statement_get(uuid,uuid)")
     # 0059: app and worker lose DELETE on donations and its downgrade restores it; test_0059 pins it. 0091: app and
     # worker lose INSERT, UPDATE and DELETE on terms_acceptances and its downgrade restores them; test_0091 pins it.
     # Only these privileges are excluded: every other donations and terms_acceptances privilege is still compared.
@@ -7811,4 +7816,37 @@ def test_0102_round_trip_changes_one_body_adds_one_reader_and_restores_0067s(mon
                 conn.execute("DELETE FROM public.streamers WHERE id = %s", (sid,))
         finally:  # a failed clean-up must not leave later tests on 0101
             command.upgrade(cfg, "head")
+    assert _version() == HEAD
+
+
+# ── monthly reports and agency statements (migration 9021) ──
+MONTHLY_REPORTS = "9021"
+
+
+def _reports_state() -> tuple:
+    with _owner() as conn:
+        return (conn.execute("SELECT count(*) FROM pg_class WHERE relname IN ('report_settings', 'report_versions')"
+                             ).fetchone()[0],
+                conn.execute("SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND "
+                             "(proname LIKE 'report\\_%' OR proname LIKE 'agency\\_statement\\_%')").fetchone()[0],
+                conn.execute("SELECT pg_get_constraintdef(oid) LIKE '%report.correct%' FROM pg_constraint WHERE "
+                             "conname = 'stepup_challenges_action_check'").fetchone()[0])
+
+
+def test_monthly_reports_round_trip_ships_switched_off(monkeypatch):
+    """Head-agnostic: down to its base and back; no setting row ships, so reports are off."""
+    monkeypatch.setenv("HYPERCHAT_MIGRATION_DSN", DSN)
+    cfg = _cfg()
+    command.upgrade(cfg, "head")
+    base = ScriptDirectory.from_config(cfg).get_revision(MONTHLY_REPORTS).down_revision
+    try:
+        command.downgrade(cfg, base)
+        assert _reports_state() == (0, 0, False)
+        command.upgrade(cfg, MONTHLY_REPORTS)
+        assert _reports_state() == (2, 20, True)
+        with _owner() as conn:
+            assert conn.execute("SELECT count(*) FROM public.report_settings").fetchone()[0] == 0
+            assert conn.execute("SELECT public.report_enabled()").fetchone()[0] is False
+    finally:
+        command.upgrade(cfg, "head")
     assert _version() == HEAD

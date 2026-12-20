@@ -1,7 +1,7 @@
 """Monthly financial reports and agency statements (features 7.9 and 12.6; owner decisions A10, A12, Q-13, 2026-12-16).
 
-Revision ID: 9021  (placeholder, number at merge: MIGRATION-ASSIGNMENTS.md row 0126)
-Revises: 0100
+Revision ID: 9021  (placeholder, number at merge: MIGRATION-OWNERSHIP-REGISTER row 0127)
+Revises: 0102
 
 INFORMATION ONLY. Nothing here moves, approves, exports or pays money, and no report is an invoice.
 
@@ -48,14 +48,14 @@ import pathlib
 from alembic import op
 
 revision = "9021"
-down_revision = "0100"
+down_revision = "0102"
 branch_labels = None
 depends_on = None
 
 
 def _load(name: str):
-    path = pathlib.Path(__file__).with_name(name)
-    spec = importlib.util.spec_from_file_location(f"_hyperchat_{name[:4]}_for_{revision}", path)
+    path = (pathlib.Path(__file__).parent / name).resolve()
+    spec = importlib.util.spec_from_file_location(f"_hyperchat_{path.stem}_for_{revision}", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -73,8 +73,9 @@ def _previous(name: str):
 
 
 M = _load("0090_ledger_payout_batches.py")
-RUNTIME = tuple(_previous("RUNTIME"))  # every LOGIN runtime role at this head
-EVERYONE = ", ".join((*RUNTIME, "PUBLIC"))
+_ROLES = _load("../runtime_roles.py")  # the one role register (L-R1)
+RUNTIME = _ROLES.ALL_RUNTIME
+EVERYONE = _ROLES.everyone()
 OLD_ACTIONS = tuple(_previous("ACTIONS"))
 CORRECT_ACTION = "report.correct"
 assert CORRECT_ACTION not in OLD_ACTIONS

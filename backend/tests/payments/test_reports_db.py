@@ -1,0 +1,200 @@
+"""Monthly financial reports and agency statements (7.9, 12.6, migration 9021; owner Q-13). Information only.
+
+Ledger rows are posted by the real walkers and then dated into the past as the schema owner (a test-only step: a report
+covers only whole days that ended more than 24 hours ago). Synthetic rows only."""
+
+import hashlib
+import json
+from datetime import UTC, date, datetime, timedelta
+
+import psycopg
+import pytest
+
+from tests.agency.test_agency_commission_accrual_db import accrue, seed_rate
+from tests.agency.test_agency_commission_rates_db import admin, affiliation
+from tests.agency.test_agency_portal_db import AGENCY, PASSWORD, owner, portal  # noqa: F401 (portal: the fixture)
+from tests.integration import DOMAIN, db, fixture_db, make_streamer, new_browser, requires_db
+from tests.payments.test_ledger_db import LEDGER, _paid_in, _post, as_role
+
+pytestmark = [requires_db, pytest.mark.usefixtures("accounting_active")]
+ADM = "/api/v1/admin/reports"
+STATEMENTS = "/api/v1/agency/statements"
+REFUSED = psycopg.errors.InsufficientPrivilege
+IST = timedelta(hours=5, minutes=30)
+
+
+def today_ist() -> date:
+    return (datetime.now(UTC) + IST).date()
+
+
+@pytest.fixture(autouse=True)
+def clean_reports():
+    """Reports are append-only: removed here, as the owner, on the scratch database only."""
+    def wipe():
+        with fixture_db() as conn:
+            if conn.execute("SELECT to_regclass('public.report_versions')").fetchone()[0] is None:
+                return
+            conn.execute("ALTER TABLE public.report_versions DISABLE TRIGGER report_versions_append_only")
+            conn.execute("DELETE FROM public.report_versions")
+            conn.execute("ALTER TABLE public.report_versions ENABLE TRIGGER report_versions_append_only")
+            conn.execute("DELETE FROM public.report_settings")
+            conn.execute("DELETE FROM public.system_alerts WHERE source = 'reports'")
+
+    wipe()
+    yield
+    wipe()
+
+
+def switch_on() -> None:
+    with fixture_db() as conn:
+        conn.execute("INSERT INTO public.report_settings (enabled) VALUES (true)")
+
+
+def date_back(donation: str, when: datetime) -> None:
+    with fixture_db() as conn:
+        for table in ("ledger_entries", "agency_commission_accruals"):
+            conn.execute(f"ALTER TABLE public.{table} DISABLE TRIGGER {table}_append_only")
+            conn.execute(f"UPDATE public.{table} SET posted_at = %s WHERE donation_id = %s", (when, donation))
+            conn.execute(f"ALTER TABLE public.{table} ENABLE TRIGGER {table}_append_only")
+
+
+def posted_donation(when: datetime, amount: str = "1000") -> str:
+    streamer = make_streamer("authtest-rep-" + hashlib.sha256(f"{when}{amount}".encode()).hexdigest()[:8])
+    did, _ = _paid_in(streamer, amount, amount, "INR")
+    _post(did)
+    date_back(did, when)
+    return did
+
+
+def month_call(kind: str, agency, month: date) -> tuple:
+    with as_role(LEDGER) as conn:
+        return conn.execute("SELECT o_result, o_report::text, o_version FROM public.report_generate_month(%s, %s, %s)",
+                            (kind, agency, month)).fetchone()
+
+
+def test_reports_ship_switched_off(portal):  # noqa: F811
+    a, h = admin(portal, "rep-off-root")
+    day = today_ist() - timedelta(days=10)
+    r = a.post(ADM, json={"kind": "platform", "from": str(day), "to": str(day)}, headers=h)
+    assert r.status_code == 409 and r.json()["error"] == "Reports are switched off", r.text
+    assert month_call("platform", None, date(2026, 1, 1))[0] == "disabled"
+    assert a.get(ADM).json() == {"reports": []}
+
+
+def test_only_the_named_roles_reach_the_report_functions_and_nobody_writes_the_tables():
+    for role in ("hyperchat_worker", "hyperchat_auth", "hyperchat_readonly"):
+        with pytest.raises(REFUSED), db(role) as conn:
+            conn.execute("SELECT * FROM public.report_generate_month('platform', NULL, '2026-01-01')")
+    with pytest.raises(REFUSED), db() as conn:
+        conn.execute("SELECT * FROM public.report_generate_month('platform', NULL, '2026-01-01')")
+    with pytest.raises(REFUSED), as_role(LEDGER) as conn:
+        conn.execute("SELECT * FROM public.report_admin_list(gen_random_uuid(), NULL, NULL, 10, 0)")
+    for sql in ("SELECT count(*) FROM public.report_versions", "INSERT INTO public.report_settings (enabled) VALUES (true)"):
+        with pytest.raises(REFUSED), db() as conn:
+            conn.execute(sql)
+
+
+def test_a_range_report_is_stored_once_with_its_hashes_and_its_figures_match_the_ledger(portal):  # noqa: F811
+    switch_on()
+    day = today_ist() - timedelta(days=10)
+    noon = datetime(day.year, day.month, day.day, 12, tzinfo=UTC) - IST
+    did = posted_donation(noon)
+    a, h = admin(portal, "rep-range-root")
+    body = {"kind": "platform", "from": str(day), "to": str(day)}
+    made = a.post(ADM, json=body, headers=h)
+    assert made.status_code == 201, made.text
+    again = a.post(ADM, json=body, headers=h)
+    assert again.status_code == 200 and again.json()["result"] == "exists"
+    assert again.json()["report_id"] == made.json()["report_id"]
+    r = a.get(f"{ADM}/{made.json()['report_id']}")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store", r.text
+    report = r.json()["report"]
+    assert hashlib.sha256(report["data_json"].encode()).hexdigest() == report["data_sha256"]
+    assert hashlib.sha256(report["csv"].encode()).hexdigest() == report["csv_sha256"]
+    assert report["csv"].startswith("# HYPERCHAT REPORT - INFORMATION ONLY")
+    data = json.loads(report["data_json"])
+    assert data["reconciliation"]["ok"] is True
+    with fixture_db() as conn:
+        expected = dict(conn.execute("SELECT component, sum(amount_inr_paise)::bigint FROM public.ledger_entries "
+                                     "WHERE donation_id = %s AND entry_kind <> 'component_reversal' GROUP BY 1",
+                                     (did,)).fetchall())
+    closing = {}
+    for key, value in data["closing"].items():
+        closing[key.rsplit("/", 1)[1]] = closing.get(key.rsplit("/", 1)[1], 0) + int(value["inr"])
+    for component in ("gross", "platform", "creator"):
+        assert closing[component] >= expected[component], component  # this donation is inside the closing totals
+    waiting = [line for line in data["lines"] if line["status"] == "unavailable"]
+    assert waiting and all(line["amount_inr_paise"] is None for line in waiting)  # never zero for a missing source
+
+
+def test_today_is_too_early_and_a_range_over_a_year_is_refused(portal):  # noqa: F811
+    switch_on()
+    a, h = admin(portal, "rep-early-root")
+    r = a.post(ADM, json={"kind": "platform", "from": str(today_ist()), "to": str(today_ist())}, headers=h)
+    assert r.status_code == 409 and r.json()["error"].startswith("Only whole days")
+    r = a.post(ADM, json={"kind": "platform", "from": "2024-01-01", "to": "2025-06-01"}, headers=h)
+    assert r.status_code == 400
+    assert a.post(ADM, json={"kind": "agency", "from": "2026-01-01", "to": "2026-01-02"}, headers=h).status_code == 422
+
+
+def test_an_agency_reads_only_its_own_statement_with_totals_and_no_creator_money(portal):  # noqa: F811
+    switch_on()
+    aff, streamer = affiliation(portal, "rep-ag")
+    month = (today_ist().replace(day=1) - timedelta(days=1)).replace(day=1)
+    when = datetime(month.year, month.month, 10, 12, tzinfo=UTC)
+    seed_rate(aff, 200, when - timedelta(days=2))
+    did, _ = _paid_in(streamer, "1000", "1000", "INR")
+    _post(did)
+    assert accrue(did) is not None
+    date_back(did, when)
+    with fixture_db() as conn:
+        agency = str(conn.execute("SELECT agency_id FROM public.agency_affiliations WHERE id = %s", (aff,)).fetchone()[0])
+        email = conn.execute("SELECT email FROM public.agency_accounts WHERE agency_id = %s", (agency,)).fetchone()[0]
+    result, report_id, version = month_call("agency", agency, month)
+    assert (result, version) == ("created", 1)
+    b = new_browser(portal)
+    login = b.post("/api/v1/agency/auth/login", json={"email": email, "password": PASSWORD}, headers=AGENCY)
+    assert login.status_code == 200, login.text
+    listed = b.get(STATEMENTS, headers=AGENCY).json()["statements"]
+    assert [s["report_id"] for s in listed] == [report_id]
+    statement = b.get(f"{STATEMENTS}/{report_id}", headers=AGENCY).json()["statement"]
+    text = statement["data_json"]
+    for hidden in (did, streamer, "fee_bp", "applied_bp", "streamer_id", "donation_id", "platform_allocation"):
+        assert hidden not in text, hidden
+    data = json.loads(text)
+    assert data["reconciliation"]["ok"] is True
+    accrued = [line for line in data["lines"] if line["key"] == "accrued_in_period"]
+    assert [(line["currency"], line["amount_minor"]) for line in accrued] == [("INR", "2000")]  # 2 % of ₹1000
+    other, _, _ = owner(portal, "rep-other")
+    assert other.get(f"{STATEMENTS}/{report_id}", headers=AGENCY).status_code == 404
+    assert other.get(STATEMENTS, headers=AGENCY).json() == {"statements": []}
+    assert new_browser(portal).get(STATEMENTS, headers=AGENCY).status_code == 401
+
+    a, h = admin(portal, "rep-ag-root")  # closed not for cause: earlier periods stay readable (OD-P5 restricted)
+    assert a.post(f"/api/v1/admin/agencies/{agency}/close", json={"cause": "agency_request", "note": "ended"},
+                  headers=h).status_code == 200
+    back = new_browser(portal)
+    assert back.post("/api/v1/agency/auth/login", json={"email": email, "password": PASSWORD},
+                     headers=AGENCY).status_code == 200
+    assert [s["report_id"] for s in back.get(STATEMENTS, headers=AGENCY).json()["statements"]] == [report_id]
+    assert back.get(f"{STATEMENTS}/{report_id}", headers=AGENCY).status_code == 200
+
+
+def test_a_correction_needs_a_recorded_owner_and_a_passkey(portal):  # noqa: F811
+    switch_on()
+    day = today_ist() - timedelta(days=9)
+    a, h = admin(portal, "rep-fix-root")
+    made = a.post(ADM, json={"kind": "platform", "from": str(day), "to": str(day)}, headers=h)
+    assert made.status_code == 201, made.text
+    rid = made.json()["report_id"]
+    reason = {"reason": "a correction without a passkey"}
+    r = a.post(f"{ADM}/{rid}/correct", json=reason, headers=h)
+    assert r.status_code == 403 and r.json()["error"] == "step_up_required", r.text
+    with db() as conn:  # no recorded owner in this database unless a test wrote one
+        result = conn.execute("SELECT o_result FROM public.report_correct(%s, %s)", (rid, "no passkey grant here"))
+        assert result.fetchone()[0] in ("owner_unset", "owner_inactive", "step_up_required")
+    assert a.post(f"{ADM}/{rid}/correct", json={"reason": "short"}, headers=h).status_code == 422
+    with fixture_db() as conn:  # append-only for the owner too
+        for sql in ("UPDATE public.report_versions SET reason = 'x'", "DELETE FROM public.report_versions"):
+            with pytest.raises(REFUSED):
+                conn.execute(sql)

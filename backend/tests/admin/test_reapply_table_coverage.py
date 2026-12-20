@@ -38,6 +38,9 @@ REMOVES = {
     ("POST", "/api/v1/admin/ledger/creators/{streamer_id}/fee-rates"): "Creator platform-fee changes",
 }
 GRANTS_OR_NEUTRAL = {
+    # 9021: reports are information only; a restore loses versions made after it (ask again, the owner corrects again)
+    ("POST", "/api/v1/admin/reports"): "stores a report of past figures",
+    ("POST", "/api/v1/admin/reports/{report_id}/correct"): "stores a corrected version; removes no authority",
     # 0099: records a read-only sync request; a restore loses only the request (the unit syncs again on schedule)
     ("POST", "/api/v1/admin/ledger/settlements/sync"): "requests a read-only settlement sync",
     ("POST", "/api/v1/admin/creators"): "creates a creator",
