@@ -20,6 +20,7 @@ from tests.integration import (
     new_browser,
     requires_db,
     signed_in,
+    update_streamer,
 )
 
 pytestmark = requires_db
@@ -206,3 +207,33 @@ def test_a_linked_account_needs_its_own_records(app):
     owner = new_browser(app)
     assert login(owner, email).status_code == 200
     assert owner.get("/api/v1/dashboard/streamers/authtest-linked/settings").status_code == 200
+
+
+def test_a_suspended_creators_owner_is_gated_like_any_other(app):
+    docs = current()
+    email = "suspended" + DOMAIN
+    headers = fresh(app, email)
+    update_streamer(make_streamer("authtest-suspended", user_id=owner_of(email)), status="suspended")
+    settings = "/api/v1/dashboard/streamers/authtest-suspended/settings"
+    # the list the dashboard's legal screen decides on still names a suspended page
+    assert [s["slug"] for s in app.get("/api/v1/me/streamers").json()["streamers"]] == ["authtest-suspended"]
+    r = app.get(settings)
+    assert (r.status_code, r.json()["code"]) == (403, "legal_acceptance_required")
+    for key, action in KINDS.items():
+        assert app.post(ROUTE[action], json=body(key, docs), headers=headers).status_code == 200
+    assert app.get(settings).status_code == 200
+
+
+def test_an_account_with_no_creator_page_is_never_refused_for_legal_reasons(app):
+    current()
+    fresh(app, "nopage" + DOMAIN)
+    make_streamer("authtest-someone-else")  # a page that is not this account's
+    r = app.get(T)
+    assert r.status_code == 200 and r.json()["complete"] is False  # nothing recorded, and nothing below asks for it
+    assert app.get("/api/v1/me/streamers").json() == {"is_admin": False, "streamers": []}
+    assert app.get("/api/v1/auth/session").status_code == 200
+    assert app.get("/api/v1/me/kyc").status_code != 403
+    # what it cannot open is refused for membership, never for the missing records
+    for path in ("/api/v1/me/onboarding", "/api/v1/dashboard/streamers/authtest-someone-else/settings"):
+        r = app.get(path)
+        assert r.status_code == 403 and "legal" not in r.text, (path, r.text)
