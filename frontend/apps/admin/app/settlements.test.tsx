@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Only the network is mocked: the real client, guard and approval panel run. */
@@ -16,6 +16,7 @@ vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 });
 const { Settlements } = await import("./settlements");
+const { sha256Hex } = await import("../lib/canonical");
 
 const BASE = "/api/v1/admin/ledger/settlements";
 const ctx = { admin: "u1", enforcement: "draft", recheck: vi.fn() };
@@ -90,8 +91,11 @@ describe("settlements", () => {
     expect(stripe.getByText("The last run failed: provider_unavailable")).toBeTruthy();
     expect(stripe.getByText(/data is stale/)).toBeTruthy();
     expect(screen.getByText(/provider fees, the FX rate applied and payment\s+hold reasons/)).toBeTruthy();
-    expect(screen.getByText(/Sync is disabled\. This screen is read only/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /sync|store|import|check the file/i })).toBeNull();
+    expect(screen.getByText(/Sync is disabled: it cannot be requested from here/)).toBeTruthy();
+    const syncs = screen.getAllByRole("button", { name: /sync is disabled/ }) as HTMLButtonElement[];
+    expect(syncs.map((b) => b.disabled)).toEqual([true, true]);
+    for (const b of syncs) fireEvent.click(b);
+    expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
     expect(screen.getByText("123.45 USD")).toBeTruthy();
     expect(screen.getByText("receipt missing")).toBeTruthy();
     expect(screen.getAllByText("not given")).toHaveLength(2); // never a zero for an unknown amount
@@ -149,6 +153,54 @@ describe("settlements", () => {
     await open();
     expect(screen.getByText("not shown: currency unknown")).toBeTruthy();
     expect(screen.queryByText(/null|NaN/)).toBeNull();
+  });
+
+  const choose = () => {
+    const file = new File(["a,b\n"], "report.csv", { type: "text/csv" });
+    fireEvent.change(screen.getByLabelText("Report file (up to 10 MB)"), { target: { files: [file] } });
+  };
+
+  it("checks a file without storing it", async () => {
+    routes[`POST ${BASE}/import`] = () =>
+      answer({ result: "preview", rows: 3, sha256: "a".repeat(64), writes: false });
+    await open();
+    choose();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Check the file" }));
+    });
+    expect(screen.getByText("Checked: 3 rows can be read. Nothing was stored.")).toBeTruthy();
+    expect(posts().map((r) => r.path)).toEqual([
+      `${BASE}/import?provider=razorpay&amount_unit=minor&filename=report.csv&dry_run=true`,
+    ]);
+  });
+
+  it("asks for the passkey before storing a file, even in draft, and stores nothing without it", async () => {
+    const sha = await sha256Hex("a,b\n");
+    routes[`POST ${BASE}/import`] = () =>
+      answer(
+        {
+          error: "Approve this action with your passkey",
+          code: null,
+          reason: "step_up_required",
+          step_up: {
+            action: "ledger.settlement.import",
+            target: `settlement-file:${sha}`,
+            params: { provider: "razorpay", rows: "3", sha256: sha },
+          },
+        },
+        403,
+      );
+    await open();
+    choose();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Store the file…" }));
+    });
+    expect(await screen.findByRole("button", { name: "Approve with passkey" })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    });
+    expect(posts()).toHaveLength(1); // only the refused first try
+    expect(screen.queryByText(/Stored:/)).toBeNull();
   });
 
   it("says the data is unavailable when the sync read fails", async () => {

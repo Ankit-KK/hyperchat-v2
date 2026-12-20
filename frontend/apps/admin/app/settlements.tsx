@@ -1,20 +1,32 @@
 "use client";
 
-import { Alert } from "@hyperchat/ui";
-import { useState, type ReactNode } from "react";
+import { Alert, Button, Input, Label } from "@hyperchat/ui";
+import { useId, useState, type ReactNode } from "react";
 import { major, type Ctx } from "../lib/admin";
-import { settlements, type Provider, type SyncProvider } from "../lib/settlements";
+import {
+  fileSha256,
+  settlements,
+  type ImportQuery,
+  type Provider,
+  type SyncProvider,
+} from "../lib/settlements";
 import { when } from "./applications";
+import { useGuard } from "./approval";
+import { useRun } from "./kyc";
 import { useList } from "./paging";
 
 /**
- * Settlements (backend 0094 and 0099), read only: provider sync status, reconciliation, discrepancies, stored reports
- * and bank receipts, each labelled with its provider. Sync is disabled, and this screen offers no write. What the API
- * does not give (fees, FX rate, payment hold reasons) is said to be missing, never filled in, and an amount whose
+ * Settlements (backend 0094 and 0099), mainly read only: provider sync status, reconciliation, discrepancies, stored
+ * reports and bank receipts, each labelled with its provider. The one write is the report file import (an existing
+ * privileged action, with its passkey). Sync is disabled: its control is shown disabled and sends nothing, and it stays
+ * so while the API gives no flag saying sync is enabled. What the API does not give (fees, FX rate, payment hold reasons) is said to be missing, never filled in, and an amount whose
  * currency is not established is not given one.
  */
 const NAMES: Record<Provider, string> = { razorpay: "Razorpay", stripe: "Stripe" };
+type Guard = ReturnType<typeof useGuard>["guard"];
+
 export function Settlements({ ctx }: { ctx: Ctx }) {
+  const { guard, panel } = useGuard(ctx);
   const sync = useList(ctx, () => settlements.sync(), []);
   return (
     <section aria-labelledby="settlements-heading" className="space-y-6 text-sm">
@@ -25,9 +37,11 @@ export function Settlements({ ctx }: { ctx: Ctx }) {
         Not provided by the settlement API, so not shown here: provider fees, the FX rate applied and payment
         hold reasons. FX records and a creator's payout blocks are under Operations, Ledger.
       </Alert>
+      {panel}
       <Part title="Sync">
         <p className="text-muted-foreground">
-          Sync is disabled. This screen is read only: it cannot request a sync or import a report.
+          Sync is disabled: it cannot be requested from here until credentials, IP restrictions and deployment
+          are approved.
         </p>
         {sync.retry && <Alert tone="error">Settlement data is unavailable.</Alert>}
         {sync.retry}
@@ -64,6 +78,7 @@ export function Settlements({ ctx }: { ctx: Ctx }) {
       </Part>
       <Reconciliations ctx={ctx} />
       <Stored ctx={ctx} />
+      <Import ctx={ctx} guard={guard} onImported={sync.reread} />
     </section>
   );
 }
@@ -133,6 +148,10 @@ function SyncCard({ state: p }: { state: SyncProvider }) {
       )}
       {p.stale && <Alert tone="error">The data is stale: no recent successful sync.</Alert>}
       <p>Discrepancies in the last 30 days: {p.discrepancies_30d}</p>
+      {/* no handler on purpose: nothing here can send a sync request */}
+      <Button type="button" size="sm" variant="secondary" disabled>
+        Request a {NAMES[p.provider]} sync (sync is disabled)
+      </Button>
       {p.request_pending && (
         <p className="text-muted-foreground">A sync was requested and has not been picked up.</p>
       )}
@@ -241,5 +260,98 @@ function Stored({ ctx }: { ctx: Ctx }) {
         )}
       </Part>
     </>
+  );
+}
+
+function Import({ ctx, guard, onImported }: { ctx: Ctx; guard: Guard; onImported: () => void }) {
+  const ids = { file: useId(), provider: useId(), unit: useId() };
+  const [file, setFile] = useState<File | null>(null);
+  const [provider, setProvider] = useState<Provider>("razorpay");
+  const [unit, setUnit] = useState<ImportQuery["amount_unit"]>("minor");
+  const { busy, note, run } = useRun(ctx, onImported);
+  const query = () => ({ provider, amount_unit: unit, filename: file!.name.replace(/[/\\]/g, "_") });
+  const select = "h-10 rounded-md border border-border bg-background px-3";
+  return (
+    <Part title="Import a report file">
+      <p className="text-muted-foreground">
+        The file path is for historical records, checks and recovery. Check it first: a check writes nothing.
+      </p>
+      <div aria-live="polite">{note && <Alert tone={note.tone}>{note.text}</Alert>}</div>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={ids.file}>Report file (up to 10 MB)</Label>
+          <Input
+            id={ids.file}
+            type="file"
+            accept=".csv,text/csv"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={ids.provider}>Provider</Label>
+          <select
+            id={ids.provider}
+            className={select}
+            value={provider}
+            onChange={(e) => setProvider(e.target.value as Provider)}
+          >
+            <option value="razorpay">Razorpay</option>
+            <option value="stripe">Stripe</option>
+          </select>
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={ids.unit}>Amounts in the file</Label>
+          <select
+            id={ids.unit}
+            className={select}
+            value={unit}
+            onChange={(e) => setUnit(e.target.value as ImportQuery["amount_unit"])}
+          >
+            <option value="minor">Minor units (paise, cents)</option>
+            <option value="major">Major units (rupees, dollars)</option>
+          </select>
+        </div>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy || !file}
+          onClick={() =>
+            void run(
+              () => settlements.importFile(query(), file!, true, null),
+              (d) =>
+                d.result === "already_imported"
+                  ? "This file is already stored."
+                  : `Checked: ${d.rows} rows can be read. Nothing was stored.`,
+            )
+          }
+        >
+          Check the file
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy || !file}
+          onClick={() =>
+            void run(
+              async () => {
+                const sha = await fileSha256(file!);
+                return guard(
+                  { action: "ledger.settlement.import", target: `settlement-file:${sha}` },
+                  { sha256: sha },
+                  (g) => settlements.importFile(query(), file!, false, g),
+                  { who: NAMES[provider], always: true },
+                );
+              },
+              (d) =>
+                d.result === "already_imported"
+                  ? "This file is already stored; nothing changed."
+                  : `Stored: ${d.rows} rows.`,
+            )
+          }
+        >
+          Store the file…
+        </Button>
+      </div>
+    </Part>
   );
 }
