@@ -2,13 +2,18 @@
 that can create or change credentials, identities, invites or sessions runs as hyperchat_auth (migration 0024: the
 general role may not write an administrator's)."""
 
+import re
+import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 
 from psycopg.rows import dict_row
 
 from app.auth.tokens import sha256_hex
+from app.core.proxy import limit_address
 from app.security.audit import security_event
+from app.security.request_limits import retry_after
 from app.stepup.grants import Grant, StepUpError, consume
 
 
@@ -121,8 +126,28 @@ _ACCEPT_UPSERT = _ACCEPT_INSERT + f"""
 """
 
 
+# A live session under today's limits, and whether its last use is old enough to be written again (gate P-12).
+_LIVE = """u.id = s.user_id AND s.token_hash = %(th)s AND s.revoked_at IS NULL
+              AND s.idle_expires_at > now() AND s.absolute_expires_at > now()
+              AND (u.role <> 'admin' OR (s.created_at > now() - make_interval(hours => %(aa)s)
+                                         AND s.last_seen_at > now() - make_interval(hours => %(ai)s)))"""
+_DUE = ("s.last_seen_at < now() - make_interval(secs => CASE WHEN u.role = 'admin' THEN LEAST(%(touch)s, 60) "
+        "ELSE %(touch)s END)")
+_SESSION_COLS = "s.id::text, s.user_id::text, s.idle_expires_at, s.absolute_expires_at"
+_LIMIT_IP = re.compile(r"(?:^|(?<=:))ip:(.+)\Z")  # the address at the end of a limiter key
+REFUSALS = 10_000  # remembered at most, oldest dropped first
+
+
+def limit_key(key: str) -> str:
+    """Every limiter key that ends in an address counts an IPv6 client per /64 block (app.core.proxy.limit_address)."""
+    return _LIMIT_IP.sub(lambda m: f"ip:{limit_address(m[1])}", key)
+
+
 class AuthRepository:
-    def __init__(self, connection_factory, auth_factory=None) -> None:
+    def __init__(self, connection_factory, auth_factory=None, *, touch_seconds: int = 300,
+                 refusal_seconds: int = 0) -> None:
+        self._touch, self._refusal_seconds = touch_seconds, refusal_seconds
+        self._refused: OrderedDict[tuple[str, str], tuple[int, float, float]] = OrderedDict()
         self._conn = connection_factory
         self._auth = auth_factory or connection_factory  # hyperchat_auth connections (credential / session writes)
 
@@ -268,22 +293,29 @@ class AuthRepository:
 
     async def active_session(self, token_hash: str, idle_days: int, admin_idle_hours: int,
                              admin_absolute_hours: int) -> Session | None:
-        """Valid, unexpired, unrevoked session; slides the idle expiry (never past the absolute expiry). An
+        """Valid, unexpired, unrevoked session, decided by PostgreSQL on every request; slides the idle expiry (never
+        past the absolute expiry) at most once in `touch_seconds`, so it can end that much early, never late. An
         administrator's session slides by the admin idle limit and also ends at the admin limits counted from its
-        creation and last use, so a session issued before those limits existed is held to them too (post-S3 A4)."""
-        row = await self._one("""
-            UPDATE public.sessions s SET last_seen_at = now(),
-                   idle_expires_at = LEAST(now() + CASE WHEN u.role = 'admin' THEN make_interval(hours => %(ai)s)
-                                                        ELSE make_interval(days => %(idle)s) END,
-                                           s.absolute_expires_at)
-            FROM public.users u
-            WHERE u.id = s.user_id AND s.token_hash = %(th)s AND s.revoked_at IS NULL
-              AND s.idle_expires_at > now() AND s.absolute_expires_at > now()
-              AND (u.role <> 'admin' OR (s.created_at > now() - make_interval(hours => %(aa)s)
-                                         AND s.last_seen_at > now() - make_interval(hours => %(ai)s)))
-            RETURNING s.id::text, s.user_id::text, s.idle_expires_at, s.absolute_expires_at
-        """, {"ai": admin_idle_hours, "idle": idle_days, "th": token_hash, "aa": admin_absolute_hours})
-        return Session(**row) if row else None
+        creation and last use, so a session issued before those limits existed is held to them too (post-S3 A4).
+
+        Three statements, never one: an update that waits for a revocation's lock finds no row afterwards, and then only
+        a NEW read may answer. One combined statement would return the row from before the revocation."""
+        params = {"ai": admin_idle_hours, "idle": idle_days, "th": token_hash, "aa": admin_absolute_hours,
+                  "touch": self._touch}
+        read = f"SELECT {_SESSION_COLS}, {_DUE} AS due FROM public.sessions s, public.users u WHERE {_LIVE}"
+        row = await self._one(read, params)
+        if row and row["due"]:
+            row = await self._one(f"""
+                UPDATE public.sessions s SET last_seen_at = now(),
+                       idle_expires_at = LEAST(now() + CASE WHEN u.role = 'admin' THEN make_interval(hours => %(ai)s)
+                                                            ELSE make_interval(days => %(idle)s) END,
+                                               s.absolute_expires_at)
+                FROM public.users u WHERE {_LIVE} AND {_DUE} RETURNING {_SESSION_COLS}
+            """, params) or await self._one(read, params)
+        if not row:
+            return None
+        row.pop("due", None)
+        return Session(**row)
 
     async def revoke_session(self, session_id: str) -> None:
         await self._exec("UPDATE public.sessions SET revoked_at = now() WHERE id = %s AND revoked_at IS NULL",
@@ -498,12 +530,31 @@ class AuthRepository:
         return _enforcement_state(row["state"]), row["aal"]
 
     async def hit_rate_limit(self, key: str, bucket: str, limit: int, window_seconds: int) -> bool:
-        """Count one request; True while within the limit."""
-        return await self.count_rate_limit(key, bucket, window_seconds) <= limit
+        """Count one request; True while within the limit. A key PostgreSQL refused is refused from memory until its
+        window ends, at most `refusal_seconds`: a window's start never moves while it runs, so the calls not counted
+        meanwhile would have been refused as well."""
+        memo, now = (limit_key(key), bucket), time.monotonic()
+        seen = self._refused.get(memo)
+        if seen and limit <= seen[0] and now < seen[1]:
+            retry_after(seen[2] - now)
+            return False
+        row = await self._count(memo[0], bucket, window_seconds, 1)
+        if row["request_count"] <= limit:
+            return True
+        retry_after(row["left_seconds"])
+        if self._refusal_seconds:
+            self._refused[memo] = (limit, now + min(row["left_seconds"], self._refusal_seconds), now + row["left_seconds"])
+            self._refused.move_to_end(memo)
+            if len(self._refused) > REFUSALS:
+                self._refused.popitem(last=False)
+        return False
 
     async def count_rate_limit(self, key: str, bucket: str, window_seconds: int, amount: int = 1) -> int:
         """Add `amount` to the key's current window and return the window's total."""
-        row = await self._one("""
+        return (await self._count(limit_key(key), bucket, window_seconds, amount))["request_count"]
+
+    async def _count(self, key: str, bucket: str, window_seconds: int, amount: int) -> dict:
+        return await self._one("""
             INSERT INTO public.rate_limits (ip_address, endpoint, request_count, window_start)
             VALUES (%s, %s, %s, now())
             ON CONFLICT (ip_address, endpoint) DO UPDATE SET
@@ -512,12 +563,14 @@ class AuthRepository:
                                    ELSE public.rate_limits.request_count + excluded.request_count END,
               window_start = CASE WHEN public.rate_limits.window_start < now() - make_interval(secs => %s)
                                   THEN now() ELSE public.rate_limits.window_start END
-            RETURNING request_count
-        """, (key, bucket, amount, window_seconds, window_seconds))
-        return row["request_count"]
+            RETURNING request_count, GREATEST(0, EXTRACT(EPOCH FROM window_start - now()) + %s)::float AS left_seconds
+        """, (key, bucket, amount, window_seconds, window_seconds, window_seconds))
 
     async def clear_rate_limits(self, key: str, buckets: list[str]) -> None:
+        key = limit_key(key)
         await self._exec("DELETE FROM public.rate_limits WHERE ip_address = %s AND endpoint = ANY(%s)", (key, buckets))
+        for bucket in buckets:
+            self._refused.pop((key, bucket), None)
 
 
 class InviteCreatorClaimed(Exception):

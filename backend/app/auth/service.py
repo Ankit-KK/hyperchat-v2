@@ -23,6 +23,7 @@ from app.auth.repository import (
 from app.auth.tokens import csrf_token_for, email_throttle_key, new_hex_token, new_token, sha256_hex
 from app.core.config import Settings
 from app.security.audit import security_event
+from app.security.request_limits import session_accepted, session_refused
 from app.stepup.grants import Grant
 
 # Security audit F2: every failed sign-in, including a throttled one, gets this one answer (status 401), so a response
@@ -161,15 +162,18 @@ class AuthService:
     async def resolve(self, token: str | None) -> tuple[Session, User] | None:
         if not token:
             return None
-        s = self.settings
-        session = await self.repo.active_session(sha256_hex(token), s.session_idle_days, s.admin_session_idle_hours,
+        s, digest = self.settings, sha256_hex(token)
+        session = await self.repo.active_session(digest, s.session_idle_days, s.admin_session_idle_hours,
                                                  s.admin_session_absolute_hours)
         if session is None:
+            session_refused(digest)
             return None
         user = await self.repo.user_by_id(session.user_id)
         if user is None or not user.is_active:
+            session_refused(digest)
             await self.repo.revoke_session(session.id)
             return None
+        session_accepted(digest, f"user:{user.id}")
         return session, user
 
     # ── login ──────────────────────────────────────────────────────────────
