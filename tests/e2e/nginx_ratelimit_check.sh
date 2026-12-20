@@ -531,7 +531,7 @@ $P http://$dom - -
 $P https://$dom:8443 - -
 $P null - -
 EOF
-    [ "$dom" != quicktestspace.site ] || [ "$(seen /api/v1/agency/session "https://partners.$dom")" = "https://partners.$dom true" ] \
+    [ "$(seen /api/v1/agency/session "https://partners.$dom")" = "https://partners.$dom true" ] \
         || { echo "FAIL $SITE: the partner portal cannot read its 429"; fail=1; }
     app_stop
 done

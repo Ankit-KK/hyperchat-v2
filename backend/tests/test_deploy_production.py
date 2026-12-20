@@ -227,7 +227,7 @@ def test_every_webhook_route_is_rate_limited(site_rel, prefix, zone):
 @pytest.mark.anyio
 @pytest.mark.parametrize("site_rel,prefix,domain,agency", [
     ("nginx/api.quicktestspace.site.conf", "hyperchat-", "quicktestspace.site", ["https://partners.quicktestspace.site"]),
-    ("nginx/api.hyperchat.space.conf", "hyperchat-prod-", "hyperchat.space", []),
+    ("nginx/api.hyperchat.space.conf", "hyperchat-prod-", "hyperchat.space", ["https://partners.hyperchat.space"]),
 ])
 async def test_nginx_own_429_allows_exactly_the_origins_the_api_allows(site_rel, prefix, domain, agency):
     """P-12 (behaviour: tests/e2e/nginx_ratelimit_check.sh): the maps in the zone file against the API's own CORS."""
