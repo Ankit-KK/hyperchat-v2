@@ -5,7 +5,8 @@ request. Each method checks permission first, then signs with ObjectStore.presig
 PLAY_SECONDS). Signed URLs are never logged or stored.
 
   public_preview    anonymous viewer: exactly the sounds checkout would sell for this creator now
-                    (library.buyable_sounds). Limited per IP, per IP's distinct sounds and per creator.
+                    (library.buyable_key, the same call checkout makes). Limited per IP, per IP's distinct sounds and
+                    per creator.
   creator_preview   signed-in owner / linked account / admin: any sound on their own board (also hidden ones)
   donation_media    signed-in owner / linked account / admin: the media of one of that creator's paid donations
 """
@@ -19,7 +20,7 @@ from app.dashboard.validation import parse_uuid
 from app.obs.media import choose
 from app.payments.rules import upload_key
 from app.security.audit import security_event
-from app.soundboard.library import buyable_sounds
+from app.soundboard.library import buyable_key
 from app.storage.r2 import PLAY_SECONDS, NotPlayable, StorageError, playable_key
 
 # (bucket, limit, window seconds), on the existing rate_limits table
@@ -85,9 +86,8 @@ class PlaybackService:
         await self._limit(ip, IP_MINUTE, client_ip=client_ip)
         await self._limit(ip, IP_DAY, client_ip=client_ip)
         creator = await self.public.donation_creator(slug)  # as checkout: a creator that cannot be paid sells nothing
-        allowed = (await buyable_sounds(creator, self.library, self.public.repo)
-                   if creator["hypersound_enabled"] and self.library is not None else {})
-        key = allowed.get(sound_url)
+        key = (await buyable_key(creator, sound_url, self.library, self.public.repo)
+               if creator["hypersound_enabled"] and self.library is not None else None)
         if key is None:
             security_event("media_access_rejected", reason="sound_not_available",
                            streamer_slug=creator["streamer_slug"], client_ip=client_ip)
