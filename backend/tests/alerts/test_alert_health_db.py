@@ -29,7 +29,7 @@ def test_the_admin_health_route_gives_counts_only(app, alerts_clean):
                     "critical_unsendable": 1}
 
 
-def test_every_critical_alert_nothing_sends_any_more_is_counted_until_it_is_acknowledged(alerts_clean):
+def test_every_critical_alert_nothing_sends_any_more_is_counted_until_it_is_acknowledged(alerts_clean, record_property):
     """12-15 review (owner requirement): no unresolved critical alert disappears from the banner's count, whatever the
     reason it ended: given up by 0054 before the upgrade, a row without a kind, or one with no context at all. A
     non-critical one is not counted; an acknowledged one leaves the count."""
@@ -49,8 +49,11 @@ def test_every_critical_alert_nothing_sends_any_more_is_counted_until_it_is_ackn
 
     assert counts() == (3, 2, 1, 1)
     acknowledge(given_up)
-    # it leaves both counts; the one new waiting row is the acknowledgement's own audit alert (non-critical), never
-    # the acknowledged alert coming back
+    # The acknowledged alert leaves critical_unsendable and given_up_before_upgrade, and is NOT waiting again: its
+    # status is manually_resolved. `waiting` grows by one because system_alert_acknowledge records the owner's action
+    # as its own alert (warning, 'acknowledged', kind alert_acknowledged), which is meant to be sent to the channel like
+    # any other audit alert. By the one status rule it is pending_delivery, so counting it as waiting is correct; it is
+    # not critical, so it raises no banner (the 12-15 requirement concerns critical alerts nothing will send).
     assert counts() == (2, 1, 2, 1)
     with fixture_db() as conn:
         waiting = conn.execute(
@@ -59,6 +62,9 @@ def test_every_critical_alert_nothing_sends_any_more_is_counted_until_it_is_ackn
             "context) IN ('pending_delivery', 'scheduled_retry') ORDER BY created_at").fetchall()
         status = conn.execute("SELECT public.system_alert_delivery_status(notified_at, context) FROM "
                               "public.system_alerts WHERE id = %s", (given_up,)).fetchone()[0]
+    for i, w in enumerate(waiting):  # kept in CI's junit report, read from the PostgreSQL 17 run
+        record_property(f"waiting_{i}", "|".join(str(v) for v in w))
+    record_property("acknowledged", f"{given_up}|{status}")
     assert [w[1:] for w in waiting[1:]] == [("alerts", "warning", "acknowledged", "alert_acknowledged", given_up)]
     assert given_up not in [w[0] for w in waiting] and status == "manually_resolved"
 
