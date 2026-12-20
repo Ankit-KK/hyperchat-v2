@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager, contextmanager
 
 import psycopg
 import pytest
+from psycopg_pool import AsyncConnectionPool
 
 from app.stepup.config import StepupSettings
 from app.stepup.verifier import StepupError, Verifier
@@ -357,6 +358,47 @@ def test_a_challenge_is_single_use_and_concurrent_verifications_yield_one_grant(
     assert refusal(verifier.assertion_verify(uid, sid, options["challenge_id"], response)) == (409, "challenge_used")
     with db("hyperchat_stepup") as conn:
         assert conn.execute("SELECT count(*) FROM public.stepup_grants WHERE user_id = %s", (uid,)).fetchone()[0] == 1
+
+
+def test_failed_checks_are_recorded_with_the_service_pool_size(verifier):
+    """The pool as in server.py: every failed check is recorded and its challenge used up."""
+    uid, sid, auth = enrolled(verifier, "stepup-burn")
+    wrong = SoftAuthenticator(RP, "https://evil.example.invalid")
+    keys = [run(verifier.registration_options(uid, sid)) for _ in range(4)]
+    asks = [run(verifier.assertion_options(uid, sid, **ACTIVATE)) for _ in range(4)]
+
+    async def scenario():
+        async with AsyncConnectionPool(verifier.settings.conninfo(), min_size=4, max_size=4, open=False,
+                                       kwargs={"autocommit": True}) as pool:
+            everyone = asyncio.Barrier(4)
+
+            @asynccontextmanager
+            async def connect():
+                async with pool.connection(timeout=2) as conn:
+                    yield conn
+
+            v = Verifier(verifier.settings, connect)
+            burn = v._burn
+
+            async def together(*args):
+                await asyncio.wait_for(everyone.wait(), 10)
+                await burn(*args)
+            v._burn = together
+            out = []
+            for attempts in ([v.registration_verify(uid, sid, o["challenge_id"], wrong.register(o["public_key"]))
+                              for o in keys],
+                             [v.assertion_verify(uid, sid, o["challenge_id"], auth.assert_(o["public_key"], origin=wrong.origin))
+                              for o in asks]):
+                out += await asyncio.gather(*attempts, return_exceptions=True)
+            return out
+
+    assert [getattr(e, "code", repr(e)) for e in run(scenario())] == ["verification_failed"] * 8
+    ids = [o["challenge_id"] for o in keys + asks]
+    with fixture_db() as conn:
+        assert conn.execute("SELECT count(*) FROM public.stepup_challenges WHERE id = ANY(%s::uuid[]) AND "
+                            "outcome = 'failed' AND used_at IS NOT NULL", (ids,)).fetchone()[0] == 8
+        assert conn.execute("SELECT count(*) FROM public.stepup_events WHERE challenge_id = ANY(%s::uuid[]) AND event IN "
+                            "('registration_failed', 'assertion_failed')", (ids,)).fetchone()[0] == 8
 
 
 def test_an_expired_challenge_is_refused(verifier):
