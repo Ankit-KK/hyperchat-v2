@@ -228,6 +228,14 @@ const page = (offset: number, more: Record<string, string> = {}) => ({
 });
 
 export const creators = {
+  /** Step-up creator.fee_rate.set, asked for even while enforcement is draft. Prospective only. */
+  setFeeRate: async (id: string, body: import("./fee").FeeBody, grant: string | null) =>
+    cast<{ rate_id: number; streamer_id: string; fee_bp: number; effective_from: string | null }>(
+      await adminApi.post("/api/v1/admin/ledger/creators/{streamer_id}/fee-rates", body, {
+        params: { streamer_id: id },
+        init: grantHeaders(grant),
+      }),
+    ),
   list: async (q: string, status: string, offset: number) =>
     cast<{ total: number; creators: Creator[] }>(
       await adminApi.get(
@@ -792,6 +800,56 @@ export type CommissionRates = {
 export type CloseCause = "agency_request" | "admin_decision" | "for_cause";
 export type EndCause = CloseCause | "creator_request";
 const agencyId = (id: string) => ({ params: { agency_id: id } });
+
+/** 0080/0081: suspension and the margins of one agency. Admin only. */
+export type MarginWarning = {
+  agency_id?: string; // on the all-agencies list
+  affiliation_id: string;
+  warning: string;
+  rate_bp: number | null;
+  fee_bp: number | null;
+  cost_bp: number | null;
+  margin_bp: number | null;
+};
+export type AgencyMarginRow = {
+  affiliation_id: string;
+  currency: string;
+  donations: number;
+  cost_unknown: number;
+  gross_minor: number;
+  platform_minor: number;
+  commission_minor: number;
+  commission_held_minor: number;
+  cost_minor: number;
+  margin_minor: number;
+};
+const agencyPath = (id: string) => ({ params: { agency_id: id } });
+export const agencyDetail = {
+  suspend: async (id: string, body: { cause: string; note: string }, grant: string | null) =>
+    cast<{ agency: Agency }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/suspend", body as never, {
+        ...agencyPath(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  reinstate: async (id: string, body: { note: string }, grant: string | null) =>
+    cast<{ agency: Agency }>(
+      await adminApi.post("/api/v1/admin/agencies/{agency_id}/reinstate", body, {
+        ...agencyPath(id),
+        init: grantHeaders(grant),
+      }),
+    ),
+  margins: async (id: string) =>
+    cast<{
+      partnerships: AgencyMarginRow[];
+      warnings: MarginWarning[];
+      summary: { inr_total: { net_margin_paise: number; loss_paise: number } };
+    }>(await adminApi.get("/api/v1/admin/agencies/{agency_id}/margins", agencyPath(id))),
+  warnings: async () =>
+    cast<{ warnings: MarginWarning[] }>(
+      await adminApi.get("/api/v1/admin/agency-affiliations/margin-warnings"),
+    ),
+};
 
 export const partners = {
   keys: async () => cast<{ keys: PartnerKey[] }>(await adminApi.get("/api/v1/admin/partner-keys")),
