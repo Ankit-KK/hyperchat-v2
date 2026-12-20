@@ -38,7 +38,8 @@ def test_three_lookups_with_hashes_and_never_the_bodies():
     assert [c[2] for c in rz.calls if c[0] == "evidence"] == [f"/orders/{ORDER}", f"/orders/{ORDER}/payments",
                                                               f"/payments/{p.id}"]
     assert ev["payment"] == {"id": p.id, "order_id": ORDER, "status": "captured", "captured": True, "amount": 10000,
-                             "currency": "INR", "amount_refunded": 0, "refund_status": None}
+                             "currency": "INR", "amount_refunded": 0, "refund_status": None,
+                             "refund_keys_present": True}
     assert ev["order"]["status"] == "paid" and ev["payments"] == {"captured": 1}
     assert all(len(h) == 64 for h in ev["sha256"].values()) and PAYER_EMAIL not in str(ev)
     assert recover.agrees(donation(), ev) is None
@@ -94,6 +95,32 @@ def test_a_refunded_payment_or_an_unreadable_refund_state_stops(answer, reason):
         data, sha, rid = await evidence(account, path)
         if path.startswith("/payments/"):
             data = {k: v for k, v in data.items() if k != "amount_refunded"} if answer == "absent" else data | answer
+        return data, sha, rid
+    rz.evidence = changed
+    assert recover.agrees(donation(), gather(rz)) == reason
+
+
+@pytest.mark.parametrize("payment, reason", [
+    ({"amount_refunded": 0}, "refund_state_unknown"),  # refund_status absent: never read as "no refund"
+    ({"refund_status": None}, "refund_state_unknown"),  # amount_refunded absent
+    ({}, "refund_state_unknown"),
+    ({"amount_refunded": 0, "refund_status": None}, None),  # the only pass: an explicit null with 0
+    ({"amount_refunded": 0, "refund_status": "partial"}, "payment_refunded"),
+    ({"amount_refunded": 0, "refund_status": "full"}, "payment_refunded"),
+    ({"amount_refunded": 10000, "refund_status": "full"}, "payment_refunded"),
+    ({"amount_refunded": 2500, "refund_status": None}, "payment_refunded"),
+])
+def test_an_absent_refund_key_is_unknown_and_only_an_explicit_null_with_zero_passes(payment, reason):
+    """Owner condition on #406: Razorpay's payment always carries refund_status (null | partial | full) and
+    amount_refunded, so an absent key is outside the contract and fails closed."""
+    rz = FakeRazorpay()
+    rz.captured(ORDER, 10000)
+    evidence = rz.evidence
+
+    async def changed(account, path):
+        data, sha, rid = await evidence(account, path)
+        if path.startswith("/payments/"):
+            data = {k: v for k, v in data.items() if k not in ("amount_refunded", "refund_status")} | payment
         return data, sha, rid
     rz.evidence = changed
     assert recover.agrees(donation(), gather(rz)) == reason

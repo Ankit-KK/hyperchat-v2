@@ -112,7 +112,9 @@ async def gather(client, account, provider_order_id: str) -> dict:
                     "status": _str(payment.get("status")), "captured": payment.get("captured") is True,
                     "amount": _int(payment.get("amount")), "currency": _str(payment.get("currency")),
                     "amount_refunded": _int(payment.get("amount_refunded")),
-                    "refund_status": payment.get("refund_status")},
+                    "refund_status": payment.get("refund_status"),
+                    # Razorpay always sends both keys (refund_status: null | partial | full): an absent key is unknown
+                    "refund_keys_present": "refund_status" in payment and "amount_refunded" in payment},
         "sha256": {"order": order_sha, "payments": payments_sha, "payment": payment_sha},
         "request_ids": [r for r in (rid_order, rid_payments, rid_payment) if isinstance(r, str)][:3],
         "fetched_at": datetime.now(UTC).isoformat(),
@@ -134,7 +136,8 @@ def agrees(donation: dict, evidence: dict) -> str | None:
     if p["status"] != "captured" or not p["captured"]:
         return "not_captured"
     # a partly refunded payment stays 'captured', and a recovery credits the full amount: only a plain 0 passes
-    if p["amount_refunded"] is None or not isinstance(p["refund_status"], (str, type(None))):
+    if (p.get("refund_keys_present") is not True or p["amount_refunded"] is None
+            or not isinstance(p["refund_status"], (str, type(None)))):
         return "refund_state_unknown"
     if p["amount_refunded"] != 0 or p["refund_status"] is not None:
         return "payment_refunded"
