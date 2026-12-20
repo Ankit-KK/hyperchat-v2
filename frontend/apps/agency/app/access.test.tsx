@@ -99,7 +99,7 @@ describe("a suspended agency (0080)", () => {
       });
     render(<Portal />);
     await screen.findByText(/Your agency is suspended/);
-    expect(tabs()).toEqual(["Overview", "Creator invitations", "Invoices"]);
+    expect(tabs()).toEqual(["Overview", "Creators", "Agreements", "Creator invitations", "Invoices"]);
     expect(document.body.textContent).not.toMatch(/for_cause|mismatch|hold_reason|pan_match|PAN/);
     await click("Creator invitations");
     expect(screen.getByText(/New invitations are not available while the agency is not active/)).toBeTruthy();
