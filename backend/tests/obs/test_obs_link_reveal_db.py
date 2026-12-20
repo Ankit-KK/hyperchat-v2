@@ -91,7 +91,7 @@ def reveal(b, h, base, token_id):
 
 def refused(r, status, reason):
     assert r.status_code == status, r.text
-    assert reason in r.text and "#token=" not in r.text
+    assert r.json()["code"] == reason and "#token=" not in r.text
     assert r.headers["cache-control"] == "no-store"  # Q-126: no refusal is cached either
     return True
 
@@ -350,6 +350,7 @@ def test_the_record_cannot_be_changed_or_deleted_and_only_the_api_writes_it(on):
     for role in ("hyperchat_app", "hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle", "hyperchat_readonly"):
         for sql in (*writes, *(() if role == "hyperchat_app" else (insert,))):
             with db(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute("SET default_transaction_read_only = off")  # the privilege refuses, not readonly's default
                 conn.execute(sql)
     for role in ("hyperchat_worker", "hyperchat_auth", "hyperchat_lifecycle"):
         with db(role) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -427,7 +428,7 @@ def test_a_real_restore_accepts_no_link_of_the_backup_and_the_step_ends_them_all
 
 # ── Q-126: a fresh Google sign-in (auth_time at most 5 minutes old) confirms a Google account ──────────
 
-CALLBACK = "/api/v1/obs-links/google/callback"
+CALLBACK = "/api/v1/dashboard/obs-links/google/callback"
 
 
 def google_on(app, enabled=True):

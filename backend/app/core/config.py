@@ -268,7 +268,7 @@ class Settings(BaseSettings):
     # 5 minutes old) before an OBS link is shown again. Off by default; independent of the OBS link key credential.
     # Needs Google's "session age claims" setting on this client and the callback below registered there (owner).
     obs_link_google_confirm_enabled: bool = False
-    obs_link_google_redirect_uri: str | None = None  # e.g. https://api.hyperchat.space/api/v1/obs-links/google/callback
+    obs_link_google_redirect_uri: str | None = None  # e.g. https://api.hyperchat.space/api/v1/dashboard/obs-links/google/callback
 
     # ── Cloudflare R2 object storage (app.storage). Uploads answer 503 until all of these are set.
     #    One bucket per environment; the key must be scoped to that bucket only. ──────────────

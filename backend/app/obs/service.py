@@ -48,7 +48,7 @@ REVEAL_REFUSALS = {  # reason -> (status, message, code)
     "confirmation_used": (403, "That confirmation was already used: confirm again", "obs_link_confirmation_used"),
     "confirmation_not_yours": (403, "That confirmation is not for this account or creator: confirm again",
                                "obs_link_confirmation_not_yours"),
-    "confirmation_invalid": (403, "Confirm with a fresh Google sign-in to see this link", "obs_link_confirmation_invalid"),
+    "confirmation_invalid": (403, "That confirmation could not be read: confirm again", "obs_link_confirmation_invalid"),
     "auth_time_missing": (403, "Google did not say when you signed in: links cannot be shown",
                           "obs_link_auth_time_missing"),
     "auth_time_invalid": (403, "Google's sign-in time could not be read: links cannot be shown",

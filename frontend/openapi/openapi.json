@@ -11527,6 +11527,69 @@
         ]
       }
     },
+    "/api/v1/dashboard/obs-links/google/callback": {
+      "get": {
+        "operationId": "google_confirmation_callback_api_v1_dashboard_obs_links_google_callback_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Google Confirmation Callback",
+        "tags": [
+          "obs"
+        ]
+      }
+    },
     "/api/v1/dashboard/streamers/{streamer}/agency": {
       "get": {
         "description": "The creator's own agency and the partnership's status and dates; never a commission figure or a reason.",
@@ -13661,69 +13724,6 @@
         "summary": "Showcase Metrics",
         "tags": [
           "public"
-        ]
-      }
-    },
-    "/api/v1/obs-links/google/callback": {
-      "get": {
-        "operationId": "google_confirmation_callback_api_v1_obs_links_google_callback_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "code",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Code"
-            }
-          },
-          {
-            "in": "query",
-            "name": "state",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "State"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Google Confirmation Callback",
-        "tags": [
-          "obs"
         ]
       }
     },

@@ -6,7 +6,7 @@ old, asked for with OpenID Connect's claims request (Google's "session age claim
   start     GET  /api/v1/dashboard/streamers/{streamer}/obs-tokens/confirm/google   (the owner, signed in)
             -> Google, with a new state, nonce and PKCE verifier and the claims request; they and the user, session
                and creator are in a signed, 10-minute, HttpOnly cookie on the callback's path only
-  callback  GET  /api/v1/obs-links/google/callback
+  callback  GET  /api/v1/dashboard/obs-links/google/callback
             -> the ID token is verified as for sign-in (one verifier: app.auth.google); then auth_time must be an
                integer, not in the future beyond 60 s and not older than 300 s; the Google subject must be the one
                linked to the account that owns the creator, with the session still live. A pass sets the confirmation:
@@ -28,7 +28,7 @@ CONFIRM_SECONDS = 300
 CLAIMS = {"id_token": {"auth_time": {"essential": True}}}
 STATE_COOKIE = "hc_obs_google_state"
 CONFIRM_COOKIE = "hc_obs_confirm"
-CALLBACK_PATH = "/api/v1/obs-links/google/callback"
+CALLBACK_PATH = "/api/v1/dashboard/obs-links/google/callback"
 CONFIRM_PATH = "/api/v1/dashboard/streamers"  # every creator's reveal route, nothing else
 NONCE_PREFIX = "obs-link-confirm:"
 
