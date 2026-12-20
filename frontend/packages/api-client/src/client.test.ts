@@ -157,6 +157,24 @@ describe("results", () => {
     });
   });
 
+  it("says when to try again after a 429, unless the API's own message says more", async () => {
+    const answer = async (body: string, headers: Record<string, string>) => {
+      server.use(
+        http.get(`${BASE}/api/v1/auth/session`, () => new HttpResponse(body, { status: 429, headers })),
+      );
+      const r = await client().session();
+      return r.ok ? null : r.error.error;
+    };
+    const plain = '{"error":"Too many requests"}';
+    expect(await answer(plain, { "retry-after": "7" })).toBe("Too many requests. Try again in 7 seconds.");
+    expect(await answer(plain, { "retry-after": "1" })).toBe("Too many requests. Try again in 1 second.");
+    expect(await answer("<html>", { "retry-after": "3" })).toBe("Too many requests. Try again in 3 seconds.");
+    expect(await answer(plain, {})).toBe("Too many requests");
+    expect(await answer('{"error":"Daily upload limit reached."}', { "retry-after": "9" })).toBe(
+      "Daily upload limit reached.",
+    );
+  });
+
   it("maps a non-JSON error page (proxy 502) by status", async () => {
     server.use(
       http.get(

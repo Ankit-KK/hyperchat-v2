@@ -312,10 +312,11 @@ def test_the_report_connection_is_read_only_at_the_database_level():
 
         async def execute(self, sql, *args, **kwargs):
             result = await self._conn.execute(sql, *args, **kwargs)
-            if str(sql).startswith("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"):
+            if str(sql).startswith("SET TRANSACTION READ ONLY"):
                 try:
-                    await self._conn.execute("UPDATE public.donations SET message_visible = NOT message_visible "
-                                             "WHERE id = %s", (did,))
+                    async with self._conn.transaction():  # a savepoint: the report goes on afterwards
+                        await self._conn.execute("UPDATE public.donations SET message_visible = NOT message_visible "
+                                                 "WHERE id = %s", (did,))
                 except psycopg.errors.ReadOnlySqlTransaction as exc:
                     refused.append(exc.sqlstate)
             return result
